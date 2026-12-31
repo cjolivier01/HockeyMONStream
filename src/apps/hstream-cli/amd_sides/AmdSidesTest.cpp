@@ -54,6 +54,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
+#include "src/apps/hstream-cli/amd_sides/SelectionWatch.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -972,6 +973,57 @@ void SinksAndAudio() {
       Expect(
           sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
           "a seek is taken again in a graph that plays");
+    });
+  }
+  // Nor while the scoreboard's selection is pending (unit 30d, SelectionWatch.h): the first picture of a
+  // launch that asks for its corners there is still owed, or the selector's page is open, which the
+  // application says at the sources' seam. Each has a line of its own.
+  {
+    using hm::application::amd::SelectionWatch;
+    namespace run = hm::application::amd::run;
+    const char* const kOwed =
+        "A seek is not taken before the first picture of a launch that asks for the scoreboard's corners there";
+    const char* const kOpen =
+        "A seek is not taken while the scoreboard's corners are being chosen: the selector is open";
+    NvDsSrcParentBin sources{};
+    // A run whose records are not said: its pictures are counted and nothing is printed.
+    run::Begin({}, /*said=*/false);
+    SelectionWatch::OfTheRun().Begin(true);
+    Fails("sink_type_admits_seek", kOwed, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    Fails("sink_type_admits_seek", kOwed, [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+    // A sink no seek runs under answers for itself, and says nothing of the selection.
+    Silent("sink_type_admits_seek", [] {
+      Expect(!sink_type_admits_seek(NV_DS_SINK_ENCODE_FILE, FALSE), "an archive's answer before the first picture");
+    });
+    // The page of that picture: the application says the operator's selection phase of the sources' bin.
+    update_uri_playlist_operator_selection_phase(&sources, TRUE);
+    Fails("sink_type_admits_seek", kOpen, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    Fails("sink_type_admits_seek", kOpen, [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+    update_uri_playlist_operator_selection_phase(&sources, FALSE);
+    Fails("sink_type_admits_seek", kOwed, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    run::PictureOut(0);
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken once the first picture is out");
+    });
+    // A page on request, in a run whose first picture is long out.
+    update_uri_playlist_operator_selection_phase(&sources, TRUE);
+    Fails("sink_type_admits_seek", kOpen, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    update_uri_playlist_operator_selection_phase(&sources, FALSE);
+    // A seek's new run of pairs counts from nought: the first picture is not owed again.
+    run::Sought({});
+    Silent("sink_type_admits_seek", [] {
+      Expect(sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE), "a seek behind a seek, before its picture is out");
+    });
+    // A launch that does not ask owes nothing, and neither does a pipeline that is gone.
+    SelectionWatch::OfTheRun().Begin(true);
+    SelectionWatch::OfTheRun().Forget();
+    run::Begin({});
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken where no selection is pending");
     });
   }
   // Nor once the stream's end has reached an output of the run, which shows its run once: the application

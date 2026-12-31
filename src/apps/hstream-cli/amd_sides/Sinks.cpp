@@ -29,13 +29,27 @@
 // an output shows its run once. The sink that discards is none: it is a sink of GStreamer's own kind,
 // which plays on behind a flush, its bin has no place in the run's seek (FakeSinks.h), and in a run into
 // that sink alone a seek behind its end is taken, the end it had said counting no longer (RunRecord.h,
-// Sought). An instance's sound is its sources' own, whatever its sinks: with any other sound the
+// Sought). Nor while the stitched output is being turned (unit 30c, TurnedOutput.h): from the epoch the
+// stitcher was given to the turned output's first frame the stitcher's worker makes that output's rink
+// mask, a seek's first picture would wait behind it, and the application ends a run whose seek shows no
+// picture in ten seconds. An instance's sound is its sources' own, whatever its sinks: with any other sound the
 // application would make its whole pipeline again at a seek, which no AMD side answers for, so the
 // audio's builder refuses such a sound for the instance that discards too.
 //
+// A graph that prepares a stitching calibration and is retired for it (unit 30b; CalibrationRecord.h,
+// OutputsOf) has the same sinks, closed: every branch drops its pictures and counts them, no file's place
+// is taken, no archive's line is said, no rink map is loaded, and nothing ever opens. The application makes
+// the graph again on the same context once the calibration is complete, and that graph's sinks write and
+// show. A graph that calibrates and is kept has its sinks open, as a graph that calibrates nothing: its
+// first picture comes when its calibration is complete. Program's copy of a ten-bit panorama is prepared
+// by the sinks as they go up, for every pipeline of a stage (PanoramaCopy.h).
+//
 // Every other sink, a sink bin behind a demux and a browser's transports are refused by name. The mask's
 // bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b, 31b and 31f.
+//
+// The run's last record has one line before it where the run's stitcher dropped pairs under a turn (unit
+// 30c): `HSTREAM_AMD_ROTATION status=dropped pairs=N`, as the AMD launcher says it.
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b, 30b, 30c, 31b and 31f.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -54,6 +68,7 @@
 #include "src/apps/hstream-cli/amd_sides/EncoderLimits.h"
 #include "src/apps/hstream-cli/amd_sides/FakeSinks.h"
 #include "src/apps/hstream-cli/amd_sides/MonitorSound.h"
+#include "src/apps/hstream-cli/amd_sides/PanoramaCopy.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
@@ -61,7 +76,9 @@
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
+#include "src/apps/hstream-cli/amd_sides/SelectionWatch.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
+#include "src/apps/hstream-cli/amd_sides/TurnedOutput.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 using hm::application::amd::SayUnsupported;
@@ -70,8 +87,15 @@ namespace {
 std::atomic<bool> realtime_render_playback{false};
 
 // The sinks of an instance with archives: what the launch gives them is read from the context the bin
-// belongs to, that context's resolved document and the launch's device.
-absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* configs, NvDsSinkBin* bin, guint index) {
+// belongs to, that context's resolved document and the launch's device. `open` is whether the graph's
+// outputs are (CalibrationRecord.h, OutputsOf): a graph that is retired for the calibration it prepares has
+// them closed.
+absl::Status MakeArchiveSinksOfTheLaunch(
+    guint count,
+    NvDsSinkSubBinConfig* configs,
+    NvDsSinkBin* bin,
+    guint index,
+    bool open) {
   using namespace hm::application::amd;
   HmApp* context = ContextOf(bin);
   if (!context)
@@ -89,8 +113,10 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
   // archives, as the AMD launcher loads its archives' map only where it encodes: the load resolves the map's
   // settings itself, and loads nothing where they turn the map off. An instance that writes none loads no
   // map; its settings are resolved alone, so that settings that do not resolve are refused there too.
+  // A closed instance loads none either: the map is the game's, of the calibration the graph is about to
+  // make again, and nothing of it is drawn. The graph that replaces this one loads it.
   std::shared_ptr<const ArchiveRinkMap> rink_map;
-  if (archives) {
+  if (archives && open) {
     const auto loaded = LoadArchiveRinkMap(document);
     if (!loaded.ok())
       return loaded.status();
@@ -117,6 +143,11 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
   if (!node.ok())
     return node.status();
   launch->encoders = DeviceArchiveEncoders(*node);
+  launch->closed = !open;
+  // Program's copy of a ten-bit panorama, where the context's stitcher bin makes one: asked as the sinks go
+  // up, when that bin stands. The context outlives its pipelines, and the record is read on the thread that
+  // changes the pipeline's state, which is the one that builds it.
+  launch->going_up = [stitcher = &context->pipeline.hmstitcher_bin] { return PreparePanoramaCopy(*stitcher); };
   // The AMD launcher's own bitrate key, where it decides an archive's bitrate: written into the sink before
   // the archive's settings are made of it, or refused as the launcher's output refuses a number its encoder
   // does not take (ArchiveBitrate.h, unit 31b).
@@ -149,8 +180,12 @@ void destroy_sink_bin(void) {
   // The pipeline has stopped: a run whose end reached the sinks says its last record, once, where the
   // stage has not failed. The application stops a failed stage's sources as it stops any other's
   // (stop_pipeline_gracefully), and their end can come out before the pipeline is down. What was kept of
-  // an instance's archives is forgotten. Nothing here can fail a run: its status is said already.
-  hm::application::amd::run::SayComplete(hm::application::amd::StageEndedWell());
+  // an instance's archives is forgotten. Nothing here can fail a run: its status is said already. The
+  // pairs the run's stitcher dropped under a turn are said with the last record, ahead of it: the watch
+  // that counted them stands until the sources are let go, which the application does after this.
+  const auto turned = hm::application::amd::turned::OfTheRun();
+  hm::application::amd::run::SayComplete(
+      hm::application::amd::StageEndedWell(), turned ? turned->DroppedRecord() : std::string());
   hm::application::amd::ForgetLaunchArchiveSinks();
 }
 
@@ -160,23 +195,22 @@ gboolean create_demux_sink_bin(guint, NvDsSinkSubBinConfig*, NvDsSinkBin*, guint
 }
 
 gboolean create_sink_bin(guint count, NvDsSinkSubBinConfig* configs, NvDsSinkBin* bin, guint index) {
-  // An instance with an archive is the archives'; any other is the sink's that discards, which refuses
-  // every other type by name. A graph that prepares a stitching calibration discards (unit 30a): the
-  // passes of a mask of a selected time have one such sink by the application's own shaping, and a graph
-  // that calibrates and is kept or made again with an archive or a preview on it is the plan's unit 30b.
-  // The start-up refuses that launch before its game is claimed where it can see it; this is for the one
-  // it could not see, a game the configurator finds stale.
-  // A player scan's graph discards too (unit 31f): a graph is a scan's only with the one sink that discards
+  // An instance with an archive or a render sink is the archives'; any other is the sink's that discards,
+  // which refuses every other type by name. The passes of a mask of a selected time have one such sink by
+  // the application's own shaping (unit 30a). A graph that calibrates with an archive or a render sink on
+  // it has the archives' sinks (unit 30b): closed where the graph is retired for its calibration and made
+  // again, open where the application keeps it, by the record the sources' side said when it began the
+  // graph (CalibrationRecord.h, OutputsOf).
+  // A player scan's graph discards (unit 31f): a graph is a scan's only with the one sink that discards
   // which the application's shaping of a scan's line leaves it, so this refusal has no launch to meet.
   using hm::application::amd::calibration::Record;
   const bool writes_or_shows = bin && hm::application::amd::HasArchiveSink(count, configs, index);
   const Record record = hm::application::amd::calibration::RecordOfTheGraph();
-  const char* const refused = !writes_or_shows || record == Record::kPlays ? nullptr
-      : record == Record::kScans ? "an archive or a preview on a player scan's graph"
-                                 : "an archive or a preview on a graph that calibrates its stitching";
-  const absl::Status made = refused ? hm::application::amd::Unsupported("create_sink_bin", refused)
-      : writes_or_shows             ? MakeArchiveSinksOfTheLaunch(count, configs, bin, index)
-                                    : hm::application::amd::MakeFakeSinks(count, configs, bin, index);
+  const hm::application::amd::calibration::Outputs outputs = hm::application::amd::calibration::OutputsOf(record);
+  const absl::Status made = writes_or_shows && record == Record::kScans
+      ? hm::application::amd::Unsupported("create_sink_bin", "an archive or a preview on a player scan's graph")
+      : writes_or_shows ? MakeArchiveSinksOfTheLaunch(count, configs, bin, index, outputs.open)
+                        : hm::application::amd::MakeFakeSinks(count, configs, bin, index);
   if (made.ok())
     return TRUE;
   // A refusal is its own sentence; anything else names the function it stopped.
@@ -255,6 +289,17 @@ gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser) {
     std::fputs("A seek is not taken in a player scan's graph\n", stderr);
     return FALSE;
   }
+  // Nor while the scoreboard's selection is pending (SelectionWatch.h, unit 30d): the selector's page is
+  // open, or the first picture of a launch that asks for the corners there is still owed. The shared cropper
+  // holds its process lock for as long as its operator takes, a seek's flush would wait for that lock, and
+  // the application would say the seek failed when its own time ran out and end the run once the operator
+  // had answered. The AMD launcher refuses such a seek too, in a word of its own.
+  using hm::application::amd::SelectionWatch;
+  if (const char* why =
+          SelectionWatch::WhyNoSeek(SelectionWatch::OfTheRun().Now(hm::application::amd::run::PicturesOut()))) {
+    std::fputs(why, stderr);
+    return FALSE;
+  }
   // While the process's pause stands the cameras are held, and a seek's new source would be held with
   // them until its seek ran out. This question is the one place a seek can be turned down, and its answer
   // has one word for every reason: why is said here, once a seek, because the application asks no further
@@ -270,6 +315,16 @@ gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser) {
   // into the sink that discards alone has no such output, and a seek behind that sink's end is taken.
   if (hm::application::amd::RunSeek::OfTheRun().EndAtAParty()) {
     std::fputs("A seek is not taken once the stream's end has reached an output: the run is ending\n", stderr);
+    return FALSE;
+  }
+  // Nor while the stitched output is being turned (unit 30c): the stitcher was given an epoch of another
+  // output, and that output's first frame has not left it. Its worker makes the output's rink mask until
+  // then, and the first picture of a seek's new place would wait behind the mask.
+  if (const auto turned = hm::application::amd::turned::OfTheRun(); turned && turned->Pending()) {
+    std::fputs(
+        "A seek is not taken while the stitched output is being turned: the turned output's first frame has not "
+        "left the stitcher\n",
+        stderr);
     return FALSE;
   }
   return TRUE;

@@ -5,12 +5,10 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <exception>
 #include <string_view>
 
-#include "hstream/src/libs/common/ConfigPath.h"
-#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 
 namespace hm::application::amd {
 namespace {
@@ -170,28 +168,32 @@ std::optional<std::string> JobLineRefused(
   return std::nullopt;
 }
 
+std::optional<std::string> JobNotPlayedYet(
+    const std::string& game, bool turns, bool calibrates, const std::string& why) {
+  if (turns)
+    return "an encode job that would turn the saved output: " + game + " (" + why +
+        "): a job plays the saved output at its own rotation";
+  if (calibrates)
+    return "an encode job of a game that would be calibrated first: " + game + " (" + why +
+        "): a job plays a saved calibration";
+  return std::nullopt;
+}
+
 std::optional<std::string> JobsScoreboardNotPlayed(const ProgramLaunch& launch) {
   const std::string flag = std::string("--") + kJobFlag;
-  // The board's own camera first, as the line's own question has it: it supplies the picture and needs no
-  // corners. A switch that does not read is that question's to refuse.
-  try {
-    if (const auto camera = get_node(launch.configuration.values, "rink.scoreboard.camera");
-        camera && (*camera)["enabled"].as<bool>())
-      return "an encode job with a scoreboard from its own camera (" + flag +
-          " with rink.scoreboard.camera.enabled): the one application plays no scoreboard's camera yet";
-  } catch (const std::exception&) {
+  // The launch's use of a scoreboard as the start-up reads it of every line: the board's own camera first,
+  // which supplies the picture and needs no corners; then whether the cropper will find corners, the
+  // launch's own or the game's own file's. A use that does not read is the line's own question's to refuse.
+  const auto use = ReadScoreboardUse(launch);
+  if (!use.ok())
     return std::nullopt;
-  }
-  // Corners nobody has chosen, by the launcher's resolver: the launch draws or reads a board, and its
-  // settings resolve to no corners.
-  try {
-    const auto unselected = hm::program::ProgramScoreboardUnselected(launch.configuration);
-    if (unselected.ok() && *unselected)
-      return "an encode job that would ask for its scoreboard's corners (" + flag +
-          "; the launch draws or reads a scoreboard and " + launch.game.filename().string() +
-          " has no saved corners): a job runs with nobody to choose them";
-  } catch (const std::exception&) {
-  }
+  if (use->camera)
+    return "an encode job with a scoreboard from its own camera (" + flag +
+        " with rink.scoreboard.camera.enabled): the one application plays no scoreboard's camera yet";
+  if (use->unselected)
+    return "an encode job that would ask for its scoreboard's corners (" + flag +
+        "; the launch draws or reads a scoreboard and " + launch.game.filename().string() +
+        " has no saved corners): a job runs with nobody to choose them";
   return std::nullopt;
 }
 

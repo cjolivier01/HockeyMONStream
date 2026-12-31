@@ -189,7 +189,7 @@ def main(arguments):
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
             accepted(case, True, "the one application held to the launcher", launcher=True)
-        expect(len(module.CASES) == 15, "fifteen cases")
+        expect(len(module.CASES) == 16, "sixteen cases")
 
         both = (False, True)
         status, claim, process = ("the finalizer's status",), ("claimed",), ("a process is left",)

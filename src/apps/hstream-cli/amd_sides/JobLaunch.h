@@ -32,8 +32,9 @@
 //   the job's telemetry is resolved as a managed run's is (Configurator::configure_job_telemetry), which a
 //   managed run without the flag asks too.
 //
-// So a job is the managed run the start-up read, or narrower, and never wider. Four things make it another
-// launch, and each is held here by the line's own words and the environment, refused by its name:
+// So a job of a game that plays is the managed run the start-up read, or narrower, and never wider. Four
+// things make it another launch, and each is held here by the line's own words and the environment, refused
+// by its name:
 //
 //   the flag beside a benchmark's flag, the frames' materialization or a player scan's words. The first two
 //   the application's own parser refuses, in the sentences said here; a scan writes its report and no archive;
@@ -180,14 +181,32 @@ std::optional<std::string> JobLineRefused(
     char* argv[],
     const std::function<const char*(const char*)>& variable = {});
 
+// A job is played of a game that plays. What a launch with the job's flag does that no launch with it has
+// played, as the words of a refusal; nothing for a launch that neither turns nor calibrates. `game` is the
+// game's name, `turns` and `calibrates` what the start-up sees of the launch (CalibrationLaunch.h,
+// SeeCalibration; TurnedLaunch.h), `why` its few words for it.
+//
+// Without the flag a managed run that calibrates goes on, and so does a launch that turns the saved output.
+// With it the application's configurator shapes every stage's sinks by the flag
+// (Configurator::configure_encode_job, which switches off every sink that is no file encoder, in the passes
+// of a calibration as in the launch's own graph), and the application never takes the settings' pace for a
+// job, by which a graph that calibrates is kept or made again. No launch has played either:
+//
+//   "an encode job that would turn the saved output: GAME (WHY): a job plays the saved output at its own
+//   rotation", asked first: a launch that turns writes its game whether it calibrates or not;
+//
+//   "an encode job of a game that would be calibrated first: GAME (WHY): a job plays a saved calibration".
+std::optional<std::string> JobNotPlayedYet(
+    const std::string& game, bool turns, bool calibrates, const std::string& why);
+
 struct ProgramLaunch;
 
 // A job's scoreboard, on Program's line; the panorama's draws and reads none. A board that is drawn at saved
 // corners and a board that is read with a layout are played by a job as by every line into archives (unit
 // 26): the job's archives are its managed run's, and a job that reads a board keeps the readings' timeline,
 // which its run publishes as one file more. Two uses are not played, and each is refused by the job's name
-// for a resolved launch, by the AMD launcher's own resolver and the launch's settings; nothing for any other
-// launch:
+// for a resolved launch, by the start-up's reading of a launch's scoreboard (ScoreboardLaunch.h,
+// ReadScoreboardUse: what the cropper will find decides whether it asks); nothing for any other launch:
 //
 //   "an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled):
 //   the one application plays no scoreboard's camera yet";
@@ -197,8 +216,8 @@ struct ProgramLaunch;
 //   opens the selector's page at the first picture of such a launch and waits for its operator, with no
 //   deadline, and a job runs under a finalizer.
 //
-// Nothing where the resolver refuses the launch's settings or the camera's switch does not read: that is the
-// line's own question's to say, in the launcher's words.
+// Nothing where that reading refuses the launch's settings: that is the line's own question's to say, in
+// the launcher's words.
 std::optional<std::string> JobsScoreboardNotPlayed(const ProgramLaunch& launch);
 
 } // namespace hm::application::amd

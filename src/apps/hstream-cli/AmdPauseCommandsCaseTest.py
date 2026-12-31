@@ -127,7 +127,7 @@ def main():
         for case in module.CASES:
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
-        expect(len(module.CASES) == 16, "sixteen cases")
+        expect(len(module.CASES) == 17, "seventeen cases")
         # An application that reads its input before its first pair, as one does where the graph does not
         # wait for its first picture: the pause in the input at the launch holds the first picture.
         accepted("pause_before_first", True, "an application that reads its input before its first pair",
@@ -161,6 +161,10 @@ def main():
                 ("second_pause_late", "pause_twice", True, ("the run did not end at its stop",)),
                 ("key_plays_on", "key_pause", True, (paused,)),
                 ("key_refused", "key_pause", True, ("the key was refused",)),
+                # A stop behind the key's pause, with no resume between: the run ends well all the same.
+                ("key_plays_on", "key_pause_quit", True, (paused,)),
+                ("key_refused", "key_pause_quit", True, ("the key was refused",)),
+                ("key_stop_fails", "key_pause_quit", True, ("the status", "70")),
                 # The keys between two branches' ends. A bin that drops the end a branch says again never says
                 # its own: the run has to be told to end, and fails. Branches that end at once leave the keys
                 # nothing to fall between, and so does a run that does not say what its bin is given: the line

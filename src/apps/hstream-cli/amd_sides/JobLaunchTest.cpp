@@ -532,12 +532,36 @@ void TestTheApplicationsStatements(const char* configurator, const char* applica
 }
 } // namespace
 
+// A job that is not played yet (JobNotPlayedYet): one that turns the saved output, asked first, and one the
+// start-up sees calibrate, each with the start-up's words for what it sees; nothing for a job that plays.
+void TestAJobNotPlayedYet() {
+  Expect(!amd::JobNotPlayedYet("game", false, false, ""), "a job of a game that plays is asked nothing more");
+  Expect(!amd::JobNotPlayedYet("game", false, false, "words that say nothing"), "whatever the words");
+  const auto calibrates = amd::JobNotPlayedYet("game", false, true, "no saved rink mask");
+  Expect(
+      calibrates == std::optional<std::string>(
+                        "an encode job of a game that would be calibrated first: game (no saved rink mask): a job "
+                        "plays a saved calibration"),
+      "a job the start-up sees calibrate: " + calibrates.value_or("nothing"));
+  const auto turns = amd::JobNotPlayedYet("game", true, false, "the saved output is of another rotation");
+  Expect(
+      turns == std::optional<std::string>(
+                   "an encode job that would turn the saved output: game (the saved output is of another rotation): "
+                   "a job plays the saved output at its own rotation"),
+      "a job that turns the saved output: " + turns.value_or("nothing"));
+  const auto both = amd::JobNotPlayedYet("game", true, true, "a turn that makes its mask");
+  Expect(
+      both && both->rfind("an encode job that would turn the saved output: game (a turn that makes its mask)", 0) == 0,
+      "a job that turns and calibrates is refused for the turn: " + both.value_or("nothing"));
+}
+
 int main(int argc, char* argv[]) {
   if (argc != 3) {
     std::cerr << "usage: " << argv[0] << " configurator.cpp PipelineApp.cpp" << std::endl;
     return 2;
   }
   TestTheFlag();
+  TestAJobNotPlayedYet();
   TestTheLaunchersReading();
   TestTheStitchedOnlyJob();
   TestTheLine();

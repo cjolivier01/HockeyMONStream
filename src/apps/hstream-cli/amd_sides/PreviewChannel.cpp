@@ -1,12 +1,11 @@
 // One channel of the preview of the one application on AMD (PreviewChannel.h).
-// docs/gpu-backend-one-application-plan.md, units 28, 29 and 29b.
+// docs/gpu-backend-one-application-plan.md, units 28, 28b, 29 and 29b.
 #include "src/apps/hstream-cli/amd_sides/PreviewChannel.h"
 
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
-#include <system_error>
-#include <thread>
+#include <cstring>
 
 #include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
@@ -21,33 +20,25 @@ struct Layers {
   bool players = false, play = false, rink = false;
 };
 
-// What stands behind a channel whose output could not be opened: it takes the branch's pictures as an
-// output does, on a thread of its own, and drops them, so that the branch holds nobody up and ends with its
-// stream. It shows nothing, and answers every question as an output that has failed.
-class Dropping final : public PreviewOutput {
+// What stands behind a channel that has failed: one whose output could not be opened, or whose branch
+// failed behind an output that had opened. Nothing reads the channel's branch then: the channel takes its
+// pictures and its stream's events off the stream at its entry and answers the stream's end itself
+// (AtEntry, Channel::AtEnd), so that the branch holds nobody up and ends with its stream, whatever became
+// of the element an output reads. An output's thread that cannot go on ends that element, as the AMD
+// launcher's does within its opening and after it, and an ended one refuses every picture and every event
+// behind it, the stream's end among them (program/ProgramHandoffSink.h). This shows nothing, and answers
+// every question as an output that has failed.
+class Failed final : public PreviewOutput {
  public:
-  // Where its thread cannot be made it reads nothing (Reads), and answers all the same.
-  static std::unique_ptr<Dropping> Make(GstElement* handoff, absl::Status why) {
-    auto dropping = std::unique_ptr<Dropping>(new Dropping(handoff, std::move(why)));
-    try {
-      dropping->thread_ = std::thread([made = dropping.get()] { made->Run(); });
-    } catch (const std::system_error&) {
-      // No thread could be started: the channel takes the branch's pictures itself (Reads).
-    }
-    return dropping;
-  }
-  ~Dropping() override {
-    // One that reads is given up and waited for; one that never read has no thread to wait for.
-    if (thread_.joinable()) {
-      Cancel();
-      thread_.join();
-    }
-    gst_object_unref(handoff_);
-  }
+  // `lead` stands before the reason in what is refused: the words an output of the launcher's refuses with
+  // once it has failed, for a reason that does not say so itself.
+  explicit Failed(absl::Status why, std::string lead = {}) : lead_(std::move(lead)), why_(std::move(why)) {}
 
-  // Whether a thread of its own takes what the element hands over.
-  bool Reads() const {
-    return thread_.joinable();
+  // Why, said more exactly: by the error of the element that failed, which can come a moment after a
+  // picture's refusal or after another element's error (Channel::ChildFailed).
+  void Because(absl::Status why) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    why_ = std::move(why);
   }
 
   std::pair<int, int> Size() const override {
@@ -60,10 +51,15 @@ class Dropping final : public PreviewOutput {
     return false;
   }
   absl::Status Failure() override {
+    std::lock_guard<std::mutex> lock(mutex_);
     return why_;
   }
+  // It draws nothing, so it has nothing of the layers to refuse: the channel keeps what it was asked for,
+  // and whoever set the layers reads them back. The application sets a selection on every channel's sink or
+  // on none (PipelineApp.cpp, apply_preview_overlay_state): a refusal here would take the selection from
+  // Program's preview as well.
   absl::Status SetLayers(bool, bool, const PreviewRinkMask*, const std::string&) override {
-    return Refusal();
+    return absl::OkStatus();
   }
   absl::StatusOr<hm::program::PreviewFrameCapture> Capture(size_t, std::optional<hm::preview::CaptureMetadata>*)
       override {
@@ -85,54 +81,29 @@ class Dropping final : public PreviewOutput {
   absl::StatusOr<PreviewDraws> Drawn() override {
     return PreviewDraws{};
   }
-  // It has no work to retire and no timeline: the flush passes through the element it reads, and it drops
-  // the new place's pictures as it dropped the old one's.
+  // It has no work to retire and no timeline: the channel takes the new place's pictures off the stream
+  // as it took the old one's.
   absl::Status BeginSeek(uint32_t) override {
     return absl::OkStatus();
   }
   absl::Status SetFirstPair(GstClockTime) override {
     return absl::OkStatus();
   }
-  // It makes nothing that has to be whole: its thread ends with the stream, or when it is given up.
+  // It makes nothing that has to be whole, and holds nothing that has to be given up.
   absl::Status Finish() override {
     return absl::OkStatus();
   }
-  // Ending what the element hands over is said once by the element itself, however often it is asked.
-  void Cancel() override {
-    cancelled_.store(true);
-    hm::program::EndProgramHandoff(handoff_, GST_FLOW_FLUSHING);
-  }
+  void Cancel() override {}
 
  private:
-  Dropping(GstElement* handoff, absl::Status why)
-      : handoff_(GST_ELEMENT(gst_object_ref(handoff))), why_(std::move(why)) {}
-
   absl::Status Refusal() const {
-    return absl::FailedPreconditionError("The preview has failed: " + std::string(why_.message()));
+    std::lock_guard<std::mutex> lock(mutex_);
+    return absl::FailedPreconditionError(lead_ + std::string(why_.message()));
   }
 
-  void Run() {
-    for (;;) {
-      GstMiniObject* item = nullptr;
-      const GstFlowReturn flow = hm::program::WaitProgramHandoff(handoff_, &item);
-      if (!item) {
-        // A wake is no end: given up, or the element itself has ended what it hands over.
-        if (flow != GST_FLOW_FLUSHING || cancelled_.load())
-          return;
-        continue;
-      }
-      // The stream's end, in order: nothing comes behind it.
-      const bool end = GST_IS_EVENT(item) && GST_EVENT_TYPE(GST_EVENT_CAST(item)) == GST_EVENT_EOS;
-      gst_mini_object_unref(item);
-      if (end)
-        return;
-    }
-  }
-
-  GstElement* const handoff_;
-  const absl::Status why_;
-  std::atomic<bool> cancelled_{false};
-  std::thread thread_;
+  const std::string lead_;
+  mutable std::mutex mutex_;
+  absl::Status why_;
 };
 
 // What a channel keeps besides its element's children.
@@ -175,6 +146,12 @@ class Channel {
   guint Drawing() {
     std::lock_guard<std::mutex> lock(mutex_);
     return drawing_;
+  }
+
+  // Whether the Rink layer is asked for.
+  bool WantsRink() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return wanted_.rink;
   }
 
   // The layers were set: the output draws them from its next picture on. One it refuses them is put back
@@ -301,9 +278,13 @@ class Channel {
     // read behind the letting go, and the picture it waits for is on its way. Played on a Radeon by the
     // capture's test (AmdPreviewCaptureTest.py, `capture_behind_seek_ns`): a capture sent with a seek is
     // made, of the new place, within a second of its timeline's start.
+    //
+    // A channel that has failed takes no picture, of the new place or of any: its capture has none to wait
+    // for, and says at once that the preview has failed, whether the capture came behind the failure or
+    // was waiting when the branch failed.
     if (Output()) {
       const gint64 until = g_get_monotonic_time() + static_cast<gint64>(wait / GST_USECOND);
-      while (awaited_.load() && g_get_monotonic_time() < until)
+      while (awaited_.load() && !Unread() && g_get_monotonic_time() < until)
         g_usleep(2 * G_TIME_SPAN_MILLISECOND);
     }
     std::lock_guard<std::mutex> calls(calls_);
@@ -405,6 +386,12 @@ class Channel {
     const absl::StatusOr<bool> held = HoldOutput(PausedFor::kProcess, true);
     if (!held.ok())
       return held.status();
+    // An output that had nothing to pause where its sink has handed it the stream's end has read that end:
+    // it draws what it holds on its own thread, each picture against a deadline of its own, which a stopped
+    // process would run out. It is waited for, as the sinks' bin waits for an output that is being finished
+    // when a pause comes (ArchiveSinks.cpp, Pause): nothing of it is left then that a stop could meet.
+    if (!*held)
+      FinishBehindTheEnd();
     return true;
   }
 
@@ -545,7 +532,8 @@ class Channel {
       // element goes down.
       std::unique_lock<std::mutex> lock(mutex_);
       changed_.wait(lock, [this] { return !process_paused_ || stopped_; });
-      if (stopped_)
+      // Nor does a channel whose branch failed before its first picture came (ChildFailed).
+      if (stopped_ || failed_)
         return;
       // Nor between a seek's beginning and the end of its flush (BeginSeek): the picture that asks is the
       // old place's, and the flush takes it back. It goes on to the sink, where no output reads, and
@@ -568,16 +556,20 @@ class Channel {
       output = std::move(*opened);
     } else {
       failure = "The preview of " + name_ + " could not be opened: " + std::string(opened.status().message());
-      std::unique_ptr<Dropping> dropping = Dropping::Make(handoff_, absl::Status(opened.status().code(), failure));
-      // Where no thread could be made to read the branch, its pictures are taken off the stream at the
-      // entry (AtEntry). The handoff is not ended for it: an ended handoff answers every picture with its
-      // end, the queue hands that up, and a tee that is answered so by one branch stops them all. The
-      // stream's events still reach the sink, which keeps them for a reader up to its bound.
-      if (!dropping->Reads())
-        unread_.store(true, std::memory_order_release);
-      output = std::move(dropping);
+      // Nobody reads the branch from here on. Its pictures, this one first, and its stream's events are
+      // taken off the stream at the entry (AtEntry), and the channel answers the stream's end itself
+      // (AtEnd): nothing more is asked of the sink an output would have read. An opener that
+      // failed on a thread of its own has ended that sink, and an ended one answers every picture with
+      // its end, which the queue hands up, and a tee that is answered so by one branch stops them all; it
+      // takes no event either, so the stream's end would never be said, and a pipeline waits for the end
+      // of every sink it has.
+      unread_.store(true, std::memory_order_release);
+      output = std::make_unique<Failed>(absl::Status(opened.status().code(), failure), "The preview has failed: ");
     }
-    bool stopped;
+    // The output that opened, where one did.
+    PreviewOutput* const made = failure.empty() ? output.get() : nullptr;
+    bool stopped, broken = false;
+    std::function<void()> tell;
     {
       std::lock_guard<std::mutex> calls(calls_);
       {
@@ -585,14 +577,24 @@ class Channel {
         owned_ = std::move(output);
         output_ = owned_.get();
         failed_ = !failure.empty();
+        // An error of the branch that came while the output opened was left to the opening (ChildFailed):
+        // an output that opened all the same has failed with it.
+        if (made && !during_opening_.ok()) {
+          BreakWith(std::move(during_opening_));
+          tell = armed_;
+          broken = true;
+        } else {
+          unexplained_ = false;
+        }
+        during_opening_ = absl::OkStatus();
         stopped = stopped_;
       }
-      if (output_ && failure.empty() && !stopped)
-        GiveKept(output_);
+      if (made && !broken && !stopped)
+        GiveKept(made);
     }
     // The element went down meanwhile: what was opened is given up at once.
-    if (stopped && output_)
-      output_->Cancel();
+    if (stopped && made)
+      made->Cancel();
     opened_.store(true, std::memory_order_release);
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -601,6 +603,95 @@ class Channel {
     changed_.notify_all();
     if (!failure.empty())
       GST_ELEMENT_ERROR(element_, RESOURCE, OPEN_WRITE, ("%s", failure.c_str()), (nullptr));
+    if (broken) {
+      SayOwnEnd();
+      if (tell)
+        tell();
+    }
+  }
+
+  // An error of one of the element's children: the channel's branch has failed. An output of the AMD
+  // launcher's says so through the sink it reads, which it ends where its own thread cannot go on (caps it
+  // cannot take, a frame without its metadata), and that sink says so by itself where it is given more
+  // events than it keeps for a reader (program/ProgramHandoffSink.h); an ended sink refuses what comes.
+  // The run plays on without the channel, as it does without one whose output could not be opened.
+  //
+  // On whichever thread said the error, the output's own among them, which a call into the output can be
+  // waiting for: nothing is asked of the output here, and the lock of the calls is not taken.
+  //
+  // Program's channel has no branch of its own: what stands in it is its lender's, and an error there is
+  // the run's, as before.
+  void ChildFailed(GstMessage* message) {
+    if (!handoff_)
+      return;
+    GError* error = nullptr;
+    gchar* detail = nullptr;
+    gst_message_parse_error(message, &error, &detail);
+    std::string why = error ? error->message : "its branch failed";
+    // What the element added to its error stands behind the place the error was raised at, on the lines
+    // that follow it.
+    const char* added = detail ? std::strstr(detail, ":\n") : nullptr;
+    if (added && added[2] != '\0')
+      why += std::string(": ") + (added + 2);
+    g_clear_error(&error);
+    g_free(detail);
+    absl::Status failure = absl::InternalError("The preview of " + name_ + " has failed: " + why);
+    // The error of the sink the output reads holds the output's own words. A picture's refusal, and the
+    // error of another child (the queue's, where a picture is refused behind the stream's end), can come
+    // before it: the reason stays open to the sink's error until that has come.
+    const bool sinks = GST_MESSAGE_SRC(message) == GST_OBJECT_CAST(handoff_);
+    std::function<void()> tell;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (stopped_)
+        return;
+      if (failed_) {
+        if (unexplained_ && broken_) {
+          broken_->Because(std::move(failure));
+          unexplained_ = !sinks;
+        }
+        return;
+      }
+      // An opening is under way and answers for itself. Where it opens an output all the same, that output
+      // has failed with this (AtPicture).
+      if (opening_ > 0 && !owned_) {
+        if (during_opening_.ok() || unexplained_) {
+          during_opening_ = std::move(failure);
+          unexplained_ = !sinks;
+        }
+        return;
+      }
+      BreakWith(std::move(failure));
+      unexplained_ = !sinks;
+      tell = armed_;
+    }
+    SayOwnEnd();
+    if (tell)
+      tell();
+  }
+
+  // The branch behind the entry refused a picture by itself (EntryChain): the channel has failed, and
+  // whoever pushed the picture is answered that it was taken. The error of the element that refused says
+  // why, where one comes (ChildFailed). False where the element is going down: what its children answer
+  // then is the pipeline's own stop.
+  bool Refused(GstFlowReturn flow) {
+    std::function<void()> tell;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (stopped_)
+        return false;
+      if (failed_)
+        return true;
+      const std::string refusal = gst_flow_get_name(flow);
+      BreakWith(
+          absl::InternalError("The preview of " + name_ + " has failed: its branch refused a picture: " + refusal));
+      unexplained_ = true;
+      tell = armed_;
+    }
+    SayOwnEnd();
+    if (tell)
+      tell();
+    return true;
   }
 
   // A message of one of the element's children: the sink the output reads from says that it has handled the
@@ -619,6 +710,44 @@ class Channel {
       handed_ = true;
   }
 
+  // The stream's end is at the entry. Where an output reads the branch the end goes on to the sink, and
+  // the channel keeps its number: a branch that fails with the end inside it says that end no more, and
+  // the channel then answers it (BreakWith). Where nobody reads, the end goes no further (AtEntry) and is
+  // answered here, in the place of the sink an output would have read, which may be one that was ended:
+  // said to the element's own bin under that sink's name, so that the element does with it what it does
+  // with any end its sink says (EndSaidBy, and GStreamer's bin behind it). The end is kept, and said again
+  // each time the element plays again after a wait (SayOwnEnd); a flush at the entry takes it back
+  // (Flushed). True where the channel answered the end.
+  bool AtEnd(GstEvent* event) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (!Unread()) {
+        end_passed_ = gst_event_get_seqnum(event);
+        return false;
+      }
+      own_end_ = gst_event_get_seqnum(event);
+    }
+    SayOwnEnd();
+    return true;
+  }
+
+  // Says the end the channel answered itself, where it keeps one: when the end comes, and again when the
+  // element plays again, as a sink at its end says it again when its pipeline plays. GStreamer's bin lets
+  // go of every end it kept on its way to PAUSED and needs each again before it says its own (unit 26c).
+  // Nothing of the channel's is locked while the message is posted.
+  void SayOwnEnd() {
+    std::optional<guint32> number;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      number = own_end_;
+    }
+    if (!number || !handoff_)
+      return;
+    GstMessage* end = gst_message_new_eos(GST_OBJECT_CAST(handoff_));
+    gst_message_set_seqnum(end, *number);
+    gst_element_post_message(handoff_, end);
+  }
+
   // Whether the sink has handed the output the stream's end, and no flush has taken it back.
   bool EndHanded() {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -629,10 +758,19 @@ class Channel {
   // it is over (`over`: the flush's stop), a seek's flush is: an end the sink says from here is the new
   // place's.
   void Flushed(bool over) {
+    flushing_.store(!over, std::memory_order_release);
     std::lock_guard<std::mutex> lock(mutex_);
     handed_ = false;
+    own_end_.reset();
+    end_passed_.reset();
     if (over)
       seek_flushing_ = false;
+  }
+
+  // Whether a flush of the stream's is under way at the entry: its start has passed the entry and its stop
+  // has not.
+  bool Flushing() const {
+    return flushing_.load(std::memory_order_acquire);
   }
 
   // Going down. No output opens any more, and a picture that waited for the resume of a paused process
@@ -642,7 +780,7 @@ class Channel {
   // one: the pipeline's first step down takes the sink out of PLAYING, a sink that does not play keeps an
   // end until it plays again, and an output asked to finish by that end would be waited for without one.
   void GiveUp() {
-    bool finish;
+    bool ended, finish;
     {
       std::unique_lock<std::mutex> lock(mutex_);
       if (stopped_)
@@ -651,15 +789,19 @@ class Channel {
       changed_.notify_all();
       changed_.wait(lock, [this] { return opening_ == 0; });
       // A paused output reads nothing, its stream's end included: it cannot finish.
-      finish = handed_ && !output_paused_;
+      ended = handed_ && !output_paused_;
+      // Nor can one whose branch failed behind it: the end it would wait for was the channel's to answer,
+      // and never came to it.
+      finish = ended && !broken_;
     }
     std::lock_guard<std::mutex> calls(calls_);
     PreviewOutput* output = owned_.get();
     if (!output)
       return;
-    if (finish)
+    // One that a pause of the process waited for has finished already (FinishBehindTheEnd).
+    if (finish && !finished_)
       (void)output->Finish();
-    KeepTheEnd(output, finish);
+    KeepTheEnd(output, ended);
     if (!finish)
       output->Cancel();
   }
@@ -667,12 +809,14 @@ class Channel {
   // Gone down: the children have stopped, and the channel's own output goes.
   void Retire() {
     std::unique_ptr<PreviewOutput> output;
+    std::unique_ptr<Failed> answer;
     {
       std::lock_guard<std::mutex> calls(calls_);
       std::lock_guard<std::mutex> lock(mutex_);
-      if (owned_)
+      if (owned_ || broken_)
         output_ = nullptr;
       output = std::move(owned_);
+      answer = std::move(broken_);
     }
   }
 
@@ -681,8 +825,8 @@ class Channel {
     return stopped_;
   }
 
-  // Whether the channel's pictures go no further than its entry: its output could not be opened, and no
-  // thread could be made to read the branch in an output's place.
+  // Whether the channel's stream goes no further than its entry: its output could not be opened, or its
+  // branch failed behind an output that had opened, and nobody reads the branch in an output's place.
   bool Unread() const {
     return unread_.load(std::memory_order_acquire);
   }
@@ -729,6 +873,38 @@ class Channel {
   PreviewOutput* Output() {
     std::lock_guard<std::mutex> lock(mutex_);
     return output_;
+  }
+
+  // The channel's own output has been handed the stream's end and is not paused: it is let finish, which
+  // lasts as long as it takes to draw what it holds, each picture against the output's own deadline. An
+  // element that goes down meanwhile finishes or gives up its output itself (GiveUp).
+  void FinishBehindTheEnd() {
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      output = handed_ && !output_paused_ && !stopped_ && !finished_ && !broken_ ? owned_.get() : nullptr;
+    }
+    if (!output)
+      return;
+    (void)output->Finish();
+    std::lock_guard<std::mutex> lock(mutex_);
+    finished_ = true;
+  }
+
+  // The channel's branch has failed behind its entry. With `mutex_` held. From here an answer of the
+  // channel's own stands in the output's place. An output that had opened stays the channel's until the
+  // element has gone down, where it is given up and not asked to finish: it reads no end. The channel's
+  // stream goes no further than its entry, no output opens any more, and an end that passed the entry
+  // while an output read is the channel's to answer: the caller says it once the lock is let go (SayOwnEnd).
+  void BreakWith(absl::Status why) {
+    failed_ = true;
+    broken_ = std::make_unique<Failed>(std::move(why));
+    output_ = broken_.get();
+    opened_.store(true, std::memory_order_release);
+    unread_.store(true, std::memory_order_release);
+    if (end_passed_)
+      own_end_ = std::exchange(end_passed_, std::nullopt);
   }
 
   void Say(const std::string& record) const {
@@ -884,8 +1060,15 @@ class Channel {
   // armed it, and then again for each place a seek comes to.
   bool shown_ = false, shown_took_ = true, owed_ = false, answers_ = false;
   uint64_t request_ = 0;
-  // Its output could not be opened; a failure of its output has been said.
+  // Its output could not be opened, or its branch failed behind an output that had opened; a failure of
+  // its output has been said.
   bool failed_ = false, failure_said_ = false;
+  // What answers in the place of an output whose branch failed (BreakWith). Whether the reason it has is
+  // still open to the error of the sink the output reads (ChildFailed). An error of the branch that came
+  // while an opening was under way.
+  std::unique_ptr<Failed> broken_;
+  bool unexplained_ = false;
+  absl::Status during_opening_;
   // The layers as they were set, and as the output last took them.
   Layers wanted_, applied_;
   guint drawing_ = 0;
@@ -898,8 +1081,16 @@ class Channel {
   // The element has gone down; the sink has handed the output the stream's end; how many openings are
   // under way.
   bool stopped_ = false, handed_ = false;
+  // The channel's own output was let finish behind its stream's end, by a pause of the process.
+  bool finished_ = false;
   // The output has begun a seek whose flush is not over at the entry.
   bool seek_flushing_ = false;
+  // The stream's end has come to the entry of a channel nobody reads behind, and no flush has taken it
+  // back: the number its event had, which the channel's own word of it carries. And the number of an end
+  // that passed the entry while an output read.
+  std::optional<guint32> own_end_, end_passed_;
+  // A flush of the stream's is under way at the entry.
+  std::atomic<bool> flushing_{false};
   int opening_ = 0;
   std::atomic<bool> opened_{false};
   std::atomic<bool> unread_{false};
@@ -1020,8 +1211,10 @@ GstStateChangeReturn ChangeState(GstElement* element, GstStateChange transition)
     channel->FollowPipeline(true);
   const GstStateChangeReturn result =
       GST_ELEMENT_CLASS(hm_amd_preview_channel_parent_class)->change_state(element, transition);
-  if (transition == GST_STATE_CHANGE_PAUSED_TO_PLAYING)
+  if (transition == GST_STATE_CHANGE_PAUSED_TO_PLAYING) {
     channel->FollowPipeline(false);
+    channel->SayOwnEnd();
+  }
   if (transition == GST_STATE_CHANGE_PAUSED_TO_READY)
     channel->Retire();
   return result;
@@ -1035,7 +1228,9 @@ GstStateChangeReturn ChangeState(GstElement* element, GstStateChange transition)
 // on the way to PLAYING, for the end of its own change and leaves the rest to its parent: the channel would
 // stay in PAUSED under a pipeline that plays until the pipeline continued its own state on another thread,
 // and a wait of the pipeline's that came first would be no change from PLAYING for the channel, which
-// pauses its output at that change (ChangeState). The bin does with every other message what a bin does.
+// pauses its output at that change (ChangeState). A child's error goes on to the pipeline as it came, and
+// is then the failure of Stitched's or a camera's channel: what the channel says for that, the stream's end
+// where it had passed the entry, follows the error. The bin does with every other message what a bin does.
 void HandleMessage(GstBin* bin, GstMessage* message) {
   if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ASYNC_START || GST_MESSAGE_TYPE(message) == GST_MESSAGE_ASYNC_DONE) {
     gst_message_unref(message);
@@ -1043,7 +1238,14 @@ void HandleMessage(GstBin* bin, GstMessage* message) {
   }
   if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS)
     Of(bin)->EndSaidBy(GST_MESSAGE_SRC(message));
+  if (GST_MESSAGE_TYPE(message) != GST_MESSAGE_ERROR) {
+    GST_BIN_CLASS(hm_amd_preview_channel_parent_class)->handle_message(bin, message);
+    return;
+  }
+  gst_message_ref(message);
   GST_BIN_CLASS(hm_amd_preview_channel_parent_class)->handle_message(bin, message);
+  Of(bin)->ChildFailed(message);
+  gst_message_unref(message);
 }
 
 void Finalize(GObject* object) {
@@ -1094,15 +1296,62 @@ void hm_amd_preview_channel_init(HmAmdPreviewChannel* element) {
 }
 
 GstPadProbeReturn AtEntry(GstPad* pad, GstPadProbeInfo* info, gpointer channel) {
-  if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_FLUSH) {
-    static_cast<Channel*>(channel)->Flushed(GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_FLUSH_STOP);
-    return GST_PAD_PROBE_OK;
-  }
   Channel* const state = static_cast<Channel*>(channel);
+  if (!(GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_BUFFER)) {
+    GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
+    // A flush's two events, told by the event's own type. The probe's type does not tell them: GStreamer
+    // gives it the flush's type for both where a peer pushes them, and for the start alone where they are
+    // sent to the pad (gst_pad_push_event_unchecked, gst_pad_send_event_unchecked), so a stop that was sent
+    // would be taken for an event of the stream and the flush would never be over.
+    if (GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_START || GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP) {
+      state->Flushed(GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP);
+      return GST_PAD_PROBE_OK;
+    }
+    // An event of the stream goes on to the sink, for the output to read. Where nobody reads, it is
+    // dropped here, and the pad answers that it was taken: the sink keeps what it is given for a reader
+    // only up to its bound, and one that was ended takes nothing. The channel then answers the stream's
+    // end itself; it is told of every end, the ones that go on among them (AtEnd). The pad keeps an event
+    // that stays with a stream (its start, its segment) as it keeps one it has handed on: GStreamer looks
+    // for both when a picture comes.
+    if (GST_EVENT_TYPE(event) == GST_EVENT_EOS ? !state->AtEnd(event) : !state->Unread())
+      return GST_PAD_PROBE_OK;
+    if (GST_EVENT_IS_STICKY(event))
+      (void)gst_pad_store_sticky_event(pad, event);
+    return GST_PAD_PROBE_DROP;
+  }
   state->AtPicture(pad);
   // A picture nobody would read is dropped here: the pad answers that it was taken, so the branch holds
-  // nobody up, and the events behind it, the stream's end among them, still reach the sink.
+  // nobody up.
   return state->Unread() ? GST_PAD_PROBE_DROP : GST_PAD_PROBE_OK;
+}
+
+// What the branch behind the entry answers a picture, on its way to whoever pushed the picture. A branch
+// that took it and one that is past its stream's end answer for themselves. Any other answer is a refusal,
+// and it is the branch's own unless it is the stream's flush or the pipeline's stop. The branch's own: a
+// child has failed, or the sink at its end was ended by the output that reads it. That sink answers the
+// picture it was being offered with an error and then makes its own pad flushing, with no flush of the
+// stream's and before it says its error (program/ProgramHandoffSink.cpp, Render and EndProgramHandoff), so
+// that the queue hands up a flushing answer for a picture that comes next. Handed on, either stops a tee
+// for every branch of it: the error under the pusher's name, the flushing answer without a word, for no
+// flush's end follows it; and the stream's end then comes to nobody. The channel has failed instead, and
+// the pusher is answered that the picture was taken.
+//
+// A flushing answer is the stream's, and goes up as it is, in two cases:
+// - a flush is under way at the entry: its start has passed there and its stop has not (Channel::Flushed).
+//   A flush that began while the picture was inside is under way when the picture's answer comes: its stop
+//   takes the pad's stream lock before it passes (gst_pad_send_event_unchecked, in GStreamer 1.24.2 and
+//   1.28.2 alike), and whoever pushed the picture holds that lock until the answer has gone up. The pad's
+//   own flag does not say as much: a stop clears the flag first and waits for the lock after, so the flag
+//   can read clear while the answer of that very flush is still on its way;
+// - the element is going down (Refused): what its children answer then is the pipeline's stop.
+GstFlowReturn EntryChain(GstPad* pad, GstObject* parent, GstBuffer* buffer) {
+  const GstFlowReturn flow = gst_proxy_pad_chain_default(pad, parent, buffer);
+  if (flow == GST_FLOW_OK || flow == GST_FLOW_EOS)
+    return flow;
+  Channel* const channel = Of(parent);
+  if (flow == GST_FLOW_FLUSHING && channel->Flushing())
+    return flow;
+  return channel->Refused(flow) ? GST_FLOW_OK : flow;
 }
 
 // An element in `parent`, or nothing where it could not be made or the bin did not take it: a bin gives
@@ -1171,10 +1420,12 @@ GstElement* MakePreviewChannel(PreviewChannelParts parts) {
   GstPad* entry = gst_element_get_static_pad(element, "sink");
   gst_pad_add_probe(
       entry,
-      static_cast<GstPadProbeType>(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_FLUSH),
+      static_cast<GstPadProbeType>(
+          GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM | GST_PAD_PROBE_TYPE_EVENT_FLUSH),
       AtEntry,
       channel,
       nullptr);
+  gst_pad_set_chain_function(entry, EntryChain);
   gst_object_unref(entry);
   return element;
 }
@@ -1405,6 +1656,22 @@ std::optional<PreviewDraws> PreviewChannelDrawn(GstElement* element) {
 std::optional<std::pair<int, int>> PreviewChannelSize(GstElement* element) {
   Channel* channel = ChannelOf(element);
   return channel ? channel->Size() : std::nullopt;
+}
+
+void FollowPreviewChannelOutput(GstElement* element) {
+  Channel* channel = ChannelOf(element);
+  if (!channel || !channel->WantsRink())
+    return;
+  // The layers are given again as a set of them gives them: the mask is asked for the output that plays
+  // now, and the output is handed it. The element is kept until the call has run.
+  gst_element_call_async(
+      element,
+      +[](GstElement* kept, gpointer) {
+        if (Channel* following = ChannelOf(kept))
+          following->ApplyLayers();
+      },
+      nullptr,
+      nullptr);
 }
 
 // What a watch keeps. Its timeout holds it too, so a turn that is under way when the watch goes finds it.

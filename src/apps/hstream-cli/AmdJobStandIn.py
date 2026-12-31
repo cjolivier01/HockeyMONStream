@@ -20,7 +20,7 @@ JOB_STAND_IN is a JSON document:
 The program. The launcher has no word for the job's flag: it says so and ends with status 1 before it opens a
 game; and its parser takes no archive on the panorama's line, which it says the same way. The one application
 refuses, at its start-up, a job with no manifest, a job under a browser's watch and a job whose game it would
-calibrate under a prompt's variable: one line, status 78, and nothing of the game touched. Every other line it
+calibrate first, as under a prompt's variable: one line, status 78, and nothing of the game touched. Every other line it
 plays, with the flag as without; the panorama's line it plays as the stitched-only job alone: the job's flag,
 the stitched archive and no other sink, with no detector and no recording.
 
@@ -76,9 +76,9 @@ REFUSED = dict(
            "hstream-job exports",
     watch="watching a batch run in a browser (--encode-job under HSTREAM_BATCH_PREVIEW_DIR): export the job "
           "without --watch-program",
-    prompts="calibrating with a prompt: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and {} would be calibrated (the "
-            "saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
-            "(rink.mask_frame.manually_reviewed)) with its operator's leveling, crop or ice-mask review")
+    prompts="an encode job of a game that would be calibrated first: {} (the saved rink mask is not marked reviewed "
+            "and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review (rink.mask_frame.manually_reviewed)): a job plays "
+            "a saved calibration")
 # The archives a line may name: the sink, the name of its file, the kind its sidecar states, its sink's
 # number, its size, and what each program opens it at where nothing names a bitrate, in kbit/s.
 ARCHIVES = {

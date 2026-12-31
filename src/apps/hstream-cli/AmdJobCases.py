@@ -63,10 +63,14 @@ The cases:
                 application keeps the readings' timeline and its run publishes it, one file more: a header and
                 the run's reading records, line for line. The launcher keeps none and says so (ANSWERS), and
                 the two programs' reading records are the same lines
+  desktop_recipe  a recipe as the desktop's main window saves one: it names two settings of the calibration
+                on every line it writes, the cameras' synchronization method and the stitcher's precision
+                (DESKTOP_WORDS), here at the game's own values, where naming them changes nothing
   direct        the job's line started without the finalizer, which names no manifest
   watch         a job exported with a browser's watch (`--watch-program`)
   prompts       a job exported with its calibration's prompts kept (`--calibration-prompts`), under the
-                variable that asks for the review of a saved ice mask that is not marked reviewed
+                variable that asks for the review of a saved ice mask that is not marked reviewed: a job of a
+                game the application would calibrate first
 
 The last three the one application refuses at its start-up, before the game is claimed, each with status 78
 and one line that names what it is; the launcher refuses the flag in each.
@@ -117,7 +121,8 @@ def lifecycle():
 lifecycle.module = None
 
 CASES = ["bare", "archives", "capture_off", "label", "second_run", "moved", "interrupted", "terminated",
-         "stitched_only", "stitched_map", "board_drawn", "board_read", "direct", "watch", "prompts"]
+         "stitched_only", "stitched_map", "board_drawn", "board_read", "desktop_recipe", "direct", "watch",
+         "prompts"]
 
 # The job's flag, and the one line the exporter writes it on: the control is the script without that line.
 FLAG = "--encode-job"
@@ -154,16 +159,16 @@ ANSWERS = {
         timeline=dict(kept=True, words=None)),
 }
 # The one application's refusals of a job's line, each the whole of what it says: its start-up's sentence
-# around these words (amd_sides/JobLaunch.h, amd_sides/CalibrationLaunch.h). `{}` is the game.
+# around these words (amd_sides/JobLaunch.h). `{}` is the game.
 START_UP_REFUSES = "The AMD application does not yet support %s (hm::application::StartUp)\n"
 REFUSED = dict(
     direct="an encode job outside a managed run (--encode-job without HSTREAM_JOB_MANIFEST): run the script "
            "hstream-job exports",
     watch="watching a batch run in a browser (--encode-job under HSTREAM_BATCH_PREVIEW_DIR): export the job "
           "without --watch-program",
-    prompts="calibrating with a prompt: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and {} would be calibrated (the "
-            "saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
-            "(rink.mask_frame.manually_reviewed)) with its operator's leveling, crop or ice-mask review")
+    prompts="an encode job of a game that would be calibrated first: {} (the saved rink mask is not marked reviewed "
+            "and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review (rink.mask_frame.manually_reviewed)): a job plays "
+            "a saved calibration")
 REFUSED_STATUS = 78
 
 # The archives a job writes, by the kind a receipt names each: the sink, the name its published file has and
@@ -192,6 +197,11 @@ MAP_UNAVAILABLE = "HSTREAM_OUTPUT_RINK_MAP status=unavailable"
 BOARD_CORNERS = [[4800, 1400], [5400, 1400], [5400, 1700], [4800, 1700]]
 BOARD_LAYOUT = ["--options=rink.scoreboard.readings.layout=vallco", "--options=rink.scoreboard.readings.log=true",
                 "--options=rink.scoreboard.readings.record=true"]
+# The two settings of the calibration that the desktop's main window names on every line it writes
+# (amd_sides/WindowLine.py), at the values the cases' game resolves without them: its own synchronization
+# method and the baseline's precision.
+DESKTOP_WORDS = ["--options=stitching.sync_method=audio",
+                 "--options=pipeline.hmstitcher.properties.high-bit-depth=auto"]
 # A reading as a program prints it, and what a timeline's first line says of itself.
 READING = "HSTREAM_SCOREBOARD_READING "
 TIMELINE = "hstream-scoreboard-timeline-v1"
@@ -1120,6 +1130,15 @@ def board_case(context, name):
     print(json.dumps(told), flush=True)
 
 
+def desktop_recipe_case(context, name):
+    """A recipe with the two settings of the calibration the desktop's main window names on every line: the job
+    is played as its managed run is, and its archives are the launcher's control's."""
+    case = Case(context, name, recipe(context, *DESKTOP_WORDS))
+    told = played(case, frames=math.ceil(PLAYED * context.rate))
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
 def play_case(context, name):
     if name == "bare":
         bare_case(context, name)
@@ -1139,6 +1158,8 @@ def play_case(context, name):
         stitched_only_case(context, name, mapped=name == "stitched_map")
     elif name in ("board_drawn", "board_read"):
         board_case(context, name)
+    elif name == "desktop_recipe":
+        desktop_recipe_case(context, name)
     elif name in ("direct", "watch", "prompts"):
         refused_case(context, name)
     else:
