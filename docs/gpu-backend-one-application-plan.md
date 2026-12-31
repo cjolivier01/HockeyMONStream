@@ -35950,7 +35950,24 @@ tests pass by the build tool under the CUDA build
 (`logs/monster-tests-c1.txt`), and on the Jetson by `python3` at the same
 files, with no build and no display (`logs/jetson-portable-j1.txt`); for
 the rest the Jetson counts by a sentence: the header joins a list that only
-AMD-only rules take, and the other four rules are AMD-only.
+AMD-only rules take, and the other four rules are AMD-only. Behind
+`bac537192` the unit changes the Python sources of the cases, their stand-in
+and their twin, one sentence of the list, rows of `PlayingSidesTest.cpp`,
+the start-up's head comment and the documents, and merges master. At the
+merged sources the target kinds under CUDA exit 0 (1,608 rules, of
+which a CUDA build has 1,319 and leaves out 288 as AMD-only and one
+by a constraint of its own), and the five portable tests pass by the build
+tool under the CUDA build (`logs/monster-tests-m2.txt`) and by `python3` on
+the Jetson (`logs/jetson-portable-j2.txt`).
+
+**The launcher keeps its bytes.** The launcher links none of the sides and
+reads none of the unit's files. Under ROCm its two programs and the eight
+objects of its own sources are the same bytes at master's sources
+(`7e48ddfb3`) and at the merged ones (`logs/ripper-launcher-pair.txt`), as
+they were at `2b6b348d3` and at `bac537192`
+(`logs/ripper-launcher-pair-b2b6b-h1.txt`). The kinds under ROCm exit 0 at
+the merged sources (1,608 rules, of which a ROCm build has 1,247 and
+leaves out 361 as NVIDIA-only) (`logs/kinds-ripper-rocm-m1.log`).
 
 **What was so.** The main window writes its settings on every line it
 makes, whether the game has still to be calibrated or not
@@ -36165,6 +36182,32 @@ mode is that one; `startPipeline` takes the request for a run of that mode;
 every value the two members are given anywhere), the statements' test holds
 each, and the builder makes no forced line of Program's.
 
+*What the list still lacks: the owner on a line that plays.* The window
+makes an owner for every Play, not for a calibration alone
+(`HStreamWindow::prepareStitchingCalibrationRun`). Where no calibration is
+required it writes the owner into the game's settings
+(`hstream_ui.stitching_calibration.invalidation_id`, and the saved claim's
+own identity with it where the claim is bound to a reference under the
+owner the game had), and the line and the environment name it
+(`--clean-expected-invalidation-id=`, `HSTREAM_CALIBRATION_INVALIDATION_ID`)
+outside the block of a pending calibration. The list's first column calls
+the word and the variable never sent on a line that plays, and this unit's
+column says them of a line that calibrates; the builder writes them where a
+state gives an owner, which the cases give with a pending calibration alone.
+No case of a line that plays has the owner, and no case of either kind has
+the failure analysis's binding, which the window gives every launch. One
+launch each, with no GPU, of the built programs: the window's playing lines,
+whole (Program's into the sink that discards, and the stitched one under
+the windows), on a calibrated game with an owner reserved so, named on the
+line and in the environment, and with a binding of the window's form, are
+opened by the one application as lines that play (each ends where it wants
+its device, and the game keeps the reserved owner), and taken by the
+launcher (`logs/owner-probe-o1-one.txt`, `-o1-launcher.txt`). A game whose
+claim is bound to a reference under its owner was not tried. The list's two
+entries, and cases of the window's lines with the owner and the binding on
+every line, are a later unit's, which holds the window's lines whole by
+both programs.
+
 **The records.** The window plans a calibration itself before it launches
 its runner: it makes the calibration's owner, invalidates what the game
 holds, writes the solve's inputs and the cameras' optics as it read them
@@ -36172,8 +36215,9 @@ into the game's settings, publishes the game pending under the owner, cleans
 for it in its own process, and marks the cleanup done. So a case that
 launches the window's line without a desktop has to stage the game as the
 window leaves it, and the state written a second time by hand would be a
-reading of the window's source. `AmdWindowRecorder.py` writes a desktop's launch down instead: named
-as the desktop's runner (`HSTREAM_UI_TEST_RUNNER`), it writes the line, the
+reading of the window's source. `AmdWindowRecorder.py` writes a desktop's
+launch down instead: named as the desktop's runner
+(`HSTREAM_UI_TEST_RUNNER`), it writes the line, the
 variables the window gave it and the game's settings as the launch meets
 them, and ends. A record is kept in a normal form, with a name in braces
 for everything that is one session's own (the game, the roots, the owner, a
@@ -36244,10 +36288,10 @@ recording of each camera, pending under an owner of the case's own; the
 playback's start is the one the cases are told
 (`HSTREAM_AMD_TEST_START_SECONDS`; one minute in the runs below), in the
 game and on the line; a launch has no limit of time and is stopped by the
-window's `q` once its pairs have come; the previews draw into no window; and a launch's sound
-device is the null device behind a wrapper that offers linear PCM. A case's
-line is the window's but for one variable, the scoreboard layout's
-directory.
+window's `q` once its pairs have come; the previews draw into no window;
+and a launch's sound device is the null device behind a wrapper that offers
+linear PCM. A case's line is the window's but for one variable, the
+scoreboard layout's directory.
 
 | Case | The window's state | What is held |
 | --- | --- | --- |
@@ -36267,7 +36311,10 @@ doing one thing wrong. The stand-in in the application's role refuses a
 line for the first key the start-up's own two tables do not hold on that
 line: the test reads the tables from their headers, and holds that a table
 without the label's key, without a key of both lines, or without a key of
-Program's line fails each case that names it.
+Program's line fails each case that names it. It takes the cleaner's line
+too, and the twin holds the Restart's case to refusing a cleaner that
+removes nothing, one that fails, one that marks the cleanup itself, and a
+forced line that makes an owner of its own, each by both roles.
 
 **On a device.** Every launch on the Radeon RX 9060 XT, in a container that
 reaches no other GPU. No launch has a `MIOpen Error` line, and none left a
@@ -36343,6 +36390,45 @@ making gave the kept records, part for part (`logs/records-ripper-r1.txt`,
 for an owner and the stitched line's three refusals are each a launch of the
 built programs in a container without a GPU (`logs/clean-probe-c2.txt`,
 `logs/mode-probe-m1.txt`).
+
+**What each program answers.** Each is a difference for
+[unit 32](#unit-32-cutover)'s gate.
+
+- *Eight bits by the precision's box, on a line that calibrates.* The
+  launcher calibrates at ten bits whatever the key says, and plays. The
+  application refuses the line before the claim.
+- *The sensors alone, of recordings whose sensors give no offset.* The
+  stitching library's sentence by both. The launcher ends with status 1 and
+  says the refusal as a calibration that failed; the application ends with
+  status 9 and says the sentence alone. On a line that names no owner the
+  launcher leaves the game pending under the owner it reserved, and the
+  application leaves no calibration state.
+- *Stitching Calibration mode of a new game from the recording's beginning,
+  under an output.* The launcher calibrates in passes and plays. The
+  application refuses the graph it would keep (unit 30m).
+- *The cleanup marked done with the calibration's files left*, which no
+  desktop leaves. The application's forced launch plays the maps it finds
+  and leaves the game pending; what the launcher does there was not played.
+
+**The tests.** Without a device, at the merged sources, each started as the
+build tool starts it, in a container with no GPU
+(`logs/tests-ripper-t1-a.log`, `-b.log`): `amd_playing_sides_test`
+(6,272 checks: the start-up's rows, the window's settings on a
+line that calibrates, on the stitched line under a window from the two
+starts and on a job's line among them), `amd_window_calibration_test`
+(710: the table's lines and kinds, each reader, the label, the
+three rules), `amd_calibration_launch_test` (4,568: both tables'
+question, the plan of a scan with each clock and with none),
+`amd_window_line_test` (141), `amd_turned_launch_test` (737),
+`amd_scan_launch_test` (362), `amd_sides_test` (383),
+`one_application_launch_test` (918 launches of the two built programs),
+`amd_job_launch_test` (185) and `amd_job_case_test`, which are
+unit 31g's; the portable ones: `amd_window_calibration_list_test`
+(763 checks), `amd_window_line_statements_test` (928),
+`amd_window_calibration_record_test` (4 records, 6,286 checks),
+`amd_window_calibration_case_test` (67 plays of the cases against the
+stand-in, with one fault and without) and `amd_window_line_case_test`
+(97 plays); and the package's other 50 device-free tests.
 
 **Not played, and why.** What stays refused on a line that calibrates, with
 whose it is to open, is the list's second column. Of the window's own
