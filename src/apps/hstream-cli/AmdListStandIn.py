@@ -49,10 +49,11 @@ its input before its first pair, so a stop that is in the input at the launch ca
 to the recording's end ends it with no pair; the application reads its input once it has played. A paused
 run whose input ends is cancelled by the launcher; to the application the input's end is nothing.
 
-An interrupt ends either program in order. A termination is taken by the launcher: it says that it is
-cancelled, removes its claim and ends with status 143, with nothing under an archive's name; the application
-has no handler for it and dies by the signal, with its files as far as they were written, their locks and
-its claim. A game that is claimed refuses a launch.
+An interrupt ends either program in order, and the application then says its own word, `App run successful`,
+before its last record, as after any run that ended in order; the launcher has no such word. A termination
+is taken by the launcher: it says that it is cancelled, removes its claim and ends with status 143, with
+nothing under an archive's name; the application has no handler for it and dies by the signal, with its
+files as far as they were written, their locks and its claim. A game that is claimed refuses a launch.
 
 Under a manifest (HSTREAM_JOB_MANIFEST) the run registers its archive and completes the manifest: the
 launcher as encoded whether or not it was interrupted, the application as failed where it was. The finalizer
@@ -693,9 +694,14 @@ def program(words):
         write_archives()
         if fault == "error_line":
             complain("ERROR from element hmstitcher0: Internal data stream error.")
+        # The application says its own word of a run that ended in order before its last record; the
+        # launcher has no such word.
+        says_word = (application and fault != "no_word") or fault == "launcher_word"
+        if says_word and fault != "word_last":
+            say("App run successful")
         if fault != "no_complete" and not (fault == "end_jump_no_record" and run["at_end"]):
             last_record()
-        if application and fault != "no_word":
+        if says_word and fault == "word_last":
             say("App run successful")
         leave_the_game()
         if managed:

@@ -120,7 +120,10 @@ NAMED_SIZE_WORDS = ["--options=runtime.amd.output.width=%d,runtime.amd.output.he
 
 # What each program says where the answer is the launcher's own.
 #   records       a playback record a pair, with the launcher's fields in their order; the application prints
-#                 its records an interval, and only as a desktop's child: none in a launch of these cases
+#                 its records an interval, and only as a desktop's child or under a browser: none in a
+#                 launch of these cases but the one that asks the recording's length
+#   word          the word of a run that ended in order: the application's own, said once, before its last
+#                 record; the launcher has none
 #   beside        what a program leaves beside an archive it was told to write, by the ending of its name:
 #                 the application's configurator keeps its lock's file there, as on NVIDIA
 #   terminated    a run that is terminated while it writes: the launcher takes the signal, says that it is
@@ -133,7 +136,8 @@ NAMED_SIZE_WORDS = ["--options=runtime.amd.output.width=%d,runtime.amd.output.he
 #                 status, nothing played and the claim as it was
 #   eof_paused    the input ends while the run is paused: the launcher cancels the run, with this line and
 #                 this status, and nothing stands under the archive's name; to the application the input's
-#                 end is nothing (None): it stays paused until it is told to end
+#                 end is nothing (None): it reports no pair and does not end while the case watches it,
+#                 which is `Pace.quiet` seconds, and is then interrupted
 #   queued_stop   a stop that is in the input when an archive's run is launched: the launcher reads its
 #                 input before it plays a pair and cancels the run, with this line and this status, no pair
 #                 and no archive; the application reads its input once its graph plays, and ends in order
@@ -155,11 +159,12 @@ NAMED_SIZE_WORDS = ["--options=runtime.amd.output.width=%d,runtime.amd.output.he
 #                 whole in the working directory, and the finalizer publishes nothing and ends with these
 #                 words and this status
 CANCELLED = "hstream-cli: CANCELLED: "
+SUCCESSFUL = "App run successful"
 OWNED = "wait for confirmed completion or cancellation cleanup"
 NOT_COMPLETED = "hstream-finalize: Encoding did not complete; working data retained at "
 ANSWERS = {
     "launcher": dict(
-        records="pair", beside=(),
+        records="pair", word=None, beside=(),
         terminated=dict(code=128 + signal.SIGTERM, words=CANCELLED, archives=False, claimed=False),
         later=dict(code=0, words=None),
         eof_paused=dict(code=1, words=CANCELLED + "Runtime input closed while Program was paused\n"),
@@ -174,11 +179,11 @@ ANSWERS = {
         panorama=True,
         interrupted_run=dict(code=0, state="complete", published=True, words=None)),
     "one": dict(
-        records="none", beside=(".hstream-lock",),
+        records="none", word=SUCCESSFUL, beside=(".hstream-lock",),
         terminated=dict(code=-signal.SIGTERM, words=None, archives=True, claimed=True),
         later=dict(code=9, words=OWNED),
         eof_paused=None,
-        queued_stop=dict(code=0, plays=True, words="App run successful\n"),
+        queued_stop=dict(code=0, plays=True, words=SUCCESSFUL + "\n"),
         archive_seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active\n",
         no_channel="runtime preview activation failed: GPU-native UI previews are not configured\n",
         end_jump=False,
@@ -194,8 +199,7 @@ ANSWERS = {
 Reads = namedtuple("Reads", "clip same levels canvas pictures")
 
 # The lines a run's account quotes: its last records and its program's own words for how it ended.
-END_WORDS = ("HSTREAM_AMD_COMPLETE ", "HSTREAM_CLIP_RESULT ", "hstream-cli: ", "hstream-finalize: ",
-             "App run successful")
+END_WORDS = ("HSTREAM_AMD_COMPLETE ", "HSTREAM_CLIP_RESULT ", "hstream-cli: ", "hstream-finalize: ", SUCCESSFUL)
 
 
 def text_of(run):
@@ -327,8 +331,9 @@ class Case:
         return frames
 
     def records(self, run, pairs):
-        """The playback records of a launch that is nobody's child, by its program's own answer: the launcher
-        prints one a pair, each with its fields in their order; the application prints none."""
+        """The playback records of a launch that is no desktop's child and under no browser, by its program's
+        own answer: the launcher prints one a pair, each with its fields in their order; the application
+        prints none."""
         harness, name = lifecycle(), self.name
         progress = [dict(word.split("=", 1) for word in line.split()[1:]) for _, line in run.log
                     if line.startswith("HSTREAM_PROGRESS processed_ns=")]
@@ -339,6 +344,17 @@ class Case:
             assert (record["stage"], record["instance"], record["instances"]) == ("0", "aggregate", "1"), (
                 name, "a playback record", record)
         return progress
+
+    def word(self, lines):
+        """The word of a run that ended in order, in the run's lines (ANSWERS, word): the application says
+        its own once, before its last record; the launcher has no such word."""
+        name, said = self.name, [index for index, line in enumerate(lines) if line.strip() == SUCCESSFUL]
+        if self.context.answers["word"] is None:
+            assert not said, (name, "the launcher said the application's word", len(said))
+            return
+        record = [index for index, line in enumerate(lines) if line.startswith("HSTREAM_AMD_COMPLETE ")]
+        assert len(said) == 1 and record and said[0] < record[0], (
+            name, "the application's word and its last record", said, record)
 
     def held(self, run, bounded=None, steps=None, start=None, child=False):
         """What every launch that ends in order is held to. Returns its pairs' times. `start` is the launch's
@@ -355,13 +371,15 @@ class Case:
         # (2) Every step of the case was taken.
         assert steps is None or len(run.taken) == steps, (
             name, "the run stopped answering at step", len(run.taken), tail)
-        # (3) The frame records count from nought with no gap, and one last record has their number.
+        # (3) The frame records count from nought with no gap, and one last record has their number; the
+        # application's word stands before it.
         frames = self.pairs(run)
         assert frames, (name, "no pair", tail)
         complete = [line.strip() for _, line in run.log if line.startswith("HSTREAM_AMD_COMPLETE ")]
         assert len(complete) == 1 and re.fullmatch(
             r"HSTREAM_AMD_COMPLETE frames=%d track-observations=\d+" % len(frames), complete[0]), (
                 name, "the last record", complete, len(frames), tail)
+        self.word([line for _, line in run.log])
         # (4) The first pair lies at or after the start and less than one period after it, and each pair one
         # period after the one before it: both programs play the same pairs.
         times = [moment for _, moment in frames]
@@ -1259,6 +1277,7 @@ def managed_sigint_case(context, name):
             complete = [line for line in lines if line.startswith("HSTREAM_AMD_COMPLETE ")]
             assert len(complete) == 1 and ("frames=%d " % pairs) in complete[0], (
                 name, target, "the program's last record", complete, pairs)
+            case.word(lines)
             assert pairs < math.ceil(20 * context.rate), (
                 name, target, "the run did not end at its interrupt", pairs)
             if completes:

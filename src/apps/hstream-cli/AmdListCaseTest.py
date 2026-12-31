@@ -176,6 +176,11 @@ def main():
                 ("plays_nothing", "limit_one", False, ("no pair",)),
                 ("no_complete", "limit_one", True, ("the last record",)),
                 ("complete_wrong", "quit_one", False, ("the last record",)),
+                # The application's word of a run that ended in order stands before its last record, once;
+                # the launcher has none.
+                ("word_last", "limit_one", True, ("the application's word and its last record",)),
+                ("no_word", "quit_one", True, ("the application's word and its last record",)),
+                ("launcher_word", "sigint", False, ("the launcher said the application's word",)),
                 ("first_late", "limit_one", False, ("the first pair",)),
                 ("pair_time_off", "desktop_quit", True, ("a pair is not one period after the one before it",)),
                 ("one_more", "limit_one", True, ("the bounded run's pairs",)),
@@ -382,6 +387,8 @@ def main():
                 ("no_sound", "managed_sigint", False, ("the archive's sound",)),
                 ("no_complete", "managed_sigint", False, ("the program's last record",)),
                 ("no_complete", "managed_sigint", True, ("the program's last record",)),
+                ("word_last", "managed_sigint", True, ("the application's word and its last record",)),
+                ("launcher_word", "managed_sigint", False, ("the launcher said the application's word",)),
                 ("not_announced", "managed_sigint", True, ("the archive the run announced",)),
                 ("managed_elsewhere", "managed_sigint", True, ("the archive is not in the working directory",)),
                 ("archive_not_whole", "managed_sigint", True, ("the archive is not whole",))):
