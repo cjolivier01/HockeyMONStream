@@ -806,6 +806,10 @@ def program(words):
         if waited:
             # A run that waited goes on with the pair after the last it reported.
             skipped += {"pause_drops_pair": 1, "pause_doubles_pair": -1}.get(fault, 0)
+            if renders and shown["channel"]:
+                # A window whose pipeline waited draws one picture more than its pairs when the run goes on,
+                # as a device's does.
+                draws[shown["channel"]][0] += 1
         moment = round(phase + (first + index + skipped) * period)
         sequence = len(times) + (1 if fault == "gap" and len(times) >= 3 else 0)
         say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, moment))

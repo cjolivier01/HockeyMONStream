@@ -161,18 +161,21 @@ def stopped_once(role, after=STOPPED_AFTER):
     return when
 
 
-def shown(name, lines, role, whole=True, selected=None, windows=("program",)):
+def shown(name, lines, role, whole=True, selected=None, windows=("program",), paused=False):
     """What a launch beside a preview is held to of its preview, from the lines it printed: Program's channel
     said once that its window drew a first picture, under the request the program answers the launch's own
     selection by, and each channel the launch `selected` after that, as (channel, request), said so once
     under its request; and, where the run's last lines are among them (`whole`, or the record is there), that
     the run said what each of its `windows` drew, and that each channel that was shown drew pictures. Program's
     window, where no other channel was selected, was shown from the launch's first pair to its last: it drew
-    every pair of the run's last record and at most two pictures more, which is what every kept launch of these
-    cases drew on both Radeons, by both programs (the pairs and one more, or two). A preview that stops drawing
-    behind its first picture fails there; "more than none" let it pass. Returns
-    what Program's draws did, how many drew a picture and how many cleared the window instead; nothing where
-    the run's last lines were not read."""
+    every pair of the run's last record, which a preview that stops drawing behind its first picture does not
+    ("more than none" let it pass). A launch that plays on to its end, at the source's pace or faster, sought
+    or told to stop, drew at most two pictures more: the pairs and one more, or two, is what every kept launch
+    of these cases drew on both Radeons, by both programs. A launch whose pipeline a key pauses (`paused`: the
+    application's replay that is given `p` and `r`) has no such upper side: a pause costs the window a draw of
+    its own, and that launch's kept ones stand at the pairs and two more. Returns what Program's draws did, how
+    many drew a picture and how many cleared the window instead; nothing where the run's last lines were not
+    read."""
     view = previews()
     ready = [line for line in lines if line.startswith("HSTREAM_PREVIEW channel=") and " status=ready " in line]
     wanted = [view.ready(channel, request) for channel, request in [("program", first_request(role))] + list(
@@ -191,8 +194,12 @@ def shown(name, lines, role, whole=True, selected=None, windows=("program",)):
         last = [line for line in lines if line.startswith("HSTREAM_AMD_COMPLETE ") and " frames=" in line]
         if last and not selected:
             pairs = int(last[-1].split(" frames=", 1)[1].split()[0])
-            assert pairs <= draws["program"][0] <= pairs + 2, (
-                name, "a single window's draws are not its pairs and at most two more", draws["program"], pairs)
+            if paused:
+                assert pairs <= draws["program"][0], (
+                    name, "a window that was paused drew fewer pictures than its pairs", draws["program"], pairs)
+            else:
+                assert pairs <= draws["program"][0] <= pairs + 2, (
+                    name, "a single window's draws are not its pairs and at most two more", draws["program"], pairs)
     return draws.get("program")
 
 
@@ -574,7 +581,8 @@ def replay_preview_pause_case(context, name):
         text = text_of(run)
         assert len(run.taken) == len(steps), (name, "the run ended before its steps were taken", len(run.taken),
                                               text[-2000:])
-        draws = shown(name, [line for _, line in run.log], role)
+        # The application's window is paused with its pipeline; the launcher's plays on.
+        draws = shown(name, [line for _, line in run.log], role, paused=key is None)
         waited = None
         if key is None:
             # No pair is reported from the line after which the pipeline has stood to the key that lets it go.
