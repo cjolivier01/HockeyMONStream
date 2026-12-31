@@ -43,8 +43,8 @@ variable, which the window sets for every native launch, is kept on a line that 
 absolute path of a directory, and refused by name at any other value. A line whose synchronization method is
 not the one the game's settings give without the line, and
 a Program line whose precision is another mode than the game resolves is refused by name before anything is
-claimed or written, with status 78: at eight bits on every line, in a sentence of its own, and at ten bits
-over a frame the game's rink mask keeps at eight. The launcher reads neither key and plays such a line.
+claimed or written, with status 78: the precision where the frame the game's rink mask keeps is of another
+precision than the line gives, eight bits as ten. The launcher reads neither key and plays such a line.
 
 The launcher's role. A line with the stitched archive is ended once the game is claimed, before a pair, for the
 scaling filter the window's structural file does not name; the application plays it.
@@ -79,10 +79,6 @@ VIDEOS = {"ENCODE_FILE": ("program", "-program_8k_output-with-audio"),
           "ENCODE_PROGRAM_4K_FILE": ("program-4k", "-program_4k_output-with-audio"),
           "ENCODE_PROGRAM_MOBILE_FILE": ("program-mobile", "-program_mobile_output-with-audio"),
           "ENCODE_STITCHED_FILE": ("stitched", "-stitched_output-with-audio")}
-EIGHT_BITS = ("stitching at eight bits by the launch's own word: the launch's options or overlay name "
-              "pipeline.hmstitcher.properties.high-bit-depth=%s, which stitches at eight bits, and the settings of "
-              "%s under the launch's own give %s; a stitch at eight bits that a launch's own word asks for is not "
-              "played yet")
 BITS = {"half4-bits": "ten bits", "rgba8": "eight bits"}
 TELEMETRY = "pipeline.ds-playtracker.private-properties.telemetry-db-dir"
 # The rate each role encodes an archive at where the line names none, in kilobits a second: the two programs
@@ -311,15 +307,12 @@ def program(words):
     resolved = mode(under)
     moved = refuses and named != resolved and fault != "precision_plays"
     if moved or fault == "refuses_moved":
-        # The cameras of the stand-in's recording are ten bits deep, so `auto` is ten bits.
-        if named == "off" and fault != "eight_bits_compared":
-            spelled = {True: "true", False: "false"}.get(under, str(under))
-            return refuse(EIGHT_BITS % (options[key], game, spelled), "precision")
+        # The cameras of the stand-in's recording are ten bits deep, so `auto` is ten bits. The precision the
+        # line gives is held to the frame the game's rink mask keeps, eight bits as ten.
+        gives = "eight bits" if named == "off" else "ten bits"
         compared = kept and not stitched
-        if compared and (kept == "rgba8" or named == "off") or fault == "refuses_moved":
-            ten = named != "off"
-            return refuse(PRECISION % (options[key], "ten bits" if ten else "eight bits", game,
-                                       BITS.get(kept, "no bits"), kept), "precision")
+        if compared and BITS.get(kept) != gives or fault == "refuses_moved":
+            return refuse(PRECISION % (options[key], gives, game, BITS.get(kept, "no bits"), kept), "precision")
 
     claim = state / "game-operation.yaml"
     claim.write_text("owner: stand-in\n")
