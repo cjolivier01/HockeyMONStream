@@ -59,7 +59,7 @@
 // as that output left it: whole, or as far as it was written where the run is stopped. A process that
 // ends without its exit handlers (a kill, an abort, _exit) leaves the empty file a launch made, and the
 // next launch takes it.
-// docs/gpu-backend-one-application-plan.md, units 26, 28 and 29b.
+// docs/gpu-backend-one-application-plan.md, units 26, 28, 29b and 30b.
 namespace hm::application::amd {
 
 // What a launch gives every archive of an instance. The seam's function reads it: Program's picture from
@@ -81,6 +81,14 @@ struct ArchiveLaunch {
   unsigned default_keyframe_interval = 0;
   // `runtime.amd.audio`, or why it cannot be read: said only by an instance with sound.
   absl::StatusOr<AudioBounds> audio = absl::FailedPreconditionError("The audio's bounds were not read");
+  // The instance's outputs are closed (unit 30b; CalibrationRecord.h, OutputsOf): the sinks of a graph that
+  // prepares a stitching calibration and is retired for it. Each archive's settings are resolved, so that a
+  // configuration that is refused is refused before the calibration's work; no file's place is taken, no
+  // archive's line is said and no output is ever opened. The graph that replaces this one takes the files.
+  bool closed = false;
+  // What the launch asks of the pipeline when the sinks go from NULL to READY (ArchiveSinks.h, `going_up`):
+  // Program's copy of a ten-bit panorama, which every pipeline of the stage needs prepared (PanoramaCopy.h).
+  std::function<absl::Status()> going_up;
 };
 
 // The document's part of a launch: `runtime.amd`'s device and bounds, the default keyframe interval, the
@@ -146,6 +154,10 @@ bool HasArchiveSink(guint count, const NvDsSinkSubBinConfig* configs, guint inde
 // configuration, and each archive's file is opened. Nothing is made, said or opened where anything is
 // refused: a file this call made is removed again, and a file it found is left as it was. The stitched
 // archive's line is said at the first panorama.
+//
+// A launch whose outputs are closed (`launch.closed`) has the same sinks with nothing behind them: what the
+// settings refuse is refused, and no line is said and no file opened. The instance still stands for the
+// questions the application asks of its sinks: its sound's route, its preview's channel, its mute.
 //
 // Refused by name: what ArchiveSettings.h and ArchiveSinks.h refuse. At the first panorama, as an error of
 // the bin's: a panorama that is not the stitcher's ten-bit one, by name, and what the settings refuse of

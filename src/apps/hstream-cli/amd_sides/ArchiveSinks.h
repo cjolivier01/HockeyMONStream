@@ -87,7 +87,18 @@
 // of its flush is the old place's: it finishes nothing and ends no branch, and goes no further. A seek
 // that comes once a branch's end has been seen does not begin, and the bin answers so: an output shows
 // its run once.
-// docs/gpu-backend-one-application-plan.md, units 26 to 29.
+//
+// A closed bin (unit 30b) is the sinks of a graph that prepares a stitching calibration and is retired for
+// it (CalibrationRecord.h, OutputsOf). The application makes the graph again once the calibration is
+// complete, on the same context: the same archive paths and the same windows. So the first graph's bin opens
+// nothing. It is laid out as the open one, so that the application finds each branch, the tee and the
+// render sink's channel it asks for: every branch that takes Program's pictures ends in a sink that drops
+// them and counts them, the render sink's inside its channel's bin, and the pad `stitched_sink` drops the
+// panorama and every event that would go on. No sink of it waits for a picture at a change of state: the
+// application takes a retiring pipeline to PAUSED when no further picture comes. Its pairs are counted as
+// any bin's, a pair being out when every branch has dropped its picture, and its branches' ends go on as a
+// discarding branch's do.
+// docs/gpu-backend-one-application-plan.md, units 26 to 29 and 30b.
 namespace hm::application::amd {
 
 // One output once it is open: what takes one branch's pictures and makes its file of them.
@@ -175,6 +186,14 @@ struct ArchiveSinksOutputs {
   // Program's preview, unless the bin's maker says otherwise: on a launch that only stitches the render
   // sink's output is the stitched monitor, which is no preview of Program (StitchedMonitor.h, unit 29b).
   std::string preview_words = "Program's preview";
+  // The bin is closed: no output is opened, and neither opener is asked for or needed. The render sink's
+  // branch is still made in the bin `preview_branch` hands over, which is the channel the application
+  // publishes.
+  bool closed = false;
+  // What the bin's maker asks of the pipeline when the bin goes from NULL to READY: every bin of the
+  // pipeline stands by then, and nothing flows yet. Asked once a bin, on the thread that changes the
+  // pipeline's state. A failure fails the change of state and is the bin's error.
+  std::function<absl::Status()> going_up;
 };
 
 // Fills `bin` for the archives, the render sink and the sinks that discard which the configuration enables
@@ -186,7 +205,8 @@ struct ArchiveSinksOutputs {
 // Refused by name, with nothing made and `bin` as it was: a source with no archive and no render sink, a
 // sink of any other type than these, a sink that discards where no render sink is enabled, a second
 // stitched archive, and a second render sink. Missing arguments, and outputs that cannot open what the
-// configuration enables, are invalid arguments.
+// configuration enables, are invalid arguments. A closed bin is refused the same things and needs no
+// opener: only the render sink's channel.
 absl::Status MakeArchiveSinks(
     guint count,
     NvDsSinkSubBinConfig* configs,

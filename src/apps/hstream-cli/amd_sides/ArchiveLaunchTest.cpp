@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -2202,6 +2203,90 @@ void TestAPauseBetweenTwoEndsUnderAWindow(const fs::path& scratch) {
   }
 }
 
+
+void TestAClosedLaunch(const fs::path& scratch) {
+  // A launch whose outputs are closed (unit 30b): the sinks of a graph that is retired for the calibration
+  // it prepares, and then the same instance's sinks made again, open, as the application makes that graph
+  // again on one context.
+  Instance instance(scratch / "closed", {kProgram, kStitched, kCopy});
+  // The 4K copy's file is reserved, as a supervised run's is.
+  {
+    const int reserved = open(instance.copy_file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0640);
+    Expect(reserved >= 0, "the test reserves a file for the closed launch");
+    close(reserved);
+  }
+  const auto reserved = Stat(instance.copy_file);
+  ArchiveLaunch closed = Launch();
+  closed.closed = true;
+  int asked_up = 0;
+  closed.going_up = [&asked_up] {
+    ++asked_up;
+    return absl::OkStatus();
+  };
+  absl::Status made;
+  const std::string said = Printed([&] { made = instance.Make(closed); });
+  Expect(made.ok(), "a closed launch's sinks are made: " + made.ToString());
+  if (!made.ok())
+    return;
+  Expect(said.empty(), "a closed launch says no archive's line: " + said);
+  Expect(
+      !fs::exists(instance.program_file) && !fs::exists(instance.stitched_file),
+      "a closed launch takes no file's place");
+  Expect(
+      Stat(instance.copy_file).st_ino == reserved.st_ino && Stat(instance.copy_file).st_size == 0,
+      "and leaves a reserved file as it stands");
+  Expect(HasLaunchArchiveSinks(instance.bin.get()), "the closed instance is kept, for what the application asks of it");
+  Expect(RouteLaunchAudio(Block(1), instance.bin.get()).ok(), "its sound is routed as an open instance's is");
+  Expect(ArchiveSinksTakeStitchedCanvas(instance.bin.get()), "and it takes the stitched canvas");
+  Expect(asked_up == 0, "the launch is not asked before its sinks go up");
+  instance.Start();
+  Expect(asked_up == 1, "the launch is asked once as its sinks go up");
+  for (int picture = 0; picture < 3; ++picture) {
+    instance.Push(picture);
+    instance.PushPanorama(picture);
+  }
+  Expect(Until([&] { return instance.run.Pictures() == 3; }), "a closed launch's pictures are counted");
+  Expect(instance.run.Opens() == 0, "and no output of it is opened");
+  Expect(
+      gst_element_set_state(instance.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+      "its pipeline arrives in PAUSED with no further picture");
+  Expect(
+      gst_element_set_state(instance.pipeline, GST_STATE_NULL) == GST_STATE_CHANGE_SUCCESS,
+      "and goes down without an end");
+  Expect(instance.run.Opens() == 0 && instance.run.Ends() == 0, "nothing was opened and no end was said");
+  Expect(instance.Errors().empty(), "a closed launch says no error");
+  Expect(
+      !fs::exists(instance.program_file) && !fs::exists(instance.stitched_file) &&
+          Stat(instance.copy_file).st_ino == reserved.st_ino && Stat(instance.copy_file).st_size == 0,
+      "the files are as the closed launch found them");
+
+  // The graph is made again on the same record: an open launch, which says its lines and takes its files.
+  gst_object_unref(instance.pipeline);
+  instance.pipeline = nullptr;
+  instance.source = nullptr;
+  instance.panoramas = nullptr;
+  std::memset(static_cast<void*>(instance.bin.get()), 0, sizeof(NvDsSinkBin));
+  const size_t parties = OutputsInThePause();
+  const std::string then = Printed([&] { made = instance.Make(); });
+  Expect(made.ok(), "the same instance's sinks are made again, open: " + made.ToString());
+  if (!made.ok())
+    return;
+  Expect(
+      OutputsInThePause() == parties,
+      "the instance has one place in the process's pause: the open sinks' takes the closed sinks'");
+  Expect(
+      then ==
+          "HSTREAM_AMD_ARCHIVE sink=2 width=3840 height=2160 bitrate-kbps=29506\n"
+          "HSTREAM_AMD_ARCHIVE sink=6 width=3840 height=2160 bitrate-kbps=29506\n",
+      "the open launch says each Program archive's line: " + then);
+  Expect(
+      fs::exists(instance.program_file) && Stat(instance.program_file).st_size == 0 &&
+          fs::exists(instance.stitched_file) && Stat(instance.copy_file).st_ino == reserved.st_ino,
+      "and takes its files: a new one where none stood, the reserved one where it stands");
+  instance.Start();
+  instance.Push(0);
+  Expect(Until([&] { return instance.run.Opens() == 2; }), "the open launch opens its outputs at its first picture");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2235,6 +2320,7 @@ int main(int argc, char** argv) {
   TestForgotten(scratch);
   TestTheProcessEnd(scratch, argv[0], argv[1]);
   TestAPauseBetweenTwoEndsUnderAWindow(scratch);
+  TestAClosedLaunch(scratch);
   fs::remove_all(scratch);
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
