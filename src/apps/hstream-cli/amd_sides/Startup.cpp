@@ -150,7 +150,7 @@
 //    stale game's rink masks, stitched still and canvas keys and still asks for a view edit a lower layer
 //    names; it does not check the maps for the stitcher's start and claims no calibration. None was played.
 //    With the render sink, alone or beside the sink that discards, the benchmark's line is no line (item
-//    13): it is read as a stitched playback's only into the sink that discards alone, so item 10 never
+//    14): it is read as a stitched playback's only into the sink that discards alone, so item 10 never
 //    opens it. So what item 9 refuses beside a preview and that sink is never asked of it: those readings
 //    are Program's, as the rink map's settings are (ProgramLaunch.h), which the launcher resolves in its
 //    Program launch alone and not in its benchmark or its stitched playback.
@@ -217,22 +217,57 @@
 //    the map's load refuses as it refuses any map that is there and cannot be used (RinkFramingLaunch.h); a
 //    matcher's model that has to be fetched; the detector's compile; the graph's plugins; a chapter's header;
 //    the device's memory.
-//    Three lines never calibrate. The stitching benchmark's (`--benchmark-stitching-only`) plays a saved
+//    Four lines never calibrate. The stitching benchmark's (`--benchmark-stitching-only`) plays a saved
 //    calibration, and where the start-up sees its launch calibrate it is refused by the game's name; the
 //    configurator's own refusal of it, behind the claim and before it writes, stands behind that. The
 //    detection benchmark's (item 11) is refused the same way, and no refusal behind it is the benchmark's own.
+//    A player scan's (item 13) reads a saved calibration: where the start-up sees its launch calibrate it
+//    is refused by the game's name too, in the sentence the application ends such a scan with behind its
+//    configurator's writes.
 //    And the stitched playback under a window (item 10) plays a saved calibration: with one of this item's
 //    four options that line is refused by the option's name, so a calibration the start-up sees on it is
 //    made in the launch's own graph, and is refused as a preview on such a graph is; the desktop's own line
 //    of a calibration is a later part's of the unit (30b).
-// 13. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
+// 13. The player scan's two lines go on (unit 31f, ScanLaunch.h). A scan's line is item 7's line into the
+//    sink that discards with the report, both numbers, the search's seconds and where the scan starts, which
+//    is said once: by `--start-time`, or by the desktop's pair of a calibration reference and Playback start.
+//    It is read under item 7's rules for the form of its words and for its game, and is asked what every
+//    opened line is asked; of Program's own questions (the launcher's admission, what a launch asks of a
+//    recording, the scoreboard, Program's size) it is asked none, and what is asked in their place is a
+//    scan's own, named here. The calibration's three variables are not asked of it: the application takes
+//    them out of its environment before anything reads them. A game the application would calibrate first is
+//    refused by the game's name and in the application's own sentence, for what the start-up sees of
+//    Program's line of the same game and for saved maps of another canvas; the application says that sentence
+//    only once its configurator has had the game. Its options may name what a line that plays may, and the
+//    two keys the desktop puts there: the stitcher's show, and the control points' selection where it is the
+//    saved calibration's. A stitched output that is turned is not scanned: a launch whose rotation resolves
+//    to anything but nought is refused in the sentence the launcher's admission has for it on Program's line,
+//    until the part that plays a turned output (30c). Nor is a launch in which a layer names one of three
+//    settings the two programs read in two places, the field mask's two ratios by the mask's own section and
+//    the detector's component by its section: each is refused by the key's name. A recording's selection is
+//    read and not replayed, and a launch without the model cache is refused in the launcher's sentence. The
+//    pipeline every side's question is asked of is the launch's own graph as the application's function for a
+//    scan leaves it. A line that leaves out the interval or the count is no line: the launcher takes a
+//    missing number from the launch's settings and the application has a number of its own for each. Nor is
+//    one whose number is not written in plain decimal digits: the two option tables do not read such a number
+//    alike (`0500` is 500 to the launcher's and 320 to the application's).
+//    The line that only retains the frames a scan selected, `--stitching-materialize-selected-frames`
+//    under a calibration's owner, is item 12's line of the panorama alone, with the stitcher's own
+//    preconditions asked first: the owner the stitcher reads from the environment is the line's, the
+//    calibration is pending under it, the game saves a frozen frame plan, and the line names the plan's
+//    count by one key and, where it names a reference, the plan's. The plan is a wrapped scan's, which
+//    names its clock: the stitcher captures one pair and reads such a plan's stills from the recordings,
+//    and that is the materialization a launch has run. A plan that names no clock, whose pairs the
+//    stitcher would take from the stream, is refused by name. For this line alone a game that saves a
+//    frame plan is opened where the start-up sees the launch solve; it solves nothing.
+// 14. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing. A refused launch writes nothing of a game. It is not that it writes nothing at
 //    all: the runtime's selection, which every launch but a cleanup makes first, creates the directory of
 //    GStreamer's registry under the account's cache where it is not there yet.
 //    Nothing thrown leaves the start-up's reading of a playback: whatever a reader throws before the game
 //    is claimed is a refusal by name with the refusal's status (PlaybackRead).
-// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 31b, 31c and 31e.
+// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 31b, 31c, 31e and 31f.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -289,6 +324,7 @@
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/SettingsBesideAPreview.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedLaunch.h"
@@ -563,6 +599,8 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
         flag = flag || name == recording;
       // The detection benchmark's flag, which both tables take bare (BenchmarkLaunch.h, unit 31c).
       flag = flag || name == hm::application::amd::kDetectionBenchmarkFlag;
+      // The materialization's flag, which both tables take bare (ScanLaunch.h, unit 31f).
+      flag = flag || name == hm::application::amd::scan::kMaterializationFlag;
       if (flag) {
         if (has_value)
           return false;
@@ -581,6 +619,13 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
       // The structural file a line may name, which both tables take as a file's name (RecordingLaunch.h).
       for (const char* recording : hm::application::amd::kRecordingValues)
         known = known || name == recording;
+      // A player scan's five options (unit 31f, ScanLaunch.h): two that both tables take a number for, held
+      // to decimal digits as the screen's numbers are, and three that both take a value for.
+      for (const char* scans : hm::application::amd::scan::kScanNumbers)
+        if (name == scans)
+          number = known = true;
+      for (const char* scans : hm::application::amd::scan::kScanValues)
+        known = known || name == scans;
       if (!known)
         return false;
       if (number) {
@@ -763,11 +808,20 @@ std::optional<std::string> Playback(
   const bool archives = !beside.empty() && !launch.calibration_only &&
       std::includes(kArchives.begin(), kArchives.end(), beside.begin(), beside.end());
   const bool alone = renders && beside.empty();
+  // A player scan's line (unit 31f, ScanLaunch.h): one scan to both programs, in a scan's line's own words,
+  // read from here on as Program's line into the sink that discards is, and played as the panorama's stage
+  // with the detector and the saved rink mask. A line with one of a scan's options that is no such line is
+  // none.
+  const bool scans = hm::application::amd::scan::IsAScansLine(argc, argv, launch);
+  const bool of_a_scan = launch.player_scan_output || launch.player_scan_reference ||
+      launch.player_scan_playback_start || launch.player_scan_interval_ms || launch.player_scan_frame_count;
+  // And the line that only retains the frames a scan selected (unit 31f, ScanLaunch.h): the panorama's line
+  // of a calibration under its owner, with the materialization's flag, in that line's own words.
+  const bool materializes = hm::application::amd::scan::IsAMaterializationsLine(argc, argv, launch);
   // A window, the desktop's channels and the pace are a preview's: the launcher's parser takes none of them
   // without the render sink. The four options of a line that calibrates are read below (unit 30a).
-  if ((!discards && !archives && !alone) || launch.materialize_selected_frames || launch.player_scan_output ||
-      launch.player_scan_reference || launch.player_scan_playback_start || launch.player_scan_interval_ms ||
-      launch.player_scan_frame_count || launch.benchmark_stitching || launch.benchmark_detection || launch.show_scale)
+  if ((!discards && !archives && !alone) || (launch.materialize_selected_frames && !materializes) ||
+      (of_a_scan && !scans) || launch.benchmark_stitching || launch.benchmark_detection || launch.show_scale)
     return std::nullopt;
   // A stitched playback under a window (unit 29b) plays a saved calibration: no launch has played that line
   // with one of the four options of a line that calibrates, and with one it is refused by the option's name.
@@ -800,14 +854,18 @@ std::optional<std::string> Playback(
   // which). Nor is this launch one that names a runner of the launcher's: the launcher says a record of
   // its own for the shared graph and refuses any other name (program/ProgramRunner.h), and the application
   // has no runner to choose.
-  const char* pending = std::getenv("HSTREAM_CALIBRATION_PENDING");
+  // A scan's line is asked for neither variable (unit 31f): a scan belongs to no calibration run, and the
+  // application takes the calibration's three variables out of its environment before anything reads them,
+  // as the launcher's scan does (ScanLaunch.h, kCalibrationVariables). Its game is read as with none of the
+  // three set. And a scan is no managed run.
+  const char* pending = scans ? nullptr : std::getenv("HSTREAM_CALIBRATION_PENDING");
   const bool completion_asked = pending && std::strcmp(pending, "1") == 0;
   if (pending && *pending && std::strcmp(pending, "0") != 0 && !completion_asked)
     return std::nullopt;
-  if (const char* owner = std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
+  if (const char* owner = scans ? nullptr : std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
       owner && (!launch.expected_invalidation || *launch.expected_invalidation != owner))
     return std::nullopt;
-  if (std::getenv("HSTREAM_JOB_MANIFEST") && launch.calibration_only)
+  if (std::getenv("HSTREAM_JOB_MANIFEST") && (launch.calibration_only || scans))
     return std::nullopt;
   // Nor one that is to leave the picture a paused run shows for the scoreboard's layout: for that the
   // application pauses its pipeline at a pause of the process and holds the frame its preview presents, and
@@ -829,9 +887,13 @@ std::optional<std::string> Playback(
     return *none;
   // Either line: the launch as the AMD launcher would resolve it, read without writing anything.
   const auto resolved = hm::application::amd::ResolveProgramLaunch(launch);
+  // In the name of the line it is.
+  const char* const line_is = scans ? "a player scan"
+      : materializes                ? "a materialization"
+      : launch.calibration_only     ? "a stitched playback"
+                                    : "a Program launch";
   if (!resolved.ok())
-    return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
-        " whose settings do not resolve: " + std::string(resolved.status().message());
+    return std::string(line_is) + " whose settings do not resolve: " + std::string(resolved.status().message());
   // What the AMD launcher's own benchmark would end the launch for, in its words (BenchmarkLaunch.h).
   if (read->benchmark_detection)
     if (const auto refused = hm::application::amd::DetectionBenchmarkNotRun(*resolved))
@@ -849,12 +911,15 @@ std::optional<std::string> Playback(
   // A benchmark's line, the stitching benchmark's or the detection benchmark's: the application shapes its
   // pipeline with a function of its own after everything of the launch, and a benchmark makes no calibration.
   const bool benchmark = AsksForTheStitchingBenchmark(argc, argv) || read->benchmark_detection;
-  if (const auto switched = hm::application::amd::LineNamesItsSinksOrSources(*resolved, benchmark))
+  // A player scan's line is shaped the same way, by the application's function for a scan (unit 31f).
+  // And so is a materialization's, whose function goes through the scan's whole.
+  if (const auto switched =
+          hm::application::amd::LineNamesItsSinksOrSources(*resolved, benchmark, scans || materializes))
     return *switched;
   // The sample application's timed remake of its pipeline: refused on every line, whichever layer names it.
   // A benchmark's line is asked of its pipeline as the application's own shaping leaves it, which sets the
   // timer to nought.
-  if (const auto remade = hm::application::amd::PipelineMadeAgainOnATimer(*resolved, benchmark))
+  if (const auto remade = hm::application::amd::PipelineMadeAgainOnATimer(*resolved, benchmark, scans || materializes))
     return *remade;
   // What the line names of the calibration's own (unit 30a). A reference that is no time is the
   // application's own parser's to refuse, after it has started its diagnostics: refused here first. An
@@ -892,11 +957,12 @@ std::optional<std::string> Playback(
       launch.start,
       launch.expected_invalidation,
       benchmark,
-      read->benchmark_detection};
+      read->benchmark_detection,
+      scans,
+      materializes};
   const auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
   if (!seen.ok())
-    return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
-        " whose settings do not resolve: " + std::string(seen.status().message());
+    return std::string(line_is) + " whose settings do not resolve: " + std::string(seen.status().message());
   // A benchmark plays a saved calibration and makes none. The application's configurator ends the stitching
   // benchmark for a game whose calibration is not complete, once the game is claimed and before it writes
   // (Configurator::prepare_stitching_benchmark); it asks that of the stitching benchmark alone, and a
@@ -908,13 +974,38 @@ std::optional<std::string> Playback(
     return std::string(read->benchmark_detection ? "the detection benchmark" : "the stitching benchmark") +
         " of a game that would be calibrated first: " + launch.game + " (" + seen->why +
         "): the benchmark plays a saved calibration";
+  // A scan reads a saved calibration too, and makes none (unit 31f): where the start-up sees the launch
+  // calibrate, as Program's line of the same game would, or the saved maps are of another canvas, the scan
+  // is refused here by the game's name and in the application's own sentence, which the application says
+  // only once its configurator has had the game. What the start-up does not see is the application's to
+  // end there.
+  if (scans)
+    if (const auto first = hm::application::amd::scan::ScanNeedsACalibration(*resolved, seen->Calibrates(), seen->why))
+      return *first;
+  // A materialization (unit 31f): the stitcher's own preconditions, asked of the saved game before the claim
+  // (the stitcher's owner is the line's, the calibration is pending under it, the game saves a frozen frame
+  // plan), and the plan's count and reference as the line names them (ScanLaunch.h). Behind them the line
+  // is the panorama's line of a calibration under its owner, and is asked what such a line is.
+  if (materializes)
+    if (const auto refused = hm::application::amd::scan::MaterializationNotRun(
+            *resolved, launch, std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID")))
+      return *refused;
   // A managed run is one whose manifest is named: a name that is empty is none, as the launcher and the
   // publication read it (RecordingLaunch.h).
   const char* manifest = std::getenv("HSTREAM_JOB_MANIFEST");
   if (const auto later = hm::application::amd::CalibrationOfALaterPart(
           *resolved, calibrating, *seen, renders || archives, manifest && *manifest))
     return *later;
-  if (!launch.calibration_only) {
+  if (scans) {
+    // A scan's line (unit 31f): what its options and overlay name, the settings the two programs read in
+    // two places, a stitched output that is turned, the recording it reads and does not replay, and the
+    // model cache its report names the compiled detector by (ScanLaunch.h). None of Program's questions is
+    // its own: its graph has neither the tracker, the play tracker nor the cropper, and the launcher's
+    // admission is Program's, so what that admission refuses of a scan's graph too, a turned output, is
+    // asked there in the admission's sentence.
+    if (const auto refused = hm::application::amd::scan::ScanNotRun(*resolved))
+      return *refused;
+  } else if (!launch.calibration_only) {
     // What is refused of a Program launch whatever the state of its calibration. The two forms of a
     // scoreboard that a line into archives plays are played into archives alone: with a preview beside
     // them no launch has.
