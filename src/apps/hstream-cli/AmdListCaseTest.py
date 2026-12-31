@@ -470,6 +470,23 @@ def main():
         sleeper.wait()
         expect(sleeper.pid not in module.children_of(os.getpid()), "a process that has ended is no child any more")
 
+        # A test that is killed leaves no launch behind. A managed run's launch is the finalizer, whose group
+        # ends with the test (AmdProgramLifecycleTest.py, launched_apart); the program under it has a group
+        # of its own and ends with its finalizer, as hstream-finalize's program does. A finalizer that gives
+        # its program no end leaves it.
+        def left_under(finalizer):
+            call = "\n".join([
+                "game = os.path.join(scratch, 'game')",
+                "os.makedirs(os.path.join(game, '_hockeymon'))",
+                "words = ['--game-dir', game, '--run-id', 'killed', '--work-root', scratch, '--']",
+                "cases.play([%r] + words + args, env, patience=120)" % finalizer])
+            return module.lifecycle().left_by_a_killed_test(Path(__file__).with_name("AmdPauseCommandCases.py"), call)
+
+        left = left_under(program(programs, "killed-finalizer", False, finalizer=True))
+        expect(not left, f"a managed launch whose test is killed leaves no program: left {left}")
+        left = left_under(program(programs, "killed-outlived", False, "program_outlives_finalizer", finalizer=True))
+        expect(len(left) == 1, f"a finalizer that gives its program no end leaves it when its test is killed: {left}")
+
     print(f"{count[0]} cases played, {len(failures)} failed expectations")
     return 1 if failures else 0
 

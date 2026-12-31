@@ -251,6 +251,12 @@ def main():
             else:
                 expect(False, f"{none}: refused as no case")
 
+    # A test that is killed leaves no launch behind: a launch is a session of its own, and ends with the test
+    # that made it all the same (AmdProgramLifecycleTest.py, launched_apart).
+    left = module.lifecycle().left_by_a_killed_test(
+        Path(__file__).with_name("AmdPauseCommandCases.py"), "cases.play(args, env, patience=120)")
+    expect(not left, f"a launch whose test is killed ends with it: left {left}")
+
     print(f"{count[0]} cases played, {len(failures)} failed expectations")
     return 1 if failures else 0
 

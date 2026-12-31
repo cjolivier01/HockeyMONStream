@@ -3841,6 +3841,20 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
+# A launch that a test of this package starts in a session of its own ends with its test: read from every
+# Python file of the package, so that a new cases' file is held to it too (the twins hold that a killed test
+# leaves nothing). No GPU, no game and no program.
+py_test(
+    name = "amd_launch_sessions_test",
+    size = "small",
+    srcs = ["AmdLaunchSessionsTest.py"],
+    data = glob([
+        "*.py",
+        "amd_sides/*.py",
+    ]),
+    main = "AmdLaunchSessionsTest.py",
+)
+
 # The preview's capture by the one application. Its launch names the stitcher's property for each frame's
 # camera pair on its line, as an NVIDIA launch does, which the start-up opens for a playback line
 # (amd_sides/ProgramLaunch.h); the launcher's rule brings the configuration's files a launch under a test
@@ -4543,7 +4557,7 @@ cc_test(
 # interrupt, and a launch of another canvas. Every case scans a private recording of the game's two cameras.
 py_test(
     name = "amd_player_scan_lifecycle_test",
-    srcs = ["AmdPlayerScanCases.py"],
+    srcs = ["AmdPlayerScanCases.py", "AmdProgramLifecycleTest.py"],
     main = "AmdPlayerScanCases.py",
     args = ["$(location :hstream-cli)"],
     data = [":hstream-cli"],
@@ -4562,7 +4576,7 @@ py_test(
 # cache and one kernel cache of MIOpen's: a report names the compiled detector.
 py_test(
     name = "amd_player_scan_one_test",
-    srcs = ["AmdPlayerScanCases.py"],
+    srcs = ["AmdPlayerScanCases.py", "AmdProgramLifecycleTest.py"],
     main = "AmdPlayerScanCases.py",
     args = ["$(location :hstream-cli-one)", "--one", "--launcher=$(location :hstream-cli)"],
     data = [":hstream-cli", ":hstream-cli-one"],
@@ -4579,7 +4593,12 @@ py_test(
 # other role's does; and the cases' own start, with a directory that is kept: no GPU, no game and no backend.
 py_test(
     name = "amd_player_scan_case_test",
-    srcs = ["AmdPlayerScanCaseTest.py", "AmdPlayerScanCases.py", "AmdPlayerScanStandIn.py"],
+    srcs = [
+        "AmdPlayerScanCaseTest.py",
+        "AmdPlayerScanCases.py",
+        "AmdPlayerScanStandIn.py",
+        "AmdProgramLifecycleTest.py",
+    ],
     main = "AmdPlayerScanCaseTest.py",
 )
 

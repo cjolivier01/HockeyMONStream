@@ -64,6 +64,7 @@ and a receipt; a run that was not completed keeps its working directory.
 """
 from decimal import Decimal
 from fractions import Fraction
+import ctypes
 import json
 import math
 import os
@@ -180,10 +181,29 @@ class Cancelled(Exception):
         self.words, self.code = words, code
 
 
+def under_its_finalizer(ends_with_it):
+    """What the finalizer gives the program it starts (Publication.cpp), as Popen's `preexec_fn`: a process
+    group of its own, and the kernel's termination when the finalizer ends. A test that is killed has its
+    launch's group ended (AmdProgramLifecycleTest.py, launched_apart), which is the finalizer's and not the
+    program's: with this a finalizer that is killed leaves no program playing. The stand-in has one thread,
+    which waits for the program."""
+    finalizer = os.getpid()
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+
+    def before_the_program():
+        os.setpgid(0, 0)
+        if ends_with_it:
+            prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+            if os.getppid() != finalizer:
+                os._exit(125)
+
+    return before_the_program
+
+
 def finalize(words):
     """The finalizer: a manifest, the program under it in a process group of its own with what it prints kept
     in the working directory, an interrupt handed on to that group, and the publication of a run that was
-    completed."""
+    completed. The program ends when its finalizer does."""
     told = json.loads(os.environ["LIST_STAND_IN"])
     fault = told.get("fault") or ""
     separator = words.index("--")
@@ -202,7 +222,8 @@ def finalize(words):
     interrupted = [0]
     with open(work / "pipeline.log", "w") as log:
         child = subprocess.Popen(command, env=dict(os.environ, HSTREAM_JOB_MANIFEST=str(manifest)), stdout=log,
-                                 stderr=subprocess.STDOUT, preexec_fn=lambda: os.setpgid(0, 0))
+                                 stderr=subprocess.STDOUT,
+                                 preexec_fn=under_its_finalizer(fault != "program_outlives_finalizer"))
 
         def forward(number, _frame):
             interrupted[0] = number

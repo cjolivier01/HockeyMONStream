@@ -200,10 +200,11 @@ def play(args, env, steps=(), patience=300, first=None):
     Returns the exit code; every line with the time it was read at; for each step taken the time, the lines
     read by then and the frame records among them; and the processes the launch left behind: it is started
     in a session of its own, and whatever is still in that session when it has ended is one. A run that
-    outlives `patience` seconds is killed, and that fails.
+    outlives `patience` seconds is killed, and that fails. A launch ends with the test that made it
+    (AmdProgramLifecycleTest.py, launched_apart).
     """
-    process = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, bufsize=1, start_new_session=True)
+    process = lifecycle().launched_apart(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, text=True, bufsize=1)
     lines = queue.Queue()
 
     def read():

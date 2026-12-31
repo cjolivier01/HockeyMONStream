@@ -54,7 +54,7 @@ import uuid
 import yaml
 
 from AmdOnePassCalibrationTest import check_db_restart_edit, launch, request_owner_stop, set_saved_scalar
-from AmdProgramLifecycleTest import clean_environment
+from AmdProgramLifecycleTest import clean_environment, launched_apart, left_by_a_killed_test
 
 CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "stopped", "owner_stopped",
          "restart", "kept", "kept_four", "restart_edit", "completed", "forced", "reference", "owner", "with_mask",
@@ -280,9 +280,10 @@ def play(args, env, steps=(), patience=900):
     is a text a line begins with, or a function of a line that returns something true for it; `act` is called
     with the process. Returns the exit code, every line, and the processes the launch left behind: it is
     started in a session of its own, and whatever still runs in that session when it has ended is one. A run
-    that outlives `patience` seconds is killed, and that fails."""
-    process = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
+    that outlives `patience` seconds is killed, and that fails. A launch ends with the test that made it
+    (AmdProgramLifecycleTest.py, launched_apart)."""
+    process = launched_apart(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, bufsize=1)
     lines = queue.Queue()
 
     def read():
