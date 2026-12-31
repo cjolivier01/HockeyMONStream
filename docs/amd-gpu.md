@@ -1498,7 +1498,9 @@ calibrates [a game it has to calibrate
 first](#a-calibration-in-the-one-application). From [unit
 31c](gpu-backend-one-application-plan.md#unit-31c-the-benchmarks) it runs
 [the decode benchmark and the application's detection
-benchmark](#the-one-applications-benchmarks).
+benchmark](#the-one-applications-benchmarks). From [unit
+31g](gpu-backend-one-application-plan.md#unit-31g-the-exported-job) it runs
+[the job `hstream-job` exports](#an-exported-job-in-the-one-application).
 
 ```sh
 bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-one
@@ -2681,6 +2683,75 @@ source element on a Radeon, each stopped first as the application stops a
 graph that calibrates (manual). `amd_calibration_launch_test`,
 `amd_calibration_record_test` and `amd_calibration_pairs_test` hold the
 three new sources without a device.
+
+#### An exported job in the one application
+
+From [unit 31g](gpu-backend-one-application-plan.md#unit-31g-the-exported-job)
+`hstream-cli-one` runs the job that `hstream-job` exports for a game that
+plays: the script starts `hstream-finalize`, which admits a run and starts
+the script's line under the run's manifest.
+
+```sh
+hstream-job --game-dir GAMES/GAME --runner hstream-cli-one --finalizer hstream-finalize
+sh GAMES/GAME/hstream-job.sh
+```
+
+The line is Program's line into archives with the job's flag,
+`--encode-job`, and the game's saved recipe; a game that saves none gets the
+4K copy with the recorded sound from its saved playback start to the
+recording's end. The start-up reads the line as the managed run into
+archives it already opens. The AMD launcher's parser has no word for the
+flag, so the start-up asks it about the line without the flag, and
+`amd_sides/JobLaunch.*` refuses by name, before the game is claimed, what
+would make the job another launch than that managed run: a sink that is no
+file encoder, or none; a Program archive on the panorama's line; a
+benchmark's flag, a player scan's words or the frames' materialization
+beside the flag; no manifest (`run the script hstream-job exports`); and a
+browser's watch (`export the job without --watch-program`).
+
+What the finalizer publishes of the job is what it publishes of the
+launcher's managed run of the same line without the flag: the archives are
+the same by `amd_sides/ArchivePairs.py`, each with its sidecar, and the
+run's recording is published beside them under the game's next number; the
+game is left unclaimed and the run's working directory is removed.
+
+A job whose one encoder is the stitched archive is written on the
+panorama's line (`--stitching-calibration-only`
+`--enable-sinks=ENCODE_STITCHED_FILE`), and the application plays that too,
+as a stitched playback into the archive: it publishes the archive and no
+recording. The launcher's parser takes no archive on that line, so the
+start-up asks it about the line without the flag and without the stage's
+word and puts the stage back on what it read; a container or a profile that
+a layer names for the archive's sink and the outputs do not write is refused
+by name, as on Program's line. The published archive is the stitched archive
+of the launcher's managed run of Program's line with the same recipe.
+
+What differs from the launcher, and is kept:
+
+- The launcher has no word for `--encode-job`: an exported script that
+  names it as its runner ends with `Unknown option --encode-job` and status
+  1 before a game is opened, and the finalizer publishes nothing. Without
+  the flag the launcher takes the panorama's line into the sink that
+  discards or a window alone (`Stitched calibration playback supports the
+  RENDER and FAKE sinks`).
+- An interrupt sent to the finalizer while a job plays: both programs end
+  the run behind the pair they have, and the finalizer counts the run failed
+  whatever its program did (status 130): nothing is published, the receipt
+  stays `admitted`, and the working directory stays.
+- A termination sent to the finalizer (status 143): the launcher cancels,
+  with nothing under its archive's name and the game unclaimed. The
+  application has no handler for the signal in a playing stage, as on
+  NVIDIA: the process dies by it, the working archive stays as far as it was
+  written, and its claim stays in the game.
+
+`amd_job_one_test` plays the cases on a Radeon against `hstream-cli-one`
+with the launcher beside it, and `amd_job_lifecycle_test` against the
+launcher on its shared graph: its refusal of the flag, and the control, the
+same script without the flag. Both are manual and need a saved game as the
+lifecycle tests do, with the exporter, the finalizer and the clip probe,
+which the rules name. `amd_job_case_test` holds the cases to a stand-in
+program and finalizer with the real exporter and needs no device, and
+`amd_job_launch_test` holds the reading of a job's line without a device.
 
 ## Hardware evidence
 
@@ -6910,7 +6981,9 @@ directory. Explicit Program paths retain their requested location. No output
 name is overwritten. Program/4K simultaneous output and the desktop Stop path
 can be qualified with `HSTREAM_UI_E2E_AMD_ARCHIVES=1` alongside the existing
 `HSTREAM_UI_E2E_AMD_PROGRAM=1` desktop test. Exported `--encode-job` launch remains
-unimplemented; the native finalizer can already supervise this CLI directly.
+unimplemented in this launcher; the native finalizer can already supervise this CLI
+directly, and [the one application runs the exported
+job](#an-exported-job-in-the-one-application).
 
 Qualification processed 120 pairs into simultaneous 4096×2304 and 3840×2160
 Main10 HEVC/AAC archives. Both fully decode, start at zero, last 2.002 seconds

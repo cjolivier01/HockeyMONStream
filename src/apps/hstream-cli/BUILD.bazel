@@ -4218,8 +4218,8 @@ cc_test(
 
 # The exported job's cases (AmdJobCases.py): the script `hstream-job` writes for a game, run under
 # `hstream-finalize`. A game that saves no job, the four archives, a job that does not record, a label, a
-# second run, a game that was moved, an interrupt and a termination sent to the finalizer, and the jobs that
-# are refused: the stitched-only job, a job with no manifest, a browser's watch, and a calibration's prompt.
+# second run, a game that was moved, an interrupt and a termination sent to the finalizer, the stitched-only
+# job, and the jobs that are refused: a job with no manifest, a browser's watch, and a calibration's prompt.
 # Each case exports with the real exporter and plays a private copy of the game. By the AMD launcher asked
 # for the shared graph: its refusal of the job's flag, and the control, the same script without the flag,
 # which is what a job's publication is held to.

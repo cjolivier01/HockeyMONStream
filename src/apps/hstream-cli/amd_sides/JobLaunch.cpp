@@ -142,8 +142,8 @@ std::optional<std::string> JobLineRefused(
       return "an encode job's line that names a sink that is no file encoder (" + sink +
           "): a job writes archives alone (ENCODE_FILE, ENCODE_PROGRAM_4K_FILE, ENCODE_PROGRAM_MOBILE_FILE, "
           "ENCODE_STITCHED_FILE)";
-  // The panorama's line: the application saves the stitched archive alone there, and that job is the
-  // stitched-only one, which no launch of the one application has played.
+  // The panorama's line: the application saves the stitched archive alone there, which is the stitched-only
+  // job; a Program archive on that line it refuses, in the sentence said here.
   if (line.stage) {
     for (const std::string& sink : sinks)
       if (IsAProgramArchive(sink))
