@@ -2798,8 +2798,9 @@ before, with a prompt's variable and without.
 
 What the application's start-up decides before it claims the game is the
 owner (`amd_sides/PromptLaunch.h`). The library answers a leveling and a
-crop only for a calibration that has one, and ends a solve without at its
-prompt, after the game is written. So a launch that would calibrate under
+crop only for a calibration that has one, and ends a solve without where
+the prompt would be asked (behind the matching, before the optimizer), after
+the game is written. So a launch that would calibrate under
 one of the three variables is opened where the configurator will give its
 stitcher an owner: the one its line names, a pending or a complete
 calibration's own, a new one for a forced line of a game that had one, for a
@@ -2809,10 +2810,14 @@ refused by name (`calibrating with a prompt and no owner: ...`), whichever
 variable asks; that is final. A launch that is asked its leveling or its
 crop is also asked for Hugin's `nona` and `enblend` (`calibrating with a
 prompt without Hugin's tools: ...`): an answer can ask for the crop by the
-content, which those two render whatever renderer the settings name. A line
-that plays is asked nothing, whatever the variables say, because no
-calibration runs; with the baseline's switches a desktop's main window sets
-the crop's variable on every line it launches where the mapping is Hugin's.
+content, which those two render whatever renderer the settings name. So is
+a launch that is asked the ice before a crop by the content; and every solve
+whose framing crops by the content is asked for the two with no prompt at
+all (`calibrating without Hugin's tools: ...`). A line that plays is asked
+nothing, whatever the variables say, because no calibration runs; with the
+baseline's switches a desktop's main window sets the crop's variable on
+every line it launches where the mapping is Hugin's, a view edit's line
+without its review apart.
 
 Where the two programs answer a prompted launch differently:
 
@@ -2828,14 +2833,20 @@ Where the two programs answer a prompted launch differently:
   17.1 s, each for a quarter of a second of Program.
 - An interrupt inside a prompt ends the launcher with status 130 and the
   application with status 1; neither leaves a claim, the prompt's directory
-  or a file of a calibration that was not finished.
+  or a half-written calibration: the alignment's files are all there or none
+  is, and an interrupt in the mask's review leaves the alignment published
+  with its mask still to make.
 - A termination inside a prompt: the launcher ends with status 143 and
   leaves nothing. The application has no handler for it in a playing stage,
   as told above: it dies by the signal with the game claimed, the prompt's
-  directory and the review's link where they stood. A later launch of that
-  game is refused (`Game is owned by pipeline ...; wait for confirmed
-  completion or cancellation cleanup`, status 9) and writes nothing, until
-  an operator has reviewed the claim and released it
+  directory and the review's link where they stood, and, inside a solve,
+  the solve's own stills (the stitching library's scratch directory of a
+  solve: both cameras' stills, about 167 MB a directory, one for each
+  termination inside a solve), which nothing removes afterwards: the
+  library's guard does not run in a process that dies by the signal. A later
+  launch of that game is refused (`Game is owned by pipeline ...; wait for
+  confirmed completion or cancellation cleanup`, status 9) and writes
+  nothing, until an operator has reviewed the claim and released it
   (`docs/ownership-recovery.md`). The files of the alignment are all there
   or none is, for both programs.
 - A line's reference that is another time than a complete calibration's,
@@ -2865,9 +2876,13 @@ Where the two programs answer a prompted launch differently:
   line's, with the variable set by hand. The start-up cannot see such a game
   before; the hole is the stale game's, a shared line's matter, and is named
   here, not closed.
-- A tool an answer can call for: the launcher starts, and fails only where
-  the operator's answer is the crop by the content and `nona` or `enblend`
-  is missing; the application refuses the launch before the claim.
+- A tool an answer can call for, `nona` or `enblend`, that is missing: the
+  launcher looks for no tool before its solve (read from its code; no launch
+  was made with one missing) and starts, and its solve fails where the two
+  are needed: for a crop by the content, the operator's or the settings',
+  for a geometry the in-process renderer declines or fails to render, and
+  on every render where the settings name Hugin's renderer. The application
+  refuses the launch before the claim (held without a device).
 
 `AmdPromptCases.py` plays the prompts' cases against either program by its
 role, over the calibration's cases below: an operator of the case's own
@@ -2877,8 +2892,10 @@ answers each prompt through its file, with no display.
 Radeon, with the calibration's cases' environment; the case of a game edited
 while its playback restarts holds the game's settings with a write lease,
 which a network file system does not give). `amd_prompt_case_test` holds the
-cases to a stand-in and needs no device, and `amd_prompt_launch_test` holds
-`PromptLaunch.*` on plain inputs.
+cases to a stand-in and needs no device; it plays that case where its
+scratch gives such a lease, and says in a line that it does not where the
+scratch gives none. `amd_prompt_launch_test` holds `PromptLaunch.*` on plain
+inputs.
 
 `AmdCalibrationCases.py` plays the calibration's cases against either
 program by its role, each on a game of its own that holds the two cameras
