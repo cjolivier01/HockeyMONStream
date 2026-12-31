@@ -324,6 +324,12 @@ def main():
         refused("readings_differ", "forms_discard", True, "the two programs' readings", launcher=True)
         refused("board_elsewhere", "graphic_archive", True, "the two programs' pictures", launcher=True)
 
+        # A Stop at a first picture's page into an archive: the one application's answer lets its run end
+        # without the pair that waited. The case takes that run, and holds that a run that says no pair left
+        # no archive.
+        found = accepted("stop_first_archive", True, "the one application's run that says no pair", "stop_drops_pair")
+        expect(found.get("frames") == 0, "stop_first_archive takes a run that says no pair and leaves no archive")
+
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("forms_discard", False, "a setting that waits, in a run with no page", "setting_other_way")
         accepted("select_request", True, "a timeline the launcher's way, in a run that reads nothing",

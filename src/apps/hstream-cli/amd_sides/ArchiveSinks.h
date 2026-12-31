@@ -34,9 +34,9 @@
 // a picture has one, and three things keep a picture from a sink for longer than the asker waits. Beside
 // Program's preview, which keeps the source's pace where the launch asks for normal speed and so holds the
 // whole graph to it, the next picture of every other branch stands behind the preview's. At the start, the
-// first picture comes behind the models' preparation, and the application, on a device that is no
-// integrated one, starts its main loop only when its pipeline has arrived in PAUSED: with a sink that
-// waited it read no command until then, and an interrupt there was the preroll's. And while a page of the
+// first picture comes behind the sources' start and its own way through the graph, and the application, on a
+// device that is no integrated one, starts its main loop only when its pipeline has arrived in PAUSED: with a
+// sink that waited it read no command until then, and an interrupt there was the preroll's. And while a page of the
 // scoreboard's selector is open the picture stands in the cropper for as long as the operator takes. At a
 // first picture's page into archives alone the application then had no main loop: a Stop was not read, and
 // a Save the selector refused, which ends the cropper's work, ended the launch as a start that failed. At

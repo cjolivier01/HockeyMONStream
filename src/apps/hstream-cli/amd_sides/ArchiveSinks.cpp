@@ -669,10 +669,10 @@ class Sinks {
       kept->Cancel();
   }
 
-  // An output could not be opened. The error goes to the bus, once, and that is all. A pipeline's wait
-  // for its sinks fails on an error on its bus, so the application's wait for the first picture ends on
-  // it as its main loop does; the application stops the run, and the bin gives up what is open when it
-  // goes down. Nothing is ended here, and the pictures go on to the branches.
+  // An output could not be opened. The error goes to the bus, once, and that is all. No pipeline of this
+  // bin waits for its sinks (ArchiveSinks.h), so no wait for a first picture stands that the error would
+  // have to end: the application's main loop reads the error on the bus and stops the run, and the bin
+  // gives up what is open when it goes down. Nothing is ended here, and the pictures go on to the branches.
   // `opening` is the opening the failure came from, where it came from one: it is over before the error
   // is posted. A pause of the process waits for an opening under the run's pause's lock, and a posted
   // message runs the application's synchronous handler on this thread (ElementError.h): posted inside the
