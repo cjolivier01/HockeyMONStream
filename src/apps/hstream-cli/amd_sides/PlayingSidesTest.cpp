@@ -5432,8 +5432,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     }
     // A rotation left authorized that set the game's corners aside (unit 30c): the configurator gives them
     // back when it settles the authorization, behind the claim. The start-up reads the settings as they
-    // stand, without corners: a launch that draws the board is refused for the selector, and one with its
-    // board off goes on.
+    // stand, without corners: it takes a launch that draws the board for one that asks at its first picture
+    // (unit 30d), which goes on into the sink that discards. The cropper then finds the corners the settling
+    // gave back and asks nobody. One with its board off goes on too.
     WriteGame(
         game,
         std::string(kCompleteSettings) +
@@ -5448,13 +5449,14 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
            "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
            "max-canvas-dimension-applied=0\n";
-    refused_for(
-        program,
-        selecting,
-        "Program with its board drawn, of a game whose corners a rotation left authorized set aside");
+    opened(program, "Program with its board drawn, of a game whose corners a rotation left authorized set aside");
+    Expect(
+        asks_at_first_picture(),
+        "the start-up reads that game as it stands, without its corners, and takes the launch for one that asks");
     opened(
         program_with("--options=pipeline.hmplaycropper.show-scoreboard=0"),
         "and the same game with its board off, which the configurator settles");
+    Expect(!asks_at_first_picture(), "with its board off that launch asks nobody");
     masked("");
     // A calibration a desktop left pending is completed in the launch's own graph, and the start-up hands
     // the request on to what it sees of the calibration: of this game, which has its mask, the line into an
