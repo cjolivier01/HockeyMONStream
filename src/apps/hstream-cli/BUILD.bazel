@@ -598,6 +598,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ResolvedDocument.h",
     "amd_sides/RunRecord.h",
     "amd_sides/StartUpRecord.h",
+    "amd_sides/ChapterLengthsAhead.h",
     "AmdCleanStitching.inc",
     "amd_sides/DetectorRequest.h",
     "amd_sides/MiopenCache.h",
@@ -4194,6 +4195,26 @@ py_test(
     ],
     main = "AmdCalibrationCaseTest.py",
     imports = ["."],
+)
+
+# The chapters' lengths asked ahead of the application on AMD (amd_sides/ChapterLengthsAhead.h, unit 24b):
+# the paths a source is asked by, row by row, and the application's own text of the functions that form
+# them, read from PipelineApp.cpp; a reading's order, from the last chapter to the first; one reading at a
+# time and none once one has run to its end; an end between two chapters, waited for; an object that goes
+# while its thread reads; the thread and another asker at once; and a process that ends with its thread in
+# a read, whose chapter is a pipe. It needs no recording and no device: the copy that reads the pipe keeps
+# the reader to its first backend, by OpenCV's own switches, so nothing is started behind the one the
+# pipe turns away. Each of its waits is a minute at most.
+cc_test(
+    name = "amd_chapter_lengths_ahead_test",
+    size = "medium",
+    srcs = ["amd_sides/ChapterLengthsAheadTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location PipelineApp.cpp)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = ["PipelineApp.cpp"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
 # The player scan on AMD (docs/gpu-backend-one-application-plan.md, unit 31f). Its sources are sides like
