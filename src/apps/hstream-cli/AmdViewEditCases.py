@@ -99,7 +99,8 @@ CASES = ["view_saved", "class_in_process", "class_tools", "class_crop", "class_l
          "view_tool_fails", "view_review", "view_forced", "view_width", "view_width_same", "view_width_unnamed",
          "view_width_kept", "view_width_choice", "view_width_own", "view_width_stop",
          # A view edit under outputs (the unit's second part).
-         "view_saved_outputs", "view_saved_archive", "view_saved_preview", "view_monitor", "view_width_outputs"]
+         "view_saved_outputs", "view_saved_archive", "view_saved_preview", "view_monitor", "view_width_outputs",
+         "view_stop_outputs", "view_tool_fails_outputs", "view_review_outputs"]
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
 NOT_PLAYED = {
@@ -533,10 +534,11 @@ def unframed(case, run, status, what, before, request, failed):
         assert left.get(key) == request.get(key), (case.name, what, "the request's " + key + " changed")
 
 
-def view_stop(case):
+def view_stop(case, sinks=None):
     """An interrupt inside a reframe, while a wrapper holds `pano_modify`: the launch ends with the program's
     own status for a stopped calibration and says no failed record; the original generation and the request
-    are kept; and the next Play, with the tool itself, completes the view."""
+    are kept; and the next Play, with the tool itself, completes the view. With `sinks` on the line the
+    stopped launch leaves no archive, and the Play that completes the view writes and shows."""
     what = "a reframe stopped by an interrupt"
     request = case.stage("width")
     owner = request["desired_owner"]
@@ -549,22 +551,30 @@ def view_stop(case):
     wrapper.chmod(0o755)
     unsolving, called = case.unsolving()
     line = case.view_line("--clean-expected-invalidation-id=" + owner)
+    stopped_env, env = case.desk_view(owner, HM_PANO_MODIFY=str(wrapper), **unsolving), case.desk_view(owner, **unsolving)
+    if sinks:
+        _, stopped_env = with_outputs(case, line, sinks, env=stopped_env)
+        line, env = with_outputs(case, line, sinks, env=env)
     began = time.monotonic()
-    run = case.launch(line, [stop_when(held, signal.SIGINT)], case.desk_view(owner, HM_PANO_MODIFY=str(wrapper),
-                                                                             **unsolving))
+    run = case.launch(line, [stop_when(held, signal.SIGINT)], stopped_env)
     assert held.exists(), (case.name, what, "pano_modify was not reached", text_of(run)[-3000:])
     unframed(case, run, case.context.answers["interrupted"], what, before, request, failed=False)
+    assert not case.archives(), (case.name, what, "an archive was written", [str(path) for path in case.archives()])
     seconds = round(time.monotonic() - began, 1)
-    again = case.launch(line, env=case.desk_view(owner, **unsolving))
+    again = case.launch(line, env=env)
     frames = case.reframed(again, "the Play after a stopped reframe", before, kept, owner)
     assert not called.exists(), (case.name, what, "pto_gen or autooptimiser was called")
-    return dict(frames=frames, stopped=run.code, seconds_stopped=seconds)
+    found = dict(frames=frames, stopped=run.code, seconds_stopped=seconds)
+    if sinks:
+        found["archives"], found["drawn"] = under(case, again, "the Play after a stopped reframe", frames, sinks)
+    return found
 
 
-def view_tool_fails(case):
+def view_tool_fails(case, sinks=None):
     """A reframe whose `pano_modify` fails: the launch ends failed, with the library's words for a tool's
     status and the program's own status; no file changed and the request is kept; and the next Play, with the
-    tool itself, completes the view."""
+    tool itself, completes the view. With `sinks` on the line the failed launch leaves no archive, and the
+    Play that completes the view writes and shows."""
     what = "a reframe whose pano_modify fails"
     status, said = case.context.views["tool_fails"]
     request = case.stage("width")
@@ -575,21 +585,30 @@ def view_tool_fails(case):
     failing.chmod(0o755)
     unsolving, called = case.unsolving()
     line = case.view_line("--clean-expected-invalidation-id=" + owner)
-    run = case.launch(line, env=case.desk_view(owner, HM_PANO_MODIFY=str(failing), **unsolving))
+    failing_env, env = case.desk_view(owner, HM_PANO_MODIFY=str(failing), **unsolving), case.desk_view(owner, **unsolving)
+    if sinks:
+        _, failing_env = with_outputs(case, line, sinks, env=failing_env)
+        line, env = with_outputs(case, line, sinks, env=env)
+    run = case.launch(line, env=failing_env)
     assert TOOL_FAILED in text_of(run), (case.name, what, "the tool's failure is not said", text_of(run)[-3000:])
     unframed(case, run, status, what, before, request, failed=said)
-    again = case.launch(line, env=case.desk_view(owner, **unsolving))
+    assert not case.archives(), (case.name, what, "an archive was written", [str(path) for path in case.archives()])
+    again = case.launch(line, env=env)
     frames = case.reframed(again, "the Play after a failed reframe", before, kept, owner)
     assert not called.exists(), (case.name, what, "pto_gen or autooptimiser was called")
-    return dict(frames=frames, failed=run.code)
+    found = dict(frames=frames, failed=run.code)
+    if sinks:
+        found["archives"], found["drawn"] = under(case, again, "the Play after a failed reframe", frames, sinks)
+    return found
 
 
-def view_review(case):
+def view_review(case, sinks=None):
     """A view edit under its review: the saved state asks for the review (`review_pending`, as the desktop
     leaves it for a view whose leveling and crop are to be looked at again), and the desktop then sets the
     leveling's and the crop's variables. The reframe asks both, once each and in that order, in the directory
     its record names; the operator's angles and crop are the view the game then holds; the alignment is kept
-    as in every reframe."""
+    as in every reframe. With `sinks` on the line both are asked in the pass that frames, which discards, and
+    the launch's own graph then writes and shows."""
     what = "a view edit under its review"
     request = case.stage("width")
     owner = request["desired_owner"]
@@ -597,8 +616,10 @@ def view_review(case):
     before, kept = case.published(), alignment(case.state / OPTIMIZED)
     unsolving, called = case.unsolving()
     env = case.desk_view(owner, HSTREAM_RINK_LEVELING_FLOW="1", HSTREAM_PROJECTION_CROP_FLOW="1", **unsolving)
-    run, operator = case.prompted(case.view_line("--clean-expected-invalidation-id=" + owner),
-                                  dict(leveling=[LEVEL], crop=[CROP]), env)
+    line = case.view_line("--clean-expected-invalidation-id=" + owner)
+    if sinks:
+        line, env = with_outputs(case, line, sinks, env=env)
+    run, operator = case.prompted(line, dict(leveling=[LEVEL], crop=[CROP]), env)
     frames = case.reframed(run, what, before, kept, owner, review=True)
     assert not called.exists(), (case.name, what, "pto_gen or autooptimiser was called")
     assert operator.prompts() == ["leveling", "crop"], (case.name, what, "the prompts asked", operator.prompts())
@@ -610,7 +631,10 @@ def view_review(case):
         case.name, what, "the crop the game holds", framing.get("crop"))
     state = case.state_saved() or {}
     assert not state.get("review_pending"), (case.name, what, "the review is still asked for")
-    return dict(frames=frames, prompts=operator.prompts())
+    found = dict(frames=frames, prompts=operator.prompts())
+    if sinks:
+        found["archives"], found["drawn"] = under(case, run, what, frames, sinks)
+    return found
 
 
 def view_forced(case):
@@ -947,6 +971,23 @@ def view_width_outputs(case):
     names, drew = under(case, case.last_run, what, found["frames"], sinks)
     return dict(frames=found["frames"], width=found["did"], canvas=found["canvas"], archives=names, drawn=drew,
                 seconds=found["seconds"])
+
+
+def view_stop_outputs(case):
+    """An interrupt inside a reframe on a line with the role's archives and a preview: no archive is left, the
+    original generation and the request are kept, and the next Play writes and shows."""
+    return view_stop(case, case.context.answers["archives"] + ",RENDER")
+
+
+def view_tool_fails_outputs(case):
+    """A reframe whose `pano_modify` fails on a line with the role's archives and a preview: the same."""
+    return view_tool_fails(case, case.context.answers["archives"] + ",RENDER")
+
+
+def view_review_outputs(case):
+    """A view edit under its review on a line with the role's archives and a preview: the leveling and the crop
+    are asked in the pass that frames, and the launch's own graph then writes and shows."""
+    return view_review(case, case.context.answers["archives"] + ",RENDER")
 
 
 def make_base(context, directory, whole=False):

@@ -180,7 +180,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 22, "twenty-two cases")
+        expect(len(module.CASES) == 25, "twenty-five cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
@@ -343,6 +343,12 @@ def main():
                 ("retired_writes", "view_width_outputs", (True,), ("the archives written",)),
                 ("retired_shows", "view_width_outputs", (True,), ("the channels that said a first picture",)),
                 ("reframe_solves", "view_saved_outputs", both, ("the stages of a reframe",)),
+                ("archive_missing", "view_stop_outputs", both, ("the archives written",)),
+                ("stop_status", "view_stop_outputs", both, ("the status",)),
+                ("archive_missing", "view_tool_fails_outputs", both, ("the archives written",)),
+                ("tool_ignored", "view_tool_fails_outputs", both, ("the tool's failure is not said",)),
+                ("archive_short", "view_review_outputs", both, ("the pictures of",)),
+                ("review_unasked", "view_review_outputs", both, ("the prompts asked",)),
         ):
             for application in roles:
                 refused(fault, case, application, *named)
