@@ -1575,8 +1575,9 @@ def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=
     restart's records as the program's role says them and the stages named, each complete. `remade` are
     the lines of a graph that is made again, which stand behind the calibration's completion and ahead of
     the restart's record. No pair is completed before the page, the last record counts the pairs, and the
-    corners saved are the ones chosen. Under a preview the launch's `channel` says its first picture once,
-    behind the page's answer, and no channel fails: a graph that is retired for its calibration shows none.
+    corners saved are the ones chosen. The run's one committed record names the stitched output the game then
+    has. Under a preview the launch's `channel` says its first picture once, behind that record, which is the
+    page's answer, and no channel fails: a graph that is retired for its calibration shows none.
     With `archive`, the directory the launch writes its output under, one video file is written there, which
     holds a picture for each pair and is whole: a retired graph writes none. A line that calibrates names
     no file for its archive: the application opens such a line the settings of the calibration's table
@@ -1623,6 +1624,10 @@ def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=
     summary = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=\d+$", text, re.M)
     assert summary and int(summary[1]) == pairs > 0, (name, what, "the pairs", text[-2000:])
     assert case.corners() == chosen, (name, what, "the corners saved", case.corners())
+    # The page's answer is the run's committed record, which names the output the corners were saved on.
+    committed_for(case, run, case.generation())
+    committed = next(index for index, text in enumerate(lines) if text.startswith(COMMITTED))
+    assert committed > announced[0], (name, what, "the corners were committed before the page", committed, announced)
     if channel:
         shown = [(index, found[1]) for index, found in
                  ((index, re.match(r"HSTREAM_PREVIEW channel=(\S+) status=ready ", text))
@@ -1630,6 +1635,8 @@ def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=
         assert [named for _, named in shown] == [channel], (
             name, what, "the channels that said a first picture", [named for _, named in shown])
         assert shown[0][0] > announced[0], (name, what, "a first picture was shown before the page")
+        assert shown[0][0] > committed, (
+            name, what, "a first picture was shown before the page was answered", shown[0][0], committed)
         assert not re.search(r"^HSTREAM_PREVIEW channel=\S+ status=failed ", text, re.M), (
             name, what, "a channel failed", text[-3000:])
     if archive:
