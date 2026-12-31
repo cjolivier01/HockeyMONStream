@@ -11,14 +11,16 @@ the launch's length holds, and their last record; an archive on the line is writ
 output root, one picture a pair, as ten-bit HEVC.
 
 The launcher's role stitches at ten bits whatever the settings and the line say, and reads no kept frame. Its
-stitched playback writes the game's settings again, as the launcher's does.
+stitched playback writes the game's settings again, as the launcher's does, and leaves the game's saved
+output where the line turns the stitched output.
 
 The application's role resolves the precision as its configurator does: the line's own word, else the game's
 saved key, else `auto`, which is the cameras' depth. At eight bits with the stitched archive on the line it
 refuses the launch before anything is claimed or written, with status 78. Where the line makes a rink mask
 and the frame the game's mask keeps is of another precision: a line whose own word moves the mode is refused
 the same way; any other line makes the mask again in passes of their own, says so, replaces the kept frame
-and then plays.
+and then plays. A stitched playback at another rotation than the saved output's drops the saved rink mask and
+the settings' name of that output, and plays the turned panorama.
 """
 
 from fractions import Fraction
@@ -62,7 +64,7 @@ def main(arguments):
     application, fault, cameras = told["application"], told.get("fault"), told["camera_bits"]
     rate = Fraction(*told["rate"])
     game = start = length = None
-    sinks, stitched, options = [], False, {}
+    sinks, stitched, options, angle = [], False, {}, None
     words = list(arguments)
     while words:
         word = words.pop(0)
@@ -76,6 +78,8 @@ def main(arguments):
             start = Fraction(word.split("=", 1)[1])
         elif word.startswith("-t="):
             length = Fraction(word[3:])
+        elif word.startswith("--stitch-rotate-degrees="):
+            angle = float(word.split("=", 1)[1])
         elif word.startswith("--options="):
             for pair in word[len("--options="):].split(","):
                 key, _, value = pair.partition("=")
@@ -140,6 +144,12 @@ def main(arguments):
         config.write_text(yaml.safe_dump(settings))
     if stitched and fault == "stitched_replaces":
         shutil.rmtree(store / kept)
+    # A stitched playback at another rotation than the saved output's (the twin's is of none): the
+    # application's configurator drops the saved rink mask for it; the launcher leaves the game's output.
+    if stitched and angle and application != (fault in ("turned_keeps", "turned_drops")):
+        (settings.get("rink") or {}).pop("stitched_output_generation", None)
+        config.write_text(yaml.safe_dump(settings))
+        (state / "rink_mask_0.png").unlink()
 
     period = Fraction(10**9) / rate
     first = int(start * 10**9)

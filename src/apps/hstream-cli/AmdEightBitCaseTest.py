@@ -80,7 +80,8 @@ def main():
             # is no setting of the stitcher's.
             "  recorded_line:\n    - --options=pipeline.hmstitcher.properties.high-bit-depth=auto\n"
             "pipeline:\n  hmplaycropper:\n    show-scoreboard: 0\n"
-            "rink:\n  mask_frame: {selection: '-00:00:01', input_id: %s}\n" % kept)
+            "rink:\n  stitched_output_generation: an-output\n"
+            "  mask_frame: {selection: '-00:00:01', input_id: %s}\n" % kept)
         (state / "manifest.json").write_text("{}\n")
         for name in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
             (state / name).write_bytes(b"")
@@ -149,6 +150,9 @@ def main():
                         expect(told["played"] == (not application), "the stitched archive: %s" % told)
                     if case == "word":
                         expect(told["program_played"] == (not application), "the line's own word: %s" % told)
+                    if case == "turned":
+                        expect(told["answer"] == ("drops" if application else "leaves") and told["angle"] == 2,
+                               "the turned panorama: %s" % told)
         # The word is no case of a game of eight-bit cameras.
         try:
             with contextlib.redirect_stderr(io.StringIO()):
@@ -189,6 +193,11 @@ def main():
                 ("pair_before_mask", "program", one, box, ("a pair before the mask was made",)),
                 ("keeps_frame", "program", one, either, ("the frame the game keeps once its mask is made again",)),
                 ("keeps_both", "program", one, box, ("the frame the game keeps once its mask is made again",)),
+                # A stitched playback at another rotation than the saved output's.
+                ("turned_keeps", "turned", one, either, ("the turned playback left the saved output",)),
+                ("turned_drops", "turned", launcher, either, ("the turned playback changed the game's saved output",)),
+                ("status", "turned", both, box, ("the status",)),
+                ("other_record", "turned", both, eight, ("the precision's record",)),
                 # An archive.
                 ("archive_short", "archive", both, box, ("the archive's pictures",)),
                 ("archive_eight", "archive", both, eight, ("the archive's stream",)),

@@ -7851,14 +7851,18 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     };
     const std::string ten = keep(hm::application::amd::kKeptAtTenBits);
     const std::string eight = keep(hm::application::amd::kKeptAtEightBits);
-    // The game: the frame its mask keeps, its cameras, and what else its settings say.
-    const auto game_with = [&](const std::string& frame, const char* cameras, const std::string& more = {}) {
+    // The game: the frame its mask keeps, its cameras, what else its settings say, and its scoreboard's
+    // corners, which are the four zeros of a board that is switched off unless a row names others.
+    const auto game_with = [&](const std::string& frame,
+                               const char* cameras,
+                               const std::string& more = {},
+                               const std::string& corners = "[[0, 0], [0, 0], [0, 0], [0, 0]]") {
       std::string mask = kMaskFrame;
       mask.replace(mask.find(std::string(64, 'a')), 64, frame);
       WriteGame(
           game,
           std::string(kCompleteSettings) + "    rink_mask_status: complete\nrink:\n" + mask +
-              "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" + more);
+              "  scoreboard: {perspective_polygon: " + corners + "}\n" + more);
       std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
       std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
           << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
@@ -7996,6 +8000,39 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "and Program at eight bits by the line's word over a frame kept at eight");
     game_with(eight, "ten", kBoxOff);
     plays("the box off over an eight-bit frame");
+
+    // A BOARD THAT IS READ, AT EIGHT BITS (unit 30d). The configurator gives a stitcher the board's saved
+    // corners to leave untoned only on a high-bit stitch, whose tone is the stitcher's; at eight bits the tone
+    // is the cropper's, behind the reader, the stitcher is given none and the reader reads every frame. So the
+    // start-up asks of a board at eight bits what it asks at ten: with saved corners and a layout the launch
+    // plays and nobody is asked, by the cameras and by the box.
+    {
+      const std::string corners = "[[100, 50], [400, 50], [400, 150], [100, 150]]";
+      const fs::path layout = games.parent_path() / "reader-at-eight-bits.json";
+      std::ofstream(layout) << R"({"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [639, 320],)"
+                            << R"( "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}})";
+      const std::string read = "--options=rink.scoreboard.readings.layout=" + layout.string();
+      setenv("HM_NO_SCOREBOARD", "1", 1);
+      game_with(eight, "eight", {}, corners);
+      opened(and_word(program, read), "eight-bit cameras, a board read at its saved corners");
+      Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "and nobody is asked: eight-bit cameras");
+      game_with(eight, "ten", kBoxOff, corners);
+      opened(and_word(program, read), "the box off, a board read at its saved corners");
+      Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "and nobody is asked: the box off");
+      unsetenv("HM_NO_SCOREBOARD");
+    }
+
+    // A TURNED OUTPUT AT EIGHT BITS (unit 30c): the start-up asks of a launch that turns the saved output
+    // what it asks at ten bits. The panorama's line plays the turned panorama, and Program's makes the mask
+    // for the launch's output, each through the stitcher's eight-bit rotation.
+    {
+      const std::string turn = "--options=stitching.post_stitch_rotate_degrees=1.5";
+      game_with(eight, "ten", kBoxOff);
+      opened(with({turn}), "the box off: the panorama's line turned");
+      opened(and_word(program, turn), "the box off: Program's line turned");
+      game_with(eight, "eight");
+      opened(with({turn}), "eight-bit cameras: the panorama's line turned");
+    }
 
     // `auto` WITH A CAMERA WHOSE CHAPTER GIVES NO DEPTH, here one that is not there: refused by name where a
     // kept frame stands to be compared; opened where none does, and under a forced mode, which asks no chapter.

@@ -36,6 +36,11 @@ stitches at.
     preview             Program under a preview that draws into no window: the same, and nothing is written
     stitched_archive    Program's archive with the stitched one beside it: the launcher writes both; the
                         application refuses the launch before the game is claimed, in the sinks' side's words
+    turned              the stitched playback at another rotation of the stitched output than the game's
+                        saved one, by the line's own word: both play the turned panorama, the application
+                        through the eight-bit rotation of its stitcher; the launcher leaves the game's saved
+                        output, and the application's configurator drops the saved rink mask for it, as on
+                        NVIDIA
     word                (without --cameras) the copy's settings as they are, eight bits by the line's own word:
                         the stitched playback plays, by both; Program's line the launcher plays and the
                         application refuses before the game is claimed, the kept frame being of ten bits
@@ -81,7 +86,7 @@ def lists():
     return module("AmdListCases")
 
 
-CASES = ["stitched", "program", "archive", "preview", "stitched_archive", "word"]
+CASES = ["stitched", "program", "archive", "preview", "stitched_archive", "turned", "word"]
 # The stitcher's key, the box off as the desktop's Save Preset writes it, and a launch's length.
 KEY = "pipeline.hmstitcher.properties.high-bit-depth"
 BOX_OFF = "pipeline:\n  hmstitcher:\n    properties:\n      high-bit-depth: false\n"
@@ -98,6 +103,9 @@ TEN_BITS, EIGHT_BITS = "half4-bits", "rgba8"
 #   stitched_archive   the words a launch with the stitched archive is refused in before the game is claimed,
 #                      with status 78 and one line; none for the launcher, which writes the archive
 #   word               the same for Program's line that names eight bits itself over a frame kept at ten
+#   turned             what a stitched playback at another rotation than the saved output's leaves of that
+#                      output: the launcher `leaves` it; the application's configurator `drops` the saved rink
+#                      mask and the settings' name of the output, as on NVIDIA
 RECORD = "HSTREAM_HIGH_BIT_DEPTH "
 FORCED_ON = r"mode=forced-on enabled=1 sources=0 unknown=0 minimum-source-bit-depth=0"
 FORCED_OFF = r"mode=forced-off enabled=0 sources=0 unknown=0 minimum-source-bit-depth=0"
@@ -114,9 +122,9 @@ ANOTHER_PRECISION = (
     "the application's configurator makes the mask again for another precision, which a line that plays does not")
 ANSWERS = {
     "launcher": dict(precision=dict(box=FORCED_ON, cameras=FORCED_ON, word=FORCED_ON), again=None,
-                     stitched_archive=None, word=None),
+                     stitched_archive=None, word=None, turned="leaves"),
     "one": dict(precision=dict(box=FORCED_OFF, cameras=OF_THE_CAMERAS, word=FORCED_OFF), again=EIGHT_BITS,
-                stitched_archive=STITCHED_ARCHIVE, word=ANOTHER_PRECISION),
+                stitched_archive=STITCHED_ARCHIVE, word=ANOTHER_PRECISION, turned="drops"),
 }
 # The application's word that it makes the mask again for the launch's precision, with the format it wants.
 MADE_AGAIN = "Preparing selected rink-mask input: resolved precision requires "
@@ -365,6 +373,40 @@ def stitched_archive_case(context, name):
     return dict(played=True, frames=len(times), archives=[path.name for path in written])
 
 
+def saved_output(case):
+    """The stitched output the copy's rink mask is of, as the settings name it, the rotation in that name, the
+    rotation the settings ask for, and whether the mask's file is there."""
+    import yaml
+    state = case.game / "_hockeymon"
+    settings = yaml.safe_load((state / "config.yaml").read_text()) or {}
+    named = (settings.get("rink") or {}).get("stitched_output_generation")
+    turned = re.search(r"post-stitch-rotate-degrees:(-?[0-9.]+)", named or "")
+    return dict(named=named, rotation=float(turned[1]) if turned else 0.0,
+                asked=float((settings.get("stitching") or {}).get("post_stitch_rotate_degrees") or 0),
+                mask=(state / "rink_mask_0.png").is_file())
+
+
+def turned_case(context, name):
+    how = context.how
+    case = copy_of(context, name, how)
+    kept, output = kept_frame(case), saved_output(case)
+    assert output["named"] and output["mask"], (name, "the case needs a game with a saved rink mask", output)
+    # A whole angle that is neither the saved output's nor the one the game's settings ask for.
+    angle = next(one for one in (2, 4, 6) if one not in (output["rotation"], output["asked"]))
+    run = case.launch(stitched_line(case, "--stitch-rotate-degrees=%d" % angle))
+    times = played(case, run, how, None, "the stitched playback, turned", program=False)
+    left = saved_output(case)
+    if context.eight["turned"] == "leaves":
+        assert left == output and kept_frame(case) == kept, (
+            name, "the turned playback changed the game's saved output", left, kept_frame(case))
+    else:
+        # The configurator drops the saved rink mask for an output of another rotation: the mask's file and
+        # the settings' name of the output go; the next Program launch at that rotation makes the mask.
+        assert left["named"] is None and not left["mask"], (name, "the turned playback left the saved output", left)
+    gone(case)
+    return dict(frames=len(times), angle=angle, answer=context.eight["turned"])
+
+
 def word_case(context, name):
     assert context.how == "box", (name, "the line's own word is played on a game of ten-bit cameras")
     case = copy_of(context, name, "word")
@@ -387,7 +429,7 @@ def word_case(context, name):
 
 
 PLAYED = {"stitched": stitched_case, "program": program_case, "archive": archive_case, "preview": preview_case,
-          "stitched_archive": stitched_archive_case, "word": word_case}
+          "stitched_archive": stitched_archive_case, "turned": turned_case, "word": word_case}
 
 
 def play_case(context, name):
