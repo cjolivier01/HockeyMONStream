@@ -21584,7 +21584,10 @@ settings pending and ended with status 1, `Could not start the AMD
 calibration graph`. So the stitched line asks the launcher's own reading of
 the maps' record too (`SavedMapsAreOfAnotherCanvas`, over
 `hm::program::SavedProgramCanvasMatchesLaunch`), before the claim, and that
-launch now ends with status 78 and the game untouched.
+launch then ended with status 78 and the game untouched. (It still does
+since [unit 30g](#unit-30g-the-view-edit), which plays a view edit: that
+game keeps no images of its selected frames, and the start-up refuses the
+launch for them, in the stitching library's sentence.)
 
 **A scoreboard, by its form.** The reference game has none: four corners at
 nought and no reading layout. With one in use the application does more than
@@ -21659,17 +21662,20 @@ refuses to calibrate it.
   The harness's cases hold all of it, key by key and file by file, on both
   lines.
 - *By a setting of the view that a lower layer names and the game does not.*
-  The canvas width is the one that is looked for: with a narrower canvas in
-  the account's settings both lines are refused before the claim, by the
-  saved maps' record. Another setting of the view from the account's settings
-  or the baseline (the projection, its parameters, the framing) is not looked
-  for. By the configurator's code such a launch asks for the saved alignment
-  to be framed again. On a game that keeps no images of its selected frames,
-  as the reference game, it ends with status 9 after the claim with the
-  settings untouched, which is what the account's narrower canvas did on
-  the stitched line before the canvas was looked for there. On a game that
-  keeps them it publishes the game pending with that request: read in the
-  configurator, not played.
+  Until [unit 30g](#unit-30g-the-view-edit) the canvas width was the one
+  that was looked for: with a narrower canvas in the account's settings both
+  lines were refused before the claim, by the saved maps' record, and another
+  setting of the view from the account's settings or the baseline (the
+  projection, its parameters, the framing) was not looked for. By the
+  configurator's code such a launch asks for the saved alignment to be framed
+  again. On a game that keeps no images of its selected frames, as the
+  reference game, it ended with status 9 after the claim with the settings
+  untouched, which is what the account's narrower canvas did on the stitched
+  line before the canvas was looked for there. On a game that keeps them it
+  publishes the game pending with that request. Unit 30g's start-up asks the
+  configurator's own comparison before the claim, sees the request wherever
+  that comparison stages one, and plays it; a game that keeps no images of
+  its selected frames it refuses before the claim, for them.
 
 A choice the game names itself is the game's. With another matcher or
 another control point limit in the account's settings, and with the game's
@@ -31309,7 +31315,7 @@ each a function that writes nothing of a game):
 | `PipelineMadeAgainOnATimer` | No layer asks for the sample's timed remake (`pipeline.tests.pipeline-recreate-sec`), on any line; a benchmark's line is asked of its pipeline as the application's own function shapes it, which sets the key to nought | its own |
 | `PanoramaLineReadsNoRecording` | On the panorama's line: the replay's selection and the planned camera's launch read, as the application reads both for every line | the readers' |
 | `SeeCalibration` | What the launch makes, by the game's files first and its saved state where it has one: the alignment, the mask, or nothing; in passes or in the graph the launch asks for. A state pending under an owner whose files are not marked as removed is a solve whatever its stage; a saved mask is played only where its record, the output its settings name and its kept frame are there, and, under the variable of the ice mask's review, where it is marked reviewed | (decides what follows) |
-| `CalibrationOfALaterPart` | What of a calibration is not played yet: a pending view edit, and saved maps of another canvas width; an archive or a preview on a launch that calibrates in its own graph; a managed run and a recording's replay on a launch that calibrates; a scoreboard whose saved corners a new alignment retires; a saved frame plan on a launch that solves, names another reference or names another count; saved manual control points, or the fingerprint of retained frame inputs, on a launch that solves; a calibration under a prompt's variable, a saved ice mask that is not marked reviewed under the review's variable among them | its own, by the part's name |
+| `CalibrationOfALaterPart` | What of a calibration is not played yet: a pending view edit, and saved maps of another canvas width (until unit 30g, which plays a view edit: since then a view edit under outputs, in a managed run, on a launch that turns the saved output or before a scoreboard without corners, and saved maps that do not fit a launch whose solve is not its layers'); an archive or a preview on a launch that calibrates in its own graph; a managed run and a recording's replay on a launch that calibrates; a scoreboard whose saved corners a new alignment retires; a saved frame plan on a launch that solves, names another reference or names another count; saved manual control points, or the fingerprint of retained frame inputs, on a launch that solves; a calibration under a prompt's variable, a saved ice mask that is not marked reviewed under the review's variable among them | its own, by the part's name |
 | `SolveToolMissing`, `SolveSwitchUnknown` | For a solve: Hugin's tools are found, by the stitching library's rule for each; and none of the library's four `HM_STITCH_` switches holds a value the solve refuses where it begins | the stitching library's |
 | `FrameCountReadTwoWays`, `CountIsNotTheSavedGames` | For a solve: both programs take one number of frame pairs. For every line: the application's own reader's refusal of two counts. For a reference by the line that is another time: the count the configurator saves is the launch's | both numbers, and where each comes from |
 | `CalibrationVariablesConflict` | For a calibration: `HM_MAX_CONTROL_POINTS` and `HM_STITCH_CALIBRATION_FRAME_COUNT` are unset or the settings' numbers | the launcher's |
@@ -31359,8 +31365,10 @@ refusal of its own for that line: it asks
 alone. So the start-up's refusal is the only one that is the benchmark's: a
 game that only the configurator finds stale does not meet it, and what its
 launch then does is what unit 31c's entry tells of its line (a view edit a
-lower layer names is still refused under a stitcher that only loads); no
-launch of it was made.
+lower layer names was still refused there, under a stitcher that only loads,
+until unit 30g: its start-up sees that view edit, and the benchmark's line
+of such a game is refused before the claim by the game's name); no launch of
+it was made.
 
 The stitched playback under a window, which
 [unit 29b](#unit-29b-stitched-playback-under-a-window) opened for a game
@@ -31448,14 +31456,14 @@ has its row in `amd_calibration_launch_test`.
 | another matcher or filter, on a forced line or a line of another reference | claimed, bare | reserves the launch's choices under a new owner; a forced clean removes the saved output first | refuses before the claim, in the unit's own name: a calibration made again with another choice than the saved one's is a later part's | rows |
 | a choice of the calibration changed since the game was calibrated by a lower layer or by the game's own settings (a solver's choice other than the matcher and the filters: the mapping, the provider, the selection, the resolution, the rink's context, a lens profile, a recording of another geometry) | bare | finds it by the library's comparison of every choice with the canvas record and makes the alignment again with nothing removed; the new alignment's rink mask is refused its publication. The game then holds an alignment its saved output is not of, and every later launch that makes its mask ends the same way, the line that matches the new maps included, until a launch with `--force-reconfigure` | does not see it: the comparison is declared in no header and reads the game's file under the artifact lock. The start-up refuses the two choices it compares (the matcher, the filters) and nothing else | the fault model; launch (a generated filter taken back: the third launch, the set's own line, status 13) |
 | the same | claimed | writes the launch's choices into the game's settings as generated ones and then refuses the launch against the claim (`Stitching backend choices were superseded for this calibration generation`): the settings and the inventory have other bytes, the calibration's files and the maps' identity are as they were, and the plain line after it plays | does not see it | the fault model; launch (a changed filter by the line on a claimed game, before the rule: status 10 after 2.4 s) |
-| a view's choice changed in a layer (the projection, its parameters, its framing) | claimed; any other game whose saved state says `complete` | publishes a view edit (pending from `canvas` under a new owner) and frames the alignment again, in a graph that is a later part's | does not see it before the claim: the decision is the configurator's own code under both locks. The game is left pending with the view edit; the start-up then refuses it by name as that part's, and the AMD launcher plays it. The remainder every playback line has had since unit 25; unit 30b closes it with the view edit itself. The canvas width alone is asked | read: `Configurator::complete_configuration`; the fault model |
+| a view's choice changed in a layer (the projection, its parameters, its framing) | claimed; any other game whose saved state says `complete` | publishes a view edit (pending from `canvas` under a new owner) and frames the alignment again, in a graph that is a later part's | does not see it before the claim: the decision is the configurator's own code under both locks. The game is left pending with the view edit; the start-up then refuses it by name as that part's, and the AMD launcher plays it. The remainder every playback line has had since unit 25; unit 30b closes it with the view edit itself. The canvas width alone is asked. (Unit 30g closed it: the start-up asks the configurator's comparison before the claim and sees the view edit) | read: `Configurator::complete_configuration`; the fault model |
 | the same | bare | publishes no view edit: the block that publishes one runs for a saved state that says `complete`, and such a game has none. The projection, its parameters and its framing are among the choices the library compares with the canvas record (`the selected output projection changed`), and the change is met as a solver's choice is on such a game (the row above of a choice changed, bare): the alignment is made again with nothing removed | does not see it, as there | read: `Configurator::complete_configuration`, `check_stitch_algorithm_provenance_compatibility` |
 | a count (`stitching.calibration_frame_count`, `pipeline.hmstitcher.calibration-frame-count`) | new | the solve takes the launch's count | opens where both programs read one number (`FrameCountReadTwoWays`) | launch: the set's line names both keys with one number |
 | a count | claimed, bare, pending, without a plan | no calibration is made for a count. A saved state's count that is not the line's is refused by the configurator's reader (`hstream_ui.stitching_calibration.frame_count conflicts with stitching.calibration_frame_count`) before it writes | says that refusal before the claim, for every line | launch (the refusal, by the start-up); read: `Configurator::setup_stitcher_and_masks` |
 | a count that is not the plan's number of pairs; a reference by the line that is another time; anything for which the start-up sees the alignment made | with a plan | removes the plan and publishes the game as pending from its input for another count; refuses another reference (`The saved player-rich frames fix the reference time`); solves from the plan's retained frames | refuses before the claim, by name, in one rule: no launch of the one application has solved from a plan | read: `Configurator::reconcile_selected_frame_count_override`, `reconcile_stitch_frame_time_override`; rows |
 | nothing of it | a game whose own file saves manual control points (`stitching.manual_control_points`) or the fingerprint of retained frame inputs (`stitching.calibration_frame_inputs_fingerprint`), on a launch that solves | the stitcher reads both from the game's file where it starts, once the game is written, and needs the manual set, that it is a manual one, its inputs for the launch's count and that it belongs to the saved plan, or a plan for the fingerprint | refuses before the claim, by name: no launch of the one application has solved from a manual set or from retained frames | read: `stitcher.cpp` (where a calibration's frames are prepared), `manual_control_point_fingerprint`; rows |
-| another canvas width (`stitching.max_output_width`) | claimed | publishes a request to frame the saved alignment again | refuses before the claim (`the saved maps are of another canvas width`): a view edit is 30b | read: `Configurator::complete_configuration`, `PrepareStitchingReframeIntentLocked`; rows |
-| another canvas width | bare | publishes no request: the block that publishes one runs for a saved state that says `complete`, and such a game has none. The saved maps are not of the launch's width, and the alignment is made again at that width | refuses before the claim, with the same words: no launch has made a calibration at another canvas than the saved one's | read: `Configurator::complete_configuration`, `Configurator::setup_stitcher_and_masks`; rows |
+| another canvas width (`stitching.max_output_width`) | claimed | publishes a request to frame the saved alignment again | refuses before the claim (`the saved maps are of another canvas width`): a view edit is 30b (unit 30g plays it, where the solve's choices are the layers' own) | read: `Configurator::complete_configuration`, `PrepareStitchingReframeIntentLocked`; rows |
+| another canvas width | bare | publishes no request: the block that publishes one runs for a saved state that says `complete`, and such a game has none. The saved maps are not of the launch's width, and the alignment is made again at that width | refuses before the claim, with the same words: no launch has made a calibration at another canvas than the saved one's (until unit 30g, which opens it: the case `view_width_own`) | read: `Configurator::complete_configuration`, `Configurator::setup_stitcher_and_masks`; rows |
 | another canvas width | any whose alignment the launch makes again (forced, a missing file, a stale game) | the alignment is made at the launch's width | refuses before the claim, with the same words: no launch has made a calibration at another canvas than the saved one's | read |
 | another time of the rink mask (`stitching.rink_mask_frame_time`) | claimed, bare | the mask alone is made again, the alignment kept | sees the mask alone and opens | launch: the case `retimed`, by both programs |
 | nothing of the mask | a saved mask whose record of its frame, whose output's name in the settings or whose kept frame is missing | does not play the mask: the library's validation makes it again | sees the mask alone, by the conditions of that validation that read without its locks; that the output's name and the kept frame are of the alignment the game holds now is not read | read: `ConfigureStitching.cpp` (the visit of a current field mask), `Configurator::setup_stitcher_and_masks`; a row for each condition |
@@ -31553,7 +31561,10 @@ is the shared path's, by the kind of the choice and of the game:
   and no function the start-up could ask without them: it is the remainder
   every playback line has had since unit 25, and unit 30b's to close with
   the view edit itself. The canvas width alone is asked here. Read from the
-  code; no launch was made of it. On a game without an owner, which has no
+  code; no launch was made of it. [Unit 30g](#unit-30g-the-view-edit) closed
+  it: its start-up asks the comparison the configurator makes, of the launch
+  with the layers below its line, sees the view edit before the claim and
+  plays it. On a game without an owner, which has no
   saved state, the configurator publishes no view edit, because the block
   that publishes one runs for a saved state that says `complete`: the
   projection, its parameters and its framing are then among the choices the
@@ -32534,7 +32545,8 @@ rules that name each, `file-kinds-w3.txt`.
   What the six commits behind it add to a launch is before the first stage,
   and is measured above on one host; the timelines were not read again at
   the commit. T4, the Play of a saved view edit, is not read at all: the
-  request it plays is one only the desktop's Save Preset writes (30b).
+  request it plays is one only the desktop's Save Preset writes (unit 30g
+  plays it and reads the timeline).
 - A recording's replay beside a calibration is held by rows without a
   device: the shape the start-up gives a replaying launch's graph, the five
   statements of the application's it is written from, and what the sides
@@ -34422,7 +34434,7 @@ the game listed before and after where a launch is refused:
 | --- | --- | --- |
 | A line whose reference is another time than the game's, forced or not, with another matcher, filtering or selection's method than the saved calibration's, at the saved maps' canvas width | `calibrating again at another reference with another choice than the saved calibration's: ...` | A launch of the line that is not forced, by the one application, ended with status 10: the solve complete at the new reference, then a pass that framed the saved alignment again (`Reusing saved alignment to generate the edited view`), then the mask's pass, which made its mask (`stage=rink-mask status=complete message=Ice surface calibration is ready`), and one line later the application's count of three preparation passes ended the launch (`ABORTED: Rink mask preparation did not produce a reusable mask`). Which of the choices brings the view's pass is not found. With the saved calibration's own choices such a line solves and plays ([unit 30a](#unit-30a-calibration-the-stages)'s case `reference_edit`). A forced line of another reference lies between that launch and the forced line of the game's own reference, which ended well: no launch has played it, and by the application's steps the forcing word does not reach the pass that frames again. Whether NVIDIA's application ends the same way was not read: the configurator is shared |
 | The same line with another canvas width, forced or not | `calibrating: the AMD launcher would calibrate GAME before it plays ... (the saved maps are of another canvas width)`, as since unit 30a | The same end, shown by a launch that was not forced, with the width at 1536. The AMD launcher calibrates again on that line, for the canvas, at the line's reference: a listed difference |
-| Any other line that is not forced, with another choice or width | as since unit 30a | the configurator refuses it once the game is written, or makes an alignment whose rink mask it cannot publish |
+| Any other line that is not forced, with another choice or width | as since unit 30a; from unit 30g another width with the layers' own choices of the solve is a view edit, and is opened | the configurator refuses it once the game is written, or makes an alignment whose rink mask it cannot publish |
 | A saved frame plan without its retained frames, on a launch that solves | `calibrating a game that saves a frame plan without its retained frames: ...` | the stitcher would take the plan's pairs from the stream, by each frame's decoded identity or the wrapped scan's clock. The dialog's own first solve of a Players candidate is this line: the dialog asks for no launch that retains the frames. [Unit 30i](#unit-30i-the-desktops-line-that-calibrates) opens it |
 | Manual control points on a line whose reference is another time than the game's | `calibrating a game that saves manual control points at another reference: ...` | for such a line the configurator publishes the game as pending at the line's reference with the set kept (`reconcile_stitch_frame_time_override`: only a frame plan stops it) and cleans that generation, and the stitcher then refuses the set (`Edited matches belong to different camera sources, synchronization, reference time or frame count`): the game would be left pending under a new owner, with no maps. Read from the code, with the configurator's own function on a test's game; no launch |
 | A forced line that names the saved calibration's owner, with another matcher, filtering or method than that owner's claim records | the configurator's own (`Stitching backend choices were superseded for this calibration generation`), with both values | the configurator stages a new owner only where the line names none, so it reserves the line's choices under the named owner, and the library refuses them once the game is claimed, before the forced clean. Where the library does not refuse, the line is opened: a claim that records no method takes the launch's, and a saved owner without a claim has none to reserve against. No launch; rows held to the library's own reservation |
@@ -35256,8 +35268,9 @@ recording's beginning, on a line that names that same time. The
 configurator removes the game's key, because it says what the layers below
 say, and then stages an owner for the capture; the start-up reads the key as
 the file has it. It needs an account's reference that is not the baseline's.
-A reframe's prompts under the saved review are the view edit's (30g):
-a pending view edit is still refused. Which wait the source stood in while a
+A reframe's prompts under the saved review are the view edit's, and
+[unit 30g](#unit-30g-the-view-edit) plays them; until that unit a pending
+view edit was refused. Which wait the source stood in while a
 prompt was held is not read from outside the program: the launch shows that
 no deadline of a side ran. The operator's answers the cases give are six:
 angles, a skip, a crop by its four numbers, the whole picture, `keep` and
@@ -35668,6 +35681,66 @@ system's Python, in a container, with no build and no display (the same
 count). The package's manual graph tests (`amd_*_graph_test`) were not run:
 they link the sides' library, of which the unit changes the start-up's
 questions, asked before a game is claimed, which no graph test asks.
+
+**What no check holds.**
+- Fourteen sentences of the stitching library's and one of the
+  configurator's are said a second time in the sides: eleven of the
+  library's in `ViewEditLaunch.cpp` (what is wrong with a request's record,
+  what the library frames, what makes a calibration a request's source) with
+  the configurator's `The pending view edit belongs to a different
+  calibration owner`, and three in `CalibrationLaunch.cpp`
+  (`ViewEditInputsNotRetained`). Each stands once in its source
+  (`StitchingReframe.cpp`, `configurator.cpp`) and no test reads it there:
+  `amd_view_edit_launch_test` and `amd_calibration_launch_test` compare the
+  sides' words with their own. A change of one of them, or of the rule it is
+  said under (`validate_intent`, `supported`,
+  `prepare_reframe_intent_locked`, `validate_selected_inputs`), is made in
+  the sides in the same change.
+- `TheLayersBelowTheLine` asks the library's function with two documents the
+  test builds from the start-up's own numbers. That the configurator builds
+  its two documents so is read (`configurator.cpp`, the block that calls
+  `PrepareStitchingReframeIntentLocked`), not held.
+- What the saved state says of the mask after a reframe on Program's line is
+  each program's own (the launcher `complete`; the application `pending` with
+  `artifacts_invalidated: true`): the cases return the word and hold it on
+  the panorama's line alone.
+- What the start-up does not read of a view edit, which the library holds
+  once the configurator has the game. Each of these the start-up opens and
+  the application ends behind the claim, before the configurator's block
+  that validates or stages a request publishes anything: the game's settings
+  the same bytes, the request kept, the state pending from `canvas`, no
+  claim left. The first five were asked of the application's own
+  configurator by the program built to capture (`configurator_guard_one`),
+  with no GPU in reach, on copies of the cases' games, every file of the
+  game's state hashed before and after; the last three are read:
+  - a request bound to another generation than the game's: `The saved
+    alignment generation was replaced; reframe request was preserved`;
+  - a request whose source claim is of another backend: `Stitching backend
+    choices were superseded for this calibration generation: ...`;
+  - a representative still that changed since the request was saved: `A
+    saved representative PNG changed; reframe request was preserved`;
+  - a view that changed since the request was saved, as where the game's
+    settings give other leveling angles by now: `Stitching reframe settings
+    or selected inputs changed after the request was saved (view:
+    projection_framing)`;
+  - a reference named by an option (`stitching.stitch_frame_time`) at
+    another time than the saved claim's, on a view edit of either kind:
+    `Stitch-frame time differs from the reserved calibration reference`. The
+    start-up takes a line's reference from `--stitch-frame-time` alone, as
+    since unit 30a;
+  - a request's record over the library's size bound;
+  - the maps' record against the source's snapshot (`validate_provenance`);
+  - the AKAZE lens profile (`validate_akaze_profile`).
+- Opened by the start-up's reading and played by no case: a view edit the
+  configurator stages on a line that names the saved calibration's owner;
+  the panorama's line with its ice mask behind a view edit; the panorama's
+  line kept from the recording's beginning; a forced line that names the
+  request's owner; a review whose prompts are asked on a line that names no
+  owner. (A saved request on a line that names no owner is the second launch
+  of `view_width_stop`.)
+- That a view framed again retires the scoreboard's corners for unit 30d's
+  reading (`ScoreboardLine::retires_corners`, above): the refusal in front
+  of it answers first.
 
 **Not done here.** A view edit under outputs and in a managed run, and a
 calibration's prompts under outputs or in a managed run, a solve's as a
@@ -38070,8 +38143,12 @@ keys, as for a playback. A view setting that only a lower layer names: the
 view edit is still asked for; where the game keeps its frames' images the
 game is published pending with the request and the launch then ends in the
 configurator, because a benchmark's stitcher only loads; where the game
-keeps none the launch ends there with the settings untouched. What a
-stitcher that only loads changes is the rest: the configurator does not
+keeps none the launch ends there with the settings untouched. (Since unit
+30g the start-up sees that view edit, and a launch that frames a view again
+is one that calibrates: either benchmark's line of such a game is refused
+before the claim, by the game's name; a row of `amd_playing_sides_test` asks
+both.) What a stitcher that only loads changes is the rest: the configurator
+does not
 check the maps for the stitcher's start and claims no calibration, so a
 stale game is not marked pending and no AMD side is asked to calibrate; its
 launch goes on to model preparation and to the stitcher's own load of the

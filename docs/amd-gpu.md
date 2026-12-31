@@ -2841,16 +2841,19 @@ mask: every later
 launch that makes its mask then ends the same way until one with
 `--force-reconfigure`. That is the shared configurator's end, as on NVIDIA.
 
-Refused by name before the claim, each a later part of the plan's [unit
-30](gpu-backend-one-application-plan.md#unit-30-calibration): a view edit
-with an archive or a preview on the line, or in a managed run, on a launch
-that turns the saved output, or before a scoreboard that would find no
-corners behind it; saved maps that do not fit the launch where a choice of
-its solve is not the one the layers below its line give, on a line that is
-not forced; a saved frame plan without its retained frames on a line that
-solves from it; and a calibration that is asked a prompt in the line's own
-graph under an archive or a preview, or in a managed run (30g: each unit
-plays one of the two alone). A calibration under a prompt's variable that
+Refused by name before the claim, what of a calibration the plan's [unit
+30](gpu-backend-one-application-plan.md#unit-30-calibration) has not played
+yet, each said with the unit that owes it or that none does: a view edit
+with an archive or a preview on the line, or in a managed run (the second
+part of unit 30g), on a launch that turns the saved output (a row of the
+cutover's gate; no unit yet), or before a scoreboard that would find no
+corners behind it (a later part of unit 30d's); saved maps that do not fit
+the launch where a choice of its solve is not the one the layers below its
+line give, on a line that is not forced (no unit); a saved frame plan
+without its retained frames on a line that solves from it (30i); and a
+calibration that is asked a prompt in the line's own graph under an archive
+or a preview, or in a managed run (the second part of unit 30g opens it, a
+solve's prompts with a reframe's). A calibration under a prompt's variable that
 has no owner is refused too, and that refusal is final (below). Three things
 of a launch that calibrates are refused by name and are no later part's as
 they stand: an output on a graph the application would keep (below); a
@@ -3307,10 +3310,19 @@ maps a limit narrowed is a solve at the whole canvas by the launcher and a
 view edit to the whole canvas by the application.
 
 Refused by name before the claim: a request that does not read, whose owner
-is not the launch's, on a line of another reference or on one that names the
-width, whose settings the stitching library would not frame, whose
-alignment's files are not there or one of whose tools is missing; a
-calibration pending from the stage `canvas` with no request; a view edit
+is not the launch's, on a line of another reference or on one that names
+another canvas width than the request asks for, whose settings the stitching
+library would not frame (another mapping than Hugin's, no optimizer, a
+canvas that is not the automatic one, under a review too), whose alignment's
+files are not there or one of whose tools is missing; a calibration pending
+from the stage `canvas` with no request; a view edit of a game whose canvas
+record names a frame plan the game's settings do not hold as the record
+names it, or whose retained pictures the game does not keep (an alignment
+solved from a plan is framed again from the plan's kept bundle alone); a
+view edit under a value the stitching library does not know for one of its
+four switches (`HM_STITCH_ARTIFACT_FORMAT`, `HM_STITCH_VALIDATE_STAGED_FILES`,
+`HM_STITCH_HANDOFF`, `HM_STITCH_VERIFY_HANDOFF`), which a reframe refuses
+where it begins as a solve does; a view edit
 with an archive or a preview on the line, or in a managed run; a view edit
 on a launch that turns the saved output, which the AMD launcher plays (it
 leaves a pending view edit to its passes, whose commit drops the saved
@@ -3326,7 +3338,16 @@ behind a view edit. A forced line of a game with a request is a forced solve
 by both programs: the configurator cancels the request. A stop inside a
 reframe ends the application with status 1 (the launcher 130) and a failing
 tool with 13 (the launcher 1); both leave the original generation and the
-request, and the same line then completes it.
+request, and the same line then completes it: a desktop's line by the
+request's owner, and the line whose width the configurator staged the
+request from, which names the width the request asks for.
+
+Until the parts that open them, a desktop's Play of Program behind an edit
+of the view is refused by the one application wherever the launch draws or
+reads a scoreboard, which the baseline's settings do, and under every output
+and every manifest: the cases play with the board switched off
+(`pipeline.hmplaycropper.show-scoreboard=0`) into the sink that discards, or
+on the panorama's line.
 
 The cases are `AmdViewEditCases.py` by role (`amd_view_edit_cases_test` with
 the launcher, `amd_view_edit_cases_one_test` with `hstream-cli-one`, both
