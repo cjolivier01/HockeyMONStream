@@ -305,6 +305,56 @@ void TheLoad() {
     Expect(!RinkMapGameDirectory(YAML::Load(settings + "~}}}")), "nor a null");
     Expect(
         RinkMapGameDirectory(Document(kOn)) == fs::path("/games/reference"), "the game is the play tracker's own key");
+    // The stitcher's key, the directory of the saved calibration, which the configurator writes for every
+    // stage: the game of a stage whose play tracker names none, the panorama's (the stitched-only job, unit
+    // 31g), and the game where both name one, whatever a layer left in the play tracker's. A stitcher's key
+    // that is no name names none, and the play tracker's is asked then.
+    const auto stitched = [](const std::string& tracker, const std::string& stitcher) {
+      return YAML::Load(
+          "pipeline: {ds-playtracker: {enable: 0, private-properties: {" + tracker + "}}, hmstitcher: {" + stitcher +
+          "}}");
+    };
+    Expect(
+        RinkMapGameDirectory(stitched("", "config-file: /games/panorama")) == fs::path("/games/panorama"),
+        "a play tracker that names no game: the stitcher's");
+    Expect(
+        RinkMapGameDirectory(YAML::Load("pipeline: {hmstitcher: {config-file: /games/panorama}}")) ==
+            fs::path("/games/panorama"),
+        "no play tracker at all: the stitcher's");
+    Expect(
+        RinkMapGameDirectory(stitched("rink-camera-game-directory: /games/panorama", "config-file: /games/panorama")) ==
+            fs::path("/games/panorama"),
+        "both name one directory: that one");
+    Expect(
+        RinkMapGameDirectory(stitched("rink-camera-game-directory: /elsewhere", "config-file: /games/panorama")) ==
+            fs::path("/games/panorama"),
+        "a play tracker's key that a layer left on a stage whose play tracker is off: the stitcher's");
+    Expect(
+        RinkMapGameDirectory(stitched("rink-camera-game-directory: ''", "config-file: /games/panorama")) ==
+            fs::path("/games/panorama"),
+        "a play tracker's name of no letter: the stitcher's");
+    Expect(
+        RinkMapGameDirectory(stitched("rink-camera-game-directory: /games/reference", "config-file: ''")) ==
+            fs::path("/games/reference"),
+        "a stitcher's name of no letter: the play tracker's");
+    for (const char* none :
+         {"config-file: ''", "config-file: [/games/panorama]", "config-file: {a: b}", "config-file: ~", ""})
+      Expect(
+          !RinkMapGameDirectory(stitched("", none)),
+          std::string("a stitcher's key that is no name names no game: ") + none);
+    Expect(!RinkMapGameDirectory(YAML::Load("pipeline: {hmstitcher: 3}")), "nor does a stitcher that is no map");
+    // The load takes the stitcher's game as it takes the play tracker's.
+    {
+      Loads panorama;
+      YAML::Node document = stitched("", "config-file: /games/panorama");
+      document["output"]["rink-map"] = YAML::Load(kOn);
+      absl::StatusOr<std::shared_ptr<const ArchiveRinkMap>> loaded = absl::UnknownError("not asked");
+      const std::string quiet = Said([&] { loaded = LoadArchiveRinkMap(document, panorama.Load()); });
+      Expect(
+          loaded.ok() && *loaded && (*loaded)->map && panorama.asked == 1 &&
+              panorama.game == fs::path("/games/panorama") && quiet.empty(),
+          "the map of a stage whose stitcher alone names the game is loaded from that game, once: " + quiet);
+    }
   }
   // Settings that do not resolve are the resolver's to say.
   {
