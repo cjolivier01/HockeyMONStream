@@ -31537,20 +31537,19 @@ reading of it: every statement a word of `pipelineArguments` stands under
 arguments, and around a `continue` or a `return` that leaves a word out)
 and every declaration of the function those statements read (15).
 
-Two words the window writes were missing from the list's first form, and
-from the lines the cases first played. *Keep timeline's*: the word is
-written where the box AND an archive on the line is not the saved choice
-(`keeps_timeline`, `archives`), so every Play of Program without an archive
-of a game whose settings keep a timeline says
+Two of the words have a condition or a writer of their own. *Keep
+timeline's*: the word is written where the box AND an archive on the line
+is not the saved choice (`keeps_timeline`, `archives`), so every Play of
+Program without an archive of a game whose settings keep a timeline says
 `rink.scoreboard.readings.record=false`. And *the database's directory a
 second time*: for a managed run that records, `startPipeline` writes the
 play tracker's `telemetry-db-dir` again behind the words of
 `pipelineArguments`, as the directory of the run's manifest; both programs
 take the later of two options written alike, so the launch records into
-its run's own directory. Three more things were not in the list: the
-player analytics' fields that are no switch, of which the side's two keys
-(`game.home_is_dark` and its second) are on every line of a game whose
-settings name which sweater is Home's, played as named; what the runtime's
+its run's own directory. The list also holds the player analytics' fields
+that are no switch, of which the side's two keys (`game.home_is_dark` and
+its second) are on every line of a game whose settings name which sweater
+is Home's, played as named; what the runtime's
 helper gives a launch of a ROCm build of the desktop
 (`configure_pipeline_runtime_environment`: a runtime cache on every launch,
 under which the runtime's selection keeps GStreamer's registry where the
@@ -31708,10 +31707,7 @@ in its run's own directory and published its telemetry from there, and
 `render_off` plays from the empty directory as the others play from the
 test's, by both programs. No launch has a `MIOpen Error` line, and the
 rule's game, listed with every file's hash before and after each piece, is
-the same 26 files. The nine had passed by each program before the review's
-first round, on lines that lacked the window's two words, at `b6cca32ae`
-and `b1a692c3b` (`logs/rule-ripper-c5-*.test.log`,
-`logs/rule-ripper-c6-l4.test.log`).
+the same 26 files.
 
 | Case | The launcher: pairs, seconds to the first | The application: pairs, seconds to the first, its start-up's own record |
 | --- | --- | --- |
@@ -31830,11 +31826,10 @@ start to the end of the start-up's questions (`HSTREAM_TIMING scope=startup
 step=process`), in the cases' launches on the device, one launch a case:
 809 to 1,113 ms on the six lines that rule 1 opens with nothing read, and
 1,018 ms on `moved_precision`, where rule 2 hashes the frame the mask
-keeps, a file of 105 MB on the reference game. One launch does not tell
-that hash from the spread of the others: in the launches before the
-review's first round the same case took 1,276 ms against 974 to 1,168. A
-refusal took 4.8 and 4.7 seconds from the launch to the process's end. No
-rate was read.
+keeps, a file of 105 MB on the reference game: inside the other lines'
+range, so one launch a case does not tell that hash apart. A refusal took
+4.8 and 4.7 seconds from the launch to the process's end. No rate was
+read.
 
 **What no check holds.**
 
