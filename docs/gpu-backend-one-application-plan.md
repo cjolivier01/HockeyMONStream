@@ -36145,6 +36145,23 @@ configurator has then dropped the saved rink mask for that output; the
 launcher plays its sixteen pairs turned at ten bits and leaves the saved
 output.
 
+**An exported job.** A job's line
+([unit 31g](#unit-31g-the-exported-job)) is asked the precision as every
+line is: behind what the job's own words refuse of a line and before every
+other question of a job. The stitched-only job, whose one sink is the
+stitched archive, is refused at eight bits in the stitched archive's
+sentence, of a game of eight-bit cameras and of one saved with the box off.
+A job into Program's archives plays at eight bits where the frame the game's
+rink mask keeps is of eight bits. Where the game keeps a ten-bit frame, as
+every game of eight-bit cameras the launcher calibrated does, the job is one
+that calibrates, and unit 31g refuses such a job by the job's name, with why
+(`an encode job of a game that would be calibrated first: GAME (the saved
+rink mask keeps its frame at ten bits (half4-bits) and the launch stitches
+at eight bits (...)): a job plays a saved calibration`); the same launch
+without the flag makes the mask and plays, and the game it leaves plays as a
+job. The switch's other names refuse a job's line as they refuse every line.
+Rows hold each; no job was played at eight bits on a device.
+
 **What each program answers.** Each is a difference at
 [unit 32](#unit-32-cutover)'s gate.
 
@@ -36156,6 +36173,7 @@ output.
 | A stitched playback of a calibrated game | Writes the game's settings again, by content (an owner, the reference) | Writes nothing of them |
 | Settings under the launch's own that name the stitcher's precision as `properties.high_bit_depth` or among the stitcher's private properties | Reads none of those names and plays, at its ten bits | Refused before the claim, by name |
 | A stitched playback at another rotation than the saved output's, on such a game | Plays the turned panorama at ten bits and leaves the saved output | Plays it at eight bits; its configurator drops the saved rink mask for the output, as at ten bits ([unit 30c](#unit-30c-a-turned-output)) |
+| An exported job's line on such a game | Has no word for the job's flag; the script without the flag's line plays at ten bits | The stitched-only job is refused before the claim, by the stitched archive's sentence; a job into Program's archives plays over a frame kept at eight bits and is refused by the job's name, as a job that calibrates, over one kept at ten |
 
 **The cases.** `AmdEightBitCases.py` plays seven by either program in its
 role (the stitched playback; Program, and once more; into its archive; under
@@ -36252,6 +36270,8 @@ game) and is not taken here.
 - *A board read at eight bits.* No case reads a board on a device at eight
   bits: what the stitcher is given there and what the reader reads are the
   shared lines' (above).
+- *A job at eight bits.* No exported job was played at eight bits on a
+  device: rows hold what the start-up answers a job's line.
 - *A benchmark and a player scan at eight bits.* Neither was launched. A
   benchmark's line is not asked the precision; a scan of a game whose kept
   frame is of another precision is refused as a scan of a game that would
