@@ -140,8 +140,15 @@ class Line:
     def __init__(self, context, name):
         import yaml
         self.context, self.name = context, name
+        # The window names the structural file of its configuration root, a directory that holds the whole
+        # configuration, and names that root to its runner. A test's own files hold links to a few files of
+        # that directory: the file such a link names is the structural file, and its directory the root.
+        self.structural = Path(os.path.realpath(context.structural))
+        assert self.structural.is_file(), (
+            name, "the cases need the structural file: among the rule's data, or of HM_CONFIG_ROOT",
+            str(context.structural))
         self.case = Case(context, name)
-        baseline = yaml.safe_load((context.structural.parent / "baseline.yaml").read_text())
+        baseline = yaml.safe_load((self.structural.parent / "baseline.yaml").read_text())
         saved = yaml.safe_load((self.case.game / "_hockeymon" / "config.yaml").read_text()) or {}
         self.settings = merged(baseline, saved)
         # The one control the window still reads under its older name, where a game saves it so.
@@ -160,7 +167,7 @@ class Line:
 
     def play(self, **switched):
         """A state of the window for this game: its paths and its start, and what the case switches."""
-        return window.Play(self.context.game, str(self.context.structural),
+        return window.Play(self.context.game, str(self.structural),
                            start=window_time(self.context.start),
                            telemetry_directory=self.work_root / self.context.game, **switched)
 
@@ -175,7 +182,7 @@ class Line:
     def environment(self, play):
         """The window's environment for the launch, with a preview that draws into no window and a default
         sound device that plays nothing."""
-        env = window.environment(play, self.case.root, self.context.structural.parent, os.getpid())
+        env = window.environment(play, self.case.root, self.structural.parent, os.getpid())
         # The window's line names no sound device, so a launch opens ALSA's `default`. The file is the whole of
         # ALSA's configuration for the launch and not an addition to the system's, whose own files are read
         # after an addition and name the session's sound server as `default`: the null device behind a wrapper

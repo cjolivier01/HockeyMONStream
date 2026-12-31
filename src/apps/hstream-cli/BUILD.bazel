@@ -4263,7 +4263,8 @@ py_test(
 # with the window's environment; the desktop is not started. A launch has no limit of time and is stopped by
 # the window's own `q`. First by the AMD launcher asked for the shared graph. Every preview draws into no
 # window, and a launch's default sound device plays nothing; a case can be named as an argument of the test's
-# own.
+# own. The structural file is among each rule's data: the window's line names it, in the configuration's own
+# directory, which the link among a test's files leads to.
 HSTREAM_AMD_WINDOW_LINE_SRCS = HSTREAM_AMD_REST_SRCS + [
     "AmdPreviewCases.py",
     "AmdWindowLineCases.py",
@@ -4278,7 +4279,11 @@ py_test(
         "$(location :hstream-cli)",
         "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
     ],
-    data = [":hstream-cli", "//src/apps/hstream-finalize:hstream-finalize"],
+    data = [
+        ":hstream-cli",
+        "//configs:ds_hockey_app_config.yaml",
+        "//src/apps/hstream-finalize:hstream-finalize",
+    ],
     env_inherit = HSTREAM_AMD_REST_ENV,
     main = "AmdWindowLineCases.py",
     tags = ["manual", "local", "gpu", "amd-only"],
@@ -4295,7 +4300,11 @@ py_test(
         "--one",
         "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
     ],
-    data = [":hstream-cli-one", "//src/apps/hstream-finalize:hstream-finalize"],
+    data = [
+        ":hstream-cli-one",
+        "//configs:ds_hockey_app_config.yaml",
+        "//src/apps/hstream-finalize:hstream-finalize",
+    ],
     env_inherit = HSTREAM_AMD_REST_ENV,
     main = "AmdWindowLineCases.py",
     tags = ["manual", "local", "gpu", "amd-only"],
