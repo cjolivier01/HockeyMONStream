@@ -602,13 +602,18 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
     // The wiring of a graph that prepares a calibration, with a stand-in for its stitcher: the source's first
     // event begins the watch of the stitcher's two pads, and the source's own count of the pairs that are
     // out then has the batches the stitcher took and will not hand on. The stand-in is an element with the
-    // two pads that takes every batch and hands none on.
-    {
-      const std::string what = "a graph that prepares, with a stand-in stitcher";
+    // two pads that takes every batch and hands on what the test says. Once for a graph that is made again
+    // and once for one that is kept (unit 24d): the kept one's count is the one that decides, at its run's
+    // end, and a kept graph that counted its pictures alone would never close it.
+    const auto with_a_stand_in_stitcher = [&](bool kept) {
+      const std::string what = kept ? "a graph that calibrates and is kept, with a stand-in stitcher"
+                                    : "a graph that prepares, with a stand-in stitcher";
       set_render_playback_realtime(FALSE, TRUE);
       const auto context = Context(games, "refused", chapters);
       application.stage_contexts[0] = {context};
-      context->config.hmsticher_config.private_properties.push_back({kStart, "1"});
+      // From a nanosecond into the recording the graph is made again; from its beginning it is kept.
+      if (!kept)
+        context->config.hmsticher_config.private_properties.push_back({kStart, "1"});
       GstElement* stitcher = gst_bin_new("stand-in-stitcher");
       gst_object_ref_sink(stitcher);
       GstPad* in = gst_pad_new("sink", GST_PAD_SINK);
@@ -628,8 +633,8 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
         Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
       });
       Expect(
-          hm::application::amd::calibration::RecordOfTheGraph() == Record::kPrepares,
-          what + ": the graph prepares a calibration");
+          hm::application::amd::calibration::RecordOfTheGraph() == (kept ? Record::kKept : Record::kPrepares),
+          what + ": the record the sides are told");
       GstElement* source = hm::sources::Element(&bin);
       const auto* settings = source ? VaStereoSourceElement::Settings(source) : nullptr;
       Expect(settings && settings->pairs_out, what + ": the source counts the pairs that are out");
@@ -676,6 +681,23 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
               settings->pairs_out() == before + 2,
               what + ": the two batches the stitcher took and will not hand on count as out: " +
                   std::to_string(settings->pairs_out() - before));
+          // An output says of every batch inside that is older than it that it will not come, and its own
+          // batch is handed on and no picture yet: what a stitcher does that calibrates with several pairs
+          // and then plays, whose first output is the last pair it took.
+          batch(3 * GST_SECOND);
+          batch(4 * GST_SECOND);
+          batch(5 * GST_SECOND);
+          Expect(
+              settings->pairs_out() == before + 2,
+              what + ": three more batches inside the stitcher are not out: " +
+                  std::to_string(settings->pairs_out() - before));
+          GstBuffer* output = gst_buffer_new();
+          GST_BUFFER_PTS(output) = 5 * GST_SECOND;
+          gst_pad_push(out, output);
+          Expect(
+              settings->pairs_out() == before + 4,
+              what + ": the two batches older than the stitcher's output count as out, and its own does not: " +
+                  std::to_string(settings->pairs_out() - before));
           gst_pad_set_active(pad, FALSE);
           gst_object_unref(pad);
         }
@@ -685,7 +707,9 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
       gst_object_unref(stitcher);
       application.stage_contexts[0].clear();
       set_render_playback_realtime(FALSE, FALSE);
-    }
+    };
+    with_a_stand_in_stitcher(false);
+    with_a_stand_in_stitcher(true);
     // The wiring of a graph that plays (unit 30c), with a stand-in for its stitcher that has the epoch's
     // property (TurnedTestStitcher.h): the source's first event begins the count at the stitcher's pads and,
     // behind it, the watch of the stitcher's turns, which is the run's from then on. The source's count of
@@ -1377,6 +1401,14 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
       "a precision that is no switch",
       [](HmApp& app) { app.config.hmsticher_config.plugin_properties.push_back({"high_bit_depth", "perhaps"}); },
       could_not + "hmstitcher.properties.high-bit-depth is neither on nor off: perhaps (create_multi_source_bin)\n");
+  refused(
+      "a precision with a blank inside its word",
+      [](HmApp& app) { app.config.hmsticher_config.plugin_properties.push_back({"high-bit-depth", "tr ue"}); },
+      could_not + "hmstitcher.properties.high-bit-depth is neither on nor off: tr ue (create_multi_source_bin)\n");
+  refused(
+      "a precision that is blanks alone",
+      [](HmApp& app) { app.config.hmsticher_config.plugin_properties.push_back({"high-bit-depth", " "}); },
+      could_not + "hmstitcher.properties.high-bit-depth is neither on nor off:   (create_multi_source_bin)\n");
   {
     // A chapter that is not there: the reader of its header says which.
     const auto context = Context(games, "refused", chapters);
@@ -1913,6 +1945,14 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
       {{{"high-bit-depth", "TRUE"}}, GST_VIDEO_FORMAT_P010_10LE},
       {{{"high-bit-depth", "1"}}, GST_VIDEO_FORMAT_P010_10LE},
       {{{"high_bit_depth", "true"}}, GST_VIDEO_FORMAT_P010_10LE},
+      // A value is read without the blanks at its two ends, as the plugin properties' parser reads a switch
+      // for the stitcher's bin. A launch hands the side a blank under the spelling with underscores alone:
+      // the configurator reads the other itself, refuses a blank there and writes 1 or 0 over it.
+      {{{"high-bit-depth", " true"}}, GST_VIDEO_FORMAT_P010_10LE},
+      {{{"high-bit-depth", "1\n"}}, GST_VIDEO_FORMAT_P010_10LE},
+      {{{"high-bit-depth", "\t FALSE "}}, GST_VIDEO_FORMAT_NV12},
+      {{{"high_bit_depth", " true"}}, GST_VIDEO_FORMAT_P010_10LE},
+      {{{"high_bit_depth", "0 "}}, GST_VIDEO_FORMAT_NV12},
       {{}, GST_VIDEO_FORMAT_NV12},
       {{{"high-bit-depth", "1"}, {"high-bit-depth", "0"}}, GST_VIDEO_FORMAT_NV12},
       {{{"high-bit-depth", "0"}, {"high-bit-depth", "1"}}, GST_VIDEO_FORMAT_P010_10LE},
@@ -1937,6 +1977,70 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
       release_uri_playlist_generation_state(&made);
     });
   }
+  application.stage_contexts[0].clear();
+}
+
+// A stop behind a pause of the pipeline (unit 24d). The application plays a paused pipeline again where it
+// stops a graph that has neither ended nor failed, and says nothing of that at the seam, so the side's stop
+// ends the pipeline's reason itself: the source's wait for its last pairs is measured on a clock that runs.
+// A stage's phase and an operator's selection are not the stop's to end: the bin's clock stands in each,
+// stopped or not.
+void AStopBehindAPausedPipeline(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::sources;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "stopped", chapters);
+  application.stage_contexts[0] = {context};
+  NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+  SilentButForTheMux("a source to stop", [&] {
+    Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), "the source to stop is made");
+  });
+  if (!Element(&bin))
+    return;
+  const auto clock = [&]() -> GstClockTime {
+    const auto* settings = Element(&bin) ? VaStereoSourceElement::Settings(Element(&bin)) : nullptr;
+    Expect(settings && settings->wait_clock, "the source to stop is given the side's clock");
+    return settings && settings->wait_clock ? settings->wait_clock() : 0;
+  };
+  const auto runs = [&](const std::string& when) {
+    const GstClockTime before = clock();
+    g_usleep(20000);
+    Expect(clock() >= before + 15 * GST_MSECOND, "the source's clock runs " + when);
+  };
+  const auto stands = [&](const std::string& when) {
+    const GstClockTime before = clock();
+    g_usleep(20000);
+    Expect(clock() == before, "the source's clock stands " + when);
+  };
+  runs("before anything is said");
+  Silent("a pause of the pipeline", [&] { set_uri_playlist_waits_paused(&bin, TRUE); });
+  stands("while its pipeline is paused");
+  Silent("a stop behind the pause", [&] { stop_uri_playlist_sources_gracefully(&bin); });
+  runs("behind a stop of the paused pipeline");
+  // A resume behind the stop is nothing more, and a pause said then stands as any pause does.
+  Silent("a resume behind the stop", [&] { set_uri_playlist_waits_paused(&bin, FALSE); });
+  runs("behind a resume that follows the stop");
+  Silent("a pause behind the stop", [&] { set_uri_playlist_waits_paused(&bin, TRUE); });
+  stands("in a pause that is said behind the stop");
+  Silent("that pause's end", [&] { set_uri_playlist_waits_paused(&bin, FALSE); });
+  runs("once the pause behind the stop has ended");
+  // A stage's phase is not the stop's.
+  Silent("a phase and a stop in it", [&] {
+    update_uri_playlist_calibration_phase(&bin, TRUE);
+    stop_uri_playlist_sources_gracefully(&bin);
+  });
+  stands("in a calibration phase, stopped or not");
+  Silent("the phase ends", [&] { update_uri_playlist_calibration_phase(&bin, FALSE); });
+  runs("once the phase has ended");
+  // Nor is an operator's selection.
+  Silent("a selection and a stop in it", [&] {
+    update_uri_playlist_operator_selection_phase(&bin, TRUE);
+    stop_uri_playlist_sources_gracefully(&bin);
+  });
+  stands("in an operator's selection, stopped or not");
+  Silent("the selection ends", [&] { update_uri_playlist_operator_selection_phase(&bin, FALSE); });
+  runs("once the selection has ended");
+  Silent("the stopped sources go", [&] { release_uri_playlist_generation_state(&bin); });
   application.stage_contexts[0].clear();
 }
 
@@ -9461,6 +9565,7 @@ int main(int argc, char** argv) {
   TheSourcesMade(games, chapters);
   TheSourcesMadeAgain(games, chapters);
   TheSourcesASeekReplaces(games, chapters);
+  AStopBehindAPausedPipeline(games, chapters);
   WhatTheElementIsMadeFrom(games, root, chapters);
   TheSinks();
   TheWindowsOfARenderSink(games, chapters);

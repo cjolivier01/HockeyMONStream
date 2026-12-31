@@ -251,6 +251,8 @@ def main():
         name = words[0]
         if name == "q" and len(words) == 1:
             run["stopping"] = True
+            # A stop behind the key's pause: a faulty application does not end well there.
+            run["stopped_keyed"] = run["keyed"]
         elif name in ("p", "r") and len(words) == 1 and application:
             if fault == "key_refused":
                 say(REFUSED)
@@ -564,6 +566,8 @@ def main():
                 os.close(descriptor)
             time.sleep(4)
             os._exit(0)
+    if fault == "key_stop_fails" and run.get("stopped_keyed"):
+        return 70
     return 255 if lost else 3 if fault == "status" else 0
 
 
