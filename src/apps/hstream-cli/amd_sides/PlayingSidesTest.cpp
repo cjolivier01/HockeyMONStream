@@ -2465,6 +2465,27 @@ void ThePreviewsChannelsAcrossASeek(const fs::path& games, const Chapters& chapt
   std::map<std::string, GstElement*> elements;
   for (const auto& [name, channel] : application.channels)
     elements[name] = channel.sink;
+  // The sense of a camera's channel's place in the process's pause (unit 28b): the run's pause pauses the
+  // output behind the channel, and its resume lets it go on. The output is the test's own, lent to the
+  // channel as the sinks lend Program's: the opener the builder gives a channel is the AMD launcher's, which
+  // asks a device.
+  {
+    auto controls = std::make_shared<preview_test::Controls>();
+    preview_test::StandIn output(controls);
+    LendPreviewOutput(elements["source0"], &output);
+    controls->Clear();
+    Silent("the process's pause with a camera's channel standing", [&] { set_uri_playlist_process_paused(TRUE); });
+    std::string asked;
+    for (const std::string& call : controls->Calls())
+      asked += "[" + call + "]";
+    Expect(asked == "[paused 1]", "the run's pause pauses the output behind a camera's channel: " + asked);
+    Silent("the resume with a camera's channel standing", [&] { set_uri_playlist_process_paused(FALSE); });
+    asked.clear();
+    for (const std::string& call : controls->Calls())
+      asked += "[" + call + "]";
+    Expect(asked == "[paused 1][paused 0]", "and the run's resume lets it go on: " + asked);
+    TakeBackPreviewOutput(elements["source0"], &output, false);
+  }
 
   // The application's seek, as far as the preview sees it: the cameras' routes and records are forgotten,
   // the sources are replaced, and the builder is asked for the cameras alone.
@@ -2511,12 +2532,23 @@ void ThePreviewsChannelsAcrossASeek(const fs::path& games, const Chapters& chapt
       ++channel;
     }
   }
+  // This time the launch also names a window for a camera the graph has not: the builder says so as
+  // NVIDIA's says it, under the request the application's routes stand at, which is not nought here.
+  application.windows["source2"] = 41943050;
   printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, true, false); });
   Expect(
       built.ok() && names() == "program source0 source1" &&
           RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused + 2 &&
           RunSeek::OfTheRun().Parties() == sought + 2,
       "a second seek adds no place either");
+  Expect(
+      application.routes.operation_generation() != 0 &&
+          printed.find(
+              "HSTREAM_PREVIEW channel=source2 status=unavailable generation=" +
+              std::to_string(application.routes.operation_generation()) +
+              " message=no active camera source for XID 41943050\n") != std::string::npos,
+      "a window for a camera the graph has not is said under the routes' request: " + printed);
+  application.windows.erase("source2");
   Expect(
       application.routes.selected_channel() == "source1",
       "and the camera that was selected is still the selected one: " + application.routes.selected_channel());
@@ -4322,7 +4354,6 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   };
   for (const char* option :
        {"stitching.projection=cylindrical",
-        "pipeline.hmstitcher.properties.high-bit-depth=0",
         "hstream_ui.stitching_calibration.frame_count=3",
         "game.videos.left=other.mp4",
         "video_in.rotate_degrees=90"}) {
@@ -4454,7 +4485,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       line.push_back(word);
       return line;
     };
-    for (const char* option : {"stitching.projection=cylindrical", "pipeline.hmstitcher.properties.high-bit-depth=0"}) {
+    for (const char* option : {"stitching.projection=cylindrical", "hstream_ui.camera_controls.Use_10_Bit_Grading=0"}) {
       const std::string key = std::string(option).substr(0, std::string(option).find('='));
       refused_for(program_with(std::string("--options=") + option), naming(key), "Program that names " + key);
     }
@@ -4473,6 +4504,86 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         program_with("--options=pipeline.hmstitcher.private-properties.high-bit-depth=0"),
         naming("pipeline.hmstitcher.private-properties.high-bit-depth"),
         "Program that names another private property of the stitcher");
+    // The stitcher's typed precision in another spelling is no line of the table: the table's key is the one
+    // spelling the window writes.
+    refused_for(
+        program_with("--options=pipeline.hmstitcher.properties.high_bit_depth=0"),
+        naming("pipeline.hmstitcher.properties.high_bit_depth"),
+        "Program that names the stitcher's precision in another spelling");
+    // The desktop's main window's two settings of the calibration (unit 30h, WindowLine.h), through the
+    // start-up, on both lines: each is open where naming it changes nothing the configurator decides.
+    {
+      const std::string method = "--options=stitching.sync_method=";
+      const std::string precision = "--options=pipeline.hmstitcher.properties.high-bit-depth=";
+      // The method the launch resolves without the line's word: the baseline's.
+      opened(program_with(method + "audio"), "Program that names the method the game is saved with");
+      opened(with({method + "audio"}), "a stitched playback that names the method the game is saved with");
+      const std::string again =
+          "synchronizing the cameras again: the launch's options or overlay name stitching.sync_method=imu, and the "
+          "settings of saved under the launch's own give audio; for another method than a game's cameras were "
+          "synchronized with the application's configurator can drop the game's saved camera roles and offsets and "
+          "synchronize the cameras again, which a line that plays does not";
+      refused_for(program_with(method + "imu"), again, "Program that names another method");
+      refused_for(with({method + "imu"}), again, "a stitched playback that names another method");
+      // The precision's mode the launch resolves without the line's word: nothing is read, and the frame this
+      // game's mask names is one that does not read.
+      opened(program_with(precision + "auto"), "Program that names the precision's own mode");
+      opened(with({precision + "auto"}), "a stitched playback that names the precision's own mode");
+      // Another mode. Eight bits by the launch's own word is refused on every line, with nothing of a kept
+      // frame read: no launch of the application has stitched at eight bits.
+      const std::string eight =
+          "stitching at eight bits by the launch's own word: the launch's options or overlay name "
+          "pipeline.hmstitcher.properties.high-bit-depth=0, which stitches at eight bits, and the settings of saved "
+          "under the launch's own give auto; a stitch at eight bits that a launch's own word asks for is not played "
+          "yet";
+      refused_for(with({precision + "0"}), eight, "a stitched playback at eight bits by the line's word");
+      refused_for(program_with(precision + "0"), eight, "Program at eight bits by the line's word");
+      // With the stitched archive on the line the sinks' own words come first, and the line's sinks are what
+      // the question is handed: Program into its archive and the stitched one.
+      {
+        std::vector<std::string> archives{
+            "p",
+            "-g",
+            "saved",
+            "--enable-sources=URI-MULTIPLE",
+            "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE",
+            precision + "0"};
+        refused_for(
+            archives,
+            "a stitched archive from a panorama that is not the stitcher's ten-bit one "
+            "(pipeline.hmstitcher.properties.high-bit-depth=0 stitches at eight bits)",
+            "Program into its archive and the stitched one at eight bits by the line's word");
+      }
+      // Ten bits by another mode's word. The panorama alone makes no mask, so nothing compares its precision;
+      // Program's is held to the frame its rink mask keeps.
+      opened(with({precision + "1"}), "a stitched playback at ten bits by the line's word");
+      refused_for(
+          program_with(precision + "1"),
+          "making the rink mask again at another precision: the launch's options or overlay name "
+          "pipeline.hmstitcher.properties.high-bit-depth=1, and the frame the rink mask of saved keeps does not read "
+          "(Rink-mask input manifest differs from its reference)",
+          "Program at another mode than its game resolves, over a kept frame that does not read");
+      const std::string unread = "a stitch precision that does not read: pipeline.hmstitcher.properties.high-bit-depth "
+                                 "must be auto, true, false, 1, or 0";
+      refused_for(program_with(precision + "2"), unread, "Program with a precision that names no mode");
+      refused_for(with({precision + "2"}), unread, "a stitched playback with a precision that names no mode");
+      // Both, as the window writes them on every line.
+      {
+        std::vector<std::string> line = program_with(method + "audio");
+        line.push_back(precision + "auto");
+        opened(line, "Program with the window's two settings at what the game is saved with");
+      }
+      // A launch the start-up sees calibrate names neither: its table is closed.
+      for (const char* key : {"stitching.sync_method=audio", "pipeline.hmstitcher.properties.high-bit-depth=auto"}) {
+        const std::string name = std::string(key).substr(0, std::string(key).find('='));
+        refused_for(
+            with({"--force-reconfigure", std::string("--options=") + key}),
+            "calibrating: the launch's options or overlay name " + name +
+                ", and a launch that calibrates saved names only the settings its table opens "
+                "(kOpenCalibrationSettings)",
+            "a forced calibration that names " + name);
+      }
+    }
     // The mask's frame time (unit 30a): another than the saved mask's makes the mask again, in passes of
     // their own where it is a time; the mask's own, named, makes nothing. A mask of the first frame is made
     // in the launch's own graph: made again where the launch is paced or plays from elsewhere than the
@@ -7082,6 +7193,20 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       std::vector<std::string> blending = benchmark;
       blending.push_back("--options=stitching.blend_mode=alpha");
       opened(blending, "the stitching benchmark's line that names a blend");
+      // The desktop's main window's two keys (unit 30h) are settings of the calibration that the benchmark
+      // does not vary: on its line each is refused the same way, at the value a line that plays opens it at.
+      for (const char* option : {"stitching.sync_method=audio", "pipeline.hmstitcher.properties.high-bit-depth=auto"}) {
+        const std::string key = std::string(option).substr(0, std::string(option).find('='));
+        std::vector<std::string> named = benchmark;
+        named.push_back(std::string("--options=") + option);
+        refused_for(
+            named,
+            "a launch the application's configurator refuses: The stitching benchmark cannot override a "
+            "calibration setting: " +
+                key,
+            "the stitching benchmark's line that names " + key);
+        opened(with({std::string("--options=") + option}), "which the stitched playback's line may name: " + key);
+      }
       // A game from before the selection's method was recorded: its claim names a matcher and no method. A
       // line that plays is refused for the method its layers resolve, and names the method of then to play
       // it. The stitching benchmark's line is not asked: the configurator writes and reserves nothing there.
@@ -7471,6 +7596,28 @@ void ThePlayerScansLines(const fs::path& games) {
   opened(with(with(scan, wraps), desktops), "the desktop's scan with the settings it names");
   opened(
       with(with(scan, starts), {"--options=telemetry.reuse.mode=detections"}), "a scan whose settings select a replay");
+  // The main window's two settings of the calibration on a scan's line (unit 30h, WindowLine.h): a scan's line
+  // names what a line that plays may, and each of the two is held on it as on a line that plays.
+  opened(
+      with(with(scan, starts), {"--options=stitching.sync_method=audio"}),
+      "a scan that names the method its game is saved with");
+  refused_for(
+      with(with(scan, starts), {"--options=stitching.sync_method=imu"}),
+      "synchronizing the cameras again: the launch's options or overlay name stitching.sync_method=imu, and the "
+      "settings of saved under the launch's own give audio; for another method than a game's cameras were "
+      "synchronized with the application's configurator can drop the game's saved camera roles and offsets and "
+      "synchronize the cameras again, which a line that plays does not",
+      "a scan that names another method");
+  opened(
+      with(with(scan, starts), {"--options=pipeline.hmstitcher.properties.high-bit-depth=auto"}),
+      "a scan that names the precision's own mode");
+  refused_for(
+      with(with(scan, starts), {"--options=pipeline.hmstitcher.properties.high-bit-depth=0"}),
+      "stitching at eight bits by the launch's own word: the launch's options or overlay name "
+      "pipeline.hmstitcher.properties.high-bit-depth=0, which stitches at eight bits, and the settings of saved "
+      "under the launch's own give auto; a stitch at eight bits that a launch's own word asks for is not played "
+      "yet",
+      "a scan at eight bits by the line's word");
   Expect(!fs::exists(report), "the start-up writes no report");
 
   // No line: a scan the two programs would read as two (a number the line leaves out), one that does not
