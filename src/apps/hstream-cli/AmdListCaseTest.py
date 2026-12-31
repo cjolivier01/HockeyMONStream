@@ -411,6 +411,15 @@ def main():
         else:
             expect(False, "none: refused as no case")
 
+        # The reader of a managed run's log looks once more when the run has ended: what a program wrote just
+        # before its end is read, whenever the reader last looked.
+        log = scratch / "last-look.log"
+        watch = module.Interrupter(log, scratch / "no-claim.yaml", True)
+        log.write_text("HSTREAM_AMD_FRAME sequence=0 time-ns=0\nHSTREAM_AMD_COMPLETE frames=1 track-observations=0\n")
+        watch.stop()
+        expect(watch.lines()[-1:] == ["HSTREAM_AMD_COMPLETE frames=1 track-observations=0"],
+               "a managed run's log is read once more when the run has ended")
+
     print(f"{count[0]} cases played, {len(failures)} failed expectations")
     return 1 if failures else 0
 

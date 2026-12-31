@@ -1076,9 +1076,10 @@ class Interrupter:
     program, or the finalizer.
 
     The finalizer keeps its program's output in the run's working directory (`pipeline.log`), which goes with
-    a publication: the file is read every few hundredths of a second, and the longest reading is kept. The
-    program is the one process the finalizer started: the kernel's list of the finalizer's children names
-    one process, and the game's claim names the same one; where the two do not agree nothing is signalled.
+    a publication: the file is read every few hundredths of a second and once more when the run has ended,
+    and the longest reading is kept. The program is the one process the finalizer started: the kernel's list
+    of the finalizer's children names one process, and the game's claim names the same one; where the two do
+    not agree nothing is signalled.
     """
 
     def __init__(self, log, claim, to_program):
@@ -1105,14 +1106,17 @@ class Interrupter:
             return None
         return int(children[0])
 
+    def look(self):
+        try:
+            text = self.log.read_text(errors="replace")
+        except OSError:
+            text = ""
+        if len(text) > len(self.text):
+            self.text = text
+
     def read(self):
         while not self.done.is_set():
-            try:
-                text = self.log.read_text(errors="replace")
-            except OSError:
-                text = ""
-            if len(text) > len(self.text):
-                self.text = text
+            self.look()
             if self.sent is None and "\nHSTREAM_AMD_FRAME sequence=19 " in self.text:
                 if not self.to_program:
                     self.finalizer.send_signal(signal.SIGINT)
@@ -1125,9 +1129,12 @@ class Interrupter:
             time.sleep(0.02)
 
     def stop(self):
+        """The run has ended: the reader stops, and the log is read once more, where the run left it: a
+        program's last lines can be newer than the reader's last look."""
         self.done.set()
         if self.reader.is_alive():
             self.reader.join(timeout=10)
+        self.look()
 
     def lines(self):
         return [line.strip() for line in self.text.splitlines()]
