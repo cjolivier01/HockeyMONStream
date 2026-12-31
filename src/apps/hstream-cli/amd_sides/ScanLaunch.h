@@ -51,9 +51,14 @@
 //   the angle as its stitcher is given it, a float, where the launcher's scan says the number its resolver
 //   read: two reports for an angle a float does not hold. So a launch whose settings resolve a rotation
 //   that is not nought, whichever layer names it, is refused before the claim in the admission's own
-//   sentence (kProgramNeedsAnUnturnedOutput), until the part that plays a turned output (unit 30c). The
-//   resolver reads a nought written `-0.0` as nought, and the scan's graph says a nought as the resolver
-//   does (ScanGraph.h).
+//   sentence (kProgramNeedsAnUnturnedOutput), until a later unit opens that scan. The part that plays a
+//   turned output (unit 30c) plays it on Program's line and on the panorama's, and scans none. With that
+//   part a launch of another rotation than the saved output's is one the start-up sees calibrate, because
+//   the mask is made again for the turned output; a scan's line is asked for its rotation ahead of that
+//   (ScanOfATurnedOutput), so a scan at a rotation is told of the rotation, which no calibration would
+//   mend, and only a scan at nought of a game whose saved output is turned is told that the game would be
+//   calibrated first. The resolver reads a nought written `-0.0` as nought, and the scan's graph says a
+//   nought as the resolver does (ScanGraph.h).
 // - WHAT THE TWO PROGRAMS READ IN TWO PLACES IS NOT NAMED. The application's rink filter takes the field
 //   mask's two ratios from the mask's own section, where the configurator puts `ice_boundaries` unless a
 //   layer names the section's property, and the launcher's scan takes `ice_boundaries` alone. The
@@ -208,6 +213,15 @@ bool ScanLineMayName(const std::string& path);
 // launch's settings ask for, by the AMD launcher's own comparison (ProgramLaunch.h,
 // SavedMapsAreOfAnotherCanvas).
 std::optional<std::string> ScanNeedsACalibration(const ProgramLaunch& launch, bool calibrates, const std::string& why);
+
+// Why the one application does not scan a launch for its stitched output's rotation, as the words of a
+// refusal; nothing for a rotation of nought. "a player scan of a turned stitched output, which the one
+// application does not scan yet: ..." with the admission's sentence where the rotation resolves to anything
+// else, and "a player scan the AMD launcher refuses: ..." with the resolver's words where it does not
+// resolve. A part of ScanNotRun, where it stands among a scan's own questions, and asked by the start-up
+// ahead of ScanNeedsACalibration: a launch that turns the saved output would be calibrated first (unit
+// 30c), and a scan at a rotation is refused by the rotation's name.
+std::optional<std::string> ScanOfATurnedOutput(const ProgramLaunch& launch);
 
 // Why the one application does not run the scan of a resolved launch, as the words of a refusal; nothing
 // where it runs it. "calibrating: ..." for a setting of the calibration's that the line's options or overlay

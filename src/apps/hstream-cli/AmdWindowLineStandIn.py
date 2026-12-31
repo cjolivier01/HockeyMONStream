@@ -30,8 +30,10 @@ state: a Play of Program without an archive is told to keep no timeline where th
 other line is; a managed run that records names the database's directory twice, the manifest's own last; and
 a launch that is no managed run has a runtime cache.
 
-The one application's role. A line under a runner's name or with the scoreboard layout's variable is refused
-as a launch. A line whose synchronization method is not the one the game's settings give without the line, and
+The one application's role. A line under a runner's name is refused as a launch. The scoreboard layout's
+variable, which the window sets for every native launch, is kept on a line that plays where its value is an
+absolute path of a directory, and refused by name at any other value. A line whose synchronization method is
+not the one the game's settings give without the line, and
 a Program line whose precision is another mode than the game resolves is refused by name before anything is
 claimed or written, with status 78: at eight bits on every line, in a sentence of its own, and at ten bits
 over a frame the game's rink mask keeps at eight. The launcher reads neither key and plays such a line.
@@ -56,6 +58,8 @@ sys.path.insert(0, str(Path(__file__).with_name("amd_sides")))
 import WindowLine as window  # noqa: E402
 
 REFUSED = "The AMD application does not yet support %s (hm::application::StartUp)"
+LAYOUT_FRAME = ("the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR): "
+                "its value is no absolute path of a directory")
 METHOD = ("synchronizing the cameras again: the launch's options or overlay name stitching.sync_method=%s, and the "
           "settings of %s under the launch's own give %s; for another method than a game's cameras were "
           "synchronized with the application's configurator can drop the game's saved camera roles and offsets and "
@@ -255,8 +259,12 @@ def program(words):
         return 1 if fault == wrong + "_status" else 78
 
     if application:
-        if os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER") or os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"):
+        if os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER"):
             print(REFUSED % ("starting a launch: " + line), file=sys.stderr)
+            return 78
+        frames = os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR")
+        if frames is not None and not (frames.startswith("/") and os.path.isdir(frames)):
+            print(REFUSED % LAYOUT_FRAME, file=sys.stderr)
             return 78
     # The two settings of the calibration the window names on every line: the launcher reads neither.
     method = options.get("stitching.sync_method")

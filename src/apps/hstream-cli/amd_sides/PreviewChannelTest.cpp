@@ -679,12 +679,26 @@ void TestTheLayers() {
         name + ": Play and Rink: " + Joined(lent.controls->Calls()));
     Expect(masks.asked == 3 && Are(lent.element, false, true, true), name + ": read back");
     lent.controls->Clear();
+    // The stitched output the run is on has changed (unit 30c): a channel whose Rink layer is on gives its
+    // output its layers again, on a thread of GStreamer's own, with the mask asked for again.
+    hm::application::amd::FollowPreviewChannelOutput(lent.element);
+    Expect(
+        Until([&] { return !lent.controls->Calls().empty(); }) &&
+            lent.controls->Calls() == std::vector<std::string>{"layers 0 1 " + mask + " record '" + record + "'"},
+        name + ": the layers are given again for the output that plays now: " + Joined(lent.controls->Calls()));
+    Expect(masks.asked == 4, name + ": with the mask asked for again");
+    lent.controls->Clear();
     // One property by itself is one call too.
     g_object_set(lent.element, "show-rink-mask", FALSE, nullptr);
     Expect(
         lent.controls->Calls() == std::vector<std::string>{"layers 0 1 no mask record ''"},
         name + ": the Rink layer off: " + Joined(lent.controls->Calls()));
     lent.controls->Clear();
+    // With the Rink layer off a changed output is followed by nothing.
+    hm::application::amd::FollowPreviewChannelOutput(lent.element);
+    Expect(
+        !Until([&] { return !lent.controls->Calls().empty(); }, 200) && masks.asked == 4,
+        name + ": a channel whose Rink layer is off does not follow the output");
     // The same selection again is given again: whoever sets it is answered by what the output takes.
     Set(lent.element, false, true, false);
     Expect(lent.controls->Calls().size() == 1, name + ": the same selection again is given again");
@@ -751,6 +765,12 @@ void TestTheLayers() {
     Set(camera.element, false, true, true);
     Expect(camera.controls->Calls().empty() && Are(camera.element, false, true, true), "nor when they are set");
     Expect(masks.asked == 0, "and no mask is read for a camera");
+    // Nor when the run's output has changed; and what is no channel follows nothing.
+    hm::application::amd::FollowPreviewChannelOutput(camera.element);
+    hm::application::amd::FollowPreviewChannelOutput(nullptr);
+    Expect(
+        !Until([&] { return !camera.controls->Calls().empty(); }, 200) && masks.asked == 0,
+        "a camera's channel does not follow the output");
   }
   Expect(records.Take().empty(), "the layers say no record of the channel's");
 }
