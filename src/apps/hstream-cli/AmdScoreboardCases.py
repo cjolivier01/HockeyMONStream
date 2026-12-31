@@ -1770,8 +1770,10 @@ def under_outputs_case(context, name):
     line's own graph then plays a calibrated game and asks at its first picture. With the corners taken away
     again, a completion asked of that game: the line's own graph calibrates nothing new. And a second new
     game with a rink mask of the first frame: the line's own graph solves. Beside an archive each launch
-    names a file of its own, whose pictures are counted, and the completion's is compared with the same line
-    played once more with its board switched off.
+    names a file of its own, whose pictures are counted, and the completion's is compared, where its board is
+    drawn, with two archives of the same pairs that the game is then played into: one with the chosen
+    corners and one with no board. A launch that calibrated first does not frame as one that only plays, so
+    nothing outside the board is compared.
     """
     sinks, reads = UNDER[name], context.reads
     archived = "ENCODE_FILE" in sinks
@@ -1797,13 +1799,13 @@ def under_outputs_case(context, name):
         first.set_corners(None)
     marked = launch(first, "completion", lambda size: box(size, *ICE) if size else SMALLER,
                     env={"HSTREAM_CALIBRATION_PENDING": "1"})
-    if archived and marked.exists():
-        plain = launch(first, "plain", SMALL, scoreboard="0")
-        if plain.exists():
-            try:
-                found["board"] = list(reads.squares(marked, plain))
-            except Exception as error:  # A reading that cannot be made is said, and the case goes on.
-                found["board"] = str(error)[:300]
+    if archived and marked.exists() and first.config.exists():
+        try:
+            states = reads.shown(marked, {"none": first.reference("off", "0.25"),
+                                          "chosen": first.reference("chosen", "0.25", first.corners())})
+            found["board"] = dict((state, states.count(state)) for state in sorted(set(states)))
+        except Exception as error:  # A reading that cannot be made is said, and the case goes on.
+            found["board"] = str(error)[:300]
     first.close()
     second = Case(context, name + "_own", bare=True)
     launch(second, "own", SMALL, "--options=stitching.rink_mask_frame_time=auto")
