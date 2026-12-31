@@ -57,6 +57,7 @@ from pathlib import Path
 import sys
 import tempfile
 import time
+import traceback
 import uuid
 
 
@@ -175,8 +176,12 @@ class Line:
         """The window's environment for the launch, with a preview that draws into no window and a default
         sound device that plays nothing."""
         env = window.environment(play, self.case.root, self.context.structural.parent, os.getpid())
+        # The window's line names no sound device, so a launch opens ALSA's `default`. The file is the whole of
+        # ALSA's configuration for the launch and not an addition to the system's, whose own files are read
+        # after an addition and name the session's sound server as `default`: the null device behind a wrapper
+        # that offers linear PCM alone, as the preview's cases define theirs under a name.
         devices = self.context.directory / (self.name + "-" + self.context.role + "-asound.conf")
-        devices.write_text("</usr/share/alsa/alsa.conf>\n"
+        devices.write_text("pcm.null { type null }\n"
                            "pcm.!default { type linear slave { pcm null format S16_LE } }\n")
         env.update(HSTREAM_AMD_PREVIEW_OFFSCREEN="1", ALSA_CONFIG_PATH=str(devices))
         return env
@@ -431,11 +436,19 @@ def main(arguments, context=None):
     cases = [word for word in others if not word.startswith("--")] or CASES
     game = os.environ["HSTREAM_AMD_TEST_GAME_ID"]
     start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
+    failed = []
     with tempfile.TemporaryDirectory(prefix="amd-window-line-") as directory:
         context = rest.Context(cli, application, game, start, directory, **named)
         context.answers_of_the_window = ANSWERS[context.role]
         for name in cases:
-            play_case(context, name)
+            # Each case plays a copy of the game of its own, so one that fails does not keep the next from
+            # being played: a card's turn is long to wait for.
+            try:
+                play_case(context, name)
+            except AssertionError:
+                traceback.print_exc()
+                failed.append(name)
+    assert not failed, ("the window's lines", "cases failed", failed)
     return 0
 
 
