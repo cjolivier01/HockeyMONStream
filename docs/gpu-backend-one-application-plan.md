@@ -33640,14 +33640,14 @@ and `clip_drain_abort` a third, `Program output cancelled`. The cases hold
 that the line is there. Whether the application had said its clip's reason
 when the signal came at a clip's last pair is the moment's too: at the
 unit's code it had (`HSTREAM_CLIP_RESULT reason=end-boundary`, a line before
-its sixteenth pair's record), at the play before it had not, and
-`clip_drain_abort` says it and does not hold it. The application has no
-handler for a termination while a stage plays: its sources, which both
-backends compile, install one around the players' model preparation alone,
-and the diagnostics put the signal's disposition back as they found it
-(`PipelineApp.cpp`, `ProcessDiagnostics.cpp`, read). So the signal ends the
-process, with no line of its own: each archive's file stands as far as it
-was written, the configurator's lock file stands beside it, and the claim
+its sixteenth pair's record), at the play before and at the merge it had
+not, and `clip_drain_abort` says it and does not hold it. The application
+has no handler for a termination while a stage plays: its sources, which
+both backends compile, install one around the players' model preparation
+alone, and the diagnostics put the signal's disposition back as they found
+it (`PipelineApp.cpp`, `ProcessDiagnostics.cpp`, read). So the signal ends
+the process, with no line of its own: each archive's file stands as far as
+it was written, the configurator's lock file stands beside it, and the claim
 stays in the game. A terminated application's file is a file of some bytes
 to the cases: they do not read it.
 
@@ -33781,8 +33781,8 @@ code.
   its own. Of the CUDA configuration, on `monster`: 1,566 rules, of which a
   CUDA build has 1,309 and leaves out 256 as AMD-only and one by a
   constraint of its own. No problem in either.
-- *At the merge*, `b96653dd7`, no launch. The two programs, the finalizer
-  and the unit's five rules build under ROCm. The kinds hold: of the ROCm
+- *At the merge*, `b96653dd7`. The two programs, the finalizer and the
+  unit's five rules build under ROCm. The kinds hold: of the ROCm
   configuration 1,574 rules, of which a ROCm build has 1,213 and leaves out
   361 as NVIDIA-only and none by a constraint of its own; of the CUDA
   configuration, on `monster`, 1,574 rules, of which a CUDA build has 1,310
@@ -33791,11 +33791,18 @@ code.
   time: on `rocky` from the merged tree's files in 120 s and as the built
   rule, run by hand, in 121 s, both inside a container with no GPU's device
   files; and by the build tool under the CUDA build on `monster`, in 124.6
-  s.
-- None of the 136 logs of a launch, 63 of them at the unit's code, has a
-  `MIOpen Error` line. Every case holds that no process of its launch is
-  left. The claims that the application's terminated runs leave are on the
-  cases' own copies of the game, which the cases remove with them.
+  s. And the application's two rules, once by the build tool, against the
+  program as the merged master builds it: `amd_list_one_test` passed in
+  228.2 s, thirteen cases, and `amd_list_outputs_one_test` in 236.2 s, nine,
+  every case accepted at its play. [Unit 31f](#unit-31f-the-player-scan),
+  which the merge brings, chooses an instance's sinks anew in the sinks'
+  side and played no archive by the one application at its code: these are
+  the first.
+- None of the 167 logs of a launch, 63 of them at the unit's code and 31 at
+  the merge, has a `MIOpen Error` line. Every case holds that no process of
+  its launch is left. The claims that the application's terminated runs
+  leave are on the cases' own copies of the game, which the cases remove
+  with them.
 
 **The logs.** Each count above is a line of a log of the unit's evidence,
 which is not in the repository. The four rules at the unit's code:
@@ -33817,7 +33824,9 @@ Jetson) and `logs/twin-monster-cuda-c1.log` (under CUDA). The kinds:
 name it. At the merge: `logs/dev-rocky-g1-build.log` (the build),
 `logs/kinds-rocky-rocm-g1.log` and `logs/kinds-monster-cuda-c2.log`,
 `logs/kfiles-rocky-g1.txt`, `logs/twin-rocky-g1.log`,
-`logs/tests-rocky-g1.log` and `logs/twin-monster-cuda-c2.log`.
+`logs/tests-rocky-g1.log` and `logs/twin-monster-cuda-c2.log`; and
+`logs/rule-rocky-h1-1.log` and `logs/rule-rocky-h1-2.log`, the application's
+two rules, each with its test's own log and every launch's.
 
 **What no check holds.**
 
@@ -33875,14 +33884,12 @@ name it. At the merge: `logs/dev-rocky-g1-build.log` (the build),
 **Not run, and why.**
 
 - The Radeon RX 9060 XT: the unit's check is one Radeon.
-- The cases by the programs as the merged master builds them. Each program
-  played them as master `576b9d4c3` builds it. The merge brings [unit
-  31f](#unit-31f-the-player-scan)'s changes of the sides into the one
-  application, the sinks' side's choice of an instance's sinks among them,
-  which every case with an archive crosses. This unit changes no source of a
-  program, and at the merge its twin, its rules' build and the kinds ran: no
-  case was played against the merged program. The twin on the Jetson was not
-  run again either: its files are the same.
+- The launcher's cases against the launcher as the merged master builds it.
+  The launcher played them as master `576b9d4c3` builds it, and [unit
+  31f](#unit-31f-the-player-scan), which the merge brings, changes no source
+  the launcher compiles, by its own section. The application's cases were
+  played at the merge (above). The twin on the Jetson was not run again at
+  the merge: its files are the same.
 - A pair by hash of an NVIDIA build, and any build on the Jetson: no source
   of a program changes, no rule that existed before changes, and no source
   or script that an earlier rule compiled or ran. What a CUDA build reads of
