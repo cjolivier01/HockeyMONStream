@@ -54,7 +54,18 @@ struct PreviewRinkMasksSource {
 // The masks of a launch's Rink layer, for its channels (PreviewChannelParts::rink_mask): at each call the
 // mask of the output the run is on, read at the first call for that output, on the thread that asks, and
 // the same answer for that output from then on, a mask that could not be read included. `played` is asked
-// at each call, with no lock of this reader's held.
+// at each call, with no lock of this reader's held. An output that is not the launch's is checked against
+// the panorama's size its own name holds, where the name reads.
 std::function<PreviewRinkMask()> ReadsPreviewRinkMasks(PreviewRinkMasksSource source);
+
+// The output the run of the application's preview is on, as the run's watch at its stitcher says it
+// (TurnedOutput.h); the launch's, before a frame has left the stitcher and in a run without a watch.
+PlayedOutput PlayedOutputOfTheRun();
+
+// The stitched output the run is on has changed: the channels of the application's preview that draw the
+// Rink layer follow it (PreviewChannel.h, FollowPreviewChannelOutput). Said by the run's watch on the
+// stitcher's worker, at the first frame of another output; nothing where the application has no preview.
+// The preview's side has it (Preview.cpp).
+void PreviewOutputTurned();
 
 } // namespace hm::application::amd

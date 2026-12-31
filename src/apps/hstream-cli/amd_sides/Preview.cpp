@@ -72,6 +72,7 @@
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewChannel.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewOutputs.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewRinkMasks.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
@@ -473,6 +474,22 @@ class AmdPreview final : public hm::application::Preview {
     return amd.ok() ? static_cast<GstClockTime>(amd->operation_timeout_ns) / 4 : 0;
   }
 
+  // The stitched output the run is on has changed: the render sink's channel and the desktop's Stitched
+  // follow it with their Rink layer (PreviewChannel.h). A camera's channel has no layers.
+  void FollowTheOutput() {
+    std::vector<std::shared_ptr<GstElement>> following;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      if (program_)
+        following.push_back(program_);
+      for (const auto& [name, channel] : channels_)
+        if (channel && channel != program_)
+          following.push_back(channel);
+    }
+    for (const auto& channel : following)
+      hm::application::amd::FollowPreviewChannelOutput(channel.get());
+  }
+
  private:
   static std::shared_ptr<GstElement> Held(GstElement* element) {
     return std::shared_ptr<GstElement>(
@@ -550,7 +567,13 @@ class AmdPreview final : public hm::application::Preview {
     for (const char* name : {"program", "stitched"})
       if (application_.ui_preview_window_ids.count(name))
         mask.channels.push_back(name);
-    built->rink_mask = ReadsPreviewRinkMask(std::move(mask));
+    // The mask by the output the run is on (unit 30c, PreviewRinkMasks.h): the launch's until the stitched
+    // output is turned while the run plays, and the turned output's once its first frame has left the
+    // stitcher, which the run's watch at the stitcher says.
+    PreviewRinkMasksSource masks;
+    masks.launch = std::move(mask);
+    masks.played = PlayedOutputOfTheRun;
+    built->rink_mask = ReadsPreviewRinkMasks(std::move(masks));
     std::lock_guard<std::mutex> lock(mutex_);
     built_ = std::move(built);
     return absl::OkStatus();
@@ -721,6 +744,13 @@ class AmdPreview final : public hm::application::Preview {
 
 std::unique_ptr<hm::application::Preview> hm::application::MakePreview(const PreviewApplication& application) {
   return std::make_unique<AmdPreview>(application);
+}
+
+void hm::application::amd::PreviewOutputTurned() {
+  // The application makes its preview before it configures anything and destroys it after its last stage:
+  // the watch that says this ends with a stage's pipeline, inside that span.
+  if (application_preview)
+    application_preview->FollowTheOutput();
 }
 
 absl::StatusOr<hm::application::amd::ProgramPreview> hm::application::amd::ProgramPreviewOfTheRun() {

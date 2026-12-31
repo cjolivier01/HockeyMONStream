@@ -16,6 +16,7 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewRinkMasks.h"
 
 namespace {
@@ -200,6 +201,31 @@ void TestTheOutputs(const std::filesystem::path& directory) {
       "the launch's own visit is never asked");
 }
 
+void TestTheTurnedOutputsSize(const std::filesystem::path& directory) {
+  // An output that is not the launch's is checked against the panorama's size its own name holds, where the
+  // name reads: a turned output of another size has a mask of that size.
+  const auto named = hm::stitching::stitched_output_generation_id("the test's alignment\n", 5., 64, 64);
+  Expect(named.ok(), "an output's name: " + named.status().ToString());
+  if (!named.ok())
+    return;
+  Run run;
+  run.directory = directory;
+  run.masks = {{"launch", "launch.png"}, {*named, "small.png"}, {"small", "small.png"}};
+  auto reads = ReadsPreviewRinkMasks(run.Source());
+  run.played = {*named, "a1", false};
+  PreviewRinkMask mask = reads();
+  Expect(
+      mask.image != nullptr && mask.generation == *named && run.said.empty(),
+      "a turned output's mask is checked against the size the output's own name holds");
+  // A name that does not read keeps the launch's size, against which the same mask is of another size.
+  run.played = {"small", "a2", false};
+  mask = reads();
+  Expect(
+      mask.image == nullptr && run.said.size() == 2 &&
+          run.said[0].find("field mask dimensions do not exactly match the live stitched canvas") != std::string::npos,
+      "an output whose name does not read is checked against the launch's size");
+}
+
 void TestAPendingStart(const std::filesystem::path& directory) {
   Run run;
   run.directory = directory;
@@ -275,6 +301,7 @@ int main() {
     return 2;
   }
   TestTheOutputs(scratch);
+  TestTheTurnedOutputsSize(scratch);
   TestAPendingStart(scratch);
   TestTheLocks(scratch);
   TestTheLibrarysVisit(scratch);

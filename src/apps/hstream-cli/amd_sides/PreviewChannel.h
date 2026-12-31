@@ -315,6 +315,13 @@ std::optional<PreviewDraws> PreviewChannelDrawn(GstElement* channel);
 // The size the channel's window shows, once its output has opened.
 std::optional<std::pair<int, int>> PreviewChannelSize(GstElement* channel);
 
+// The stitched output the run is on has changed (unit 30c, TurnedOutput.h): a channel that draws the Rink
+// layer gives its output its layers again, so that the layer's mask is asked for the output that plays now
+// (PreviewRinkMasks.h) and the output is handed that mask. Nothing for a channel whose Rink layer is off,
+// and nothing for a camera's. Whoever says it may not wait (the stitcher's worker says it, at the turned
+// output's first frame): the mask is read and handed on, on a thread of GStreamer's own.
+void FollowPreviewChannelOutput(GstElement* channel);
+
 // The watch that takes a launch's looks: a timeout on a main context that stands while a channel owes an
 // answer and is gone when none does. Each turn looks at every channel it was given. An answer that is
 // never given keeps the timeout turning until the watch forgets its channels (Forget), which the preview's

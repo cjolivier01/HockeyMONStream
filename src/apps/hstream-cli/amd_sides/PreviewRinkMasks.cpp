@@ -6,6 +6,9 @@
 #include <mutex>
 #include <utility>
 
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
+#include "src/apps/hstream-cli/amd_sides/TurnedOutput.h"
+
 namespace hm::application::amd {
 namespace {
 
@@ -40,6 +43,13 @@ std::function<PreviewRinkMask()> ReadsPreviewRinkMasks(PreviewRinkMasksSource so
       // A pending turn reads nothing: the mask the layer has stays, or none.
       if (another && !now.pending) {
         PreviewRinkMaskSource of = followed->source.launch;
+        // An output that is not the launch's has its own panorama: the size its name holds, where it reads.
+        if (now.generation != followed->source.launch.generation) {
+          if (const auto size = hm::stitching::stitched_output_generation_dimensions(now.generation); size.ok()) {
+            of.canvas_width = static_cast<int>(size->first);
+            of.canvas_height = static_cast<int>(size->second);
+          }
+        }
         of.generation = now.generation;
         of.authorization = now.authorization;
         of.visit = nullptr;
@@ -57,6 +67,17 @@ std::function<PreviewRinkMask()> ReadsPreviewRinkMasks(PreviewRinkMasksSource so
     // The launch's reader reads once, under its own lock, on this thread.
     return reader ? reader() : PreviewRinkMask{};
   };
+}
+
+PlayedOutput PlayedOutputOfTheRun() {
+  PlayedOutput now;
+  if (const auto watch = turned::OfTheRun()) {
+    const turned::Output output = watch->Played();
+    now.generation = output.generation;
+    now.authorization = output.authorization;
+    now.pending = watch->Pending();
+  }
+  return now;
 }
 
 } // namespace hm::application::amd
