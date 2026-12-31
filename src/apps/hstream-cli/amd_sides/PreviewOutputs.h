@@ -95,6 +95,15 @@ struct PreviewRinkMaskSource {
   std::string invalidation;
   // The panorama's size: the mask is that output's only if it is of this size.
   int canvas_width = 0, canvas_height = 0;
+  // Where the build could not know the stitched output the launch plays: asked at every call for the
+  // output's name as the game saves it then, and the panorama's size is the size that name holds. A graph
+  // that makes its calibration itself and goes on playing is built before that calibration, and a graph
+  // that replaces one retired for its calibration is built with the settings the launch resolved before it
+  // (unit 30b; CalibrationRecord.h, OutputsOf): what the build read of the game is not there yet, or is of
+  // the output the calibration replaces. While the game names no output there is no mask and nothing is
+  // said: the calibration is still to come. Once it names one the mask is read for it, and read again
+  // when a later call finds another name. None: the build's `generation` and size stand, read once.
+  std::function<std::string()> generation_as_saved;
   // The channels whose previews draw the mask, by their names: each says a mask that cannot be read.
   std::vector<std::string> channels;
   // Where those records go, each a line with its end. None: the standard output.
@@ -106,6 +115,8 @@ struct PreviewRinkMaskSource {
 
 // The mask of a launch's Rink layer, for its channels (PreviewChannelParts::rink_mask): read at the first
 // call, on the thread that asks, and the same answer from then on, a mask that could not be read included.
+// A source that names its output as the game saves it (`generation_as_saved`) answers by that name: no mask
+// while there is none, the mask read for the name once there is one, and read again for another name.
 std::function<PreviewRinkMask()> ReadsPreviewRinkMask(PreviewRinkMaskSource source);
 
 } // namespace hm::application::amd
