@@ -4252,3 +4252,65 @@ py_test(
     imports = ["amd_sides"],
     main = "amd_sides/WindowLineStatementsTest.py",
 )
+
+# The window's lines that play, as cases (AmdWindowLineCases.py): the main window's Play as it opens, which is a
+# managed run for the telemetry alone under the embedded windows; Play at normal speed with every export on;
+# Render off under the windows; the exports alone and the sink that discards alone, as a desktop that embeds
+# no window writes them; the stitched line of Stitching Calibration mode on the calibrated game; and three
+# lines with a control moved: another synchronization method and another stitch precision, which the launcher
+# plays and the application refuses before the game is claimed, and the precision moved to the one of the
+# frame the game's rink mask keeps, which both play. Each line is built from the list of the window's words,
+# with the window's environment; the desktop is not started. A launch has no limit of time and is stopped by
+# the window's own `q`. First by the AMD launcher asked for the shared graph. Every preview draws into no
+# window, and a launch's default sound device plays nothing; a case can be named as an argument of the test's
+# own.
+HSTREAM_AMD_WINDOW_LINE_SRCS = HSTREAM_AMD_REST_SRCS + [
+    "AmdPreviewCases.py",
+    "AmdWindowLineCases.py",
+    "amd_sides/WindowLine.py",
+]
+
+py_test(
+    name = "amd_window_line_lifecycle_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_WINDOW_LINE_SRCS,
+    args = [
+        "$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+    ],
+    data = [":hstream-cli", "//src/apps/hstream-finalize:hstream-finalize"],
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdWindowLineCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role.
+py_test(
+    name = "amd_window_line_one_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_WINDOW_LINE_SRCS,
+    args = [
+        "$(location :hstream-cli-one)",
+        "--one",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+    ],
+    data = [":hstream-cli-one", "//src/apps/hstream-finalize:hstream-finalize"],
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdWindowLineCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves against a stand-in program that takes the window's line as each of the two programs
+# does, and against the same program doing one thing wrong: no GPU, no game and no backend.
+py_test(
+    name = "amd_window_line_case_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_WINDOW_LINE_SRCS + [
+        "AmdWindowLineCaseTest.py",
+        "AmdWindowLineStandIn.py",
+    ],
+    data = ["//configs:baseline.yaml"],
+    main = "AmdWindowLineCaseTest.py",
+)

@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""A program that takes the desktop's main window's line as each of the two AMD programs does, without a
+device, and a finalizer beside it.
+
+    AmdWindowLineStandIn.py WORD...
+    AmdWindowLineStandIn.py --finalize --game-dir GAME --work-root ROOT --run-id ID [--telemetry-only] -- PROGRAM ...
+
+It is what amd_window_line_case_test plays the cases of the window's lines against (AmdWindowLineCases.py): the
+cases' expectations are held to a program that meets them in each of the two roles, and to the same program
+doing one thing wrong.
+
+WINDOW_LINE_STAND_IN is a JSON document:
+    rate         [numerator, denominator]: the pairs a second
+    pairs        how many pairs the recording holds from the launch's start
+    application  true: the one application's role; false: the AMD launcher's
+    structural   the one structural file a launch may name; the baseline stands beside it
+    pace         seconds between two pairs
+    fault        the one thing it does wrong, or nothing (the names are the branches below)
+
+The program. Every word of its line is a word the window writes (amd_sides/WindowLine.py), in a form the
+window writes it in; any other is no line it plays. The structural file is the one, and the configuration
+root is its directory. It claims the game while it plays, reports a pair every `pace` seconds from the
+launch's start, says once that the channel the launch shows drew its first picture, under the request each
+program answers a launch's own selection by, and stops at a `q` that ends a line of its input, with its last
+record. Under a manifest it registers what a managed run publishes: an archive for each archive of its line,
+and the play tracker's database where the line records one.
+
+The one application's role. A line under a runner's name, with the scoreboard layout's variable or with a word
+that is not yet a word of a line is refused as a launch. A line whose synchronization method is not the one
+the game's settings give without the line, and a Program line whose precision is another mode than the game
+resolves and another precision than the frame the game's rink mask keeps, is refused by name before anything
+is claimed or written, with status 78. The launcher reads neither key and plays such a line.
+"""
+
+from fractions import Fraction
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shutil
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).with_name("amd_sides")))
+import WindowLine as window  # noqa: E402
+
+REFUSED = "The AMD application does not yet support %s (hm::application::StartUp)"
+METHOD = ("synchronizing the cameras again: the launch's options or overlay name stitching.sync_method=%s, and the "
+          "settings of %s under the launch's own give %s; for another method than a game's cameras were "
+          "synchronized with the application's configurator can drop the game's saved camera roles and offsets and "
+          "synchronize the cameras again, which a line that plays does not")
+PRECISION = ("making the rink mask again at another precision: the launch's options or overlay name "
+             "pipeline.hmstitcher.properties.high-bit-depth=%s, which stitches at %s, and the rink mask of %s keeps "
+             "the frame it was made from at %s (%s): the application's configurator makes the mask again for "
+             "another precision, which a line that plays does not")
+VIDEOS = {"ENCODE_FILE": ("program", "-program_8k_output-with-audio"),
+          "ENCODE_PROGRAM_4K_FILE": ("program-4k", "-program_4k_output-with-audio"),
+          "ENCODE_PROGRAM_MOBILE_FILE": ("program-mobile", "-program_mobile_output-with-audio"),
+          "ENCODE_STITCHED_FILE": ("stitched", "-stitched_output-with-audio")}
+BITS = {"half4-bits": "ten bits", "rgba8": "eight bits"}
+
+
+def finalize(words):
+    """The finalizer: a manifest, the program under it with what it prints kept in the working directory and
+    its input handed on, and the publication of what the program registered."""
+    told = json.loads(os.environ["WINDOW_LINE_STAND_IN"])
+    fault = told.get("fault")
+    separator = words.index("--")
+    command = words[separator + 1:]
+    alone = "--telemetry-only" in words[:separator]
+    game = Path(words[words.index("--game-dir") + 1])
+    run_id = words[words.index("--run-id") + 1]
+    work = Path(words[words.index("--work-root") + 1]) / game.name / "runs" / run_id
+    work.mkdir(parents=True)
+    manifest = work / "run.yaml"
+    manifest.write_text(json.dumps(dict(state="running", outputs=[])) + "\n")
+    receipt_path = game / "_hockeymon" / ("hstream-job-" + run_id + ".yaml")
+    (game / "_hockeymon" / ".hm-output-publication.lock").write_bytes(b"")
+    receipt_path.write_text(json.dumps(dict(state="admitted")) + "\n")
+    print("Encoding job; log: " + str(work / "pipeline.log"), flush=True)
+    with open(work / "pipeline.log", "w") as log:
+        done = subprocess.run(command, env=dict(os.environ, HSTREAM_JOB_MANIFEST=str(manifest)), stdout=log,
+                              stderr=subprocess.STDOUT)
+    if done.returncode != 0:
+        # What the program said is the run's, where its supervisor ends for it.
+        sys.stdout.write((work / "pipeline.log").read_text())
+        return done.returncode
+    artifacts = []
+    for output in json.loads(manifest.read_text())["outputs"]:
+        if output["kind"] == "telemetry" and fault == "no_recording":
+            continue
+        if output["kind"] == "program-4k" and fault == "archive_missing":
+            continue
+        destination = game / (game.name + output["name"])
+        shutil.copy2(output["path"], destination)
+        artifacts.append(dict(kind=output["kind"], destination=str(destination)))
+        if output["kind"] != "telemetry" and fault != "no_sidecar":
+            sidecar = Path(str(destination) + ".hstream-archive.json")
+            sidecar.write_text(json.dumps(dict(schema=1, game_id=game.name)) + "\n")
+            artifacts.append(dict(kind="sidecar", video_kind=output["kind"], destination=str(sidecar)))
+    receipt = dict(state="failed" if fault == "receipt_state" else "complete",
+                   telemetry_only=alone != (fault == "receipt_kind"), artifacts=artifacts)
+    receipt_path.write_text(json.dumps(receipt) + "\n")
+    if fault != "work_left":
+        shutil.rmtree(work)
+    return 0
+
+
+def nanoseconds(text):
+    """A time as the window writes one: hours, minutes and seconds, with thousandths where there are any."""
+    found = re.fullmatch(r"(\d\d):(\d\d):(\d\d)(?:\.(\d\d\d))?", text)
+    if not found:
+        return None
+    hours, minutes, seconds, thousandths = (int(part or 0) for part in found.groups())
+    return ((hours * 60 + minutes) * 60 + seconds) * 10**9 + thousandths * 10**6
+
+
+def setting(document, key):
+    for part in key.split("."):
+        if not isinstance(document, dict) or part not in document:
+            return None
+        document = document[part]
+    return document
+
+
+def mode(value):
+    """The precision's mode a value names: `auto`, `on` or `off`."""
+    spelled = value if isinstance(value, str) else {True: "true", False: "false"}.get(value, str(value))
+    return {"auto": "auto", "true": "on", "1": "on", "false": "off", "0": "off"}.get(spelled.lower())
+
+
+def program(words):
+    import yaml
+    told = json.loads(os.environ["WINDOW_LINE_STAND_IN"])
+    fault, application = told.get("fault"), told["application"]
+    line = " ".join(words)
+    game, start, sinks, files, options, stitched, paced = None, None, None, [], {}, False, False
+    windows, active, reference, sources = [], None, None, False
+    stems = [word.literal.split("%1")[0] for word in window.WORDS]
+
+    def no_line(why):
+        print("no line of the window's that the stand-in plays: " + why, file=sys.stderr)
+        return 2
+
+    words = list(words)
+    while words:
+        word = words.pop(0)
+        if word in window.HELD_BACK:
+            # A word that is not yet a word of a line: the application refuses the launch, the launcher reads it.
+            if application:
+                print(REFUSED % ("starting a launch: " + line), file=sys.stderr)
+                return 78
+        elif word == "-g":
+            game = words.pop(0)
+        elif word == "-c":
+            files.append(words.pop(0))
+        elif word == "--enable-sources=URI-MULTIPLE":
+            sources = True
+        elif word == "--render-realtime":
+            paced = True
+        elif word == "--stitching-calibration-only":
+            stitched = True
+        elif word.startswith("--output-label="):
+            pass
+        elif word.startswith("--enable-sinks="):
+            sinks = word.split("=", 1)[1].split(",")
+        elif word.startswith("--start-time="):
+            start = nanoseconds(word.split("=", 1)[1])
+        elif word.startswith("--stitch-frame-time="):
+            reference = word.split("=", 1)[1]
+        elif word.startswith("--ui-preview-windows="):
+            windows = [entry.split(":", 1)[0] for entry in word.split("=", 1)[1].split(",")]
+        elif word.startswith("--ui-preview-active="):
+            active = word.split("=", 1)[1]
+        elif word.startswith("--options="):
+            for item in word[len("--options="):].split(","):
+                key, value = item.split("=", 1)
+                options[key] = value
+        else:
+            return no_line(word)
+        if not any(word.startswith(stem) for stem in stems + ["--options="]):
+            return no_line(word)
+    if game is None or start is None or not sinks or not sources or len(files) != 1:
+        return no_line("its game, its start, its sinks, its sources or its structural file")
+    structural = Path(told["structural"])
+    if os.path.realpath(files[0]) != os.path.realpath(structural) or os.path.realpath(
+            os.environ.get("HM_CONFIG_ROOT", "")) != os.path.realpath(structural.parent):
+        return no_line("a structural file or a configuration root that is not the program's")
+    renders = "RENDER" in sinks
+    archives = [sink for sink in sinks if sink in VIDEOS]
+    if set(sinks) - set(VIDEOS) - {"RENDER", "FAKE"} or (renders != bool(windows)) or (paced and not renders):
+        return no_line("its sinks or its windows")
+    if renders and (os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") != "1" or (
+            "stitched" not in windows or (not stitched and "program" not in windows))):
+        return no_line("a preview into a window, or without the windows the window names")
+    if stitched and (archives or reference):
+        return no_line("an archive or a reference on the stitched line")
+    root = Path(os.environ["HM_GAME_DIR"]) / game
+    state = root / "_hockeymon"
+    saved = yaml.safe_load((state / "config.yaml").read_text()) or {}
+    baseline = yaml.safe_load((structural.parent / "baseline.yaml").read_text())
+    manifest = os.environ.get("HSTREAM_JOB_MANIFEST")
+
+    def refuse(words_of_it, wrong):
+        """The application's refusal before the game is claimed: one line and the status, and nothing else."""
+        print(REFUSED % ("something else" if fault == wrong + "_words" else words_of_it), file=sys.stderr)
+        if fault == wrong + "_claims":
+            (state / "game-operation.yaml").write_text("owner: stand-in\n")
+        if fault == wrong + "_writes":
+            (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())
+        if fault == wrong + "_makes" and options.get("pipeline.ds-playtracker.private-properties.telemetry-db-dir"):
+            Path(options["pipeline.ds-playtracker.private-properties.telemetry-db-dir"]).mkdir(parents=True)
+        return 1 if fault == wrong + "_status" else 78
+
+    if application:
+        if os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER") or os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"):
+            print(REFUSED % ("starting a launch: " + line), file=sys.stderr)
+            return 78
+    # The two settings of the calibration the window names on every line: the launcher reads neither.
+    method = options.get("stitching.sync_method")
+    saved_method = setting(saved, "stitching.sync_method") or setting(baseline, "stitching.sync_method")
+    refuses = application != (fault == "launcher_refuses")
+    if refuses and method != saved_method and fault != "method_plays" or fault == "refuses_all":
+        return refuse(METHOD % (method, game, saved_method), "method")
+    key = "pipeline.hmstitcher.properties.high-bit-depth"
+    named = mode(options.get(key))
+    kept = None
+    frame = setting(saved, "rink.mask_frame") or {}
+    if frame.get("input_id") and frame.get("selection") != "auto":
+        kept = yaml.safe_load((state / "rink-mask-input" / frame["input_id"] / "manifest.yaml").read_text())["format"]
+    resolved = mode(setting(saved, key) if setting(saved, key) is not None else setting(baseline, key))
+    moved = refuses and named != resolved and not stitched and kept and fault != "precision_plays"
+    if moved or fault == "refuses_moved":
+        # The cameras of the stand-in's recording are ten bits deep.
+        ten = named != "off"
+        if (kept == "half4-bits") != ten or fault == "refuses_moved":
+            return refuse(PRECISION % (options[key], "ten bits" if ten else "eight bits", game, BITS[kept], kept),
+                          "precision")
+
+    claim = state / "game-operation.yaml"
+    claim.write_text("owner: stand-in\n")
+    rate = Fraction(*told["rate"])
+    period = Fraction(10**9) / rate
+    shown = active if renders and active != "none" else None
+    first = 2 if application else 1
+    if fault == "other_request":
+        first += 1
+    records = bool(options.get("pipeline.ds-playtracker.private-properties.telemetry-db-dir")) and options.get(
+        "hstream_ui.job.capture_telemetry") == "true"
+    played, pending, stopped = 0, "", False
+    for pair in range(told["pairs"]):
+        moment = start + int(pair * period) + (2 * int(period) if fault == "late_first" else 0)
+        sequence = pair + (1 if fault == "gap" and pair >= 5 else 0)
+        print("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, moment), flush=True)
+        played += 1
+        if pair == 0 and (shown and fault != "never_ready" or fault == "ready_unshown"):
+            for _ in range(2 if fault == "ready_twice" else 1):
+                print("HSTREAM_PREVIEW channel=%s status=ready generation=%d message=First GPU frame presented "
+                      "resolution=1280x720" % (shown or "program", first), flush=True)
+        time.sleep(told["pace"])
+        while select.select([sys.stdin], [], [], 0)[0]:
+            byte = os.read(sys.stdin.fileno(), 1)
+            if not byte:
+                break
+            pending += byte.decode()
+            if pending.endswith("q\n"):
+                stopped = True
+        if stopped:
+            break
+    for channel in windows if renders else []:
+        print("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=0" % (
+            channel, played if channel == shown else 0), flush=True)
+    print("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (
+        played + (1 if fault == "last_other_count" else 0), 0 if stitched else played), flush=True)
+    # What a playback writes into a game.
+    (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())
+    if fault == "writes_an_artifact":
+        (state / "seam_file.png").write_text("another seam\n")
+    if manifest:
+        run = json.loads(Path(manifest).read_text())
+        work = Path(manifest).parent
+        for sink in archives:
+            kind, stem = VIDEOS[sink]
+            path = work / (kind + ".mp4")
+            path.write_text(json.dumps(dict(frames=played)) + "\n")
+            run["outputs"].append(dict(kind=kind, path=str(path), name=stem + "-1.mp4"))
+        if records:
+            path = work / "telemetry.db"
+            path.write_text(json.dumps(dict(samples=played)) + "\n")
+            run["outputs"].append(dict(kind="telemetry", path=str(path), name="_telemetry-1.db"))
+        Path(manifest).write_text(json.dumps(run) + "\n")
+    if fault != "claim_left":
+        claim.unlink()
+    return 3 if fault == "status" else 0
+
+
+def main():
+    words = sys.argv[1:]
+    if words and words[0] == "--finalize":
+        return finalize(words[1:])
+    return program(words)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
