@@ -4195,8 +4195,8 @@ py_test(
 # the paths a source is asked by, row by row, and the application's own text of the functions that form
 # them, read from PipelineApp.cpp; a reading's order, from the last chapter to the first; one reading at a
 # time and none once one has run to its end; an end between two chapters, waited for; an object that goes
-# while its thread reads; the thread and another asker at once. The asks are the test's own: no recording,
-# no GPU.
+# while its thread reads; the thread and another asker at once; and a process that ends with its thread in
+# a read, whose chapter is a pipe. The other asks are the test's own: no recording, no GPU.
 cc_test(
     name = "amd_chapter_lengths_ahead_test",
     size = "small",
