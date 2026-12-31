@@ -33,8 +33,8 @@
 // game holds that the configurator decides by is read with the stitching library's own readers where it
 // publishes one, and said by name where it does not (the functions below say which). And the kinds of
 // calibration no launch of the one application has shown to finish are refused by name: a changed choice,
-// a saved frame plan, manual control points and retained frame inputs, a prompt, a solve that could not
-// replace the game's saved output.
+// a saved frame plan, manual control points and retained frame inputs, a prompt on a calibration that has
+// no owner (PromptLaunch.h), a solve that could not replace the game's saved output.
 //
 // One rule, asked twice. Where a side reads the pipeline's document, its rule is asked as it is, of the
 // pipeline as the application will have shaped it when the side is asked (PipelinesOf): model
@@ -440,11 +440,11 @@ std::optional<std::string> CalibrationVariablesConflict(const ProgramLaunch& lau
 // rule for each (an executable its variable names, else the tool in /usr/bin, else on the PATH:
 // hm::stitching::HuginProject::ResolveExecutable). Every solve runs `pto_gen`. With the mapping the baseline
 // has (`stitching.mapping_backend: nona`) it also runs `autooptimiser` and `pano_modify`, and then renders:
-// with the in-process renderer (`stitching.canvas_renderer: native`) through `pano_trafo`, with Hugin's own
-// through `nona` and `enblend`. For a launch the start-up sees solving.
+// with the in-process renderer (`stitching.canvas_renderer: native`) through `pano_trafo`; with Hugin's own,
+// and for a framing that crops by the content whatever renderer is named, through `nona` and `enblend`.
 //
 // Not asked, because nothing knows it before the solve: `nona` and `enblend` where the in-process renderer
-// declines a view; a tool that is there and fails.
+// declines a view; a tool that is there and fails. For a launch the start-up sees solving.
 std::optional<std::string> SolveToolMissing(const YAML::Node& document);
 
 // Why a solve of this process would not begin for one of the stitching library's four diagnostic switches,
@@ -521,10 +521,11 @@ struct SeenCalibration {
 //     (is_field_mask_configured_for_stitching_config loads the mask with the review required): a saved
 //     mask that is not marked is made again under the review's prompt. So a launch that makes a mask under
 //     that variable, of a game whose mask is not marked, is seen to calibrate here, on Program's line and
-//     on the panorama's with its mask alike, and is refused as every calibration under a prompt's variable
-//     is (CalibrationOfALaterPart). The AMD launcher reads the same mark in Program's path, where it opens
-//     the review of the saved mask itself (hm::stitching::review_saved_field_mask): the one refusal stands
-//     for both programs. A line that makes no mask is not asked;
+//     on the panorama's with its mask alike: the mask is made again under the review where the calibration
+//     has an owner, and the launch is refused by name where it has none (PromptLaunch.h). The AMD launcher
+//     reads the same mark in Program's path, where it opens the review of the saved mask itself before it
+//     plays, with no calibration (hm::stitching::review_saved_field_mask). A line that makes no mask is not
+//     asked;
 //   - it is of the launch's frame time: the record of its frame (`rink.mask_frame`) is a map where there
 //     is one, and its `selection` is the time the launch resolves (SavedMaskIsTheLaunchs; a mask made
 //     before the frame was recorded is the automatic one);
@@ -662,13 +663,17 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     prepared). No launch of the one application has solved from a manual set or from retained frames.
 //     The reference to a manual set is read with the library's own reader
 //     (hm::stitching::manual_control_point_fingerprint): one that does not read is refused in its words.
-//   - the prompts of a calibration (30b): a launch that calibrates with HSTREAM_RINK_LEVELING_FLOW,
-//     HSTREAM_PROJECTION_CROP_FLOW or HSTREAM_RINK_MASK_PAINT_FLOW asking for one, which the stitching
-//     library takes each to do where its value is 1. Under them a solve waits for its operator's answer
-//     with no deadline, or fails after the game is written where it has no owner. Under the ice mask's
-//     variable a saved mask that is not marked reviewed is one the launch makes again (SeeCalibration, the
-//     mask), so Program's line and the panorama's line with its mask are refused here, whatever else the
-//     game holds; the AMD launcher opens the review of the saved mask there.
+//   - a prompt of a calibration that has no owner (final; PromptLaunch.h): a launch that calibrates with
+//     HSTREAM_RINK_LEVELING_FLOW, HSTREAM_PROJECTION_CROP_FLOW or HSTREAM_RINK_MASK_PAINT_FLOW asking for a
+//     prompt, which the stitching library takes each to do where its value is 1, and whose stitcher the
+//     application's configurator would give no owner. The library answers a leveling and a crop only for a
+//     calibration that has one, and the solve would end at its prompt after the game is written; the AMD
+//     launcher reserves an owner for every calibration. Under an owner the launch is opened: the solve and
+//     the mask's making wait for their operator's answer with no deadline, on the stitcher's worker. Such a
+//     launch that is asked its leveling or its crop is also asked for Hugin's nona and enblend, which an
+//     answer can call for. Under the ice mask's variable a saved mask that is not marked reviewed is one
+//     the launch makes again (SeeCalibration, the mask), under the review's prompt; the AMD launcher opens
+//     the review of the saved mask before it plays, with no calibration.
 // A rotation is LaunchTurnsTheSavedOutput's to refuse (30c).
 // `writes_or_shows` says that the line has an archive or a render sink, `managed` that the launch is a
 // managed run (HSTREAM_JOB_MANIFEST).
