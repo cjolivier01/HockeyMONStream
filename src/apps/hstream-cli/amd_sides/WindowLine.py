@@ -50,8 +50,9 @@ WORDS = [
     Word("--enable-sinks=%1", 2, "always", PLAYED, "units 24, 26, 28, 29b, 31e"),
     Word("--show", 2, "Render on, or a window the desktop embeds", PLAYED,
          "unit 30e, with the render sink among the line's sinks; the cases' lines leave it out"),
-    Word("--show-scaled=%1", 1, "Stitching Calibration mode with Render on and no embedded window", REFUSED,
-         "unit 31h"),
+    Word("--show-scaled=%1", 1, "Stitching Calibration mode with Render on and no embedded window", PLAYED,
+         "unit 31h: the panorama's own window, of the size the configurator writes for the ratio; the cases' "
+         "lines leave it out"),
     Word("--options=%1", 1, "Stitching Calibration mode or a pending calibration: the constant group", PLAYED,
          "the mux's five: named, outside the calibration's settings; pipeline.hmstitcher.show: open at the "
          "desktop's value by kOpenCalibrationSettings (unit 30e), and left out of the cases' lines"),

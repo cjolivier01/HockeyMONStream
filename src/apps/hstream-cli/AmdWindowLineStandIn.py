@@ -259,13 +259,14 @@ def program(words):
         return 1 if fault == wrong + "_status" else 78
 
     if application:
-        if os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER"):
-            print(REFUSED % ("starting a launch: " + line), file=sys.stderr)
-            return 78
         frames = os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR")
         if frames is not None and not (frames.startswith("/") and os.path.isdir(frames)):
             print(REFUSED % LAYOUT_FRAME, file=sys.stderr)
             return 78
+        # The application has one Program graph: it plays under the launcher's runner variable and says so.
+        if os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER"):
+            print("AMD session: HSTREAM_AMD_PROGRAM_RUNNER=%s is ignored: this program has one Program graph."
+                  % os.environ["HSTREAM_AMD_PROGRAM_RUNNER"], file=sys.stderr)
     # The two settings of the calibration the window names on every line: the launcher reads neither.
     method = options.get("stitching.sync_method")
     saved_method = setting(saved, "stitching.sync_method") or setting(baseline, "stitching.sync_method")

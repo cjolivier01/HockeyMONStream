@@ -121,9 +121,13 @@ def main():
     if windows and ("stitched" not in windows or "program" in windows or active is None or named_window):
         complain("the desktop's channels of a stitched playback need Stitched's window and an initial channel")
         return 78
-    if "HSTREAM_AMD_PROGRAM_RUNNER" in os.environ:
-        complain("a stitched playback is launched under no runner's name")
-        return 78
+    if os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER"):
+        if not application:
+            complain("a stitched playback is launched under no runner's name")
+            return 78
+        # The application has one Program graph: it plays under the launcher's runner variable and says so.
+        complain("AMD session: HSTREAM_AMD_PROGRAM_RUNNER=%s is ignored: this program has one Program graph."
+                 % os.environ["HSTREAM_AMD_PROGRAM_RUNNER"])
     if os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") != "1":
         complain("the stand-in has no window to draw into")
         return 78
