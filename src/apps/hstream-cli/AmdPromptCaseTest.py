@@ -21,6 +21,9 @@ import tempfile
 START = "60"
 # How long the cases' held prompts are held here: the stand-in has no deadline to outlast.
 HELD = 0.3
+# The hold against a stand-in whose prompt gives up by itself: long, because the operator's hold ends when the
+# launch does, whenever that is. The order is the launch's end and no pace of this host.
+HELD_UNTIL_THE_END = 120.0
 
 
 def cases():
@@ -145,7 +148,8 @@ def main():
             launcher = (program(programs, "premise-%d" % count[0], answers_of("launcher"), False, None, holds)
                         if application else None)
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
-                                     str(snapshot), patience=60, launcher=launcher, held=HELD)
+                                     str(snapshot), patience=60, launcher=launcher,
+                                     held=HELD_UNTIL_THE_END if fault == "prompt_deadline" else HELD)
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
 
