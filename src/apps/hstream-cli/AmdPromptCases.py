@@ -270,6 +270,29 @@ class Case(calibration.Case):
         env.update(more or {})
         return env
 
+    def launch(self, args, steps=(), env=None):
+        """A launch as the calibration's cases make one, with the time each of its lines was read: kept beside
+        the launch's output where the cases keep one (HSTREAM_AMD_TEST_LOGS), each line behind its time in
+        seconds, which is a form scripts/calibration_timeline.py reads."""
+        self.times = []
+
+        def stamped(when):
+            def seen(line):
+                self.times.append("%.6f %s" % (time.time(), line))
+                return line.startswith(when) if isinstance(when, str) else when(line)
+            return seen
+        # The reader asks the first step that is still to be taken of each line: every step stamps, and one
+        # more that is never taken stamps the lines behind the last of them.
+        return super().launch(args, [(stamped(when), act) for when, act in steps] +
+                              [(stamped(lambda line: False), lambda process: None)], env)
+
+    def keep(self, run):
+        super().keep(run)
+        logs = os.environ.get("HSTREAM_AMD_TEST_LOGS")
+        if logs:
+            Path(logs, "%02d-%s-%s.timed.log" % (self.context.kept, self.name, self.context.role)).write_text(
+                "".join(self.times))
+
     def prompted(self, args, script, env=None):
         """One launch under an operator who answers by `script`. Returns the run and the operator."""
         operator = Operator(self, script)
