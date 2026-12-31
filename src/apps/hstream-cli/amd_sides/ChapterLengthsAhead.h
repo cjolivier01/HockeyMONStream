@@ -23,7 +23,7 @@
 //
 // This asks first, on a thread of its own (common/RunAhead.h), beside a launch's first sources: the same
 // lengths by the same paths, so that the application's ask finds each remembered and costs a look at its
-// file. The application asks as before, and no answer of its changes.
+// file. The application asks as before, and none of its answers changes.
 //
 // The paths are the application's. A length is remembered under the path it was asked by, so a chapter
 // asked by another spelling of its path is read for nothing, and the application reads it again:
@@ -40,8 +40,8 @@
 // asks from the first. They may ask at once: ChapterLengths holds no lock while a chapter is read, so
 // neither waits for the other's chapter there. The reader below it opens one file at a time, though
 // (hm::getVideoInfo is OpenCV's, whose opens take turns), and two askers in one order would each open
-// every chapter the other opens, one behind the other, twice the application's time before. From the two
-// ends they share the chapters between them, and the application's ask takes no longer than it did alone.
+// every chapter the other opens, one behind the other: up to twice what the application's ask took alone.
+// From the two ends they share the chapters between them, and its ask takes about what it took alone.
 //
 // A reading belongs to whoever began it, and End() is its owner's: the thread is asked to stop, which it
 // does before its next chapter (a read is not interrupted), and is waited for, with no lock held. Begin()
