@@ -202,6 +202,7 @@ def main():
                 # The stops.
                 ("stop_ignored", "quit_one", False, ("the run did not end at its stop",)),
                 ("stop_ignored", "desktop_quit", True, ("the run did not end at its stop",)),
+                ("short_run", "desktop_quit", False, (stopped,)),
                 ("sigint_fails", "sigint", False, ("the status", "130")),
                 ("sigint_fails", "sigint", True, ("the status", "130")),
                 # The input's end in a pause: the launcher cancels, in its words; the application does not end.
@@ -248,6 +249,8 @@ def main():
                 ("refused_after_playing", "sigterm", True, ("a launch of a game that is claimed played",)),
                 ("refusal_leaves_a_process", "sigterm", True, ("a process is left",)),
                 ("refusal_takes_claim", "sigterm", True, ("the claim after a launch it refused",)),
+                # The launcher's game is free after a termination: its next launch is held as any launch is.
+                ("status", "sigterm", False, ("the status", "3")),
                 # An interrupt behind a termination does not make the run end in order.
                 ("interrupt_downgrades", "abort_then_stop", False, (terminated,)),
                 ("term_handled", "abort_then_stop", True, (terminated,)),
@@ -259,6 +262,7 @@ def main():
                 ("overlay_ignored", "clip_settings_overlay", False, ("the status", "78")),
                 ("clip_reason", "clip_interrupted", True, (reason,)),
                 ("stop_ignored", "clip_interrupted", False, (reason,)),
+                ("short_run", "clip_interrupted", True, (stopped,)),
                 ("ends_early", "clip_source_eos", False, (to_the_end,)),
                 ("ends_early", "clip_source_eos", True, (to_the_end,)),
                 ("clip_reason", "clip_source_eos", True, (reason,)),
@@ -271,6 +275,7 @@ def main():
                 ("pause_at_end_taken", "clip_source_eos", False, ("a run at the recording's end took a pause",)),
                 ("end_jump_reason", "clip_source_eos", False, (reason,)),
                 ("end_jump_claim", "clip_source_eos", False, ("what the run left",)),
+                ("work_file", "clip_source_eos", False, ("what is left in the working output",)),
                 ("queued_seek_ok", "clip_queued_quit", False,
                  ("the answer of a seek in a run that writes an archive",)),
                 ("queued_seek_ok", "clip_queued_quit", True,

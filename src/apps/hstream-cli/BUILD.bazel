@@ -4285,9 +4285,11 @@ py_test(
 
 # Those cases themselves, both sets, played against a stand-in program that plays, stops, is terminated and
 # writes as each of the two programs does, with a finalizer beside it, and against the same program doing one
-# thing wrong: no GPU, no game and no backend.
+# thing wrong: no GPU, no game and no backend. Every play starts programs and waits for them: a hundred
+# seconds on a host that runs nothing else, and more beside a test set.
 py_test(
     name = "amd_list_case_test",
+    timeout = "long",
     srcs = HSTREAM_AMD_LIST_SRCS + [
         "AmdListCaseTest.py",
         "AmdListStandIn.py",
