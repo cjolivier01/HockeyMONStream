@@ -23,11 +23,22 @@
 // - THE CALIBRATION'S THREE VARIABLES ARE NOT READ. A scan belongs to no calibration run: the application
 //   takes the three out of its environment before anything reads them, as the launcher's scan does
 //   (kCalibrationVariables), so the start-up asks nothing of them on a scan's line.
-// - WHAT ITS OPTIONS MAY NAME is what a playback's line may (ProgramLaunch.h, PlaybackMayName), and the two
-//   keys the desktop puts on its scan's line besides: the stitcher's `show`, which the scan's shaping writes
-//   after the options whatever they say, and the control points' selection, where the launch resolves it to
-//   the one the saved calibration was made with, by the library's two readers. Another selection is another
-//   calibration, which a scan does not make.
+// - WHAT ITS OPTIONS MAY NAME is what a line that plays may (CalibrationLaunch.h, CalibratingLineMayName:
+//   a playback's settings and the table of a line that may calibrate), and the two keys the desktop puts on
+//   its scan's line besides: the stitcher's `show`, which the scan's shaping writes after the options
+//   whatever they say, and the control points' selection, where the launch resolves it to the one the saved
+//   calibration was made with, by the library's two readers. Another selection is another calibration,
+//   which a scan does not make. What a key of that table then asks of the saved game (another matcher,
+//   another count, another canvas) is asked of a scan's line as of any line that plays.
+// - A GAME THAT WOULD BE CALIBRATED FIRST IS NOT SCANNED. The application ends such a scan in a sentence of
+//   its own (kScanNeedsACalibration), but only once its configurator has had the game, which by then has
+//   published it as pending or removed what was stale. So where the start-up sees the launch calibrate, as
+//   it reads Program's line of the same game, or the saved maps are of another canvas than the launch asks
+//   for, the scan is refused before the claim, by the game's name and with that sentence. A game only the
+//   configurator finds stale is the application's own to end, behind its writes, as on NVIDIA.
+// - WHERE IT STARTS IS SAID ONCE: by `--start-time`, or by the pair of a calibration reference and Playback
+//   start, from which the scan wraps. A line with neither, or with both, is no line: no launch has shown
+//   the two programs' scans to read one alike.
 // - A RECORDING IS READ AND NOT REPLAYED. The application reads a replay's selection and the planned camera's
 //   switch on every line and ends a launch where one does not read; a scan runs the detector itself, so a
 //   selection that reads is passed over, as the launcher's scan passes it over.
@@ -109,9 +120,26 @@ bool IsAScansPipeline(const YAML::Node& pipeline);
 // function: what a side would be handed of a launch whose line is a scan's.
 YAML::Node ShapedForAScan(const YAML::Node& pipeline);
 
+// Whether the words of a line the start-up read as a playback line's (its IsAPlaybackLine) are a scan's
+// line's and nothing else, and say where the scan starts once. The options, by their long names: the game,
+// the sources, the sinks, where the launch starts, its search's seconds, the launch's options and overlay,
+// the structural file, and the scan's own five (kScanValues, kScanNumbers). Not a label, which names an
+// output a scan does not have; not the progress screen's, a window's or a clip's end: no launch of a scan
+// has shown one. `launch` is the launcher's reading of the same words.
+bool IsAScansLine(int argc, char* argv[], const hm::program::AmdPipelineOptions& launch);
+
 // Whether a scan's line's options and overlay may name the setting at `path`, a dotted path as the ranks
-// hold it: what a playback's line may, and the stitcher's `show` and the control points' selection.
+// hold it: what a line that plays may, and the stitcher's `show` and the control points' selection.
 bool ScanLineMayName(const std::string& path);
+
+// Why the one application does not scan a game it would have to calibrate first, as the words of a refusal
+// that hold the application's own sentence (kScanNeedsACalibration); nothing where the game is one a scan
+// reads as far as the start-up sees. `calibrates` and `why` are what the start-up saw of the calibration
+// Program's line of the same launch would make (CalibrationLaunch.h, SeenCalibration): that it would, and
+// in a few words why. Where it sees none, the saved maps are asked: of another canvas width than the
+// launch's settings ask for, by the AMD launcher's own comparison (ProgramLaunch.h,
+// SavedMapsAreOfAnotherCanvas).
+std::optional<std::string> ScanNeedsACalibration(const ProgramLaunch& launch, bool calibrates, const std::string& why);
 
 // Why the one application does not run the scan of a resolved launch, as the words of a refusal; nothing
 // where it runs it. "calibrating: ..." for a setting of the calibration's that the line's options or overlay

@@ -18,6 +18,7 @@
 #include "hstream/src/libs/tracking/LookAheadCamera.h"
 #include "src/apps/hstream-cli/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScanGraph.h"
 
 namespace hm::application::amd::scan {
@@ -92,8 +93,53 @@ YAML::Node ShapedForAScan(const YAML::Node& pipeline) {
   return shaped;
 }
 
+bool IsAScansLine(int argc, char* argv[], const hm::program::AmdPipelineOptions& launch) {
+  // Every option's long name: the letters of a playback line are the game's, the start's, the limit's and
+  // the structural file's, which a scan's line may hold.
+  static constexpr const char* kWords[] = {
+      "game-id",
+      "enable-sources",
+      "enable-sinks",
+      "start-time",
+      "time-limit",
+      "options",
+      "settings-overlay",
+      "cfg-file"};
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view word = argv[index];
+    if (word.substr(0, 2) != "--")
+      continue;
+    const std::string_view name = word.substr(2, word.find('=') == word.npos ? word.npos : word.find('=') - 2);
+    bool known = false;
+    for (const char* option : kWords)
+      known = known || name == option;
+    for (const char* option : kScanValues)
+      known = known || name == option;
+    for (const char* option : kScanNumbers)
+      known = known || name == option;
+    if (!known)
+      return false;
+  }
+  // Where the scan starts: the line's start, or the pair it wraps by, and not both.
+  return IsOneScan(launch) && launch.start.has_value() != launch.player_scan_reference.has_value() &&
+      launch.player_scan_reference.has_value() == launch.player_scan_playback_start.has_value();
+}
+
 bool ScanLineMayName(const std::string& path) {
-  return PlaybackMayName(path) || IsOrBelow(path, kStitchersShow) || path == kSelection;
+  return CalibratingLineMayName(path) || IsOrBelow(path, kStitchersShow) || path == kSelection;
+}
+
+std::optional<std::string> ScanNeedsACalibration(const ProgramLaunch& launch, bool calibrates, const std::string& why) {
+  const std::string game = launch.game.filename().string();
+  const auto refused = [&](const std::string& reason) {
+    return "a player scan of a game that would be calibrated first: " + game + " (" + reason +
+        "): " + kScanNeedsACalibration;
+  };
+  if (calibrates)
+    return refused(why.empty() ? "its stitching calibration is not complete" : why);
+  if (SavedMapsAreOfAnotherCanvas(launch))
+    return refused("the saved maps are of another canvas width than the launch asks for");
+  return std::nullopt;
 }
 
 std::optional<std::string> ScanNotRun(const ProgramLaunch& launch) {
@@ -103,8 +149,8 @@ std::optional<std::string> ScanNotRun(const ProgramLaunch& launch) {
       if (rank >= kLaunchRank && !ScanLineMayName(path))
         return "calibrating: the launch's options or overlay name " + path +
             ", a setting the stitching's calibration of " + game +
-            " is made from, and a scan's line names none of them but the stitcher's show and the control "
-            "points' selection";
+            " is made from, and a scan's line names only those a line that plays may, the stitcher's show and "
+            "the control points' selection";
     }
     // The control points' selection is open only as the one the saved calibration was made with: by the
     // library's reader of a launch's selection and its reader of a saved calibration's.

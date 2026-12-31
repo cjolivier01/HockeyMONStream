@@ -6597,6 +6597,172 @@ void ThePlayerScansLines(const fs::path& games) {
       program, admission + "pipeline.tracker.enable=1", "Program of a game whose own settings hold a scan's marks");
   WriteMaskedGame(game);
   opened(program, "and of the same game without them");
+
+  // THE SCAN'S LINE (ScanLaunch.h): the report, both numbers, the search's seconds and where the scan starts,
+  // on a line that is otherwise Program's into the sink that discards. The game is one Program's line plays
+  // without calibrating: the line goes on, from a place in the recording and as the desktop writes it, which
+  // wraps from a calibration reference to Playback start.
+  const std::string report = (games.parent_path() / "scan.yaml").string();
+  const std::vector<std::string> scan{
+      "p",
+      "-g",
+      "saved",
+      "--enable-sources=URI-MULTIPLE",
+      "--enable-sinks=FAKE",
+      "--stitching-player-scan-output=" + report,
+      "--stitching-player-scan-interval-ms=500",
+      "--stitching-player-scan-frame-count=2",
+      "-t=4"};
+  const std::vector<std::string> starts{"--start-time=60"};
+  const std::vector<std::string> wraps{
+      "--stitching-player-scan-reference=-00:00:02", "--stitching-player-scan-playback-start=00:01:00"};
+  // Refused as a launch: the words name the whole line, the status is 78.
+  const auto no_line = [&](const std::vector<std::string>& line, const std::string& why) {
+    std::string words;
+    for (size_t word = 1; word < line.size(); ++word)
+      words += (word > 1 ? " " : "") + line[word];
+    refused_for(line, "starting a launch: " + words, why);
+  };
+  const auto without = [](const std::vector<std::string>& line, const std::string& begins) {
+    std::vector<std::string> kept;
+    for (const std::string& word : line)
+      if (word.rfind(begins, 0) != 0)
+        kept.push_back(word);
+    return kept;
+  };
+  opened(with(scan, starts), "a scan from where its line starts");
+  opened(with(scan, wraps), "the desktop's scan, which wraps from a reference to Playback start");
+  // What the desktop puts on its scan's line beside: the mux's settings and the stitcher's show in one group,
+  // and the control points' selection, here the one the saved calibration was made with.
+  const std::vector<std::string> desktops{
+      "--options=pipeline.streammux.batch-size=2,pipeline.streammux.sync-inputs=0,"
+      "pipeline.streammux.batched-push-timeout=40000,pipeline.streammux.frame-num-reset-on-stream-reset=0,"
+      "pipeline.streammux.frame-num-reset-on-eos=0,pipeline.hmstitcher.show=0",
+      "--options=stitching.control_point_selection=legacy"};
+  opened(with(with(scan, wraps), desktops), "the desktop's scan with the settings it names");
+  opened(
+      with(with(scan, starts), {"--options=telemetry.reuse.mode=detections"}), "a scan whose settings select a replay");
+  Expect(!fs::exists(report), "the start-up writes no report");
+
+  // No line: a scan the two programs would read as two (a number the line leaves out), one that does not
+  // say where it starts or says it twice, and what no scan's line holds.
+  no_line(with(without(scan, "--stitching-player-scan-interval-ms"), starts), "a scan that names no interval");
+  no_line(with(without(scan, "--stitching-player-scan-frame-count"), starts), "a scan that names no count");
+  no_line(scan, "a scan that does not say where it starts");
+  no_line(with(with(scan, starts), wraps), "a scan that says where it starts twice");
+  no_line(with(with(scan, starts), {"--label=x"}), "a scan with a label");
+  no_line(with(with(scan, starts), {"--progress-ui"}), "a scan with the progress screen");
+  no_line(with(without(scan, "--stitching-player-scan-output"), starts), "a scan's numbers without its report");
+  no_line(with(without(scan, "-t="), starts), "a scan without its search's seconds");
+  no_line(with(with(scan, starts), {"--stitching-calibration-only"}), "a scan with the stage's flag");
+  {
+    std::vector<std::string> archived = with(without(scan, "--enable-sinks"), starts);
+    archived.push_back("--enable-sinks=ENCODE_FILE");
+    no_line(archived, "a scan into an archive");
+  }
+  // A scan is no managed run, and leaves no picture for the scoreboard's layout.
+  for (const char* variable : {"HSTREAM_JOB_MANIFEST", "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"}) {
+    setenv(variable, "/somewhere", 1);
+    no_line(with(scan, starts), std::string("a scan under ") + variable);
+    unsetenv(variable);
+  }
+
+  // THE CALIBRATION'S THREE VARIABLES are not asked of a scan's line: the application takes them out of its
+  // environment before anything reads them. Another calibration's run in the environment, with no owner on
+  // the line, is no line for Program and changes nothing for a scan.
+  setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
+  setenv("HSTREAM_CALIBRATION_START_STAGE", "features", 1);
+  setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", "another-calibration-run", 1);
+  opened(with(scan, starts), "a scan under another calibration's environment");
+  opened(with(scan, wraps), "the desktop's scan under another calibration's environment");
+  no_line(program, "Program's line under another calibration's owner");
+  setenv("HSTREAM_CALIBRATION_PENDING", "soon", 1);
+  opened(with(scan, starts), "a scan under a completion's variable that is no switch");
+  for (const char* variable :
+       {"HSTREAM_CALIBRATION_PENDING", "HSTREAM_CALIBRATION_START_STAGE", "HSTREAM_CALIBRATION_INVALIDATION_ID"})
+    unsetenv(variable);
+
+  // A GAME THAT WOULD BE CALIBRATED FIRST is not scanned: by the game's name, in the application's own
+  // sentence, for what the start-up sees of Program's line of the same game, and for saved maps of another
+  // canvas than the launch asks for. Program's line of each of these games goes on: the application
+  // calibrates it (unit 30a).
+  const std::string first = "a player scan of a game that would be calibrated first: saved (";
+  const std::string sentence = "): Player frame scanning requires a completed baseline calibration";
+  const std::string no_board = "rink:\n  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n";
+  WriteGame(game, std::string(kCompleteSettings) + no_board);
+  refused_for(with(scan, starts), first + "no saved rink mask" + sentence, "a scan of a game without its rink mask");
+  opened(program, "Program's line of that game makes the mask");
+  WriteGame(game, "");
+  refused_for(with(scan, wraps), first + "no saved cameras" + sentence, "a scan of a new game");
+  {
+    std::string pending = kCompleteSettings;
+    pending.replace(pending.find("status: complete"), 16, "status: pending");
+    WriteGame(game, pending + no_board);
+    refused_for(
+        with(scan, starts),
+        first + "the calibration is pending under its owner and its files are not yet removed (stage input)" + sentence,
+        "a scan of a game whose calibration is pending");
+  }
+  WriteMaskedGame(game);
+  refused_for(
+      with(with(scan, starts), {"--options=stitching.max_output_width=1536"}),
+      first + "the saved maps are of another canvas width than the launch asks for" + sentence,
+      "a scan at another canvas than the saved maps'");
+  opened(
+      with(with(scan, starts), {"--options=stitching.max_output_width=0"}), "a scan that names the maps' own canvas");
+
+  // WHAT A SCAN'S LINE NAMES: what a line that plays may, and the two keys the desktop puts there.
+  const std::string naming = "calibrating: the launch's options or overlay name ";
+  refused_for(
+      with(with(scan, starts), {"--options=stitching.projection=cylindrical"}),
+      naming +
+          "stitching.projection, a setting the stitching's calibration of saved is made from, and a scan's line "
+          "names only those a line that plays may, the stitcher's show and the control points' selection",
+      "a scan that names the projection");
+  refused_for(
+      with(with(scan, starts), {"--options=stitching.control_point_selection=quality-coverage"}),
+      naming +
+          "stitching.control_point_selection as quality-coverage, and the saved calibration of saved was made "
+          "with legacy",
+      "a scan that names another selection than the saved calibration's");
+  // The two keys are a scan's line's alone: Program's line names neither.
+  for (const char* option : {"pipeline.hmstitcher.show=0", "stitching.control_point_selection=legacy"}) {
+    const std::string key = std::string(option).substr(0, std::string(option).find('='));
+    refused_for(
+        with(program, {std::string("--options=") + option}),
+        naming + key +
+            ", a setting the stitching's calibration of saved is made from, and a line that may calibrate "
+            "names only those its table opens",
+        "Program's line that names " + key);
+  }
+
+  // THE MODEL CACHE names what a scan's report says was compiled: a launch whose settings turn it off is
+  // refused in the AMD launcher's sentence.
+  refused_for(
+      with(with(scan, starts), {"--options=runtime.amd.model_cache.enable=false"}),
+      "a player scan the AMD launcher refuses: A player scan identifies its detector by the compiled model's "
+      "cache key: enable runtime.amd.model_cache",
+      "a scan whose settings turn the model cache off");
+
+  // THE SHAPING IS THE APPLICATION'S: a sink's switch and the timed remake are written by its function for a
+  // scan after everything of the launch, so a scan's line that names one goes on; a source's switch is no
+  // shaping's and is refused as on any line.
+  opened(with(with(scan, starts), {"--options=pipeline.sink5.enable=1"}), "a scan that switches an archive's sink on");
+  opened(
+      with(with(scan, starts), {"--options=pipeline.tests.pipeline-recreate-sec=5"}),
+      "a scan that asks for a timed remake");
+  {
+    std::optional<int> finished;
+    const std::string said = Says("a scan that switches a source off", [&] {
+      finished = Start(with(with(scan, starts), {"--options=pipeline.source0.enable=0"}));
+    });
+    Expect(
+        finished && *finished == 78 &&
+            said.find("a sink or a source that a setting of the launch's own names") != std::string::npos,
+        "a scan that switches a source off is refused for it: " + said);
+  }
+  WriteMaskedGame(game);
+  opened(with(scan, starts), "the scan of the game as it was");
 }
 
 // The arithmetic the offsets are read back by is the configurator's own: the statement stands in its

@@ -1,8 +1,9 @@
 // What the AMD start-up reads of a player scan's line and of a materialization's (ScanLaunch.h), on a game
 // of the test's own (LaunchTestGame.h): which lines the AMD launcher's parser reads as one scan and which it
 // turns down; the mark of a scan's pipeline on the bundled structural file as the application's own
-// functions shape it, the scan's and every other; what a scan's line may name, the control points' selection
-// against the saved calibration's, a recording that is read and not replayed, the model cache; and the
+// functions shape it, the scan's and every other; the words of a scan's line; what a scan's line may name,
+// the control points' selection against the saved calibration's, a recording that is read and not replayed,
+// the model cache; a game that would be calibrated first; and the
 // stitcher's preconditions for a materialization, with the frame plan's count and reference, against saved
 // settings the test writes. Every reading is of a launch as the start-up resolves it, and none writes.
 // No media is read and no GPU is asked.
@@ -21,6 +22,7 @@
 #include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-cli/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/LaunchTestGame.h"
 #include "src/apps/hstream-cli/amd_sides/ScanGraph.h"
 #include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
@@ -112,6 +114,63 @@ void TestTheScansLine() {
     const auto line = Parsed(row.words);
     Expect(!line.ok(), std::string(row.what) + " is turned down by the launcher's parser");
   }
+}
+
+// Whether the start-up takes the words for a scan's line: by the launcher's reading of them and by the
+// words themselves.
+bool AScansLine(const Words& words) {
+  Words arguments{"hstream-cli-one", "-g", "game", "--enable-sources=URI-MULTIPLE"};
+  arguments.insert(arguments.end(), words.begin(), words.end());
+  const auto line = hm::program::ParseAmdPipelineOptions(arguments, /*help=*/false, /*shared_application=*/true);
+  if (!line.ok())
+    return false;
+  std::vector<char*> pointers;
+  for (std::string& argument : arguments)
+    pointers.push_back(argument.data());
+  return scan::IsAScansLine(static_cast<int>(pointers.size()), pointers.data(), *line);
+}
+
+void TestTheWordsOfAScansLine() {
+  const Words scans = With(With(kDiscards, kReport), kNumbers);
+  const Words starts{"--start-time=60"};
+  const Words wraps{"--stitching-player-scan-reference=-00:00:02", "--stitching-player-scan-playback-start=00:01:00"};
+  struct Row {
+    const char* what;
+    Words words;
+    bool a_scans;
+  };
+  for (const Row& row : {
+           Row{"a scan from where the line starts", With(scans, starts), true},
+           Row{"the desktop's scan, which wraps from a reference to Playback start", With(scans, wraps), true},
+           Row{"a scan with the launch's options and the structural file",
+               With(
+                   With(scans, starts),
+                   {"--options=pipeline.hmstitcher.show=0",
+                    "--options",
+                    "stitching.blend_mode=alpha",
+                    "-c",
+                    "file.yaml"}),
+               true},
+           Row{"a scan with an overlay", With(With(scans, wraps), {"--settings-overlay=overlay.yaml"}), true},
+           Row{"a scan whose start is written by its letter", With(scans, {"-s", "60"}), true},
+           // Where a scan starts is said once.
+           Row{"a scan that says neither where it starts nor how it wraps", scans, false},
+           Row{"a scan that says both", With(With(scans, starts), wraps), false},
+           // What no scan's line holds.
+           Row{"a scan with a label", With(With(scans, starts), {"--label=x"}), false},
+           Row{"a scan with an output's label", With(With(scans, starts), {"--output-label=x"}), false},
+           Row{"a scan with the progress screen", With(With(scans, starts), {"--progress-ui"}), false},
+           Row{"a scan with a number of the progress screen's",
+               With(With(scans, starts), {"--progress-ui-lines=4"}),
+               false},
+           // And what is no scan to both programs.
+           Row{"a scan that names no interval", With(With(With(kDiscards, kReport), {kNumbers[1]}), starts), false},
+           Row{"a scan that names no count", With(With(With(kDiscards, kReport), {kNumbers[0]}), starts), false},
+           Row{"Program's line", With(With(kDiscards, {"-t=60"}), starts), false},
+       })
+    Expect(
+        AScansLine(row.words) == row.a_scans,
+        std::string(row.what) + (row.a_scans ? " is a scan's line" : " is no scan's line"));
 }
 
 void TestTheMaterializationsLine() {
@@ -305,25 +364,34 @@ void TestWhatAScansLineMayName() {
            Row{"stitching.control_point_selection", true},
            Row{"stitching.control_point_selection.mode", false},
            Row{"stitching.control_point_selections", false},
-           Row{"stitching.control_point_matcher", false},
            Row{"stitching", false},
+           Row{"stitching.projection", false},
            Row{"hstream_ui.stitching_calibration.frame_count", false},
-           Row{"pipeline.hmstitcher.calibration-frame-count", false},
-           // What a playback's line may name, a scan's may.
+           Row{"pipeline.hmstitcher.private-properties.high-bit-depth", false},
+           Row{"game.stitching.frame_offsets.left", false},
+           // What a line that plays may name, a scan's may: a playback's settings, and the table of a line
+           // that may calibrate.
            Row{"stitching.blend_mode", true},
            Row{"pipeline.streammux.batch-size", true},
            Row{"pipeline.streammux.batched-push-timeout", true},
            Row{"runtime.amd.model_cache.enable", true},
+           Row{"stitching.control_point_matcher", true},
+           Row{"stitching.max_output_width", true},
+           Row{"stitching.calibration_frame_count", true},
+           Row{"pipeline.hmstitcher.calibration-frame-count", true},
        }) {
     Expect(
         scan::ScanLineMayName(row.path) == row.open,
         std::string("a scan's line ") + (row.open ? "may name " : "may not name ") + row.path);
-    if (row.open && std::string(row.path).rfind("pipeline.hmstitcher.show", 0) != 0 &&
-        std::string(row.path) != "stitching.control_point_selection")
-      Expect(amd::PlaybackMayName(row.path), std::string("as a playback's line may: ") + row.path);
+    if (std::string(row.path).rfind("pipeline.hmstitcher.show", 0) != 0 &&
+        std::string(row.path).rfind("stitching.control_point_selection", 0) != 0)
+      Expect(
+          amd::CalibratingLineMayName(row.path) == row.open,
+          std::string("as a line that plays ") + (row.open ? "may: " : "may not: ") + row.path);
   }
   Expect(
-      !amd::PlaybackMayName("pipeline.hmstitcher.show") && !amd::PlaybackMayName("stitching.control_point_selection"),
+      !amd::CalibratingLineMayName("pipeline.hmstitcher.show") &&
+          !amd::CalibratingLineMayName("stitching.control_point_selection"),
       "the two keys are a scan's line's alone");
 }
 
@@ -359,8 +427,8 @@ void TestTheScansLaunch(const Tree& tree) {
       "pipeline.hmstitcher.show=0"};
   const std::string named = "calibrating: the launch's options or overlay name ";
   const std::string none =
-      ", a setting the stitching's calibration of game is made from, and a scan's line names "
-      "none of them but the stitcher's show and the control points' selection";
+      ", a setting the stitching's calibration of game is made from, and a scan's line names only those a line "
+      "that plays may, the stitcher's show and the control points' selection";
   Opened({}, "a scan whose line names no setting");
   Opened(desktops, "a scan with the desktop's settings of the mux and the stitcher's show");
   Opened(With(desktops, {"stitching.blend_mode=alpha"}), "a scan with the desktop's blend");
@@ -404,24 +472,30 @@ void TestTheScansLaunch(const Tree& tree) {
       "a scan that names a selection that is none");
   Expect(!st::ParseControlPointSelection("best").ok(), "the library reads no such selection");
 
-  // Any other setting of the calibration's.
+  // Any other setting of the calibration's: what a line that plays may name is passed here, and is asked
+  // of the saved game where every line is (CalibrationLaunch.h); what no line that plays may name is refused
+  // by its name.
   struct Setting {
     const char* key;
     const char* value;
+    bool open;
   };
   for (const Setting& setting : {
-           Setting{"stitching.control_point_matcher", "akaze-hamming"},
-           Setting{"stitching.max_output_width", "1536"},
-           Setting{"stitching.calibration_frame_count", "4"},
-           Setting{"pipeline.hmstitcher.calibration-frame-count", "4"},
-           Setting{"pipeline.hmstitcher.private-properties.high-bit-depth", "1"},
-           Setting{"hstream_ui.stitching_calibration.frame_count", "4"},
-           Setting{"game.stitching.frame_offsets.left", "2.5"},
-       })
-    Refused(
-        With(desktops, {std::string(setting.key) + "=" + setting.value}),
-        named + setting.key + none,
-        std::string("a scan's line that names ") + setting.key);
+           Setting{"stitching.control_point_matcher", "akaze-hamming", true},
+           Setting{"stitching.max_output_width", "1536", true},
+           Setting{"stitching.calibration_frame_count", "4", true},
+           Setting{"pipeline.hmstitcher.calibration-frame-count", "4", true},
+           Setting{"pipeline.hmstitcher.private-properties.high-bit-depth", "1", false},
+           Setting{"hstream_ui.stitching_calibration.frame_count", "4", false},
+           Setting{"game.stitching.frame_offsets.left", "2.5", false},
+           Setting{"stitching.projection", "cylindrical", false},
+       }) {
+    const Words line = With(desktops, {std::string(setting.key) + "=" + setting.value});
+    if (setting.open)
+      Opened(line, std::string("a scan's line that names ") + setting.key);
+    else
+      Refused(line, named + setting.key + none, std::string("a scan's line that names ") + setting.key);
+  }
 
   // A recording is read and not replayed.
   {
@@ -485,9 +559,42 @@ void TestTheScansLaunch(const Tree& tree) {
   }
   // The first thing that is refused is what the line names.
   Refused(
-      {"runtime.amd.model_cache.enable=false", "stitching.max_output_width=1536"},
-      named + "stitching.max_output_width" + none,
+      {"runtime.amd.model_cache.enable=false", "stitching.projection=cylindrical"},
+      named + "stitching.projection" + none,
       "a scan that names a setting and turns the cache off");
+}
+
+// A game the application would have to calibrate first is not scanned: in the application's own sentence,
+// by the game's name, for what the start-up saw of Program's line of the same launch, and for saved maps of
+// another canvas.
+void TestAGameToCalibrate() {
+  const std::string first = "a player scan of a game that would be calibrated first: game (";
+  const std::string sentence = std::string("): ") + scan::kScanNeedsACalibration;
+  const auto asked = [](const Words& options, bool calibrates, const std::string& why) {
+    return Unchanged([&] { return scan::ScanNeedsACalibration(Resolved(options), calibrates, why); });
+  };
+  Expect(!asked({}, false, ""), "a game that is complete, of the launch's canvas, is scanned");
+  Expect(!asked({"stitching.max_output_width=2048"}, false, ""), "and with the canvas its maps are of named");
+  auto refused = asked({}, true, "no saved rink mask");
+  Expect(
+      refused && *refused == first + "no saved rink mask" + sentence,
+      "a launch the start-up sees calibrate is refused with why: " + Text(refused));
+  refused = asked({}, true, "");
+  Expect(
+      refused && *refused == first + "its stitching calibration is not complete" + sentence,
+      "and without a reason, as a calibration that is not complete: " + Text(refused));
+  refused = asked({"stitching.max_output_width=1536"}, false, "");
+  Expect(
+      refused && *refused == first + "the saved maps are of another canvas width than the launch asks for" + sentence,
+      "saved maps of another canvas than the launch asks for: " + Text(refused));
+  // What the start-up saw is said first.
+  refused = asked({"stitching.max_output_width=1536"}, true, "a file of the alignment is missing");
+  Expect(
+      refused && *refused == first + "a file of the alignment is missing" + sentence,
+      "what the start-up saw of the calibration comes before the canvas: " + Text(refused));
+  Expect(
+      std::string(scan::kScanNeedsACalibration) == "Player frame scanning requires a completed baseline calibration",
+      "the sentence is the application's");
 }
 
 // A frame plan of one pair for the test's game, anchored five seconds into the recording, as a promoted
@@ -681,10 +788,12 @@ int main(int argc, char** argv) {
     std::ofstream(tree.game / chapter) << "camera";
 
   TestTheScansLine();
+  TestTheWordsOfAScansLine();
   TestTheMaterializationsLine();
   TestTheMark();
   TestWhatAScansLineMayName();
   TestTheScansLaunch(tree);
+  TestAGameToCalibrate();
   TestTheMaterialization(tree);
   std::error_code ignored;
   fs::remove_all(tree.root, ignored);

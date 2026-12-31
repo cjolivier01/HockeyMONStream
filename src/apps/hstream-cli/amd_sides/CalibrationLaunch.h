@@ -149,6 +149,13 @@ struct CalibratingLine {
   // That benchmark is the detection benchmark, whose shaping is the stitching benchmark's with the detector
   // on every frame.
   bool detection = false;
+  // The line is a player scan's (unit 31f, ScanLaunch.h): Program's line by its words, which the
+  // application plays as the panorama's stage with the detector on every picture and the game's saved rink
+  // mask required, into one sink that discards. It shapes that graph with a function of its own after
+  // everything of the launch (configure_stitching_player_scan_pipeline), replays no recording in it, and
+  // ends the launch where the game would have to be calibrated first: a scan makes neither an alignment nor
+  // a mask, so the start-up reads its game as Program's line's and refuses what it sees calibrate.
+  bool scan = false;
 
   // A launch of Program makes the rink mask; one of the panorama alone where it is asked for it.
   bool MakesMask() const {
@@ -234,7 +241,9 @@ struct LaunchPipeline {
 absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const YAML::Node& document, const CalibratingLine& line);
 
 // The same of a resolved launch: of the launch's document as the configurator resolves it
-// (ProgramLaunch::restored), for the mask's time.
+// (ProgramLaunch::restored), for the mask's time. A player scan's line (`scan`) has one pipeline, the launch's
+// own graph as the application's shaping of a scan's line leaves it: no recording is replayed in it and no
+// pass of a mask is made for it.
 //
 // THE APPLICATION'S ORDER. The application applies the launch's overlay, then switches the line's sources
 // and sinks by their types, then loads the own file of each such section that is on, then applies the
@@ -284,8 +293,12 @@ absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const ProgramLaunch& lau
 // of the options and the overlay names them: the shaping sets both after everything of the launch
 // (PipelineMadeAgainOnATimer has the function and how it is asked). Nothing else of a sink is the
 // shaping's: the overlay's `config-file` of a sink is loaded before it and is asked as on any line. The
-// line's sources are asked as any line's.
-std::optional<std::string> LineNamesItsSinksOrSources(const ProgramLaunch& launch, bool benchmark = false);
+// line's sources are asked as any line's. `scan` says the same of a player scan's line (unit 31f), whose
+// shaping is the application's function for a scan.
+std::optional<std::string> LineNamesItsSinksOrSources(
+    const ProgramLaunch& launch,
+    bool benchmark = false,
+    bool scan = false);
 
 // Why a resolved launch is not opened for two of its options, as the words of a refusal ("options that the
 // two programs apply in two orders: ..."); nothing where no two of them meet. For EVERY line the start-up
@@ -579,7 +592,14 @@ std::optional<std::string> SolveCannotReplaceTheSavedOutput(
 // here. The detection benchmark's own function (configure_detection_benchmark_pipeline) calls that one
 // whole and then switches the detector on: of the sinks and the timer it leaves what that one leaves, which
 // amd_calibration_launch_test holds.
-std::optional<std::string> PipelineMadeAgainOnATimer(const ProgramLaunch& launch, bool benchmark = false);
+//
+// A PLAYER SCAN'S LINE (`scan`, unit 31f) is asked the same way, of its document as the application's
+// function for a scan leaves it (hm::pipeline_internal::configure_stitching_player_scan_pipeline, which
+// goes through use_only_fake_sink too and is called after the line's options).
+std::optional<std::string> PipelineMadeAgainOnATimer(
+    const ProgramLaunch& launch,
+    bool benchmark = false,
+    bool scan = false);
 
 // Why the panorama's line is not opened for what it says of a recording, as the words of a refusal; nothing
 // where the application reads it. Once the game is claimed the application reads the replay's selection and
@@ -879,7 +899,9 @@ std::optional<std::string> SavedCalibrationBindsAnother(
 // CalibratingLineNamesMore; and no sink and no source, whatever the line: LineNamesItsSinksOrSources), the
 // launcher's checks before its drop (LauncherTurnsDown), and what an AMD side would refuse of each pipeline
 // the launch can make, as the application shapes it (PipelinesOf of the launch, SidesRefuse), under "what an
-// AMD side refuses once the game is claimed (WHICH PIPELINE): ".
+// AMD side refuses once the game is claimed (WHICH PIPELINE): ". A player scan's line (`line.scan`) is asked
+// what it names by a rule of its own, before this (ScanLaunch.h, ScanNotRun): a playing line's, and two keys
+// beside; everything else here is asked of it as of any line.
 std::optional<std::string> CalibratingLaunchNotOpened(
     const ProgramLaunch& launch,
     const CalibratingLine& line,

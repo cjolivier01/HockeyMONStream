@@ -289,6 +289,7 @@
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/SettingsBesideAPreview.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedLaunch.h"
@@ -581,6 +582,13 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
       // The structural file a line may name, which both tables take as a file's name (RecordingLaunch.h).
       for (const char* recording : hm::application::amd::kRecordingValues)
         known = known || name == recording;
+      // A player scan's five options (unit 31f, ScanLaunch.h): two that both tables take a number for, held
+      // to decimal digits as the screen's numbers are, and three that both take a value for.
+      for (const char* scans : hm::application::amd::scan::kScanNumbers)
+        if (name == scans)
+          number = known = true;
+      for (const char* scans : hm::application::amd::scan::kScanValues)
+        known = known || name == scans;
       if (!known)
         return false;
       if (number) {
@@ -763,11 +771,17 @@ std::optional<std::string> Playback(
   const bool archives = !beside.empty() && !launch.calibration_only &&
       std::includes(kArchives.begin(), kArchives.end(), beside.begin(), beside.end());
   const bool alone = renders && beside.empty();
+  // A player scan's line (unit 31f, ScanLaunch.h): one scan to both programs, in a scan's line's own words,
+  // read from here on as Program's line into the sink that discards is, and played as the panorama's stage
+  // with the detector and the saved rink mask. A line with one of a scan's options that is no such line is
+  // none.
+  const bool scans = hm::application::amd::scan::IsAScansLine(argc, argv, launch);
+  const bool of_a_scan = launch.player_scan_output || launch.player_scan_reference ||
+      launch.player_scan_playback_start || launch.player_scan_interval_ms || launch.player_scan_frame_count;
   // A window, the desktop's channels and the pace are a preview's: the launcher's parser takes none of them
   // without the render sink. The four options of a line that calibrates are read below (unit 30a).
-  if ((!discards && !archives && !alone) || launch.materialize_selected_frames || launch.player_scan_output ||
-      launch.player_scan_reference || launch.player_scan_playback_start || launch.player_scan_interval_ms ||
-      launch.player_scan_frame_count || launch.benchmark_stitching || launch.benchmark_detection || launch.show_scale)
+  if ((!discards && !archives && !alone) || launch.materialize_selected_frames || (of_a_scan && !scans) ||
+      launch.benchmark_stitching || launch.benchmark_detection || launch.show_scale)
     return std::nullopt;
   // A stitched playback under a window (unit 29b) plays a saved calibration: no launch has played that line
   // with one of the four options of a line that calibrates, and with one it is refused by the option's name.
@@ -800,14 +814,18 @@ std::optional<std::string> Playback(
   // which). Nor is this launch one that names a runner of the launcher's: the launcher says a record of
   // its own for the shared graph and refuses any other name (program/ProgramRunner.h), and the application
   // has no runner to choose.
-  const char* pending = std::getenv("HSTREAM_CALIBRATION_PENDING");
+  // A scan's line is asked for neither variable (unit 31f): a scan belongs to no calibration run, and the
+  // application takes the calibration's three variables out of its environment before anything reads them,
+  // as the launcher's scan does (ScanLaunch.h, kCalibrationVariables). Its game is read as with none of the
+  // three set. And a scan is no managed run.
+  const char* pending = scans ? nullptr : std::getenv("HSTREAM_CALIBRATION_PENDING");
   const bool completion_asked = pending && std::strcmp(pending, "1") == 0;
   if (pending && *pending && std::strcmp(pending, "0") != 0 && !completion_asked)
     return std::nullopt;
-  if (const char* owner = std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
+  if (const char* owner = scans ? nullptr : std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
       owner && (!launch.expected_invalidation || *launch.expected_invalidation != owner))
     return std::nullopt;
-  if (std::getenv("HSTREAM_JOB_MANIFEST") && launch.calibration_only)
+  if (std::getenv("HSTREAM_JOB_MANIFEST") && (launch.calibration_only || scans))
     return std::nullopt;
   // Nor one that is to leave the picture a paused run shows for the scoreboard's layout: for that the
   // application pauses its pipeline at a pause of the process and holds the frame its preview presents, and
@@ -829,9 +847,12 @@ std::optional<std::string> Playback(
     return *none;
   // Either line: the launch as the AMD launcher would resolve it, read without writing anything.
   const auto resolved = hm::application::amd::ResolveProgramLaunch(launch);
+  // In the name of the line it is.
+  const char* const line_is = scans ? "a player scan"
+      : launch.calibration_only     ? "a stitched playback"
+                                    : "a Program launch";
   if (!resolved.ok())
-    return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
-        " whose settings do not resolve: " + std::string(resolved.status().message());
+    return std::string(line_is) + " whose settings do not resolve: " + std::string(resolved.status().message());
   // What the AMD launcher's own benchmark would end the launch for, in its words (BenchmarkLaunch.h).
   if (read->benchmark_detection)
     if (const auto refused = hm::application::amd::DetectionBenchmarkNotRun(*resolved))
@@ -849,12 +870,13 @@ std::optional<std::string> Playback(
   // A benchmark's line, the stitching benchmark's or the detection benchmark's: the application shapes its
   // pipeline with a function of its own after everything of the launch, and a benchmark makes no calibration.
   const bool benchmark = AsksForTheStitchingBenchmark(argc, argv) || read->benchmark_detection;
-  if (const auto switched = hm::application::amd::LineNamesItsSinksOrSources(*resolved, benchmark))
+  // A player scan's line is shaped the same way, by the application's function for a scan (unit 31f).
+  if (const auto switched = hm::application::amd::LineNamesItsSinksOrSources(*resolved, benchmark, scans))
     return *switched;
   // The sample application's timed remake of its pipeline: refused on every line, whichever layer names it.
   // A benchmark's line is asked of its pipeline as the application's own shaping leaves it, which sets the
   // timer to nought.
-  if (const auto remade = hm::application::amd::PipelineMadeAgainOnATimer(*resolved, benchmark))
+  if (const auto remade = hm::application::amd::PipelineMadeAgainOnATimer(*resolved, benchmark, scans))
     return *remade;
   // What the line names of the calibration's own (unit 30a). A reference that is no time is the
   // application's own parser's to refuse, after it has started its diagnostics: refused here first. An
@@ -892,11 +914,11 @@ std::optional<std::string> Playback(
       launch.start,
       launch.expected_invalidation,
       benchmark,
-      read->benchmark_detection};
+      read->benchmark_detection,
+      scans};
   const auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
   if (!seen.ok())
-    return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
-        " whose settings do not resolve: " + std::string(seen.status().message());
+    return std::string(line_is) + " whose settings do not resolve: " + std::string(seen.status().message());
   // A benchmark plays a saved calibration and makes none. The application's configurator ends the stitching
   // benchmark for a game whose calibration is not complete, once the game is claimed and before it writes
   // (Configurator::prepare_stitching_benchmark); it asks that of the stitching benchmark alone, and a
@@ -908,13 +930,28 @@ std::optional<std::string> Playback(
     return std::string(read->benchmark_detection ? "the detection benchmark" : "the stitching benchmark") +
         " of a game that would be calibrated first: " + launch.game + " (" + seen->why +
         "): the benchmark plays a saved calibration";
+  // A scan reads a saved calibration too, and makes none (unit 31f): where the start-up sees the launch
+  // calibrate, as Program's line of the same game would, or the saved maps are of another canvas, the scan
+  // is refused here by the game's name and in the application's own sentence, which the application says
+  // only once its configurator has had the game. What the start-up does not see is the application's to
+  // end there.
+  if (scans)
+    if (const auto first = hm::application::amd::scan::ScanNeedsACalibration(*resolved, seen->Calibrates(), seen->why))
+      return *first;
   // A managed run is one whose manifest is named: a name that is empty is none, as the launcher and the
   // publication read it (RecordingLaunch.h).
   const char* manifest = std::getenv("HSTREAM_JOB_MANIFEST");
   if (const auto later = hm::application::amd::CalibrationOfALaterPart(
           *resolved, calibrating, *seen, renders || archives, manifest && *manifest))
     return *later;
-  if (!launch.calibration_only) {
+  if (scans) {
+    // A scan's line (unit 31f): what its options and overlay name, the recording it reads and does not
+    // replay, and the model cache its report names the compiled detector by (ScanLaunch.h). None of
+    // Program's questions is its own: its graph has neither the tracker, the play tracker nor the cropper,
+    // and the launcher's admission is Program's.
+    if (const auto refused = hm::application::amd::scan::ScanNotRun(*resolved))
+      return *refused;
+  } else if (!launch.calibration_only) {
     // What is refused of a Program launch whatever the state of its calibration. The two forms of a
     // scoreboard that a line into archives plays are played into archives alone: with a preview beside
     // them no launch has.

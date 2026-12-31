@@ -1919,6 +1919,49 @@ def main():
            f"a detection benchmark whose overlay is not there, in the stitched playback's words: {run.status} "
            f"{run.err!r} {run.made}")
 
+    # A player scan (unit 31f): the report, both numbers, the search's seconds and where the scan starts, on a
+    # line that is otherwise Program's into the sink that discards. The start-up reads its game as it reads
+    # Program's and writes nothing. A scan the start-up opens needs a device (the scan's cases play it): what
+    # is made here is what a scan's line is refused for before its game is claimed, by the built program.
+    scan = [*PROGRAM, "--stitching-player-scan-output=" + os.path.join(root, "scan.yaml"),
+            "--stitching-player-scan-interval-ms=500", "--stitching-player-scan-frame-count=2", "-t=4"]
+    starts = ["--start-time=60"]
+    wraps = ["--stitching-player-scan-reference=-00:00:02", "--stitching-player-scan-playback-start=00:01:00"]
+    # No line: a number the line leaves out, which the two programs would read as two scans; where the scan
+    # starts said not at all, or twice; a label, which names an output a scan does not have.
+    for words in (scan, [*scan, *starts, *wraps], [*scan[:-3], *scan[-2:], *starts], [*scan[:-2], scan[-1], *starts],
+                  [*scan, *starts, "--label=x"]):
+        refused_at_the_start(words, game=program)
+    # Nor a scan under a managed run's manifest.
+    refused_at_the_start([*scan, *starts], game=program, HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.json"))
+    first = "a player scan of a game that would be calibrated first: game (%s): Player frame scanning requires a " \
+            "completed baseline calibration"
+    # A game the application would calibrate first, in the application's own sentence: by what the start-up
+    # sees of Program's line of the same game, and by saved maps of another canvas than the launch asks for.
+    program_refused(starts, first % "no saved rink mask", "a scan of a game without its rink mask",
+                    program_game(without=("rink_mask_0.png",)), line=scan)
+    program_refused(wraps, first % "the calibration is pending under its owner and its files are not yet removed "
+                    "(stage input)", "the desktop's scan of a game whose calibration is pending",
+                    program_game(program_settings("status: complete", "status: pending")), line=scan)
+    program_refused([*starts, "--options=stitching.max_output_width=1536"],
+                    first % "the saved maps are of another canvas width than the launch asks for",
+                    "a scan at another canvas than the saved maps'", program, line=scan)
+    # What a scan's line names, and the model cache: under another calibration's environment too, which a
+    # scan's line is not asked for.
+    stale = dict(HSTREAM_CALIBRATION_PENDING="1", HSTREAM_CALIBRATION_START_STAGE="features",
+                 HSTREAM_CALIBRATION_INVALIDATION_ID="another-calibration-run")
+    for environment in ({}, stale):
+        program_refused([*starts, "--options=stitching.projection=cylindrical"],
+                        "calibrating: the launch's options or overlay name stitching.projection, a setting the "
+                        "stitching's calibration of game is made from, and a scan's line names only those a line "
+                        "that plays may, the stitcher's show and the control points' selection",
+                        "a scan that names the projection", program, line=scan, **environment)
+        program_refused([*starts, "--options=runtime.amd.model_cache.enable=false"],
+                        "a player scan the AMD launcher refuses: A player scan identifies its detector by the "
+                        "compiled model's cache key: enable runtime.amd.model_cache",
+                        "a scan whose settings turn the model cache off", program, line=scan, **environment)
+    expect(not os.path.exists(os.path.join(root, "scan.yaml")), "no refused scan left a report")
+
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records
     # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the
     # records were read.
