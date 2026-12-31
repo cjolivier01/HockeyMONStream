@@ -137,7 +137,7 @@ ANSWERS = {
     "launcher": dict(tool_fails=(1, True), mask_after="omitted", width=("solves",), width_same=("plays",),
                      width_unnamed=("solves",), width_again=("plays",), width_choice=("solves",), width_own=None),
     "one": dict(tool_fails=(13, True), mask_after="pending", width=("reframes",), width_same=("reframes",),
-                width_unnamed=("refuses", 78, "the whole canvas"), width_again=("plays",),
+                width_unnamed=("reframes",), width_again=("plays",),
                 width_choice=("refuses", 78, "the saved maps are of another canvas width"),
                 width_own=("solves",)),
 }
@@ -709,8 +709,8 @@ def view_width_unnamed(case):
     view is the layers' own; the saved maps' record names the limit they were made under, which narrowed them
     (the whole canvas is several times as wide). The launcher finds that the maps do not fit a launch without a
     limit and makes the alignment again from its input, at the whole canvas. The application's configurator
-    would frame the saved alignment again to the whole canvas for the record's number alone, which no launch
-    of the one application has done: its start-up refuses the launch by name."""
+    compares the record's number with the launch's and frames the saved alignment again to the whole canvas:
+    the alignment and its control points kept."""
     case.based()
     found = launch_at(case, "the base's line without its width, over maps a limit narrowed",
                       case.base_line(width=None), "width_unnamed", 0)

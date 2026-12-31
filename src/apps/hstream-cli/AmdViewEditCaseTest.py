@@ -187,7 +187,7 @@ def main():
                   ("view_width_same", "launcher", "same", "plays"), ("view_width_same", "launcher", "again", "plays"),
                   ("view_width_same", "one", "same", "reframes"), ("view_width_same", "one", "again", "plays"),
                   ("view_width_unnamed", "launcher", "unnamed", "solves"),
-                  ("view_width_unnamed", "one", "unnamed", "refuses"),
+                  ("view_width_unnamed", "one", "unnamed", "reframes"),
                   ("view_width_choice", "launcher", "choice", "solves"),
                   ("view_width_choice", "one", "choice", "refuses"))
         held((("class_leveling", "launcher", "mask", "omitted"), ("class_leveling", "one", "mask", "pending"),
@@ -273,7 +273,7 @@ def main():
                 ("width_other", "view_width_kept", both, ("the table says",)),
                 ("same_plays", "view_width_same", (True,), ("the launch plays; the table says reframes",)),
                 ("width_unsaved", "view_width_same", (True,), ("the launch reframes; the table says plays",)),
-                ("whole_canvas_framed", "view_width_unnamed", (True,), ("the launch reframes; the table says refuses",)),
+                ("limits_ignored", "view_width_unnamed", (True,), ("the launch is refused; the table says reframes",)),
                 ("unnamed_fits", "view_width_unnamed", (False,), ("the launch plays; the table says solves",)),
                 ("choice_solves", "view_width_choice", (True,), ("the table says refuses",)),
                 ("review_unasked", "view_review", both, ("the prompts asked",)),

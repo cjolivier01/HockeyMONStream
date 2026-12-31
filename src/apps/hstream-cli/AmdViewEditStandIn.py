@@ -20,8 +20,8 @@ line then plays; where the filters are not the game's own and the maps do not fi
 application's start-up refuses the launch by name. The two programs ask two questions of the saved maps: the
 launcher whether they fit the launch's limit (`fits`), the configurator whether their record names the
 launch's number. A line that names no width over maps a limit narrowed does not fit: the launcher makes
-the alignment again from its input at the whole canvas, and the application's start-up refuses the launch
-by name, because its configurator would frame the whole canvas. On a game with no saved state the application makes the
+the alignment again from its input at the whole canvas, and the application frames the saved alignment
+again to the whole canvas. On a game with no saved state the application makes the
 alignment again at that width. A calibration writes the filters its line named into the game's settings
 only where they are not the ones a game's file reads by itself (both on): so the launcher's own test line's
 are not written, and the game's own layers then give both off; the base's line's (both off) are written.
@@ -117,6 +117,8 @@ class Launch(prompted.Launch):
             # launch; the configurator stages a view edit by the record's number.
             other = not self.fits(width, made)
             limits = width != made
+            if self.fault == "limits_ignored":
+                limits = False
             if not self.application:
                 # The launcher goes by the maps: another width is a calibration under a new owner, whatever
                 # the line's choices. A faulty one frames the saved alignment again.
@@ -138,14 +140,6 @@ class Launch(prompted.Launch):
                 if frames:
                     if self.fault == "width_other":
                         return "solve", str(uuid.uuid4())
-                    if int(width) == 0 and other and self.fault != "whole_canvas_framed":
-                        # No limit over maps a limit narrowed: the configurator would frame the whole canvas.
-                        return "refuse", (78, "The AMD application does not yet support calibrating for a view "
-                                              "that is not the game's own: the saved alignment of %s would be "
-                                              "framed again, and the launch names no width limit where the saved "
-                                              "maps were made under one: the whole canvas, which no launch of the "
-                                              "one application has framed (hm::application::StartUp)"
-                                          % self.game.name)
                     return "restage", self.expected_owner() or str(uuid.uuid4())
                 if other:
                     if self.fault == "choice_solves":
