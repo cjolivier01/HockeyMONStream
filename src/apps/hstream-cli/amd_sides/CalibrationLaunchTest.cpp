@@ -3137,15 +3137,12 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
           "framing a saved alignment again without Hugin's tools: HM_PANO_TRAFO is not executable: /no/such/tool",
           "the maps' own width by the line where the in-process renderer's tool is not there");
       setenv("HM_PANO_TRAFO", "/bin/sh", 1);
-      // Maps a limit narrowed (1024 of 2048), and a launch that names none: the whole canvas.
+      // Maps a limit narrowed (1024 of 2048), and a launch that names none: the whole canvas, framed again.
       std::ofstream(record) << "version=2\nmax-output-width=1024\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
                                "source-canvas-height=1024\ncanvas-width=1024\ncanvas-height=512\n"
                                "max-output-width-applied=1\nmax-canvas-dimension-applied=0\n";
-      row(later({}, Program(), false),
-          framed +
-              "the launch names no width limit where the saved maps were made under one: the whole canvas, which "
-              "no launch of the one application has framed",
-          "a view edit to no width limit, over maps a limit narrowed");
+      row(later({undrawn}, Program(), false), "nothing", "a view edit to no width limit, over maps a limit narrowed");
+      row(later({}, Panorama(), false), "nothing", "and on the panorama's line");
       row(later({"stitching.max_output_width=1024", undrawn}, Program(), false),
           "nothing",
           "the narrowed maps' own width by the line: a view edit, opened");

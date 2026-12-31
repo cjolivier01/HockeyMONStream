@@ -1105,8 +1105,8 @@ std::optional<std::string> CalibrationOfALaterPart(
           " is not complete (it is pending from the stage that frames, with no request to frame its alignment again)";
     } else if (seen.reframes) {
       // A view edit the configurator stages itself (ViewEditLaunch.h): the saved calibration has to be a
-      // source of one, with its files there, the launch's settings ones the library frames, a width limit
-      // where the maps were made under one, and a reframe's tools there.
+      // source of one, with its files there, the launch's settings ones the library frames, and a reframe's
+      // tools there. A launch that names no width over maps a limit narrowed frames the whole canvas.
       const std::string head = "calibrating for a view that is not the game's own: the saved alignment of " + name +
           " would be framed again (" + seen.why + "), and ";
       const auto inputs = hm::program::InspectSavedProgramCalibrationInputs(launch.game, launch.saved);
@@ -1119,13 +1119,6 @@ std::optional<std::string> CalibrationOfALaterPart(
       const ViewEditSettings settings = ReadViewEditSettings(launch.Restored().values, launch.saved);
       if (const auto unframed = ViewEditNotFramed(settings))
         return head + *unframed;
-      if (seen.other_canvas) {
-        const auto width = hm::program::ResolveCalibrationMaxWidth(launch.configuration);
-        if (width.ok() && *width == 0)
-          return head +
-              "the launch names no width limit where the saved maps were made under one: the whole canvas, "
-              "which no launch of the one application has framed";
-      }
       if (auto tool = ViewEditToolMissing(settings))
         return tool;
     }

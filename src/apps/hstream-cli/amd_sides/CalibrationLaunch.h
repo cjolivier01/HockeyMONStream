@@ -649,8 +649,7 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     saved maps of other limits than the launch's, on a calibration that is complete: ViewEditLaunch.h,
 //     LaunchAgainstItsLayers) where the saved calibration is no source of one as far as the start-up reads
 //     (CompleteCalibrationIsNoSource), where a file of its alignment is missing, where the launch's settings
-//     are ones the library does not frame, where a tool is missing, and where the launch names no width
-//     limit over maps made under one: the whole canvas, which no launch of the one application has framed;
+//     are ones the library does not frame, and where a tool is missing;
 //   - saved maps of another canvas width on a launch that makes its alignment again for another reason: a
 //     forced line, a line of another reference, a pending calibration (no launch of the one application
 //     has made such a calibration, and a line's other reference with another width ends failed behind its
