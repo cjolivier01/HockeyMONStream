@@ -28,12 +28,14 @@ The one application refuses each of those forms with one line and status 78, and
 the environment and the settings for it. It also refuses what it would end a launch for itself: a benchmark
 without a time limit, a clip that does not fit, a pace given as 1 or 0, the video converter by an option, a
 configuration that is not completed, a memory profile that is none, two tiles with another batch size, and the
-sample application's tiled display on Program's line. It plays under the runner's variable and says one line; it calibrates
-for `-f`; and it shows the panorama's scaled window, whose size it says where the window is captured.
+sample application's tiled display on Program's line. It plays under the runner's variable and says one line;
+it calibrates for `-f`; and it shows the panorama's scaled window, whose size it says where the window is
+captured.
 
 A launch that plays says three pairs and its last record, and leaves the game as a playback leaves it.
 """
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -45,13 +47,12 @@ TOLD = json.loads(os.environ["LINE_FORM_STAND_IN"])
 APPLICATION, FAULT = TOLD["application"], TOLD.get("fault")
 RUNNER = "HSTREAM_AMD_PROGRAM_RUNNER"
 
-# The options both programs' tables have, by the kind each takes: a value, or nothing.
+# The options the launcher's table has, by the kind each takes: a value, or nothing. What the one application
+# makes of a line's words is amd_sides/LineForms.py's.
 VALUES = {"game-id", "enable-sources", "enable-sinks", "start-time", "time-limit", "clip-end-time", "options",
           "settings-overlay", "output-label", "label", "cfg-file", "render-window-id", "ui-preview-windows",
           "ui-preview-active", "stitch-frame-time", "clean-expected-invalidation-id", "progress-bar-lines",
           "progress-ui-lines", "progress-ui-refresh-ms", "progress-ui-start-threshold"}
-NUMBERS = {"render-window-id", "progress-bar-lines", "progress-ui-lines", "progress-ui-refresh-ms",
-           "progress-ui-start-threshold"}
 FLAGS = {"stitching-calibration-only", "benchmark-stitching-only", "render-realtime", "progress-ui",
          "progress-ui-graph", "progress-ui-no-graph", "progress-ui-no-capture",
          "stitching-calibration-with-ice-mask", "force-reconfigure", "require-telemetry-replay",
@@ -60,42 +61,7 @@ FLAGS = {"stitching-calibration-only", "benchmark-stitching-only", "render-realt
 LAUNCHERS = {"benchmark-stitching": False, "show-scaled": True, "show": False}
 LETTERS = {"g": "game-id", "s": "start-time", "t": "time-limit", "c": "cfg-file"}
 ASKS_THE_TABLE = {"--help", "-h", "-?", "--help-all"}
-QUESTIONS = ASKS_THE_TABLE | {"--help-gst", "--version", "-v", "--version-all", "--benchmark-backend",
-                              "--program-batch-capabilities"}
 ARCHIVES = {"ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_STITCHED_FILE"}
-
-INT8 = ("the sampler of INT8 calibration images",
-        "leave it out: the AMD detector runs FP16 or FP32 and has no INT8 engine to calibrate")
-A_GAME = "write -g GAME --enable-sources=URI-MULTIPLE, which plays a game's two cameras"
-# The options and the letters the one application names.
-NAMED = {
-    "benchmark-stitching": ("the AMD launcher's own stitching benchmark",
-                            "write --benchmark-stitching-only, which measures this program's graph"),
-    "show-stitching": ("the stitcher's own window",
-                       "write --stitching-calibration-only with --enable-sinks=RENDER, which shows the panorama"),
-    "show-playtracker": ("the play tracker's own window", "leave it out: a preview's Play layer draws the play tracker"),
-    "headless-render-video": ("a render sink that shows no picture",
-                              "write --enable-sinks=FAKE, which plays into no window"),
-    "ui-preview-realtime": ("the old name of a preview's pace", "write --render-realtime"),
-    "int8-sample-output": INT8, "int8-sample-count": INT8, "int8-sample-width": INT8, "int8-sample-height": INT8,
-    "web-preview-run-id": ("a browser's preview session",
-                           "leave it out: a preview of this program is --enable-sinks=RENDER"),
-    "source-render-window-ids": ("the cameras' own render windows",
-                                 "write each camera as a channel of --ui-preview-windows, source0:WINDOW"),
-    "tiledtext": ("the tiled display's labels", "leave it out: this program's graph has no tiled display"),
-    "dump-pipeline-dot": ("a dot file of the pipeline", "leave it out"),
-    "gpu-id": ("the NVIDIA application's option for the device", "write --options=runtime.amd.gpu_id=N"),
-    "input-uri": ("one stream by its address", A_GAME),
-}
-NAMED_LETTERS = {
-    "o": ("the AMD launcher's letter for a launch's options", "write --options=KEY=VALUE"),
-    "p": ("the NVIDIA application's letter for a launch's options", "write --options=KEY=VALUE"),
-    "e": ("the NVIDIA application's letter for a launch's sources", "write --enable-sources=URI-MULTIPLE"),
-    "k": ("the NVIDIA application's letter for a launch's sinks", "write --enable-sinks=SINKS"),
-    "x": ("the NVIDIA application's letter for the device", "write --options=runtime.amd.gpu_id=N"),
-    "d": ("the NVIDIA application's letter for a dot file of the pipeline", "leave it out"),
-    "i": ("the NVIDIA application's letter for one stream by its address", A_GAME),
-}
 
 
 def say(text):
@@ -107,86 +73,25 @@ class Refused(Exception):
     """A form the one application does not take: what it is, and what to write instead."""
 
 
-def plain(number):
-    return number.isdigit() and len(number) <= 9 and not (len(number) > 1 and number[0] == "0")
+def line_forms():
+    """The one application's reading of a launch's words (amd_sides/LineForms.py), which
+    one_application_launch_test holds to the built program."""
+    spec = importlib.util.spec_from_file_location(
+        "line_forms", Path(__file__).parent / "amd_sides" / "LineForms.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+FORMS = line_forms()
 
 
 def application_reads(words):
     """The one application's reading of a line's words: the options it holds, or the form it names."""
-    if not words:
-        raise Refused("a launch of no words", "write -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=SINKS")
-    held, index = {}, 0
-    while index < len(words):
-        word = words[index]
-        index += 1
-        if word in QUESTIONS or word.split("=")[0] in QUESTIONS:
-            raise Refused("a question among a launch's words (%s)" % word, "ask it alone")
-        if word == "--":
-            raise Refused("the word that ends a line's options (--)",
-                          "leave it out: every word of a launch's line is an option or an option's value")
-        value = None
-        if word.startswith("--"):
-            name, _, behind = word[2:].partition("=")
-            given = "=" in word
-            if name in NAMED:
-                raise Refused("%s (--%s)" % (NAMED[name][0], name), NAMED[name][1])
-            if name in FLAGS:
-                if given:
-                    raise Refused("a flag that is given a value (%s)" % word, "write --" + name)
-                held[name] = True
-                continue
-            if name not in VALUES and name != "show-scaled":
-                # A word this unit does not name: a launch nobody plays.
-                held.setdefault("unknown", word)
-                if not given and index < len(words) and not words[index].startswith("-"):
-                    index += 1
-                continue
-            value = behind if given else None
-        elif len(word) == 2 and word[0] == "-" and word[1] == "f":
-            held["force-reconfigure"] = True
-            continue
-        elif len(word) == 2 and word[0] == "-" and word[1] in LETTERS:
-            name = LETTERS[word[1]]
-        elif word.startswith("-t="):
-            name, value = "time-limit", word[3:]
-        elif len(word) == 2 and word[0] == "-":
-            if word[1] in NAMED_LETTERS:
-                raise Refused("%s (%s)" % (NAMED_LETTERS[word[1]][0], word), NAMED_LETTERS[word[1]][1])
-            held.setdefault("unknown", word)
-            continue
-        elif len(word) > 2 and word[0] == "-":
-            raise Refused("letters in a group, or a letter with its value attached (%s)" % word,
-                          "write each option as a word of its own, and its value as --name=value")
-        else:
-            raise Refused("a word that is neither an option nor an option's value (%s)" % word,
-                          "write it as --name=value")
-        if value is None:
-            if index >= len(words):
-                held.setdefault("unknown", word)
-                break
-            value = words[index]
-            if value.startswith("-"):
-                raise Refused("a value that begins with a dash as a word of its own (%s %s)" % (word, value),
-                              "write --%s=%s" % (name, value))
-            index += 1
-        if name in NUMBERS and not plain(value):
-            raise Refused("a number the two option tables do not read alike (--%s=%s)" % (name, value),
-                          "write it in decimal digits with no nought before them")
-        if name in ("game-id", "enable-sinks", "enable-sources") and name in held:
-            what = {"game-id": "the game", "enable-sinks": "the sinks", "enable-sources": "the sources"}[name]
-            raise Refused("%s named twice (--%s)" % (what, name), "name %s once" % ("it" if name == "game-id" else "them"))
-        if name == "options":
-            held.setdefault("options", []).append(value)
-        else:
-            held[name] = value
-    for flag, name in (("benchmark-detection", "detection"), ("benchmark-stitching-only", "stitching")):
-        if held.get(flag) and "time-limit" not in held:
-            if "clip-end-time" in held:
-                raise Refused("a benchmark's duration by a clip's end (--clip-end-time)", "write --time-limit=SECONDS")
-            raise Refused("the %s benchmark without a time limit (--%s)" % (name, flag), "write --time-limit=SECONDS")
-    if "game-id" in held and "enable-sinks" in held and "enable-sources" not in held:
-        raise Refused("a line that does not name its sources", "write --enable-sources=URI-MULTIPLE")
-    return held
+    try:
+        return FORMS.read(words)
+    except FORMS.NotTaken as form:
+        raise Refused(form.what, form.write)
 
 
 def launcher_reads(words):
@@ -314,7 +219,8 @@ def application_asks(held):
     rink_map = (values.get("output") or {}).get("rink-map") or {}
     if stage and rink_map.get("size", "compact") not in ("icon", "compact", "standard", "large"):
         raise Refused("the output's rink map by settings that do not resolve (Invalid output.rink-map size, position "
-                      "or pool-frames (2..32))", "correct output.rink-map: the application resolves it for this line too")
+                      "or pool-frames (2..32))",
+                      "correct output.rink-map: the application resolves it for this line too")
     clip = clip_refused(held)
     if clip:
         raise Refused("a clip both programs end a launch for (%s)" % clip,

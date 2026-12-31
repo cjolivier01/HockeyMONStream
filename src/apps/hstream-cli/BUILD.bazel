@@ -832,7 +832,7 @@ cc_test(
 py_test(
     name = "one_application_launch_test",
     size = "medium",
-    srcs = ["amd_sides/OneApplicationLaunchTest.py"],
+    srcs = ["amd_sides/OneApplicationLaunchTest.py", "amd_sides/LineForms.py"],
     args = ["$(location :hstream-cli-one)", "$(location :configurator_guard_one)", "$(location :hstream-cli)"],
     data = [":hstream-cli-one", ":configurator_guard_one", ":hstream-cli"],
     main = "amd_sides/OneApplicationLaunchTest.py",
@@ -5198,6 +5198,6 @@ py_test(
 # role's does: no GPU, no game and no backend.
 py_test(
     name = "amd_line_form_case_test",
-    srcs = ["AmdLineFormCaseTest.py", "AmdLineFormCases.py", "AmdLineFormStandIn.py"],
+    srcs = ["AmdLineFormCaseTest.py", "AmdLineFormCases.py", "AmdLineFormStandIn.py", "amd_sides/LineForms.py"],
     main = "AmdLineFormCaseTest.py",
 )

@@ -615,9 +615,11 @@ def window(context, case, ratio):
 
 
 def show_scaled_case(context, name):
-    """The panorama in a window of its own, scaled: half the ratio gives half the window."""
+    """The panorama in a window of its own, scaled: half the ratio gives half the window. The two ratios are a
+    half and a quarter: the application's window is read where its preview is captured, and a capture of a
+    picture above 32 MiB is read at a reduced level, which a window at a ratio of one can be."""
     case = Case(context, name)
-    whole, half = window(context, case, 1), window(context, case, 0.5)
+    whole, half = window(context, case, 0.5), window(context, case, 0.25)
     for size in (whole, half):
         assert size[0] > 0 and size[1] > 0 and size[0] % 2 == 0 and size[1] % 2 == 0, (name, "an even size", size)
     assert abs(half[0] * 2 - whole[0]) <= 4 and abs(half[1] * 2 - whole[1]) <= 4, (

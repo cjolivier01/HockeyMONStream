@@ -44,7 +44,8 @@ def game(directory):
     one recording a camera."""
     source = directory / "games" / "game"
     (source / "_hockeymon").mkdir(parents=True)
-    (source / "_hockeymon" / "config.yaml").write_text("game:\n  videos:\n    left: [left.mp4]\n    right: [right.mp4]\n")
+    (source / "_hockeymon" / "config.yaml").write_text(
+        "game:\n  videos:\n    left: [left.mp4]\n    right: [right.mp4]\n")
     (source / "_hockeymon" / "hm_project.pto").write_text("# a calibration\n")
     for chapter in ("left.mp4", "right.mp4"):
         (source / chapter).write_text(chapter)
@@ -159,7 +160,8 @@ def main():
                 failure = run(context(application, fault), name)
                 if not failure or why not in failure:
                     failures.append("the fault %s in the %s's role was not refused by %s for '%s': %s" % (
-                        fault, "one application" if application else "launcher", name, why, (failure or "accepted")[:600]))
+                        fault, "one application" if application else "launcher", name, why,
+                        (failure or "accepted")[:600]))
             # A program that answers as the other role's does is refused.
             for application, name, why in OTHER_ROLE:
                 played += 1
