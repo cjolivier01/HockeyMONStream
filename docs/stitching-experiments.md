@@ -22,14 +22,18 @@ cameras a first use needs are the ones found in the game's folder or the
 recordings given to Left and Right, which an import keeps in the game's
 private folder.
 
-In the browser, **Current recording · displayed settings** prepares candidates
-from the selected uploads and the main form without requiring a previous
+In the browser the dialog works on the recording, as this one works on the
+open game, and offers no source to choose
+(https://github.com/cjolivier01/HockeyMONWeb/pull/381). Where the recording's
+selected calibration is complete and its saved settings wait for no Play,
+candidates are made from that calibration and take its retained inputs: its
+cameras, its saved leveling and its saved frames. In every other case they are
+made from the selected uploads and the main form, without requiring a previous
 calibration. Opening the dialog on a recording nobody saved stores the
 displayed controls as its first preset there too, and says so; once a preset
 exists the dialog stays closed over unsaved controls until **Save Preset**.
-Choosing a completed source instead uses that run's retained inputs. Each
-admitted candidate freezes its inputs; later main-window or Defaults edits
-cannot alter it.
+Each admitted candidate freezes its inputs; later main-window or Defaults
+edits cannot alter it.
 
 **Map renderer** (`stitching.canvas_renderer`, on the main Stitched tab's
 Alignment controls) is not an experiment setting: the dialog neither shows nor
@@ -43,9 +47,10 @@ the dialog is window-modal, so the main window cannot be edited under it. Only
 where Save Preset cannot save, as for a game another operation owns, does the
 dialog open over unsaved changes, and a choice that was changed and never saved
 then reaches no candidate. A browser candidate takes it from the configuration
-it is made from instead: the selected source calibration's, with the renderer
-that calibration's launch recorded, or the form's choice when the candidate is
-made from the current recordings. **Use selected in main Program** republishes
+it is made from instead: the recording's selected calibration's, with the
+renderer that calibration's launch recorded, where the dialog works on that
+calibration, or the form's choice when the candidate is made from the current
+recordings. **Use selected in main Program** republishes
 the candidate's maps as they are, without rendering, and leaves the game's own
 renderer setting alone. See `docs/dynamic-one-pass-stitching.md`.
 
@@ -868,9 +873,17 @@ discard and a close, the frames window's title and edit button, the match
 editor's status line and image errors, the Workflow tab's sentences and stage
 names, what the main window answers to the Stitching experiments button and
 logs for the dialog, and the camera group's tab names, status texts and notes.
-No page of the browser reads the new keys yet: HockeyMONWeb's requests that
-follow this one make its dialog say them. Until then a sentence reworded
-here changes the contract, and what the browser shows stays as it is.
+The browser's dialog says them from the contract, each under the rule its
+statement has here: the main dialog
+(https://github.com/cjolivier01/HockeyMONWeb/pull/367), its Workflow tab
+(https://github.com/cjolivier01/HockeyMONWeb/pull/370), the calibration frames
+window and the match editor
+(https://github.com/cjolivier01/HockeyMONWeb/pull/383), the rows of a manual
+solve (https://github.com/cjolivier01/HockeyMONWeb/pull/381) and the camera
+group (https://github.com/cjolivier01/HockeyMONWeb/pull/375). A sentence
+reworded here is therefore reworded in the browser once HockeyMONWeb's
+contract is regenerated, and the service compares contracts before it admits
+a run: the native package and the web service are deployed together.
 
 `scripts/sync_stream_contract.py` reads each sentence from the statement that
 says it, together with the test written in that statement, and stops when the

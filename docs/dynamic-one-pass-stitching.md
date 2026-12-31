@@ -379,9 +379,10 @@ configuration, so a candidate solve uses the game's saved renderer, or the user'
 names none. In the desktop that is the renderer the main window shows: the dialog does not open while Save Preset has
 changes it can save, the displayed settings are saved first for a recording that has none, and the dialog is
 window-modal (`docs/stitching-experiments.md` names the one exception). In the browser a candidate takes it from the
-configuration it is made from, like every setting a candidate does not override: the selected source calibration's,
-with the renderer that calibration's own launch recorded and not a newer preset, or, for a candidate on the current
-recordings, the form's choice when its batch was frozen. Promotion republishes the candidate's existing maps without
+configuration it is made from, like every setting a candidate does not override: the recording's selected
+calibration's where the dialog works on that calibration (`docs/stitching-experiments.md` says when), with the renderer
+that calibration's own launch recorded and not a newer preset, or, for a candidate on the current recordings, the form's
+choice when its batch was frozen. Promotion republishes the candidate's existing maps without
 rendering and copies only the solve's settings, so the game keeps its own renderer setting and gets the maps the
 candidate's renderer made.
 
