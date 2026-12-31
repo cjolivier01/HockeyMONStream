@@ -15,6 +15,7 @@ a termination alike: its status is the signal's, and it leaves nothing. The appl
 takes the game, a calibration under a prompt's variable that has no owner; makes a saved mask that is not
 marked again, under the review; ends an interrupted calibration with a status of its own; and has no handler
 for a termination: it dies by the signal with the game taken and its prompt's directory where it stood.
+Either refuses a game that another program has taken, before it writes anything.
 
 A solve removes what the calibration before it had, and its crop is not asked where the game holds the
 geometry of that solve as reviewed: the same frames and the same angles.
@@ -278,6 +279,14 @@ class Launch(base.Launch):
         return what, owner
 
     def take(self):
+        if self.claim.exists() and self.fault != "claimed_plays":
+            # A game another program has claimed is that program's, alive or dead: the launch ends where it
+            # would take the game, and has written nothing.
+            if self.fault == "claimed_writes":
+                self.config.write_text(self.config.read_text() + "# seen\n")
+            say("hstream-cli: FAILED_PRECONDITION: Game is owned by pipeline %s; wait for confirmed completion or "
+                "cancellation cleanup" % yaml.safe_load(self.claim.read_text()).get("owner"))
+            sys.exit(1)
         super().take()
         if not self.reviews:
             return

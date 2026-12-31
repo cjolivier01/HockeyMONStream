@@ -97,6 +97,10 @@ HELD = 35.0
 #               signals and cleans up. The application handles an interrupt; it has no handler for a
 #               termination in a playing stage, as on NVIDIA: the process dies by the signal with the game
 #               claimed and the prompt's directory where it stood
+#   claimed     what a later launch of a game answers that a terminated program left claimed: nothing to say
+#               for the launcher, which leaves no claim; the application `refuses` it with a status and words
+#               and writes nothing: the game is its dead owner's until an operator has reviewed the claim and
+#               released it (docs/ownership-recovery.md)
 #   review      a saved rink mask that is not marked reviewed, under the paint's variable: the launcher
 #               `reviews` the saved mask before it plays Program, with no stage of a calibration; the
 #               application's configurator finds that mask not configured, and the mask is made again under
@@ -119,6 +123,7 @@ ANSWERS = {
         no_owner=("plays",),
         stopped={signal.SIGINT: dict(code=128 + signal.SIGINT, claimed=False, directory=False, link=False),
                  signal.SIGTERM: dict(code=128 + signal.SIGTERM, claimed=False, directory=False, link=False)},
+        claimed=None,
         review="reviews", review_stop="same",
         reference=("refuses", 1, calibration.REFERENCE_FIXED),
         restart_edit=None),
@@ -126,6 +131,7 @@ ANSWERS = {
         no_owner=("refuses", 78, "calibrating with a prompt and no owner"),
         stopped={signal.SIGINT: dict(code=1, claimed=False, directory=False, link=False),
                  signal.SIGTERM: dict(code=-signal.SIGTERM, claimed=True, directory=True, link=True)},
+        claimed=("refuses", 1, "Game is owned by"),
         review="remakes", review_stop="claimed",
         reference=("solves",),
         restart_edit=dict(png=("plays",), selection=("plays",))),
@@ -427,10 +433,34 @@ def desk_kept(case):
     return one_pass(case, "0", "a calibration under its prompts in the graph that goes on playing")
 
 
-def stopped_in(case, by, script, args, env, prompt, what, published):
+def refused_while_claimed(case, args, env, what):
+    """A later launch of a game that a program which died left claimed: refused with the program's own status
+    and words, with no prompt asked and nothing made, and the game listed before and after and the same, the
+    claim and what the dead program left of its prompt among it. The game is then still its dead owner's."""
+    _, status, words = case.context.prompts["claimed"]
+    what = what + ", and the launch after it"
+    before = case.listing()
+    operator = Operator(case, {})
+    run = case.launch(args, operator.steps(), env)
+    text = text_of(run)
+    assert run.code == status, (case.name, what, "the status", run.code, text[-4000:])
+    assert words in text, (case.name, what, "the refusal's words", text[-3000:])
+    assert not operator.asked, (case.name, what, "a prompt was asked", operator.prompts())
+    assert not run.left, (case.name, what, "a process is left", run.left)
+    assert not re.search(r"^HSTREAM_CALIBRATION stage=", text, re.M), (case.name, what, "a record", text[-3000:])
+    assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (case.name, what, "a pair")
+    after = case.listing()
+    changed = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
+    assert not changed, (case.name, what, "the launch changed the game", changed)
+    assert (case.state / "game-operation.yaml").exists(), (case.name, what, "the claim was taken away")
+
+
+def stopped_in(case, by, script, args, env, prompt, what, published, later=None):
     """One launch that is stopped by `by` inside `prompt`, the prompts before it answered by `script`: its
     status is each program's own, and so is what a termination leaves; no failed record, no pair, no process.
-    `published` says whether the alignment's files are there afterwards. Returns what was left."""
+    `published` says whether the alignment's files are there afterwards. Where the program left the game
+    claimed and `later` is a line, that line is launched once before the claim is taken away. Returns what was
+    left."""
     answers = case.context.prompts["stopped"][by]
     replies = {name: list(texts) for name, texts in script.items()}
     replies.setdefault(prompt, []).append(stop(by))
@@ -459,9 +489,13 @@ def stopped_in(case, by, script, args, env, prompt, what, published):
     there = [(case.state / name).exists() for name in calibration.MAPS]
     assert there == [published] * len(there), (case.name, what, "the alignment's files", there)
     assert published or not (case.state / "rink_mask_0.png").exists(), (case.name, what, "a mask without its alignment")
-    left = dict(code=run.code, claimed=claim.exists(), directory=directory.exists())
-    # What a process that died by its signal left is taken away as its supervisor's recovery takes it: the
-    # claim, the prompt's directory and the review's link. The game is then the next launch's.
+    left = dict(code=run.code, claimed=claim.exists(), directory=directory.exists(), later=None)
+    if answers["claimed"] and later:
+        refused_while_claimed(case, later, env, what)
+        left["later"] = case.context.prompts["claimed"][0]
+    # What a process that died by its signal left is taken away as an operator's release takes it, once the
+    # claim is reviewed: the claim, the prompt's directory and the review's link. The game is then the next
+    # launch's.
     if answers["claimed"]:
         claim.unlink()
     if answers["directory"]:
@@ -477,10 +511,11 @@ def stopped_in_each(case, by, args, env, first):
     """A stop by `by` inside each prompt of one game's calibration, in three launches, and a launch after them
     that finishes what they left. `first` is the first launch's line where it is another (a forced one). The
     leveling is answered with angles: they turn the rays, so the crop behind it is asked whatever geometry
-    the game has reviewed before."""
+    the game has reviewed before. Where the first stop leaves the game claimed, the line is launched once
+    while the claim stands."""
     found = {}
     found["leveling"] = stopped_in(case, by, {}, first or args, env, "leveling",
-                                   "a stop in the leveling", published=False)
+                                   "a stop in the leveling", published=False, later=args)
     found["crop"] = stopped_in(case, by, dict(leveling=[LEVEL]), args, env, "crop", "a stop in the crop",
                                published=False)
     found["paint"] = stopped_in(case, by, dict(leveling=[LEVEL], crop=[CROP]), args, env, "paint",
@@ -496,7 +531,8 @@ def stopped_in_each(case, by, args, env, first):
     case.nothing_left(operator, what)
     case.leveled(what)
     case.reviewed(what)
-    return dict(frames=frames, **{prompt: left["code"] for prompt, left in found.items()})
+    return dict(frames=frames, later=found["leveling"]["later"],
+                **{prompt: left["code"] for prompt, left in found.items()})
 
 
 def prompt_stop(case):
@@ -511,7 +547,8 @@ def prompt_stop(case):
 def prompt_terminate(case):
     """A termination inside each prompt. The first launch is a forced one of a game calibrated under an owner,
     which is calibrated again under a new one; the launches after it find that calibration pending. What a
-    terminated program leaves is its own answer."""
+    terminated program leaves is its own answer, and so is what a later launch says of a game that was left
+    claimed."""
     case.calibrated(owned=True)
     owner = case.owner()
     found = stopped_in_each(case, signal.SIGTERM, case.line(), dict(VARIABLES), case.line("--force-reconfigure"))

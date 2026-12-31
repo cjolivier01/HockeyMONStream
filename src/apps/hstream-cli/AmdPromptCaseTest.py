@@ -140,6 +140,8 @@ def main():
                 ("prompt_stop", "launcher", "leveling", 130), ("prompt_stop", "one", "leveling", 1),
                 ("prompt_stop", "launcher", "paint", 130), ("prompt_stop", "one", "paint", 1),
                 ("prompt_terminate", "launcher", "crop", 143), ("prompt_terminate", "one", "crop", -15),
+                ("prompt_terminate", "launcher", "later", None), ("prompt_terminate", "one", "later", "refuses"),
+                ("prompt_stop", "launcher", "later", None), ("prompt_stop", "one", "later", None),
                 ("prompt_held", "launcher", "held", HELD), ("prompt_held", "one", "held", HELD)):
             expect((found.get((case, role)) or {}).get(key) == value,
                    "%s in the %s's role found %s=%s: %s" % (case, role, key, value, found.get((case, role))))
@@ -218,6 +220,10 @@ def main():
                 ("terminate_other", "prompt_terminate", True, ("the status", "143")),
                 ("half_written", "prompt_stop", True, ("the alignment's files",)),
                 ("half_written", "prompt_terminate", False, ("the alignment's files",)),
+                # A game that a terminated program left claimed is refused by a later launch, which writes
+                # nothing.
+                ("claimed_plays", "prompt_terminate", True, ("the launch after it", "the status")),
+                ("claimed_writes", "prompt_terminate", True, ("the launch after it", "changed the game")),
                 # A calibration under a prompt's variable that has no owner: each program's own answer.
                 ("no_owner_opens", "prompt_no_owner", True, ("the status", "13")),
                 ("no_owner_refused", "prompt_no_owner", False, ("the status", "78")),
