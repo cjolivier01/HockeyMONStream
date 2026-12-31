@@ -1962,6 +1962,16 @@ What differs from the launcher's preview, and is kept:
   builder says it with.
 - A window for a camera the graph has not is answered `unavailable` by the
   builder, in NVIDIA's words.
+- A Stitched or camera preview that cannot be made, or whose output ends on
+  what is no failure it keeps (caps it cannot take, a frame without its
+  metadata), does not end the launch. The channel says `status=failed`
+  under the request it is shown under, and the run plays on and ends with
+  its stream. The launcher ends such a launch by name before it plays, and
+  such a run when the output ends. Behind the failure the application takes
+  no seek and its keys `p` and `r` do nothing: the channel's error has
+  passed the pipeline, whose last state return reads as a failure from then
+  on, and the application asks that return first. Program's own preview
+  failing ends the run in both.
 
 What the render sink's own section would name comes from elsewhere: the
 picture's size is `desktop_preview`'s, the pace is `--render-realtime` or
@@ -2818,6 +2828,44 @@ makes none: on a game the start-up sees calibrate it is refused by the game's
 name too, in the sentence the application ends such a scan with behind its
 configurator's writes (`a player scan of a game that would be calibrated
 first: ...`).
+
+The desktop's main window names two settings of the calibration on every
+line it writes: the cameras' synchronization method (`stitching.sync_method`)
+and the stitcher's precision (`pipeline.hmstitcher.properties.high-bit-depth`,
+as `auto`, `1` or `0`). On a line the start-up sees play, the one application
+opens each where naming it changes nothing of the game that its configurator
+decides (`amd_sides/WindowLine.*`,
+[unit 30h](gpu-backend-one-application-plan.md#unit-30h-the-desktops-line-that-plays)).
+The method is open where it is the method the launch resolves without the
+line's own word. The precision is open where its mode is the mode the launch
+resolves without the line's word, which is what the window's own Play names.
+Where the operator moved the box, ten bits is open where nothing compares it
+(the panorama alone, a mask of the first frame, a game that names no kept
+frame) or the frame the game's rink mask keeps is of ten bits. Refused by
+name before the game is claimed: another method (`synchronizing the cameras
+again: ...`), for which the configurator can drop a game's saved camera
+roles and offsets and synchronize its cameras again; eight bits by the
+line's own word, forced or the cameras' own, on every line (`stitching at
+eight bits by the launch's own word: ...`), because no launch of the one
+application has stitched at eight bits; and ten bits over a frame kept at
+eight (`making the rink mask again at another precision: ...`), for which
+the configurator makes the rink mask again. Eight bits with the stitched
+archive on the line are refused in the sinks' words. Eight bits that a
+game's own settings give is asked nothing by this question.
+The AMD launcher reads neither key on a line that plays: it stitches at ten
+bits whatever the line says and plays a line with another method as it plays
+any. `amd_sides/WindowLine.py` lists the window's words, keys and variables
+with what the application makes of each, a test holds that list to the
+desktop's sources in the places it reads (`amd_window_line_statements_test`),
+and `AmdWindowLineCases.py` plays nine of the window's lines by either
+program in its role (`amd_window_line_lifecycle_test`,
+`amd_window_line_one_test`, manual on a Radeon; `amd_window_line_case_test`
+with a stand-in). A case's line leaves out four things the window writes:
+`--show`, the stitched group's show key and the stitched line's reference
+word, which other units open, and the scoreboard layout's variable, which
+the start-up still refuses. The lines a desktop writes for a calibration,
+the scoreboard layout's frame and a rotation on the window's line are other
+units'.
 
 The run's two records are the playback's. The launcher says them of the
 playback that follows a calibration and never of the calibration, and the
