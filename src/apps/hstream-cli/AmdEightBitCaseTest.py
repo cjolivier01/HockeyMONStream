@@ -176,6 +176,13 @@ def main():
                 ("claim_left", "preview", both, box, ("claimed",)),
                 ("other_record", "stitched", both, either, ("the precision's record",)),
                 ("other_record", "program", both, box, ("the precision's record",)),
+                # The application on a game of eight-bit cameras says the cameras' own precision is ten bits.
+                ("auto_ten", "stitched", one, eight, ("the precision's record",)),
+                ("auto_ten", "program", one, eight, ("the precision's record",)),
+                ("uneven", "stitched", both, box, ("a pair is not one period after the one before it",)),
+                ("uneven", "program", both, eight, ("a pair is not one period after the one before it",)),
+                ("process_left", "stitched", both, box, ("a process is left",)),
+                ("process_left", "program", both, eight, ("a process is left",)),
                 # The frame the game's mask keeps.
                 ("stitched_replaces", "stitched", both, either, ("the stitched playback changed the kept frame",)),
                 ("stitched_replaces", "word", both, box, ("the stitched playback changed the kept frame",)),

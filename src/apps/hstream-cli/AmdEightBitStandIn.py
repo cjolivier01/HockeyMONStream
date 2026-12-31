@@ -109,6 +109,10 @@ def main(arguments):
     record = record_of(mode, ten, cameras) if application else record_of("on", True, cameras)
     if fault == "other_record":
         record = record_of("on", True, cameras) if application else record_of("off", False, cameras)
+    if fault == "auto_ten" and application and mode == "auto":
+        # The cameras' own precision taken for ten bits: the record of an application that stitched a game of
+        # eight-bit cameras at ten.
+        record = record_of("auto", True, 10)
 
     # The frame the game's rink mask keeps, and whether this launch holds its precision to it.
     frame = (settings.get("rink") or {}).get("mask_frame") or {}
@@ -205,6 +209,8 @@ def main(arguments):
         if fault == "gap" and index == 2 or fault == "pair_before_mask" and again and index == 0:
             continue
         moment = first + round((index + (2 if fault == "late" else 0)) * period)
+        if fault == "uneven" and index == 5:
+            moment += 2_000_000
         print("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (index, moment), flush=True)
         said += 1
         time.sleep(told["pace"])
@@ -222,6 +228,11 @@ def main(arguments):
     print("HSTREAM_AMD_COMPLETE frames=%d%s" % (counted, observed), flush=True)
     if fault != "claim_left":
         claim.unlink()
+    if fault == "process_left":
+        # A process of the launch's session that outlives it by a few seconds, with none of its pipes.
+        import subprocess
+        subprocess.Popen(["sleep", "4"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
     return 3 if fault == "status" else 0
 
 
