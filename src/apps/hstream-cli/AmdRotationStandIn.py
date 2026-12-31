@@ -26,7 +26,8 @@ pending in the application's words, ends a run that is stopped in a mask, and ha
 saved output of another rotation, on the panorama's line too.
 
 ROTATION_STAND_IN is JSON: `role` (`launcher`, `one` or `desk`), `fault` (a name or null), `pace` (seconds
-between two pairs), `mask` (seconds a rotation's mask takes).
+between two pairs), `mask` (seconds a rotation's mask takes), and `input` (a file: a run keeps there every
+line of its input).
 """
 
 import json
@@ -578,6 +579,9 @@ class Playback:
 
     def read(self):
         for line in sys.stdin:
+            if self.launch.told.get("input"):
+                with open(self.launch.told["input"], "a") as heard:
+                    heard.write(line)
             self.commands.put(line.rstrip("\n"))
         self.commands.put(None)
 
