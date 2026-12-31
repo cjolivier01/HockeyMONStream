@@ -638,6 +638,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/CalibrationLaunch.h",
     "amd_sides/DetectionBenchmark.h",
     "amd_sides/BenchmarkLaunch.h",
+    "amd_sides/PromptLaunch.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -4188,4 +4189,21 @@ py_test(
     ],
     main = "AmdCalibrationCaseTest.py",
     imports = ["."],
+)
+
+# The prompts of a calibration by the one application for AMD (docs/gpu-backend-one-application-plan.md, unit
+# 30f). Their source is a side like the others, taken by the glob of HSTREAM_AMD_SIDES_SRCS.
+
+# What the start-up reads of a calibration's prompts, on plain inputs: which values of a variable ask, which
+# prompts a launch is asked row by row, who owns the calibration a launch makes in each of the
+# configurator's ways, what is read of a resolved launch, and the words of the refusal. No game, no launch
+# and no GPU.
+cc_test(
+    name = "amd_prompt_launch_test",
+    size = "small",
+    srcs = ["amd_sides/PromptLaunchTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
