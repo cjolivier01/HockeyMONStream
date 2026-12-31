@@ -440,6 +440,20 @@ struct SeenCalibration {
   bool solves = false;
   // A rink mask is made.
   bool masks = false;
+  // The saved alignment is framed again (unit 30g, ViewEditLaunch.h): a saved request to do so is played,
+  // or the configurator stages one itself on a calibration that is complete, for a view that is not the
+  // one the layers below the line give (the width a line names, at the maps' own width too) or for saved
+  // maps of other limits than the launch's. No stage of a solve runs; a mask is made where the line makes one.
+  bool reframes = false;
+  // The saved maps are of another canvas width than the launch's settings ask for.
+  bool other_canvas = false;
+  // The launch makes the alignment for that width alone: on a game that saves no state of its calibration
+  // the configurator stages no request, finds the maps not the launch's and solves.
+  bool solves_for_the_canvas = false;
+  // On a calibration that is complete whose maps are of another width: the choice of the solve that is not
+  // the layers' own (LaunchAgainstItsLayers::other_solve). The configurator then stages no view edit, and
+  // the stitcher would make the alignment again from its input: a solve, which stays a later part's.
+  std::string other_solve;
   // The application calibrates in the graph the launch asks for, which it then keeps or makes again, and
   // not in passes of their own before that graph: every calibration but one whose mask is of a selected
   // time, and a completion a desktop asks for of a game that needs none.
@@ -451,7 +465,7 @@ struct SeenCalibration {
   bool another_reference = false;
 
   bool Calibrates() const {
-    return solves || masks || in_its_own_graph;
+    return solves || masks || reframes || in_its_own_graph;
   }
 };
 
@@ -592,11 +606,26 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 
 // Why a launch is not opened yet for the calibration the start-up sees it make, as the words of a refusal;
 // nothing where this unit opens it. Each is a later part's of the plan's unit 30:
-//   - a view edit that is pending (the saved request, or a calibration pending from the stage `canvas`),
-//     and saved maps of another canvas width than the launch's settings ask for, for which the
-//     configurator publishes such a request (30b). The width is asked of every launch whose game has
-//     maps, one that makes its alignment again included: no launch of the one application has made a
-//     calibration at another canvas than the saved one's (ChoiceIsNotTheSavedCalibrations has the rule);
+//   - a view edit that is not this launch's to play (unit 30g opens the one that is; ViewEditLaunch.h): a
+//     saved request on a line of another reference or on one that names the canvas width; a request that
+//     does not read, whose owner is not the launch's, whose settings the library would not frame, or one of
+//     whose tools is missing; a request whose alignment's files are not there; and a calibration pending
+//     from the stage `canvas` with no request. A forced line of a game with a request is no view edit: the
+//     configurator cancels the request and the launch is a forced solve's;
+//   - a view edit the configurator would stage itself (a view that is not the layers' below the line, or
+//     saved maps of other limits than the launch's, on a calibration that is complete: ViewEditLaunch.h,
+//     LaunchAgainstItsLayers) where the saved calibration is no source of one as far as the start-up reads
+//     (CompleteCalibrationIsNoSource), where a file of its alignment is missing, where the launch's settings
+//     are ones the library does not frame, where a tool is missing, and where the launch names no width
+//     limit over maps made under one: the whole canvas, which no launch of the one application has framed;
+//   - saved maps of another canvas width on a launch that makes its alignment again for another reason: a
+//     forced line, a line of another reference, a pending calibration (no launch of the one application
+//     has made such a calibration, and a line's other reference with another width ends failed behind its
+//     solve), and a launch one of whose choices of the solve is not the layers' own: the configurator
+//     stages no view edit for it, and the stitcher makes the alignment again from its input under an owner
+//     it reserves: A SOLVE, NOT A VIEW EDIT (two launches showed it as far as the optimizer). On a game
+//     that saves no state the launch makes the alignment again at that width
+//     (SeenCalibration::solves_for_the_canvas);
 //   - an archive or a preview on a launch that calibrates in the graph it asks for (30b): the passes of a
 //     mask of a selected time discard, and the launch's own graph is then a saved game's playback;
 //   - a scoreboard that is drawn or read at saved corners on a launch that makes the alignment (30d): a new

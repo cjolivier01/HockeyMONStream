@@ -55,6 +55,7 @@
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PromptLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ViewEditLaunch.h"
 
 namespace hm::application::amd {
 namespace {
@@ -752,6 +753,20 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
       seen.masks = true;
       seen.why = why;
     };
+    // A reframe: no stage of a solve, and a mask where the line makes one.
+    const auto reframe = [&](const std::string& why) {
+      seen.reframes = true;
+      seen.masks = makes_mask;
+      seen.why = why;
+    };
+    // Whether the saved maps are of another canvas width than the launch asks for.
+    {
+      hm::program::ProgramLaunchConfig read;
+      read.game = launch.game;
+      read.configuration = launch.configuration;
+      const auto canvas = hm::program::SavedProgramCanvasMatchesLaunch(read);
+      seen.other_canvas = canvas.ok() && !*canvas;
+    }
     // The saved state of a calibration, where the game has one: a desktop and the AMD launcher write it,
     // under an owner. The application, as on NVIDIA, writes none for a first solve of its own whose line
     // names no owner and whose reference is the recording's beginning: such a game's calibration is its
@@ -820,7 +835,33 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
       const auto inputs = hm::program::InspectSavedProgramCalibrationInputs(launch.game, launch.saved);
       if (!inputs.ok())
         return inputs.status();
-      if (!inputs->has_sources) {
+      // What the configurator makes of the launch against the layers below its line, on a calibration saved as
+      // complete (ViewEditLaunch.h): asked before the game's files, as the configurator asks it. A line of
+      // another reference is a calibration from its input before that.
+      const bool requested = hm::stitching::HasStitchingReframeIntent(launch.saved);
+      LaunchAgainstItsLayers compared;
+      ViewOfALaunch view = ViewOfALaunch::kPlayed;
+      if (*status == "complete" && !another_reference && !requested) {
+        compared = CompareLaunchWithItsLayers(launch);
+        if (compared.read)
+          view = ViewTheConfiguratorMakes(compared, seen.other_canvas);
+      }
+      if (requested) {
+        // A saved request to frame the alignment again: whether it is this launch's to play, and that its
+        // alignment is there, is asked where a later part's calibrations are (CalibrationOfALaterPart).
+        reframe("a view edit is pending: the saved request to frame the alignment again");
+      } else if (view == ViewOfALaunch::kFramedAgain) {
+        // The configurator stages a view edit itself. Whether the saved calibration is a source of one, and
+        // that its files are there, is asked where a later part's calibrations are.
+        if (compared.other_view)
+          reframe("a view edit the configurator stages: " + *compared.other_view);
+        else if (compared.width != compared.own_width)
+          reframe(
+              "a view edit the configurator stages: the width limit: the launch's " + std::to_string(compared.width) +
+              ", the layers' " + std::to_string(compared.own_width));
+        else
+          reframe("a view edit the configurator stages: the saved maps are of other limits than the launch's");
+      } else if (!inputs->has_sources) {
         solve("no saved cameras");
       } else if (!inputs->has_alignment) {
         solve("a file of the alignment is missing");
@@ -837,6 +878,17 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
       } else if (stated && *status != "pending" && *status != "complete") {
         // A game without a saved state has no status and is calibrated by its files.
         solve("status " + (status->empty() ? std::string("none") : *status));
+      } else if (seen.other_canvas && stated) {
+        // A calibration that is complete whose maps are not the launch's and for which no view edit is
+        // staged: a choice of the solve is not the layers' own (or the settings did not read), and the
+        // stitcher would make the alignment again from its input.
+        if (compared.other_solve)
+          seen.other_solve = *compared.other_solve;
+        solve("the saved maps are of another canvas width than the launch asks for");
+      } else if (seen.other_canvas && !stated) {
+        // A game that saves no state: the configurator stages nothing, and the maps are not the launch's.
+        seen.solves_for_the_canvas = true;
+        solve("the saved maps are of another canvas width than the launch asks for");
       } else if (makes_mask) {
         // By the mask's file and its time, as the configurator decides it: what the saved state says of
         // the mask beside a mask that is there does not make one (the header has the two ways it comes).
@@ -855,7 +907,7 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
     }
     // A mask of a selected time is made in passes of their own, and so is the alignment before it.
     const bool passes = seen.masks && *time != "auto";
-    seen.in_its_own_graph = seen.solves || seen.masks ? !passes : completion_asked;
+    seen.in_its_own_graph = seen.solves || seen.masks || seen.reframes ? !passes : completion_asked;
     if (seen.why.empty() && completion_asked)
       seen.why = "a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)";
   } catch (const std::exception& error) {
@@ -1012,22 +1064,64 @@ std::optional<std::string> CalibrationOfALaterPart(
     bool managed) {
   const std::string name = launch.game.filename().string();
   try {
-    // A saved request to frame the alignment again, or a calibration left pending at that stage.
-    if (hm::stitching::HasStitchingReframeIntent(launch.saved) ||
-        hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "canvas")
-      return "calibrating: the saved stitching calibration of " + name + " is not complete (a view edit is pending)";
-    // Saved maps of another canvas width: where the alignment is kept the configurator would publish a
-    // request to frame it again, and no launch has made a calibration again at another canvas than the
-    // saved one's. Asked of every launch whose game has maps (ChoiceIsNotTheSavedCalibrations has the rule).
-    {
-      hm::program::ProgramLaunchConfig read;
-      read.game = launch.game;
-      read.configuration = launch.configuration;
-      const auto canvas = hm::program::SavedProgramCanvasMatchesLaunch(read);
-      if (canvas.ok() && !*canvas)
-        return "calibrating: the AMD launcher would calibrate " + name + " before it plays " +
-            (line.calibration_only ? "its stitched panorama" : "Program") +
-            " (the saved maps are of another canvas width)";
+    // A view edit (unit 30g, ViewEditLaunch.h). A saved request to frame the alignment again is played
+    // where it is this launch's and its alignment is there; a calibration left pending at the stage that
+    // frames with no request is no launch's yet.
+    if (hm::stitching::HasStitchingReframeIntent(launch.saved)) {
+      if (auto refused = SavedViewEditNotOpened(
+              launch, line, seen.another_reference, TheLaunchNames(launch.configuration, "stitching.max_output_width")))
+        return refused;
+      // A forced line cancels the request and makes the alignment again whole: its files are a solve's.
+      const auto inputs = hm::program::InspectSavedProgramCalibrationInputs(launch.game, launch.saved);
+      if (!line.forced && (!inputs.ok() || !inputs->has_sources || !inputs->has_alignment))
+        return "calibrating a game whose view edit is pending: " + name +
+            " saves a request to frame its alignment again, and " +
+            (inputs.ok() ? std::string("its saved cameras or a file of that alignment are missing")
+                         : std::string(inputs.status().message()));
+    } else if (
+        hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "canvas") {
+      return "calibrating: the saved stitching calibration of " + name +
+          " is not complete (it is pending from the stage that frames, with no request to frame its alignment again)";
+    } else if (seen.reframes) {
+      // A view edit the configurator stages itself (ViewEditLaunch.h): the saved calibration has to be a
+      // source of one, with its files there, the launch's settings ones the library frames, a width limit
+      // where the maps were made under one, and a reframe's tools there.
+      const std::string head = "calibrating for a view that is not the game's own: the saved alignment of " + name +
+          " would be framed again (" + seen.why + "), and ";
+      const auto inputs = hm::program::InspectSavedProgramCalibrationInputs(launch.game, launch.saved);
+      if (!inputs.ok() || !inputs->has_sources || !inputs->has_alignment)
+        return head +
+            (inputs.ok() ? std::string("its saved cameras or a file of that alignment are missing")
+                         : std::string(inputs.status().message()));
+      if (const auto none = CompleteCalibrationIsNoSource(launch.saved))
+        return head + *none;
+      const ViewEditSettings settings = ReadViewEditSettings(launch.Restored().values, launch.saved);
+      if (const auto unframed = ViewEditNotFramed(settings))
+        return head + *unframed;
+      if (seen.other_canvas) {
+        const auto width = hm::program::ResolveCalibrationMaxWidth(launch.configuration);
+        if (width.ok() && *width == 0)
+          return head +
+              "the launch names no width limit where the saved maps were made under one: the whole canvas, "
+              "which no launch of the one application has framed";
+      }
+      if (auto tool = ViewEditToolMissing(settings))
+        return tool;
+    }
+    if (seen.other_canvas && !seen.reframes && !seen.solves_for_the_canvas) {
+      // A launch that makes its alignment again for another reason: no launch has made a calibration at
+      // another canvas than the saved one's on such a line (ChoiceIsNotTheSavedCalibrations has the rule),
+      // and a line's other reference with another width ends failed behind its solve. A forced line of a game
+      // with a request among them, where the request's width is not the maps'; and the launch one of whose
+      // choices of the solve is not the layers' own: a solve, not a view edit.
+      return "calibrating: the AMD launcher would calibrate " + name + " before it plays " +
+          (line.calibration_only ? "its stitched panorama" : "Program") +
+          " (the saved maps are of another canvas width)" +
+          (seen.other_solve.empty()
+               ? std::string()
+               : ": a choice of the solve is not the one the layers below the line give (" + seen.other_solve +
+                   "), so the configurator stages no view edit and the stitcher would make the alignment again "
+                   "from its input, under an owner it reserves: a solve, not a view edit");
     }
     // A saved frame plan, whole: a launch that solves, that names another reference, or that names a count
     // of the command line's rank that is not the plan's number of pairs.
@@ -1091,6 +1185,11 @@ std::optional<std::string> CalibrationOfALaterPart(
     // refused by name where it has none (PromptLaunch.h).
     if (auto refused = PromptedCalibrationNotOpened(launch, line, seen))
       return refused;
+    // A view framed again under outputs, in passes or in the launch's own graph, is not played yet.
+    if (seen.reframes && writes_or_shows)
+      return "framing a saved alignment again with an archive or a preview on the line: " + name +
+          " would be framed again (" + seen.why +
+          ") before the launch that writes or shows; no launch of the one application has framed a view under outputs";
     if (seen.in_its_own_graph && writes_or_shows)
       return "calibrating in the graph that plays, with an archive or a preview on it: " + name +
           " would be calibrated in the launch's own graph (" + seen.why + ")";
@@ -1104,8 +1203,9 @@ std::optional<std::string> CalibrationOfALaterPart(
         return "calibrating before a recording's replay: " + name +
             " would be calibrated before the launch that replays (" + seen.why + ")";
     }
-    if (!line.calibration_only && seen.solves) {
-      // A new alignment is a new stitched output, and the corners a game has saved are of the output it
+    if (!line.calibration_only && (seen.solves || seen.reframes)) {
+      // A new alignment is a new stitched output, and so is a view framed again, and the corners a game has
+      // saved are of the output it
       // replaces: the configurator retires them, and a launch that draws or reads the board then asks for
       // them at its first picture. Whether the launch draws or reads a board is the launcher's own question,
       // asked of the launch with the saved corners and without them: a game without corners is refused by
@@ -1129,9 +1229,10 @@ std::optional<std::string> CalibrationOfALaterPart(
         if (!without.ok())
           return "a Program launch the AMD launcher refuses: " + std::string(without.status().message());
         if (*without)
-          return "selecting the scoreboard's corners: the launch draws or reads a scoreboard, and the new alignment "
-                 "of " +
-              name + " retires the corners the game has saved (" + seen.why + ")";
+          return "selecting the scoreboard's corners: the launch draws or reads a scoreboard, and " +
+              (seen.reframes && !seen.solves ? "the view of " + name + " framed again"
+                                             : "the new alignment of " + name) +
+              " retires the corners the game has saved (" + seen.why + ")";
       }
     }
   } catch (const std::exception& error) {

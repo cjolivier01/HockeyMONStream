@@ -56,6 +56,7 @@ PromptedCalibration ReadPromptedCalibration(const ProgramLaunch& launch, const S
   PromptedCalibration made;
   made.solves = seen.solves;
   made.masks = seen.masks;
+  made.reframes = seen.reframes;
   try {
     const YAML::Node& document = launch.Restored().values;
     const auto backend =

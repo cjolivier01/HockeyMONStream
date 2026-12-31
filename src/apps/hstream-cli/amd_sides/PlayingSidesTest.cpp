@@ -3673,10 +3673,15 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
          "max-canvas-dimension-applied=0\n";
   opened(playback, "a game whose maps' record reads, at the canvas the maps are of");
   std::ofstream(account) << "stitching: {max_output_width: 1024}\n";
+  // The game's calibration names no selection of its control points, so it was made with the old one, which
+  // is not the launch's: the configurator stages no view edit for the width and the stitcher would solve.
   refused_for(
       playback,
       "calibrating: the AMD launcher would calibrate saved before it plays its stitched panorama (the saved maps are "
-      "of another canvas width)",
+      "of another canvas width): a choice of the solve is not the one the layers below the line give (the control "
+      "points' selection: the launch's quality-coverage, the layers' legacy), so the configurator stages no view "
+      "edit and the stitcher would make the alignment again from its input, under an owner it reserves: a solve, not "
+      "a view edit",
       "a narrower canvas by the account's settings");
   fs::remove(account);
   WriteGame(game, kCompleteSettings);
@@ -6388,12 +6393,21 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       replaced("invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e", "invalidation_id: ''"),
       "no owner",
       "an empty owner");
-  // A view edit that is pending is a later part's of the unit, on a forced line too.
-  uncalibrated(complete + "    reframe: {requested: true}\n", "a view edit is pending", "a view edit that is pending");
+  // A view edit (unit 30g): a saved request that does not read is refused by name; a forced line plays no
+  // request, which the configurator cancels, and is a forced solve's; a calibration pending from the stage
+  // that frames with no request is no launch's.
+  WriteGame(game, complete + "    reframe: {requested: true}\n");
   refused_for(
-      with({"--force-reconfigure"}),
-      "calibrating: the saved stitching calibration of saved is not complete (a view edit is pending)",
-      "a forced calibration of a game with a view edit pending");
+      with({"--start-time=1", "-t=0.251"}),
+      "calibrating a game whose view edit is pending: saved saves a request to frame its alignment again "
+      "(hstream_ui.stitching_calibration.reframe), and the request does not read: Invalid or unsupported stitching "
+      "reframe intent",
+      "a saved request that does not read");
+  opened(with({"--force-reconfigure"}), "a forced line of a game with a request: the request is cancelled, not played");
+  uncalibrated(
+      replaced("    status: complete\n", "    status: pending\n    stale_from: canvas\n"),
+      "it is pending from the stage that frames, with no request to frame its alignment again",
+      "a calibration pending from the stage that frames, with no request");
   calibrated(replaced("    right: [GX010106.MP4]\n", "    right: []\n"), "no right camera");
   calibrated(
       replaced("frame_offsets: {left: 1.062687, right: 0}", "frame_offsets: {left: 1.062687}"),
