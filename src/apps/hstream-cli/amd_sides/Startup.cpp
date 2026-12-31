@@ -35,8 +35,8 @@
 //      one of the configuration's directory), the start (`playback.start_seconds` of the launch's
 //      configuration) and a limit (none);
 //    - the launcher's parser reads the line as a stitched playback into `FAKE` alone, with no window;
-//    - the process's environment asks for no managed run and names no runner of the launcher's; what it
-//      says of a calibration is item 12's;
+//    - the process's environment asks for no managed run (but item 14's job) and names no runner of the
+//      launcher's; what it says of a calibration is item 12's;
 //    - the game is a directory under the games' root whose settings, where it has any, read as a map,
 //      looked at without a lock and without creating anything. A saved calibration that says `complete`
 //      names its owner. A game the application calibrates first is calibrated (item 12).
@@ -828,11 +828,11 @@ std::optional<std::string> Playback(
   // is no line. The calibration's owner in the environment is the launcher's fence and not the
   // application's, which takes the owner from its line alone and drops an inherited one: a line with the
   // variable is one both read alike only where `--clean-expected-invalidation-id` names the same owner, as
-  // a desktop's line does. A managed run publishes what it wrote and is Program's alone, which publishes
-  // its archives or, for the telemetry alone, its database (RecordingLaunch.h reads the run's manifest for
-  // which). Nor is this launch one that names a runner of the launcher's: the launcher says a record of
-  // its own for the shared graph and refuses any other name (program/ProgramRunner.h), and the application
-  // has no runner to choose.
+  // a desktop's line does. A managed run publishes what it wrote and is Program's, which publishes its
+  // archives or, for the telemetry alone, its database (RecordingLaunch.h reads the run's manifest for
+  // which), or the stitched-only job's (JobLaunch.h). Nor does this launch name a runner of the launcher's:
+  // the launcher says a record of its own for the shared graph and refuses any other name
+  // (program/ProgramRunner.h), and the application has no runner to choose.
   const char* pending = std::getenv("HSTREAM_CALIBRATION_PENDING");
   const bool completion_asked = pending && std::strcmp(pending, "1") == 0;
   if (pending && *pending && std::strcmp(pending, "0") != 0 && !completion_asked)
