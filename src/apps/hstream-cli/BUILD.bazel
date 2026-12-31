@@ -5040,6 +5040,157 @@ py_test(
     main = "AmdWindowLineCaseTest.py",
 )
 
+# The desktop's main window's line, where it calibrates (docs/gpu-backend-one-application-plan.md, unit 30i).
+
+# The window's lines that calibrate, as cases (AmdWindowCalibrationCases.py), by the AMD launcher: the main
+# window's Play of a game it has still to calibrate, as a desktop that embeds no window writes it and under
+# the embedded windows, with the leveling and the crop asked and answered; Stitching Calibration mode of such
+# a game under the windows; Restart Stage of the calibrated game; and the Play with the precision's box at
+# eight bits, which the launcher calibrates at ten bits and the application refuses before the game is
+# claimed. Each line is built from the list of the window's words for a calibration the window has still to
+# make, on a game staged as a desktop left one for such a launch (the kept records, amd_cases/window_records),
+# and has no limit of time. A case can be named alone.
+HSTREAM_AMD_WINDOW_CALIBRATION_SRCS = HSTREAM_AMD_PROMPT_SRCS + [
+    "AmdPauseCommandCases.py",
+    "AmdWindowCalibrationCases.py",
+    "amd_sides/WindowLine.py",
+]
+
+# The kept records of the window's launches that calibrate: what a desktop gave its runner for one state.
+HSTREAM_AMD_WINDOW_RECORDS = glob(["amd_cases/window_records/*.yaml"])
+
+py_test(
+    name = "amd_window_calibration_cases_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_WINDOW_CALIBRATION_SRCS,
+    args = [
+        "$(location :hstream-cli)",
+        "$(location //scripts:reference_run_user_config.yaml)",
+    ],
+    data = [
+        ":hstream-cli",
+        "//configs:baseline.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+        "//scripts:reference_run_user_config.yaml",
+    ] + HSTREAM_AMD_WINDOW_RECORDS,
+    env_inherit = HSTREAM_AMD_PROMPT_ENV,
+    imports = ["."],
+    main = "AmdWindowCalibrationCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role.
+py_test(
+    name = "amd_window_calibration_cases_one_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_WINDOW_CALIBRATION_SRCS,
+    args = [
+        "$(location :hstream-cli-one)",
+        "$(location //scripts:reference_run_user_config.yaml)",
+        "--one",
+        "--launcher=$(location :hstream-cli)",
+    ],
+    data = [
+        ":hstream-cli",
+        ":hstream-cli-one",
+        "//configs:baseline.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+        "//scripts:reference_run_user_config.yaml",
+    ] + HSTREAM_AMD_WINDOW_RECORDS,
+    env_inherit = HSTREAM_AMD_PROMPT_ENV,
+    imports = ["."],
+    main = "AmdWindowCalibrationCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves against a stand-in program that takes the window's line as each of the two programs
+# does, and against the same program doing one thing wrong; and the lines the cases launch against the
+# window's list: no GPU, no recording and no backend. The stand-in in the application's role refuses a line
+# for a key the start-up's two tables of a launch that calibrates do not hold, and the tables are read from
+# their headers: a word the window's line gains, whose key no table holds, fails this test.
+py_test(
+    name = "amd_window_calibration_case_test",
+    timeout = "long",
+    srcs = HSTREAM_AMD_WINDOW_CALIBRATION_SRCS + [
+        "AmdCalibrationStandIn.py",
+        "AmdPromptStandIn.py",
+        "AmdWindowCalibrationCaseTest.py",
+        "AmdWindowCalibrationStandIn.py",
+        "amd_sides/WindowTables.py",
+    ],
+    data = [
+        "amd_sides/CalibrationLaunch.h",
+        "amd_sides/WindowCalibration.h",
+        "//configs:baseline.yaml",
+    ] + HSTREAM_AMD_WINDOW_RECORDS,
+    imports = ["."],
+    main = "AmdWindowCalibrationCaseTest.py",
+)
+
+# The kept records of the main window's launches that calibrate (amd_cases/window_records: what a desktop gave
+# its runner for one state, written down by AmdWindowRecorder.py and kept in its normal form), held to the
+# window's list and its builder, and the recorder itself on a launch made up in the test: a record holds
+# nothing of the session it was made in, the builder makes each record's line from the record's state word for
+# word, the builder's environment is the record's, and the start-up's tables hold every key a record's line
+# names. It runs the recorder and nothing else.
+py_test(
+    name = "amd_window_calibration_record_test",
+    size = "small",
+    srcs = [
+        "AmdWindowCalibrationRecordTest.py",
+        "AmdWindowRecorder.py",
+        "amd_sides/WindowLine.py",
+        "amd_sides/WindowTables.py",
+    ],
+    args = [
+        "$(location amd_sides/WindowCalibration.h)",
+        "$(location amd_sides/CalibrationLaunch.h)",
+        "$(location //configs:baseline.yaml)",
+    ],
+    data = [
+        "amd_sides/CalibrationLaunch.h",
+        "amd_sides/WindowCalibration.h",
+        "//configs:baseline.yaml",
+    ] + HSTREAM_AMD_WINDOW_RECORDS,
+    imports = [
+        ".",
+        "amd_sides",
+    ],
+    main = "AmdWindowCalibrationRecordTest.py",
+)
+
+# The same records made again by a desktop, and compared: for each record a game of the test's own with the
+# first recording of each camera, the desktop's own test program on it offscreen with the recorder as its
+# runner, and the launch the desktop makes held to the kept record, word for word, variable for variable and
+# setting for setting. No GPU and no display. HSTREAM_AMD_TEST_DESKTOP names the desktop's built test program
+# (//src/apps/hstream-ui:hstream_ui_test, which is no data of a rule of this package), with the desktop and the
+# launcher beside it; HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID the game whose cameras the records are of.
+py_test(
+    name = "amd_window_calibration_recorded_test",
+    timeout = "long",
+    srcs = [
+        "AmdWindowCalibrationRecorded.py",
+        "AmdWindowRecorder.py",
+    ],
+    data = HSTREAM_AMD_WINDOW_RECORDS,
+    env_inherit = [
+        "HM_CONFIG_ROOT",
+        "HM_GAME_DIR",
+        "HSTREAM_AMD_TEST_DESKTOP",
+        "HSTREAM_AMD_TEST_GAME_ID",
+    ],
+    imports = ["."],
+    main = "AmdWindowCalibrationRecorded.py",
+    tags = [
+        "amd-only",
+        "local",
+        "manual",
+    ],
+    target_compatible_with = AMD_ONLY,
+)
+
 # The scoreboard of the one application for AMD (docs/gpu-backend-one-application-plan.md, unit 30d).
 
 # What the start-up reads of a launch's scoreboard before the game is claimed (amd_sides/ScoreboardLaunch.h),

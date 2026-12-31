@@ -1,0 +1,526 @@
+#!/usr/bin/env python3
+"""The desktop's main window's lines that calibrate, for the AMD launcher and for the one application.
+
+    AmdWindowCalibrationCases.py CLI SNAPSHOT [--one --launcher=LAUNCHER] [CASE...]
+
+CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build) or, with `--one`, the one
+application (`hstream-cli-one`). SNAPSHOT, LAUNCHER and the environment are the calibration's cases' own
+(AmdCalibrationCases.py), and so is each case's game: a private recording that holds the two cameras and
+nothing else, made of links.
+
+Each case launches one line as the desktop's main window writes it for a calibration it has still to make,
+word for word and in the window's order, with the variables the window gives its runner: the lines are built
+from the list of the window's words (amd_sides/WindowLine.py), which a test holds to the window's source in
+the places it reads, with every control at the value the game resolves. The desktop is not started. Before it
+launches, the window plans the calibration itself: it makes the calibration's owner, invalidates what the game
+holds, writes the solve's inputs and the cameras' optics as it read them into the game's settings, publishes
+the game pending under that owner from the plan's stage with the two numbers it holds the calibration to, and
+cleans for the owner in its own process. A case stages its game so (`staged`): the settings a desktop left
+for such a launch, which are a kept record's (amd_cases/window_records, written down by AmdWindowRecorder.py
+from a desktop whose operator had switched the scoreboard off; amd_window_calibration_record_test holds the
+list's builder to each record's line), with the first recording of each camera, and the calibration pending
+under an owner of the case's own. The records are of one pair of cameras: the cases' recording is that pair's.
+
+    new_discard     Play of a game the window has still to calibrate, as a desktop that embeds no window
+                    writes it with Render off and nothing on: Program into the sink that discards. The
+                    window's line asks the leveling and the crop (the baseline's two switches); each is asked
+                    once and answered, the calibration is made in passes of its own with the baseline's mask of
+                    a selected time, and Program plays
+    new_preview     the same Play under the embedded windows with Render on and the DriveGPT database off: the
+                    passes discard whatever the line's sinks are, so the prompts are asked as into the sink
+                    that discards, and the launch's own graph is then a calibrated game's playback under the
+                    preview
+    new_stitched    Stitching Calibration mode of such a game under the embedded windows, with the two dialogs
+                    switched off: the panorama's line with the group and the count; the alignment is made
+                    in the launch's own graph, which is made again behind it, and the stitched picture plays
+    restart         Restart Stage, which the window forces for a run in Stitching Calibration mode alone. A
+                    game calibrated in that mode by a desktop that embeds no window, with Render off (the
+                    panorama's line into the sink that discards, the leveling and the crop asked and
+                    answered), is calibrated again by the window's forced line under a new owner. The leveling
+                    is asked and answered as before, and the crop is then not asked: the game holds that
+                    geometry as reviewed
+    eight_bits      `new_discard` with the precision's box at eight bits: the launcher calibrates at ten bits
+                    whatever the key says and plays; the application refuses the line before the game is
+                    claimed, by the key's name, and the game is as it was
+    sensors         `new_discard` with the cameras synchronized by their motion sensors alone. Two recordings
+                    whose sensors give no offset, as the cases' recording's give none, end the launch in the
+                    stitching library's words, with a failed status, before anything of a calibration is made:
+                    no prompt is asked, no pair is played, and the game stays pending under the window's
+                    owner. Recordings whose sensors give one are calibrated and played, synchronized by them
+
+A launch has no limit of time, as the window's has none: a case stops it with the window's own `q` once its
+pairs have come. The window's variable of its own process names the launch's parent, as either program
+requires: the case's process. What both programs are held to alike is written once; where the answer is one
+program's own, the case names what each says (ANSWERS).
+
+What a case's line leaves out of the window's is one variable (LEFT_OUT): the directory of the scoreboard
+layout's frame, which the window gives every launch and for which a launch that calibrates first is refused
+until the first picture behind a calibration is played with it. No case is a desktop, so none hands the launch
+a claim of the game, and none is a managed run.
+
+It needs HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID for the recording the cases' games are made of,
+HSTREAM_AMD_TEST_START_SECONDS, and PyYAML. Every preview draws into no window, and the default sound device
+of a launch is one that plays nothing. With HSTREAM_AMD_TEST_LOGS, a directory, what each launch printed is
+kept there.
+
+amd_window_calibration_case_test plays every case against a stand-in program
+(AmdWindowCalibrationStandIn.py): no GPU.
+"""
+
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import time
+import traceback
+import uuid
+
+import yaml
+
+import AmdCalibrationCases as calibration
+import AmdPromptCases as prompts
+from AmdPromptCases import CROP, CROPPED, LEVEL, LEVELED, Operator
+
+
+def module(name, directory=""):
+    """A file beside this one, loaded once."""
+    if name not in module.loaded:
+        spec = importlib.util.spec_from_file_location(name, Path(__file__).parent / directory / (name + ".py"))
+        module.loaded[name] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module.loaded[name])
+    return module.loaded[name]
+
+
+module.loaded = {}
+
+# The window's words (amd_sides/WindowLine.py), and the reader of a launch that can be told to stop
+# (AmdPauseCommandCases.py).
+window = module("WindowLine", "amd_sides")
+
+
+def launches():
+    return module("AmdPauseCommandCases")
+
+
+CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", "sensors"]
+
+# How many pairs a launch has reported, after its preview's first picture where it shows one, when it is told
+# to stop.
+STOPPED_AFTER = 30
+
+# What each program says where the answer is one program's own.
+#   eight_bits  the window's line of a game it has still to calibrate with the precision's box at eight bits:
+#               the launcher calibrates at ten bits whatever the key says and plays the line (None); the
+#               application's start-up refuses it before the game is claimed, with status 78 and one line,
+#               these words in it
+#   restart_owner
+#               the owner a forced line of the window's leaves the calibration under: the window names an
+#               owner it made for the Restart, and a forced calibration is saved under an owner the program
+#               makes (`new`), as every forced line's is, or under the window's (`kept`)
+#   sensors_status
+#               the status a launch ends with whose cameras' sensors give no offset, the method being the
+#               sensors alone: the stitching library's refusal, as each program's own end
+REFUSED_AT_THE_START = "The AMD application does not yet support %s (hm::application::StartUp)"
+EIGHT_BITS = ("calibrating at eight bits: pipeline.hmstitcher.properties.high-bit-depth switches the stitch's ten "
+              "bits off, and the application makes a calibration's stills and the frame its rink mask keeps at the "
+              "stitch's precision; the AMD launcher calibrates at ten bits whatever the key says")
+ANSWERS = {
+    "launcher": dict(eight_bits=None, restart_owner="new", sensors_status=9),
+    "one": dict(eight_bits=EIGHT_BITS, restart_owner="new", sensors_status=9),
+}
+# The stitching library's sentence for two recordings whose sensors give no offset (ImuSynchronization.cpp).
+NO_OFFSET = "IMU correlation is weak or constant; use audio or record shared rig movement"
+
+# The kept records of the window's launches (amd_cases/window_records/NAME.yaml), and the record whose game a
+# line of each kind is staged from: Program's, and the panorama's (Stitching Calibration mode).
+RECORDS = Path(__file__).parent / "amd_cases" / "window_records"
+PROGRAMS_RECORD, PANORAMAS_RECORD = "program_archive", "stitched_archive"
+# What a case's line leaves out of the window's: the variable of the scoreboard layout's frame.
+LEFT_OUT = {"HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": "refused on a launch that calibrates first (unit 30d)"}
+
+# The settings of a game whose operator switched the scoreboard off in the window: no board is drawn or read,
+# and no timeline is kept. A line of such a game names none of the scoreboard's settings, and a launch of it
+# asks for no corners.
+NO_BOARD = dict(rink=dict(scoreboard=dict(display="none", readings=dict(layout=None, record=False))))
+# The two dialogs of a calibration, switched off in the window.
+NO_DIALOGS = dict(hstream_ui=dict(show_crop_dialog=False, show_leveling_dialog=False))
+
+
+def merged(under, over):
+    """A document with another's values over it, map by map."""
+    result = dict(under)
+    for key, value in over.items():
+        result[key] = merged(result[key], value) if isinstance(value, dict) and isinstance(result.get(key), dict) \
+            else value
+    return result
+
+
+def told(node, names):
+    """A record's settings with the names in braces given: every text of them, a key's or a value's."""
+    if isinstance(node, dict):
+        return {told(key, names): told(value, names) for key, value in node.items()}
+    if isinstance(node, list):
+        return [told(value, names) for value in node]
+    return names.get(node, node) if isinstance(node, str) else node
+
+
+def window_time(seconds):
+    """A start as the window writes one: hours, minutes and seconds, with thousandths where there are any."""
+    thousandths = round(float(seconds) * 1000)
+    whole, rest_ms = divmod(thousandths, 1000)
+    text = "%02d:%02d:%02d" % (whole // 3600, whole // 60 % 60, whole % 60)
+    return text + (".%03d" % rest_ms if rest_ms else "")
+
+
+class Line:
+    """A case's game as the window stages it for a calibration, and the window's lines on it."""
+
+    def __init__(self, context, name):
+        self.context, self.name = context, name
+        self.case = prompts.Case(context, name)
+        # The window names the structural file of its configuration root, a directory that holds the whole
+        # configuration, and names that root to its runner.
+        self.structural = Path(os.path.realpath(context.structural()))
+        assert self.structural.is_file(), (name, "the cases need the structural file", str(self.structural))
+        self.baseline = yaml.safe_load((self.structural.parent / "baseline.yaml").read_text())
+        self.points = int(self.baseline["stitching"]["control_point_limit"])
+        self.count = int(self.baseline["stitching"]["calibration_frame_count"])
+
+    def staged(self, stage="input", more=None, record=PROGRAMS_RECORD):
+        """The game as the window leaves it for the launch of a calibration it planned: the settings of the
+        kept record `record` with the first recording of each camera, the playback's start, and what `more`
+        adds (a switch the operator moved); the scoreboard switched off; the calibration pending from `stage`
+        under a new owner, with the two numbers the window holds it to. A game that was calibrated before keeps
+        what that calibration left in its settings, and is published pending again. Returns the owner."""
+        case = self.case
+        owner = str(uuid.uuid4())
+        saved = case.saved() if case.config.is_file() else {}
+        if ((saved.get("hstream_ui") or {}).get("stitching_calibration") or {}).get("status") != "complete":
+            first = {side: case.context.cameras[side][0] for side in ("left", "right")}
+            kept = yaml.safe_load((RECORDS / (record + ".yaml")).read_text())
+            saved = told(kept["settings"], {"{OWNER}": owner, "{LEFT 1}": first["left"], "{RIGHT 1}": first["right"]})
+            start = float(self.context.start)
+            saved.setdefault("playback", {})["start_seconds"] = int(start) if start == int(start) else start
+        saved = merged(saved, NO_BOARD)
+        saved = merged(saved, more or {})
+        saved.setdefault("stitching", {})["calibration_frame_count"] = self.count
+        state = saved.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})
+        state.update(status="pending", rink_mask_status="pending", stale_from=stage, artifacts_invalidated=True,
+                     invalidation_id=owner, control_points=self.points, frame_count=self.count)
+        case.state.mkdir(parents=True, exist_ok=True)
+        case.config.write_text(yaml.safe_dump(saved, sort_keys=False))
+        return owner
+
+    def settings(self):
+        """What the game resolves, by which an untouched control of the window is filled."""
+        return merged(self.baseline, self.case.saved() if self.case.config.is_file() else {})
+
+    def play(self, owner, stage="input", **switched):
+        """A state of the window for this game's calibration: its paths, its start, the owner the window
+        holds, and what the case switches. The two dialogs are as the game's settings have them."""
+        settings = self.settings()
+        ui = settings.get("hstream_ui") or {}
+        switched.setdefault("crop_dialog", bool(ui.get("show_crop_dialog", True)))
+        switched.setdefault("leveling_dialog", bool(ui.get("show_leveling_dialog", True)))
+        return window.Play(self.case.game.name, str(self.structural), start=window_time(self.context.start),
+                           pending=stage, owner=owner, control_points=self.points, frame_count=self.count,
+                           **switched)
+
+    def words(self, play):
+        return [self.context.cli, *window.words(play, self.settings(), held_back=LEFT_OUT)]
+
+    def environment(self, play):
+        """The window's environment for the launch, with a runtime cache of the case's own, a preview that
+        draws into no window and a default sound device that plays nothing."""
+        case, context = self.case, self.context
+        cache = context.directory / (self.name + "-" + context.role + "-runtime")
+        env = window.environment(play, case.root, self.structural.parent, os.getpid(), held_back=LEFT_OUT,
+                                 runtime_cache=cache)
+        if window.RUNTIME_CACHE in env:
+            cache.mkdir(exist_ok=True)
+        devices = context.directory / (self.name + "-" + context.role + "-asound.conf")
+        devices.write_text("pcm.null { type null }\n"
+                           "pcm.!default { type linear slave { pcm null format S16_LE } }\n")
+        env.update(HSTREAM_AMD_PREVIEW_OFFSCREEN="1", ALSA_CONFIG_PATH=str(devices))
+        return case.environment(env)
+
+
+def shown_channel(play):
+    """The channel the launch shows first, or nothing where it shows none."""
+    if not (play.embedded and play.render):
+        return None
+    return play.active or ("stitched" if play.calibration_mode else "program")
+
+
+class Watch:
+    """Who stands beside a launch of the window's line: the operator who answers its prompts, and the hand
+    that tells it to stop, with the window's `q`, once its playback's pairs have come."""
+
+    def __init__(self, line, play, script):
+        self.operator = Operator(line.case, script)
+        channel = shown_channel(play)
+        # The channel's first picture, under whichever request the program answers its launch's own selection.
+        self.ready = "HSTREAM_PREVIEW channel=%s status=ready " % channel if channel else None
+        self.shown = not channel
+        self.pairs, self.stopped, self.found = 0, False, None
+
+    def sees(self, text):
+        if self.operator.sees(text):
+            self.found = "prompt"
+            return True
+        if self.ready and text.startswith(self.ready):
+            self.shown = True
+        if text.startswith("HSTREAM_AMD_FRAME ") and self.shown:
+            self.pairs += 1
+        if not self.stopped and self.pairs >= STOPPED_AFTER:
+            self.stopped, self.found = True, "stop"
+            return True
+        return False
+
+    def acts(self, process, _found):
+        if self.found == "prompt":
+            self.operator.acts(process)
+            return None
+        return "q"
+
+    def steps(self):
+        return [(self.sees, self.acts)] * 20
+
+
+def launched(line, play, script=None):
+    """One launch of the window's line for `play`, its prompts answered by `script`, stopped by the window's
+    `q`. Returns the launch as the calibration's cases read one, its lines with the time each was read at, and
+    the operator."""
+    case, context = line.case, line.context
+    watch = Watch(line, play, script or {})
+    began = time.time()
+    run = launches().play(line.words(play), line.environment(play), watch.steps(), context.patience)
+    read = calibration.Run(run.code, [text for _, text in run.log], run.left)
+    # Where the cases keep a launch's output, the prompts' case keeps it a second time with each line behind
+    # the time it was read at: the times of this launch's lines.
+    case.times = ["%.6f %s" % (began + when, text) for when, text in run.log]
+    case.keep(read)
+    assert not watch.operator.problems, (line.name, "what the operator found", watch.operator.problems,
+                                         calibration.text_of(read)[-3000:])
+    return read, run.log, watch.operator
+
+
+def played(line, play, run, log, what):
+    """What a launch of the window's line that calibrated and then played is held to, by either program: it was
+    not refused, it was told to stop and ended well with no failed record, the records of a calibration's end
+    and of the playback that follows are the program's own, no pair comes before the calibration is complete,
+    the pairs are counted from the first with none left out, the first lies at the start, the channel it shows
+    said its first picture once, and the calibration is saved as complete. Returns the pairs."""
+    case, context, name = line.case, line.context, line.name
+    text = calibration.text_of(run)
+    tail = text[-3000:]
+    assert "does not yet support" not in text, (name, what, "the line was refused", tail)
+    case.ended_well(run, what)
+    assert "ERROR from" not in text and "Internal data stream error" not in text, (name, what, "an error", tail)
+    records = re.findall(r"^HSTREAM_CALIBRATION stage=(calibration|playback-restart) status=(\S+)", text, re.M)
+    assert records == context.answers["restart"], (name, what, "the restart's records", records)
+    # A graph that prepares the calibration says no pair: the first one is the playback's.
+    first = text.find("HSTREAM_AMD_FRAME ")
+    complete = text.index("HSTREAM_CALIBRATION stage=calibration status=complete")
+    assert first > complete, (name, what, "a pair was reported before the calibration was complete")
+    lines = [entry.strip() for _, entry in log]
+    pairs = [dict(word.split("=", 1) for word in entry.split()[1:]) for entry in lines
+             if entry.startswith("HSTREAM_AMD_FRAME ")]
+    frames = [(int(pair["sequence"]), int(pair["time-ns"])) for pair in pairs]
+    assert len(frames) >= STOPPED_AFTER and [sequence for sequence, _ in frames] == list(range(len(frames))), (
+        name, what, "the pairs", frames[:5], len(frames), tail)
+    start_ns = int(float(context.start) * 10**9)
+    assert 0 <= frames[0][1] - start_ns < 10**9 // 20, (name, what, "the first pair", frames[0], context.start)
+    channel = shown_channel(play)
+    ready = re.findall(r"^HSTREAM_PREVIEW channel=(\S+) status=ready ", text, re.M)
+    assert ready == ([channel] if channel else []), (name, what, "the preview's first picture", ready, channel)
+    assert not re.search(r"^HSTREAM_PREVIEW channel=\S+ status=failed ", text, re.M), (name, what, "a channel failed")
+    last = [entry for entry in lines if entry.startswith("HSTREAM_AMD_COMPLETE ")]
+    counted = "HSTREAM_AMD_COMPLETE frames=%d " % len(frames)
+    assert len(last) <= 1 and all(entry.startswith(counted) for entry in last), (
+        name, what, "the last record", last, len(frames))
+    state = case.state_saved()
+    assert state and state["status"] == "complete", (name, what, "the saved state", state)
+    return len(frames)
+
+
+def calibrated_under(line, play, owner, script, what, mask=True, asked=("leveling", "crop"), kept=True):
+    """One launch of the window's line that makes the alignment under the window's owner, its prompts
+    answered as `script` says, and plays. `asked` are the prompts the launch asks of those the script has an
+    answer for: the crop is not asked again for a geometry the game holds as reviewed. `kept` says that the
+    calibration is saved under the window's owner; a forced line's is saved under one the program makes.
+    Returns what it found."""
+    case = line.case
+    run, log, operator = launched(line, play, script)
+    frames = played(line, play, run, log, what)
+    leveling = bool(script.get("leveling"))
+    case.solved_under(run, what, leveling=leveling, mask=mask)
+    replies = [(prompt, script[prompt][0]) for prompt in asked if script.get(prompt)]
+    case.answered(run, operator, replies, what)
+    case.nothing_left(operator, what)
+    if script:
+        case.leveled(what, angles=LEVELED if leveling else None, crop=CROPPED if script.get("crop") else None)
+    if kept:
+        assert case.owner() == owner, (case.name, what, "the window's owner was replaced", owner, case.owner())
+    else:
+        assert case.owner() and case.owner() != owner, (case.name, what, "the window's owner was kept", owner)
+    record = case.record()
+    accepted = record.get("calibration-frame-diagnostics", "").partition("accepted=")[2]
+    assert len(accepted.split(",")) == line.count, (case.name, what, "the solve's pairs", record, line.count)
+    if mask:
+        frame = case.saved()["rink"]["mask_frame"]
+        assert frame["selection"] == "-00:00:01", (case.name, what, "the mask's frame", frame)
+    return dict(frames=frames, prompts=operator.prompts(), owner=owner)
+
+
+BOTH = dict(leveling=[LEVEL], crop=[CROP])
+
+
+def new_discard(line):
+    owner = line.staged()
+    play = line.play(owner, embedded=False, render=False, drivegpt=False)
+    return calibrated_under(line, play, owner, BOTH, "the window's Play of a game still to calibrate")
+
+
+def new_preview(line):
+    owner = line.staged()
+    play = line.play(owner, drivegpt=False)
+    return calibrated_under(line, play, owner, BOTH,
+                            "the window's Play of a game still to calibrate, under its windows")
+
+
+def new_stitched(line):
+    owner = line.staged(more=NO_DIALOGS, record=PANORAMAS_RECORD)
+    play = line.play(owner, calibration_mode=True)
+    return calibrated_under(line, play, owner, {}, "Stitching Calibration mode of a game still to calibrate",
+                            mask=False)
+
+
+def restart(line):
+    """Restart Stage of a run in Stitching Calibration mode: the game calibrated in that mode, and then
+    calibrated again by the window's forced line."""
+    without_a_window = dict(calibration_mode=True, embedded=False, render=False)
+    owner = line.staged(record=PANORAMAS_RECORD)
+    first = calibrated_under(line, line.play(owner, **without_a_window), owner, BOTH,
+                             "Stitching Calibration mode of a game still to calibrate, without a window", mask=False)
+    maps = line.case.maps()
+    owner = line.staged(record=PANORAMAS_RECORD)
+    play = line.play(owner, forced=True, **without_a_window)
+    # The leveling is answered as before, and the crop is then not asked: the solve is of the frames and the
+    # angles the calibration before it had, and that calibration's geometry stands in the game as reviewed.
+    again = calibrated_under(line, play, owner, BOTH, "Restart Stage of the calibrated game", mask=False,
+                             asked=("leveling",), kept=line.context.windows["restart_owner"] == "kept")
+    assert line.case.owner() != first["owner"] and line.case.maps() != maps, (
+        line.name, "the maps were not made again under another owner", line.case.owner(), first["owner"])
+    return dict(first=first["frames"], frames=again["frames"], prompts=again["prompts"],
+                owner_kept=line.case.owner() == owner)
+
+
+def eight_bits(line):
+    """The precision's box at eight bits on a line that calibrates: played by a program that calibrates at ten
+    bits whatever the key says, refused before the game is claimed by one that does not."""
+    context, case = line.context, line.case
+    owner = line.staged()
+    play = line.play(owner, embedded=False, render=False, drivegpt=False, precision="0")
+    words = context.windows["eight_bits"]
+    if words is None:
+        return calibrated_under(line, play, owner, BOTH, "the window's Play at eight bits by the box")
+    before, listed = case.listing(), sorted(path.name for path in case.game.iterdir())
+    began = time.monotonic()
+    # The operator stands by with the answers of a launch that plays: a program that does not refuse the line
+    # is then seen by its status, not by a prompt nobody answers.
+    run, log, operator = launched(line, play, BOTH)
+    lasted = round(time.monotonic() - began, 3)
+    text = calibration.text_of(run)
+    said = [entry.strip() for _, entry in log if "does not yet support" in entry]
+    assert run.code == 78, (line.name, "the status of a refused launch", run.code, text[-2000:])
+    assert said == [REFUSED_AT_THE_START % words], (line.name, "the refusal", said, words)
+    assert not any(entry.startswith("HSTREAM_AMD_FRAME ") for _, entry in log), (line.name, "a pair was played")
+    assert not operator.asked, (line.name, "a refused launch asked its operator", operator.prompts())
+    case.ended(run, 78, "the refused line")
+    assert case.listing() == before and sorted(path.name for path in case.game.iterdir()) == listed, (
+        line.name, "the refused launch changed the game")
+    return dict(played=False, refused_in_s=lasted, words=words)
+
+
+def sensors(line):
+    """The cameras synchronized by their motion sensors alone, on a line that calibrates: either the stitching
+    library's end for recordings whose sensors give no offset, alike by both programs, or a calibration that
+    is synchronized by them."""
+    context, case = line.context, line.case
+    by_sensors = dict(stitching=dict(sync_method="imu"),
+                      hstream_ui=dict(saved_calibration_inputs=dict(stitching=dict(sync_method="imu"))))
+    owner = line.staged(more=by_sensors)
+    play = line.play(owner, embedded=False, render=False, drivegpt=False, sync_method="imu")
+    what = "the window's Play with the cameras synchronized by their sensors"
+    run, log, operator = launched(line, play, BOTH)
+    text = calibration.text_of(run)
+    assert "does not yet support" not in text, (line.name, what, "the line was refused", text[-3000:])
+    if run.code == 0:
+        # Recordings whose sensors give an offset: a calibration like any other, and the method it records
+        # is the sensors.
+        frames = played(line, play, run, log, what)
+        identity = ((case.saved().get("game") or {}).get("stitching") or {}).get("source_identity") or {}
+        assert identity.get("sync_method") == "imu" and "falling back to audio" not in text, (
+            line.name, what, "synchronized by another method", identity.get("sync_method"))
+        return dict(synchronized="sensors", frames=frames)
+    said = [entry.strip() for _, entry in log if NO_OFFSET in entry]
+    assert said, (line.name, what, "the library's sentence", text[-3000:])
+    case.ended(run, context.windows["sensors_status"], what)
+    assert not any(entry.startswith("HSTREAM_AMD_FRAME ") for _, entry in log), (line.name, what, "a pair was played")
+    assert not operator.asked, (line.name, what, "a prompt was asked", operator.prompts())
+    assert not re.search(r"^HSTREAM_CALIBRATION stage=(?!input|orientation)\S+ status=", text, re.M), (
+        line.name, what, "a stage of the calibration behind its inputs", text[-3000:])
+    state = case.state_saved()
+    assert state and state["status"] == "pending" and state["invalidation_id"] == owner, (
+        line.name, what, "the game is no longer pending under the window's owner", state)
+    assert not (case.state / "stitching_generation_id").exists(), (line.name, what, "maps were made")
+    return dict(synchronized=None, status=run.code, said=said[0][:200])
+
+
+def play_case(context, name):
+    """One case, on a game of its own. Returns what it found."""
+    assert name in CASES, ("the window's lines that calibrate", "no such case", name)
+    line = Line(context, name)
+    began = time.monotonic()
+    try:
+        found = globals()[name](line)
+    finally:
+        calibration.keep_game(line.case)
+    found.update(case=name, role=context.role, seconds=round(time.monotonic() - began, 1))
+    print(json.dumps(found), flush=True)
+    return found
+
+
+def main():
+    arguments = sys.argv[1:]
+    application = "--one" in arguments
+    launcher = next((a.split("=", 1)[1] for a in arguments if a.startswith("--launcher=")), None)
+    arguments = [a for a in arguments if a != "--one" and not a.startswith("--launcher=")]
+    if len(arguments) < 2:
+        print(__doc__, file=sys.stderr)
+        return 2
+    cli, snapshot = (str(Path(argument).resolve()) for argument in arguments[:2])
+    names = arguments[2:] or CASES
+    source = Path(os.environ["HM_GAME_DIR"]) / os.environ["HSTREAM_AMD_TEST_GAME_ID"]
+    failures = []
+    with tempfile.TemporaryDirectory(prefix="amd-window-calibration-") as scratch:
+        context = prompts.Context(cli, application, source, os.environ["HSTREAM_AMD_TEST_START_SECONDS"], scratch,
+                                  snapshot, launcher=str(Path(launcher).resolve()) if launcher else None)
+        context.windows = ANSWERS[context.role]
+        for name in names:
+            try:
+                play_case(context, name)
+            except Exception as error:  # A case that fails does not stop the others; an interrupt does.
+                failures.append(name)
+                print("=== %s FAILED: %s" % (name, str(error)[:6000]), file=sys.stderr, flush=True)
+                traceback.print_exc()
+    print("%d cases played, %d failed: %s" % (len(names), len(failures), " ".join(failures) or "none"), flush=True)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
