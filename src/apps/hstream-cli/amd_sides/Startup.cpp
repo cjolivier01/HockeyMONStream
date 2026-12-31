@@ -107,7 +107,11 @@
 //    saves the four zeros that switch the board off, or, detached, asks nobody: both are played. On a
 //    launch the start-up sees make its alignment, or turn the saved output (item 16), the question is asked
 //    of the launch without the corners the game has saved, which the configurator retires with the output
-//    they were chosen on. The page
+//    they were chosen on. Where the launch's own layer names corners, which its overlay can, it is refused
+//    by name: the game's null stands over the account's settings and not over the line's, so behind a
+//    calibration's passes the configurator would hand the cropper the line's in the graph that plays, nobody
+//    would be asked, and the board would be drawn at corners nothing holds to the output the launch made
+//    (ScoreboardLaunch.h, CornersTheLaunchNames, has what the graph the line asks for would do). The page
 //    behind a calibration is played into the sink that discards, under a preview and under a preview
 //    beside an archive; where such a launch writes archives alone it is refused by name until
 //    the archives' sinks wait for no picture at a change of state (unit 26d), and behind a turn of the
@@ -1239,7 +1243,8 @@ std::optional<std::string> Playback(
       seen->solves || seen->turns,
       archives && !renders,
       seen->turns && !seen->Calibrates(),
-      seen->turns && (archives || renders)};
+      seen->turns && (archives || renders),
+      seen->turns};
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the

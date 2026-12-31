@@ -85,6 +85,38 @@ absl::StatusOr<ScoreboardUse> ReadScoreboardUse(const ProgramLaunch& launch);
 // of four, the four zeros among them.
 bool GameHoldsCorners(const ProgramLaunch& launch);
 
+// The corners a launch's own layer names, for a launch that makes a new stitched output: the key that names
+// them, the cropper's own or the canonical one, where the line's options or overlay name four points that
+// are not all nought; nothing where they name none. A new alignment, a turn of the saved output and a view
+// framed again write the game's own file: the canonical key null and the cropper's key gone. The
+// configurator hands a cropper the corners of the highest layer that names them
+// (Configurator::apply_scoreboard_perspective): the cropper's own key where its layer is at least the
+// canonical key's, else the canonical key's four points. The game's null stands over everything the
+// account's settings name, under either key, and not over the launch's own layer: its overlay, since a
+// comma ends an option's value. Such corners are of no stitched output the launch makes, and what the
+// application does with them goes by the graph the calibration is made in. Behind passes of their own the
+// graph that plays is configured from the layers read again (PipelineApplication::replace_stage_contexts):
+// its cropper is handed the line's corners, nobody is asked, and the board is drawn at them. Where the
+// graph the line asks for calibrates, a new game's cropper has them from the start; and where the
+// configurator itself retires the game's corners for that graph (a forced launch, a stale game, another
+// rotation than the saved mask's), it takes both keys out of the document it has loaded, the line's among
+// them (remove_rotation_dependent_rink_cache_keys), and that launch's cropper asks. The start-up tells
+// none of those apart: a launch that makes a new output names no corners of its own. The cropper's key
+// holds the corners as text, eight numbers between commas (scoreboard/ScoreboardPolygon.h); the canonical
+// key holds four pairs.
+std::optional<std::string> CornersTheLaunchNames(const ProgramLaunch& launch);
+
+// The words of the refusal for such corners, one wording for whatever makes the new output: `leaves` names
+// it as what leaves the output ("a new alignment", "a turn", "a view edit"), `key` is the key that names the
+// corners, `retiring` what retires the game's own ("the new alignment"), and `why` what the start-up saw of
+// it, where it says.
+std::string DrawnAtCornersOfTheOutputLeft(
+    const std::string& leaves,
+    const std::string& key,
+    const std::string& retiring,
+    const std::string& game,
+    const std::string& why = {});
+
 // What the application's configurator reads of the camera's settings on every line, whatever the launch
 // does with a board (Configurator::apply_scoreboard_perspective, for every pipeline that has the cropper's
 // section): `rink.scoreboard.camera` a map whose `enabled` is a scalar, read as a boolean; and, where the
@@ -225,13 +257,18 @@ struct ScoreboardLine {
   // The start-up sees the launch turn the saved output (unit 30c), and the launch writes an archive or shows
   // a preview.
   bool turns_under_outputs = false;
+  // The start-up sees the launch turn the saved output (unit 30c), whatever else it does.
+  bool turns = false;
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
 // refusal; nothing where it is. Program's line, in this order: the board's own camera ("what the one
 // application does not play yet: a scoreboard from its own camera (rink.scoreboard.camera.enabled)"); what
 // the launcher's resolvers refuse of the scoreboard's settings, in the launcher's words ("a Program launch
-// the AMD launcher refuses: ..."); a launch that would end at its first picture; the selector's page behind
+// the AMD launcher refuses: ..."); corners the launch's own layer names on a launch that makes its alignment
+// or turns the saved output ("drawing a scoreboard at corners of the output a new alignment leaves: ...",
+// "... a turn leaves: ..."), which nothing holds to the output the launch makes
+// (CornersTheLaunchNames); a launch that would end at its first picture; the selector's page behind
 // a turn of the saved output where the launch writes an archive or shows a preview ("selecting the
 // scoreboard's corners behind a turn of the saved output, with an archive or a preview on the launch: ..."),
 // which no launch has played; the selector's page behind

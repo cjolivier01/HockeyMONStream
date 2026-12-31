@@ -6580,6 +6580,20 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
         refused_for(shown, behind_turn, "Program at a rotation with its board drawn, under a preview");
       }
+      // Corners that the launch's overlay names: the turn retires the game's own, the configurator would hand
+      // the cropper the overlay's in the graph that plays, and the board would be drawn at corners of the
+      // output the launch left. Refused by name, into the sink that discards too.
+      std::ofstream(games.parent_path() / "other-corners.yaml")
+          << "rink: {scoreboard: {perspective_polygon: [[10, 10], [200, 10], [200, 100], [10, 100]]}}\n";
+      const std::string other = (games.parent_path() / "other-corners.yaml").string();
+      std::vector<std::string> cornered = turned;
+      cornered.insert(cornered.end(), {"--settings-overlay", other});
+      refused_for(
+          cornered,
+          "drawing a scoreboard at corners of the output a turn leaves: the launch's options or overlay name them "
+          "(rink.scoreboard.perspective_polygon); the turn retires the corners of saved's own file and leaves the "
+          "line's, and nothing holds those to the stitched output the launch makes",
+          "Program at a rotation with corners by its overlay");
       setenv("HM_SCOREBOARD_BIND_HOST", "192.0.2.1", 1);
       std::optional<int> finished;
       const std::string said = Says("a turn whose page cannot be served", [&] { finished = Start(turned); });
@@ -6746,6 +6760,21 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       // that discards and under a preview, and not into archives alone.
       refused_for(
           again, selecting, "a forced launch into archives, of a game whose board is switched off by its corners");
+      // The same launch with corners by its overlay: a new alignment retires the game's own, the configurator
+      // would hand the cropper the overlay's in the graph that plays, and the board would be drawn at corners
+      // of the output the launch left. Refused in the corners' sentence, ahead of the page's.
+      {
+        std::ofstream(games.parent_path() / "forced-corners.yaml")
+            << "rink: {scoreboard: {perspective_polygon: [[10, 10], [200, 10], [200, 100], [10, 100]]}}\n";
+        std::vector<std::string> cornered = again;
+        cornered.insert(cornered.end(), {"--settings-overlay", (games.parent_path() / "forced-corners.yaml").string()});
+        refused_for(
+            cornered,
+            "drawing a scoreboard at corners of the output a new alignment leaves: the launch's options or overlay "
+            "name them (rink.scoreboard.perspective_polygon); the new alignment retires the corners of saved's own "
+            "file and leaves the line's, and nothing holds those to the stitched output the launch makes",
+            "a forced launch into archives with corners by its overlay");
+      }
       again.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
       opened(again, "the same with the board switched off by the launch: calibrated in passes");
     }

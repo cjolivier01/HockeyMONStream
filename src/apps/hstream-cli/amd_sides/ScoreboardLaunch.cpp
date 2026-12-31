@@ -2,11 +2,13 @@
 // docs/gpu-backend-one-application-plan.md, unit 30d.
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <system_error>
+#include <vector>
 
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameStorage.h"
@@ -119,6 +121,75 @@ bool GameHoldsCorners(const ProgramLaunch& launch) {
 
 absl::StatusOr<ScoreboardUse> ReadScoreboardUse(const ProgramLaunch& launch) {
   return UseOf(launch.configuration, GameHoldsCorners(launch));
+}
+
+std::optional<std::string> CornersTheLaunchNames(const ProgramLaunch& launch) {
+  using Corners = std::vector<double>;
+  const auto as_text = [](const std::optional<YAML::Node>& node) -> std::optional<Corners> {
+    if (!node || !node->IsScalar())
+      return std::nullopt;
+    Corners corners;
+    const std::string text = node->Scalar();
+    for (size_t begin = 0; begin <= text.size();) {
+      const size_t end = std::min(text.find(',', begin), text.size());
+      const std::string number = text.substr(begin, end - begin);
+      char* rest = nullptr;
+      const double value = std::strtod(number.c_str(), &rest);
+      if (rest == number.c_str() || *rest != '\0')
+        return std::nullopt;
+      corners.push_back(value);
+      begin = end + 1;
+    }
+    return corners.size() == 8 ? std::optional<Corners>(corners) : std::nullopt;
+  };
+  const auto as_pairs = [](const std::optional<YAML::Node>& node) -> std::optional<Corners> {
+    if (!node || !node->IsSequence() || node->size() != 4)
+      return std::nullopt;
+    Corners corners;
+    for (const YAML::Node& point : *node) {
+      if (!point.IsSequence() || point.size() != 2)
+        return std::nullopt;
+      for (const YAML::Node& number : point)
+        corners.push_back(number.as<double>());
+    }
+    return corners;
+  };
+  const auto drawn_at = [](const std::optional<Corners>& corners) {
+    return corners && !std::all_of(corners->begin(), corners->end(), [](double number) { return number == 0.0; });
+  };
+  // The rank of the launch's own layer, which its options and its overlay share (hm::config::LeafRanks).
+  constexpr int kLaunchRank = 3;
+  const auto of_the_line = [&](const char* path) {
+    const auto found = launch.configuration.ranks.find(path);
+    return found != launch.configuration.ranks.end() && found->second >= kLaunchRank;
+  };
+  try {
+    static constexpr char kCroppers[] = "pipeline.hmplaycropper.scoreboard-perspective-polygon";
+    static constexpr char kCanonical[] = "rink.scoreboard.perspective_polygon";
+    // The cropper's own key of the launch's rank stands, whatever it holds, over a canonical key of any rank.
+    if (of_the_line(kCroppers)) {
+      if (drawn_at(as_text(get_node(launch.configuration.values, kCroppers))))
+        return std::string(kCroppers);
+      return std::nullopt;
+    }
+    if (of_the_line(kCanonical) && drawn_at(as_pairs(get_node(launch.configuration.values, kCanonical))))
+      return std::string(kCanonical);
+  } catch (const std::exception&) {
+    // Corners that do not read are the launcher's resolvers' to refuse.
+  }
+  return std::nullopt;
+}
+
+std::string DrawnAtCornersOfTheOutputLeft(
+    const std::string& leaves,
+    const std::string& key,
+    const std::string& retiring,
+    const std::string& game,
+    const std::string& why) {
+  return "drawing a scoreboard at corners of the output " + leaves +
+      " leaves: the launch's options or overlay name them (" + key + "); " + retiring + " retires the corners of " +
+      game + "'s own file" + (why.empty() ? std::string() : " (" + why + ")") +
+      " and leaves the line's, and nothing holds those to the stitched output the launch makes";
 }
 
 std::optional<std::string> CameraSettingsNotRead(const ProgramLaunch& launch, bool editor) {
@@ -286,6 +357,18 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
           "(rink.scoreboard.camera.enabled)");
     const SelectorEnvironment environment = ReadSelectorEnvironment();
     const std::string game = launch.game.filename().string();
+    // Corners the launch's own layer names, on a launch that makes its alignment or turns the saved output:
+    // the game's own are retired with the output they were chosen on, and the line's are of no output the
+    // launch makes. Behind a calibration's passes the configurator hands the cropper the line's in the graph
+    // that plays: nobody would be asked, and the board would be drawn at them. Where the graph the line asks
+    // for calibrates the application draws at them too, or takes them out of its document and asks, by what
+    // its configurator retires there (CornersTheLaunchNames). Refused alike, ahead of the calibration's
+    // closed table, which opens neither key and would refuse the same launch by the key's name alone. The
+    // AMD launcher plays such a launch and draws the board at the line's corners.
+    if (line.retires_corners && use->unselected)
+      if (const auto key = CornersTheLaunchNames(launch))
+        return line.turns ? DrawnAtCornersOfTheOutputLeft("a turn", *key, "the turn", game)
+                          : DrawnAtCornersOfTheOutputLeft("a new alignment", *key, "the new alignment", game);
     if (const auto ends = FirstPictureEndsTheLaunch(*use, environment, game))
       return *ends;
     if (line.calibrates && use->unselected &&
