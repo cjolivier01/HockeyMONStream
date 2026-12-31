@@ -272,11 +272,18 @@ class Run:
     def calibrate(self):
         new = not self.config.exists()
         time_asked = self.options.get("stitching.rink_mask_frame_time")
-        mask_time = whole_time(time_asked) if time_asked else None
+        # A rink mask of the first frame is made in the graph the line asks for, and so is a completion the
+        # desktop asks for of a game that needs nothing: the line's own graph calibrates, where a mask of a
+        # selected time is made in passes of their own.
+        first_frame = time_asked == "auto"
+        mask_time = "auto" if first_frame else whole_time(time_asked) if time_asked else None
         solve = new or self.forced
         mask = solve or (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection"))
-        if not mask:
+        completion = (not mask and os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1" and
+                      self.fault != "completion_ignored")
+        if not mask and not completion:
             return
+        own_graph = first_frame or completion
         if solve:
             for stage in SOLVE:
                 say("HSTREAM_CALIBRATION stage=%s status=started\n" % stage)
@@ -295,13 +302,26 @@ class Run:
                                               lambda found: found.group(1) + '"%s"' % output, self.config.read_text()))
             (self.state / "stitching_canvas_provenance").write_text("canvas-width=%d\ncanvas-height=%d\n" % CANVAS)
             self.snapshot.write_bytes(snapshot(*CANVAS))
-        say("HSTREAM_CALIBRATION stage=rink-mask status=started\n")
-        say("HSTREAM_CALIBRATION stage=rink-mask status=complete\n")
-        if mask_time:
-            self.config.write_text(re.sub(r'(?m)^(    selection: )".*"$',
-                                          lambda found: found.group(1) + '"%s"' % mask_time, self.config.read_text()))
+        if mask:
+            say("HSTREAM_CALIBRATION stage=rink-mask status=started\n")
+            say("HSTREAM_CALIBRATION stage=rink-mask status=complete\n")
+            if mask_time:
+                self.config.write_text(re.sub(r'(?m)^(    selection: )".*"$', lambda found: found.group(1) + '"%s"'
+                                              % mask_time, self.config.read_text()))
+        elif self.application != (self.fault == "completion_other_way"):
+            # Of a completion that makes nothing the application's line says the rink mask complete.
+            say("HSTREAM_CALIBRATION stage=rink-mask status=complete\n")
         self.saved = yaml.safe_load(self.config.read_text())
+        if own_graph and self.fault == "page_in_retiring":
+            # A selector's page in the graph that calibrated, gone again when that graph is retired.
+            sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n"
+                             "  http://127.0.0.1:9/?token=%s\n" % ("0" * 64))
+            sys.stderr.flush()
         say("HSTREAM_CALIBRATION stage=calibration status=complete\n")
+        if own_graph and self.application != (self.fault == "remade_other_way"):
+            # The application retires the graph that calibrated and makes it again.
+            for line in ("Destroy pipeline\n", "Recreate pipeline\n")[::-1 if self.fault == "remade_backwards" else 1]:
+                say(line)
         if self.application and self.fault != "restart_late":
             # The application's pipeline plays under the sink that discards before a picture has come.
             say(RESTARTED)
@@ -351,8 +371,9 @@ class Run:
         if self.fault != "restart_late":
             self.restarted()
         opened = time.monotonic()
-        sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n  %s/?token=%s\n" % (
-            self.page.origin, self.page.token))
+        for _ in range(2 if self.fault == "page_twice" else 1):
+            sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n"
+                             "  %s/?token=%s\n" % (self.page.origin, self.page.token))
         sys.stderr.flush()
         while self.page.answer is None and not self.stopped:
             if self.fault == "pairs_while_open" and len(self.times) < 400:

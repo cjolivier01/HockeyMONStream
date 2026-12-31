@@ -169,8 +169,8 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in cases.CASES:
             accepted(case, True, "the one application's role")
-        expect(len(cases.CASES) == 31 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
-               "thirty-one cases, and the camera's two")
+        expect(len(cases.CASES) == 32 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
+               "thirty-two cases, and the camera's two")
         expect(cases.cases_of(True) == cases.CASES and cases.cases_of(False) == cases.CASES + cases.CAMERA_CASES,
                "the launcher plays the camera's two where no case is named, and the one application does not")
         # Beside the one application the launcher plays the same line, and the two are compared.
@@ -260,6 +260,19 @@ def main():
                 ("restart_late", "after_calibration", True, ("the restart was not acknowledged",)),
                 ("corners_kept_forced", "after_calibration", False, (stopped,)),
                 ("corners_kept_forced", "after_calibration", True, (stopped,)),
+                # The page where the line's own graph calibrates.
+                ("restart_late", "own_graph", False, ("the restart was not acknowledged",)),
+                ("restart_late", "own_graph", True, ("the restart was not acknowledged",)),
+                ("page_twice", "own_graph", False, ("the pages announced",)),
+                ("page_twice", "own_graph", True, ("the pages announced",)),
+                ("page_in_retiring", "own_graph", True, ("the restart was not acknowledged",)),
+                ("remade_other_way", "own_graph", False, ("the lines of a graph that is made again",)),
+                ("remade_other_way", "own_graph", True, ("the lines of a graph that is made again",)),
+                ("remade_backwards", "own_graph", True, ("the lines of a graph that is made again",)),
+                ("completion_ignored", "own_graph", False, ("the restart was not acknowledged",)),
+                ("completion_ignored", "own_graph", True, ("the restart was not acknowledged",)),
+                ("completion_other_way", "own_graph", False, ("the stages",)),
+                ("completion_other_way", "own_graph", True, ("the stages",)),
                 # The picture a paused run keeps.
                 ("no_frame", "layout_discard", False, ("no picture was kept",)),
                 ("no_frame", "layout_preview", True, ("no picture was kept",)),
