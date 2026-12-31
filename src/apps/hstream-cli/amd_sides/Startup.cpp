@@ -179,20 +179,30 @@
 //    decides the rest: a solve is asked for Hugin's tools and for one number of frame pairs that both
 //    programs read alike, a calibration for the two variables a desktop sets. And what of a calibration is
 //    not played yet is refused by name: a view edit that is pending and saved maps of another canvas; a
-//    scoreboard whose saved corners a new alignment retires; a game that saves a frame plan, where the launch
-//    solves, names another reference or another count; a game that saves manual control points or the
-//    fingerprint of retained frame inputs, where the
-//    launch solves; a calibration under a prompt's variable that has no owner (PromptLaunch.h), a
-//    saved ice mask that is not marked reviewed among them: under the review's variable the configurator
-//    makes such a mask again and the AMD launcher opens its review, so the start-up sees the launch
-//    calibrate, on either line with a mask; and a calibration that is asked a prompt in the line's own graph
-//    under an archive or a preview, or in a managed run (30g).
-//    No solve is opened that a changed choice asks for: a matcher or a filter
-//    of the control points that is not the saved calibration's own, read as the configurator resolves them,
-//    saved maps of another canvas, and a count that is not the one the configurator saves for a reference by
-//    the line are refused by name (ChoiceIsNotTheSavedCalibrations, CountIsNotTheSavedGames), because the
+//    scoreboard whose saved corners a new alignment retires; a game that saves a frame plan, where the line
+//    names another reference or another count, or where the launch solves and the plan's frames are not
+//    retained; a calibration under a prompt's variable that has no owner (PromptLaunch.h), a saved ice mask
+//    that is not marked reviewed among them: under the review's variable the configurator makes such a mask
+//    again and the AMD launcher opens its review, so the start-up sees the launch calibrate, on either line
+//    with a mask; and a calibration that is asked a prompt in the line's own graph under an archive or a
+//    preview, or in a managed run (30g).
+//    No solve is opened that a changed choice asks for on a line that does not make the calibration again by
+//    its own word: a matcher, a filter or a selection's method of the control points that is not the saved
+//    calibration's own, read as the configurator resolves them, saved maps of another canvas, and a count
+//    that is not the one the configurator saves for a reference by the line are refused by name
+//    (ChoiceIsNotTheSavedCalibrations, CountIsNotTheSavedGames), because the
 //    configurator either refuses such a launch once the game is written or makes an alignment whose rink mask
-//    it cannot publish. Nor a solve that could not replace the game's saved output: one under no owner on a
+//    it cannot publish. A forced line makes the calibration again by the line's own word, with the launch's
+//    choices and at its canvas width (unit 30e), under a new owner where it names none. One that names the
+//    saved calibration's owner is refused another choice than that owner's claim records, in the
+//    configurator's words. A line whose reference is another time than the game's, forced or not, makes
+//    the calibration again with the saved calibration's choices and width alone: with another it is refused
+//    by name. A saved calibration's method that does not read, which ends a launch once the game is
+//    claimed, is refused in the stitching library's words. The stitching benchmark's line is not asked for
+//    the method, and names of the calibration only what the benchmark varies
+//    (StitchingBenchmarkOverridesTheCalibration). A solve whose matcher's model the stitching library
+//    neither has nor names an asset for is refused in the library's words (SolveMatcherModelMissing).
+//    Nor a solve that could not replace the game's saved output: one under no owner on a
 //    game that has lost every mapping file (SolveCannotReplaceTheSavedOutput). The panorama's line is asked
 //    what it says of a recording, as the application asks every line. What stays open is what a launch has
 //    shown to finish: a game that is new, pending, stale or short of a file, a forced calibration, a mask
@@ -218,6 +228,19 @@
 //    load refuses as it refuses any map that is there and cannot be used (RinkFramingLaunch.h); a
 //    matcher's model that has to be fetched; the detector's compile; the graph's plugins; a chapter's header;
 //    the device's memory.
+//    The solves Stitching Experiments asks for (unit 30e). A game can save what its calibration is solved
+//    from: manual control points, a frame plan with its retained frames. The stitcher reads them from the
+//    game's own file where it starts, once the game is written, so its preconditions are asked here first,
+//    with the stitching library's readers and in the stitcher's words (SavedSolveInputsRefused); a plan
+//    without its retained frames stays refused by name, and so do manual control points on a line whose
+//    reference is another time than the game's, for which the configurator keeps matches that belong to the
+//    reference they were edited at. The dialog's two lines are a candidate's solve and
+//    its preview. Both name the desktop's six constants, which are open at the one value the desktop's
+//    source writes (kDesktopConstants; on a line that plays the mux's five are settings like any other
+//    outside the calibration's), the selection's method and the blend. The preview's line also says `--show`,
+//    which the application takes for "every sink of a render type is on": a line says it only with `RENDER`
+//    among its sinks, as the launcher's parser has it, and is refused by name where the word would switch on
+//    a sink the line does not name (ShowSwitchesAnotherSink). `--show-scaled` stays no word of a line.
 //    Three lines never calibrate. The stitching benchmark's (`--benchmark-stitching-only`) plays a saved
 //    calibration, and where the start-up sees its launch calibrate it is refused by the game's name; the
 //    configurator's own refusal of it, behind the claim and before it writes, stands behind that. The
@@ -254,19 +277,19 @@
 //    them out of its environment before anything reads them. A game the application would calibrate first is
 //    refused by the game's name and in the application's own sentence, for what the start-up sees of
 //    Program's line of the same game and for saved maps of another canvas; the application says that sentence
-//    only once its configurator has had the game. Its options may name what a line that plays may, and the
-//    two keys the desktop puts there: the stitcher's show, and the control points' selection where it is the
-//    saved calibration's. A stitched output that is turned is not scanned: a launch whose rotation resolves
-//    to anything but nought is refused in the sentence the launcher's admission has for it on Program's line,
-//    until the part that plays a turned output (30c). Nor is a launch in which a layer names one of three
-//    settings the two programs read in two places, the field mask's two ratios by the mask's own section and
-//    the detector's component by its section: each is refused by the key's name. A recording's selection is
-//    read and not replayed, and a launch without the model cache is refused in the launcher's sentence. The
-//    pipeline every side's question is asked of is the launch's own graph as the application's function for a
-//    scan leaves it. A line that leaves out the interval or the count is no line: the launcher takes a
-//    missing number from the launch's settings and the application has a number of its own for each. Nor is
-//    one whose number is not written in plain decimal digits: the two option tables do not read such a number
-//    alike (`0500` is 500 to the launcher's and 320 to the application's).
+//    only once its configurator has had the game. Its options may name what a line that plays may, the two
+//    keys the desktop puts there among it: the stitcher's show, and the control points' selection where it is
+//    the saved calibration's and no key below it. A stitched output that is turned is not scanned: a launch
+//    whose rotation resolves to anything but nought is refused in the sentence the launcher's admission has
+//    for it on Program's line, until the part that plays a turned output (30c). Nor is a launch in which a
+//    layer names one of three settings the two programs read in two places, the field mask's two ratios by
+//    the mask's own section and the detector's component by its section: each is refused by the key's name. A
+//    recording's selection is read and not replayed, and a launch without the model cache is refused in the
+//    launcher's sentence. The pipeline every side's question is asked of is the launch's own graph as the
+//    application's function for a scan leaves it. A line that leaves out the interval or the count is no
+//    line: the launcher takes a missing number from the launch's settings and the application has a number of
+//    its own for each. Nor is one whose number is not written in plain decimal digits: the two option tables
+//    do not read such a number alike (`0500` is 500 to the launcher's and 320 to the application's).
 //    The line that only retains the frames a scan selected, `--stitching-materialize-selected-frames`
 //    under a calibration's owner, is item 12's line of the panorama alone, with the stitcher's own
 //    preconditions asked first: the owner the stitcher reads from the environment is the line's, the
@@ -275,7 +298,9 @@
 //    names its clock: the stitcher captures one pair and reads such a plan's stills from the recordings,
 //    and that is the materialization a launch has run. A plan that names no clock, whose pairs the
 //    stitcher would take from the stream, is refused by name. For this line alone a game that saves a
-//    frame plan is opened where the start-up sees the launch solve; it solves nothing.
+//    frame plan without its retained frames is opened where the start-up sees the launch solve. It solves
+//    nothing, and it does not name the control points' selection: that key, which item 12's table has for
+//    a line that solves, is refused on it by name.
 // 14. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing. A refused launch writes nothing of a game. It is not that it writes nothing at
@@ -579,6 +604,11 @@ constexpr const char* kProgressNumbers[] = {
 constexpr const char* kPreviewValues[] = {"ui-preview-windows", "ui-preview-active", "render-window-id"};
 constexpr char kPreviewWindow[] = "render-window-id";
 constexpr char kPreviewPace[] = "render-realtime";
+// `--show` (unit 30e), which both tables take bare: the launcher's parser takes it only with the render sink
+// among the line's sinks, and the application switches every sink of a render type on for it
+// (CalibrationLaunch.h, ShowSwitchesAnotherSink). The desktop and the Stitching Experiments dialog say it
+// on every line that has a preview.
+constexpr char kPreviewShow[] = "show";
 
 bool PlainNumber(std::string_view text) {
   if (text.empty() || text.size() > 9 || (text.size() > 1 && text[0] == '0'))
@@ -606,7 +636,8 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
     if (word.substr(0, 2) == "--") {
       name = word.substr(2, word.find('=') == std::string_view::npos ? word.npos : word.find('=') - 2);
       has_value = word.find('=') != std::string_view::npos;
-      bool flag = name == kPlaybackStage || name == "benchmark-stitching-only" || name == kPreviewPace;
+      bool flag =
+          name == kPlaybackStage || name == "benchmark-stitching-only" || name == kPreviewPace || name == kPreviewShow;
       for (const char* progress : kProgressFlags)
         flag = flag || name == progress;
       for (const char* calibration : kCalibrationFlags)
@@ -682,6 +713,14 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
 bool AsksForTheStitchingBenchmark(int argc, char* argv[]) {
   for (int index = 1; index < argc; ++index)
     if (std::string_view(argv[index]) == "--benchmark-stitching-only")
+      return true;
+  return false;
+}
+
+// Whether the line says `--show`, a bare flag of a playback line (IsAPlaybackLine).
+bool SaysShow(int argc, char* argv[]) {
+  for (int index = 1; index < argc; ++index)
+    if (std::string_view(argv[index]) == "--show")
       return true;
   return false;
 }
@@ -915,6 +954,12 @@ std::optional<std::string> Playback(
   if (const auto switched =
           hm::application::amd::LineNamesItsSinksOrSources(*resolved, benchmark, scans || materializes))
     return *switched;
+  // `--show` (unit 30e): the application switches on every sink of a render type for it, and the line has
+  // `RENDER` among its sinks, or the launcher's parser turned it down. Refused where the word would switch
+  // on a sink the line does not name.
+  if (SaysShow(argc, argv))
+    if (const auto another = hm::application::amd::ShowSwitchesAnotherSink(*resolved))
+      return *another;
   // The sample application's timed remake of its pipeline: refused on every line, whichever layer names it.
   // A benchmark's line is asked of its pipeline as the application's own shaping leaves it, which sets the
   // timer to nought.
@@ -1064,6 +1109,11 @@ std::optional<std::string> Playback(
   if (seen->solves) {
     if (const auto tool = hm::application::amd::SolveToolMissing(resolved->Restored().values))
       return *tool;
+    // A line that only retains a plan's frames looks for no control points, and the application asks for
+    // no matcher's model on it.
+    if (!materializes)
+      if (const auto model = hm::application::amd::SolveMatcherModelMissing(resolved->Restored().values))
+        return *model;
     if (const auto unknown = hm::application::amd::SolveSwitchUnknown(resolved->Restored().values))
       return *unknown;
     if (const auto counted = hm::application::amd::FrameCountReadTwoWays(*resolved))

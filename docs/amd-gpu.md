@@ -1995,7 +1995,11 @@ plays and the desktop does not send
 ([unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview));
 an `HSTREAM_AMD_PREVIEW_OFFSCREEN` that is neither 0 nor 1, a GL
 platform that is not EGL and, for a window the launch names, a window system
-that is not X11, each in the launcher's words. Refused as a launch: `--show`,
+that is not X11, each in the launcher's words. `--show` is a word of a line
+with `RENDER` among its sinks, from
+[unit 30e](gpu-backend-one-application-plan.md#unit-30e-the-solves-stitching-experiments-asks-for)
+on: Program's preview line says the same pairs and the same last record with
+the word and without it. Refused as a launch:
 `--show-scaled`, `--source-render-window-ids`, `--web-preview-run-id` and
 `--headless-render-video`, the desktop's channels without a window for
 Program, and a launch that is to leave a paused picture for the scoreboard's
@@ -2171,8 +2175,11 @@ beside Stitched's window and has no channel for; a managed run, which the
 launcher refuses once its finalizer has made the manifest (`Archive
 publication requires a video sink`, or `Publication requires telemetry
 capture` for the telemetry alone); and the stitching benchmark with the
-render sink, which plays into the sink that discards alone. Refused as a
-launch: `--show` and `--show-scaled`, which the launcher plays. A
+render sink, which plays into the sink that discards alone. `--show` is a
+word of the line, from
+[unit 30e](gpu-backend-one-application-plan.md#unit-30e-the-solves-stitching-experiments-asks-for)
+on: the Stitching Experiments dialog's preview says it. Refused as a launch:
+`--show-scaled`, which the launcher plays. A
 calibration's four options may stand on the line: what the application then
 opens, and what it refuses, is under
 [Outputs on a graph that calibrates](#outputs-on-a-graph-that-calibrates).
@@ -2576,22 +2583,50 @@ start-up sees the launch calibrate, a forced one included, its options and
 its overlay name the settings of that table and no other, and a key below
 one of them is none: the matcher (`stitching.control_point_matcher`), its two
 filters (`stitching.control_point_filtering.epipolar_ransac` and
-`.homography_consistency`), the number of frame pairs by both keys
+`.homography_consistency`), the method its control points are selected with
+(`stitching.control_point_selection`), the number of frame pairs by both keys
 (`pipeline.hmstitcher.calibration-frame-count`, as the launcher reads it,
 and `stitching.calibration_frame_count`, as the application does: a line the
 two would read as two numbers is refused), the canvas width
 (`stitching.max_output_width`), the rink mask's frame time and the reference
-(`stitching.rink_mask_frame_time`, `stitching.stitch_frame_time`), and six
-that the calibration's cases and a managed run's line name on such a line:
-`telemetry.enabled`, the job's switch of its recording
-(`hstream_ui.job.capture_telemetry`), the cropper's `show-scoreboard`, the
+(`stitching.rink_mask_frame_time`, `stitching.stitch_frame_time`), the
+blend's two (`stitching.blend_mode`, `stitching.blend_feather_fraction`),
+six that the calibration's cases and a managed run's line name on such a
+line (`telemetry.enabled`, the job's switch of its recording,
+`hstream_ui.job.capture_telemetry`, the cropper's `show-scoreboard`, the
 detector's inference file, the model cache's directory and the sound device
-of a preview. Each value is read
-before the game is claimed with the reader the application reads it with: a
-filter spelled `1` is no YAML boolean, a reference has to be `[-]HH:MM:SS`
-with an optional `.mmm`, and a map or a list at one of the keys is refused
-whichever layer made it. A line the start-up sees play may name those
-settings beside what a playback reads.
+of a preview), and six settings the
+desktop writes itself, the Stitching Experiments dialog on every line it
+makes and the main window on a stitched stage's line and with a calibration
+pending, each open at the one value those sources write and at no other:
+`pipeline.streammux.batch-size=2`,
+`.sync-inputs=0`, `.batched-push-timeout=2147483647`,
+`.frame-num-reset-on-stream-reset=0`, `.frame-num-reset-on-eos=0` and
+`pipeline.hmstitcher.show=0` (`kDesktopConstants`; `amd_calibration_launch_test`
+reads `StitchingExperimentDialog.cpp` and `HStreamWindow.cpp` for them).
+Each value is read before the game is claimed with the reader the
+application reads it with: a filter spelled `1` is no YAML boolean, a
+reference has to be `[-]HH:MM:SS` with an optional `.mmm`, a blend the live
+stitcher does not run is refused, and a map or a list at one of the keys is
+refused whichever layer made it. A line the start-up sees play may name
+those settings beside what a playback reads; of the desktop's six it is held
+to the value of the stitcher's own preview alone.
+
+The Stitching Experiments dialog's two lines for a candidate are opened, from
+[unit 30e](gpu-backend-one-application-plan.md#unit-30e-the-solves-stitching-experiments-asks-for)
+on. Its solve is the stitched stage into the sink that discards, under the
+candidate's owner, with the desktop's variables for a completion
+(`HSTREAM_CALIBRATION_PENDING=1`, the owner, the start stage, the
+inspection's frames and the two counts); its preview is the stitched stage
+under the dialog's window with `--show`. The application takes `--show` for
+"the render sink is on", which a line with `RENDER` among its sinks has said
+already: the word is opened there, and refused where a layer holds a render
+sink of the other type, which it would switch on. The calibration's case for
+the two lines captures the configurator's document of the preview's line,
+less the desktop's two words for its window, with the word and without it,
+and holds the two the same. Program's preview line and a stitched playback
+under a window take the word as well, where the units before refused it as
+a launch.
 
 Three rules hold for the lines the start-up opens. A line's sinks and
 sources are named by `--enable-sinks` and `--enable-sources` alone: the
@@ -2631,7 +2666,10 @@ sees of the calibration in the game's files and its saved state it asks
 three things more: for a solve Hugin's tools, each by the variable that can
 name it (`HM_PTO_GEN`, and with the NONA mapping `HM_AUTOOPTIMISER` and
 `HM_PANO_MODIFY`, then `HM_PANO_TRAFO`, or `HM_NONA` and `HM_ENBLEND` for
-Hugin's renderer); for a calibration the two variables a desktop sets
+Hugin's renderer), and the model of a matcher whose model is never fetched
+(DeDoDe with LightGlue's, and any matcher's that `HM_NATIVE_MODEL_DIR` or
+the matcher's own variable names), in the stitching library's words where
+the file is not there; for a calibration the two variables a desktop sets
 (`HM_MAX_CONTROL_POINTS`, `HM_STITCH_CALIBRATION_FRAME_COUNT`), which have to
 be the settings' numbers; and for a game whose cameras are saved where two
 of the calibration's frames are in the recording: the reference pair,
@@ -2640,18 +2678,82 @@ whether its time is counted from the recording's end or from its beginning
 of a rink mask of a selected time.
 Each refusal ends the launch with status 78 and leaves the game as it was.
 
-No solve is opened that a changed choice asks for. A line whose matcher or
-filter of the control points is not the saved calibration's own is refused
-before the claim: in the configurator's words where the calibration is
-saved under an owner (`Stitching backend choices were superseded for this
-calibration generation`), by name where it is not, because the configurator
-would then make an alignment whose rink mask it cannot publish. So are a
-line whose reference is another time than the game's and whose frame count
-is not the one the configurator then saves, a solve that could not replace
-the game's saved output (a game without an owner that has lost every mapping
-file), and a launch that a saved claim binds to another reference, start or
-owner. What the saved game holds is read with the stitching library's own
-readers where it publishes one.
+No solve is opened that a changed choice asks for, but on a forced line. A
+line whose matcher, filter or selection's method of the control points is
+not the saved calibration's own is refused before the claim: in the
+configurator's words where the calibration is saved under an owner
+(`Stitching backend choices were superseded for this calibration
+generation`), by name where it is not, because the configurator would then
+make an alignment whose rink mask it cannot publish. A forced line
+(`--force-reconfigure`) of the game's own reference makes the calibration
+again with the launch's own choices and at its canvas width: its clean
+removes the saved output first. But where it names an owner whose claim
+records another choice, the configurator reserves the line's choices under
+that owner and the stitching library refuses them: that line is refused
+before the claim, in the same words.
+A line whose reference is another time than the game's, forced or not, makes
+the calibration again with the saved calibration's choices and at the saved
+maps' width alone. With another choice or another width it is refused by
+name. A launch of such a line that was not forced solved at the new
+reference, framed the saved alignment again in a pass of its own, made its
+mask in a third pass (`Ice surface calibration is ready`) and ended there
+with status 10, by the application's count of preparation passes (`Rink mask
+preparation did not produce a reusable mask`). The forcing word does not
+reach the pass that frames again, and no launch has played a forced line of
+another reference. So are a line whose reference is another time
+than the game's and whose frame count is not the one the configurator then
+saves, a solve that could not replace the game's saved output (a game
+without an owner that has lost every mapping file), and a launch that a
+saved claim binds to another reference, start or owner. What the saved game
+holds is read with the stitching library's own readers where it publishes
+one.
+
+The selection's method is compared with the one the saved calibration was
+made with: its claim's or its canvas record's, and `legacy` where neither
+recorded one. The stitching library writes a launch's method into the
+game's settings wherever it is not the saved one, so a calibration from
+before the method was recorded would be made again by a line that names
+none. That line is refused, and its words name the line that plays the
+calibration as it is (`--options=stitching.control_point_selection=legacy`).
+Where the saved calibration's claim records no method the configurator
+would not refuse the launch: the library records the launch's method in
+such a claim, and the calibration is made again with it. The refusal's
+words say that. A saved method that does not read, a claim's that is null
+or no method's name, ends a launch once the game is claimed: it is refused
+before the claim in the stitching library's words. The stitching
+benchmark's line is not asked for the method: the configurator neither
+writes nor reserves a choice there, so a game from before the method was
+recorded is measured as it is. That line names of the calibration only what
+the benchmark varies (`stitching.enabled`, the blend's two,
+`stitching.use_cuda_pano_n`, and the stitcher's preview, precision, device
+and output buffers): any other setting of it the configurator turns down
+once the game is claimed, and the start-up says that first, in the
+configurator's words (`The stitching benchmark cannot override a calibration
+setting: KEY`).
+The desktop's Play is not that line: the main window writes its control's
+method into the game's settings at every Play and plans the calibration
+again itself where that is not the saved one.
+
+A solve from what a game saves for one is opened where the stitcher would
+take it. A game can save the frame pairs its calibration is solved from
+(`stitching.calibration_frame_selection`) with the bundle of their retained
+frames, and an edited match set (`stitching.manual_control_points`). The
+stitcher reads both from the game's own settings where it starts, after the
+launch has written the game, and ends the launch on a precondition that
+fails; the start-up asks the same preconditions before the claim, in the
+stitcher's words (`SavedSolveInputsRefused`). It asks the frame store for
+its inspection validation and loads a match set without its images, so a
+still that was changed since it was retained ends the launch behind the
+claim, with the game left pending. An edited match set on a line whose
+reference is another time than the game's is refused by name: the
+configurator would publish the game at the line's reference with the set
+kept, and the stitcher refuses a set that was edited at another. A saved
+plan on such a line is refused in the configurator's own words, and on a
+line that names a count which is not the plan's by name: for another count
+the configurator removes the plan. A plan without its retained frames stays
+refused: the stitcher would take the plan's pairs from the stream. The
+Stitching Experiments dialog asks for no launch that retains a plan's
+frames, so its own first solve of a Players candidate is that refused line.
 
 What the start-up cannot know stays behind the claim, and a launch that ends
 there leaves the game pending for the next launch to calibrate: a game only
@@ -2663,15 +2765,19 @@ only then; a tool that is there and fails, and `nona` and `enblend` where
 the in-process renderer declines a view; a section of the pipeline that the
 application's own parser does not take; a matcher's model that has to be
 fetched; the detector's compile; the graph's plugins; a chapter's header;
-the device's memory. Four ends leave more than a pending game, and the
-plan's section for unit 30a tells each. A forced line whose reference or
-whose start lies outside the recording removes the calibration and makes
-none, as the launcher's does on the same line; so does a forced line on a
-game whose own file spells its reference in a way only a hand writes, which
-the launcher calibrates. A solver's choice that a
+the device's memory. Five ends leave more than a pending game, and the
+plan's sections for units 30a and 30e tell each. A forced line whose
+reference or whose start lies outside the recording removes the calibration
+and makes none, as the launcher's does on the same line; so does a forced
+line on a game whose own file spells its reference in a way only a hand
+writes, which the launcher calibrates; and so does a forced line whose
+matcher's model has to be fetched (SuperPoint with LightGlue's, LoFTR's)
+where the fetch fails: the forced clean has removed the saved calibration by
+then. A solver's choice that a
 lower layer or the game's own settings changed since the game was
-calibrated, other than the matcher and the filters, makes the alignment
-again on a game without an owner and cannot publish its mask: every later
+calibrated, other than the matcher, the filters and the selection's method,
+makes the alignment again on a game without an owner and cannot publish its
+mask: every later
 launch that makes its mask then ends the same way until one with
 `--force-reconfigure`. That is the shared configurator's end, as on NVIDIA.
 And a view's choice changed in a layer makes the configurator publish a view
@@ -2682,8 +2788,8 @@ is met as a solver's choice is.
 Refused by name before the claim, each a later part of the plan's [unit
 30](gpu-backend-one-application-plan.md#unit-30-calibration): a view edit
 that is pending; saved maps of another canvas width, on every launch of
-such a game; a saved frame plan, saved manual control points or retained
-frame inputs on a launch that solves; a scoreboard whose saved corners a new
+such a game but a forced one; a saved frame plan without its retained frames
+on a line that solves from it; a scoreboard whose saved corners a new
 alignment would retire; a calibration that is asked a prompt in the line's
 own graph under an archive or a preview, or in a managed run (30g: each
 unit plays one of the two alone); and a turned output. A calibration under a
@@ -2850,9 +2956,29 @@ What differs from the launcher's calibration of the same line, and is kept:
   was; the application solves again at that reference, as on NVIDIA, where
   the reference lies inside the recording and the count the configurator
   saves for it is the launch's.
-- A line whose matcher or filter is not the saved calibration's own: the
-  launcher plays and the choice does nothing; the application refuses the
-  line before the claim.
+- A line whose matcher, filter or selection's method is not the saved
+  calibration's own: the launcher plays and the choice does nothing; the
+  application refuses the line before the claim. For the method that is
+  read from the launcher's code, with no launch: its loader chooses its
+  stage by the saved inputs, the saved state, the canvas width and the mask
+  and reads no method (`program/ProgramLaunchConfig.cpp`). That includes a
+  game calibrated before the method was recorded, on a line that names
+  none.
+- A game that saves a frame plan or an edited match set of which one of the
+  stitcher's preconditions fails: the launcher's stitcher ends the launch
+  once the game is claimed and written; the application refuses the line
+  before the claim. No case plays one on a Radeon.
+- A line whose reference is another time than a complete calibration's,
+  with another canvas width than the saved maps': the launcher takes the
+  calibration's way in for the canvas and calibrates again at the line's
+  reference; the application refuses the line before the claim.
+- The stitched stage on a game whose calibration is complete and whose rink
+  mask was left out, as the Stitching Experiments dialog previews a
+  candidate: the launcher writes `rink_mask_status: omitted` at the solve,
+  takes the calibration's way in at the preview, makes nothing, says
+  `calibration complete` and its restart, and writes the game's settings;
+  the application leaves the mask's status as the candidate had it, plays
+  the saved calibration, says no record and writes nothing.
 - A game the program calibrated itself that has lost every mapping file: the
   launcher's game has an owner and is calibrated again under a new one; the
   application's has none and is refused before the claim.
@@ -3027,7 +3153,14 @@ and nothing else, with what each program answers where the two differ:
 a Radeon. They need a game's two cameras (`HM_GAME_DIR`,
 `HSTREAM_AMD_TEST_GAME_ID`, `HSTREAM_AMD_TEST_START_SECONDS`), Hugin's tools
 and a directory MIOpen can write, and take a model cache to keep between
-runs in `HSTREAM_AMD_TEST_MODEL_CACHE`. `amd_calibration_case_test` holds
+runs in `HSTREAM_AMD_TEST_MODEL_CACHE`. Five of the cases are unit 30e's: a
+new game solved with a matcher that runs a model, read from the account's
+model store; a forced line and a line of another reference with another
+choice and canvas width; the dialog's two lines on a candidate made as the
+dialog leaves one, with the seam blend the dialog names on every line; and a
+solve from manual control points, whose edited match set
+`amd_edited_match_set` makes without the desktop, as the match editor's Save
+publishes one. `amd_calibration_case_test` holds
 the cases to a stand-in and needs no device, and
 `amd_calibration_passes_graph_test` runs a calibration's passes behind the
 source element on a Radeon, each stopped first as the application stops a
@@ -3155,10 +3288,12 @@ application has retained one, and the start-up refuses it by name (`a
 materialization the one application does not run yet: the frame plan GAME
 saves names no scan clock ...`). The launch retains the plan's frames, says
 `HSTREAM_MATERIALIZATION status=complete selection=FINGERPRINT` and ends
-with the calibration still pending. It solves nothing: the launcher solves
-from the retained frames (`reusing N retained calibration frame pairs ...
-without recapture`), and the application's own solve from them is not
-opened yet. The line is the one the distributed workflow's task writes
+with the calibration still pending. It solves nothing: a solve from the
+retained frames is a line of its own, which the launcher runs (`reusing N
+retained calibration frame pairs ... without recapture`) and the application
+from unit 30e on ([A calibration in the one
+application](#a-calibration-in-the-one-application)). The line is the one the
+distributed workflow's task writes
 without two of its words, the control points' selection among its options
 and `--gpu-id`, which the application's AMD start-up refuses on such a
 line; that task refuses every GPU stage on a ROCm profile, so no product

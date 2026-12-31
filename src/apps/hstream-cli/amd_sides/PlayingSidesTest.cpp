@@ -4321,8 +4321,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "only those its table opens";
   };
   for (const char* option :
-       {"stitching.control_point_selection=legacy",
-        "stitching.projection=cylindrical",
+       {"stitching.projection=cylindrical",
         "pipeline.hmstitcher.properties.high-bit-depth=0",
         "hstream_ui.stitching_calibration.frame_count=3",
         "game.videos.left=other.mp4",
@@ -4338,12 +4337,29 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "stitching.control_point_filtering.homography_consistency=true",
         "stitching.max_output_width=4096",
         "stitching.rink_mask_frame_time=00:01:00",
-        "stitching.stitch_frame_time=00:00:00"}) {
+        "stitching.stitch_frame_time=00:00:00",
+        // The dialog's (unit 30e): the selection's method, the blend, and the desktop's constants at the
+        // values the desktop writes.
+        "stitching.control_point_selection=legacy",
+        "stitching.control_point_selection=quality-coverage",
+        "stitching.blend_mode=alpha",
+        "stitching.blend_feather_fraction=0.1",
+        "pipeline.hmstitcher.show=0",
+        "pipeline.streammux.batch-size=2",
+        "pipeline.streammux.batched-push-timeout=2147483647"}) {
     const std::string key = std::string(option).substr(0, std::string(option).find('='));
     opened(
         with({std::string("--options=") + option}),
         "a stitched playback that names " + key + ", which a line that may calibrate may name");
   }
+  refused_for(
+      with({"--options=pipeline.hmstitcher.show=1"}),
+      "a constant of the desktop's lines at another value: the launch's options or overlay name "
+      "pipeline.hmstitcher.show at 1, and a line names it at 0 alone",
+      "the stitcher's own preview switched on by the line");
+  opened(
+      with({"--options=pipeline.streammux.batch-size=4"}),
+      "a constant of the mux at another value, on a line that plays: a setting outside the calibration's");
   opened(
       with({"--options", "stitching.calibration_frame_count=4", "--start-time=1"}),
       "a frame count named in a word of its own");
@@ -4839,12 +4855,33 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
                {"--render-window-id="},
                {"--render-realtime=1"},
                {"--ui-preview-realtime"},
-               {"--show"},
                {"--show-scaled", "0.5"},
                {"--headless-render-video"},
                {"--source-render-window-ids=5"},
                {"--web-preview-run-id=4c1f6f2a-55a5-4b0c-8d0b-6a3d9f6f2b11"}})
         refused(preview("RENDER", more), "a preview's line with " + more.front());
+      // `--show` (unit 30e) is a word of a line that has the render sink among its sinks: the application
+      // switches every sink of a render type on for it, which the line's sinks have done already.
+      unprepared();
+      draws(preview("RENDER", {"--show"}), "egl - -", "a preview's line that says --show");
+      draws(preview("RENDER,FAKE", {"--show"}), "egl - -", "and beside the sink that discards");
+      {
+        // The word switches on every section of a render type, so the start-up asks, of a line that says it,
+        // whether a layer holds a section of the render type the line's RENDER does not name
+        // (ShowSwitchesAnotherSink; 5 is the DRM sink's type, program/SinkSchema.h). With the word such a
+        // line is refused; without it the same layer is nothing to the line.
+        std::ofstream(account) << "pipeline:\n  sink9:\n    type: 5\n    enable: 0\n";
+        unprepared();
+        refused_for(
+            preview("RENDER", {"--show"}),
+            "a sink that --show would switch on: pipeline.sink9 is a render sink of the type the line's RENDER does "
+            "not name, and the application's --show switches on every section of a render type",
+            "a preview's line that says --show over a layer with a section of the DRM sink's type");
+        unprepared();
+        draws(preview("RENDER"), "egl - -", "the same layer under a line without the word");
+        fs::remove(account);
+      }
+      unprepared();
       refused(preview("RENDER,FAKE,ENCODE_FILE"), "a preview, the sink that discards and an archive");
       refused(preview("RENDER,RENDER"), "the render sink twice");
       // What a launch has to do with a recording is played beside a preview that stands alone or beside
@@ -5957,7 +5994,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // What is no line, as it was: a window the launch asks to be shown, the desktop's windows without
     // Stitched's, a channel shown first that has no window, and windows without the channel shown first.
     unprepared();
-    refused(stitched_into("RENDER", {"--show"}), "a stitched playback into a window the launch asks to be shown");
+    draws(stitched_into("RENDER", {"--show"}), "egl - -", "a stitched playback under a window that says --show");
+    unprepared();
     refused(
         stitched_into("RENDER", {"--ui-preview-windows=source0:41943049", "--ui-preview-active=source0"}),
         "a stitched playback under channels without Stitched's window");
@@ -6271,8 +6309,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // The stitched playback's rules hold for it: of the settings the calibration is made from it names only
     // what a line may name (unit 30a), the saved calibration is complete, and no rotation is left authorized.
     refused_for(
-        measured({"--options=stitching.control_point_selection=legacy"}),
-        naming("stitching.control_point_selection"),
+        measured({"--options=stitching.mapping_backend=nona"}),
+        naming("stitching.mapping_backend"),
         "a benchmark that names a setting of the calibration no line may name");
     // A benchmark's sinks and its timer are the application's own shaping's (unit 30a): asked of the pipeline
     // as the function for that line leaves it. Its cameras are the line's, as on any line.
@@ -6768,6 +6806,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "    backend_generation:\n"
         "      invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"
         "      control_point_matcher: akaze-hamming\n"
+        "      control_point_selection: quality-coverage\n"
         "      control_point_filtering: {epipolar_ransac: true, homography_consistency: true}\n");
     WriteGame(game, claimed);
     const std::string both = "--options=stitching.control_point_filtering.epipolar_ransac=true,"
@@ -6823,6 +6862,21 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "saved names only the settings its table opens (kOpenCalibrationSettings)",
         "a forced line that names a section's switch");
     opened(with({"--options=pipeline.hmaudio.enable=0"}), "the same option on a line that plays");
+    {
+      // A solve whose matcher's model the stitching library neither has nor names an asset for: DeDoDe with
+      // LightGlue, whose model is never fetched. The application would end such a launch behind the forced
+      // clean, with the saved calibration gone: refused before the claim, in the library's words. This
+      // test's home holds no model.
+      for (const char* variable : {"HM_NATIVE_MODEL_DIR", "HM_DEDODE_LIGHTGLUE_ONNX_MODEL"})
+        unsetenv(variable);
+      const fs::path stored = games.parent_path() / "home" / ".hstream" / "models" /
+          "dedode-lightglue-lc4v2-bupright-f8bd053e44d57a77.onnx";
+      refused_for(
+          with({"--force-reconfigure", "--options=stitching.control_point_matcher=dedode-lightglue"}),
+          "calibrating with a matcher whose model is not there: Missing native calibration model " + stored.string() +
+              "; export or provide the model locally and set HM_DEDODE_LIGHTGLUE_ONNX_MODEL/HM_NATIVE_MODEL_DIR",
+          "a forced line whose matcher's model is neither in the store nor fetched");
+    }
     // The table names leaves and closes the values too: a key below one of its keys is no key of it, and
     // each key's value is read as the application reads it before the game is claimed. Three lines that
     // would end behind the game's writes: a table key made a map on a forced line; a filter that is no YAML
@@ -7013,6 +7067,44 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       timed.push_back("--options=pipeline.tests.pipeline-recreate-sec=5");
       opened(timed, "the stitching benchmark's line with the timer's key, which the application sets to nought");
     }
+    {
+      // The benchmark's line names of the calibration only what the benchmark varies (unit 30e): the
+      // application's configurator turns down any other setting of it once the game is claimed, and the
+      // start-up says that first, in its words. The selection's method is such a setting; the blend is one
+      // the benchmark varies.
+      std::vector<std::string> selecting = benchmark;
+      selecting.push_back("--options=stitching.control_point_selection=legacy");
+      refused_for(
+          selecting,
+          "a launch the application's configurator refuses: The stitching benchmark cannot override a calibration "
+          "setting: stitching.control_point_selection",
+          "the stitching benchmark's line that names the selection's method");
+      std::vector<std::string> blending = benchmark;
+      blending.push_back("--options=stitching.blend_mode=alpha");
+      opened(blending, "the stitching benchmark's line that names a blend");
+      // A game from before the selection's method was recorded: its claim names a matcher and no method. A
+      // line that plays is refused for the method its layers resolve, and names the method of then to play
+      // it. The stitching benchmark's line is not asked: the configurator writes and reserves nothing there.
+      WriteGame(
+          game,
+          std::string(kCompleteSettings) +
+              "    backend_generation:\n"
+              "      invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"
+              "      control_point_matcher: akaze-hamming\n");
+      refused_for(
+          with({}),
+          "calibrating for a selection's method the saved calibration does not record: the launch asks for the "
+          "control points' selection quality-coverage, and the saved calibration of saved was reserved before the "
+          "method was recorded, with the control points' selection legacy: the application's configurator would "
+          "record the launch's method under that reservation, and the calibration would be made again with it; a "
+          "line that names stitching.control_point_selection=legacy plays the saved calibration as it is",
+          "a game from before the method was recorded, on a line that names no method");
+      opened(
+          with({"--options=stitching.control_point_selection=legacy"}),
+          "the same game on the line that names the method of then");
+      opened(benchmark, "and on the stitching benchmark's line, which is not asked for the method");
+      WriteGame(game, kCompleteSettings);
+    }
     // The panorama's line and a replay's selection that does not read: the application reads the selection of
     // every line once the game is claimed.
     {
@@ -7087,18 +7179,19 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         game,
         std::string(kCompleteSettings) + "stitching:\n  calibration_frame_selection: {selected: [a pair, a pair]}\n");
     opened(with({}), "a game that saves a frame plan is played");
+    // The fixture's plan is two words and no plan the library parses: a launch that solves is refused for it
+    // by the question of the values, which the library's preparation of the choices reads the plan for.
     refused_for(
         with({"--force-reconfigure"}),
-        "calibrating a game that saves a frame plan: saved saves the frame pairs its calibration is solved from "
-        "(stitching.calibration_frame_selection), and the launch makes the alignment (--force-reconfigure); no "
-        "launch of the one application has solved from a plan",
-        "a forced line on a game with a frame plan");
+        "calibrating with a setting that does not read: Player frame selection: invalid plan YAML: missing required "
+        "map field",
+        "a forced line on a game whose frame plan does not parse");
     refused_for(
         with({"--options=stitching.calibration_frame_count=3"}),
         "calibrating a game that saves a frame plan: saved saves the frame pairs its calibration is solved from "
         "(stitching.calibration_frame_selection), and the line names 3 frame pairs "
-        "(stitching.calibration_frame_count) and the plan holds 2; no launch of the one application has solved from "
-        "a plan",
+        "(stitching.calibration_frame_count) and the plan holds 2; for another count the application's configurator "
+        "removes the plan",
         "a count by the line that is not the plan's");
     opened(with({"--options=stitching.calibration_frame_count=2"}), "the plan's own number by the line");
     // A pending state under its owner whose files are not marked as removed is a solve, whatever its stage:
@@ -7484,15 +7577,11 @@ void ThePlayerScansLines(const fs::path& games) {
           "stitching.control_point_selection as quality-coverage, and the saved calibration of saved was made "
           "with legacy",
       "a scan that names another selection than the saved calibration's");
-  // The two keys are a scan's line's alone: Program's line names neither.
+  // The two keys are of the table a line that plays names too (unit 30e): Program's line names the stitcher's
+  // show at the desktop's value, and the selection, which this game records no reserved choice for.
   for (const char* option : {"pipeline.hmstitcher.show=0", "stitching.control_point_selection=legacy"}) {
     const std::string key = std::string(option).substr(0, std::string(option).find('='));
-    refused_for(
-        with(program, {std::string("--options=") + option}),
-        naming + key +
-            ", a setting the stitching's calibration of saved is made from, and a line that may calibrate "
-            "names only those its table opens",
-        "Program's line that names " + key);
+    opened(with(program, {std::string("--options=") + option}), "Program's line that names " + key);
   }
 
   // THE MODEL CACHE names what a scan's report says was compiled: a launch whose settings turn it off is
@@ -7693,8 +7782,9 @@ void ThePlayerScansLines(const fs::path& games) {
       "a materialization of a plan whose clock the stitcher does not know");
   candidate();
   opened(materializes, "and of the wrapped scan's plan again");
-  // The same game on the panorama's line, which would solve from the plan: no launch of the one
-  // application has, and the line stays refused by name.
+  // The same game on the panorama's line, which would solve from the plan: a line that solves is asked the
+  // stitcher's own preconditions for what the game saves (unit 30e), and this plan's context is a fixture's,
+  // which the stitching library's reader of a plan's sources refuses.
   {
     std::vector<std::string> solves = without(materializes, "--stitching-materialize-selected-frames");
     solves.push_back("--stitching-calibration-only");
@@ -7703,10 +7793,9 @@ void ThePlayerScansLines(const fs::path& games) {
     Expect(
         finished && *finished == 78 &&
             said.find(
-                "calibrating a game that saves a frame plan: saved saves the frame pairs its calibration is "
-                "solved from (stitching.calibration_frame_selection), and the launch makes the alignment") !=
-                std::string::npos,
-        "the panorama's line of the same candidate, which would solve from the plan, stays refused: " + said);
+                "a solve from a saved frame plan that the stitcher refuses where it starts: saved: Player frame "
+                "selection has an invalid source context") != std::string::npos,
+        "the panorama's line of the same candidate, which would solve from the plan, is refused for the plan: " + said);
   }
   // The stitcher takes the calibration's owner from the environment and the application from the line.
   under(nullptr);
@@ -7758,12 +7847,14 @@ void ThePlayerScansLines(const fs::path& games) {
   no_line(with(materializes, {"--label=x"}), "a materialization with a label");
   no_line(with(materializes, {"--progress-ui"}), "a materialization with the progress screen");
   // The two words of the workflow task's line that this line does not hold (ExperimentTaskRuntime.cpp): the
-  // device by NVIDIA's option, which no line the start-up opens names, and the control points' selection, a
-  // setting of the calibration's that no line which calibrates may name.
+  // device by NVIDIA's option, which no line the start-up opens names, and the control points' selection,
+  // which a line that solves names by the calibration's table (unit 30e) and this line, which solves nothing,
+  // does not: no launch has retained a plan's frames with the key named.
   no_line(with(materializes, {"--gpu-id=0"}), "a materialization with NVIDIA's option for the device");
-  // A setting the line may not name is refused as one the calibration's table does not open. A sink's switch
-  // and the timed remake among them: the application's function for a materialization writes both after the
-  // options, as a scan's does, so neither is refused as a sink the line names or as a remake on a timer.
+  // A setting the line may not name is refused by its name: the selection by the line's own rule, any other
+  // as one the calibration's table does not open. A sink's switch and the timed remake among them: the
+  // application's function for a materialization writes both after the options, as a scan's does, so neither
+  // is refused as a sink the line names or as a remake on a timer.
   for (const char* setting :
        {"stitching.control_point_selection=quality-coverage",
         "pipeline.sink5.enable=1",
