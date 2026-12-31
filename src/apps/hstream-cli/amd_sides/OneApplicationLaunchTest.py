@@ -1244,13 +1244,13 @@ def main():
                     "a preview whose environment says neither 0 nor 1", switched_off, line=preview,
                     HSTREAM_AMD_PREVIEW_OFFSCREEN="2")
     program_refused([], selector, "a preview of a game without a rink mask", complete, line=preview, **unserved)
-    # With an operator to ask, the page behind a calibration under a preview or an archive is refused by
-    # name: behind a calibration the page is played into the sink that discards.
-    behind = ("selecting the scoreboard's corners behind a calibration, with an archive or a preview on the launch: "
-              "the launch draws or reads a scoreboard, and Program of game would ask for its corners at its first "
-              "picture once the game is calibrated")
-    program_refused([], behind, "a preview of a game without a rink mask, with an operator to ask", complete,
-                    line=preview)
+    # With an operator to ask, the page behind a calibration is played under a preview, as into
+    # the sink that discards: that launch goes on and needs a device, and no row launches it. Into archives
+    # alone the page stays refused by name, until an archive's sink waits for no picture at a change of state
+    # (unit 26d): its rows are with the archives' below.
+    behind = ("selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or "
+              "reads a scoreboard, and Program of game would ask for its corners at its first picture once the game "
+              "is calibrated")
     # A render sink's own size, clock or lateness, named by a layer: the AMD preview has each by another
     # rule, and the launch is refused by name before the game is claimed, with everything as it was.
     for key, what in (("width", "size"), ("height", "size"), ("sync", "clock"), ("qos", "lateness")):
@@ -1619,8 +1619,8 @@ def main():
     # A rotation of the stitched output, for an archive's line as for Program's other one: a launch of
     # another rotation than the saved output's turns it, whichever sinks it names, and the board this game
     # switches off by its corners would be drawn once the turn has retired them, and its corners asked for
-    # behind the mask (unit 30d). With an archive on the line that page is refused by name before the game
-    # is claimed, as behind any calibration: no launch has played it.
+    # behind the mask (unit 30d). Into archives alone that page is refused by name before the game is
+    # claimed, as behind any calibration.
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
         program_refused(["--enable-sinks=" + sinks, "--options=stitching.post_stitch_rotate_degrees=1.5"],
                         behind, f"Program into {sinks} turned by an option", switched_off,

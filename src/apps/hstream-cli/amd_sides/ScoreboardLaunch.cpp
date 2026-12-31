@@ -227,8 +227,7 @@ std::optional<std::string> ReadLayoutFrameVariable() {
   return Variable(kLayoutFrameVariable);
 }
 
-std::optional<std::string> LayoutFrameNotKept(
-    const std::optional<std::string>& variable, bool calibrates, bool turns) {
+std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool turns_alone) {
   if (!variable)
     return std::nullopt;
   const std::string what =
@@ -238,9 +237,7 @@ std::optional<std::string> LayoutFrameNotKept(
   std::error_code error;
   if (variable->empty() || variable->front() != '/' || !fs::is_directory(*variable, error))
     return what + ": its value is no absolute path of a directory";
-  if (calibrates)
-    return what + " on a launch that calibrates first";
-  if (turns)
+  if (turns_alone)
     return what + " on a launch that turns the saved output";
   return std::nullopt;
 }
@@ -291,21 +288,20 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     const std::string game = launch.game.filename().string();
     if (const auto ends = FirstPictureEndsTheLaunch(*use, environment, game))
       return *ends;
-    // The selector's page behind a calibration, under an archive or a preview: no launch of the one
-    // application has played one. Behind a calibration the page is played into the sink that discards.
-    if (line.calibrates && line.outputs && use->unselected &&
+    // The selector's page behind a calibration, into archives alone: an archive's sink waits for a picture
+    // at a change of state, and the page would stand in the way of the graph's start (unit 26d mends the
+    // sinks). Into the sink that discards and under a preview the page is played.
+    if (line.calibrates && line.archives_alone && use->unselected &&
         AtTheFirstPicture(use->read, environment).does == FirstPicture::kAsks)
-      return "selecting the scoreboard's corners behind a calibration, with an archive or a preview on the "
-             "launch: the launch draws or reads a scoreboard, and Program of " +
+      return "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws "
+             "or reads a scoreboard, and Program of " +
           game + " would ask for its corners at its first picture once the game is calibrated";
   } else if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
              !readings.ok()) {
     // A stitched playback reads no board, and the configurator resolves the reading settings of every line.
     return kApplications + std::string(readings.status().message());
   }
-  // A launch that retires the corners and calibrates nothing turns the saved output and makes no mask: the
-  // panorama's line alone at another rotation.
-  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.calibrates, line.retires_corners))
+  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.turns_alone))
     return *frame;
   return TimelineDirectoryNotResolved(launch, hm::scoreboard::PausedLayoutFrame::Requested());
 }

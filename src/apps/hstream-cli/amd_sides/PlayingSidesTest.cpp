@@ -5030,12 +5030,12 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // The game has no rink mask, which the application makes (unit 30a). It has no scoreboard's corners
   // either and the launch draws the board: the shared cropper asks for them at Program's first picture,
   // behind the mask, and the launch goes on (unit 30d). The record keeps that it asks, for the selection's
-  // watch. Where the launch writes an archive or shows a preview, the page behind a calibration is refused
-  // by name: no launch has played one.
+  // watch. Under a preview, alone or beside an archive or the sink that discards, the page behind a
+  // calibration is played too. Where the launch writes archives alone it is refused by name,
+  // until an archive's sink waits for no picture at a change of state (unit 26d).
   const std::string selecting =
-      "selecting the scoreboard's corners behind a calibration, with an archive or a preview on the launch: the "
-      "launch draws or reads a scoreboard, and Program of saved would ask for its corners at its first picture once "
-      "the game is calibrated";
+      "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or reads a "
+      "scoreboard, and Program of saved would ask for its corners at its first picture once the game is calibrated";
   const auto first_picture = [](const std::string& sentence) {
     return "a launch that would end at its first picture: the launch draws or reads a scoreboard, saved has no "
            "corners for it, and the scoreboard's selection would end there (" +
@@ -5047,6 +5047,36 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
     opened(unselected, "Program of a game that has neither a rink mask nor corners: the page behind the mask");
     Expect(asks_at_first_picture(), "and the record keeps that the launch asks at its first picture");
+    // The same launch by its sinks: under a preview the page behind the mask is played, alone,
+    // beside the sink that discards and beside an archive; into archives alone it is refused by name.
+    setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+    for (const char* sinks : {"RENDER", "RENDER,FAKE", "RENDER,ENCODE_FILE"}) {
+      std::vector<std::string> shown = unselected;
+      shown.back() = std::string("--enable-sinks=") + sinks;
+      opened(shown, std::string("the page behind the mask under a preview: ") + sinks);
+      Expect(asks_at_first_picture(), std::string("which asks at its first picture: ") + sinks);
+    }
+    // A mask of the first frame is made in the graph the line asks for. From the recording's beginning the
+    // application keeps that graph, and an output on it stays refused by unit 30b's name, whatever its board
+    // asks; from a second in the graph is made again, and the page is the second graph's.
+    {
+      std::vector<std::string> first = unselected;
+      first.back() = "--enable-sinks=RENDER";
+      first.push_back("--options=stitching.rink_mask_frame_time=auto");
+      refused_for(
+          first,
+          KeptGraph("no saved rink mask"),
+          "the page behind a mask of the first frame under a preview, from the beginning");
+      first.push_back("--start-time=1");
+      opened(first, "the page behind a mask of the first frame under a preview, from a second in");
+      Expect(asks_at_first_picture(), "which asks at its first picture, in the graph that is made again");
+    }
+    unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
+    for (const char* sinks : {"ENCODE_FILE", "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE", "ENCODE_STITCHED_FILE"}) {
+      std::vector<std::string> archived = unselected;
+      archived.back() = std::string("--enable-sinks=") + sinks;
+      refused_for(archived, selecting, std::string("the page behind the mask into archives alone: ") + sinks);
+    }
     // With nobody to ask the cropper saves the four zeros that switch the board off, and a detached run asks
     // nobody: both are played, and no page is owed.
     for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
@@ -6411,9 +6441,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           word = "--enable-sinks=ENCODE_FILE";
       refused_for(
           written,
-          "selecting the scoreboard's corners behind a calibration, with an archive or a preview on the launch: the "
-          "launch draws or reads a scoreboard, and Program of saved would ask for its corners at its first picture "
-          "once the game is calibrated",
+          "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or reads "
+          "a scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
+          "calibrated",
           "Program at a rotation with its board drawn, into an archive");
       setenv("HM_SCOREBOARD_BIND_HOST", "192.0.2.1", 1);
       std::optional<int> finished;
@@ -7573,14 +7603,13 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       refused_for(
           playback, frame + ": its value is no absolute path of a directory", "that variable set to '" + value + "'");
     }
-    // A game the application calibrates first keeps the refusal.
+    // A game the application calibrates first is opened with it too: the desktop sets the
+    // variable for every native launch, a new game's among them, and without a pause of the process it
+    // changes nothing of a calibration.
     setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
-    refused_for(
-        with({"--force-reconfigure"}),
-        frame + " on a launch that calibrates first",
-        "that variable on a forced launch of the panorama");
-    // And so does a launch that turns the saved output and calibrates nothing (unit 30c), the panorama alone
-    // at another rotation than its game's saved output: no launch has played a turn with the variable.
+    opened(with({"--force-reconfigure"}), "that variable on a forced launch of the panorama");
+    // A launch that turns the saved output and calibrates nothing (unit 30c), the panorama alone at another
+    // rotation than its game's saved output, keeps the refusal: no launch has played a turn with the variable.
     refused_for(
         with({"--options=stitching.post_stitch_rotate_degrees=1.5"}),
         frame + " on a launch that turns the saved output",

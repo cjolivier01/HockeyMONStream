@@ -435,7 +435,7 @@ void TheVariable() {
       "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR)";
   const std::string no_path = what + ": its value is no absolute path of a directory";
   Expect(!amd::LayoutFrameNotKept(std::nullopt, false), "no variable");
-  Expect(!amd::LayoutFrameNotKept(std::nullopt, true), "no variable, on a launch that calibrates");
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, true), "no variable, on a launch that turns and calibrates nothing");
   for (const std::string& value :
        {std::string(),
         std::string("frames"),
@@ -448,20 +448,14 @@ void TheVariable() {
     Expect(amd::LayoutFrameNotKept(value, false) == no_path, "a value that is no absolute directory: " + value);
   Expect(!amd::LayoutFrameNotKept(directory.string(), false), "a directory");
   Expect(!amd::LayoutFrameNotKept(link.string(), false), "a link to a directory");
+  // A launch that turns the saved output and calibrates nothing (unit 30c), the panorama's line alone at
+  // another rotation, keeps a refusal of its own: no launch has played that with the variable. A launch
+  // that calibrates is opened with it, which is not this question's to tell apart.
   Expect(
-      amd::LayoutFrameNotKept(directory.string(), true) == what + " on a launch that calibrates first",
-      "a directory, on a launch that calibrates: " + Text(amd::LayoutFrameNotKept(directory.string(), true)));
+      amd::LayoutFrameNotKept(directory.string(), true) == what + " on a launch that turns the saved output",
+      "a directory, on a launch that turns and calibrates nothing: " +
+          Text(amd::LayoutFrameNotKept(directory.string(), true)));
   Expect(amd::LayoutFrameNotKept("frames", true) == no_path, "the value is asked first");
-  // A launch that turns the saved output and calibrates nothing (unit 30c) has a sentence of its own; one
-  // that calibrates as well is told of the calibration.
-  Expect(
-      amd::LayoutFrameNotKept(directory.string(), false, true) == what + " on a launch that turns the saved output",
-      "a directory, on a launch that turns: " + Text(amd::LayoutFrameNotKept(directory.string(), false, true)));
-  Expect(
-      amd::LayoutFrameNotKept(directory.string(), true, true) == what + " on a launch that calibrates first",
-      "a directory, on a launch that calibrates and turns");
-  Expect(amd::LayoutFrameNotKept("frames", false, true) == no_path, "the value is asked first of a turn too");
-  Expect(!amd::LayoutFrameNotKept(std::nullopt, false, true), "no variable, on a launch that turns");
   // As the variable is set.
   ClearEnvironment();
   Expect(!amd::ReadLayoutFrameVariable(), "not set");
@@ -749,7 +743,7 @@ void TheWholeQuestion() {
   // The panorama's line alone at another rotation: it makes no mask, and the configurator has retired the
   // corners all the same.
   amd::ScoreboardLine turned_panorama = panorama;
-  turned_panorama.retires_corners = true;
+  turned_panorama.retires_corners = turned_panorama.turns_alone = true;
   const std::string ends = "a launch that would end at its first picture: ";
   const std::string frame =
       "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR)";
@@ -815,30 +809,30 @@ void TheWholeQuestion() {
   ClearEnvironment();
   Expect(!Whole({kShown, layout_option}, solves), "a solve, attended: the page behind the calibration");
 
-  // The page behind a calibration is played into the sink that discards. Where the launch writes an archive
-  // or shows a preview it is refused by name: no launch has played that.
+  // The page behind a calibration is played into the sink that discards and under a preview, alone or beside
+  // an archive: those are one line here, whatever the sinks. Where the launch writes archives
+  // alone it is refused by name, until an archive's sink waits for no picture at a change of state.
   amd::ScoreboardLine written = plays, written_mask = calibrates, written_solve = solves;
-  written.outputs = written_mask.outputs = written_solve.outputs = true;
+  written.archives_alone = written_mask.archives_alone = written_solve.archives_alone = true;
   const std::string behind =
-      "selecting the scoreboard's corners behind a calibration, with an archive or a preview on the launch: the "
-      "launch draws or reads a scoreboard, and Program of game would ask for its corners at its first picture once "
-      "the game is calibrated";
-  Expect(!Whole({kShown, layout_option}, written), "saved corners, under outputs, on a line that plays");
-  Expect(!Whole({kShown, layout_option}, written_mask), "a mask alone keeps the corners, under outputs too");
+      "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or reads a "
+      "scoreboard, and Program of game would ask for its corners at its first picture once the game is calibrated";
+  Expect(!Whole({kShown, layout_option}, written), "saved corners, into archives alone, on a line that plays");
+  Expect(!Whole({kShown, layout_option}, written_mask), "a mask alone keeps the corners, into archives alone too");
   Expect(
       Whole({kShown}, written_solve) == behind,
-      "a solve retires them, under outputs: " + Text(Whole({kShown}, written_solve)));
+      "a solve retires them, into archives alone: " + Text(Whole({kShown}, written_solve)));
   Expect(Whole({kHidden, layout_option}, written_solve) == behind, "the same for a board that is read");
-  Expect(!Whole({kHidden}, written_solve), "a solve under outputs, of a launch without a board");
+  Expect(!Whole({kHidden}, written_solve), "a solve into archives alone, of a launch without a board");
   Set("HM_NO_SCOREBOARD", "1");
-  Expect(!Whole({kShown}, written_solve), "a solve under outputs with nobody to ask: the zeros, and no page");
+  Expect(!Whole({kShown}, written_solve), "a solve into archives alone with nobody to ask: the zeros, and no page");
   ClearEnvironment();
   Set("HSTREAM_PROGRAM_BATCH", "1");
   Expect(!Whole({kShown}, written_solve), "a detached run: nobody is asked");
   ClearEnvironment();
   SaveCorners("~");
-  Expect(!Whole({kShown}, written), "no corners, under outputs, on a line that plays: the page at the first picture");
-  Expect(Whole({kShown}, written_mask) == behind, "no corners, behind a mask alone, under outputs");
+  Expect(!Whole({kShown}, written), "no corners, into archives alone, on a line that plays: the page at the first picture");
+  Expect(Whole({kShown}, written_mask) == behind, "no corners, behind a mask alone, into archives alone");
   Expect(!Whole({kShown}, calibrates), "and into the sink that discards: the page behind the mask");
   SaveCorners(kCorners);
 
@@ -870,10 +864,11 @@ void TheWholeQuestion() {
   // The layout's variable.
   Set(kVariable, frames.c_str());
   Expect(!Whole({kShown}) && !Whole({kShown}, panorama), "a directory, on both lines that play");
-  said = Whole({kShown}, calibrates);
-  Expect(said == frame + " on a launch that calibrates first", "on a launch that calibrates: " + Text(said));
-  said = Whole({kShown}, solves);
-  Expect(said == frame + " on a launch that calibrates first", "on a launch that solves: " + Text(said));
+  // A launch that calibrates is opened with it too: a mask alone, a solve, and each into
+  // archives alone, where saved corners leave no page to refuse.
+  Expect(!Whole({kShown}, calibrates), "on a launch that calibrates: " + Text(Whole({kShown}, calibrates)));
+  Expect(!Whole({kShown}, solves), "on a launch that solves: " + Text(Whole({kShown}, solves)));
+  Expect(!Whole({kShown}, written_mask), "on a launch that calibrates into archives alone");
   said = Whole({kShown}, turned_panorama);
   Expect(
       said == frame + " on a launch that turns the saved output",

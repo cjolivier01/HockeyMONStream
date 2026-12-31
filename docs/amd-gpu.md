@@ -2821,8 +2821,8 @@ that makes its alignment, because the reviewed map is of the alignment the
 launch replaces. A managed run of the panorama's line stays no line: it
 writes no archive and records nothing. A scoreboard whose saved corners a new
 alignment retires is played into the sink that discards: the page comes
-behind the calibration ([below](#a-scoreboard-in-the-one-application)); under
-an archive or a preview that page stays refused by name. A launch at another
+behind the calibration ([below](#a-scoreboard-in-the-one-application)), and
+under a preview too; into archives alone that page stays refused by name. A launch at another
 rotation of the stitched output than the saved mask's goes on from unit 30c
 on ([a turned output in the one
 application](#a-turned-output-in-the-one-application)), and its scoreboard is
@@ -3303,11 +3303,11 @@ A scoreboard that is drawn or read at corners of the stitched output is not
 refused for the turn. The turn retires the corners, and the launch is asked
 as one without them ([a scoreboard in the one
 application](#a-scoreboard-in-the-one-application)): into the sink that
-discards it goes on and asks for its corners at its first picture, behind the
-mask; under an archive or a preview that page stays refused by name, and so
-does a launch that page would end. With the layout's variable
-(`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) a launch that turns is refused by
-name, as one that calibrates is.
+discards and under a preview it goes on and asks for its corners at its
+first picture, behind the mask; into archives alone that page stays refused
+by name, and so does a launch that page would end. With the layout's variable
+(`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) a launch that turns and calibrates
+nothing, the panorama's line alone, is refused by name.
 
 A rotation that was authorized while the game played and neither published
 nor taken back, whose process is gone, is settled by the configurator when
@@ -3480,8 +3480,15 @@ selector's. A launch that makes the game's alignment, or turns its saved
 output, is asked the same of the launch without the corners the game has
 saved: the configurator retires them with the stitched output they were
 chosen on, and Program then asks at its first picture. That page behind a
-calibration is played into the sink that discards; where the launch writes an
-archive or shows a preview it stays refused by name. The start-up also reads
+calibration is played into the sink that discards and under a preview, alone
+or beside an archive. Where the calibration is made in passes of their own
+(a rink mask of a selected time) the page is the playing graph's. Where the
+line's own graph calibrates (a rink mask of the first frame; a completion the
+desktop asks for) the application makes that graph again once its stitcher
+says the calibration complete, and the page is the cropper's of the graph
+that replaces it: both programs ask once. Into archives alone the page behind
+a calibration stays refused by name, until an archive's sink waits for no
+picture at a change of state. The start-up also reads
 what the application's configurator
 reads of the camera's settings on every line in no handler, the camera's
 switch (`rink.scoreboard.camera.enabled`) as a boolean and, with the layout's
@@ -3507,10 +3514,11 @@ application would take one that does not begin with `/` for no request. The
 application's own test of the directory, where it publishes a frame, is the
 stricter one: it follows no link and wants the user's own directory with no
 bit for anybody else, so a launch whose variable names a link, another user's
-directory or one that others may enter is opened, pauses, and keeps no frame; a
-launch the start-up sees calibrate or turn the saved output is refused too,
-and a benchmark's line, a player scan's and a materialization's with the
-variable are no line.
+directory or one that others may enter is opened, pauses, and keeps no frame. A
+launch the start-up sees calibrate is opened with the variable, which the
+desktop sets for every native launch; one that turns the saved output and
+calibrates nothing is refused, and a benchmark's line, a player scan's and a
+materialization's with the variable are no line.
 
 **A seek while a selection is pending** is not taken
 (`amd_sides/SelectionWatch.h`). The cropper holds its process lock for as long
