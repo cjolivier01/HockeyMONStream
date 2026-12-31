@@ -86,7 +86,8 @@ def main():
 
         # What the stand-in reads of a role's answers; its records of a restart are its role's.
         read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "completed",
-                "reference_edit", "past_end", "choice_edit", "reference_count", "maps_gone")
+                "reference_edit", "past_end", "choice_edit", "reference_count", "maps_gone", "archives", "layers",
+                "replay", "framed")
 
         def answers_of(role):
             return {key: module.ANSWERS[role][key] for key in read}
@@ -123,15 +124,18 @@ def main():
 
         # A program that calibrates and plays as each of the two does is accepted by every case its role
         # plays. One case is not the application's: what it says of a game edited while its playback restarts
-        # is not written, and the case says so for that role.
+        # is not written. One is not the launcher's, whose own runner takes no framed camera. Each says so for
+        # that role.
         for case in module.CASES:
-            accepted(case, False, "the launcher's role")
+            if case not in module.NOT_PLAYED["launcher"]:
+                accepted(case, False, "the launcher's role")
             if case not in module.NOT_PLAYED["one"]:
                 accepted(case, True, "the one application's role")
-        expect(list(module.NOT_PLAYED) == ["one"] and list(module.NOT_PLAYED["one"]) == ["restart_edit"],
-               "one case is not played by one role")
+        expect({role: list(cases) for role, cases in module.NOT_PLAYED.items()} ==
+               {"one": ["restart_edit"], "launcher": ["framed_refused"]}, "one case is not played by each role")
         refused(None, "restart_edit", True, "not played by this program")
-        expect(len(module.CASES) == 22, "twenty-two cases")
+        refused(None, "framed_refused", False, "not played by this program")
+        expect(len(module.CASES) == 29, "twenty-nine cases")
         # A case that begins from a calibration saved under an owner needs the launcher in the application's
         # role, and says so by name where it is not given it.
         count[0] += 1
@@ -248,7 +252,46 @@ def main():
                 ("maps_gone_opens", "maps_gone", True, ("the status", "13")),
                 ("maps_gone_refused", "maps_gone", False, ("the status", "78")),
                 # The playback's restart reads the game again.
-                ("edit_unseen", "restart_edit", False, ())):
+                ("edit_unseen", "restart_edit", False, ()),
+                # Outputs on the graph a calibration is made in (unit 30b). A graph the application retires
+                # writes no archive and shows no channel.
+                ("retired_writes", "restart_outputs", True, ("the archives written",)),
+                ("retired_writes", "completed_outputs", True, ("the archives written",)),
+                ("retired_shows", "restart_outputs", True, ("the channels that said a first picture",)),
+                ("retired_shows", "monitor", True, ("the channels that said a first picture",)),
+                # The graph that plays writes each archive of the line, whole, and shows its channel.
+                ("archive_missing", "restart_outputs", False, ("the archives written",)),
+                ("stitched_missing", "restart_outputs", True, ("the archives written",)),
+                ("stitched_missing", "completed_outputs", True, ("the archives written",)),
+                ("archive_short", "restart_outputs", True, ("the pictures of",)),
+                ("archive_short", "completed_outputs", False, ("the pictures of",)),
+                ("no_draw", "restart_outputs", False, ("the pictures the channel drew",)),
+                ("no_draw", "monitor", True, ("the pictures the channel drew",)),
+                ("layer_unloaded", "completed_outputs", True, ("the Rink layer's mask",)),
+                ("layer_unloaded", "restart_outputs", True, ("the Rink layer's mask",)),
+                ("monitor_archives", "monitor", True, ("an archive was written",)),
+                ("monitor_archives", "monitor_kept", False, ("an archive was written",)),
+                # What every calibration is held to holds under outputs too.
+                ("restart_twice", "restart_outputs", True, ("the restart's records",)),
+                ("missing_stage", "monitor", True, ("the stages",)),
+                ("stage_twice", "kept_outputs", False, ("a stage completed more than once", "features")),
+                ("tracks_in_panorama", "monitor_kept", False, ("the track observations",)),
+                ("completion_masks", "completed_outputs", True, ("the launch replaced the mask",)),
+                ("completed_other", "completed_outputs", False, ("the stages of a completion",)),
+                # A replay over a game that is calibrated first: each program's own refusal, the game as it
+                # was; a program that plays it, and one that says the other's words.
+                ("replay_opens", "replay_refused", False, ("the status", "0")),
+                ("replay_opens", "replay_refused", True, ("the status", "0")),
+                ("replay_other", "replay_refused", False, ("the status", "78")),
+                ("replay_other", "replay_refused", True, ("the status", "1")),
+                # A framed camera over a new alignment: an application that calibrates it.
+                ("framed_opens", "framed_refused", True, ("the status", "0")),
+                # An output on a graph the application would keep: the application refuses it and the
+                # launcher plays it; an application that plays it, and a launcher that refuses it.
+                ("kept_other", "kept_outputs", True, ("the status", "0")),
+                ("kept_other", "monitor_kept", True, ("the status", "0")),
+                ("kept_other", "kept_outputs", False, ("the status", "78")),
+                ("kept_other", "monitor_kept", False, ("the status", "78"))):
             refused(fault, case, application, *named)
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
