@@ -44,11 +44,12 @@ either is read. What both programs are held to
 alike is written once (`played`, `published`); where the answer is one program's own, the case names what each
 says (ANSWERS).
 
-What a line leaves out until its unit is on master is the list's (WindowLine.HELD_BACK): `--show`, the one key
-of the stitched preview's group that is a setting of the calibration's, and the variable of the scoreboard
-layout's frame. On the stitched line the reference's word (`--stitch-frame-time`) is left out too, where the
-game's reference is not the baseline's: under the stitched monitor it is refused until calibration under the
-desktop is played, and the launch's reference is then the game's own, which is the same time. No case is a
+What a case's line leaves out of the window's is the list's (WindowLine.HELD_BACK): `--show` and the one key
+of the stitched preview's group that is a setting of the calibration's, both open since unit 30e, and the
+variable of the scoreboard layout's frame, which the start-up refuses until unit 30d. On the stitched line the
+reference's word (`--stitch-frame-time`) is left out too, where the game's reference is not the baseline's:
+unit 30b opens it under the stitched monitor, and without it the launch's reference is the game's own, which
+is the same time. The cases were played so; the window's whole line is a change of its own. No case is a
 desktop, so none hands the launch a claim of the game.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game

@@ -67,11 +67,37 @@ def main():
         configs = scratch / "configs"
         configs.mkdir()
         (configs / "config_infer_yolov8_hockey.yaml").write_text("property:\n  interval: 0\n")
+        # And the structural file the dialog's lines name, found beside the baseline.
+        for name in ("baseline.yaml", "ds_hockey_app_config.yaml"):
+            (configs / name).write_text("{}\n")
         tools = scratch / "tools"
         tools.mkdir()
         ffmpeg = tools / "ffmpeg"
         ffmpeg.write_text('#!/bin/sh\nfor last; do :; done\ntr "a-z" "A-Z" < "$4" > "$last"\n')
         ffmpeg.chmod(0o755)
+        # And a program that makes an edited match set as far as the stand-in holds one: the set the source
+        # game names as its snapshot, written again as an edited one under a name of its own, into the
+        # source game and into the game that is solved from it.
+        # Started through a shell's line, as the stand-in's launchers are: an interpreter's path that a test
+        # of the build tool runs under is longer than the kernel reads of a script's first line.
+        edits = tools / "editor.py"
+        edits.write_text(
+            "import hashlib, pathlib, sys, yaml\n"
+            "source, destination = (pathlib.Path(game) / '_hockeymon' for game in sys.argv[1:3])\n"
+            "saved = yaml.safe_load((source / 'config.yaml').read_text())\n"
+            "snapshot = saved['hstream_ui']['stitching_calibration'].get('match_snapshot')\n"
+            "held = source / 'calibration-matches' / 'sets' / str(snapshot)\n"
+            "if not snapshot or not held.exists():\n"
+            "    sys.exit('no snapshot of the matches')\n"
+            "edited = hashlib.sha256(('edited ' + snapshot).encode()).hexdigest()\n"
+            "for state in (source, destination):\n"
+            "    (state / 'calibration-matches' / 'sets').mkdir(parents=True, exist_ok=True)\n"
+            "    (state / 'calibration-matches' / 'sets' / edited).write_text(yaml.safe_dump(dict(manual=True)))\n"
+            "print(edited)\n")
+        editor = tools / "editor"
+        editor.write_text("#!/bin/sh\nexec {} -B {} \"$@\"\n".format(
+            shlex.quote(sys.executable), shlex.quote(str(edits))))
+        editor.chmod(0o755)
         # And an `ffprobe` that reads how many pictures the stand-in's archive says it holds.
         ffprobe = tools / "ffprobe"
         ffprobe.write_text('#!/bin/sh\nfor last; do :; done\nsed -n "s/ pictures$//p" "$last"\n')
@@ -86,7 +112,8 @@ def main():
 
         # What the stand-in reads of a role's answers; its records of a restart are its role's.
         read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "completed",
-                "reference_edit", "past_end", "choice_edit", "reference_count", "maps_gone")
+                "reference_edit", "past_end", "choice_edit", "reference_count", "maps_gone", "reference_choice",
+                "reference_width", "unmasked", "shown", "archives", "layers", "replay", "framed")
 
         def answers_of(role):
             return {key: module.ANSWERS[role][key] for key in read}
@@ -99,8 +126,11 @@ def main():
             # The one application's cases that begin from a calibration saved under an owner are given the
             # launcher for that: the stand-in in the launcher's role, which does nothing wrong.
             launcher = program(programs, "premise-%d" % count[0], answers_of("launcher"), False) if application else None
+            # And the program built to capture the configurator's document: the stand-in itself, which
+            # captures where it is given the place for the document.
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
-                                     str(snapshot), patience=60, launcher=launcher)
+                                     str(snapshot), patience=60, launcher=launcher,
+                                     capture=cli if application else None, editor=str(editor))
             with contextlib.redirect_stdout(io.StringIO()):
                 module.play_case(context, case)
 
@@ -123,15 +153,29 @@ def main():
 
         # A program that calibrates and plays as each of the two does is accepted by every case its role
         # plays. One case is not the application's: what it says of a game edited while its playback restarts
-        # is not written, and the case says so for that role.
+        # is not written. One is not the launcher's, whose own runner takes no framed camera. Each says so for
+        # that role.
         for case in module.CASES:
-            accepted(case, False, "the launcher's role")
+            if case not in module.NOT_PLAYED["launcher"]:
+                accepted(case, False, "the launcher's role")
             if case not in module.NOT_PLAYED["one"]:
                 accepted(case, True, "the one application's role")
-        expect(list(module.NOT_PLAYED) == ["one"] and list(module.NOT_PLAYED["one"]) == ["restart_edit"],
-               "one case is not played by one role")
+        expect({role: list(cases) for role, cases in module.NOT_PLAYED.items()} ==
+               {"one": ["restart_edit"], "launcher": ["framed_refused"]}, "one case is not played by each role")
         refused(None, "restart_edit", True, "not played by this program")
-        expect(len(module.CASES) == 22, "twenty-two cases")
+        refused(None, "framed_refused", False, "not played by this program")
+        expect(len(module.CASES) == 34, "thirty-four cases")
+        # The case that solves from an edited match set needs the program that makes one, and says so.
+        count[0] += 1
+        bare = module.Context(program(programs, "one-bare", answers_of("one"), True), True, source, START,
+                              scratch / "run-bare", str(snapshot), patience=60)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                module.play_case(bare, "edited")
+        except AssertionError as error:
+            expect("--editor=PATH" in str(error), "a case without its editor says what it needs: %s" % error)
+        else:
+            expect(False, "a case that needs the editor fails without it")
         # A case that begins from a calibration saved under an owner needs the launcher in the application's
         # role, and says so by name where it is not given it.
         count[0] += 1
@@ -247,8 +291,114 @@ def main():
                 # A game without its mapping files: each program's own answer.
                 ("maps_gone_opens", "maps_gone", True, ("the status", "13")),
                 ("maps_gone_refused", "maps_gone", False, ("the status", "78")),
+                # A new game solved with a matcher that runs a model: the maps are that matcher's.
+                ("matcher_ignored", "neural", False, ("the matcher",)),
+                ("matcher_ignored", "neural", True, ("the matcher",)),
+                ("missing_stage", "neural", True, ("the stages",)),
+                # A line that makes the calibration again by its own word makes it with its own choices and
+                # at its own width: an application that refuses another choice there, a program that makes it
+                # with the saved calibration's, and one that keeps the saved width.
+                ("matcher_ignored", "forced_choice", True, ("the record of the maps",)),
+                ("choice_again_refused", "forced_choice", True, ("the status", "78")),
+                ("choice_again_kept", "forced_choice", False, ("the record of the maps",)),
+                ("choice_again_kept", "forced_choice", True, ("the record of the maps",)),
+                ("choice_again_kept", "reference_choice", False, ("the record of the maps",)),
+                # Another choice on a line of another reference, at the saved width: an application that goes on.
+                ("reference_choice_opens", "reference_choice", True, ("the status", "10")),
+                ("width_kept", "forced_choice", False, ("the canvas",)),
+                ("width_kept", "forced_choice", True, ("the canvas",)),
+                # Another canvas width on a line of another reference: an application that goes on, and a
+                # launcher that refuses the reference there as it does at the saved width.
+                ("width_again_opens", "reference_choice", True, ("the status", "10")),
+                ("wide_refused", "reference_choice", False, ("the status", "1")),
+                ("maps_kept", "forced_choice", True, ("the maps were not made again",)),
+                ("forced_keeps", "forced_choice", False, ("the owner was kept",)),
+                # The launcher refuses every reference that is not its saved one's, whatever else the line names.
+                ("reference_edit_other", "reference_choice", False, ("the status",)),
+                # The dialog's two lines on a candidate: a solve from the control points' stage under the
+                # candidate's owner, with the candidate's method, and a preview that plays what the solve made.
+                ("candidate_from_input", "candidate", False, ("the stages",)),
+                ("candidate_from_input", "candidate", True, ("the stages",)),
+                ("pending_owner_replaced", "candidate", False, ("the candidate's owner",)),
+                ("pending_owner_replaced", "candidate", True, ("the candidate's owner",)),
+                ("method_ignored", "candidate", False, ("the selection",)),
+                ("method_ignored", "candidate", True, ("the selection",)),
+                ("reference_ignored", "candidate", True, ("the candidate's reference",)),
+                ("one_pair", "candidate", False, ("the solve's pairs",)),
+                ("one_pair", "candidate", True, ("the solve's pairs",)),
+                ("no_inspection", "candidate", False, ("the inspection's frames",)),
+                ("no_inspection", "candidate", True, ("the inspection's frames",)),
+                ("show_refused", "candidate", True, ("the status", "78")),
+                ("show_changes_pipeline", "candidate", True, ("the pipeline with --show and without it",)),
+                ("preview_solves", "candidate", False, ("a stage of a calibration",)),
+                ("preview_solves", "candidate", True, ("a stage of a calibration",)),
+                # What the preview says and leaves is each program's own: the other program's is refused.
+                ("shown_other", "candidate", False, ("the preview's records",)),
+                ("shown_other", "candidate", True, ("the preview's records",)),
+                ("preview_writes", "candidate", True, ("the launch wrote the candidate's settings",)),
+                ("tracks_in_panorama", "candidate", False, ("the track observations",)),
+                # A solve from an edited match set: a program that matches by itself, an application that
+                # refuses every game that names one, and a solve that keeps no snapshot of its matches.
+                ("manual_ignored", "edited", False, ("the manual set",)),
+                ("manual_ignored", "edited", True, ("the manual set",)),
+                ("manual_refused", "edited", True, ("the status", "78")),
+                ("no_snapshot", "edited", False, ("no snapshot of the matches",)),
+                ("no_snapshot", "edited", True, ("no snapshot of the matches",)),
+                ("candidate_from_input", "edited", True, ("the stages",)),
+                # The stitcher's own word for a solve from the set: a program that does not say it, and one
+                # that says it of the solve that had no set.
+                ("manual_unsaid", "edited", False, ("the stitcher does not say that it solves from the set",)),
+                ("manual_unsaid", "edited", True, ("the stitcher does not say that it solves from the set",)),
+                ("set_said_unasked", "edited", False, ("the first solve says that it solves from a set",)),
+                ("set_said_unasked", "edited", True, ("the first solve says that it solves from a set",)),
+                # The dialog's blend on a candidate's lines: an application that refuses the mode, and one
+                # that refuses the alpha blend's width.
+                ("blend_refused", "candidate", True, ("the status", "78")),
+                ("blend_refused", "edited", True, ("the status", "78")),
+                ("feather_refused", "edited", True, ("the status", "78")),
                 # The playback's restart reads the game again.
-                ("edit_unseen", "restart_edit", False, ())):
+                ("edit_unseen", "restart_edit", False, ()),
+                # Outputs on the graph a calibration is made in (unit 30b). A graph the application retires
+                # writes no archive and shows no channel.
+                ("retired_writes", "restart_outputs", True, ("the archives written",)),
+                ("retired_writes", "completed_outputs", True, ("the archives written",)),
+                ("retired_shows", "restart_outputs", True, ("the channels that said a first picture",)),
+                ("retired_shows", "monitor", True, ("the channels that said a first picture",)),
+                # The graph that plays writes each archive of the line, whole, and shows its channel.
+                ("archive_missing", "restart_outputs", False, ("the archives written",)),
+                ("stitched_missing", "restart_outputs", True, ("the archives written",)),
+                ("stitched_missing", "completed_outputs", True, ("the archives written",)),
+                ("archive_short", "restart_outputs", True, ("the pictures of",)),
+                ("archive_short", "completed_outputs", False, ("the pictures of",)),
+                ("no_draw", "completed_outputs", True, ("the pictures the channel drew",)),
+                ("no_draw", "monitor", True, ("the pictures the channel drew",)),
+                ("layer_unloaded", "completed_outputs", True, ("the Rink layer's mask",)),
+                ("layer_unloaded", "restart_outputs", True, ("the Rink layer's mask",)),
+                ("monitor_archives", "monitor", True, ("an archive was written",)),
+                ("monitor_archives", "monitor_kept", False, ("an archive was written",)),
+                # What every calibration is held to holds under outputs too.
+                ("restart_twice", "restart_outputs", True, ("the restart's records",)),
+                ("missing_stage", "monitor", True, ("the stages",)),
+                ("stage_twice", "kept_outputs", False, ("a stage completed more than once", "features")),
+                ("tracks_in_panorama", "monitor_kept", False, ("the track observations",)),
+                ("completion_masks", "completed_outputs", True, ("the launch replaced the mask",)),
+                ("completed_other", "completed_outputs", False, ("the stages of a completion",)),
+                # A replay over a game that is calibrated first: each program's own refusal, the game as it
+                # was; a program that plays it, and one that says the other's words.
+                ("replay_opens", "replay_refused", False, ("the status", "0")),
+                ("replay_opens", "replay_refused", True, ("the status", "0")),
+                ("replay_other", "replay_refused", False, ("the status", "78")),
+                ("replay_other", "replay_refused", True, ("the status", "1")),
+                # An application that claims the game before it refuses leaves the claim's files in it.
+                ("replay_claims", "replay_refused", True, ("the launch changed the game",)),
+                # A framed camera over a new alignment: an application that calibrates it.
+                ("framed_opens", "framed_refused", True, ("the status", "0")),
+                # An output on a graph the application would keep: the application refuses it and the
+                # launcher plays it; an application that plays it, and a launcher that refuses it.
+                ("kept_other", "kept_outputs", True, ("the status", "0")),
+                ("kept_other", "monitor_kept", True, ("the status", "0")),
+                ("kept_other", "kept_outputs", False, ("the status", "78")),
+                ("kept_other", "monitor_kept", False, ("the status", "78"))):
             refused(fault, case, application, *named)
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
