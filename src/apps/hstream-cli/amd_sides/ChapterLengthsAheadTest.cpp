@@ -5,7 +5,9 @@
 // reading ended between two chapters, by its owner alone, and waited for; an object that goes while its
 // thread reads; the thread and another asker at once, in two chapters and in one; the process's own; and
 // a process that ends with its thread in a read, which waits for that read.
-// The asks are the test's but for the last, whose chapter is a pipe: no recording is opened, and no device.
+// The asks are the test's but for the last, whose chapter is a pipe. The test needs no recording and no
+// device: the copy that reads the pipe keeps the reader to its first backend, so nothing is started
+// behind the one the pipe turns away.
 // docs/gpu-backend-one-application-plan.md, unit 24b.
 #include <fcntl.h>
 #include <poll.h>
@@ -657,13 +659,20 @@ void TestTheProcessEnd() {
   std::fflush(nullptr);
   const pid_t child = fork();
   if (child == 0) {
-    // The copy: it ends with this test if this test is ended, and the reader's own line for a chapter it
-    // cannot open goes nowhere.
+    // The copy: it ends with this test if this test is ended, the reader's own line for a chapter it
+    // cannot open goes nowhere, and a byte written to a test that has given up waiting is no signal, so
+    // that the test's own line tells what failed.
     prctl(PR_SET_PDEATHSIG, SIGKILL);
+    std::signal(SIGPIPE, SIG_IGN);
     close(said[0]);
     const int nowhere = open("/dev/null", O_WRONLY);
     if (nowhere >= 0)
       dup2(nowhere, STDERR_FILENO);
+    // The reader is kept to its first backend. Behind FFmpeg, which the pipe turns away, OpenCV would go
+    // on to its others: GStreamer, with the caller's registry and its plugin scanner, and the camera
+    // backends, which look at the USB bus. The switches are OpenCV's own, read at a process's first open.
+    for (const char* backend : {"GSTREAMER", "GPHOTO2", "FIREWIRE", "V4L2", "CV_IMAGES", "CV_MJPEG"})
+      setenv((std::string("OPENCV_VIDEOIO_PRIORITY_") + backend).c_str(), "0", 1);
     static int owner = 0;
     ChapterLengthsAhead::OfTheProcess().Begin(&owner, {{chapter}});
     const char in_its_read = Until([] { return hm::application::RecordedChapterReads() == 1; }) ? 'r' : 'n';
