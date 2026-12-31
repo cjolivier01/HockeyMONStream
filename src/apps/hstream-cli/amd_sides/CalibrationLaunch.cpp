@@ -253,8 +253,9 @@ std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& laun
       return unread(std::string(width.status().message()));
     if (const auto time = hm::stitching::read_rink_mask_frame_time(document); !time.ok())
       return unread(std::string(time.status().message()));
-    // The two switches, as the configurator and the launcher's resolvers read one: 0, 1 or a boolean.
-    for (const char* key : {"telemetry.enabled", "pipeline.hmplaycropper.show-scoreboard"}) {
+    // The three switches, as the configurator and the launcher's resolvers read one: 0, 1 or a boolean.
+    for (const char* key :
+         {"telemetry.enabled", "pipeline.hmplaycropper.show-scoreboard", "hstream_ui.job.capture_telemetry"}) {
       const auto value = get_node(document, key);
       if (!value || !value->IsDefined() || value->IsNull())
         continue;
@@ -1007,7 +1008,7 @@ std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
     const SeenCalibration& seen,
-    bool writes_or_shows,
+    bool /*writes_or_shows*/,
     bool managed) {
   const std::string name = launch.game.filename().string();
   try {
@@ -1094,18 +1095,20 @@ std::optional<std::string> CalibrationOfALaterPart(
         return std::string("calibrating with a prompt: ") + prompt + " asks for it, and " + name +
             " would be calibrated (" + seen.why + ") with its operator's leveling, crop or ice-mask review";
     }
-    if (seen.in_its_own_graph && writes_or_shows)
-      return "calibrating in the graph that plays, with an archive or a preview on it: " + name +
-          " would be calibrated in the launch's own graph (" + seen.why + ")";
-    if (managed)
+    // A managed run of the panorama's line: the line writes no archive and records nothing, so a run of it
+    // has nothing to publish. (The start-up takes that line under a manifest for no line before it asks.)
+    if (managed && line.calibration_only)
       return "calibrating in a managed run: " + name + " would be calibrated before the run that is published (" +
           seen.why + ")";
     if (!line.calibration_only) {
-      // A recording's replay on a launch that calibrates. What does not read is the playing line's question's.
+      // A recording's replay on a launch of Program that calibrates: no part's to open. The application
+      // refuses it once it holds the game and its configurator has written, and the AMD launcher before it
+      // reserves anything; said here first, in the application's sentence. What does not read is the
+      // playing line's question's.
       const auto replay = hm::recording::ReadReplaySelection(launch.configuration.values);
       if (replay.ok() && replay->mode != hm::recording::ReplayMode::kOff)
-        return "calibrating before a recording's replay: " + name +
-            " would be calibrated before the launch that replays (" + seen.why + ")";
+        return std::string("a launch the application refuses once the game is claimed: ") + kReplayNeedsCalibration +
+            " (" + name + " would be calibrated first: " + seen.why + ")";
     }
     if (!line.calibration_only && seen.solves) {
       // A new alignment is a new stitched output, and the corners a game has saved are of the output it

@@ -310,13 +310,14 @@ void TheTable() {
       "pipeline.hmplaycropper.show-scoreboard",
       "pipeline.primary-gie.config-file",
       "runtime.amd.model_cache.directory",
-      "pipeline.hmaudio.alsa-dest-device"};
+      "pipeline.hmaudio.alsa-dest-device",
+      "hstream_ui.job.capture_telemetry"};
   std::set<std::string> keys;
   for (const amd::OpenSetting& open : amd::kOpenCalibrationSettings) {
     const std::string key = open.key;
     Expect(keys.insert(key).second, key + " is in the table once");
     Expect(std::string(open.why).size() > 10, key + " says why it is open");
-    Expect(calibrations.count(key) + others.count(key) == 1, key + " is one of the thirteen");
+    Expect(calibrations.count(key) + others.count(key) == 1, key + " is one of the fourteen");
     // The closed table of a launch that calibrates, and the wider rule of a line that plays.
     Expect(amd::CalibrationMayName(key), "a launch that calibrates may name " + key);
     // The table names leaves: a key below one of its keys is none of it, and neither is a key that only
@@ -332,15 +333,19 @@ void TheTable() {
         (calibrations.count(key) ? "a playback line may not name " : "a playback line may name ") + key);
   }
   Expect(
-      keys.size() == 13,
-      "the table has the seven of the AMD launcher's test line, the count as the application reads it, and "
-      "the five others the calibration's cases name: " +
+      keys.size() == 14,
+      "the table has the seven of the AMD launcher's test line, the count as the application reads it, the "
+      "five others the calibration's cases name and the job's switch of a managed run's line: " +
           std::to_string(keys.size()));
   // A line that plays may name what a playback line may, and anything outside the calibration's settings.
   for (const amd::OpenSetting& open : amd::kOpenPlaybackSettings) {
     Expect(amd::CalibratingLineMayName(open.key), std::string("what a playback line may name: ") + open.key);
-    // The table of a launch that calibrates is closed: a playback's setting is not thereby in it.
-    Expect(!amd::CalibrationMayName(open.key), std::string("a launch that calibrates may not name ") + open.key);
+    // The table of a launch that calibrates is closed: a playback's setting is not thereby in it. One is,
+    // by a line of the table's own: the job's switch of its recording, which a managed run's line names.
+    const bool named = others.count(open.key) == 1;
+    Expect(
+        amd::CalibrationMayName(open.key) == named,
+        std::string(named ? "a launch that calibrates may name " : "a launch that calibrates may not name ") + open.key);
   }
   for (const char* key : {"playback.start_seconds", "video_out.output_width", "pipeline.source1.enable"})
     Expect(amd::CalibratingLineMayName(key), std::string("a setting outside the calibration's: ") + key);
@@ -1441,6 +1446,7 @@ void TheSides(const fs::path& configs, const fs::path& root) {
                "stitching.calibration_frame_count=1",
                "stitching.stitch_frame_time=00:00:30",
                "pipeline.hmaudio.alsa-dest-device=hstream_null",
+               "hstream_ui.job.capture_telemetry=0",
                "runtime.amd.model_cache.directory=" + (root / "models").string()})
         whole.push_back(more);
       Expect(
@@ -1465,7 +1471,7 @@ void TheSides(const fs::path& configs, const fs::path& root) {
           {"playback.start_seconds=5", "playback.start_seconds"},
           {"stitching.blend_mode=alpha", "stitching.blend_mode"},
           {"stitching.canvas_renderer=hugin", "stitching.canvas_renderer"},
-          {"hstream_ui.job.capture_telemetry=0", "hstream_ui.job.capture_telemetry"},
+          {"hstream_ui.job.arguments=x", "hstream_ui.job.arguments"},
           {"stitching.sync_method=audio", "stitching.sync_method"}}) {
       const auto said = calibrating({option}, Program());
       Expect(Said(said) == outside(key), std::string("a launch that calibrates and ") + option + ": " + Said(said));
@@ -1598,7 +1604,8 @@ void TheSides(const fs::path& configs, const fs::path& root) {
           value_row(option, worded(strict.status()));
         }
       }
-      for (const char* key : {"telemetry.enabled", "pipeline.hmplaycropper.show-scoreboard"})
+      for (const char* key :
+           {"telemetry.enabled", "pipeline.hmplaycropper.show-scoreboard", "hstream_ui.job.capture_telemetry"})
         value_row(std::string(key) + "=maybe", unread + key + " is no switch: it reads as 0, 1 or a boolean");
       // What reads: the switches by each spelling, and the three texts by any one value.
       for (const char* option :
@@ -1608,6 +1615,8 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             "telemetry.enabled=false",
             "pipeline.hmplaycropper.show-scoreboard=0",
             "pipeline.hmplaycropper.show-scoreboard=false",
+            "hstream_ui.job.capture_telemetry=0",
+            "hstream_ui.job.capture_telemetry=true",
             "pipeline.hmaudio.alsa-dest-device=1",
             "pipeline.hmaudio.alsa-dest-device=hstream_null",
             "stitching.control_point_filtering.epipolar_ransac=false",
@@ -2889,37 +2898,49 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
   row(later({undrawn}, forced(Program({"ENCODE_FILE"})), true),
       "nothing",
       "a forced launch in passes, into an archive");
-  const std::string in_its_graph =
-      "calibrating in the graph that plays, with an archive or a preview on it: game "
-      "would be calibrated in the launch's own graph (";
-  row(later({first_frame}, Program({"ENCODE_FILE"}), true),
-      in_its_graph + other_time + ")",
-      "a mask of the first frame, into an archive");
+  // An archive or a preview on a launch that calibrates in the graph it asks for (unit 30b): the question
+  // says nothing of it, whichever way the launch calibrates there.
+  row(later({first_frame}, Program({"ENCODE_FILE"}), true), "nothing", "a mask of the first frame, into an archive");
   row(later({first_frame}, Program(), false), "nothing", "the same into the sink that discards");
   row(later({undrawn, first_frame}, forced(Program({"RENDER"})), true),
-      in_its_graph + "--force-reconfigure)",
+      "nothing",
       "a forced launch with a mask of the first frame, into a preview");
   row(later({}, Program({"ENCODE_FILE"}), true, true),
-      in_its_graph + "a completion the environment asks for (HSTREAM_CALIBRATION_PENDING))",
+      "nothing",
       "a completion asked of a calibrated game, into an archive");
-  // A managed run on a launch that calibrates, in passes too; and not on one that calibrates nothing.
+  {
+    amd::CalibratingLine monitor = forced(Panorama());
+    monitor.sinks = {"RENDER"};
+    row(later({undrawn}, monitor, true), "nothing", "a forced panorama under the monitor");
+  }
+  // A managed run of Program's line that calibrates, in passes or in its own graph (unit 30b): nothing. Of
+  // the panorama's line it is refused: that line writes no archive and records nothing.
   row(later({"stitching.rink_mask_frame_time=-2"}, Program({"ENCODE_FILE"}), true, false, true),
-      "calibrating in a managed run: game would be calibrated before the run that is published (" + other_time + ")",
+      "nothing",
       "a managed run whose mask is made again, in passes, into an archive");
+  row(later({first_frame}, Program({"ENCODE_FILE"}), true, false, true),
+      "nothing",
+      "a managed run whose mask is made again in the launch's own graph");
+  row(later({undrawn}, forced(Program({"ENCODE_FILE"})), true, false, true),
+      "nothing",
+      "a managed run of a forced calibration of Program");
   row(later({undrawn}, forced(Panorama()), false, false, true),
       "calibrating in a managed run: game would be calibrated before the run that is published (--force-reconfigure)",
-      "a managed run of a forced calibration");
+      "a managed run of a forced calibration of the panorama");
+  row(later({}, Panorama(), false, false, true), "nothing", "a managed run of a calibrated game's panorama");
   row(later({}, Program({"ENCODE_FILE"}), true, false, true), "nothing", "a managed run of a calibrated game");
-  row(later({"stitching.rink_mask_frame_time=-2"}, Program({"ENCODE_FILE"}), true, false, false),
-      "nothing",
-      "a mask made again in passes, into an archive, with no managed run");
-  // A recording's replay on a launch of Program that calibrates, in passes or in its own graph; not on one
-  // that calibrates nothing, not where the replay is switched off, and not on the panorama's line, which
-  // replays nothing. A selection that does not read is the playing line's question to refuse.
+  // A recording's replay on a launch of Program that calibrates, in passes or in its own graph, is refused
+  // in the application's own sentence; not on one that calibrates nothing, not where the replay is switched
+  // off, and not on the panorama's line, which replays nothing. A selection that does not read is the
+  // playing line's question to refuse.
   {
     const std::string again = "stitching.rink_mask_frame_time=-2";
     const std::string replays =
-        "calibrating before a recording's replay: game would be calibrated before the launch that replays (";
+        "a launch the application refuses once the game is claimed: Historical telemetry requires completed, "
+        "unchanged stitching calibration (game would be calibrated first: ";
+    Expect(
+        replays.find(amd::kReplayNeedsCalibration) != std::string::npos,
+        "the refusal holds the application's sentence");
     row(later({again, "telemetry.reuse.mode=tracks"}, Program(), false),
         replays + other_time + ")",
         "a replay of tracks on a launch whose mask is made again");
@@ -2940,10 +2961,13 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(later({again, "telemetry.reuse.mode=perhaps"}, Program(), false),
         "nothing",
         "a selection that does not read is the playing line's to refuse");
-    // A managed run is said first.
+    // Under outputs and in a managed run the same sentence: nothing is said before it.
     row(later({again, "telemetry.reuse.mode=tracks"}, Program({"ENCODE_FILE"}), true, false, true),
-        "calibrating in a managed run: game would be calibrated before the run that is published (" + other_time + ")",
+        replays + other_time + ")",
         "a managed run that replays and calibrates");
+    row(later({first_frame, "telemetry.reuse.mode=tracks"}, Program({"RENDER"}), true),
+        replays + other_time + ")",
+        "a replay on a launch that calibrates in its own graph under a preview");
   }
   // A view edit: the saved request, and a calibration pending from the stage that frames.
   const std::string edit =
@@ -4516,6 +4540,13 @@ void TheApplicationsStatements(const char* source) {
     stands_once(statement);
   for (const char* statement : amd::kReplayShapingStatements)
     stands_once(statement);
+  // The refusal of a replay over a game that is still to be calibrated: the application's test and its
+  // sentence, which the start-up says before the claim.
+  for (const char* statement : amd::kReplayRefusalStatements)
+    stands_once(statement);
+  Expect(
+      std::string(amd::kReplayRefusalStatements[1]) == "\"" + std::string(amd::kReplayNeedsCalibration) + "\");",
+      "the sentence the start-up says is the one of the application's statement");
 }
 
 // Documents no layer resolves to, as the launch's settings, as the saved game and as the layers below it,
