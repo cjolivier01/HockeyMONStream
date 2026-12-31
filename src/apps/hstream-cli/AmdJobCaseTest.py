@@ -199,26 +199,33 @@ def main(arguments):
                 ("refusal_succeeds", "moved", (False,), ("the run's record",)),
                 ("refusal_claims", "second_run", (False,), claim),
                 ("refusal_plays", "capture_off", (False,), ("a refused job played",)),
-                ("launcher_plays_the_job", "stitched_only", (False,), ("the launcher's words",)),
+                ("launcher_plays_the_job", "stitched_only", (False,), ("the program's words",)),
+                ("refusal_other_words", "stitched_only", (False,), ("the program's words",)),
+                ("refusal_claims", "stitched_only", (False,), claim),
+                # The launcher's answer to an archive on the panorama's line, the stitched-only job's control.
+                ("launcher_plays_the_panorama", "stitched_only", (False,), status),
+                ("panorama_other_words", "stitched_only", (False,), ("the program's words",)),
                 ("refusal_other_words", "direct", (False,), ("the launcher's words",)),
                 ("refusal_status", "direct", (False,), ("the status of a refused job",)),
                 ("refusal_claims", "watch", (False,), claim),
                 ("refusal_plays", "prompts", (False,), ("a refused job played",)),
                 # The one application's refusals of a job, each before the game is claimed.
-                ("application_plays_everything", "stitched_only", (True,), ("the start-up's one line",)),
                 ("application_plays_everything", "direct", (True,), ("the start-up's one line",)),
                 ("application_plays_everything", "watch", (True,), ("the start-up's one line",)),
                 ("application_plays_everything", "prompts", (True,), ("the start-up's one line",)),
-                ("refusal_other_words", "stitched_only", (True,), ("the start-up's one line",)),
                 ("refusal_two_lines", "watch", (True,), ("the start-up's one line",)),
                 ("refusal_plays", "direct", (True,), ("the start-up's one line",)),
                 ("refusal_status", "prompts", (True,), status),
                 ("refusal_status", "direct", (True,), ("the status of a refused job",)),
                 ("refusal_succeeds", "watch", (True,), status),
-                ("refusal_claims", "stitched_only", (True,), claim),
                 ("refusal_claims", "direct", (True,), claim),
                 ("refusal_writes", "prompts", (True,), ("a refused job changed the game",)),
                 ("refusal_writes", "direct", (True,), ("a refused job changed the game",)),
+                # The stitched-only job, which the one application publishes.
+                ("refuses_the_stitched_job", "stitched_only", (True,), status),
+                ("archive_short", "stitched_only", (True,), ("the archive's pictures",)),
+                ("records_anyway", "stitched_only", (True,), ("the receipt's kind",)),
+                ("claim_left", "stitched_only", (True,), claim),
                 # A job that is stopped: each program's own answer.
                 ("launcher_completes", "terminated", (False,), ("the working archive",)),
                 ("cancel_keeps_claim", "terminated", (False,), ("the game's claim",)),
@@ -240,7 +247,8 @@ def main(arguments):
                 ("receipt_state", "bare", both, ("the receipt's state",)),
                 ("receipt_not_required", "label", both, ("the receipt's kind",)),
                 ("work_left", "second_run", both, ("the working directory is left",)),
-                ("receipt_not_admitted", "stitched_only", both, ("the receipt of a run that failed",)),
+                ("receipt_not_admitted", "stitched_only", (False,), ("the receipt of a run that failed",)),
+                ("number_off", "stitched_only", (True,), ("the published names",)),
                 ("receipt_not_admitted", "interrupted", both, ("the receipt of a run that failed",)),
                 ("records_no_status", "watch", both, ("the run's record",)),
                 ("records_no_failure", "prompts", (True,), ("the run's record",)),
@@ -263,6 +271,9 @@ def main(arguments):
                 launcher=True)
         refused(None, "moved", True, "the finalizer's status", launcher=True, launcher_fault="status")
         refused(None, "bare", True, "claimed", launcher=True, launcher_fault="claim_left")
+        refused("other_pictures", "stitched_only", True,
+                "the job's archive is not the stitched archive of Program's line", launcher=True)
+        refused(None, "stitched_only", True, "the archive's pictures", launcher=True, launcher_fault="archive_short")
 
         try:
             module.play_case(module.Context("/no/such/program", False, "twin", START, scratch / "none", rate=RATE),

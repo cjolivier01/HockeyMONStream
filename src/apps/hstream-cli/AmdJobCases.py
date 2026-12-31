@@ -47,14 +47,18 @@ The cases:
                 the run failed whatever its program did; nothing is published and the working directory stays
   terminated    a termination sent to the finalizer: the same, and what is left of the game's claim and of the
                 working archive is each program's own answer (ANSWERS)
-  stitched_only the stitched archive alone, which the exporter writes on the panorama's line
+  stitched_only the stitched archive alone, which the exporter writes on the panorama's line. The launcher's
+                parser takes no archive on that line, so its control is a refusal too (ANSWERS); the one
+                application publishes the archive and no recording, and the archive has to be the stitched
+                archive of Program's line: the launcher's managed run of the same recipe into the 4K copy and
+                the stitched archive
   direct        the job's line started without the finalizer, which names no manifest
   watch         a job exported with a browser's watch (`--watch-program`)
   prompts       a job exported with its calibration's prompts kept (`--calibration-prompts`), under the
                 variable that asks for the review of a saved ice mask that is not marked reviewed
 
-The last four the one application refuses at its start-up, before the game is claimed, each with status 78 and
-one line that names what it is; the launcher refuses the flag in each.
+The last three the one application refuses at its start-up, before the game is claimed, each with status 78
+and one line that names what it is; the launcher refuses the flag in each.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR, ffprobe and ffmpeg, and PyYAML. Every case plays a private copy of the game: the recordings
@@ -117,23 +121,25 @@ LOG_LINE = "Encoding job; log: "
 #                 name and the game unclaimed; the application has no handler for the signal in a playing
 #                 stage: the process dies by it, the archive's file stands as far as it was written, and the
 #                 game's claim is left
+#   stitched_only the control of the stitched-only job, the panorama's line into the stitched archive with no
+#                 flag: the launcher's parser takes no archive on that line; the application is not asked (None):
+#                 its own parser reads the line, and no case plays it
 ANSWERS = {
     "launcher": dict(
         job=dict(code=1, words="Unknown option --encode-job"),
         interrupted=dict(claimed=False),
-        terminated=dict(claimed=False, archive=False)),
+        terminated=dict(claimed=False, archive=False),
+        stitched_only=dict(code=1, words="Stitched calibration playback supports the RENDER and FAKE sinks")),
     "one": dict(
         job=None,
         interrupted=dict(claimed=False),
-        terminated=dict(claimed=True, archive=True)),
+        terminated=dict(claimed=True, archive=True),
+        stitched_only=None),
 }
 # The one application's refusals of a job's line, each the whole of what it says: its start-up's sentence
 # around these words (amd_sides/JobLaunch.h, amd_sides/CalibrationLaunch.h). `{}` is the game.
 START_UP_REFUSES = "The AMD application does not yet support %s (hm::application::StartUp)\n"
 REFUSED = dict(
-    stitched_only="a stitched-only job (--encode-job with --stitching-calibration-only): the one application for "
-                  "AMD writes the stitched archive beside a Program archive: select a Program archive beside the "
-                  "stitched one",
     direct="an encode job outside a managed run (--encode-job without HSTREAM_JOB_MANIFEST): run the script "
            "hstream-job exports",
     watch="watching a batch run in a browser (--encode-job under HSTREAM_BATCH_PREVIEW_DIR): export the job "
@@ -881,7 +887,6 @@ def refused_case(context, name):
     it is, status 78, and the game's saved state as it was but for what the finalizer wrote of the run. The
     launcher refuses the job's flag in each."""
     exporters = dict(
-        stitched_only=["--enable-sinks", "ENCODE_STITCHED_FILE"],
         watch=["--run-id", "watched-" + name, "--watch-program"],
         prompts=["--calibration-prompts"],
         direct=[])[name]
@@ -928,6 +933,55 @@ def refused_case(context, name):
     print(json.dumps(told), flush=True)
 
 
+def stitched_only_case(context, name):
+    """The stitched archive alone: the exporter writes the panorama's line for it, and the job publishes that
+    archive and no recording.
+
+    The AMD launcher writes no archive on the panorama's line: its parser turns the control down. So the
+    job's archive is held to the stitched archive of Program's line: the launcher's managed run of the same
+    recipe into the 4K copy and the stitched archive, on the same game.
+    """
+    stitched = ["--options=pipeline.sink5.interpolation-method=default",
+                "--options=pipeline.sink5.bitrate=%d" % STITCHED_BPS]
+    case = Case(context, name, recipe(context, *stitched))
+    frames = math.ceil(PLAYED * context.rate)
+    told = dict(case=name, role=context.role)
+    answer = context.answers[name]
+    if not context.application:
+        # The launcher: its refusal of the flag, and of the control, an archive on the panorama's line.
+        job = case.export(context.cli, False, "--enable-sinks", ARCHIVES["stitched"][0])
+        control = case.export(context.cli, False, "--enable-sinks", ARCHIVES["stitched"][0],
+                              name="hstream-job-control.sh", control=True)
+        flag_refused(case, job)
+        ran = case.run([control], False)
+        failed(case, ran, answer["code"], " (the control, by the launcher)", answer["words"])
+        assert not case.claimed(), (name, "claimed")
+        told.update(job=context.answers["job"]["words"], control=answer["words"])
+    else:
+        theirs = None
+        if context.launcher:
+            program = case.export(context.launcher, False, "--enable-sinks",
+                                  ",".join(ARCHIVES[kind][0] for kind in ("program-4k", "stitched")),
+                                  name="hstream-job-program.sh", control=True)
+            launched = case.run([program], False)
+            theirs, _, _ = published(case, launched, ["program-4k", "stitched"], True,
+                                     " (Program's line, by the launcher)", frames=frames)
+            told["program"] = sorted(path.name for path in theirs.values())
+        job = case.export(context.cli, True, "--enable-sinks", ARCHIVES["stitched"][0])
+        ran = case.run([job], True)
+        mine, number, _ = published(case, ran, ["stitched"], False, " (the job, by the one application)",
+                                    frames=frames)
+        told.update(job=sorted(path.name for path in mine.values()), number=number, frames=frames,
+                    seconds=round(ran.lasted, 1))
+        if theirs:
+            differ = context.compare(kept_apart(case, "job", mine, ["stitched"]),
+                                     kept_apart(case, "program", theirs, ["stitched"]), "stitched")
+            assert differ is None, (name, "the job's archive is not the stitched archive of Program's line", differ)
+            told["equal_to_the_stitched_archive_of_programs_line"] = True
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
 def play_case(context, name):
     if name == "bare":
         bare_case(context, name)
@@ -943,7 +997,9 @@ def play_case(context, name):
         moved_case(context, name)
     elif name in ("interrupted", "terminated"):
         stopped_case(context, name)
-    elif name in ("stitched_only", "direct", "watch", "prompts"):
+    elif name == "stitched_only":
+        stitched_only_case(context, name)
+    elif name in ("direct", "watch", "prompts"):
         refused_case(context, name)
     else:
         raise AssertionError(("the exported job", "no such case", name))

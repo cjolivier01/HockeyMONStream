@@ -18,9 +18,11 @@ JOB_STAND_IN is a JSON document:
     fault        the one thing it does wrong, or nothing (the names are the branches below)
 
 The program. The launcher has no word for the job's flag: it says so and ends with status 1 before it opens a
-game. The one application refuses, at its start-up, the stitched-only job, a job with no manifest, a job under a
-browser's watch and a job whose game it would calibrate under a prompt's variable: one line, status 78, and
-nothing of the game touched. Every other line it plays, with the flag as without.
+game; and its parser takes no archive on the panorama's line, which it says the same way. The one application
+refuses, at its start-up, a job with no manifest, a job under a browser's watch and a job whose game it would
+calibrate under a prompt's variable: one line, status 78, and nothing of the game touched. Every other line it
+plays, with the flag as without; the panorama's line it plays as the stitched-only job alone: the job's flag,
+the stitched archive and no other sink, with no detector and no recording.
 
 A run claims the game while it plays and leaves what a playback writes. It begins at the line's start, or at
 the game's saved one (`playback.start_seconds`), with the first pair at or after it, and plays the line's
@@ -63,9 +65,6 @@ import uuid
 
 REFUSED_AT_THE_START = "The AMD application does not yet support %s (hm::application::StartUp)"
 REFUSED = dict(
-    stitched_only="a stitched-only job (--encode-job with --stitching-calibration-only): the one application for "
-                  "AMD writes the stitched archive beside a Program archive: select a Program archive beside the "
-                  "stitched one",
     direct="an encode job outside a managed run (--encode-job without HSTREAM_JOB_MANIFEST): run the script "
            "hstream-job exports",
     watch="watching a batch run in a browser (--encode-job under HSTREAM_BATCH_PREVIEW_DIR): export the job "
@@ -257,11 +256,19 @@ def program(words):
             write(manifest, dict(read(manifest), state="failed"))
         return refused("hstream-cli: INVALID_ARGUMENT: " + (
             "Unknown option --something" if fault == "refusal_other_words" else "Unknown option --encode-job"), 1)
+    if stage and not application and fault != "launcher_plays_the_panorama":
+        # The launcher's parser takes no archive on the panorama's line.
+        if manifest:
+            write(manifest, dict(read(manifest), state="failed"))
+        return refused("hstream-cli: INVALID_ARGUMENT: Stitched calibration playback supports the RENDER " + (
+            "sink" if fault == "panorama_other_words" else "and FAKE sinks"), 1)
+    # The stitched-only job: the panorama's line into the stitched archive alone, with the job's flag.
+    stitched_job = job and stage and kinds == ["stitched"]
     if job and application and fault != "application_plays_everything":
         # The start-up's reading of a job's line, in its order.
         what = None
-        if stage:
-            what = REFUSED["stitched_only"]
+        if stitched_job and fault == "refuses_the_stitched_job":
+            what = "starting a launch"
         elif not manifest:
             what = REFUSED["direct"]
         elif "HSTREAM_BATCH_PREVIEW_DIR" in os.environ:
@@ -271,7 +278,7 @@ def program(words):
             what = REFUSED["prompts"].format(game)
         if what:
             return refused(REFUSED_AT_THE_START % ("starting a launch" if fault == "refusal_other_words" else what), 78)
-    if not manifest or stage:
+    if not manifest or (stage and not stitched_job and fault != "launcher_plays_the_panorama"):
         print("no line the stand-in plays: a run with no manifest, or the panorama's", file=sys.stderr)
         return 78
 
@@ -302,7 +309,7 @@ def program(words):
     bound = "bound to %s\n" % state
     if not identity.read_text().endswith(bound):
         identity.write_text(identity.read_text().splitlines(keepends=True)[0] + bound)
-    if application:
+    if application and not stage:
         # The configurator's generated play tracker file, named by its content.
         runtime = state / "hstream-runtime"
         runtime.mkdir(exist_ok=True)
@@ -313,12 +320,14 @@ def program(words):
         (state / "left-behind.txt").write_text("x\n")
 
     # The detector: one entry of the cache the user configuration names, compiled by the run that misses it.
-    cache = Path(settings.get("model_cache", {}).get("directory", str(work / "model-cache")))
-    cache.mkdir(parents=True, exist_ok=True)
-    key = hashlib.sha256(b"its own detector" if fault == "own_detector" else b"the detector").hexdigest()
-    entry = cache / key
-    print("MIGraphX cache %s: %s" % ("hit" if entry.exists() else "miss", key), flush=True)
-    entry.write_text("compiled\n")
+    # The panorama's line has no detector.
+    if not stage:
+        cache = Path(settings.get("model_cache", {}).get("directory", str(work / "model-cache")))
+        cache.mkdir(parents=True, exist_ok=True)
+        key = hashlib.sha256(b"its own detector" if fault == "own_detector" else b"the detector").hexdigest()
+        entry = cache / key
+        print("MIGraphX cache %s: %s" % ("hit" if entry.exists() else "miss", key), flush=True)
+        entry.write_text("compiled\n")
 
     # The archives: each opened at its bitrate, and registered when it is opened or when it is written.
     key_kbps = settings.get("output", {}).get("bitrate_kbps")

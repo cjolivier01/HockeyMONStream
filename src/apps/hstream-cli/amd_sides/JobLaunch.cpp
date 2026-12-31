@@ -97,6 +97,20 @@ std::vector<std::string> WithoutTheJobsFlag(int argc, char* argv[]) {
   return words;
 }
 
+bool IsTheStitchedOnlyJob(int argc, char* argv[]) {
+  const Line line = Read(argc, argv);
+  return line.job && line.stage && line.names_sinks && line.sinks == kStitchedArchive;
+}
+
+std::vector<std::string> WithoutTheJobsFlagAndTheStage(int argc, char* argv[]) {
+  std::vector<std::string> words;
+  const std::string flag = std::string("--") + kJobFlag, stage = std::string("--") + kStage;
+  for (int index = 0; index < argc; ++index)
+    if (index == 0 || (argv[index] != flag && argv[index] != stage))
+      words.emplace_back(argv[index]);
+  return words;
+}
+
 std::optional<std::string> JobLineRefused(
     int argc,
     char* argv[],
@@ -135,9 +149,8 @@ std::optional<std::string> JobLineRefused(
       if (IsAProgramArchive(sink))
         return "a Stitching Calibration encode job with a Program archive (" + flag + " with --" + kStage + " and " +
             sink + "): " + kPanoramaJobSavesTheStitchedArchive;
-    return "a stitched-only job (" + flag + " with --" + kStage +
-        "): the one application for AMD writes the stitched archive beside a Program archive: select a Program "
-        "archive beside the stitched one";
+    // The stitched archive alone, named once: the stitched-only job, which is read as its own line
+    // (IsTheStitchedOnlyJob). A list that names that archive twice is the launcher's parser's to turn down.
   }
   // A managed run, as the publication reads its name: one that is empty is none.
   const auto read = [&](const char* name) { return variable ? variable(name) : std::getenv(name); };

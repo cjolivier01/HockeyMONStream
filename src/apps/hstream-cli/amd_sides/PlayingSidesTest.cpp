@@ -6471,6 +6471,8 @@ void TheExportedJob(const fs::path& games) {
     refused_for(line, "starting a launch: " + asked(line), why + ": refused as a launch");
   };
   const std::vector<std::string> bare = job("ENCODE_PROGRAM_4K_FILE", {"--options=pipeline.hmaudio.enable=1"});
+  const std::vector<std::string> stitched_only =
+      job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--options=hstream_ui.job.capture_telemetry=false"});
   const std::string four = "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_STITCHED_FILE";
   const std::string direct =
       "an encode job outside a managed run (--encode-job without HSTREAM_JOB_MANIFEST): run the script hstream-job "
@@ -6489,6 +6491,7 @@ void TheExportedJob(const fs::path& games) {
   // No manifest: a job started without the finalizer, by name, whatever its sinks.
   refused_for(bare, direct, "the exporter's own line with no manifest");
   refused_for(job(four), direct, "a job into the four archives with no manifest");
+  refused_for(stitched_only, direct, "the stitched-only job with no manifest");
   setenv("HSTREAM_JOB_MANIFEST", "", 1);
   refused_for(bare, direct, "a job under a manifest's name that is empty");
 
@@ -6517,6 +6520,35 @@ void TheExportedJob(const fs::path& games) {
   opened(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
       "the job's line without its flag: a managed run into the 4K copy");
+  // The stitched-only job: the panorama's line into the stitched archive alone, as the exporter writes it.
+  // The launcher's parser takes no archive on that line, so the same line without the job's flag is none.
+  opened(stitched_only, "the stitched-only job, as the exporter writes it");
+  opened(
+      {"p",
+       "--stitching-calibration-only",
+       "--encode-job",
+       "-g",
+       "saved",
+       "--enable-sources=URI-MULTIPLE",
+       "--enable-sinks",
+       "ENCODE_STITCHED_FILE",
+       "--start-time=1",
+       "-t=0.251"},
+      "the stitched-only job, its words in another order, with a start and a limit");
+  refused(
+      {"p",
+       "-g",
+       "saved",
+       "--enable-sources=URI-MULTIPLE",
+       "--enable-sinks=ENCODE_STITCHED_FILE",
+       "--stitching-calibration-only"},
+      "the stitched archive on the panorama's line without the job's flag");
+  refused(
+      job("ENCODE_STITCHED_FILE,ENCODE_STITCHED_FILE", {"--stitching-calibration-only"}),
+      "the stitched archive twice on the panorama's line of a job");
+  refused(
+      job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--stitching-calibration-with-ice-mask"}),
+      "the stitched-only job with the mask's option, which the launcher's parser takes on the panorama's line alone");
 
   // What a job's line may not hold, each by its name, before the launcher's reading is looked at.
   refused_for(job("FAKE"), no_encoder("FAKE"), "a job into the sink that discards");
@@ -6525,11 +6557,6 @@ void TheExportedJob(const fs::path& games) {
       job("FAKE", {"--stitching-calibration-only"}),
       no_encoder("FAKE"),
       "the stitched playback's line with the job's flag");
-  refused_for(
-      job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--options=hstream_ui.job.capture_telemetry=false"}),
-      "a stitched-only job (--encode-job with --stitching-calibration-only): the one application for AMD writes the "
-      "stitched archive beside a Program archive: select a Program archive beside the stitched one",
-      "the stitched-only job, as the exporter writes it");
   refused_for(
       job("ENCODE_STITCHED_FILE,ENCODE_FILE", {"--stitching-calibration-only"}),
       "a Stitching Calibration encode job with a Program archive (--encode-job with --stitching-calibration-only and "
@@ -6549,6 +6576,8 @@ void TheExportedJob(const fs::path& games) {
   for (const char* directory : {"", "/games/saved"}) {
     setenv("HSTREAM_BATCH_PREVIEW_DIR", directory, 1);
     refused_for(bare, watched, std::string("a job under a browser's watch [") + directory + "]");
+    refused_for(
+        stitched_only, watched, std::string("the stitched-only job under a browser's watch [") + directory + "]");
   }
   unsetenv("HSTREAM_BATCH_PREVIEW_DIR");
   // A structural file of the line's own is asked first, as of every line.
@@ -6578,8 +6607,16 @@ void TheExportedJob(const fs::path& games) {
       bare,
       managed + "Telemetry-only publication cannot start a video archive",
       "a job under a manifest for the telemetry alone");
+  refused_for(
+      stitched_only,
+      managed + "Telemetry-only publication cannot start a video archive",
+      "the stitched-only job under a manifest for the telemetry alone");
   std::ofstream(manifest) << "state: created\n";
   refused_for(bare, managed + "Managed pipeline requires a running manifest", "a job whose run is not under way");
+  refused_for(
+      stitched_only,
+      managed + "Managed pipeline requires a running manifest",
+      "the stitched-only job whose run is not under way");
   fs::remove(manifest);
   {
     std::optional<int> finished;

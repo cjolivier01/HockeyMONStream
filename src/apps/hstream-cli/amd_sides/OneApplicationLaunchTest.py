@@ -195,9 +195,6 @@ JOB_WATCHED = ("watching a batch run in a browser (--encode-job under HSTREAM_BA
                "without --watch-program")
 JOB_NO_ENCODER = ("an encode job's line that names a sink that is no file encoder (%s): a job writes archives alone "
                   "(ENCODE_FILE, ENCODE_PROGRAM_4K_FILE, ENCODE_PROGRAM_MOBILE_FILE, ENCODE_STITCHED_FILE)")
-JOB_STITCHED_ONLY = ("a stitched-only job (--encode-job with --stitching-calibration-only): the one application for "
-                     "AMD writes the stitched archive beside a Program archive: select a Program archive beside the "
-                     "stitched one")
 JOB_ON_THE_PANORAMAS_LINE = ("a Stitching Calibration encode job with a Program archive (--encode-job with "
                              "--stitching-calibration-only and %s): Stitching Calibration encoding jobs can only save "
                              "Archive Stitched")
@@ -1978,8 +1975,13 @@ def main():
                 "a job with the render sink beside its archive", running, **under)
     job_refused([*PLAYBACK, "--encode-job"], JOB_NO_ENCODER % "FAKE",
                 "the stitched playback's line with the job's flag", complete)
-    job_refused(job_of(STITCHED, "--stitching-calibration-only", "--options=hstream_ui.job.capture_telemetry=false"),
-                JOB_STITCHED_ONLY, "the stitched-only job, as the exporter writes it", running, **under)
+    # The stitched-only job, as the exporter writes it, is a line the start-up opens under a running manifest
+    # of a run into archives: no launch here is that one. Each of these is refused.
+    stitched_only = job_of(STITCHED, "--stitching-calibration-only",
+                           "--options=hstream_ui.job.capture_telemetry=false")
+    job_refused(stitched_only, JOB_OUTSIDE_A_RUN, "the stitched-only job with no manifest", switched_off)
+    job_refused(stitched_only, JOB_WATCHED, "the stitched-only job under a browser's watch", running,
+                HSTREAM_BATCH_PREVIEW_DIR="/games/game", **under)
     job_refused(job_of(STITCHED + ",ENCODE_FILE", "--stitching-calibration-only"),
                 JOB_ON_THE_PANORAMAS_LINE % "ENCODE_FILE", "a Program archive on the panorama's line of a job",
                 running, **under)
@@ -1999,6 +2001,7 @@ def main():
         run_of = dict(switched_off)
         run_of["~/run.yaml"] = state
         job_refused(job, managed + words, name, run_of, **under)
+        job_refused(stitched_only, managed + words, name + ", the stitched-only job", run_of, **under)
     job_refused(job, "a managed run whose manifest does not read (HSTREAM_JOB_MANIFEST): Unable to open run manifest: "
                 "No such file or directory", "a job whose manifest is not there", switched_off,
                 HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))

@@ -39,9 +39,8 @@
 //   a sink that is no file encoder among the line's, or no sink at all: the application would switch the
 //   first off unseen and refuses the second, in the sentence said here;
 //
-//   the panorama's line (`--stitching-calibration-only`). With a Program archive the application refuses it,
-//   in the sentence said here; with the stitched archive alone it is the stitched-only job, which no launch
-//   of the one application has played: the AMD launcher's parser turns an archive on that line down too;
+//   the panorama's line (`--stitching-calibration-only`) with a Program archive, which the application
+//   refuses, in the sentence said here;
 //
 //   no manifest: without one the application names its working files `.mp4`, records by default into the
 //   output root and publishes nothing, which is no managed run and no launch the start-up reads; and a
@@ -51,6 +50,19 @@
 // The AMD launcher's parser has no word for the flag, so the reading of the line that every other question
 // of the start-up asks is made of the line without it (WithoutTheJobsFlag). No line of the launcher's parser
 // changes for it.
+//
+// The stitched-only job is the panorama's line into the stitched archive alone, which the exporter writes
+// wherever the one encoder of a job is the stitched archive:
+//
+//   hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE [the saved recipe's words] --stitching-calibration-only
+//       --enable-sinks=ENCODE_STITCHED_FILE --encode-job --options=hstream_ui.job.capture_telemetry=false
+//
+// The application plays it as a stitched playback whose one sink is that archive, and its run publishes the
+// archive and no recording. The launcher's parser takes no archive on the panorama's line, so the reading
+// is made of the line without the flag and without the stage's word, Program's line into the stitched
+// archive alone, and the start-up puts the stage back on what the parser read (IsTheStitchedOnlyJob,
+// WithoutTheJobsFlagAndTheStage). What the start-up asks of a stitched playback and of a managed run it asks
+// of that reading.
 //
 // What is not seen here stays behind the claim, where the application ends the launch in its own sentence
 // before it writes anything of the game: settings that switch `pipeline.application.complete-configuration`
@@ -106,6 +118,17 @@ bool LineHoldsTheJobsFlag(int argc, char* argv[]);
 // wherever it stands and however often.
 std::vector<std::string> WithoutTheJobsFlag(int argc, char* argv[]);
 
+// Whether the line is the stitched-only job's: the job's flag and the stage's, `--stitching-calibration-only`,
+// each bare, and the stitched archive the one sink of the line's last list. The exporter writes that line
+// wherever the one encoder of a job is the stitched archive.
+bool IsTheStitchedOnlyJob(int argc, char* argv[]);
+
+// The stitched-only job's line without the job's flag and without the stage's: Program's line into the
+// stitched archive alone, which is what the AMD launcher's parser is handed for it. That parser takes no
+// archive on the panorama's line; the start-up reads the line with it as far as the parser goes and puts
+// the stage back on what it read. Asked of a line as WithoutTheJobsFlag is.
+std::vector<std::string> WithoutTheJobsFlagAndTheStage(int argc, char* argv[]);
+
 // What a line that holds the job's flag says that the one application does not play as a job, as the words
 // of a refusal, or nothing: for a line without the flag, and for a job's line that holds none of these.
 // `argc`, `argv`: a playback's line as IsAPlaybackLine takes one, read here by its words: the launcher's
@@ -135,9 +158,8 @@ std::vector<std::string> WithoutTheJobsFlag(int argc, char* argv[]);
 //   on the panorama's line (`--stitching-calibration-only`): "a Stitching Calibration encode job with a
 //   Program archive (--encode-job with --stitching-calibration-only and SINK): Stitching Calibration encoding
 //   jobs can only save Archive Stitched", the application's sentence, by the first archive of the list that
-//   is not the stitched one; else "a stitched-only job (--encode-job with --stitching-calibration-only):
-//   the one application for AMD writes the stitched archive beside a Program archive: select a Program
-//   archive beside the stitched one";
+//   is not the stitched one. The stitched archive alone is the stitched-only job, which nothing here
+//   refuses;
 //
 //   "an encode job outside a managed run (--encode-job without HSTREAM_JOB_MANIFEST): run the script
 //   hstream-job exports", where the manifest is not named or its name is empty, as the publication reads it;

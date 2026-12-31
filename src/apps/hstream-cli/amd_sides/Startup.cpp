@@ -243,9 +243,13 @@
 //    no preview. What would make the job another launch is held by the line's own words and the
 //    environment, each refused by its name before the launcher's reading is looked at (JobLineRefused): a
 //    benchmark's flag, the frames' materialization and a player scan's words beside the job's; a sink that
-//    is no file encoder, or none; the panorama's line, the stitched-only job among it; no manifest; a
-//    browser's watch. Every other refusal of a job is its line's own without the flag: a job of a game the
-//    start-up sees calibrate is a managed run that calibrates (item 12), a later part's.
+//    is no file encoder, or none; a Program archive on the panorama's line; no manifest; a browser's watch.
+//    Every other refusal of a job is its line's own without the flag: a job of a game the start-up sees
+//    calibrate is a managed run that calibrates (item 12), a later part's.
+//    The stitched-only job goes on too: the panorama's line into the stitched archive alone, in a managed
+//    run. The launcher's parser takes no archive on that line, so its reading is made of the line without
+//    the flag and without the stage's word, and the stage is put back on what it read; the questions of a
+//    stitched playback are asked of that reading, and the manifest's kind as of Program's line.
 // docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 31b, 31c, 31e and 31g.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
@@ -786,11 +790,17 @@ std::optional<std::string> Playback(
   const bool archives = !beside.empty() && !launch.calibration_only &&
       std::includes(kArchives.begin(), kArchives.end(), beside.begin(), beside.end());
   const bool alone = renders && beside.empty();
+  // The stitched-only job (unit 31g, JobLaunch.h): the panorama's line into the stitched archive alone, in a
+  // managed run. The launcher's parser takes no archive on that line, so its reading was made of the line
+  // without the stage's word, and the stage put back (StartUp).
+  const bool stitched_job = launch.calibration_only && !renders &&
+      beside == std::set<std::string>{"ENCODE_STITCHED_FILE"} && hm::application::amd::IsTheStitchedOnlyJob(argc, argv);
   // A window, the desktop's channels and the pace are a preview's: the launcher's parser takes none of them
   // without the render sink. The four options of a line that calibrates are read below (unit 30a).
-  if ((!discards && !archives && !alone) || launch.materialize_selected_frames || launch.player_scan_output ||
-      launch.player_scan_reference || launch.player_scan_playback_start || launch.player_scan_interval_ms ||
-      launch.player_scan_frame_count || launch.benchmark_stitching || launch.benchmark_detection || launch.show_scale)
+  if ((!discards && !archives && !alone && !stitched_job) || launch.materialize_selected_frames ||
+      launch.player_scan_output || launch.player_scan_reference || launch.player_scan_playback_start ||
+      launch.player_scan_interval_ms || launch.player_scan_frame_count || launch.benchmark_stitching ||
+      launch.benchmark_detection || launch.show_scale)
     return std::nullopt;
   // A stitched playback under a window (unit 29b) plays a saved calibration: no launch has played that line
   // with one of the four options of a line that calibrates, and with one it is refused by the option's name.
@@ -830,7 +840,7 @@ std::optional<std::string> Playback(
   if (const char* owner = std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
       owner && (!launch.expected_invalidation || *launch.expected_invalidation != owner))
     return std::nullopt;
-  if (std::getenv("HSTREAM_JOB_MANIFEST") && launch.calibration_only)
+  if (std::getenv("HSTREAM_JOB_MANIFEST") && launch.calibration_only && !stitched_job)
     return std::nullopt;
   // Nor one that is to leave the picture a paused run shows for the scoreboard's layout: for that the
   // application pauses its pipeline at a pause of the process and holds the frame its preview presents, and
@@ -935,7 +945,7 @@ std::optional<std::string> Playback(
   // publication read it (RecordingLaunch.h).
   const char* manifest = std::getenv("HSTREAM_JOB_MANIFEST");
   if (const auto later = hm::application::amd::CalibrationOfALaterPart(
-          *resolved, calibrating, *seen, renders || archives, manifest && *manifest))
+          *resolved, calibrating, *seen, renders || archives || stitched_job, manifest && *manifest))
     return *later;
   if (!launch.calibration_only) {
     // What is refused of a Program launch whatever the state of its calibration. The two forms of a
@@ -966,10 +976,15 @@ std::optional<std::string> Playback(
     if (renders)
       if (const auto refused = hm::application::amd::SettingsNotPlayedBesideAPreview(*resolved, launch.sinks))
         return *refused;
-  } else if (const auto unread = hm::application::amd::PanoramaLineReadsNoRecording(*resolved)) {
+  } else {
     // The panorama's line: the application reads the replay's selection and the planned camera's launch of
     // every line once the game is claimed, and ends the launch where one does not read.
-    return *unread;
+    if (const auto unread = hm::application::amd::PanoramaLineReadsNoRecording(*resolved))
+      return *unread;
+    // The stitched-only job's run publishes an archive: its manifest's kind, as a Program line's is asked.
+    if (stitched_job)
+      if (const auto refused = hm::application::amd::RecordingLaunchNotPlayed(*resolved, launch, true))
+        return *refused;
   }
   // A stitched playback under a window (unit 29b): its render sink is the stitched monitor, and what the
   // render sink's own section may not name is what Program's preview may not.
@@ -1142,9 +1157,18 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
   // reading above has turned the line down. Where every word of the line is a playback's option or its
   // value, the flag is the bare word wherever it stands, and the launcher's reading, which every question
   // of a playback asks and a launch that goes on is prepared from, is made of the line without it.
-  if (!decode_benchmark && amd::LineHoldsTheJobsFlag(argc, argv) && IsAPlaybackLine(argc, argv))
+  if (!decode_benchmark && amd::LineHoldsTheJobsFlag(argc, argv) && IsAPlaybackLine(argc, argv)) {
+    // The stitched-only job's line is the panorama's with an archive, which the launcher's parser takes on
+    // Program's line alone: it is handed that line without the stage's word, and the stage is put back on
+    // what it read.
+    const bool stitched_only = amd::IsTheStitchedOnlyJob(argc, argv);
     options = hm::program::ParseAmdPipelineOptions(
-        amd::WithoutTheJobsFlag(argc, argv), /*help=*/false, /*shared_application=*/true);
+        stitched_only ? amd::WithoutTheJobsFlagAndTheStage(argc, argv) : amd::WithoutTheJobsFlag(argc, argv),
+        /*help=*/false,
+        /*shared_application=*/true);
+    if (stitched_only && options.ok())
+      options->calibration_only = true;
+  }
   if (!decode_benchmark) {
     if (NamesACleanup(argc, argv)) {
       // A cleanup's word in a line that is no valid cleanup: the parser's error where it has one. Where the

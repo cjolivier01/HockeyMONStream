@@ -81,6 +81,17 @@ std::vector<std::string> Without(std::vector<std::string> words) {
   return amd::WithoutTheJobsFlag(static_cast<int>(words.size()), pointers.data());
 }
 
+bool StitchedOnly(std::vector<std::string> words) {
+  words.insert(words.begin(), "hstream-cli-one");
+  std::vector<char*> pointers = Pointers(words);
+  return amd::IsTheStitchedOnlyJob(static_cast<int>(words.size()), pointers.data());
+}
+
+std::vector<std::string> WithoutTheStage(std::vector<std::string> words) {
+  std::vector<char*> pointers = Pointers(words);
+  return amd::WithoutTheJobsFlagAndTheStage(static_cast<int>(words.size()), pointers.data());
+}
+
 const std::string kBenchmark =
     " needs a time limit and cannot run calibration, cleanup, scans, previews, pacing or "
     "publication";
@@ -95,9 +106,6 @@ const char kMaterializes[] =
 const char kNoEncoder[] =
     "an encode job with no file encoder (--enable-sinks names none): An encoding job requires at least one enabled "
     "file encoder";
-const char kStitchedOnly[] =
-    "a stitched-only job (--encode-job with --stitching-calibration-only): the one application for AMD writes the "
-    "stitched archive beside a Program archive: select a Program archive beside the stitched one";
 const char kDirect[] =
     "an encode job outside a managed run (--encode-job without HSTREAM_JOB_MANIFEST): run the script hstream-job "
     "exports";
@@ -186,6 +194,78 @@ void TestTheLaunchersReading() {
   line.insert(line.begin(), "hstream-cli-one");
   const auto four = launchers(Without(line));
   Expect(four.ok() && four->sinks.size() == 4, "the four archives of a job's line without the flag");
+}
+
+// The stitched-only job: which lines are it, the line the launcher's parser is handed for it, and what that
+// parser makes of the line with the stage's word and without.
+void TestTheStitchedOnlyJob() {
+  const std::vector<std::string> stage{"--stitching-calibration-only"};
+  Expect(StitchedOnly(Job("ENCODE_STITCHED_FILE", stage)), "the exporter's line of a stitched-only job");
+  Expect(
+      StitchedOnly(
+          {"--stitching-calibration-only", "--encode-job", "-g", "game", "--enable-sinks", "ENCODE_STITCHED_FILE"}),
+      "its words in another order, the sinks as a word of their own");
+  Expect(!StitchedOnly(Job("ENCODE_STITCHED_FILE")), "without the stage's flag it is Program's line");
+  Expect(
+      !StitchedOnly({"-g", "game", "--enable-sinks=ENCODE_STITCHED_FILE", "--stitching-calibration-only"}),
+      "without the job's flag it is no job");
+  Expect(!StitchedOnly(Job("ENCODE_STITCHED_FILE,ENCODE_FILE", stage)), "a Program archive beside the stitched one");
+  Expect(!StitchedOnly(Job("ENCODE_STITCHED_FILE,ENCODE_STITCHED_FILE", stage)), "the stitched archive twice");
+  Expect(!StitchedOnly(Job("ENCODE_STITCHED_FILE,", stage)), "an empty name behind the stitched archive");
+  Expect(!StitchedOnly(Job("FAKE", stage)), "the sink that discards on the panorama's line");
+  Expect(!StitchedOnly(Job("", stage)), "no sink on the panorama's line");
+  Expect(!StitchedOnly({"-g", "game", "--encode-job", "--stitching-calibration-only"}), "no sinks named");
+  Expect(
+      !StitchedOnly(Job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only=1"})),
+      "the stage's flag with a value is no stage");
+  Expect(
+      !StitchedOnly(Job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--enable-sinks=ENCODE_FILE"})),
+      "the sinks named twice: the last list is read");
+
+  using Words = std::vector<std::string>;
+  Expect(
+      WithoutTheStage(
+          {"cli",
+           "-g",
+           "game",
+           "--stitching-calibration-only",
+           "--enable-sinks=ENCODE_STITCHED_FILE",
+           "--encode-job",
+           "--options=a.b=1"}) ==
+          Words({"cli", "-g", "game", "--enable-sinks=ENCODE_STITCHED_FILE", "--options=a.b=1"}),
+      "the line without the job's flag and the stage's keeps every other word in its place");
+  Expect(
+      WithoutTheStage({"--encode-job", "--stitching-calibration-only", "--encode-job"}) == Words({"--encode-job"}),
+      "the program's own name stays, whatever the program is called");
+  Expect(
+      WithoutTheStage({"cli", "--stitching-calibration-only=1", "--label=--stitching-calibration-only"}) ==
+          Words({"cli", "--stitching-calibration-only=1", "--label=--stitching-calibration-only"}),
+      "only the two words as they are written are taken out");
+  Expect(amd::WithoutTheJobsFlagAndTheStage(0, nullptr).empty(), "no line is no word");
+
+  const auto launchers = [](std::vector<std::string> words) {
+    return hm::program::ParseAmdPipelineOptions(std::move(words), /*help=*/false, /*shared_application=*/true);
+  };
+  std::vector<std::string> line =
+      Job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--options=hstream_ui.job.capture_telemetry=false"});
+  line.insert(line.begin(), "hstream-cli-one");
+  const auto panorama = launchers(Without(line));
+  Expect(
+      !panorama.ok() &&
+          panorama.status().message() == "Stitched calibration playback supports the RENDER and FAKE sinks",
+      "the launcher's parser takes no archive on the panorama's line: " + std::string(panorama.status().message()));
+  const auto read = launchers(WithoutTheStage(line));
+  Expect(
+      read.ok(),
+      "the launcher's parser reads the line without the stage's word: " + std::string(read.status().message()));
+  if (read.ok()) {
+    Expect(read->game == "game", "the game of that line: " + read->game);
+    Expect(read->sinks == std::set<std::string>{"ENCODE_STITCHED_FILE"}, "its one sink is the stitched archive");
+    Expect(!read->calibration_only, "and it is Program's line to the parser: the start-up puts the stage back");
+    Expect(
+        read->options == std::vector<std::string>{"hstream_ui.job.capture_telemetry=false"},
+        "its options are the line's");
+  }
 }
 
 void TestTheLine() {
@@ -326,16 +406,18 @@ void TestTheLine() {
   Expect(
       Refused(Job("ENCODE_PROGRAM_4K_FILE", stage)) == PanoramaWith("ENCODE_PROGRAM_4K_FILE"),
       "the 4K copy alone on the panorama's line");
+  // The stitched archive alone on that line is the stitched-only job, which nothing here refuses under a
+  // manifest; the stitched archive twice is the launcher's parser's to turn down.
+  const std::vector<std::string> exported =
+      Job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--options=hstream_ui.job.capture_telemetry=false"});
   Expect(
-      Refused(Job("ENCODE_STITCHED_FILE", stage)) == kStitchedOnly,
+      !Refused(Job("ENCODE_STITCHED_FILE", stage)),
       "the stitched-only job: " + Said(Refused(Job("ENCODE_STITCHED_FILE", stage))));
+  Expect(!Refused(exported), "the stitched-only job as the exporter writes it: " + Said(Refused(exported)));
+  Expect(Refused(exported, {}) == kDirect, "the stitched-only job with no manifest");
   Expect(
-      Refused(
-          Job("ENCODE_STITCHED_FILE",
-              {"--stitching-calibration-only", "--options=hstream_ui.job.capture_telemetry=false"})) == kStitchedOnly,
-      "the stitched-only job as the exporter writes it");
-  Expect(
-      Refused(Job("ENCODE_STITCHED_FILE,ENCODE_STITCHED_FILE", stage)) == kStitchedOnly, "the stitched archive twice");
+      !Refused(Job("ENCODE_STITCHED_FILE,ENCODE_STITCHED_FILE", stage)),
+      "the stitched archive twice is not refused here");
   Expect(
       !Refused(Job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only=1", "--label=--stitching-calibration-only"})),
       "the stage's flag with a value, or as a label's value, is no stage: the stitched archive on Program's line");
@@ -369,8 +451,9 @@ void TestTheLine() {
       "a sink that is no file encoder is named before the panorama's line");
   Expect(Refused(Job("", stage), watched) == kNoEncoder, "and no sink at all before it too");
   Expect(
-      Refused(Job("ENCODE_STITCHED_FILE", stage), watched) == kStitchedOnly,
-      "the panorama's line before the manifest and the watch");
+      Refused(Job("ENCODE_STITCHED_FILE,ENCODE_FILE", stage), watched) == PanoramaWith("ENCODE_FILE"),
+      "a Program archive on the panorama's line before the manifest and the watch");
+  Expect(Refused(Job("ENCODE_STITCHED_FILE", stage), watched) == kDirect, "the stitched-only job with no manifest");
   Expect(Refused(Job("ENCODE_FILE"), watched) == kDirect, "no manifest before the watch");
 }
 
@@ -437,6 +520,7 @@ int main(int argc, char* argv[]) {
   }
   TestTheFlag();
   TestTheLaunchersReading();
+  TestTheStitchedOnlyJob();
   TestTheLine();
   TestTheProcessEnvironment();
   TestTheApplicationsStatements(argv[1], argv[2]);
