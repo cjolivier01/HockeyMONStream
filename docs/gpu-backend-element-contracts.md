@@ -728,7 +728,8 @@ source element is replaced whole, through the steps of the sources' seam
 that replace NVIDIA's bin (`amd_sides/SeekSteps.h`). The old element's
 reader goes to the new element, whose thread seeks it to the place asked
 (`amd_sides/LentReader.h`); where the old element left none, or one of other
-cameras, the new element's thread makes its own. The new source is held
+cameras, or one of whose chapters' files has changed since it was made, the
+new element's thread makes its own. The new source is held
 until the application has
 published the replacement, so that its first pair is the picture the seek
 completes on. NVIDIA also has a fallback that rebuilds

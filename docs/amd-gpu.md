@@ -2090,7 +2090,12 @@ place. From
 the new element is given the cameras the old one had open and seeks them to
 the place, as the launcher does, where it made a reader of its own before
 (`amd_sides/LentReader.h`); a calibration's restart, which makes the
-pipeline again, hands them on the same way. The new source is held until the
+pipeline again, hands them on the same way. It takes them only where every
+chapter's file is still what it was when they were opened, asked by one
+stat a chapter; where one was touched, linked or replaced since, it opens
+the cameras anew, as every seek did, and plays the chapter as it is. The
+launcher's one reader keeps a chapter as it was at the launch, and ends the
+run where it next opens one that changed. The new source is held until the
 application has published the replacement, so that its first pair is the
 picture the seek completes on. The run's outputs retire their work on the
 old place when the flush begins (`amd_sides/RunSeek.h`), and none is paused
@@ -2118,10 +2123,11 @@ output shows its run once, and the run ends as it was ending.
 On the Radeon RX 9060 XT a seek's first pair comes, at the median, after
 1,126 ms by the one application in Program into the sink that discards,
 after 1,122 ms under a window and after 1,140 ms in a stitched playback,
-where the launcher's comes after 1,204, 1,210 and 1,086 ms. Its answer comes
-after 1,164, 1,148 and 1,194 ms, the launcher's after 1,121, 1,120 and
-1,039 ms, and no single seek of the application took more than 1.4 s to its
-answer. That is the reading of
+where the launcher's comes after 1,204 ms into the sink that discards and
+after 1,086 ms in a stitched playback. Its answer comes after 1,164, 1,148
+and 1,194 ms, the launcher's after 1,121 and 1,039 ms in those two kinds;
+the launcher has no counted reading under a window. No single seek of the
+application took more than 1.4 s to its answer. That is the reading of
 [unit 29d](gpu-backend-one-application-plan.md#unit-29d-the-reader-lent-across-a-seek-and-a-restart),
 which hands the cameras on to a seek's new source: before it the
 application's first pair came about 0.2 s later in each kind. On the Radeon
