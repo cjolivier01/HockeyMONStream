@@ -155,6 +155,7 @@ class Run:
         self.options, self.overlay, self.sinks, self.limit, self.start = {}, {}, set(), None, "0"
         self.panorama = "--stitching-calibration-only" in argv
         self.forced = "--force-reconfigure" in argv
+        self.paced = "--render-realtime" in argv
         words = iter(argv)
         for word in words:
             if word == "-g":
@@ -190,7 +191,7 @@ class Run:
         self.pause_pending = self.stands = False
         self.requested = 0
         self.page = self.blocked = self.late_capture = None
-        self.restart_owed = self.ready_said = self.layout_said = self.editor = False
+        self.restart_owed = self.ready_said = self.layout_said = self.editor = self.calibrating = False
         self.times, self.pictures, self.readings, self.due = [], [], [], None
 
     # The launch's settings: an option, then the overlay, then the game's own.
@@ -284,9 +285,14 @@ class Run:
         if not mask and not completion:
             return
         own_graph = first_frame or completion
+        # From the recording's beginning, and not paced, the application keeps the graph that calibrated and
+        # plays on in it; from anywhere else it retires that graph and makes it again.
+        kept = own_graph and Fraction(self.start) == 0 and not self.paced
         if solve:
             for stage in SOLVE:
                 say("HSTREAM_CALIBRATION stage=%s status=started\n" % stage)
+                if stage == "features":
+                    self.solving()
                 say("HSTREAM_CALIBRATION stage=%s status=complete\n" % stage)
             self.state.mkdir(parents=True, exist_ok=True)
             count = len(list(self.state.glob("solve-*"))) + 1
@@ -318,10 +324,21 @@ class Run:
                              "  http://127.0.0.1:9/?token=%s\n" % ("0" * 64))
             sys.stderr.flush()
         say("HSTREAM_CALIBRATION stage=calibration status=complete\n")
-        if own_graph and self.application != (self.fault == "remade_other_way"):
+        remakes = own_graph and (not kept or self.fault == "kept_remade")
+        if remakes and self.application != (self.fault == "remade_other_way"):
             # The application retires the graph that calibrated and makes it again.
+            if self.fault == "retiring_shown" and "RENDER" in self.sinks:
+                # The graph that is retired shows a picture of its own.
+                say("HSTREAM_PREVIEW channel=program status=ready generation=2 message=First GPU frame presented "
+                    "resolution=1280x720\n")
+            if self.fault == "retiring_archived":
+                # The graph that is retired writes a picture into the launch's archive.
+                self.pictures.append(dict(board=None, panel=False, stray=False))
             for line in ("Destroy pipeline\n", "Recreate pipeline\n")[::-1 if self.fault == "remade_backwards" else 1]:
                 say(line)
+        if kept and self.fault != "kept_remade" and self.application != (self.fault == "kept_other_way"):
+            # The application's record of its restart's time says that it kept the graph.
+            say("HSTREAM_TIMING scope=calibration step=restart ms=1.2 detail=kept\n")
         if self.application and self.fault != "restart_late":
             # The application's pipeline plays under the sink that discards before a picture has come.
             say(RESTARTED)
@@ -331,6 +348,22 @@ class Run:
             if not self.application:
                 say("HSTREAM_CALIBRATION stage=playback-restart status=started\n")
             self.restart_owed = True
+
+    def solving(self):
+        """The solve takes its time. The application reads its commands while a pass runs, a pause among them,
+        which it prepares at once; the launcher reads none while it calibrates, and what it is sent waits for
+        Program."""
+        ends = time.monotonic() + self.told.get("solve_pace", 0.15)
+        reads = self.application != (self.fault == "pause_solve_other_way")
+        self.calibrating = True
+        while time.monotonic() < ends or (reads and self.paused and not self.stopped):
+            if reads:
+                try:
+                    self.command(self.input.get_nowait(), False)
+                except queue.Empty:
+                    pass
+            time.sleep(0.002)
+        self.calibrating = False
 
     def restarted(self):
         if self.restart_owed:
@@ -370,6 +403,10 @@ class Run:
         self.page = Page(self)
         if self.fault != "restart_late":
             self.restarted()
+        if self.fault == "ready_before_page" and "RENDER" in self.sinks and not self.ready_said:
+            self.ready_said = True
+            say("HSTREAM_PREVIEW channel=program status=ready generation=%d message=First GPU frame presented "
+                "resolution=1280x720\n" % (2 if self.application else 1))
         opened = time.monotonic()
         for _ in range(2 if self.fault == "page_twice" else 1):
             sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n"
@@ -513,7 +550,15 @@ class Run:
             self.pause_pending = True
             return
         self.paused = True
-        if self.keeps_frame() and self.corners() not in (None, ZEROS) and self.fault != "no_frame":
+        if self.keeps_frame() and (self.calibrating or self.corners() in (None, ZEROS)):
+            # No picture to keep, and a description that says why: a pass has no frame yet, and a cropper
+            # without corners has no board.
+            why = ("Waiting for a current scoreboard frame." if self.calibrating
+                   else "Select the scoreboard corners for this recording.")
+            if self.fault == "pause_words_other":
+                why = "No picture."
+            (self.frames / "frame.json").write_text(json.dumps(dict(version=1, generation=str(generation), error=why)))
+        elif self.keeps_frame() and self.corners() not in (None, ZEROS) and self.fault != "no_frame":
             width, height = 24, 12
             # A stitcher is given the board's corners where a layout is in use, and leaves them untoned: the
             # board then has the cameras' levels whatever the exposure. With no layout in use it has the
