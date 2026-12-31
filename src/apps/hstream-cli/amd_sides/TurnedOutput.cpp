@@ -25,10 +25,15 @@ const char TurnedOutput::kTurnedUnderAReplay[] =
 struct TurnedOutput::State {
   Parts parts;
   mutable std::mutex mutex;
-  // The epoch the stitcher was given last: its angle and its authorization.
+  // The epoch the stitcher was given last: its angle and its authorization, and the epoch as it was
+  // written.
   bool given = false;
   double degrees = 0;
   std::string authorization;
+  std::string text;
+  // The watch gave the stitcher back the epoch it had and ended the run for a turn under a replay. No epoch
+  // is followed from then on: the next notification is of the watch's own set.
+  bool ended = false;
   // The output of the last frame that left, and the rotation its name holds.
   bool any_frame = false;
   Output played;
@@ -105,8 +110,9 @@ void SayStreamErrorFromAnotherThread(GstElement* element, const char* words) {
       nullptr);
 }
 
-// The stitcher was given an epoch, or has one when the watch begins.
-void OnEpoch(GObject* stitcher, GParamSpec*, gpointer data) {
+// The stitcher was given an epoch (`notified`, the property's notification), or the watch begins and asks
+// what the stitcher has.
+void OnEpoch(GObject* stitcher, GParamSpec* notified, gpointer data) {
   TurnedOutput::State& state = **static_cast<Shared*>(data);
   gchar* text = nullptr;
   g_object_get(stitcher, "stitched-output-epoch", &text, nullptr);
@@ -118,25 +124,53 @@ void OnEpoch(GObject* stitcher, GParamSpec*, gpointer data) {
   const auto epoch = hm::stitching::parse_live_output_epoch(value);
   if (!epoch.ok())
     return;
+  // What a watch finds at its start under no authorization is the output its graph begins on, and no epoch
+  // the stitcher was given. The stitcher's element answers this property at any time: until it is given an
+  // epoch, with its typed rotation, which is the launch's angle as a float and not the angle its stitcher
+  // applies (apps-common/HmStitcherRotation.h).
+  if (!notified && epoch->authorization_id.empty())
+    return;
   const uint64_t count = state.Count();
-  bool ends = false;
+  // The epoch to give the stitcher back, where this one turns a run that replays a recording.
+  std::optional<std::string> back;
   {
     std::lock_guard<std::mutex> lock(state.mutex);
+    // The run was ended for a turn under a replay, and the stitcher given back the epoch it had. The
+    // notification of that set comes here: GObject raises a property's notification that is asked for inside
+    // its own handler by starting the handlers again once this one has returned (the signal does not
+    // recurse), and an element that kept the turn's epoch would be given the other one without end.
+    if (state.ended)
+      return;
     // The epoch it has, given again: with other corners at most, which make no other output.
     if (state.given && state.degrees == epoch->post_stitch_rotate_degrees &&
-        state.authorization == epoch->authorization_id)
+        state.authorization == epoch->authorization_id) {
+      state.text = value;
       return;
-    state.given = true;
-    state.degrees = epoch->post_stitch_rotate_degrees;
-    state.authorization = epoch->authorization_id;
-    if (!state.authorization.empty() && !state.armed) {
-      state.armed = true;
-      state.base = state.seen = count;
     }
-    ends = state.parts.replays_at && *state.parts.replays_at != state.degrees;
+    if (state.parts.replays_at && *state.parts.replays_at != epoch->post_stitch_rotate_degrees) {
+      // A turn in a run that replays: the stitcher is to have, again, the epoch it had before this one, or
+      // the launch's angle under no authorization where it had none. What the watch knows of the stitcher's
+      // epoch stays as it was: this one is not taken.
+      back = state.given ? state.text
+                         : hm::stitching::serialize_live_output_epoch({*state.parts.replays_at, std::string(), {}});
+      state.ended = true;
+    } else {
+      state.given = true;
+      state.degrees = epoch->post_stitch_rotate_degrees;
+      state.authorization = epoch->authorization_id;
+      state.text = value;
+      if (!state.authorization.empty() && !state.armed) {
+        state.armed = true;
+        state.base = state.seen = count;
+      }
+    }
   }
-  if (ends)
-    SayStreamErrorFromAnotherThread(GST_ELEMENT(stitcher), TurnedOutput::kTurnedUnderAReplay);
+  if (!back)
+    return;
+  // Given back here, on the thread that set the epoch and before that set returns: the stitcher's worker
+  // reads its epoch at each pair, and finds no other output at its next one. Then the run's end, by name.
+  g_object_set(stitcher, "stitched-output-epoch", back->c_str(), nullptr);
+  SayStreamErrorFromAnotherThread(GST_ELEMENT(stitcher), TurnedOutput::kTurnedUnderAReplay);
 }
 
 // A frame leaves the stitcher.
@@ -278,6 +312,36 @@ uint64_t TurnedOutput::Dropped() const {
 std::string TurnedOutput::DroppedRecord() const {
   const uint64_t dropped = Dropped();
   return dropped ? "HSTREAM_AMD_ROTATION status=dropped pairs=" + std::to_string(dropped) : std::string();
+}
+
+namespace {
+// The run's watch. Asked on the thread that builds or destroys the graph, on the application's main context
+// and on a channel's thread; never held across a call into a watch.
+std::mutex of_the_run_mutex;
+std::shared_ptr<TurnedOutput> of_the_run;
+} // namespace
+
+void KeepForTheRun(std::shared_ptr<TurnedOutput> watch) {
+  std::shared_ptr<TurnedOutput> before;
+  {
+    std::lock_guard<std::mutex> lock(of_the_run_mutex);
+    before = std::exchange(of_the_run, std::move(watch));
+  }
+  // A watch this one replaces ends here where this held its last reference, with no lock held.
+}
+
+void EndForTheRun(const std::shared_ptr<TurnedOutput>& watch) {
+  std::shared_ptr<TurnedOutput> ended;
+  {
+    std::lock_guard<std::mutex> lock(of_the_run_mutex);
+    if (watch && of_the_run == watch)
+      ended = std::move(of_the_run);
+  }
+}
+
+std::shared_ptr<TurnedOutput> OfTheRun() {
+  std::lock_guard<std::mutex> lock(of_the_run_mutex);
+  return of_the_run;
 }
 
 } // namespace hm::application::amd::turned

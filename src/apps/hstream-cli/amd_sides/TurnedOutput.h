@@ -21,7 +21,8 @@
 // The watch is the stitcher's and not a source's: a seek replaces the source and the stitcher stays. It
 // reads three things and no picture:
 //   - the epochs the stitcher is given, at the property's own notification, which runs on the thread that
-//     sets the property and takes the watch's lock for a moment;
+//     sets the property and takes the watch's lock for a moment. In a run that replays a recording it sets
+//     the property itself there, once, to give back the epoch the stitcher had (Parts::replays_at);
 //   - each frame that leaves the stitcher, at its pad `src`, on the stitcher's worker: the output the
 //     frame names and the authorization it was turned under
 //     (stitching::find_stitched_output_generation_meta);
@@ -69,9 +70,14 @@ class TurnedOutput {
     // with the watch's lock held. None: no batch is ever counted.
     std::function<uint64_t()> not_handed_on;
     // The run replays a recording, whose detections and tracks are of the output it was recorded from, the
-    // one the launch plays: the angle the launch's stitcher is given. An epoch of another angle ends such a
-    // run by name, as an error of the stitcher's, said from another thread than the one that set it. None:
-    // the run replays nothing.
+    // one the launch plays: the angle the launch's stitcher applies (hm::gst::HmStitcherRotationGiven of
+    // its typed rotation). An epoch of another angle is not that run's to take. The application has set it
+    // on the stitcher by then and asks no side first, so the watch, in the property's own notification and
+    // so before that set returns, gives the stitcher back the epoch it had (the one before, or the launch's
+    // angle under no authorization where it had none): the stitcher's worker reads its epoch at each pair,
+    // and from its next pair on finds no other output to make a mask for. Then the watch ends the run by
+    // name, as an error of the stitcher's, said from another thread than the one that set the epoch, and
+    // follows no epoch from then on: the run is ending. None: the run replays nothing.
     std::optional<double> replays_at;
     // Said on the stitcher's worker, with no lock held, when a frame names another output than the frame
     // before it, the run's first frame included: the output the run is on from that frame.
@@ -89,7 +95,9 @@ class TurnedOutput {
   TurnedOutput& operator=(const TurnedOutput&) = delete;
 
   // Whether a turn is pending: the stitcher was given an epoch, and the last frame that left it is of
-  // another rotation or was turned under another authorization. Any thread.
+  // another rotation or was turned under another authorization. The output a graph begins on is no turn:
+  // nothing is pending before the first epoch the stitcher is given, or under the authorization it had
+  // when the watch began. Any thread.
   bool Pending() const;
   // The output of the last frame that left the stitcher; empty before one has. Any thread.
   Output Played() const;
@@ -118,5 +126,15 @@ class TurnedOutput {
   gulong source_probe_ = 0;
   gulong notification_ = 0;
 };
+
+// The watch of the graph the application runs. An AMD stage has one pipeline, so a run has one stitcher and
+// one watch: the sources' side, which makes it at the stitcher of the pipeline it feeds, keeps it here for
+// the sides that are asked of a run and are handed no bin: the sinks' question of a seek, the run's last
+// record, the preview's Rink layer. Nothing before a graph with a stitcher has taken its first event, and
+// nothing once that graph is gone.
+void KeepForTheRun(std::shared_ptr<TurnedOutput> watch);
+// Forgets `watch` where it is the run's: the graph it watched is going.
+void EndForTheRun(const std::shared_ptr<TurnedOutput>& watch);
+std::shared_ptr<TurnedOutput> OfTheRun();
 
 } // namespace hm::application::amd::turned

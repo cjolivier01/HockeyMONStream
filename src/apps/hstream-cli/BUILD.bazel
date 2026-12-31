@@ -835,6 +835,7 @@ cc_test(
     srcs = [
         "amd_sides/PlayingSidesTest.cpp",
         "amd_sides/PreviewTestOutput.h",
+        "amd_sides/TurnedTestStitcher.h",
         "configurator.cpp",
     ] + HSTREAM_AMD_SIDES_TEST_SRCS,
     args = ["$(location configurator.cpp)"],
@@ -4329,7 +4330,7 @@ cc_test(
 cc_test(
     name = "amd_turned_output_test",
     size = "small",
-    srcs = ["amd_sides/TurnedOutputTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    srcs = ["amd_sides/TurnedOutputTest.cpp", "amd_sides/TurnedTestStitcher.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,

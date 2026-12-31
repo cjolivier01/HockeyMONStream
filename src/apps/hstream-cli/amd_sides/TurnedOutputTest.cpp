@@ -16,14 +16,13 @@
 #include <thread>
 #include <vector>
 
-#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
-#include "hstream/src/libs/stitching/LiveOutputEpoch.h"
-#include "hstream/src/libs/stitching/StitchedOutputGenerationPayload.h"
 #include "src/apps/hstream-cli/amd_sides/TurnedOutput.h"
+#include "src/apps/hstream-cli/amd_sides/TurnedTestStitcher.h"
 
 namespace {
 using hm::application::amd::turned::Output;
 using hm::application::amd::turned::TurnedOutput;
+using namespace turned_test;
 
 int failures = 0;
 int checks = 0;
@@ -39,70 +38,6 @@ void Expect(bool ok, const std::string& what) {
       std::_Exit(1);
     }
   }
-}
-
-// ---- The stand-in stitcher: two pads and the epoch's property ----
-
-struct Stand {
-  GstElement element;
-  GstPad* sink;
-  GstPad* src;
-  gchar* epoch;
-  // It keeps the epoch it has, as the stitcher does with a value it refuses.
-  gboolean refuses;
-  // It takes a batch and hands none on.
-  gboolean drops;
-};
-struct StandClass {
-  GstElementClass element_class;
-};
-G_DEFINE_TYPE(Stand, stand, GST_TYPE_ELEMENT)
-
-GstStaticPadTemplate sink_template = GST_STATIC_PAD_TEMPLATE("sink", GST_PAD_SINK, GST_PAD_ALWAYS, GST_STATIC_CAPS_ANY);
-GstStaticPadTemplate src_template = GST_STATIC_PAD_TEMPLATE("src", GST_PAD_SRC, GST_PAD_ALWAYS, GST_STATIC_CAPS_ANY);
-
-GstFlowReturn stand_chain(GstPad*, GstObject* parent, GstBuffer* buffer) {
-  Stand* stand = reinterpret_cast<Stand*>(parent);
-  if (stand->drops) {
-    gst_buffer_unref(buffer);
-    return GST_FLOW_OK;
-  }
-  return gst_pad_push(stand->src, buffer);
-}
-void stand_set(GObject* object, guint, const GValue* value, GParamSpec*) {
-  Stand* stand = reinterpret_cast<Stand*>(object);
-  if (stand->refuses)
-    return;
-  g_free(stand->epoch);
-  stand->epoch = g_value_dup_string(value);
-}
-void stand_get(GObject* object, guint, GValue* value, GParamSpec*) {
-  g_value_set_string(value, reinterpret_cast<Stand*>(object)->epoch);
-}
-void stand_finalize(GObject* object) {
-  g_free(reinterpret_cast<Stand*>(object)->epoch);
-  G_OBJECT_CLASS(stand_parent_class)->finalize(object);
-}
-void stand_class_init(StandClass* klass) {
-  G_OBJECT_CLASS(klass)->set_property = stand_set;
-  G_OBJECT_CLASS(klass)->get_property = stand_get;
-  G_OBJECT_CLASS(klass)->finalize = stand_finalize;
-  g_object_class_install_property(
-      G_OBJECT_CLASS(klass),
-      1,
-      g_param_spec_string(
-          "stitched-output-epoch",
-          "stitched-output-epoch",
-          "the stitcher's epoch",
-          nullptr,
-          static_cast<GParamFlags>(G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS)));
-}
-void stand_init(Stand* stand) {
-  stand->sink = gst_pad_new_from_static_template(&sink_template, "sink");
-  gst_pad_set_chain_function(stand->sink, stand_chain);
-  gst_element_add_pad(GST_ELEMENT(stand), stand->sink);
-  stand->src = gst_pad_new_from_static_template(&src_template, "src");
-  gst_element_add_pad(GST_ELEMENT(stand), stand->src);
 }
 
 // An element with both pads whose property of the epoch's name is a number.
@@ -140,39 +75,9 @@ void numbered_init(Numbered* numbered) {
   gst_element_add_pad(GST_ELEMENT(numbered), gst_pad_new_from_static_template(&src_template, "src"));
 }
 
-// ---- The outputs and the epochs of the test ----
-
-std::string OutputOf(double rotation) {
-  const auto name = hm::stitching::stitched_output_generation_id("the test's alignment\n", rotation, 1920, 1080);
-  return name.ok() ? *name : std::string();
-}
-
-std::string Epoch(double degrees, const std::string& authorization, const std::string& corners = {}) {
-  return hm::stitching::serialize_live_output_epoch({degrees, authorization, corners});
-}
-
-// A buffer with a batch of `frames` frames, the first of which names `output`; with no output, none does.
-GstBuffer* Frame(const Output* output, guint frames = 1) {
-  GstBuffer* buffer = gst_buffer_new();
-  NvDsBatchMeta* batch = nvds_create_batch_meta(frames);
-  batch->max_frames_in_batch = frames;
-  for (guint index = 0; index < frames; ++index) {
-    NvDsFrameMeta* frame = nvds_acquire_frame_meta_from_pool(batch);
-    frame->base_meta.batch_meta = batch;
-    nvds_add_frame_meta_to_batch(batch, frame);
-    if (output && index == 0)
-      g_assert_true(
-          hm::stitching::add_stitched_output_generation_meta(frame, output->generation, output->authorization));
-  }
-  NvDsMeta* meta =
-      gst_buffer_add_nvds_meta(buffer, batch, nullptr, nvds_batch_meta_copy_func, nvds_batch_meta_release_func);
-  g_assert_nonnull(meta);
-  meta->meta_type = NVDS_BATCH_GST_META;
-  return buffer;
-}
-
 // A stand-in stitcher between a pad that feeds it and one that takes what leaves it, with what left in its
-// order: frames, the tracker's two events, a flush's two and the stream's end.
+// order: frames, the tracker's two events, a flush's two and the stream's end. Its typed rotation is the
+// launch's, as the stitcher's bin sets it: two degrees, or `typed`.
 struct Graph {
   Stand* stand = reinterpret_cast<Stand*>(gst_object_ref_sink(g_object_new(stand_get_type(), nullptr)));
   GstPad* feeder = gst_pad_new("src", GST_PAD_SRC);
@@ -184,7 +89,8 @@ struct Graph {
   // The outputs the watch said the run is on.
   std::vector<Output> played;
 
-  Graph() {
+  explicit Graph(double typed = 2) {
+    g_object_set(stand, "post-stitch-rotate-degrees", typed, nullptr);
     gst_pad_set_element_private(receiver, this);
     gst_pad_set_chain_function(receiver, [](GstPad* pad, GstObject*, GstBuffer* buffer) {
       static_cast<Graph*>(gst_pad_get_element_private(pad))->left.push_back("frame");
@@ -250,6 +156,30 @@ struct Graph {
 
   void Give(const std::string& epoch) {
     g_object_set(stand, "stitched-output-epoch", epoch.c_str(), nullptr);
+  }
+  // The epoch the stitcher answers.
+  std::string Has() const {
+    gchar* text = nullptr;
+    g_object_get(stand, "stitched-output-epoch", &text, nullptr);
+    const std::string value = text ? text : "";
+    g_free(text);
+    return value;
+  }
+  // The errors on the bus, each by its words where it is the stitcher's own stream error: the first within
+  // `wait`, and whatever follows it within a moment.
+  std::vector<std::string> Errors(GstClockTime wait = 10 * GST_SECOND) {
+    std::vector<std::string> said;
+    while (GstMessage* message =
+               gst_bus_timed_pop_filtered(bus, said.empty() ? wait : 300 * GST_MSECOND, GST_MESSAGE_ERROR)) {
+      GError* error = nullptr;
+      gst_message_parse_error(message, &error, nullptr);
+      const bool stitchers = GST_MESSAGE_SRC(message) == GST_OBJECT(stand) && error &&
+          g_error_matches(error, GST_STREAM_ERROR, GST_STREAM_ERROR_FAILED);
+      said.push_back((stitchers ? "" : "not the stitcher's stream error: ") + std::string(error ? error->message : ""));
+      g_clear_error(&error);
+      gst_message_unref(message);
+    }
+    return said;
   }
   // A frame of `output` leaves the stitcher. Returns what left since the call before, joined.
   std::string Push(const Output& output) {
@@ -476,51 +406,112 @@ void TestAFlushInATurn() {
 // ---- A turn in a run that replays ----
 
 void TestAReplay() {
-  Graph graph;
-  TurnedOutput::Parts parts = graph.Parts();
-  parts.replays_at = 2;
-  auto watch = TurnedOutput::Watch(GST_ELEMENT(graph.stand), std::move(parts));
-  graph.Push(kLaunch);
-  // The recording's own angle, sent again, is no turn.
-  graph.Give(Epoch(2, ""));
-  GstMessage* none = gst_bus_timed_pop_filtered(graph.bus, 200 * GST_MSECOND, GST_MESSAGE_ERROR);
-  Expect(none == nullptr, "the recording's own angle ends nothing");
-  if (none)
-    gst_message_unref(none);
-  // Another angle ends the run by name, as the stitcher's error.
-  graph.Give(Epoch(5, "a1"));
-  GstMessage* message = gst_bus_timed_pop_filtered(graph.bus, 10 * GST_SECOND, GST_MESSAGE_ERROR);
-  Expect(message != nullptr, "a turn in a run that replays is the stitcher's error");
-  if (message) {
-    GError* error = nullptr;
-    gst_message_parse_error(message, &error, nullptr);
-    Expect(
-        GST_MESSAGE_SRC(message) == GST_OBJECT(graph.stand) && error &&
-            g_error_matches(error, GST_STREAM_ERROR, GST_STREAM_ERROR_FAILED) &&
-            std::string(error->message) == TurnedOutput::kTurnedUnderAReplay,
-        std::string("in the launcher's words: ") + (error ? error->message : "no error"));
-    g_clear_error(&error);
-    gst_message_unref(message);
-  }
+  const std::vector<std::string> once{TurnedOutput::kTurnedUnderAReplay};
   Expect(
-      std::string(TurnedOutput::kTurnedUnderAReplay) ==
+      once[0] ==
           "The stitched output is not turned while a recording is replayed: its detections are of the output it was "
           "recorded from",
       "the words are the launcher's");
-  // A run that replays nothing is never ended for a turn.
+  const auto replaying = [](Graph& graph, double at) {
+    TurnedOutput::Parts parts = graph.Parts();
+    parts.replays_at = at;
+    return TurnedOutput::Watch(GST_ELEMENT(graph.stand), std::move(parts));
+  };
+  {
+    Graph graph;
+    auto watch = replaying(graph, 2);
+    graph.Push(kLaunch);
+    // The recording's own angle, sent again, is no turn.
+    graph.Give(Epoch(2, ""));
+    Expect(graph.Errors(200 * GST_MSECOND).empty(), "the recording's own angle ends nothing");
+    // Another angle: the stitcher is given back the epoch it had, in the notification of the turn's own set,
+    // and the run is ended by name, as the stitcher's error, once.
+    graph.stand->asked = 0;
+    graph.Give(Epoch(5, "a1", "0,0,0,0,0,0,0,0"));
+    Expect(graph.stand->asked == 2, "the watch sets the stitcher's epoch once behind the turn's");
+    Expect(graph.Has() == Epoch(2, ""), "the stitcher has the epoch it had: " + graph.Has());
+    const auto said = graph.Errors();
+    Expect(said == once, "a turn in a run that replays is the stitcher's error, in the launcher's words, once");
+    // What the watch knows of the stitcher's epoch is as it was: nothing is pending, and the turn's
+    // authorization counts no batch.
+    Expect(!watch->Pending(), "the turn that was given back is not pending");
+    graph.Drop(kLaunch, 2);
+    Expect(watch->NotComing() == 0 && watch->Dropped() == 0, "and its authorization counts no batch");
+    Expect(graph.Push(kLaunch) == "frame", "nor starts the tracker's stream again");
+    // The run is ending: an epoch behind that one is not followed, the stitcher is given nothing more and
+    // nothing is said a second time.
+    graph.stand->asked = 0;
+    graph.Give(Epoch(7, "a2"));
+    Expect(
+        graph.stand->asked == 1 && graph.Has() == Epoch(7, "a2") && !watch->Pending(),
+        "an epoch behind the run's end is not followed: " + graph.Has());
+    Expect(graph.Errors(200 * GST_MSECOND).empty(), "and ends nothing a second time");
+  }
+  {
+    // A stitcher that was given no epoch before the turn has the launch's angle under no authorization again.
+    Graph graph;
+    auto watch = replaying(graph, 2);
+    graph.Give(Epoch(5, "a1"));
+    Expect(graph.Has() == Epoch(2, ""), "the launch's angle under no authorization: " + graph.Has());
+    Expect(graph.Errors() == once, "and the run is ended once");
+    // The notification of the watch's own set, which GObject raises by starting the handlers again, is not
+    // taken for an epoch the stitcher was given.
+    Expect(!watch->Pending(), "the watch's own set is no epoch it follows");
+  }
+  {
+    // The launch's angle is the one the stitcher applies. The element answers its typed rotation until it
+    // is given an epoch, which is the launch's angle as a float: a tenth of a degree is not that float.
+    const double typed = static_cast<double>(0.1f);
+    Graph graph(typed);
+    Expect(typed != 0.1 && graph.Has() == Epoch(typed, ""), "the element answers its typed rotation: " + graph.Has());
+    auto watch = replaying(graph, 0.1);
+    graph.Give(Epoch(5, "a1"));
+    Expect(graph.Has() == Epoch(0.1, ""), "the epoch given back is of the angle the stitcher applies: " + graph.Has());
+    Expect(graph.Errors() == once, "and the run is ended once");
+    // And that angle, sent again to a stitcher that only has its typed rotation, is no turn.
+    Graph again(typed);
+    auto second = replaying(again, 0.1);
+    again.Give(Epoch(0.1, ""));
+    Expect(again.Errors(200 * GST_MSECOND).empty(), "the angle the stitcher applies, sent again, ends nothing");
+    Expect(again.Has() == Epoch(0.1, ""), "and the stitcher keeps it: " + again.Has());
+  }
+  {
+    // An epoch of the recording's own angle that the stitcher had, with its authorization and its corners,
+    // is the one it is given back.
+    Graph graph;
+    auto watch = replaying(graph, 2);
+    const std::string had = Epoch(2, "k1", "1,2,3,4,5,6,7,8");
+    graph.Give(had);
+    Expect(graph.Errors(200 * GST_MSECOND).empty(), "corners chosen on the recording's output end nothing");
+    graph.Give(Epoch(5, "a1", "0,0,0,0,0,0,0,0"));
+    Expect(graph.Has() == had, "the epoch it had, with its authorization and its corners: " + graph.Has());
+    Expect(graph.Errors() == once, "and the run is ended once");
+  }
+  {
+    // A stitcher that takes the turn and refuses the epoch given back: the watch asks once, the notification
+    // of its own set asks nothing more, and the run is ended all the same.
+    Graph graph;
+    auto watch = replaying(graph, 2);
+    graph.stand->refuses_behind_one = TRUE;
+    graph.stand->asked = 0;
+    graph.Give(Epoch(5, "a1"));
+    Expect(graph.stand->asked == 2, "the watch asks the stitcher once: " + std::to_string(graph.stand->asked));
+    Expect(graph.Has() == Epoch(5, "a1"), "the stitcher kept the turn's epoch");
+    Expect(graph.Errors() == once, "and the run is ended once");
+  }
+  // A run that replays nothing is never ended for a turn, and its stitcher keeps the epoch it was given.
   Graph plain;
   auto unreplayed = plain.Watch();
+  plain.stand->asked = 0;
   plain.Give(Epoch(5, "a1"));
-  GstMessage* quiet = gst_bus_timed_pop_filtered(plain.bus, 200 * GST_MSECOND, GST_MESSAGE_ERROR);
-  Expect(quiet == nullptr, "a run that replays nothing takes a turn");
-  if (quiet)
-    gst_message_unref(quiet);
+  Expect(plain.Errors(200 * GST_MSECOND).empty(), "a run that replays nothing takes a turn");
+  Expect(plain.stand->asked == 1 && plain.Has() == Epoch(5, "a1"), "and the watch sets nothing");
 }
 
 // ---- The watch's life ----
 
 void TestTheWatchsLife() {
-  // An epoch the stitcher has when the watch begins is the one a frame has to name.
+  // An epoch the stitcher has under an authorization when the watch begins is the one a frame has to name.
   {
     Graph graph;
     graph.Give(Epoch(5, "a1"));
@@ -530,6 +521,26 @@ void TestTheWatchsLife() {
     Expect(watch->NotComing() == 2, "and counts from the watch's beginning");
     graph.Push(Output{OutputOf(5), "a1"});
     Expect(!watch->Pending(), "until its frame leaves");
+  }
+  // What the stitcher answers under no authorization when the watch begins is the output its graph begins
+  // on: the element's typed rotation, or an angle it was given without one. No turn, before a frame too.
+  {
+    Graph graph;
+    Expect(graph.Has() == Epoch(2, ""), "the stand-in answers its typed rotation before it is given an epoch");
+    auto watch = graph.Watch();
+    Expect(!watch->Pending(), "the launch's own rotation is no turn before the stitcher's first frame");
+    Graph given;
+    given.Give(Epoch(5, ""));
+    auto later = given.Watch();
+    Expect(!later->Pending(), "nor is an angle the stitcher was given without an authorization before the watch");
+    given.Push(Output{OutputOf(5), ""});
+    Expect(
+        !later->Pending() && later->Played() == (Output{OutputOf(5), ""}), "its frames are the output the run is on");
+    // An epoch it is given from then on is a turn like any other.
+    given.Give(Epoch(6, ""));
+    Expect(later->Pending(), "an epoch of another angle behind it is pending");
+    given.Push(Output{OutputOf(6), ""});
+    Expect(!later->Pending(), "until its frame leaves");
   }
   // A watch that ends takes its probes and its notification with it.
   {
@@ -568,6 +579,32 @@ void TestTheWatchsLife() {
   }
 }
 
+// The run's watch: kept by the side that makes it, for the sides that are handed no bin.
+void TestTheRunsWatch() {
+  using hm::application::amd::turned::EndForTheRun;
+  using hm::application::amd::turned::KeepForTheRun;
+  using hm::application::amd::turned::OfTheRun;
+  Expect(!OfTheRun(), "a run has no watch before it is given one");
+  Graph first, second;
+  const std::shared_ptr<TurnedOutput> one = first.Watch(), other = second.Watch();
+  KeepForTheRun(one);
+  Expect(OfTheRun() == one, "the watch a run is given is the run's");
+  // A watch that is not the run's ends nothing.
+  EndForTheRun(other);
+  EndForTheRun(nullptr);
+  Expect(OfTheRun() == one, "ending another watch, or none, leaves the run's");
+  // A graph that is made again gives the run its own watch.
+  KeepForTheRun(other);
+  Expect(OfTheRun() == other, "a later graph's watch takes the place");
+  EndForTheRun(one);
+  Expect(OfTheRun() == other, "and the earlier graph's end does not take it away");
+  EndForTheRun(other);
+  Expect(!OfTheRun(), "the run's watch is forgotten when its graph goes");
+  // Forgotten is not ended: whoever holds the watch still asks it.
+  first.Give(Epoch(5, "a1"));
+  Expect(one->Pending(), "a watch the run has forgotten still answers whoever holds it");
+}
+
 // An epoch is given on one thread while frames leave on another.
 void TestTwoThreads() {
   Graph graph;
@@ -604,6 +641,7 @@ int main(int argc, char** argv) {
   TestAFlushInATurn();
   TestAReplay();
   TestTheWatchsLife();
+  TestTheRunsWatch();
   TestTwoThreads();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
