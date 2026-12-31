@@ -1286,8 +1286,8 @@ def main():
     program_refused([], selector, "a preview of a game without a rink mask", complete, line=preview, **unserved)
     # With an operator to ask, the page behind a calibration is played under a preview, as into
     # the sink that discards: that launch goes on and needs a device, and no row launches it. Into archives
-    # alone the page stays refused by name, until an archive's sink waits for no picture at a change of state
-    # (unit 26d): its rows are with the archives' below.
+    # alone the page stays refused by name, until the unit that makes an archive's sink wait for no picture
+    # at a change of state: its rows are with the archives' below.
     behind = ("selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or "
               "reads a scoreboard, and Program of game would ask for its corners at its first picture once the game "
               "is calibrated")

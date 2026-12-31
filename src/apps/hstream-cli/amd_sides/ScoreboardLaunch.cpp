@@ -298,7 +298,7 @@ std::optional<std::string> ReadLayoutFrameVariable() {
   return Variable(kLayoutFrameVariable);
 }
 
-std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool turns_alone) {
+std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool turns) {
   if (!variable)
     return std::nullopt;
   const std::string what =
@@ -308,7 +308,7 @@ std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& 
   std::error_code error;
   if (variable->empty() || variable->front() != '/' || !fs::is_directory(*variable, error))
     return what + ": its value is no absolute path of a directory";
-  if (turns_alone)
+  if (turns)
     return what + " on a launch that turns the saved output";
   return std::nullopt;
 }
@@ -380,8 +380,9 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
                "preview on the launch: the launch draws or reads a scoreboard, and Program of " +
             game + " would ask for its corners at its first picture once the turned output's rink mask is made";
       // The selector's page behind a calibration, into archives alone: an archive's sink waits for a
-      // picture at a change of state, and the page would stand in the way of the graph's start (unit 26d
-      // mends the sinks). Into the sink that discards and under a preview the page is played.
+      // picture at a change of state, and the page would stand in the way of the graph's start, until the
+      // unit that makes the archives' sinks wait for no picture. Into the sink that discards and under a
+      // preview the page is played.
       if (line.archives_alone)
         return "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws "
                "or reads a scoreboard, and Program of " +
@@ -392,7 +393,7 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     // A stitched playback reads no board, and the configurator resolves the reading settings of every line.
     return kApplications + std::string(readings.status().message());
   }
-  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.turns_alone))
+  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.turns))
     return *frame;
   return TimelineDirectoryNotResolved(launch, hm::scoreboard::PausedLayoutFrame::Requested());
 }

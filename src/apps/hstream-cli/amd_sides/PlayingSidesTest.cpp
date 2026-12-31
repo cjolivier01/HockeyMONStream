@@ -5294,7 +5294,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // behind the mask, and the launch goes on (unit 30d). The record keeps that it asks, for the selection's
   // watch. Under a preview, alone or beside an archive or the sink that discards, the page behind a
   // calibration is played too. Where the launch writes archives alone it is refused by name,
-  // until an archive's sink waits for no picture at a change of state (unit 26d).
+  // until the unit that makes an archive's sink wait for no picture at a change of state.
   const std::string selecting =
       "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or reads a "
       "scoreboard, and Program of saved would ask for its corners at its first picture once the game is calibrated";
@@ -6722,6 +6722,21 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     turned.push_back("--options=stitching.post_stitch_rotate_degrees=1.5");
     opened(turned, "Program at a rotation with its board drawn");
     Expect(asks_at_first_picture(), "a turn retires the corners: the launch asks at its first picture");
+    // With the layout's variable every launch that turns is refused by name, this one, which makes its mask
+    // again, as the panorama's line, which makes none: no launch has played a turn with the variable. The
+    // same line without the turn, which only plays, keeps it.
+    {
+      const fs::path frames = games.parent_path() / "turned-layout-frames";
+      fs::create_directories(frames);
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      refused_for(
+          turned,
+          "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
+          "launch that turns the saved output",
+          "Program at a rotation, which makes its mask, under the layout's variable");
+      opened(program, "the same line without the turn, under the layout's variable");
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+    }
     {
       std::vector<std::string> written = turned;
       for (std::string& word : written)
@@ -6741,9 +6756,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
         refused_for(shown, behind_turn, "Program at a rotation with its board drawn, under a preview");
       }
-      // Corners that the launch's overlay names: the turn retires the game's own, the configurator would hand
-      // the cropper the overlay's in the graph that plays, and the board would be drawn at corners of the
-      // output the launch left. Refused by name, into the sink that discards too.
+      // Corners that the launch's overlay names: the turn retires the game's own, and the line's are of no
+      // output the launch makes (ScoreboardLaunch.h, CornersTheLaunchNames, has what each graph would do
+      // with them). Refused by name, into the sink that discards too.
       std::ofstream(games.parent_path() / "other-corners.yaml")
           << "rink: {scoreboard: {perspective_polygon: [[10, 10], [200, 10], [200, 100], [10, 100]]}}\n";
       const std::string other = (games.parent_path() / "other-corners.yaml").string();
@@ -7922,8 +7937,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
   opened(playback, "the same line without the variable");
   // The picture a paused run keeps for the scoreboard's layout (unit 30d): kept on a line the start-up sees
-  // play, where the variable's value is an absolute path of a directory. Any other value is refused by name,
-  // and so is a launch the start-up sees calibrate.
+  // play or calibrate, where the variable's value is an absolute path of a directory. Any other value is
+  // refused by name, and so is every launch the start-up sees turn the saved output.
   {
     const std::string frame =
         "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR)";

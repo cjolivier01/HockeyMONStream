@@ -114,15 +114,15 @@
 //    (ScoreboardLaunch.h, CornersTheLaunchNames, has what the graph the line asks for would do). The page
 //    behind a calibration is played into the sink that discards, under a preview and under a preview
 //    beside an archive; where such a launch writes archives alone it is refused by name until
-//    the archives' sinks wait for no picture at a change of state (unit 26d), and behind a turn of the
+//    the archives' sinks wait for no picture at a change of state, and behind a turn of the
 //    saved output (item 16) it is refused by name under an archive or a preview: no launch has played
 //    that page. None of that is opened for a job (item 17): a job has no preview, and one of a game that
 //    would be calibrated or turned first, or whose board has no corners, is refused by the job's name
 //    ahead of this question. The picture
 //    a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) is kept on a line
 //    the start-up sees play or calibrate, Program's or the panorama's, where the variable's value is an
-//    absolute path of a directory; any other value, and a launch that turns the saved output and
-//    calibrates nothing, are refused by name, and a
+//    absolute path of a directory; any other value, and every launch that turns the saved output
+//    (item 16), are refused by name, and a
 //    benchmark's line, a player scan's and a materialization's with the variable are no line. The
 //    directory the readings' timeline is written to is
 //    asked on both lines. The record keeps whether the launch asks at its first picture (StartUpRecord.h),
@@ -385,8 +385,9 @@
 //    launch that makes its alignment (unit 30d): without the corners, which the turn retires with the
 //    output they were chosen on, so that the cropper asks for them at its first picture. Under an archive
 //    or a preview that page is refused by name: no launch has played the page behind a turn. And the
-//    picture a paused run keeps for the layout's editor is refused by name on a launch that turns and
-//    calibrates nothing, the panorama's line alone: no launch has played that with the layout's variable.
+//    picture a paused run keeps for the layout's editor is refused by name on every launch that turns,
+//    Program's line that makes its mask again and the panorama's line that makes none: no launch has
+//    played a turn with the layout's variable.
 //    A rotation that was authorized while the game played, and neither published nor taken back, is read
 //    as the configurator's settling reads the saved settings (SeeAuthorization). One nobody holds, its
 //    process gone, is settled by the configurator when it loads the game, which gives back the corners the
@@ -1369,7 +1370,7 @@ std::optional<std::string> Playback(
   // A scoreboard (unit 30d, ScoreboardLaunch.h), on both lines: a launch that would end at its first
   // picture behind the claim, the selector's page behind a calibration into archives alone and behind a
   // turn of the saved output under an archive or a preview, the picture a paused run keeps for the layout's
-  // editor on a launch that turns and calibrates nothing, and the directory of the readings' timeline. A
+  // editor on a launch that turns the saved output, and the directory of the readings' timeline. A
   // launch the start-up sees make its alignment, or turn the saved output (unit 30c), is asked without the
   // corners the game has saved: the configurator retires them with the output they were chosen on, and
   // Program then asks for them at its first picture. A player scan's graph (unit 31f) has no cropper
@@ -1379,7 +1380,6 @@ std::optional<std::string> Playback(
       seen->Calibrates(),
       seen->solves || seen->turns,
       (archives || stitched_job) && !renders,
-      seen->turns && !seen->Calibrates(),
       seen->turns && (archives || renders || stitched_job),
       seen->turns};
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
