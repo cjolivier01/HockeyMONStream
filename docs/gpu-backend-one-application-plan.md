@@ -31005,8 +31005,13 @@ these, all four together:
   the baseline's;
 - it plays from the recording's beginning: `--start-time` at nought, or none
   with `playback.start_seconds` at nought, the baseline's;
-- its calibration's reference is the beginning: no `--stitch-frame-time`
-  that is another time, and none saved.
+- its calibration's reference is the beginning. The reference is the
+  line's `--stitch-frame-time`; else the launch's own option; else the one
+  the saved calibration's claim is bound to, which the application's
+  configurator writes over the settings when it loads the game
+  (`Configurator::load_config`, `checked_stitch_frame_reference`); else the
+  settings'. `ReferenceAsConfigured` reads it in that order, for this
+  question and for unit 30a's question of where a calibration's frames are.
 
 So an unpaced Play or an exported job from time zero of a game that is still
 to be calibrated in the launch's own graph, with an archive, a preview or

@@ -2673,8 +2673,11 @@ all of this holds:
   false, the baseline's;
 - it plays from the recording's beginning: `--start-time` at nought, or none
   with `playback.start_seconds` at nought, the baseline's;
-- the calibration's reference is the beginning: no `--stitch-frame-time` of
-  another time, and none saved.
+- the calibration's reference is the beginning. The reference is the
+  line's `--stitch-frame-time`; else the launch's own option; else the one
+  the saved calibration's claim is bound to, which the application's
+  configurator writes over the settings when it loads the game; else the
+  settings'.
 
 A kept graph is made before its stitcher has its canvas. The stitcher says
 its caps twice, with the cameras' size and then with the canvas's, and the
