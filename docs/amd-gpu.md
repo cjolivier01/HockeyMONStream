@@ -3742,8 +3742,14 @@ the script's line under the run's manifest.
 
 ```sh
 hstream-job --game-dir GAMES/GAME --runner hstream-cli-one --finalizer hstream-finalize
-bash GAMES/GAME/hstream-job.sh
+bash GAMES/GAME/hstream-job.sh < /dev/null
 ```
+
+The script is given the null device as its standard input: with a terminal
+there the job's program is stopped where it sets the terminal's mode for its
+keys, in a process group that is not the terminal's foreground group, and the
+finalizer waits for it without end
+([unit 31g](gpu-backend-one-application-plan.md#unit-31g-terminal)).
 
 The line is Program's line into archives with the job's flag,
 `--encode-job`, and the game's saved recipe; a game that saves none gets the
@@ -3774,6 +3780,20 @@ run does not keep. A job has nobody to choose a board's corners: where the
 launch draws or reads a board and the game has saved none, the job is
 refused by name before the game is claimed, and so is a job whose
 scoreboard has its own camera.
+
+A job is played of a game that plays. Without the flag a managed run of
+Program's line goes on where its game is calibrated first, and where the
+launch turns the saved output. With the flag the application shapes every
+stage's sinks by it and never takes the settings' pace, and no launch has
+played a job that calibrates or turns: each is refused by name before the
+game is claimed (`an encode job of a game that would be calibrated first`,
+`an encode job that would turn the saved output`), until
+[unit 31j](gpu-backend-one-application-plan.md#unit-31j-the-jobs-that-are-not-played-yet)
+plays it. A job under `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` is no line. A
+job whose recipe names the two settings the desktop's main window writes on
+every line (`stitching.sync_method`,
+`pipeline.hmstitcher.properties.high-bit-depth`) is played where its line
+without the flag is.
 
 A job whose one encoder is the stitched archive is written on the panorama's
 line (`--stitching-calibration-only` `--enable-sinks=ENCODE_STITCHED_FILE`),
