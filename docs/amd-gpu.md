@@ -2222,7 +2222,7 @@ launcher's resolver refuses of the rink map's settings (`output.rink-map`: a
 size, a position or a count of pool frames it does not take, a value that
 does not convert) is refused of every Program line before the game is
 claimed, in the launcher's words, whatever the line's sinks and with the map
-off too, as the launcher refuses it of every launch.
+off too, as the launcher refuses it of every Program launch.
 
 The cases for these are seven more of `AmdRestCases.py`, played where a
 start gives it `--settings` and names none (`rink_map`,
