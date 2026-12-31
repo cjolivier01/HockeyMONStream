@@ -24,8 +24,8 @@
 // The output buffers are the launcher's. The profile's one buffer made Program slower than the launcher's
 // on a card of 8 GiB. So the one application's stitcher has what the launcher's reading of the launch's
 // layers gives: a layer's number where a layer names `pipeline.hmstitcher.num-output-buffers`, else the
-// structural file's (but a layer's `num_output_buffers`, which the application alone reads): another number
-// than the configurator's only where the profile lowered it. The step does not look at the profile: a low
+// structural file's (a layer's `num_output_buffers` reaches the application's stitcher, not the launcher's): another
+// number than the configurator's only where the profile lowered it. The step does not look at the profile: a low
 // profile that a launch chose loses its one output buffer for the launcher's two as well, on any card.
 //
 // The workspace is not the launcher's on every card. Under the low profile, on a card of at most 8 GiB or

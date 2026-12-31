@@ -31,7 +31,7 @@ namespace hm::application::amd {
 // more than one: an AMD stage has one pipeline, as the AMD launcher takes one application file.
 //
 // Which thread. The application's main thread, which configures a stage and builds its graph. A seek builds
-// the graph again on its worker (ApplicationPreview.h), where the sources' side asks too. Nothing is locked:
+// the graph again on its worker (ApplicationPreview.h), where the sources' side asks ContextOf. Nothing is locked:
 // the object the function answers from is named by a plain pointer, set when the application makes its preview
 // object (before it configures anything) and cleared when that object is destroyed (with the application,
 // after its last stage). A second object made while the first lives takes the name, and gives none back.
