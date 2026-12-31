@@ -120,16 +120,19 @@ STOPPED_AFTER = 30
 #               the owner a forced line of the window's leaves the calibration under: the window names an
 #               owner it made for the Restart, and a forced calibration is saved under an owner the program
 #               makes (`new`), as every forced line's is, or under the window's (`kept`)
-#   sensors_status
+#   sensors_status, sensors_record
 #               the status a launch ends with whose cameras' sensors give no offset, the method being the
-#               sensors alone: the stitching library's refusal, as each program's own end
+#               sensors alone: the stitching library's refusal, as each program's own end; and whether the
+#               program says the refusal as a calibration that failed, in a record of its own. The launcher
+#               has reserved its calibration when it synchronizes the cameras, and says so; the application
+#               synchronizes in its configurator, before a calibration begins, and says the sentence alone
 REFUSED_AT_THE_START = "The AMD application does not yet support %s (hm::application::StartUp)"
 EIGHT_BITS = ("calibrating at eight bits: pipeline.hmstitcher.properties.high-bit-depth switches the stitch's ten "
               "bits off, and the application makes a calibration's stills and the frame its rink mask keeps at the "
               "stitch's precision; the AMD launcher calibrates at ten bits whatever the key says")
 ANSWERS = {
-    "launcher": dict(eight_bits=None, restart_owner="new", sensors_status=9),
-    "one": dict(eight_bits=EIGHT_BITS, restart_owner="new", sensors_status=9),
+    "launcher": dict(eight_bits=None, restart_owner="new", sensors_status=1, sensors_record=True),
+    "one": dict(eight_bits=EIGHT_BITS, restart_owner="new", sensors_status=9, sensors_record=False),
 }
 # The stitching library's sentence for two recordings whose sensors give no offset (ImuSynchronization.cpp).
 NO_OFFSET = "IMU correlation is weak or constant; use audio or record shared rig movement"
@@ -472,8 +475,16 @@ def sensors(line):
     case.ended(run, context.windows["sensors_status"], what)
     assert not any(entry.startswith("HSTREAM_AMD_FRAME ") for _, entry in log), (line.name, what, "a pair was played")
     assert not operator.asked, (line.name, what, "a prompt was asked", operator.prompts())
-    assert not re.search(r"^HSTREAM_CALIBRATION stage=(?!input|orientation)\S+ status=", text, re.M), (
-        line.name, what, "a stage of the calibration behind its inputs", text[-3000:])
+    # Nothing of a calibration is made: no stage behind the cameras' roles, and no calibration complete. What
+    # the program says of the failure is its own: a record of a calibration that failed, with the sentence.
+    stages = re.findall(r"^HSTREAM_CALIBRATION stage=(\S+) status=(\S+)", text, re.M)
+    assert all(stage in ("input", "orientation") or (stage, status) == ("calibration", "failed")
+               for stage, status in stages), (line.name, what, "a stage of the calibration was made", stages)
+    failed = [entry.strip() for _, entry in log
+              if entry.startswith("HSTREAM_CALIBRATION stage=calibration status=failed ")]
+    said_once = len(failed) == (1 if context.windows["sensors_record"] else 0)
+    assert said_once and all(NO_OFFSET in entry for entry in failed), (
+        line.name, what, "the record of a calibration that failed", failed)
     state = case.state_saved()
     assert state and state["status"] == "pending" and state["invalidation_id"] == owner, (
         line.name, what, "the game is no longer pending under the window's owner", state)

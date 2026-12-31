@@ -88,10 +88,17 @@ class Launch(prompts.Launch):
         # status, or synchronizes by the sound and calibrates.
         if what == "solve" and self.options.get(METHOD) == "imu" and self.fault != "sensors_calibrates":
             status = self.told["windows"]["sensors_status"] + (1 if self.fault == "sensors_status" else 0)
-            # The game is taken, the cameras are synchronized, and the launch ends there.
+            # The game is taken, the cameras are synchronized, and the launch ends there: with a record of a
+            # calibration that failed where the role says one, which a faulty program leaves out or says twice.
             self.take()
             self.give_back()
-            return "refuse", (status, "" if self.fault == "sensors_silent" else NO_OFFSET)
+            if self.fault == "sensors_silent":
+                return "refuse", (status, "")
+            records = (1 if self.told["windows"]["sensors_record"] else 0) + (
+                {"sensors_no_record": -1, "sensors_record_twice": 1}.get(self.fault, 0))
+            for _ in range(max(records, 0)):
+                base.say("HSTREAM_CALIBRATION stage=calibration status=failed message=" + NO_OFFSET)
+            return "refuse", (status, ("hstream-cli: " if not self.application else "") + NO_OFFSET)
         if not self.application:
             return what, owner
         calibrates = what in ("solve", "mask")

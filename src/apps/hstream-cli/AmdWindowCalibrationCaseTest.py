@@ -255,6 +255,9 @@ def main():
                 ("sensors_silent", "sensors", True, ("the library's sentence",)),
                 ("sensors_status", "sensors", False, ("the status",)),
                 ("sensors_status", "sensors", True, ("the status",)),
+                ("sensors_no_record", "sensors", False, ("the record of a calibration that failed",)),
+                ("sensors_record_twice", "sensors", False, ("the record of a calibration that failed",)),
+                ("sensors_record_twice", "sensors", True, ("the record of a calibration that failed",)),
                 ("sensors_calibrates", "sensors", False, ("synchronized by another method",)),
                 ("sensors_calibrates", "sensors", True, ("synchronized by another method",)),
                 ("claim_left", "sensors", True, ("claimed",))):
