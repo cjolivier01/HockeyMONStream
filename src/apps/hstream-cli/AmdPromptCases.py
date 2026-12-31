@@ -91,6 +91,9 @@ F_OWNER_TID = getattr(fcntl, "F_OWNER_TID", 0)
 # How long a held prompt is held, in seconds: longer than `runtime.amd.operation_timeout_ms` of the baseline
 # (30 s), which is the one deadline the sources' side has, for its last pairs to come out.
 HELD = 35.0
+# How long the operator waits for a launch to end whose prompt's directory was gone when it answered: a launch
+# that took its directory away is ending.
+GONE_WAIT = 30.0
 
 # What each program says where the answer is its own.
 #   no_owner    a calibration under a prompt's variable that has no owner (a new game by a plain line): the
@@ -220,7 +223,20 @@ class Operator:
         if callable(reply):
             reply = reply(process, asked)
         if reply is not None:
-            answer(directory, prompt, reply)
+            try:
+                answer(directory, prompt, reply)
+            except FileNotFoundError:
+                # The prompt's directory is gone: the launch gave its prompt up and takes the directory away as
+                # it ends, which the operator did not see yet. That is the launch's fault and an expectation
+                # of the case, said with the status the launch ends with.
+                try:
+                    status = process.wait(timeout=min(self.case.context.patience, GONE_WAIT))
+                except subprocess.TimeoutExpired:
+                    raise AssertionError(("the prompt's directory was gone when its answer was written, and the "
+                                          "launch has not ended", prompt, str(directory))) from None
+                raise AssertionError(("the launch ended while its prompt was held", prompt, status,
+                                      "the prompt's directory was gone when its answer was written",
+                                      str(directory))) from None
 
     def steps(self):
         """For AmdCalibrationCases.play: every prompt a launch asks, whichever and however many."""
@@ -235,11 +251,14 @@ class Operator:
 
 
 def held(seconds, text):
-    """An answer that is given after `seconds`."""
+    """An answer that is given after `seconds`. The operator watches the launch while it holds the answer: a
+    launch that ends meanwhile is seen when it ends, by its status, and not at the end of the hold."""
     def reply(process, asked):
-        time.sleep(seconds)
-        assert process.poll() is None, ("the launch ended while its prompt was held", asked.prompt, process.poll())
-        return text
+        try:
+            process.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            return text
+        raise AssertionError(("the launch ended while its prompt was held", asked.prompt, process.returncode))
     return reply
 
 
