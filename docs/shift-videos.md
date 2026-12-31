@@ -872,7 +872,13 @@ holds the same rules on every host by where each range begins and ends.
 archives without Qt: the grammar of an archive's name, the sidecar, the list
 of a game's archives and the telemetry database an archive's name pairs it
 with. The desktop's `ArchiveCatalog` and the Highlights tracking read through
-it, so the tool and the desktop cannot come to two readings of one name.
+it. So the tool takes a name for an archive of the game by the grammar the
+catalog takes it by, and looks for that archive's database under the names
+Highlights looks under, in the same order. A name that is no archive of the
+game is read in two ways, on purpose: the pairing reads the number at the end
+of any name, and Highlights puts its answer into a field the operator can
+change, while the tool asks no run's database for such a name. "Which clock
+the times are on" has that rule.
 
 `src/apps/hstream-shifts/` is the tool, one source a command.
 `//src/apps/hstream-shifts:shifts_tool_test` runs the built tool: `cut` on
