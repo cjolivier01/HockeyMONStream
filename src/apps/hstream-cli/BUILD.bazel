@@ -647,6 +647,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ScanGraph.h",
     "amd_sides/ScanLaunch.h",
     "amd_sides/WindowLine.h",
+    "amd_sides/ScoreboardCameraLaunch.h",
     "amd_sides/ScoreboardLaunch.h",
     "amd_sides/SelectionWatch.h",
 ]
@@ -709,6 +710,10 @@ HSTREAM_AMD_SIDES_DEPS = [
     # the launcher's resolver of its archives.
     "//src/libs/program:rink_framing",
     "//src/libs/program:archive_config",
+] + [
+    # The scoreboard's own camera (unit 31i): the camera's reader, which the AMD launcher asks before it
+    # opens its cameras and the shared cropper when it starts.
+    "//src/libs/scoreboard:camera_config",
 ]
 
 # What the sides are linked with beyond their dependencies: the start-up tells Xlib of its threads for a
@@ -5080,4 +5085,25 @@ py_test(
     main = "AmdScoreboardCaseTest.py",
     imports = ["."],
     timeout = "long",
+)
+
+# The scoreboard's own camera in the one application for AMD (docs/gpu-backend-one-application-plan.md, unit
+# 31i).
+
+# What the start-up reads of the board's own camera before the game is claimed
+# (amd_sides/ScoreboardCameraLaunch.h), on a game of the test's own with recordings the test makes with
+# ffmpeg on the CPU: whether a launch has a camera; the recorded camera as both programs read it; each
+# refusal of the camera's reader, in its words; a live camera; the cropper's own read of the filter; a
+# recording that has ended before the launch's start; a camera behind a calibration; and that no reading
+# makes anything. Headers are read and no codec is opened. No GPU is asked.
+cc_test(
+    name = "amd_scoreboard_camera_launch_test",
+    size = "small",
+    srcs = ["amd_sides/ScoreboardCameraLaunchTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location %s)" % file for file in HSTREAM_AMD_LAUNCH_TEST_FILES],
+    copts = HSTREAM_CLI_COPTS,
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan", "//src/libs/media:test_mp4"] + HSTREAM_CLI_ONE_DEPS,
 )
