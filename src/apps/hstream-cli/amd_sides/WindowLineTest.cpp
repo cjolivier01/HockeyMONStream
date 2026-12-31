@@ -50,15 +50,16 @@ void Save(const Tree& tree, const std::function<void(YAML::Node&)>& change = {})
   Write(tree.settings, settings);
 }
 
-// A chapter of a camera with a video track of eight or of ten bits, made with ffmpeg.
-void Chapter(const fs::path& file, bool ten_bits) {
+// A chapter of a camera with a video track of eight or of ten bits, made with ffmpeg: H.264, whose header states
+// its depth, or another codec, whose header states none.
+void Chapter(const fs::path& file, bool ten_bits, const char* codec = "libx264") {
   hm::media::test::Ffmpeg(
       {"-f",
        "lavfi",
        "-i",
        "color=c=gray:s=64x64:r=25:d=0.2",
        "-c:v",
-       "libx264",
+       codec,
        "-pix_fmt",
        ten_bits ? "yuv420p10le" : "yuv420p",
        "-y",
@@ -150,6 +151,22 @@ void TheMethod(const Tree& tree) {
   Expect(
       Says(asked(option("auto")), "synchronizing the cameras again: "),
       "`auto` over `audio`: " + Text(asked(option("auto"))));
+  // The question is asked of what the launch names itself. A saved method that is none is the configurator's to
+  // refuse of a line that does not name the key; another setting by the line, and a key that only begins as the
+  // method's, name no method.
+  Save(tree, [](YAML::Node& settings) { settings["stitching"]["sync_method"] = "sideways"; });
+  Expect(!asked({}), "a line that names no method is not asked of a saved method that is none: " + Text(asked({})));
+  const std::vector<std::string> elsewhere{"playback.realtime=false"};
+  Expect(!asked(elsewhere), "nor is a line that names another setting: " + Text(asked(elsewhere)));
+  const std::vector<std::string> begins{std::string(kMethod) + "_of_another=imu"};
+  Expect(!asked(begins), "nor is a line that names a key that only begins as the method's: " + Text(asked(begins)));
+  Expect(
+      Says(asked(option("audio")), "under the launch's own give sideways"),
+      "a method by the line over a saved one that is none: " + Text(asked(option("audio"))));
+  Save(tree, [](YAML::Node& settings) { settings["stitching"]["sync_method"] = YAML::Load("[audio]"); });
+  Expect(
+      Says(asked(option("audio")), "under the launch's own give a list"),
+      "a method by the line over a saved one that is no one text: " + Text(asked(option("audio"))));
   // The game's own method is the one a line is held to.
   Save(tree, [](YAML::Node& settings) { settings["stitching"]["sync_method"] = "imu"; });
   Expect(!asked(option("imu")), "the game's own method by the line: " + Text(asked(option("imu"))));
@@ -282,6 +299,12 @@ void ThePrecision(Tree& tree) {
       Says(asked(option("auto")), "making the rink mask again at another precision: "),
       "`auto` over a game the controls' key forces is another mode, and the frame is read: " +
           Text(asked(option("auto"))));
+  // The account's settings are a layer under the launch's too, of a rank above the baseline's.
+  SaveWithKeptFrame(tree, none);
+  Write(
+      tree.home / ".hstream" / "hstream.yaml", YAML::Load("hstream_ui: {camera_controls: {Use_10_Bit_Grading: true}}"));
+  Expect(!asked(option("1")), "the account's controls' key and the line's 1 are one mode: " + Text(asked(option("1"))));
+  Write(tree.home / ".hstream" / "hstream.yaml", YAML::Load("rink: {camera: {zoom_in_aggressiveness: 37}}"));
 
   // RULE (ii): another mode. The precision the line gives against the frame the mask keeps.
   SaveWithKeptFrame(tree, ten);
@@ -356,6 +379,28 @@ void ThePrecision(Tree& tree) {
   forced(eight, true, {"left10.mp4", "left8.mp4"});
   Expect(
       !asked(option("auto")), "`auto` on eight-bit cameras over a frame kept at eight: " + Text(asked(option("auto"))));
+  // Both cameras' chapters are read; a header that reads and states no depth is the decoder's to answer, once
+  // the game is claimed; and a game that saves no cameras has none to read.
+  SaveWithKeptFrame(tree, ten, [](YAML::Node& settings) {
+    settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = true;
+    settings["game"]["videos"]["left"] = std::vector<std::string>{"left10.mp4"};
+    settings["game"]["videos"]["right"] = std::vector<std::string>{"left8.mp4"};
+  });
+  Expect(
+      Says(asked(option("auto")), "=auto, which stitches at eight bits"),
+      "an eight-bit chapter of the right camera: " + Text(asked(option("auto"))));
+  Chapter(tree.game / "other.mp4", false, "mpeg4");
+  forced(ten, true, {"left10.mp4", "other.mp4"});
+  Expect(
+      Says(asked(option("auto")), "the header of other.mp4 does not give it"),
+      "a chapter whose header reads and states no depth: " + Text(asked(option("auto"))));
+  SaveWithKeptFrame(tree, ten, [](YAML::Node& settings) {
+    settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = true;
+    settings["game"].remove("videos");
+  });
+  Expect(
+      Says(asked(option("auto")), "which takes the cameras' own precision, and game saves no cameras to read it from"),
+      "`auto` on a game that saves no cameras: " + Text(asked(option("auto"))));
 
   // The stitched archive takes the stitcher's ten-bit panorama: eight bits are refused in the sinks' words.
   const amd::CalibratingLine archive = Program({"RENDER", "ENCODE_FILE", "ENCODE_STITCHED_FILE"});
@@ -383,11 +428,34 @@ void ThePrecision(Tree& tree) {
               "pipeline.hmstitcher.properties.high-bit-depth=auto "
               "stitches at the cameras' eight bits)"),
       "`auto` on eight-bit cameras with the stitched archive: " + Text(asked(option("auto"), archive)));
+  // Without a kept frame the archive still asks what the cameras are.
+  Save(tree, [](YAML::Node& settings) {
+    settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = true;
+    settings["game"]["videos"]["left"] = std::vector<std::string>{"left10.mp4", "left8.mp4"};
+  });
+  Expect(
+      Says(
+          asked(option("auto"), archive),
+          std::string(kArchive) +
+              "pipeline.hmstitcher.properties.high-bit-depth=auto "
+              "stitches at the cameras' eight bits)"),
+      "`auto` on eight-bit cameras with the stitched archive and no kept frame: " +
+          Text(asked(option("auto"), archive)));
   // Under rule (i) `auto` reads nothing, the stitched archive on the line or not.
   Save(tree, [](YAML::Node& settings) { settings["game"]["videos"]["left"] = std::vector<std::string>{"left8.mp4"}; });
   Expect(
       !asked(option("auto"), archive),
       "`auto` over `auto` is not asked what its cameras are: " + Text(asked(option("auto"), archive)));
+
+  // The question is asked of what the launch names itself: a saved value that is no mode is the configurator's
+  // to refuse of a line that does not name the key, and a key that only begins as the precision's is another key.
+  Save(tree, [](YAML::Node& settings) { settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = 2; });
+  Expect(
+      !asked({}), "a line that names no precision is not asked of a saved value that is no mode: " + Text(asked({})));
+  const std::vector<std::string> elsewhere{"playback.realtime=false"};
+  Expect(!asked(elsewhere), "nor is a line that names another setting: " + Text(asked(elsewhere)));
+  const std::vector<std::string> begins{std::string(kPrecision) + "-of-another=1"};
+  Expect(!asked(begins), "nor is a line that names a key that only begins as the precision's: " + Text(asked(begins)));
 
   // A value that names no mode, in the configurator's words.
   Save(tree);
