@@ -4,7 +4,7 @@
 // it is written into the document, and the stitcher's output buffers as the AMD launcher has them, with
 // the workspace a layer chooses (unit 25b); the detector is compiled, kept for the builder of its bin and
 // written into the document (unit 25); and the graph's plugins are loaded. The compile is the launch's
-// `models` stage: a stop interrupts it, and a detector the AMD build cannot run ends the launch before a
+// `models` stage: a stop is seen before and behind it, and a detector AMD cannot run ends the launch before a
 // graph exists. The kept detector is let go when the application releases what was prepared and no bin
 // has it: a pipeline that is built again is given the same element (PreparedDetector.h).
 // The low-memory profile keeps the detector in force: on AMD a detector's precision is its inference
@@ -102,7 +102,7 @@ absl::Status hm::application::amd::models::OneDevice(const YAML::Node& pipeline,
       }
       if (!named || (section.by_its_flag && !On(entry.second["enable"])))
         continue;
-      // A section that names no device is read as device 0, as the application's parsers read it.
+      // A section that names no device is read as device 0; the application's parsers give it the global one if set.
       int own = 0;
       if (const YAML::Node id = entry.second["gpu-id"]; id.IsDefined() && !id.IsNull()) {
         try {

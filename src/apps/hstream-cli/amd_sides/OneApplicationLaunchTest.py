@@ -195,6 +195,38 @@ PLAYBACK_LETTERS = {"-g": "--game-id", "-s": "--start-time", "-t": "--time-limit
 # has a letter both tables share, `-f`, which no line takes: a line's letters are the four above.
 CALIBRATION_OPTIONS = {"--stitching-calibration-with-ice-mask": False, "--force-reconfigure": False,
                        "--stitch-frame-time": True, "--clean-expected-invalidation-id": True}
+# Unit 31g: the job's flag, which a line may hold bare, and the words a job's line is refused with where it
+# is none the one application plays as a job (amd_sides/JobLaunch.h).
+JOB_OPTIONS = {"--encode-job": False}
+JOB_OUTSIDE_A_RUN = ("an encode job outside a managed run (--encode-job without HSTREAM_JOB_MANIFEST): run the script "
+                     "hstream-job exports")
+JOB_WATCHED = ("watching a batch run in a browser (--encode-job under HSTREAM_BATCH_PREVIEW_DIR): export the job "
+               "without --watch-program")
+JOB_NO_ENCODER = ("an encode job's line that names a sink that is no file encoder (%s): a job writes archives alone "
+                  "(ENCODE_FILE, ENCODE_PROGRAM_4K_FILE, ENCODE_PROGRAM_MOBILE_FILE, ENCODE_STITCHED_FILE)")
+JOB_ON_THE_PANORAMAS_LINE = ("a Stitching Calibration encode job with a Program archive (--encode-job with "
+                             "--stitching-calibration-only and %s): Stitching Calibration encoding jobs can only save "
+                             "Archive Stitched")
+JOB_BENCHMARK = "an encode job that is a benchmark (--encode-job with %s): %s"
+JOB_SCANS = ("an encode job that scans for players (--encode-job with %s): a player scan writes its report and no "
+             "archive")
+JOB_MATERIALIZES = ("an encode job that materializes selected frames (--encode-job with "
+                    "--stitching-materialize-selected-frames): Frame materialization cannot run previews, "
+                    "publication, scans, masks or cleanup")
+JOB_MAP_UNRESOLVED = ("a stitched-only job whose rink map's settings do not resolve: Invalid output.rink-map size, "
+                      "position or pool-frames (2..32)")
+JOB_FILMED = ("an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled): "
+              "the one application plays no scoreboard's camera yet")
+JOB_UNSELECTED = ("an encode job that would ask for its scoreboard's corners (--encode-job; the launch draws or reads "
+                  "a scoreboard and game has no saved corners): a job runs with nobody to choose them")
+JOB_OUTPUTS_UNRESOLVED = ("a stitched-only job whose outputs' settings do not resolve: Invalid Program output "
+                          "configuration: Output setting must fit a positive integer: "
+                          "runtime.amd.output.keyframe_interval")
+JOB_CALIBRATES = "an encode job of a game that would be calibrated first: game (%s): a job plays a saved calibration"
+JOB_UNDER_A_PROMPT = JOB_CALIBRATES % ("the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW "
+                                       "asks for its review (rink.mask_frame.manually_reviewed)")
+JOB_TURNS = ("an encode job that would turn the saved output: game (", "): a job plays the saved output at its own "
+             "rotation")
 # Hugin's tools, each named by its variable as a program every host has: a launch the start-up sees solving is
 # asked for the tools a solve runs, and this test does not depend on Hugin being installed.
 TOOLS = {name: "/bin/true" for name in ("HM_PTO_GEN", "HM_AUTOOPTIMISER", "HM_PANO_MODIFY", "HM_PANO_TRAFO",
@@ -563,6 +595,13 @@ def main():
                                       "ds_hockey_app_config.yaml): the one application for AMD reads the bundled "
                                       "ds_hockey_app_config.yaml alone"),
                    f"the desktop's Play into archives: {run.status} {run.err!r} {run.made}")
+        elif "--encode-job" in arguments:
+            # The job script's line is a line since the job's flag is a line's word (unit 31g): started as it
+            # is here, with no manifest, it is refused by name before anything of the game is read.
+            run = launch(*arguments)
+            expect((run.status, run.out, run.made, run.notes, run.diagnostics) == (78, "", [], [], 0) and
+                   run.err == refusal("hm::application::StartUp", JOB_OUTSIDE_A_RUN),
+                   f"the job script's line with no manifest: {run.status} {run.err!r} {run.made}")
         else:
             refused_at_the_start(arguments)
     # A cleanup the launcher's parser turns down ends with the parser's words and never reaches the
@@ -850,7 +889,8 @@ def main():
     # Every option of the application's table that a playback's line may not hold, beside the playback. The
     # four of a line that calibrates are read further down (unit 30a).
     for option in OPTIONS:
-        if option[0] not in PLAYBACK_OPTIONS and option[0] not in CALIBRATION_OPTIONS and option[0] not in CLEANUPS:
+        if (option[0] not in PLAYBACK_OPTIONS and option[0] not in CALIBRATION_OPTIONS and option[0] not in CLEANUPS
+                and option[0] not in JOB_OPTIONS):
             refused_at_the_start([*PLAYBACK, *option], game=complete)
     # The terminal progress screen. Its line is opened in the forms both tables read alike: with an
     # overlay that is not there the start-up says so of a stitched playback, which it says only of a line it
@@ -2166,6 +2206,137 @@ def main():
                     "and the AMD launcher's scan the inference file's",
                     "a scan whose option names the detector's component by its section", program, line=scan)
     expect(not os.path.exists(os.path.join(root, "scan.yaml")), "no refused scan left a report")
+
+    # The exported job (unit 31g, amd_sides/JobLaunch.h): the line `hstream-job` writes into a script, which is
+    # Program's line into archives in a managed run with the job's flag. No launch here goes on, so what is
+    # made is each refusal of a job's line by the built program: what such a line may not hold, by name and
+    # before the game is read; a line that is none with the flag as without; and the refusals of the line the
+    # job is read as, which the job's line gets too. Each leaves the game and everything else as it was.
+    job = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE", "--encode-job",
+           "--options=pipeline.hmaudio.enable=1"]
+
+    def job_of(sinks, *more):
+        return ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks, "--encode-job", *more]
+
+    def job_refused(arguments, words, name, game, **more):
+        run = launch(*arguments, game=game, **more)
+        expect((run.status, run.out, run.made, run.notes, run.diagnostics) == (78, "", [], [], 0) and
+               run.err == refusal("hm::application::StartUp", words),
+               f"{name}: {run.status} {run.err!r} {run.made}")
+
+    running = dict(switched_off)
+    running["~/run.yaml"] = "state: running\ntelemetry_only: false\n"
+    under = dict(HSTREAM_JOB_MANIFEST="../home/run.yaml")
+    job_refused(job, JOB_OUTSIDE_A_RUN, "the exporter's own line with no manifest", switched_off)
+    job_refused(job, JOB_OUTSIDE_A_RUN, "a job under a manifest's name that is empty", switched_off,
+                HSTREAM_JOB_MANIFEST="")
+    for directory in ("", "/games/game"):
+        job_refused(job, JOB_WATCHED, f"a job under a browser's watch [{directory}]", running,
+                    HSTREAM_BATCH_PREVIEW_DIR=directory, **under)
+    job_refused(job_of("FAKE"), JOB_NO_ENCODER % "FAKE", "a job into the sink that discards", running, **under)
+    job_refused(job_of("RENDER,ENCODE_FILE"), JOB_NO_ENCODER % "RENDER",
+                "a job with the render sink beside its archive", running, **under)
+    job_refused([*PLAYBACK, "--encode-job"], JOB_NO_ENCODER % "FAKE",
+                "the stitched playback's line with the job's flag", complete)
+    # The stitched-only job, as the exporter writes it, is a line the start-up opens under a running manifest
+    # of a run into archives: no launch here is that one. Each of these is refused.
+    stitched_only = job_of(STITCHED, "--stitching-calibration-only",
+                           "--options=hstream_ui.job.capture_telemetry=false")
+    job_refused(stitched_only, JOB_OUTSIDE_A_RUN, "the stitched-only job with no manifest", switched_off)
+    job_refused(stitched_only, JOB_WATCHED, "the stitched-only job under a browser's watch", running,
+                HSTREAM_BATCH_PREVIEW_DIR="/games/game", **under)
+    job_refused(job_of(STITCHED + ",ENCODE_FILE", "--stitching-calibration-only"),
+                JOB_ON_THE_PANORAMAS_LINE % "ENCODE_FILE", "a Program archive on the panorama's line of a job",
+                running, **under)
+    # The rink map on the stitched-only job's archive: settings of the map that its resolver refuses are refused
+    # by name before the game is claimed, with the map on and with it off; the sinks' side would say them behind
+    # the claim.
+    job_refused(job_of(STITCHED, "--stitching-calibration-only", "--options=output.rink-map.enable=true",
+                       "--options=output.rink-map.size=huge"),
+                JOB_MAP_UNRESOLVED, "the stitched-only job with a rink map's size its resolver does not take",
+                running, **under)
+    job_refused(job_of(STITCHED, "--stitching-calibration-only", "--options=output.rink-map.pool-frames=1"),
+                JOB_MAP_UNRESOLVED, "the stitched-only job with the map's pool frames its resolver does not take",
+                running, **under)
+    for flag in ("--benchmark-detection", "--benchmark-stitching-only"):
+        job_refused(job_of("FAKE", flag, "-t=5"), JOB_BENCHMARK % (flag, NEEDS_MORE[flag]),
+                    f"{flag} with the job's flag", complete)
+    # A line that is no playback's line is none with the flag either: the flag given a value, and a line the
+    # launcher's parser turns down without the flag.
+    refused_at_the_start(["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE",
+                          "--encode-job=1"], game=running, **under)
+    refused_at_the_start(job_of("ENCODE_FILE,ENCODE_FILE"), game=running, **under)
+    # The refusals of the managed run a job's line is read as.
+    for state, words, name in (
+            ("state: running\ntelemetry_only: true\n", "Telemetry-only publication cannot start a video archive",
+             "a job under a manifest for the telemetry alone"),
+            ("state: created\n", "Managed pipeline requires a running manifest", "a job whose run is not under way")):
+        run_of = dict(switched_off)
+        run_of["~/run.yaml"] = state
+        job_refused(job, managed + words, name, run_of, **under)
+        job_refused(stitched_only, managed + words, name + ", the stitched-only job", run_of, **under)
+    job_refused(job, "a managed run whose manifest does not read (HSTREAM_JOB_MANIFEST): Unable to open run manifest: "
+                "No such file or directory", "a job whose manifest is not there", switched_off,
+                HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
+    # A job is played of a game that plays: one the start-up sees calibrate, under a prompt's variable too,
+    # and one that turns the saved output, is refused by the job's name before every other question of the
+    # calibration.
+    job_refused(job, JOB_UNDER_A_PROMPT,
+                "a job under the variable of the mask's review, of a mask not marked reviewed", running,
+                HSTREAM_RINK_MASK_PAINT_FLOW="1", **under)
+    unmasked = program_game(
+        PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n",
+        without=("rink_mask_0.png",))
+    unmasked["~/run.yaml"] = running["~/run.yaml"]
+    job_refused(job, JOB_CALIBRATES % "no saved rink mask", "a job of a game without its rink mask", unmasked,
+                **under)
+    job_refused([*job, "--force-reconfigure"], JOB_CALIBRATES % "--force-reconfigure",
+                "a job with a forced calibration", running, **under)
+    job_refused([*stitched_only, "--force-reconfigure"], JOB_CALIBRATES % "--force-reconfigure",
+                "the stitched-only job with a forced calibration", running, **under)
+    for line, name in ((job, "a job that turns the saved output"),
+                       (stitched_only, "the stitched-only job that turns the saved output")):
+        run = launch(*line, "--stitch-rotate-degrees=1.5", game=running, **under)
+        begins, ends = (refusal("hm::application::StartUp", JOB_TURNS[0] + "\0" + JOB_TURNS[1]).split("\0"))
+        expect((run.status, run.out, run.made, run.notes, run.diagnostics) == (78, "", [], [], 0) and
+               run.err.startswith(begins) and run.err.endswith(ends) and len(run.err) > len(begins) + len(ends),
+               f"{name}: {run.status} {run.err!r} {run.made}")
+    # A job under the variable of the layout's editor is no line, either of them.
+    refused_at_the_start(job, game=running, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="/tmp", **under)
+    refused_at_the_start(stitched_only, game=running, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="/tmp", **under)
+    # A player scan's line and a materialization's with the job's flag (unit 31f made every word of either a
+    # playback's word, so each comes to the job's question): by the job's name, and nothing is made.
+    job_refused(job_of("FAKE", "--stitching-player-scan-output=" + os.path.join(root, "job-scan.yaml"),
+                       "--stitching-player-scan-interval-ms=500", "--stitching-player-scan-frame-count=2",
+                       "--start-time=60", "-t=4"),
+                JOB_SCANS % "--stitching-player-scan-output", "a player scan's line with the job's flag", running,
+                **under)
+    job_refused(job_of("FAKE", "--stitching-materialize-selected-frames",
+                       "--clean-expected-invalidation-id=another-calibration-run", "-t=1"),
+                JOB_MATERIALIZES, "a materialization's line with the job's flag", running, **under)
+    expect(not os.path.exists(os.path.join(root, "job-scan.yaml")), "no refused job left a scan's report")
+    # The stitched-only job's archive: the launcher's outputs' settings, which the sinks' side resolves behind
+    # the claim, are asked before it.
+    job_refused([*stitched_only, "--options=runtime.amd.output.keyframe_interval=0"], JOB_OUTPUTS_UNRESOLVED,
+                "the stitched-only job with a keyframe interval the outputs' resolver does not take", running,
+                **under)
+    # A cleanup's word beside the job's flag is no playback's line: the launcher's reading stays the one of
+    # the line as it is, and the launch ends in the parser's words for the flag, as a cleanup that is none.
+    turned_down(["-g", "game", "--clean", "--encode-job"], "INVALID_ARGUMENT: Unknown option --encode-job")
+    # A job's scoreboard (JobsScoreboardNotPlayed): a job plays no scoreboard's camera and has nobody to choose
+    # a board's corners, each by the job's name. A board that is drawn at saved corners is played by a job as
+    # by every line into archives: such a line goes on and needs a device, so here it also names a closed key,
+    # and the refusal names that key: the board is not what refuses the job.
+    job_refused([*job, "--options=rink.scoreboard.camera.enabled=true"], JOB_FILMED,
+                "a job with the scoreboard's own camera", running, **under)
+    unselected = dict(program)
+    unselected["~/run.yaml"] = running["~/run.yaml"]
+    job_refused(job, JOB_UNSELECTED, "a job of a game whose scoreboard's corners nobody has chosen", unselected,
+                **under)
+    drawn_under = dict(drawn)
+    drawn_under["~/run.yaml"] = running["~/run.yaml"]
+    job_refused([*job, counted], naming("stitching.mapping_backend"),
+                "a job of a game whose scoreboard is drawn at saved corners, with a closed key", drawn_under, **under)
 
     # The reading of a log. One the writer finished is held to its records; one that says it dropped records
     # and one that was cut at the exit are not; and the launches above left logs the writer finished, so the
