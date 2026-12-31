@@ -567,9 +567,11 @@ A file of any other name is of no run by its name, whatever number the name
 ends in, and no database is asked for it: a Highlights reel
 `GAME-highlights-program-7-1.mp4` is not a video of run 1, and another game's
 archive or a video named for a player that ends in a run's number is not that
-run's either. Such a file begins where a receipt that names it, its own
-sidecar or `--archive-start` says. `GAME` in an archive's name is the game's
-id as the import has it: the directory's name, or `--game-id`.
+run's either. A master of the older pipeline, which is named without the
+game's id (`tracking_output-with-audio-3.mp4`), is such a file too. Such a
+file begins where a receipt that names it, its own sidecar or
+`--archive-start` says. `GAME` in an archive's name is the game's id as the
+import has it: the directory's name, or `--game-id`.
 
 The import's last line says which it was, and the list records it:
 `(receipt)`, `(launch.first-sample-time-ns)`, `(launch.start-time-ns)`,

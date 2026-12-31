@@ -1445,7 +1445,8 @@ void Archives(const fs::path& root) {
         "An archive of the game begins where its run does: " + name + ": " + start(others, name));
   // Files that are none: two reels of Program 3 as Highlights names them, a player's video, a note, a name
   // without an extension, another game's archive, an archive's name with another extension, without one and
-  // with something after it, and two names without a number.
+  // with something after it, two names without a number, and a master of the older pipeline, which is named
+  // without the game's id, with a number and without one.
   for (const std::string& name : std::vector<std::string>{
            "game-a-highlights-program-3-1.mp4",
            "game-a-highlights-program-3-17.mp4",
@@ -1457,7 +1458,9 @@ void Archives(const fs::path& root) {
            "game-a-program_4k_output-with-audio-3",
            "game-a-program_4k_output-with-audio-3.mp4.part",
            "my-video.mp4",
-           "notes.txt"}) {
+           "notes.txt",
+           "tracking_output-with-audio-3.mp4",
+           "tracking_output-with-audio.mp4"}) {
     expect(
         start(others, name) ==
             "FAILED_PRECONDITION: the game time at which " + name +
