@@ -293,6 +293,12 @@ class Launch:
         if os.environ.get("HSTREAM_CALIBRATION_START_STAGE") == "features" and self.fault != "candidate_from_input":
             stages = stages[2:]
         for stage in stages:
+            if stage == "features":
+                # The stitcher says each calibration pair it takes, in its own line: as many as the launch
+                # asks for. A faulty program takes one.
+                pairs = 1 if self.fault == "one_pair_taken" else self.count()
+                for pair in range(1, pairs + 1):
+                    say("hmstitcher: captured stitching calibration frame pair %d/%d" % (pair, pairs))
             self.record(stage, "started", "working")
             if stage == "optimizer":
                 self.record(stage, "started", "working again")
@@ -812,8 +818,25 @@ class Launch:
                 layers = os.environ.get("HSTREAM_UI_PREVIEW_OVERLAYS", "").split(",")
                 if "rink" in layers and channel == "program" and self.fault != "layer_unloaded":
                     say("HSTREAM_PREVIEW_OVERLAY channel=program rink-mask=%s status=loaded" % (self.state / MASK))
-            for pair in range(PAIRS):
-                say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (pair, pair * 16683333))
+            # A calibration with several pairs in the graph that goes on playing (one the application makes
+            # in the launch's own graph and keeps: own_graph): the application's records begin with the last
+            # pair its stitcher took, the launcher's, which calibrates in passes, with the first. A faulty
+            # program begins as the other does.
+            own, stays = self.own_graph(what)
+            kept = what == "solve" and own and stays
+            taken = self.count() - 1 if kept else 0
+            first = taken if self.application != (self.fault in ("kept_from_first", "kept_from_last")) else 0
+            # How many pairs such a launch says: the launcher the pairs of the line's limit; the application,
+            # whose kept graph is not bounded by a count of pairs, some more. A faulty program says as many
+            # as the other does.
+            more = kept and self.application != (self.fault in ("kept_at_limit", "kept_past_limit"))
+            said = PAIRS + 7 if more else PAIRS
+            for pair in range(said):
+                # A faulty program leaves a number out of its records' count, or says one record half a
+                # period late.
+                sequence = pair + 1 if self.fault == "pair_skipped" and pair >= 3 else pair
+                late = 8341666 if self.fault == "period_off" and pair == 5 else 0
+                say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, (first + pair) * 16683333 + late))
             # The application's preview says what each channel drew into no window. The launcher's own Program
             # runner says no count and its shared graph says one, which the cases do not read: none is said here.
             if channel and self.application and os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") == "1":
@@ -822,8 +845,10 @@ class Launch:
             tracks = 0 if "stitching-calibration-only" in self.flags else 247
             if self.fault == "tracks_in_panorama":
                 tracks = 247
-            say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (
-                PAIRS - 1 if self.fault == "fewer_pairs" else PAIRS, tracks))
+            # The last record is said once; a faulty program says it twice.
+            for _ in range(2 if self.fault == "last_twice" else 1):
+                say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (
+                    said - 1 if self.fault == "fewer_pairs" else said, tracks))
             if shows and self.fault == "preview_writes":
                 saved.setdefault("stitching", {})["control_point_selection"] = "quality-coverage"
                 self.write(saved)
