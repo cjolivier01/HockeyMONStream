@@ -66,6 +66,15 @@ The cases:
   desktop_recipe  a recipe as the desktop's main window saves one: it names two settings of the calibration
                 on every line it writes, the cameras' synchronization method and the stitcher's precision
                 (DESKTOP_WORDS), here at the game's own values, where naming them changes nothing
+  corners_detached  a game whose scoreboard's corners nobody has chosen, which the settings draw, run detached
+                (HSTREAM_PROGRAM_BATCH=1, which the cluster's stage sets for the script it runs): nobody is
+                asked, nothing is saved, and the job plays without a scoreboard
+  corners_unasked   the same game with prompts disabled (HM_NO_SCOREBOARD=1): the selector saves the four zeros
+                that switch the scoreboard off into the game, and the job plays without one
+  corners_page  the same game with neither variable, as the exported script runs by itself: the selector's
+                page opens at the job's first picture, and its address is a line of the run's log. The case
+                stands beside the job as its operator: it reads the address there and saves corners
+                (BOARD_CORNERS) over HTTP. The job goes on, draws the board at them and saves them
   direct        the job's line started without the finalizer, which names no manifest
   watch         a job exported with a browser's watch (`--watch-program`)
   prompts       a job exported with its calibration's prompts kept (`--calibration-prompts`), under the
@@ -74,6 +83,11 @@ The cases:
 
 The last three the one application refuses at its start-up, before the game is claimed, each with status 78
 and one line that names what it is; the launcher refuses the flag in each.
+
+The exported script neither sets nor unsets the two variables the shared cropper reads at a first picture
+without corners: a job runs with its caller's. In each of the three `corners_` cases both programs are run
+with the same of them, the control and the job on a game whose corners nobody has chosen: the case takes
+out, between the two, what the control's run saved.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR whose settings switch its scoreboard off (the four zeros at its saved corners, which every
@@ -121,8 +135,8 @@ def lifecycle():
 lifecycle.module = None
 
 CASES = ["bare", "archives", "capture_off", "label", "second_run", "moved", "interrupted", "terminated",
-         "stitched_only", "stitched_map", "board_drawn", "board_read", "desktop_recipe", "direct", "watch",
-         "prompts"]
+         "stitched_only", "stitched_map", "board_drawn", "board_read", "desktop_recipe", "corners_detached",
+         "corners_unasked", "corners_page", "direct", "watch", "prompts"]
 
 # The job's flag, and the one line the exporter writes it on: the control is the script without that line.
 FLAG = "--encode-job"
@@ -202,6 +216,15 @@ BOARD_LAYOUT = ["--options=rink.scoreboard.readings.layout=vallco", "--options=r
 # method and the baseline's precision.
 DESKTOP_WORDS = ["--options=stitching.sync_method=audio",
                  "--options=pipeline.hmstitcher.properties.high-bit-depth=auto"]
+# Corners nobody has chosen. The shared cropper answers a first picture without corners by its environment:
+# a detached run asks nobody and saves nothing; with prompts disabled the selector saves the four zeros that
+# switch the scoreboard off; with neither the selector's page opens and the run waits for its operator.
+DETACHED = {"HSTREAM_PROGRAM_BATCH": "1"}
+UNASKED = {"HM_NO_SCOREBOARD": "1"}
+SWITCHED_OFF = [[0, 0]] * 4
+# Before its page the selector proposes corners from a model. A launch with a proxy that is not there fetches
+# none, and the cases name one that is not there so that none is read either: the page's draft is empty.
+PROPOSAL_MODEL = "HM_SCOREBOARD_ONNX_MODEL"
 # A reading as a program prints it, and what a timeline's first line says of itself.
 READING = "HSTREAM_SCOREBOARD_READING "
 TIMELINE = "hstream-scoreboard-timeline-v1"
@@ -410,11 +433,55 @@ class Context:
 Ran = namedtuple("Ran", "code said printed work sent left lasted before receipts")
 
 
-def run(args, env, patience, send=None, after=None):
+def ask(found, path, points=None):
+    """One request of the selector's page, as a browser makes it, with no proxy. `found` is the match of the
+    page's announcement (the harness's SCOREBOARD_SELECTOR); corners are posted as the page's Save posts them.
+    The answer's status and body; a page that is gone refuses the connection, which is status 0."""
+    import urllib.error
+    import urllib.request
+    origin, token = found.group(1), found.group(2)
+    body = json.dumps({"points": points}).encode() if points is not None else None
+    request = urllib.request.Request(origin + path + "?token=" + token, data=body,
+                                     method="GET" if body is None else "POST")
+    if body is not None:
+        request.add_header("Origin", origin)
+        request.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=30) as answer:
+            return answer.status, answer.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+    except (urllib.error.URLError, OSError):
+        return 0, b""
+
+
+class Operator:
+    """The operator a case stands beside a job. A job runs under a finalizer, which keeps what its program
+    prints in the run's log: the operator follows that log, and when the selector announces its page there
+    it looks at the page's draft and saves these corners, once."""
+
+    def __init__(self, name, points):
+        self.name, self.points, self.pages, self.draft = name, points, [], None
+
+    def __call__(self, printed):
+        found = lifecycle().SCOREBOARD_SELECTOR.search(printed)
+        if not found:
+            return False
+        self.pages.append(found.group(1))
+        code, body = ask(found, "/initial")
+        assert code == 200, (self.name, "the page's draft", code, body[:200])
+        self.draft = json.loads(body)
+        code, body = ask(found, "/save", self.points)
+        assert code == 200, (self.name, "the page's Save", code, body[:200])
+        return True
+
+
+def run(args, env, patience, send=None, after=None, operator=None):
     """One run, read to its end, in a session of its own. With `send`, that signal is sent to the process
     that was started, once, when its program has reported `after` pairs in the log the finalizer keeps: the
-    script has become the finalizer by then, which hands the signal on to its program. A run that outlives
-    `patience` seconds is told to end, and that fails."""
+    script has become the finalizer by then, which hands the signal on to its program. With `operator`, that
+    is called with the log as it grows until it says it has acted. A run that outlives `patience` seconds is
+    told to end, and that fails."""
     began = time.monotonic()
     process = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
@@ -427,7 +494,7 @@ def run(args, env, patience, send=None, after=None):
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
-    said, printed, log, sent = [], "", None, None
+    said, printed, log, sent, acted = [], "", None, None, False
 
     def follow():
         nonlocal printed
@@ -460,6 +527,8 @@ def run(args, env, patience, send=None, after=None):
                     if frames >= after:
                         process.send_signal(send)
                         sent = (time.monotonic() - began, frames)
+                if operator is not None and not acted:
+                    acted = bool(operator(printed))
         code = process.wait(timeout=60)
     finally:
         if process.poll() is None:
@@ -530,6 +599,22 @@ class Case:
         assert (job, start) == (same_job, same_start), (self.name, "the copy's corners were not written as meant")
         self.before = harness.saved_state(self.root, self.context.game)
 
+    def unselected(self, again=False):
+        """Makes the copy a game whose scoreboard's corners nobody has chosen: the key null, and nothing else
+        of it. The settings then draw a board the cropper has no corners for. `again`: between two runs of a
+        case, where what the game was before the case's runs stays what it is held to."""
+        harness = lifecycle()
+        job, start, _ = saved_job(self.config)
+        harness.clear_scoreboard_corners(self.config)
+        same_job, same_start, _ = saved_job(self.config)
+        assert (job, start) == (same_job, same_start), (self.name, "the copy's corners were not taken out as meant")
+        if not again:
+            self.before = harness.saved_state(self.root, self.context.game)
+
+    def corners(self):
+        """The corners the copy's settings hold now, or nothing where the key is null."""
+        return lifecycle().scoreboard_corners(self.config)
+
     def environment(self, application, games=None, more=None):
         """The environment a script, or a program's own line, is run in. `games` is the games' root, where the
         run is to find its game by that and not by where its script lies."""
@@ -538,7 +623,9 @@ class Case:
                      "HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW",
                      "HSTREAM_CALIBRATION_PENDING", "HSTREAM_CALIBRATION_START_STAGE",
                      "HSTREAM_CALIBRATION_INVALIDATION_ID", "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR",
-                     "HSTREAM_PROGRAM_WATCH", "HM_NO_SCOREBOARD"):
+                     "HSTREAM_PROGRAM_WATCH", "HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH",
+                     "HM_SCOREBOARD_BIND_HOST", "HM_SCOREBOARD_ALLOW_REMOTE", "HM_SCOREBOARD_PUBLIC_HOST",
+                     PROPOSAL_MODEL):
             env.pop(name, None)
         # The launcher is asked for the shared graph, which is the graph the one application plays; the
         # application refuses a launch under a runner's name.
@@ -576,13 +663,13 @@ class Case:
             script.write_text(text.replace(FLAGS_LINE, ""))
         return script
 
-    def run(self, args, application, games=None, env=None, send=None, after=None):
+    def run(self, args, application, games=None, env=None, send=None, after=None, operator=None):
         """One run of a script, or of a program's own line, by the program whose role is `application`."""
         before = set(self.game.iterdir()) if self.game.is_dir() else set()
         receipts = set(self.state.glob("hstream-job-*.yaml")) if self.state.is_dir() else set()
         self.context.launches += 1
         ran = Ran(*run([str(word) for word in args], self.environment(application, games, env),
-                       self.context.patience, send, after), before, receipts)
+                       self.context.patience, send, after, operator), before, receipts)
         role = "one" if application else "launcher"
         logs = os.environ.get("HSTREAM_AMD_TEST_LOGS")
         if logs:
@@ -743,12 +830,13 @@ def failed(case, ran, code, what, words=None):
         raise
 
 
-def flag_refused(case, script, what=""):
+def flag_refused(case, script, what="", env=None):
     """The launcher's answer to a script with the job's flag: its parser's words and its status through the
-    finalizer, before a game is opened: no pair, no archive, no claim, and nothing published."""
+    finalizer, before a game is opened: no pair, no archive, no claim, and nothing published. `env` is what
+    the run's environment holds beside the case's own."""
     context = case.context
     answer = context.answers["job"]
-    ran = case.run([script], context.application)
+    ran = case.run([script], context.application, env=env)
     failed(case, ran, answer["code"], what + " (the job, by the launcher)", answer["words"])
     lines = program_lines(ran)
     assert not any(line.startswith(("HSTREAM_AMD_FRAME ", "HSTREAM_AMD_ARCHIVE ", "MIGraphX cache "))
@@ -781,7 +869,7 @@ def one_detector(case, launchers, ours, what):
 
 
 def played(case, *words, kinds=("program-4k",), capture=True, label=None, frames=None, runs=1, output=None,
-           games=None, moved=None, own_control=False, reads=False):
+           games=None, moved=None, own_control=False, reads=False, env=None, beside=None, after=None, between=None):
     """A job that publishes, by the case's program in its role (the module's text has the two ways).
 
     `words` are the exporter's; `kinds`, `capture` and `label` what the job publishes; `frames` how many
@@ -789,7 +877,10 @@ def played(case, *words, kinds=("program-4k",), capture=True, label=None, frames
     where the scripts are written, where that is not beside the game, and `games` the games' root they are
     then run with; `moved` a function that moves the game once its scripts are written and returns its new
     place; `own_control` whether the one application also plays the control itself; `reads` whether the job
-    reads a scoreboard, whose readings' timeline is then each program's own answer (ANSWERS).
+    reads a scoreboard, whose readings' timeline is then each program's own answer (ANSWERS). `env` is what
+    every run's environment holds beside the case's own; `beside` gives a run its operator, by what the run is;
+    `after` is asked of every run that published, with its operator; `between` is done between the launcher's
+    control and the application's job.
     Returns what is told of the case."""
     context = case.context
     held_to_launcher = context.application and context.launcher
@@ -810,6 +901,11 @@ def played(case, *words, kinds=("program-4k",), capture=True, label=None, frames
     kinds_text = ",".join(kinds)
     theirs = None
 
+    def go(script, application, what):
+        """One run of a script that publishes, with the case's environment and the operator beside it."""
+        operator = beside(what) if beside else None
+        return case.run([script], application, games, env=env, operator=operator), operator
+
     def launchers_timeline(launched):
         """The launcher's answer to a run that reads a scoreboard: it keeps no timeline, and says so."""
         answer = ANSWERS["launcher"]["timeline"]
@@ -819,28 +915,36 @@ def played(case, *words, kinds=("program-4k",), capture=True, label=None, frames
 
     if not context.application:
         # The launcher: its refusal of the job's flag, then the control, which is what it publishes.
-        flag_refused(case, job)
+        flag_refused(case, job, env=env)
         told["job"] = context.answers["job"]["words"]
-        launched = case.run([control], False, games)
+        launched, operator = go(control, False, " (the control, by the launcher)")
         artifacts, number, frames = published(case, launched, kinds, capture, " (the control, by the launcher)",
                                               label, frames, keeps_timeline(False, reads))
         launchers_timeline(launched)
+        if after:
+            after(launched, " (the control, by the launcher)", operator)
         told.update(control=sorted(path.name for path in artifacts.values()), number=number, frames=frames,
                     seconds=round(launched.lasted, 1))
         return told
     if held_to_launcher:
-        launched = case.run([control], False, games)
+        launched, operator = go(control, False, " (the control, by the launcher)")
         theirs, their_number, frames = published(
             case, launched, kinds, capture, " (the control, by the launcher)", label, frames,
             keeps_timeline(False, reads))
         launchers_timeline(launched)
+        if after:
+            after(launched, " (the control, by the launcher)", operator)
         told.update(control=sorted(path.name for path in theirs.values()), control_number=their_number,
                     control_seconds=round(launched.lasted, 1))
+        if between:
+            between()
     for index in range(runs):
-        ran = case.run([job], True, games)
         tag = " (the job, by the one application%s)" % (", run %d" % (index + 1) if runs > 1 else "")
+        ran, operator = go(job, True, tag)
         artifacts, number, frames = published(case, ran, kinds, capture, tag, label, frames,
                                               keeps_timeline(True, reads))
+        if after:
+            after(ran, tag, operator)
         if reads:
             told["readings"] = len(readings(ran))
         told.setdefault("numbers", []).append(number)
@@ -860,7 +964,7 @@ def played(case, *words, kinds=("program-4k",), capture=True, label=None, frames
                 readings(launched)[:2])
     if own:
         # The one application's own control: the job's line without the flag publishes the same archives.
-        ran_own = case.run([own], True, games)
+        ran_own, _ = go(own, True, " (the control, by the one application)")
         mine, _, _ = published(case, ran_own, kinds, capture, " (the control, by the one application)", label, frames,
                                keeps_timeline(True, reads))
         differ = context.compare(kept_apart(case, "job-own", artifacts, kinds),
@@ -1130,6 +1234,47 @@ def board_case(context, name):
     print(json.dumps(told), flush=True)
 
 
+def corners_case(context, name):
+    """A game whose scoreboard's corners nobody has chosen, which the settings draw: what a job does at its
+    first picture is what the environment it runs in says, as on the same line without the flag.
+
+    `corners_detached`: nobody is asked and nothing is saved. `corners_unasked`: the four zeros that switch the
+    scoreboard off are saved. `corners_page`: the selector's page opens; the case's operator reads its address
+    in the run's log and saves BOARD_CORNERS there, and the job draws the board at them and saves them. No run
+    opens a page but there, and there each run opens one, once, with an empty draft.
+
+    The control and the job each meet a game without corners: between the two the case takes out what the
+    control's run saved. The job's archive is the launcher's control's in each: without a board in the first
+    two, with the board at the saved corners in the third.
+    """
+    case = Case(context, name, recipe(context))
+    case.unselected()
+    asks = name == "corners_page"
+    env = dict(DETACHED if name == "corners_detached" else UNASKED if name == "corners_unasked" else {})
+    env[PROPOSAL_MODEL] = str(case.directory / "no-such-model.onnx")
+    saves = {"corners_detached": None, "corners_unasked": SWITCHED_OFF, "corners_page": BOARD_CORNERS}[name]
+
+    def beside(what):
+        return Operator(name + what, BOARD_CORNERS) if asks else None
+
+    def after(ran, what, operator):
+        pages = lifecycle().SCOREBOARD_SELECTOR.findall(ran.printed)
+        if asks:
+            assert len(pages) == 1 and operator.pages == [pages[0][0]], (
+                name + what, "the selector's page was not announced once and answered", pages, operator.pages)
+            assert not operator.draft.get("points"), (name + what, "the page's draft", operator.draft)
+        else:
+            assert not pages, (name + what, "the selector's page was opened", pages)
+        assert case.corners() == saves, (
+            name + what, "the corners the run left in the game", case.corners(), saves)
+
+    told = played(case, frames=math.ceil(PLAYED * context.rate), env=env, beside=beside, after=after,
+                  between=lambda: case.unselected(again=True))
+    told.update(saved=saves, asked=asks)
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
 def desktop_recipe_case(context, name):
     """A recipe with the two settings of the calibration the desktop's main window names on every line: the job
     is played as its managed run is, and its archives are the launcher's control's."""
@@ -1160,6 +1305,8 @@ def play_case(context, name):
         board_case(context, name)
     elif name == "desktop_recipe":
         desktop_recipe_case(context, name)
+    elif name in ("corners_detached", "corners_unasked", "corners_page"):
+        corners_case(context, name)
     elif name in ("direct", "watch", "prompts"):
         refused_case(context, name)
     else:

@@ -36,7 +36,13 @@ the line names, and its last line says what the archive's frames carry: the play
 picture places; that the stitched archive of Program's line, which is taken before tracking, waits for tracks;
 and that the stitched-only job's, whose frames the application gives a snapshot of no player, has no tracks. An
 archive of Program's picture has the game's scoreboard drawn on it where the game saves corners that are not all
-nought. Where the line also names a reading layout the board is read, three readings a second, each printed
+nought. A game whose corners nobody has chosen (the key null) is answered at the run's first picture, on
+Program's line, by the run's environment, as the shared cropper answers it for both programs: a detached run
+(HSTREAM_PROGRAM_BATCH=1) asks nobody and saves nothing; with prompts disabled (HM_NO_SCOREBOARD=1) the four
+zeros are saved into the game; with neither the selector's page opens, announced on the run's standard error
+with its address, and the run waits for its operator: the corners the page's Save posts are saved into the
+game, and the board is drawn at them from the first pair on. Where the line also names a reading layout the
+board is read, three readings a second, each printed
 where the line asks for it; the application keeps their timeline, a first line that names the game and then the
 readings, and registers it as the run's `scoreboard`, and the launcher keeps none and says so. The run records
 where the line does not switch the recording off: a text that says the game, that it is complete, how it ended
@@ -58,6 +64,7 @@ timeline with none; then the working directory goes and the receipt says the run
 from decimal import Decimal
 from fractions import Fraction
 import hashlib
+import http.server
 import json
 import math
 import os
@@ -67,6 +74,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -213,6 +221,68 @@ def saved_corners(config):
     where it saves none so."""
     found = re.search(r"^\s*perspective_polygon:\s*(\[.*\])\s*$", config.read_text(), re.M)
     return json.loads(found.group(1)) if found else None
+
+
+def save_corners(config, corners):
+    """Saves the scoreboard's corners into the game, on the key's one line."""
+    text, written = re.subn(r"^(\s*perspective_polygon:).*$", lambda found: found.group(1) + " " + json.dumps(corners),
+                            config.read_text(), flags=re.M)
+    assert written == 1, "the game's settings hold the corners' key once"
+    config.write_text(text)
+
+
+class Page:
+    """The selector's page: an address with a token, a draft, and the operator's Save."""
+
+    def __init__(self, draft):
+        self.token, self.saved, self.answered = os.urandom(32).hex(), None, threading.Event()
+        page = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *arguments):
+                pass
+
+            def reply(self, status, body=b"{}"):
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def asked(self):
+                path, _, query = self.path.partition("?")
+                return path if query == "token=" + page.token else None
+
+            def do_GET(self):
+                path = self.asked()
+                if path == "/initial":
+                    self.reply(200, json.dumps(dict(message="Select the four corners.", points=draft)).encode())
+                else:
+                    self.reply(404 if path else 403)
+
+            def do_POST(self):
+                path = self.asked()
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if not path or self.headers.get("Origin") != page.origin:
+                    self.reply(403)
+                elif path == "/save":
+                    page.saved = json.loads(body)["points"]
+                    self.reply(200)
+                    page.answered.set()
+                else:
+                    self.reply(404)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.origin = "http://127.0.0.1:%d" % self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, kwargs=dict(poll_interval=0.01), daemon=True).start()
+
+    def announce(self):
+        sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n  %s/?token=%s\n" % (
+            self.origin, self.token))
+        sys.stderr.flush()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
 
 
 def program(words):
@@ -382,7 +452,32 @@ def program(words):
 
     # The game's scoreboard, on Program's line: drawn at the corners the game saves, where they are not all
     # nought, on an archive of Program's picture; and read there where the line names a layout.
-    corners = None if stage else saved_corners(state / "config.yaml")
+    config = state / "config.yaml"
+    corners = None if stage else saved_corners(config)
+    if not stage and corners is None and re.search(r"^\s*perspective_polygon:\s*~\s*$", config.read_text(), re.M):
+        # Corners nobody has chosen: the first picture is answered by the run's environment.
+        detached = os.environ.get("HSTREAM_PROGRAM_BATCH") == "1"
+        unasked = os.environ.get("HM_NO_SCOREBOARD") == "1"
+        asks = not detached and not unasked and fault != "plays_without_asking"
+        if (detached and fault == "asks_when_detached") or (unasked and fault == "asks_when_unasked"):
+            # A page that nobody was to be asked with: announced, and not waited for.
+            Page([]).announce()
+        if (unasked and fault != "saves_nothing_unasked") or (detached and fault == "saves_when_detached"):
+            save_corners(config, [[0, 0]] * 4)
+        if asks:
+            page = Page([[1, 1], [2, 1], [2, 2], [1, 2]] if fault == "page_draft_not_empty" else [])
+            page.announce()
+            if not page.answered.wait(told.get("page_wait", 20)):
+                print("hstream-cli: DEADLINE_EXCEEDED: Scoreboard selector capability expired", file=sys.stderr)
+                claim.unlink()
+                return 1
+            page.close()
+            corners = page.saved
+            if fault == "page_saves_other_corners":
+                corners = [[point[0] + 1, point[1]] for point in corners]
+            save_corners(config, corners)
+            if fault == "asks_twice":
+                Page([]).announce()
     board = bool(corners) and any(any(point) for point in corners)
     reads = board and "rink.scoreboard.readings.layout" in options
 
