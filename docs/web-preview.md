@@ -1564,6 +1564,80 @@ promise's end, answered or not, as the peer being done; retiring such a peer
 afterwards returns at once. GStreamer logs the unanswered promise itself
 (`gst_promise_free: runtime check failed`), once.
 
+A peer that the endpoint has begun to retire posts to a bus of its own, and
+nothing it says there reaches the pipeline. On the pipeline's bus an ERROR is
+the run's failure, whoever reads it. At one page's Stop on GStreamer 1.28.2
+with libnice 0.1.23 the source of the browser's peer (`nicesrc`) posted
+`Internal data stream error.` (`streaming stopped, reason not-negotiated
+(-4)`). The application retires the browser's peer before it retires the
+sources and sends the end of stream, nothing reads the bus in between, and the
+graceful stop's wait takes the first ERROR it finds: `Pipeline failed while
+finalizing EOS; encoded output may be incomplete`, exit status 13, and with an
+archive nothing published. The message stood on the bus when that wait began,
+and its path still named the endpoint above the peer, so it was posted before
+the peer was removed; the records do not say whether before or after
+`remove_peer` began. GStreamer's receive bin keeps the transport's source
+playing until everything that source feeds has gone to NULL, so the source's
+task outlives its downstream for the whole of the peer's teardown.
+
+The same function retires a peer wherever one goes. By the code, every reader
+of the bus takes such an error for a failure, though only the stop was seen.
+The main loop's `bus_callback` ends the run at once: when a viewer leaves,
+connects again or a second one comes, when a Resume brings a new peer, and
+when the endpoint retires the peer itself because every track has ended
+(`drain_eos`, on a pool thread while the loop still waits for the pipeline's
+end of stream). There a run that had played to its end fails, and the stop
+that follows no longer waits for the archive's end. The playback restart after
+a solve reads the bus at its boundaries
+(`dispatch_pending_pipeline_bus_messages`) and gives up on an error, a
+periodic recreation stops its pipeline through the same wait as a Stop, and
+the authored Highlights reel reads its bus as it plays and while it waits for
+its end. The Camera session and source-camera playback keep their peer in a
+pipeline of their own (`camera-preview-transport`) whose bus nobody reads, so
+nothing failed there.
+
+So `remove_peer` gives the old peer a bus without a queue as the first thing
+it does to it. Every message of that peer is dropped there, and an ERROR among
+them is said on the error output, `WebRTC preview: the peer webrtcbin0 was
+being retired; the error it reported is dropped: ...`, with the error's own
+text and where it came from: one line as long as the error's text is one (the
+line breaks of the debug text are taken out, the text's own are not). The bus
+is the peer's alone: `gst_bin_remove()` takes it from the element, so it goes
+with the peer. GStreamer documents `gst_element_set_bus` as internal; what
+this rests on is that a bin sets a child's bus when it adds the child and when
+it removes it, and at no other time. A peer that is not being retired, the
+endpoint's own valves, maps and drains, and every other element post to the
+pipeline as before, and the stop's wait is unchanged: an error that a peer
+posts before the endpoint has begun to retire it still fails the run.
+
+Nothing above the peer is left waiting for what it would have said (`gstbin.c`
+of GStreamer 1.24.2 and 1.28.2). A bin acts on a child's ERROR (it marks its
+own last state change failed and forwards the message: that is what stops), on
+EOS, STREAM_START, SEGMENT, CLOCK, ASYNC, STRUCTURE_CHANGE and CONTEXT
+messages, drops the deprecated STATE_DIRTY, and only forwards the rest,
+STATE_CHANGED and LATENCY among them. What a removed child left open the bin
+settles itself in `gst_bin_remove_func`: it forgets the child's messages, ends
+a wait for the child's ASYNC_DONE unless its own last state change failed
+(which the peer's ERROR used to cause), looks again whether every remaining
+sink has reached its end of stream, and posts CLOCK_LOST itself where the
+child provided its clock. The peer's sink, the transport's `nicesink`, is made
+with `async` off and posts no ASYNC message, and the peer's account of its own
+children runs over its own child bus, which is untouched. A sink posts LATENCY
+as it starts and not as it stops; a peer retired while it still applies its
+description can post one, and that one is dropped with the recalculation the
+application would have made for a peer about to go. An ERROR on the pipeline's
+bus also cancels the paired sources' frame barrier on the posting thread
+(`pipeline_bus_sync_handler`); a retiring peer's no longer does.
+
+Which element of the transport answers `not-negotiated` rather than `flushing`
+there is not established. A stand-in, two of GStreamer's own peers over the
+loopback with the sender's retired as the endpoint retires one, produced no
+error in 250 retirements on GStreamer 1.24.2 and none in 250 on 1.28.2, with
+400 audio packets a second sent to the retiring peer and with the receiver
+closing within milliseconds of the retirement. The failure was seen once, in
+one of the 36 runs of a day's testing whose log has the application's end
+line, and no run has shown it since, with this change or without.
+
 Signaling and explicit peer replacement run on the signaling main context.
 Promise and ICE callbacks retain their origin and dispatch back to that context;
 callbacks from a retired generation cannot answer or send candidates to its
@@ -1574,9 +1648,10 @@ serialized asynchronous drain transition, retaining ended-track state when audio
 and video finish at different times.
 
 The CPU regression test exercises stable pads, repeated replacement, video/audio
-codec preferences, detached EOS, EOF during incomplete negotiation, and an
+codec preferences, detached EOS, EOF during incomplete negotiation, an
 offering peer whose payload numbers and H.264 spellings differ from the
-sender's, connected and sent to:
+sender's, connected and sent to, and a hundred peers that each post an error
+while they are retired, which reaches nobody:
 
 ```bash
 bazelisk test --config=opt //src/apps/apps-common:webrtc_endpoint_test
