@@ -205,7 +205,7 @@ def finalize(words):
 
         def forward(number, _frame):
             interrupted[0] = number
-            if fault != "interrupt_not_marked":
+            if fault not in ("interrupt_not_marked", "interrupt_not_handed"):
                 try:
                     os.killpg(child.pid, number)
                 except OSError:

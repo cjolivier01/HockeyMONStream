@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 import tempfile
 
@@ -333,6 +334,10 @@ def main():
                 # The recording's end, and an archive without sound.
                 ("ends_early", "source_eos", False, (to_the_end,)),
                 ("ends_early", "source_eos", True, (to_the_end,)),
+                ("no_archive", "source_eos", True, ("no archive under its name",)),
+                ("fewer_pictures", "source_eos", False, ("the archive's pictures",)),
+                ("no_sound", "source_eos", False, ("the archive's sound",)),
+                ("no_lock", "source_eos", True, (destination,)),
                 ("sound_kept", "video_only", False, ("the archive's sound",)),
                 ("sound_kept", "video_only", True, ("the archive's sound",)),
                 ("no_lock", "video_only", True, (destination,)),
@@ -370,8 +375,12 @@ def main():
                 ("interrupt_fails_run", "managed_sigint", False, ("'program'", "the finalizer's status")),
                 ("interrupt_completes", "managed_sigint", True, ("'program'", "the finalizer's status")),
                 ("publishes_short", "managed_sigint", False, ("the published pictures",)),
-                ("stop_ignored", "managed_sigint", False, ("the published pictures",)),
+                ("fewer_pictures", "managed_sigint", False, ("the published pictures",)),
+                ("fewer_pictures", "managed_sigint", True, ("the archive's pictures",)),
+                ("stop_ignored", "managed_sigint", False, ("the run did not end at its interrupt",)),
+                ("stop_ignored", "managed_sigint", True, ("the run did not end at its interrupt",)),
                 ("no_sound", "managed_sigint", False, ("the archive's sound",)),
+                ("no_complete", "managed_sigint", False, ("the program's last record",)),
                 ("no_complete", "managed_sigint", True, ("the program's last record",)),
                 ("not_announced", "managed_sigint", True, ("the archive the run announced",)),
                 ("managed_elsewhere", "managed_sigint", True, ("the archive is not in the working directory",)),
@@ -379,6 +388,7 @@ def main():
             refused(fault, case, application, *named)
 
         # What the finalizer does wrong: one that neither hands an interrupt on nor marks its run for it,
+        # one that marks its run and does not hand the interrupt on, so that its program plays to its limit,
         # one that leaves an interrupted run's state as its program wrote it, one that says nothing of a run
         # that was not completed, removes its working directory or publishes it all the same, and one that
         # publishes without a sidecar, with a file more, under a receipt that is not complete, or keeps a
@@ -386,6 +396,8 @@ def main():
         for fault, application, named in (
                 ("interrupt_not_marked", False, ("'finalizer'", "the finalizer's status")),
                 ("interrupt_not_marked", True, ("'finalizer'", "the finalizer's status")),
+                ("interrupt_not_handed", False, ("'finalizer'", "the run did not end at its interrupt")),
+                ("interrupt_not_handed", True, ("'finalizer'", "the run did not end at its interrupt")),
                 ("interrupt_state_kept", False, ("'finalizer'", "the run's state")),
                 ("finalizer_silent", True, ("the finalizer's words",)),
                 ("work_removed", True, ("the working directory of a run that was not completed is gone",)),
@@ -422,12 +434,31 @@ def main():
 
         # The reader of a managed run's log looks once more when the run has ended: what a program wrote just
         # before its end is read, whenever the reader last looked.
+        first, last = "HSTREAM_AMD_FRAME sequence=0 time-ns=0", "HSTREAM_AMD_COMPLETE frames=1 track-observations=0"
         log = scratch / "last-look.log"
         watch = module.Interrupter(log, scratch / "no-claim.yaml", True)
-        log.write_text("HSTREAM_AMD_FRAME sequence=0 time-ns=0\nHSTREAM_AMD_COMPLETE frames=1 track-observations=0\n")
+        log.write_text(first + "\n" + last + "\n")
         watch.stop()
-        expect(watch.lines()[-1:] == ["HSTREAM_AMD_COMPLETE frames=1 track-observations=0"],
-               "a managed run's log is read once more when the run has ended")
+        expect(watch.lines() == [first, last], "a managed run's log is read once more when the run has ended")
+        # It reads the log through one descriptor: what the program wrote behind a look is read to its end
+        # where the file's name is gone by then, as a published run's working directory is.
+        log = scratch / "name-gone.log"
+        log.write_text(first + "\n")
+        watch = module.Interrupter(log, scratch / "no-claim.yaml", True)
+        watch.look()
+        with open(log, "a") as more:
+            more.write(last + "\n")
+        log.unlink()
+        watch.stop()
+        expect(watch.lines() == [first, last], "a log whose name is gone is read to its end")
+        # A process's children are read from the kernel's process table, which every kernel has: one that
+        # runs is found, and one that has ended is not.
+        sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        expect(module.children_of(os.getpid()).count(sleeper.pid) == 1,
+               "a process is found among its parent's children")
+        sleeper.kill()
+        sleeper.wait()
+        expect(sleeper.pid not in module.children_of(os.getpid()), "a process that has ended is no child any more")
 
     print(f"{count[0]} cases played, {len(failures)} failed expectations")
     return 1 if failures else 0

@@ -20,8 +20,8 @@ its outputs are finished (`clip_boundary`, `clip_settings_overlay`, `clip_interr
 
 With `--outputs` it plays what a run writes, which has rules of its own in the build file so that each set
 stands inside its rule's time: three archives of named sizes and codecs (`archive_codecs`), the same
-terminated (`archives_abort`), an archive's run that is sent the desktop's commands (`archive_controls`), a
-run to the recording's end (`source_eos`), an archive without sound (`video_only`), the stitched archive
+terminated (`archives_abort`), an archive's run that is sent the desktop's commands (`archive_controls`), an
+archive's run to the recording's end (`source_eos`), an archive without sound (`video_only`), the stitched archive
 beside Program's, alone and terminated (`stitched`, `stitched_only`, `stitched_abort`), and one the lists have
 not: a managed run that an interrupt stops (`managed_sigint`), whose program is sent the interrupt under the
 finalizer, and then whose finalizer is. `--finalizer=PATH` is `hstream-finalize`, for that case.
@@ -936,17 +936,20 @@ def archive_controls_case(context, name):
 
 
 def source_eos_case(context, name):
-    """A run with no bound that plays to the recording's end, into the sink that discards. A first launch
-    says how long the recording is and is then told to end; a launch 0.4 s before that end ends by itself,
-    in order, and its pairs from the first one at or after its start fill the time to the end."""
+    """A run with no bound that plays to the recording's end, into Program's archive. A first launch, into
+    the sink that discards, says how long the recording is and is then told to end; a launch 0.4 s before
+    that end ends by itself, in order: its pairs from the first one at or after its start fill the time to
+    the end, and its archive is whole, with a picture for each of them and the cameras' sound to its end."""
     case = Case(context, name)
     runs = []
     try:
         end = recording_end(case)
         tail = str(end - Decimal("0.4"))
-        runs.append(case.launch(case.line("FAKE", start=tail)))
+        sinks, words, paths = case.archives(["program"])
+        runs.append(case.launch(case.line(sinks, *words, start=tail)))
         times = to_the_end(case, runs[-1], end, tail)
-        case.stands([])
+        case.written(runs[-1], paths, len(times))
+        case.stands(paths.values())
         told = case.account(runs[-1])
         said(case, dict(told, end=str(end), changed=case.close()))
     except BaseException:
@@ -1071,22 +1074,52 @@ def stitched_case(context, name):
         raise
 
 
+def children_of(pid):
+    """The processes `pid` started that have not ended: each process whose parent the kernel's table names as
+    `pid`. A process's state and its parent stand in its `stat` behind its name, which may hold blanks and
+    parentheses. The table is read, and not a process's list of its children: that list is an option of a
+    kernel's build, and the Jetson's kernel has none."""
+    found = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            state, parent = Path("/proc", entry, "stat").read_text().rpartition(") ")[2].split()[:2]
+        except (OSError, ValueError):
+            # It ended while the table was read.
+            continue
+        if int(parent) == pid and state != "Z":
+            found.append(int(entry))
+    return found
+
+
 class Interrupter:
     """Reads a managed run's log while it runs and, at the run's twentieth pair, interrupts once: the run's
     program, or the finalizer.
 
     The finalizer keeps its program's output in the run's working directory (`pipeline.log`), which goes with
-    a publication: the file is read every few hundredths of a second and once more when the run has ended,
-    and the longest reading is kept. The program is the one process the finalizer started: the kernel's list
-    of the finalizer's children names one process, and the game's claim names the same one; where the two do
-    not agree nothing is signalled.
+    a publication. The log is read through one descriptor, opened when the file is there and read every few
+    hundredths of a second: what the program wrote stays readable through it wherever the file's name has
+    gone by then, so the log is read to its last line whenever the reader comes to it, and a published run's
+    pairs are known as any run's are. The descriptor is let go once the program has ended and its log is
+    read to the end, which is before a finalizer clears its working directory, or else when the run has
+    ended.
+
+    The program is the one process the finalizer started: the kernel's table names one process whose parent
+    the finalizer is, and the game's claim names the same one; where the two do not agree nothing is
+    signalled.
     """
 
     def __init__(self, log, claim, to_program):
         self.log, self.claim, self.to_program = Path(log), Path(claim), to_program
-        self.text, self.sent, self.finalizer = "", None, None
+        self.sent, self.finalizer = None, None
+        self.stream, self.raw, self.child = None, b"", None
         self.done = threading.Event()
         self.reader = threading.Thread(target=self.read, daemon=True)
+
+    @property
+    def text(self):
+        return self.raw.decode(errors="replace")
 
     def hand(self, process, _found):
         """A step's act of the launch: the finalizer's process, taken as the launch says where its log is."""
@@ -1096,45 +1129,65 @@ class Interrupter:
     def program(self):
         """The process the finalizer started, where the game's claim names it too."""
         import yaml
-        pid = self.finalizer.pid
         try:
-            children = Path("/proc/%d/task/%d/children" % (pid, pid)).read_text().split()
             owner = yaml.safe_load(self.claim.read_text())
         except (OSError, yaml.YAMLError):
             return None
-        if len(children) != 1 or not isinstance(owner, dict) or owner.get("process_id") != int(children[0]):
+        children = children_of(self.finalizer.pid)
+        if len(children) != 1 or not isinstance(owner, dict) or owner.get("process_id") != children[0]:
             return None
-        return int(children[0])
+        return children[0]
 
     def look(self):
+        """What the log has gained since the last look."""
+        if self.stream is None:
+            try:
+                self.stream = open(self.log, "rb", buffering=0)
+            except OSError:
+                return
+        if not self.stream.closed:
+            self.raw += self.stream.read()
+
+    def let_go(self):
+        """The log is read to its end, and its descriptor let go."""
+        self.look()
+        if self.stream is not None:
+            self.stream.close()
+
+    def ended(self, pid):
+        """Whether a process the finalizer started has ended."""
         try:
-            text = self.log.read_text(errors="replace")
-        except OSError:
-            text = ""
-        if len(text) > len(self.text):
-            self.text = text
+            state, parent = Path("/proc/%d/stat" % pid).read_text().rpartition(") ")[2].split()[:2]
+        except (OSError, ValueError):
+            return True
+        return state == "Z" or int(parent) != self.finalizer.pid
 
     def read(self):
         while not self.done.is_set():
             self.look()
-            if self.sent is None and "\nHSTREAM_AMD_FRAME sequence=19 " in self.text:
+            if self.sent is None and b"\nHSTREAM_AMD_FRAME sequence=19 " in self.raw:
                 if not self.to_program:
+                    started = children_of(self.finalizer.pid)
+                    self.child = started[0] if len(started) == 1 else None
                     self.finalizer.send_signal(signal.SIGINT)
                     self.sent = ("finalizer", self.finalizer.pid)
                 else:
                     program = self.program()
                     if program is not None:
                         os.kill(program, signal.SIGINT)
-                        self.sent = ("program", program)
+                        self.sent, self.child = ("program", program), program
+            if self.child is not None and self.ended(self.child):
+                # The program has ended, so its log is whole: it is read to its end and let go.
+                self.let_go()
+                self.child = None
             time.sleep(0.02)
 
     def stop(self):
-        """The run has ended: the reader stops, and the log is read once more, where the run left it: a
-        program's last lines can be newer than the reader's last look."""
+        """The run has ended: the reader stops, and the log is read to its end where it was not."""
         self.done.set()
         if self.reader.is_alive():
             self.reader.join(timeout=10)
-        self.look()
+        self.let_go()
 
     def lines(self):
         return [line.strip() for line in self.text.splitlines()]
@@ -1146,16 +1199,20 @@ def managed_sigint_case(context, name):
     a desktop that stops its run by an interrupt sends it; in the second to the finalizer, which hands it on
     to its program.
 
-    The first is each program's own (ANSWERS, interrupted_run). The launcher takes the interrupt for a stop
-    in order and completes its run: the finalizer publishes the archive and its sidecar, whole, with a
-    picture for each pair, and leaves no working directory. The application ends in order too, with status 0
-    and its archive whole, and completes its run as failed: the finalizer publishes nothing, says that the
-    encoding did not complete and keeps the working directory, with the archive in it. Neither leaves a
-    claim.
+    Held of every one of the four runs: the interrupt ends the program in order, behind the pairs it has
+    reported, which are fewer than the twenty seconds hold, with one last record of their number; and the
+    run's archive is whole, with a picture for each of those pairs and the cameras' sound, where it is
+    published as where it stays in the working directory.
+
+    The first run is each program's own (ANSWERS, interrupted_run). The launcher takes the interrupt for a
+    stop in order and completes its run: the finalizer publishes the archive and its sidecar and leaves no
+    working directory. The application ends in order too, with status 0, and completes its run as failed:
+    the finalizer publishes nothing, says that the encoding did not complete and keeps the working
+    directory, with the archive in it. Neither leaves a claim.
 
     The second is the finalizer's own answer, whichever program it runs: a finalizer that was interrupted
-    marks its run failed and ends with status 130, with nothing published, the working directory kept and no
-    claim.
+    hands the interrupt on to its program, marks its run failed and ends with status 130, with nothing
+    published, the working directory kept and no claim.
     """
     import yaml
     assert context.finalizer, (name, "the case needs the finalizer: --finalizer=PATH")
@@ -1195,6 +1252,15 @@ def managed_sigint_case(context, name):
             gained = sorted(path.name for path in set(case.game.iterdir()) - before)
             receipt_name = "hstream-job-" + run_id + ".yaml"
             receipts.append(receipt_name)
+            # The program's own account, from its log read to the log's end: the interrupt ended it in
+            # order, behind the pairs it had reported, with one last record of their number.
+            lines = watch.lines()
+            pairs = sum(line.startswith("HSTREAM_AMD_FRAME ") for line in lines)
+            complete = [line for line in lines if line.startswith("HSTREAM_AMD_COMPLETE ")]
+            assert len(complete) == 1 and ("frames=%d " % pairs) in complete[0], (
+                name, target, "the program's last record", complete, pairs)
+            assert pairs < math.ceil(20 * context.rate), (
+                name, target, "the run did not end at its interrupt", pairs)
             if completes:
                 receipt = yaml.safe_load((state / receipt_name).read_text())
                 assert receipt["state"] == "complete" and not work.exists(), (
@@ -1204,11 +1270,10 @@ def managed_sigint_case(context, name):
                     name, target, "what was published", sorted(artifacts))
                 assert sorted(path.name for path in artifacts.values()) == gained, (
                     name, target, "what the game's directory gained", gained)
-                # The published archive is whole: a picture for each pair the run played, which are no
-                # fewer than the interrupt came behind and fewer than the twenty seconds hold.
-                frames = context.reads.pictures(artifacts[kind])
-                assert 20 <= frames < math.ceil(20 * context.rate), (name, target, "the published pictures", frames)
-                context.reads.clip(artifacts[kind], frames, True, True)
+                # The published archive is whole, with a picture for each pair the run reported.
+                published = context.reads.pictures(artifacts[kind])
+                assert published == pairs, (name, target, "the published pictures", published, pairs)
+                context.reads.clip(artifacts[kind], pairs, True, True)
                 for path in artifacts.values():
                     path.unlink()
                 kept = None
@@ -1223,21 +1288,15 @@ def managed_sigint_case(context, name):
                                if line.startswith(answers["words"])]
                     assert [os.path.realpath(path) for path in kept_at] == [os.path.realpath(work)], (
                         name, target, "the finalizer's words", text[-3000:])
-                # The program ended in order, with its last record, and its archive stands whole in the
-                # working directory, with a picture for each pair.
-                lines = watch.lines()
-                pairs = sum(line.startswith("HSTREAM_AMD_FRAME ") for line in lines)
-                complete = [line for line in lines if line.startswith("HSTREAM_AMD_COMPLETE ")]
-                assert pairs >= 20 and len(complete) == 1 and ("frames=%d " % pairs) in complete[0], (
-                    name, target, "the program's last record", complete, pairs)
+                # The run's archive stands whole in the working directory, with a picture for each pair.
                 written = lifecycle().announced_archives(lines)
                 assert set(written) == {kind}, (name, target, "the archive the run announced", sorted(written))
                 archive = written[kind][0]
                 assert Path(os.path.realpath(work)) in Path(os.path.realpath(archive)).parents, (
                     name, target, "the archive is not in the working directory", str(archive))
                 context.reads.clip(archive, pairs, True)
-                frames, kept = pairs, archive.name
-            told[target] = dict(exit=run.code, signalled=watch.sent[0], frames=frames, published=gained,
+                kept = archive.name
+            told[target] = dict(exit=run.code, signalled=watch.sent[0], frames=pairs, published=gained,
                                 working_directory=work.exists(), working_archive=kept, claimed=case.claimed())
         changed = case.close(also=receipts + [".hm-output-publication.lock"])
         said(case, dict(
