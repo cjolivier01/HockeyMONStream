@@ -1498,7 +1498,10 @@ calibrates [a game it has to calibrate
 first](#a-calibration-in-the-one-application). From [unit
 31c](gpu-backend-one-application-plan.md#unit-31c-the-benchmarks) it runs
 [the decode benchmark and the application's detection
-benchmark](#the-one-applications-benchmarks).
+benchmark](#the-one-applications-benchmarks). From [unit
+31f](gpu-backend-one-application-plan.md#unit-31f-the-player-scan) it runs
+[the player scan of Stitching
+Experiments](#the-player-scan-in-the-one-application).
 
 ```sh
 bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-one
@@ -2681,6 +2684,107 @@ source element on a Radeon, each stopped first as the application stops a
 graph that calibrates (manual). `amd_calibration_launch_test`,
 `amd_calibration_record_test` and `amd_calibration_pairs_test` hold the
 three new sources without a device.
+
+#### The player scan in the one application
+
+`hstream-cli-one` runs the player frame scan of Stitching Experiments and
+the launch that only retains the frames a scan selected, from [unit
+31f](gpu-backend-one-application-plan.md#unit-31f-the-player-scan) on. The
+launcher's own scan is described under [The player frame scan of Stitching
+Experiments](#the-player-frame-scan-of-stitching-experiments); this is the
+application's, as on NVIDIA.
+
+```sh
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE \
+  --stitching-player-scan-output=REPORT --stitching-player-scan-interval-ms=500 \
+  --stitching-player-scan-frame-count=2 -t=10 \
+  --stitching-player-scan-reference=-00:00:02 --stitching-player-scan-playback-start=00:01:00
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE \
+  --stitching-materialize-selected-frames --clean-expected-invalidation-id=OWNER \
+  --options=pipeline.hmstitcher.calibration-frame-count=2 --stitch-frame-time=00:01:00 -t=1
+```
+
+The scan is the panorama's stage with the detector on every stitched
+picture, the game's saved rink mask required, and one sink that discards;
+the scan both applications share (`PlayerFrameScan.*`) is attached to that
+graph and writes the report. It starts at `--start-time`, or at the
+desktop's pair of a calibration reference and Playback start. Where the
+reference lies less than the search's length before the recording's end, as
+in the line above, the scan wraps: the first pass runs to the recording's
+end, the application makes its graph again, says `HSTREAM_PLAYER_SCAN
+status=wrapping playback_start_ns=N`, and the second pass runs from Playback
+start. A scan says `HSTREAM_PLAYER_FRAME_SCAN observations=K selected=N
+report=REPORT` and neither of the run's two records. Under one compiled
+detector its report is the launcher's report of the same line, byte for
+byte.
+
+The scan's gate drops every picture that is no sample, at the detector, so
+most of a scan's pairs never reach the sink, and the AMD source keeps its
+cameras open until every pair it took has left the graph. The detector's
+bin therefore counts the pictures it took and does not hand on
+(`amd_sides/GatedPairs.h`), each settled when its push returns, and the
+source adds them to the pictures at the sink.
+
+Where the two programs differ:
+
+- The line. The application's names both of the scan's numbers
+  (`--stitching-player-scan-interval-ms`,
+  `--stitching-player-scan-frame-count`) and says where the scan starts
+  once. A line that leaves one out is no line; the launcher takes a missing
+  number from the launch's settings. The desktop names both.
+- What is refused, and when. The application refuses before the game is
+  claimed, with status 78 and the game untouched: a game it sees that the
+  launch would calibrate first, and saved maps of another canvas width, by
+  the game's name and with `Player frame scanning requires a completed
+  baseline calibration`; a launch whose settings turn the model cache off,
+  in the launcher's sentence; another control points' selection than the
+  saved calibration's. The launcher ends such a launch behind its claim with
+  status 1. A game only the configurator finds stale is ended by the
+  application behind the configurator's writes, as on NVIDIA.
+- A cancelled scan ends with status 1 in the application, as on NVIDIA, and
+  with 130 in the launcher.
+- What a scan leaves in its game. The application's configurator saves the
+  game's settings once with whether the cameras' optics are frozen
+  (`stitching.auto_input_lens_frozen: false` where the game has no such
+  key); the launcher's scan writes no setting. Both renew the game's two
+  journals' times and its inventory.
+- The materialization prepares no model and no calibration asset in the
+  application, whose shaping has the detector off; the launcher's prepares
+  the calibration's assets.
+
+The materialization's line is opened for a game whose calibration is
+pending under the line's owner and that saves a frozen frame plan without
+its retained frames. The start-up asks the stitcher's own preconditions
+before the game is claimed: the owner in the environment
+(`HSTREAM_CALIBRATION_INVALIDATION_ID`), which the stitcher reads, is the
+line's, the line names the plan's count by one key, and a reference it
+names is the plan's. The launch retains the plan's frames, says
+`HSTREAM_MATERIALIZATION status=complete selection=FINGERPRINT` and ends
+with the calibration still pending. It solves nothing: the launcher solves
+from the retained frames (`reusing N retained calibration frame pairs ...
+without recapture`), and the application's own solve from them is not
+opened yet. The line is the one the distributed workflow's task writes
+without two of its words, the control points' selection among its options
+and `--gpu-id`, which the application's AMD start-up refuses on such a
+line; that task refuses every GPU stage on a ROCm profile, so no product
+path sends the line to an AMD program today.
+
+`AmdPlayerScanCases.py` plays the scan's cases against either program by
+its role, on one baseline that the launcher calibrates and both programs
+scan, with what each program answers where the two differ:
+`amd_player_scan_lifecycle_test` runs it against the launcher and
+`amd_player_scan_one_test` against `hstream-cli-one` with the launcher
+beside it, report against report, both manual, on a Radeon. They need a
+game's two cameras (`HM_GAME_DIR`, `HSTREAM_AMD_TEST_GAME_ID`,
+`HSTREAM_AMD_TEST_START_SECONDS`), Hugin's tools and the rink model for the
+baseline, one model cache for both programs
+(`HSTREAM_AMD_TEST_MODEL_CACHE`) and one directory MIOpen can write;
+`HSTREAM_AMD_TEST_KEEP` keeps the baseline for a later run. `amd_player_scan_case_test` holds the cases to a stand-in and
+needs no device, and `amd_scan_graph_graph_test` runs the scan's graph on a
+Radeon beside the launcher's own scan of the same seconds (manual).
+`amd_gated_pairs_test`, `amd_scan_graph_test` and `amd_scan_launch_test`
+hold the three new sources without a device, and `amd_scan_text_test` the
+words they share with the launcher's and the application's sources.
 
 ## Hardware evidence
 
@@ -6255,7 +6359,8 @@ more than one frame, a batch calibrates an ordinary baseline with its ice
 mask, scans that baseline for frames with players in the cameras' overlap,
 and solves its Players candidates from the pairs the scan selected. The scan
 and the selected-frame materialization are launches of the CLI, and the ROCm
-CLI has both:
+CLI has both (the one application's are under [The player scan in the one
+application](#the-player-scan-in-the-one-application)):
 
 - `hstream-cli --stitching-player-scan-output=REPORT -t=SECONDS`, with
   `--stitching-player-scan-interval-ms`, `--stitching-player-scan-frame-count`
