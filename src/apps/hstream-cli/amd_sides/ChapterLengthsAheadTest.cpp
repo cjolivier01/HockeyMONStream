@@ -374,6 +374,7 @@ void TestAReading() {
   int owner = 0, other = 0;
   Expect(!ahead.Reading() && !ahead.Done(), "nothing reads before a reading is begun");
   ahead.End(&owner);
+  ahead.End(nullptr);
   Expect(!ahead.Reading() && !ahead.Done() && asks.Asked().empty(), "an end with nothing begun is nothing");
   ahead.Begin(&owner, {{"/a/l1", "/a/l2", "/a/l3"}, {}, {"/a/r1", "/a/r2"}});
   Expect(ahead.Reading(), "a reading stands from its beginning");
@@ -385,6 +386,10 @@ void TestAReading() {
   Expect(ahead.Reading(), "another owner ends nothing");
   ahead.End(&owner);
   Expect(!ahead.Reading() && ahead.Done(), "its owner ends it, and it stays done");
+  // An end behind the end is nothing, by its owner or by nobody.
+  ahead.End(&owner);
+  ahead.End(nullptr);
+  Expect(!ahead.Reading() && ahead.Done(), "an end behind the end is nothing");
   // Nothing is begun once a reading has run to its end: the lengths are the process's.
   ahead.Begin(&owner, {{"/b/1"}});
   Expect(!ahead.Reading(), "no reading is begun once one has run to its end");
@@ -406,6 +411,14 @@ void TestNothingToAsk() {
   ahead.Begin(&owner, {{}, {"/a/1"}});
   Expect(ahead.Reading() && Until([&] { return ahead.Done(); }), "a source with a path is read afterwards");
   ExpectPaths(asks.Asked(), {"/a/1"}, "its one path");
+  // One source with a path is enough, whichever it is.
+  Asks first;
+  ChapterLengthsAhead of_the_first(first.Ask());
+  of_the_first.Begin(&owner, {{"/a/1"}, {}});
+  Expect(
+      of_the_first.Reading() && Until([&] { return of_the_first.Done(); }),
+      "a first source with a path is read where the last has none");
+  ExpectPaths(first.Asked(), {"/a/1"}, "its one path");
 }
 
 // Every path is asked whatever a chapter answers: the application's sum of a source ends at a chapter
