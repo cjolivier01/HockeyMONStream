@@ -4942,6 +4942,33 @@ py_test(
     main = "amd_sides/WindowLineStatementsTest.py",
 )
 
+# The same list on a line the start-up sees calibrate (unit 30i): its second column, what the one application
+# does there with each word, key and variable, held both ways to the start-up's two tables of such a line (the
+# closed table of CalibrationLaunch.h and the window's table of WindowCalibration.h), with which of the window's
+# two lines names each key, and the lines the list's builder makes for a calibration the window has still to
+# make: every key such a line names by its own words is a line of a table, the keys the parser makes of the
+# line's typed words among them, which the list holds to the parser's statements. It reads two headers, the
+# baseline and the parser's source, and runs nothing.
+py_test(
+    name = "amd_window_calibration_list_test",
+    size = "small",
+    srcs = ["amd_sides/WindowCalibrationListTest.py", "amd_sides/WindowLine.py", "amd_sides/WindowTables.py"],
+    args = [
+        "$(location amd_sides/WindowCalibration.h)",
+        "$(location amd_sides/CalibrationLaunch.h)",
+        "$(location //configs:baseline.yaml)",
+        "$(location AmdPipelineOptions.cpp)",
+    ],
+    data = [
+        "AmdPipelineOptions.cpp",
+        "amd_sides/CalibrationLaunch.h",
+        "amd_sides/WindowCalibration.h",
+        "//configs:baseline.yaml",
+    ],
+    imports = ["amd_sides"],
+    main = "amd_sides/WindowCalibrationListTest.py",
+)
+
 # The window's lines that play, as cases (AmdWindowLineCases.py): the main window's Play as it opens, which is a
 # managed run for the telemetry alone under the embedded windows; Play at normal speed with every export on;
 # Render off under the windows; the exports alone and the sink that discards alone, as a desktop that embeds
