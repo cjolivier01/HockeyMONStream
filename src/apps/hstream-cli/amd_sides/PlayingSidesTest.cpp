@@ -10467,8 +10467,9 @@ void TheExportedJob(const fs::path& games) {
     turned.push_back("--options=pipeline.sink5.codec=2");
     refused_for(
         turned,
-        "calibrating: the launch's options or overlay name pipeline.sink5.codec, and a launch that calibrates saved "
-        "names only the settings its table opens (kOpenCalibrationSettings)",
+        "turning the stitched output: the launch's options or overlay name pipeline.sink5.codec, and a launch that "
+        "turns the saved output of saved names only the settings the calibration's table opens "
+        "(kOpenCalibrationSettings)",
         "the stitched-only job that turns and names another key of its archive's sink");
   }
   // A job under the variable of the layout's editor is no line, either of them; the same line without the

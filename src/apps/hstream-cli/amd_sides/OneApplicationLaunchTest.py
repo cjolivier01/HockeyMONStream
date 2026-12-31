@@ -2324,8 +2324,9 @@ def main():
     job_refused([*job, "--stitch-rotate-degrees=1.5"], JOB_TURNS_TO_A_PAGE,
                 "a job that turns the saved output, whose board would be asked for at a page", running, **under)
     job_refused([*stitched_only, "--stitch-rotate-degrees=1.5", "--options=pipeline.sink5.codec=2"],
-                "calibrating: the launch's options or overlay name pipeline.sink5.codec, and a launch that "
-                "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+                "turning the stitched output: the launch's options or overlay name pipeline.sink5.codec, and a "
+                "launch that turns the saved output of game names only the settings the calibration's table opens "
+                "(kOpenCalibrationSettings)",
                 "the stitched-only job that turns the saved output, with a key outside the table", running, **under)
     # A job under the variable of the layout's editor is no line, either of them.
     refused_at_the_start(job, game=running, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="/tmp", **under)
