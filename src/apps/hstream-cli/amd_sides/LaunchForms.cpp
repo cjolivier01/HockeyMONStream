@@ -1,15 +1,24 @@
 // The forms of a launch's line that the one application for AMD does not take (LaunchForms.h): one table
 // of the words that are named, the kinds the two option tables do not read alike, the two sets of sinks,
-// the scaled window, and three questions of the launch's settings.
+// the scaled window, three questions of the launch's settings, what the application ends a launch for
+// itself, and the structural file's directory and name.
 // docs/gpu-backend-one-application-plan.md, unit 31h.
 #include "src/apps/hstream-cli/amd_sides/LaunchForms.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <limits>
+#include <system_error>
 
 #include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
+#include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/utils.h"
+#include "hstream/src/libs/detection/TileInferenceConfig.h"
+#include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "src/apps/hstream-cli/PlaybackProgress.h"
 
 namespace hm::application::amd::forms {
 namespace {
@@ -141,7 +150,9 @@ std::optional<NotTaken> LineFormRefused(int argc, char* argv[], const OptionKind
   if (std::all_of(argv + 1, argv + argc, [](const char* word) { return IsAQuestion(word); }))
     return std::nullopt;
   int named[3] = {0, 0, 0};
-  bool benchmark = false, clip_end = false, limit = false;
+  // The benchmark a line asks for, by its flag as the line spells it; and its duration.
+  std::string_view benchmark;
+  bool clip_end = false, limit = false;
   for (int index = 1; index < argc; ++index) {
     const std::string_view word = argv[index];
     std::string_view name;
@@ -175,7 +186,8 @@ std::optional<NotTaken> LineFormRefused(int argc, char* argv[], const OptionKind
       if (kind == Takes::kBare) {
         if (has_value)
           return NotTaken{"a flag that is given a value (" + std::string(word) + ")", "write --" + std::string(name)};
-        benchmark = benchmark || name == "benchmark-detection";
+        if (benchmark.empty() && (name == "benchmark-detection" || name == "benchmark-stitching-only"))
+          benchmark = name;
         continue;
       }
     } else if (word.size() >= 2 && word[0] == '-') {
@@ -233,8 +245,14 @@ std::optional<NotTaken> LineFormRefused(int argc, char* argv[], const OptionKind
     clip_end = clip_end || name == "clip-end-time";
     limit = limit || name == "time-limit";
   }
-  if (benchmark && clip_end && !limit)
-    return NotTaken{"a benchmark's duration by a clip's end (--clip-end-time)", "write --time-limit=SECONDS"};
+  if (!benchmark.empty() && !limit) {
+    if (clip_end)
+      return NotTaken{"a benchmark's duration by a clip's end (--clip-end-time)", "write --time-limit=SECONDS"};
+    return NotTaken{
+        std::string(benchmark == "benchmark-detection" ? "the detection benchmark" : "the stitching benchmark") +
+            " without a time limit (--" + std::string(benchmark) + ")",
+        "write --time-limit=SECONDS"};
+  }
   if (named[0] == 1 && named[1] == 1 && named[2] == 0)
     return NotTaken{"a line that does not name its sources", kWriteSources};
   return std::nullopt;
@@ -356,6 +374,244 @@ NotTaken AnotherRootsStructuralFile() {
   return {
       "a configuration root whose ds_hockey_app_config.yaml is not this program's own (HM_CONFIG_ROOT)",
       "unset HM_CONFIG_ROOT, or name the root this program is installed with"};
+}
+
+bool StructuralFileIsOneInOneDirectory(
+    const std::filesystem::path& launchers,
+    const std::filesystem::path& applications) {
+  std::error_code failed;
+  const bool same_file = std::filesystem::equivalent(launchers, applications, failed);
+  if (failed || !same_file)
+    return false;
+  // A structural file's relative references are read from beside it: the two directories are one too.
+  const bool same_directory = std::filesystem::equivalent(launchers.parent_path(), applications.parent_path(), failed);
+  return same_directory && !failed;
+}
+
+std::optional<NotTaken> StructuralFileNameIsNoYaml(const std::vector<std::string>& named) {
+  // The application's own test of a structural file's name (PipelineApp.cpp): by its end, as it is given.
+  const auto ends = [](const std::string& name, std::string_view end) {
+    return name.size() >= end.size() && name.compare(name.size() - end.size(), end.size(), end) == 0;
+  };
+  for (const std::string& name : named)
+    if (!ends(name, ".yaml") && !ends(name, ".yml"))
+      return NotTaken{
+          "a structural file under a name the application does not read as YAML (--cfg-file " + name + ")",
+          "name the bundled ds_hockey_app_config.yaml by its own name, or leave the option out"};
+  return std::nullopt;
+}
+
+std::optional<NotTaken> PlaybackTimesRefused(
+    const ProgramLaunch& launch,
+    const hm::program::AmdPipelineOptions& line,
+    bool launchers_main) {
+  // The launcher's main, before it claims the game (AmdPipelineApp.cpp): its output's settings.
+  if (launchers_main) {
+    const auto output = hm::program::ResolveProgramOutputConfig(launch.configuration);
+    if (!output.ok())
+      return NotTaken{
+          "settings the AMD launcher ends a launch for (" + std::string(output.status().message()) + ")",
+          "correct the setting that sentence names"};
+  }
+  // The application's own reading of the two settings of `playback`, for every launch (PipelineApp.cpp):
+  // the start as a number of seconds that fits its clock, and the pace as a truth value, which is not the
+  // launcher's reading: yaml-cpp's takes `true` and `false` and their kin, and no `1` or `0`.
+  uint64_t start_nearest = 0;
+  try {
+    const YAML::Node playback = launch.configuration.values["playback"];
+    const double seconds = playback["start_seconds"].as<double>();
+    if (!std::isfinite(seconds) || seconds < 0 ||
+        static_cast<long double>(seconds) * 1'000'000'000 > std::numeric_limits<int64_t>::max())
+      return NotTaken{
+          "a start the application does not read (playback.start_seconds: playback.start_seconds must fit "
+          "nonnegative nanoseconds)",
+          "write playback.start_seconds as a number of seconds that is not below nought"};
+    start_nearest = hm::seconds_to_nearest_nanoseconds(seconds);
+    try {
+      (void)playback["realtime"].as<bool>();
+    } catch (const YAML::Exception& error) {
+      return NotTaken{
+          std::string("a pace the application does not read (playback.realtime: Invalid playback settings: ") +
+              error.what() + ")",
+          "write playback.realtime as true or false"};
+    }
+  } catch (const YAML::Exception& error) {
+    return NotTaken{
+        std::string("a start the application does not read (playback.start_seconds: Invalid playback settings: ") +
+            error.what() + ")",
+        "write playback.start_seconds as a number of seconds that is not below nought"};
+  }
+  // A clip: its end behind the launch's start, and its time limit no shorter than the clip, of the times
+  // read to the nearest nanosecond. The launcher's main and its benchmark ask it before they claim
+  // anything, and the application once it holds the game.
+  if (line.clip_end && line.clip_end_nearest) {
+    if (line.start && line.start_nearest)
+      start_nearest = *line.start_nearest;
+    const auto clip = hm::ClipEndWatchdogSeconds(start_nearest, *line.clip_end_nearest, line.limit_nearest.value_or(0));
+    if (!clip.ok())
+      return NotTaken{
+          "a clip both programs end a launch for (" + std::string(clip.status().message()) + ")",
+          "write a --clip-end-time behind the launch's start, and a --time-limit that covers the clip or none"};
+  }
+  return std::nullopt;
+}
+
+std::optional<NotTaken> ConverterByAnOption(const ProgramLaunch& launch) {
+  // The configurator's own test of an option's key, as the line writes it (configurator.cpp,
+  // is_video_converter_config_option): the two keys, with a dash or an underscore.
+  for (const auto& [written, setting] : launch.option_settings) {
+    std::string normalized = written;
+    std::replace(normalized.begin(), normalized.end(), '-', '_');
+    if (normalized == "runtime.video_converter" || normalized == "pipeline.application.video_converter")
+      return NotTaken{
+          "the video converter by an option of the line (--options=" + written +
+              ": Video converter selection must be set in YAML config files)",
+          "leave it out: this program has one converter, for both of the names a settings file can hold"};
+  }
+  return std::nullopt;
+}
+
+std::optional<NotTaken> ConfigurationNotCompleted(const ProgramLaunch& launch) {
+  const char* const kKey = "pipeline.application.complete-configuration";
+  const std::string as_bundled = "leave the key as the bundled structural file has it, 1";
+  try {
+    // As the application reads it: a number, and nought where the key is not there.
+    if (hm::get_node_value(launch.configuration.values, kKey, false))
+      return std::nullopt;
+  } catch (const std::exception& error) {
+    return NotTaken{
+        std::string("a completion's switch that is no number (") + kKey +
+            ": Invalid complete-configuration setting: " + error.what() + ")",
+        as_bundled};
+  }
+  return NotTaken{
+      std::string("a launch whose configuration is not completed (") + kKey + " is nought or not there)",
+      as_bundled + ": without it the application reads no game, neither its cameras nor its calibration"};
+}
+
+std::optional<NotTaken> MemoryProfileIsNone(const ProgramLaunch& launch) {
+  // The configurator's choice among the key's two spellings and three places (configurator.cpp,
+  // apply_gpu_memory_profile): the baseline's, then the account's, then the line's, each replacing what
+  // stood for its spelling; a layer whose `runtime` is no map leaves neither. The game's layer is not read.
+  struct Alias {
+    int rank = -1;
+    YAML::Node value;
+  } dashed, underscored;
+  const char* const kDashed = "runtime.gpu-memory-profile";
+  const char* const kUnderscored = "runtime.gpu_memory_profile";
+  const auto layer_of = [&](size_t index, int rank) {
+    if (index >= launch.configuration.layers.size())
+      return;
+    const YAML::Node& layer = launch.configuration.layers[index];
+    const auto runtime = hm::get_node(layer, "runtime");
+    if (runtime && !runtime->IsMap()) {
+      dashed = {};
+      underscored = {};
+      return;
+    }
+    if (const auto value = hm::get_node(layer, kDashed))
+      dashed = {rank, YAML::Clone(*value)};
+    if (const auto value = hm::get_node(layer, kUnderscored))
+      underscored = {rank, YAML::Clone(*value)};
+  };
+  layer_of(0, 0);
+  layer_of(1, 1);
+  const auto of_the_line = [&](const char* path, Alias* candidate) {
+    const auto rank = launch.configuration.ranks.find(path);
+    if (rank == launch.configuration.ranks.end() || rank->second < 3)
+      return;
+    const auto value = hm::get_node(launch.configuration.values, path);
+    *candidate = {3, value ? YAML::Clone(*value) : YAML::Node()};
+  };
+  of_the_line(kDashed, &dashed);
+  of_the_line(kUnderscored, &underscored);
+  const auto text = [](const Alias& candidate) -> std::optional<std::string> {
+    if (candidate.rank < 0 || !candidate.value.IsScalar())
+      return std::nullopt;
+    try {
+      return candidate.value.as<std::string>();
+    } catch (const YAML::Exception&) {
+      return std::nullopt;
+    }
+  };
+  const Alias& preferred = dashed.rank >= underscored.rank ? dashed : underscored;
+  const Alias& fallback = dashed.rank >= underscored.rank ? underscored : dashed;
+  std::optional<std::string> configured = text(preferred);
+  if (!configured)
+    configured = text(fallback);
+  std::string profile = configured.value_or("auto");
+  std::transform(profile.begin(), profile.end(), profile.begin(), [](unsigned char character) {
+    return static_cast<char>(std::tolower(character));
+  });
+  std::replace(profile.begin(), profile.end(), '_', '-');
+  if (profile == "low-memory")
+    profile = "low";
+  if (profile == "full" || profile == "normal")
+    profile = "standard";
+  if (profile == "auto" || profile == "low" || profile == "standard")
+    return std::nullopt;
+  return NotTaken{
+      "a memory profile that is none (runtime.gpu_memory_profile must be auto, low, or standard (got '" + profile +
+          "'))",
+      "write auto, low or standard"};
+}
+
+std::optional<NotTaken> TilesWithAnotherBatch(const ProgramLaunch& launch) {
+  const char* const kBatch = "pipeline.primary-gie.batch-size";
+  const std::string unread = "tiled-inference settings that do not read (pipeline.primary-gie.tiled-inference: ";
+  const std::string correct = "correct the setting that sentence names";
+  YAML::Node detector;
+  bool tiles = false;
+  try {
+    detector.reset(launch.configuration.values["pipeline"]["primary-gie"]);
+    const auto tiling = hm::detection::ReadTileInferenceSettings(detector["tiled-inference"]);
+    if (!tiling.ok())
+      return NotTaken{unread + std::string(tiling.status().message()) + ")", correct};
+    tiles = tiling->has_value();
+  } catch (const std::exception& error) {
+    return NotTaken{unread + error.what() + ")", correct};
+  }
+  if (!tiles)
+    return std::nullopt;
+  // A batch size that a layer above the baseline names: the account's, the game's or the line's.
+  const auto rank = launch.configuration.ranks.find(kBatch);
+  if (rank == launch.configuration.ranks.end() || rank->second < 1)
+    return std::nullopt;
+  const std::string two = "write 2, or leave the batch size out: two tiles choose it";
+  try {
+    const YAML::Node batch = detector["batch-size"];
+    if (batch.as<int>() != 2)
+      return NotTaken{
+          std::string("two tiles with a batch size that is not two (") + kBatch + "=" + batch.Scalar() +
+              ": Two-tile inference requires primary-gie.batch-size=2)",
+          two};
+  } catch (const std::exception& error) {
+    return NotTaken{
+        std::string("two tiles with a batch size that is no number (") + kBatch + ": " + error.what() + ")", two};
+  }
+  return std::nullopt;
+}
+
+std::optional<NotTaken> TiledDisplaySwitchedOn(const ProgramLaunch& launch, bool programs_line) {
+  if (!programs_line)
+    return std::nullopt;
+  const char* const kKey = "pipeline.tiled-display.enable";
+  const std::string as_bundled = "leave it at 0, as the bundled structural file has it";
+  try {
+    const YAML::Node display = launch.configuration.values["pipeline"]["tiled-display"];
+    if (!display.IsDefined() || !display.IsMap() || !display["enable"].IsDefined())
+      return std::nullopt;
+    // As the sample's parser reads the switch: a number.
+    const int enabled = display["enable"].as<int>();
+    if (enabled == 0)
+      return std::nullopt;
+    return NotTaken{
+        std::string("the sample application's tiled display (") + kKey + "=" + std::to_string(enabled) + ")",
+        as_bundled + ": this program plays one Program picture and has no tiler"};
+  } catch (const std::exception& error) {
+    return NotTaken{
+        std::string("the tiled display's switch that is no number (") + kKey + ": " + error.what() + ")", as_bundled};
+  }
 }
 
 } // namespace hm::application::amd::forms

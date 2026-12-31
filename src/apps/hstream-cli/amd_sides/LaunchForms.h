@@ -1,11 +1,14 @@
 #pragma once
 
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 
 // The forms of a launch's line that the one application for AMD does not take, and will not: each by its
@@ -42,8 +45,10 @@
 //   decimal digits with no nought before them; the game, the sinks or the sources named twice;
 // - a line that names a game and its sinks and not its sources: the launcher reads the saved cameras, and
 //   the application enables a source only where the option names its type;
-// - a detection benchmark whose duration is a clip's end: the launcher's benchmark takes one for its
-//   duration, and the application's asks a time limit;
+// - a benchmark without a time limit, the stitching benchmark's or the detection benchmark's: the
+//   application's own test of a benchmark's line asks one of both, and ends the launch without it once its
+//   diagnostics are started. With a clip's end in the limit's place the line is named for that: the
+//   launcher's benchmark takes a clip's end for its duration, and the application's asks a time limit;
 // - a launch of no words.
 //
 // The words a line may hold are the start-up's to say: it hands this reading how its two tables take a long
@@ -77,6 +82,40 @@
 //
 // THE LAUNCHER'S RUNNER (RunnerVariableSaid): HSTREAM_AMD_PROGRAM_RUNNER chooses between the launcher's two
 // Program graphs. The application has one; a launch under the variable is played, and says one line.
+//
+// WHAT THE APPLICATION ENDS A LAUNCH FOR ITSELF, asked before the game is claimed. What a line's options may
+// name is open outside the calibration's names, and of a line's times the launcher's parser asks little.
+// The application reads more, most of it once it holds the game; each of these is asked of the launch as it
+// resolves, in the words of the program that says it:
+//
+// - what the AMD launcher's main asks of a launch before it claims the game, and the application's own
+//   reading of the same two settings (PlaybackTimesRefused): the launch's output settings resolve
+//   (hm::program::ResolveProgramOutputConfig: a start that is no number of seconds or lies before the
+//   recording's beginning, a pace that is no truth value, and whatever else that resolver reads); the pace
+//   reads as the application reads it, which takes `true` and `false` and not the launcher's `1` and `0`;
+//   and a clip's end lies behind the launch's start and inside its time limit (hm::ClipEndWatchdogSeconds,
+//   of the times read to the nearest nanosecond, as both programs ask it). The launcher's scan and its
+//   benchmark do not ask the resolver, so a scan's line and a detection benchmark's are not asked it;
+// - the video converter by an option of the line (ConverterByAnOption): the configurator takes the
+//   converter's selection from a settings file alone and refuses its two keys where an option names one;
+// - a configuration that is not completed (ConfigurationNotCompleted):
+//   `pipeline.application.complete-configuration`, which the bundled structural file sets and a layer or a
+//   line can take back. Without it the application reads no game: no cameras and no calibration;
+// - a memory profile that is none (MemoryProfileIsNone): `runtime.gpu_memory_profile`, in either spelling,
+//   by the baseline, the account or the line, chosen among them as the configurator chooses. The game's
+//   layer is not read for it;
+// - two tiles with a batch size that is not two, and tiled-inference settings that do not read
+//   (TilesWithAnotherBatch): the configurator reads both for every launch that is no cleanup;
+// - the sample application's tiled display on Program's line (TiledDisplaySwitchedOn): at 1 or 2 its bin is
+//   NVIDIA's tiler, and at 3 another graph than the one a launch of this program has played. On every other
+//   line the application switches it off itself.
+//
+// THE STRUCTURAL FILE, twice more. The file a line that names none is given has to be one file IN ONE
+// DIRECTORY for the two readers (StructuralFileIsOneInOneDirectory): a structural file's relative
+// references are read from beside it, so a link to the bundled file from another directory, which
+// HM_CONFIG_ROOT can name, is the same file and another launch. And a file a line names is held to a name
+// the application reads as YAML (StructuralFileNameIsNoYaml): the application takes a name that ends in
+// neither `.yaml` nor `.yml` for a text file of the sample application's.
 // docs/gpu-backend-one-application-plan.md, unit 31h.
 namespace hm::application::amd::forms {
 
@@ -133,5 +172,47 @@ std::optional<std::string> RunnerVariableSaid(const char* value);
 // The words for a launch whose configuration root gives another structural file than the program's own
 // (HM_CONFIG_ROOT): the start-up's own test finds it (Startup.cpp, OneStructuralFile).
 NotTaken AnotherRootsStructuralFile();
+
+// Whether the structural file the launcher reads for a line that names none (`launchers`) and the one the
+// application reads (`applications`) are one file in one directory: the same file by its identity, and
+// the two directories the same by theirs. False where either cannot be asked.
+bool StructuralFileIsOneInOneDirectory(
+    const std::filesystem::path& launchers,
+    const std::filesystem::path& applications);
+
+// A structural file a line names under a name the application does not read as YAML, or nothing: for a
+// line that names none, and for names that end in `.yaml` or `.yml`. `named` is the line's structural
+// files in its order (StructuralFilesNamed, RecordingLaunch.h).
+std::optional<NotTaken> StructuralFileNameIsNoYaml(const std::vector<std::string>& named);
+
+// What the AMD launcher's main ends a launch for before it claims the game, and the application for the
+// same two settings once it has started, or nothing: output settings that do not resolve, in the
+// launcher's words; a pace the application does not read, in the application's; a clip whose end is not
+// behind the launch's start, or whose time limit is shorter than the clip, in the words both say. `line`
+// is the launcher's reading of the command line. `launchers_main` says that the launcher's main asks the
+// resolver of this line: every line but a scan's and a detection benchmark's.
+std::optional<NotTaken> PlaybackTimesRefused(
+    const ProgramLaunch& launch,
+    const hm::program::AmdPipelineOptions& line,
+    bool launchers_main);
+
+// The video converter where an option of the line names it, by the key as the line writes it, or nothing.
+std::optional<NotTaken> ConverterByAnOption(const ProgramLaunch& launch);
+
+// A launch whose configuration the application would not complete, or nothing where
+// `pipeline.application.complete-configuration` reads as a number that is not nought.
+std::optional<NotTaken> ConfigurationNotCompleted(const ProgramLaunch& launch);
+
+// A memory profile that is none of the three the configurator knows, or nothing: chosen among the
+// baseline's, the account's and the line's as the configurator chooses.
+std::optional<NotTaken> MemoryProfileIsNone(const ProgramLaunch& launch);
+
+// Tiled-inference settings that do not read, or two tiles with a batch size a layer names that is not
+// two; nothing otherwise.
+std::optional<NotTaken> TilesWithAnotherBatch(const ProgramLaunch& launch);
+
+// The sample application's tiled display where the launch's settings switch it on, on Program's line
+// (`programs_line`); nothing on any other line, where the application switches it off itself.
+std::optional<NotTaken> TiledDisplaySwitchedOn(const ProgramLaunch& launch, bool programs_line);
 
 } // namespace hm::application::amd::forms

@@ -763,6 +763,9 @@ HSTREAM_AMD_SIDES_TEST_SRCS = [source for source in HSTREAM_AMD_SIDES_SRCS if so
     "PipelineRuntimePaths.cpp",
     # And the application's source whose install the archives' rink map asks for (unit 31b).
     "OutputRinkMap.cpp",
+    # And its check of a clip's end against a launch's start and time limit, which the start-up's side asks
+    # before the game is claimed as the AMD launcher's main does (unit 31h).
+    "PlaybackProgress.cpp",
 ] + HSTREAM_CLI_ONE_HDRS
 
 # Every function of AMD's sides, asked once: what it answers, or the words it refuses with, where
@@ -4524,6 +4527,29 @@ cc_test(
     size = "small",
     srcs = ["amd_sides/LaunchFormsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What the application ends a launch for itself, asked before the game is claimed (amd_sides/LaunchForms.h),
+# on a game of the test's own that resolves with the bundled baseline and structural file: the launcher's own
+# checks of a launch's output settings and of a clip, with the application's reading of the pace; the video
+# converter by an option; a configuration that is not completed; a memory profile that is none, by each
+# place the configurator reads it from; two tiles with another batch size; the sample application's tiled
+# display; and the structural file's directory and name. No GPU is asked.
+cc_test(
+    name = "amd_launch_forms_game_test",
+    size = "small",
+    srcs = ["amd_sides/LaunchFormsGameTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location //configs:baseline.yaml)",
+        "$(location //configs:ds_hockey_app_config.yaml)",
+        "$(location //configs:play_tracker_config.yaml)",
+        "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES + ["//configs:scoreboard_layouts"],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,

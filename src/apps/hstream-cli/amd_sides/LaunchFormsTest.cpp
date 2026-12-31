@@ -342,7 +342,8 @@ void TestWhatTheTablesDoNotReadAlike() {
         {std::string("--") + flag + "=1"},
         std::string("a flag that is given a value (--") + flag + "=1): write --" + flag,
         std::string("--") + flag + " given a value");
-    NotNamed(Line({std::string("--") + flag}), std::string("--") + flag + " bare");
+    // Bare, with a time limit beside it: a benchmark's flag without one is named for that, below.
+    NotNamed(Line({std::string("--") + flag, "-t=5"}), std::string("--") + flag + " bare");
   }
   // A number: decimal digits with no nought before them, short enough for an `int`.
   for (const char* number : {"010", "0x10", "+5", " 5", "5 ", "1e3", "", "1234567890", "five", "5.0"}) {
@@ -401,16 +402,38 @@ void TestWhatTheTablesDoNotReadAlike() {
     NotNamed(Line({"--label"}), "a label without its value");
     NotNamed({"--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "-g"}, "the game's letter without its value");
   }
-  // A detection benchmark whose duration is a clip's end.
+  // A benchmark's duration: a time limit. A clip's end in its place is named for that, and so is a
+  // benchmark with neither, the detection benchmark's line and the stitching benchmark's alike.
   {
     const std::string clip = "a benchmark's duration by a clip's end (--clip-end-time): write --time-limit=SECONDS";
-    Named({"--benchmark-detection", "--clip-end-time=00:00:10"}, clip, "a benchmark by a clip's end");
-    Named({"--clip-end-time", "00:00:10", "--benchmark-detection"}, clip, "the same in another order");
-    NotNamed(Line({"--benchmark-detection", "--clip-end-time=00:00:10", "--time-limit=5"}), "a benchmark with a limit");
-    NotNamed(Line({"--benchmark-detection", "-t=5"}), "a benchmark by its limit's letter");
-    NotNamed(Line({"--benchmark-detection", "-t", "5"}), "a benchmark by its limit's letter and a word");
+    const std::string detection =
+        "the detection benchmark without a time limit (--benchmark-detection): write --time-limit=SECONDS";
+    const std::string stitching =
+        "the stitching benchmark without a time limit (--benchmark-stitching-only): write --time-limit=SECONDS";
+    for (const char* flag : {"--benchmark-detection", "--benchmark-stitching-only"}) {
+      const std::string of = std::string(" (") + flag + ")";
+      Named({flag, "--clip-end-time=00:00:10"}, clip, "a benchmark by a clip's end" + of);
+      Named({"--clip-end-time", "00:00:10", flag}, clip, "the same in another order" + of);
+      NotNamed(Line({flag, "--clip-end-time=00:00:10", "--time-limit=5"}), "a benchmark with a limit" + of);
+      NotNamed(Line({flag, "-t=5"}), "a benchmark by its limit's letter" + of);
+      NotNamed(Line({flag, "-t", "5"}), "a benchmark by its limit's letter and a word" + of);
+      NotNamed(Line({"--time-limit", "5", flag}), "a limit before the benchmark's flag" + of);
+    }
+    Named({"--benchmark-detection"}, detection, "the detection benchmark with no duration");
+    Named({"--benchmark-stitching-only"}, stitching, "the stitching benchmark with no duration");
+    Named({"--start-time=00:00:10", "--benchmark-stitching-only"}, stitching, "with a start and no duration");
+    // The first of the two flags names the line where both stand: both tables turn such a line down.
+    Named({"--benchmark-stitching-only", "--benchmark-detection"}, stitching, "both flags, the stitching one first");
     NotNamed(Line({"--clip-end-time=00:00:10"}), "a clip's end on a line that is no benchmark's");
-    NotNamed(Line({"--benchmark-detection"}), "a benchmark without a duration: the application's own to refuse");
+    NotNamed(Line({}), "a line that is no benchmark's and names no limit");
+    // The launcher's own benchmark is named for itself, before its duration is looked at.
+    Named(
+        {"--benchmark-stitching"},
+        "the AMD launcher's own stitching benchmark (--benchmark-stitching): write --benchmark-stitching-only, which "
+        "measures this program's graph",
+        "the launcher's benchmark with no duration");
+    // The flag as an option's value names no benchmark.
+    NotNamed(Line({"--label=benchmark-stitching-only"}), "the flag's name as a label");
   }
   // No word at all.
   {
