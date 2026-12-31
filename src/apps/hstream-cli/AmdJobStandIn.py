@@ -491,6 +491,9 @@ def program(words):
         print(record % ("rink-mask", "started", "Preparing mask at recording time 1.000 seconds (-00:00:01)"), flush=True)
         print(record % ("rink-mask", "started", "Looking for the ice surface in the stitched panorama"), flush=True)
         mask.write_text("the rink mask of %s\n" % game)
+        # A launch that makes the mask writes its second file and the stitched still again.
+        (state / "rink_mask_1.png").write_text("the rink mask of %s, its second file\n" % game)
+        (state / "s.png").write_text("the stitched still of %s\n" % game)
         kept = state / "rink-mask-input" / hashlib.sha256(b"the mask's frame").hexdigest()
         kept.mkdir(parents=True, exist_ok=True)
         (kept / "manifest.yaml").write_text("the frame the mask was made from\n")

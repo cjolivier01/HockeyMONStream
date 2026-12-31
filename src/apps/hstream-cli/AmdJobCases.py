@@ -251,8 +251,9 @@ MASK_INPUTS = "rink-mask-input/"
 # draw would then be asked for at the launch's first picture.
 TURN = "--stitch-rotate-degrees=1.5"
 BOARD_HIDDEN = "--options=pipeline.hmplaycropper.show-scoreboard=0"
-# What of a game's saved state a launch that turns the saved output replaces or removes, and a case puts back
-# between two runs: the settings, the rink mask, the stitched still, and the frames kept for a mask.
+# What of a game's saved state a launch that makes a rink mask writes again, and one that turns the saved
+# output replaces or removes, which a case puts back between two runs: the settings, the rink mask's two
+# files, the stitched still, and the frames kept for a mask.
 TURNED = ("config.yaml", MASK_FILE, "rink_mask_1.png", "s.png")
 STILL = "s.png"
 
@@ -807,14 +808,14 @@ class Case:
     def close(self, claimed=False, masked=False, turned=False):
         """What the case's runs left in the game: what a playback writes, the receipts of its runs and the
         publication's lock, and no artifact of the calibration among it. With `masked` the case's runs made
-        the rink mask: the mask's file and the frames kept for it are theirs, and nothing else of the
-        calibration. With `turned` they turned the saved output: the mask, the stitched still and the frames
-        kept for a mask are theirs to replace or remove. Then the copy goes."""
+        the rink mask, and with `turned` they turned the saved output: the mask's two files, the stitched
+        still, which a launch that makes a mask writes again, and the frames kept for a mask are theirs to
+        replace or remove, and nothing else of the calibration. Then the copy goes."""
         harness, context = lifecycle(), self.context
         after = harness.saved_state(self.root, context.game)
         changed = sorted(path for path in set(self.before) | set(after) if self.before.get(path) != after.get(path))
         masks = [path for path in changed if (masked or turned) and (
-            path == MASK_FILE or (path + "/").startswith(MASK_INPUTS) or (turned and path in TURNED))]
+            path in TURNED or (path + "/").startswith(MASK_INPUTS))]
         artifacts = [path for path in changed if path not in masks and (
             path.endswith((".pto", ".tif", ".png")) or path == "stitching_canvas_provenance")]
         assert not artifacts, (self.name, "an artifact of the calibration changed", artifacts)
