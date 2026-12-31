@@ -184,7 +184,7 @@ std::optional<std::string> LaunchTurnsTheSavedOutput(const ProgramLaunch& launch
 // ProgramLaunchNotPlayed says the same of Program's line. A stitched playback of such a game is the same
 // game: the AMD launcher makes the calibration again for it from the saved matches, and the application's
 // configurator asks for the saved alignment to be framed again, which the one application for AMD does not
-// do yet (a view edit, unit 30b). The reading is the launcher's own of the maps' record
+// do yet (a view edit, unit 30g). The reading is the launcher's own of the maps' record
 // (hm::program::SavedProgramCanvasMatchesLaunch), which reads the width whichever layer names it: an
 // account's settings name it where a line cannot. "calibrating: ..." where the record reads and is of
 // another canvas. Nothing for a record that does not read: such a game is one the configurator takes for

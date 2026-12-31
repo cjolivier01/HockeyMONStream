@@ -1,5 +1,5 @@
 // The Program path's copy of a ten-bit panorama, on AMD (PanoramaCopy.h).
-// docs/gpu-backend-one-application-plan.md, unit 26.
+// docs/gpu-backend-one-application-plan.md, units 26 and 30b.
 #include "src/apps/hstream-cli/amd_sides/PanoramaCopy.h"
 
 #include <gst/gst.h>
@@ -8,6 +8,9 @@
 
 namespace hm::application::amd {
 namespace {
+// The mark of a converter that is prepared.
+constexpr char kPrepared[] = "hstream-panorama-copy-prepared";
+
 // A frame that left the converter without a pipeline size takes its own: the copy is the whole panorama
 // at its own size. One that has a size keeps it.
 GstPadProbeReturn GiveFrameItsSize(GstPad*, GstPadProbeInfo* info, gpointer) {
@@ -35,8 +38,12 @@ absl::Status PreparePanoramaCopy(const HmStitcherBin& bin) {
   if (!leaves)
     return absl::FailedPreconditionError(
         "Program's copy of the panorama has no caps filter to leave by (hmstitcher_program_caps)");
-  g_object_set(bin.program_converter, "output-buffers", kPanoramaCopyPictures, nullptr);
-  gst_pad_add_probe(leaves, GST_PAD_PROBE_TYPE_BUFFER, GiveFrameItsSize, nullptr, nullptr);
+  // Once a converter: the mark stays with the element, and a bin that is asked again is left as it is.
+  if (!g_object_get_data(G_OBJECT(bin.program_converter), kPrepared)) {
+    g_object_set(bin.program_converter, "output-buffers", kPanoramaCopyPictures, nullptr);
+    gst_pad_add_probe(leaves, GST_PAD_PROBE_TYPE_BUFFER, GiveFrameItsSize, nullptr, nullptr);
+    g_object_set_data(G_OBJECT(bin.program_converter), kPrepared, GINT_TO_POINTER(1));
+  }
   gst_object_unref(leaves);
   return absl::OkStatus();
 }
