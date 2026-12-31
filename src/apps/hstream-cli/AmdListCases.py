@@ -36,7 +36,8 @@ makes that next launch, once.
 
 Every case plays a private copy of the game, writes into a directory of its own and is given a working
 output root of its own, and says what its launches left in each. A case that leaves its copy claimed removes
-the copy with the claim.
+the copy with the claim. A start plays every case it was asked for, whatever the one before it came to: a
+case that is refused says so in a line of its own, and the start then ends with status 1.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR with at least twenty-one seconds of recording behind the start, ffprobe and ffmpeg, and
@@ -1273,11 +1274,21 @@ def main(arguments):
     cases = named or (OUTPUT_CASES if "--outputs" in rest else CASES)
     game = os.environ["HSTREAM_AMD_TEST_GAME_ID"]
     start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
+    refused = []
     with tempfile.TemporaryDirectory(prefix="amd-list-") as directory:
         context = Context(cli, application, game, start, directory, finalizer=finalizer)
         for name in cases:
-            play_case(context, name)
-    return 0
+            # Each case is played, whatever the one before it came to: a case that is refused says so in a
+            # line of its own, and the start fails at its end.
+            try:
+                play_case(context, name)
+            except Exception as error:
+                refused.append(name)
+                print(json.dumps(dict(case=name, role=context.role, refused=type(error).__name__,
+                                      why=str(error)[:4000])), flush=True)
+    if refused:
+        print("%d of %d cases refused: %s" % (len(refused), len(cases), " ".join(refused)), file=sys.stderr)
+    return 1 if refused else 0
 
 
 if __name__ == "__main__":
