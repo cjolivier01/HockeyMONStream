@@ -1,5 +1,5 @@
 // One channel of the preview of the one application on AMD (PreviewChannel.h).
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// docs/gpu-backend-one-application-plan.md, units 28, 29 and 29b.
 #include "src/apps/hstream-cli/amd_sides/PreviewChannel.h"
 
 #include <atomic>
@@ -153,8 +153,10 @@ class Channel {
   const PreviewChannelParts& parts() const {
     return parts_;
   }
+  // Whether the channel's output is the render sink's, which the instance's sinks own and lend: Program's,
+  // or on a launch that only stitches the stitched monitor's (unit 29b).
   bool program() const {
-    return parts_.channel.picture == PreviewPicture::kProgram;
+    return parts_.channel.picture == PreviewPicture::kProgram || parts_.channel.picture == PreviewPicture::kMonitor;
   }
 
   // The properties, as the application sets and reads them.
@@ -418,7 +420,10 @@ class Channel {
     const absl::StatusOr<bool> held = HoldOutput(PausedFor::kPipeline, paused);
     if (held.ok())
       return;
-    const std::string broken = (program() ? std::string("Program's preview") : "The preview of " + name_) +
+    // Program's preview in the sinks' words for it; any other channel, the stitched monitor's among them
+    // (unit 29b), by its own name.
+    const std::string broken = (parts_.channel.picture == PreviewPicture::kProgram ? std::string("Program's preview")
+                                                                                   : "The preview of " + name_) +
         (paused ? " could not be paused: " : " could not be resumed: ") + std::string(held.status().message());
     GST_ELEMENT_ERROR(element_, RESOURCE, FAILED, ("%s", broken.c_str()), (nullptr));
   }
@@ -1121,7 +1126,9 @@ GstElement* FrameOfTheBatch(const PreviewChannelName& channel, const std::string
 } // namespace
 
 GstElement* MakePreviewChannel(PreviewChannelParts parts) {
-  if (parts.channel.picture == PreviewPicture::kProgram || !parts.open || !parts.pending_events)
+  // The render sink's channel, Program's or the stitched monitor's (unit 29b), is the sinks' branch.
+  if (parts.channel.picture == PreviewPicture::kProgram || parts.channel.picture == PreviewPicture::kMonitor ||
+      !parts.open || !parts.pending_events)
     return nullptr;
   const std::string prefix = PreviewChannelText(parts.channel) + "_gpu_preview_";
   GstElement* element =
@@ -1173,7 +1180,8 @@ GstElement* MakePreviewChannel(PreviewChannelParts parts) {
 }
 
 GstElement* NewProgramPreviewChannel(const char* name, PreviewChannelParts parts) {
-  if (parts.channel.picture != PreviewPicture::kProgram)
+  // The render sink's channel: Program's, or on a launch that only stitches the stitched monitor's (unit 29b).
+  if (parts.channel.picture != PreviewPicture::kProgram && parts.channel.picture != PreviewPicture::kMonitor)
     return nullptr;
   GstElement* element = GST_ELEMENT(g_object_new(hm_amd_preview_channel_get_type(), "name", name, nullptr));
   Of(element)->Set(std::move(parts));

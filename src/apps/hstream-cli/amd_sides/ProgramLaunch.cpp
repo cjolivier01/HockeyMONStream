@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <charconv>
-#include <cstdlib>
 #include <fstream>
 #include <initializer_list>
 #include <iterator>
@@ -25,6 +24,7 @@
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/scoreboard/Reading.h"
+#include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
@@ -40,10 +40,16 @@ namespace fs = std::filesystem;
 // The most a game's settings file may hold, as the desktop's reader of it takes it.
 constexpr size_t kMostSettings = 4 * 1024 * 1024;
 
-// Whether the saved rink mask is the one the launch asks for: of the frame time the launch's settings name.
-// The launcher's loader decides this before it chooses the launch's stages (ProgramLaunchConfig.cpp,
-// CachedMaskMatchesLaunch), and this is that decision.
-absl::StatusOr<bool> SavedMaskIsTheLaunchs(const ProgramLaunch& launch, const YAML::Node& lower) {
+// Whether `path` is the key `root` or a key below it.
+bool IsOrBelow(std::string_view path, std::string_view root) {
+  return path.size() >= root.size() && path.substr(0, root.size()) == root &&
+      (path.size() == root.size() || path[root.size()] == '.');
+}
+
+} // namespace
+
+absl::StatusOr<bool> SavedMaskIsTheLaunchs(const ProgramLaunch& launch) {
+  const YAML::Node& lower = launch.lower;
   YAML::Node requested = launch.configuration.values;
   if (get_node(launch.saved, "hstream_ui.generated_stitching_rink_context") ||
       get_node(launch.saved, "hstream_ui.generated_rink_mask_frame_time")) {
@@ -66,14 +72,6 @@ absl::StatusOr<bool> SavedMaskIsTheLaunchs(const ProgramLaunch& launch, const YA
   return *desired == *saved && (sampled ? sampled->IsScalar() && sampled->Scalar() == *saved : *saved == "auto");
 }
 
-// Whether `path` is the key `root` or a key below it.
-bool IsOrBelow(std::string_view path, std::string_view root) {
-  return path.size() >= root.size() && path.substr(0, root.size()) == root &&
-      (path.size() == root.size() || path[root.size()] == '.');
-}
-
-} // namespace
-
 absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelineOptions& options) {
   try {
     const auto baseline = hm::baseline_config::load();
@@ -91,14 +89,21 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
     ProgramLaunch launch;
     launch.lower = lower;
     launch.game = fs::absolute(*root / options.game);
-    // The game's settings: one bounded read of a regular file, with no lock and nothing created.
+    // The game's settings: one bounded read of a regular file, with no lock and nothing created. A game
+    // that has none yet is a new game, whose settings are an empty map: the launcher's loader resolves a
+    // game it is about to calibrate so (unit 30a). Whether such a game may be launched is the caller's.
     const fs::path settings = hm::game_storage::StatePath(launch.game, "config.yaml");
-    const auto text = hm::stitching::read_bounded_regular_file_no_follow(settings, kMostSettings, "game settings");
-    if (!text.ok())
-      return text.status();
-    launch.saved = YAML::Load(*text);
-    if (!launch.saved.IsMap())
-      return absl::InvalidArgumentError("Saved game configuration must be a map");
+    std::error_code missing;
+    if (!fs::exists(fs::symlink_status(settings, missing))) {
+      launch.saved = YAML::Node(YAML::NodeType::Map);
+    } else {
+      const auto text = hm::stitching::read_bounded_regular_file_no_follow(settings, kMostSettings, "game settings");
+      if (!text.ok())
+        return text.status();
+      launch.saved = YAML::Load(*text);
+      if (!launch.saved.IsMap())
+        return absl::InvalidArgumentError("Saved game configuration must be a map");
+    }
     // The structural file is the launcher's own for a launch that names none.
     const auto configs = hm::baseline_config::resolve_root();
     if (!configs.ok())
@@ -135,6 +140,52 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
     if (!configuration.ok())
       return configuration.status();
     launch.configuration = std::move(*configuration);
+    // The line's options once more, as the resolver has just applied them: each group's items in the order
+    // of their keys, the groups in the line's order, each key set with hm::set_node_value, and the layer's
+    // leaves recorded as the resolver records them. The written keys are kept beside, each with the setting
+    // it is.
+    {
+      YAML::Node layer(YAML::NodeType::Map);
+      for (const std::string& group : options.options) {
+        std::map<std::string, std::string> items;
+        for (size_t at = 0; at <= group.size();) {
+          const size_t comma = std::min(group.find(',', at), group.size());
+          const std::string item = group.substr(at, comma - at);
+          const size_t equals = item.find('=');
+          // The resolver has refused an item that is no key and value.
+          if (equals != std::string::npos && equals != 0)
+            items.emplace(item.substr(0, equals), item.substr(equals + 1));
+          at = comma + 1;
+        }
+        for (const auto& [written, value] : items) {
+          layer = hm::set_node_value(layer, written, value);
+          launch.option_settings.emplace(written, OptionSetting(written));
+        }
+      }
+      // The rank is the launch's own; only the leaves' paths are kept.
+      hm::config::LeafRanks leaves;
+      hm::config::RecordLeafRanks(layer, {}, 3, leaves);
+      for (const auto& [path, rank] : leaves)
+        launch.option_keys.insert(path);
+    }
+    // As the application's configurator resolves the launch: the choices a calibration generated into the
+    // game's settings are taken back before the layers are merged. A game that holds none is resolved once.
+    if (YAML::Node own = YAML::Clone(launch.saved); hm::stitching::RestoreCalibrationBackendChoices(own)) {
+      hm::config::RestoreUnreadableGeneratedPlaytracker(own, [&](const std::string& file) {
+        return hm::config::ResolveReference(file, 2, roots, "pipeline.ds-playtracker.config-file").ok();
+      });
+      auto restored = hm::config::ResolveProgramConfiguration(
+          baseline->values,
+          user,
+          own,
+          native,
+          options.options,
+          options.settings_overlay.empty() ? nullptr : &overlay,
+          nullptr);
+      if (!restored.ok())
+        return restored.status();
+      launch.restored = std::move(*restored);
+    }
     // What the AMD launcher gives its stitcher by these layers is kept for model preparation, whose
     // document has no layers (LauncherStitcher.h, unit 25b): a launch that goes on is the last one resolved.
     KeepLauncherStitcher(ReadLauncherStitcher(launch.configuration));
@@ -144,53 +195,69 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
   }
 }
 
-std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch, bool into_archives) {
-  const std::string name = launch.game.filename().string();
-  const auto calibrating = [&](const std::string& why) {
-    return "calibrating: the AMD launcher would calibrate " + name + " before it plays Program (" + why + ")";
-  };
-  // What the launcher itself ends a launch for, in its own words.
-  const auto refused = [](const absl::Status& status) {
-    return "a Program launch the AMD launcher refuses: " + std::string(status.message());
-  };
+absl::StatusOr<std::optional<std::string>> WhyProgramCalibratesFirst(const ProgramLaunch& launch) {
   try {
     // What the launcher chooses its stages by: the saved state first.
     const auto inputs = hm::program::InspectSavedProgramCalibrationInputs(launch.game, launch.saved);
     if (!inputs.ok())
-      return refused(inputs.status());
+      return inputs.status();
     if (!inputs->has_sources)
-      return calibrating("no saved cameras");
+      return std::optional<std::string>("no saved cameras");
     if (!inputs->has_alignment)
-      return calibrating("a file of the alignment is missing");
+      return std::optional<std::string>("a file of the alignment is missing");
     if (!inputs->has_mask)
-      return calibrating("no saved rink mask");
+      return std::optional<std::string>("no saved rink mask");
     // The two states as the loader reads them, with its reader: a state that is no text ends the launcher's
-    // launch, and this one in the launcher's words (the handler below).
+    // launch, and this one in the launcher's words (the caller's handler).
     if (hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending")
-      return calibrating("the calibration is pending");
+      return std::optional<std::string>("the calibration is pending");
     const std::string mask =
         hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.rink_mask_status", std::string());
     if (mask == "pending" || mask == "omitted")
-      return calibrating("the rink mask is " + mask);
+      return std::optional<std::string>("the rink mask is " + mask);
     // Then the maps and the mask against what the launch resolves to.
     hm::program::ProgramLaunchConfig read;
     read.game = launch.game;
     read.configuration = launch.configuration;
     const auto canvas = hm::program::SavedProgramCanvasMatchesLaunch(read);
     if (!canvas.ok())
-      return refused(canvas.status());
+      return canvas.status();
     if (!*canvas)
-      return calibrating("the saved maps are of another canvas width");
-    const auto current = SavedMaskIsTheLaunchs(launch, launch.lower);
+      return std::optional<std::string>("the saved maps are of another canvas width");
+    const auto current = SavedMaskIsTheLaunchs(launch);
     if (!current.ok())
-      return refused(current.status());
+      return current.status();
     if (!*current)
-      return calibrating("the saved rink mask is of another frame time");
+      return std::optional<std::string>("the saved rink mask is of another frame time");
     const auto rotation = hm::program::ResolveCalibrationRotation(launch.configuration);
     if (!rotation.ok())
-      return refused(rotation.status());
+      return rotation.status();
     if (hm::program::SavedOutputIsOfAnotherRotation(launch.saved, *rotation))
-      return calibrating("the saved rink mask is of another rotation of the stitched output");
+      return std::optional<std::string>("the saved rink mask is of another rotation of the stitched output");
+  } catch (const std::exception& error) {
+    // What the loader makes of a document it cannot read a key of.
+    return absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what());
+  }
+  return std::optional<std::string>();
+}
+
+std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch, bool into_archives) {
+  const auto why = WhyProgramCalibratesFirst(launch);
+  if (!why.ok())
+    return "a Program launch the AMD launcher refuses: " + std::string(why.status().message());
+  if (*why)
+    return "calibrating: the AMD launcher would calibrate " + launch.game.filename().string() +
+        " before it plays Program (" + **why + ")";
+  return ProgramNotPlayedWhateverItsCalibration(launch, into_archives);
+}
+
+std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramLaunch& launch, bool into_archives) {
+  const std::string name = launch.game.filename().string();
+  // What the launcher itself ends a launch for, in its own words.
+  const auto refused = [](const absl::Status& status) {
+    return "a Program launch the AMD launcher refuses: " + std::string(status.message());
+  };
+  try {
     // A launch that replays a recording's detections or tracks.
     const auto replay = hm::recording::ReadReplaySelection(launch.configuration.values);
     if (!replay.ok())
@@ -263,6 +330,10 @@ std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch, b
           "video_out.output_height and runtime.amd.output, and the one application's settings give " +
           (box.ok() ? std::to_string(box->width) + " by " + std::to_string(box->height)
                     : "none (" + std::string(box.status().message()) + ")");
+    // The rink map's settings (`output.rink-map`): the launcher resolves them for every Program launch, whatever
+    // its sinks and with the map off too, and ends the launch for what the resolver refuses.
+    if (const auto rink_map = hm::rink_map::ResolveSettings(launch.configuration.values); !rink_map.ok())
+      return refused(rink_map.status());
   } catch (const std::exception& error) {
     // What the loader makes of a document it cannot read a key of.
     return refused(absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what()));
@@ -334,6 +405,20 @@ std::optional<std::string> SavedRotationLeftAuthorized(const ProgramLaunch& laun
   return std::nullopt;
 }
 
+std::string OptionSetting(const std::string& written) {
+  std::string setting;
+  for (size_t at = 0; at <= written.size();) {
+    const size_t dot = std::min(written.find('.', at), written.size());
+    if (dot > at) {
+      if (!setting.empty())
+        setting += '.';
+      setting.append(written, at, dot - at);
+    }
+    at = dot + 1;
+  }
+  return setting;
+}
+
 bool PlaybackMayName(const std::string& path) {
   if (!hm::config::NamesCalibrationSetting(path))
     return true;
@@ -357,9 +442,6 @@ std::optional<std::string> LaunchNamesTheCalibration(const ProgramLaunch& launch
 
 std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch, const std::set<std::string>& sinks) {
   try {
-    const auto rink_map = hm::rink_map::ResolveSettings(launch.configuration.values);
-    if (!rink_map.ok())
-      return "a Program launch the AMD launcher refuses: " + std::string(rink_map.status().message());
     const auto rank = [&](const std::string& path) {
       const auto found = launch.configuration.ranks.find(path);
       return found == launch.configuration.ranks.end() ? 0 : found->second;
@@ -435,35 +517,6 @@ std::optional<std::string> ProgramPreviewNotShown(const ProgramLaunch& launch) {
           return std::string("a render sink's ") + what + " by its own section (" + path + ")";
       }
     }
-  } catch (const std::exception& error) {
-    return std::string("a Program launch whose settings do not read: ") + error.what();
-  }
-  return std::nullopt;
-}
-
-std::optional<std::string> RecordingNotPlayedBesideAPreview(
-    const ProgramLaunch& launch,
-    const std::string& game_id,
-    bool into_archives) {
-  try {
-    const auto replay = hm::recording::ReadReplaySelection(launch.configuration.values);
-    if (!replay.ok())
-      return "a Program launch the AMD launcher refuses: " + std::string(replay.status().message());
-    if (replay->mode != hm::recording::ReplayMode::kOff)
-      return std::string("a preview beside a recording's replay (telemetry.reuse.mode with the render sink)");
-    // A managed run, as the publication reads its name: one that is empty is none.
-    const char* manifest = std::getenv("HSTREAM_JOB_MANIFEST");
-    if (manifest && *manifest)
-      return std::string(
-                 into_archives ? "a preview beside archives in a managed run"
-                               : "a preview in a managed run for the telemetry alone") +
-          " (HSTREAM_JOB_MANIFEST with the render sink)";
-    // What the launch records itself, by the AMD launcher's answer for the kind of launch it is.
-    const auto recording = LaunchersRecording(launch, game_id);
-    if (!recording.ok())
-      return "a Program launch the AMD launcher refuses: " + std::string(recording.status().message());
-    if (!recording->directory.empty())
-      return std::string("a preview beside a recording the launch makes (a telemetry directory with the render sink)");
   } catch (const std::exception& error) {
     return std::string("a Program launch whose settings do not read: ") + error.what();
   }

@@ -46,6 +46,11 @@
 // instance's archives carry, played on the device the audio's block names: a preview with sound and an
 // archive beside it read the same camera. A sink that discards may stand beside it.
 //
+// On a launch that only stitches the instance's stream is the panorama, and its render sink is the stitched
+// monitor (StitchedMonitor.h, unit 29b): the same branch and the same steps, with the channel `stitched`,
+// the panorama's size read at the first picture in the place of Program's, and its own words where its
+// output fails.
+//
 // A file the launch made that no output took goes again: where the sinks' own refusals turn the launch
 // down, where the sinks are forgotten before an output took it (a stop or an error before the first
 // picture), where the process ends with its sinks never destroyed (a launch that a later builder turns
@@ -54,7 +59,7 @@
 // as that output left it: whole, or as far as it was written where the run is stopped. A process that
 // ends without its exit handlers (a kill, an abort, _exit) leaves the empty file a launch made, and the
 // next launch takes it.
-// docs/gpu-backend-one-application-plan.md, units 26 and 28.
+// docs/gpu-backend-one-application-plan.md, units 26, 28 and 29b.
 namespace hm::application::amd {
 
 // What a launch gives every archive of an instance. The seam's function reads it: Program's picture from
@@ -62,6 +67,9 @@ namespace hm::application::amd {
 struct ArchiveLaunch {
   // Program's picture as the cropper makes it, at the pair clock's rate.
   ArchiveSource program{};
+  // Which channel the instance's render sink is (unit 29b): Program's, or on a launch that only stitches
+  // the stitched monitor's (StitchedMonitor.h), whose picture is the panorama and not `program`.
+  PreviewChannelName render_sinks{};
   // What the device's encoders take.
   ArchiveEncoders encoders;
   // `runtime.amd`: the device, the surfaces an encoder may hold, the outputs' deadlines and the largest
@@ -143,7 +151,8 @@ bool HasArchiveSink(guint count, const NvDsSinkSubBinConfig* configs, guint inde
 // the bin's: a panorama that is not the stitcher's ten-bit one, by name, and what the settings refuse of
 // the panorama's size. At the first Program picture, as an error of the bin's: what the preview's settings
 // refuse of Program's picture and of the desktop's bounds (PreviewSettings.h), and a preview that plays an
-// instance's sound without the device it plays on.
+// instance's sound without the device it plays on. For the stitched monitor, at the first panorama: the
+// same, and a panorama whose size cannot be read at the sinks (StitchedMonitor.h).
 absl::Status MakeLaunchArchiveSinks(
     guint count,
     NvDsSinkSubBinConfig* configs,

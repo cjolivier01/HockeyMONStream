@@ -225,8 +225,10 @@ three AMD programs: the launcher as it ships, whose default runner is the
 program of the AMD column above; the launcher asked for the shared graph
 (`HSTREAM_AMD_PROGRAM_RUNNER=streaming`); and `hstream-cli-one`, which no
 package ships, as it is and with Program's box at 7680 by 4320
-(`runtime.amd.output.width`, `.height`), where Program is the configurator's
-size for this game, 5792 by 3258. The window is not the reference window:
+(`runtime.amd.output.width`, `.height`), where Program was the configurator's
+size for this game, 5792 by 3258, as the application fitted it on that day
+(since unit 25d of the plan such a box is Program's size itself). The window
+is not the reference window:
 twenty seconds from second 60 on the RX 9060 XT and ten on the Radeon 780M,
 because a minute of video is eleven minutes a run on the RX 9060 XT. Three
 runs a program.
@@ -486,7 +488,8 @@ whose models were not prepared are gone, and so is the detector's workspace,
 which AMD's preparation now takes out of the document as NVIDIA's does; the
 detector's file is written by each backend's preparation in its own way; and
 one rule is new and kept on purpose, Program's size, which AMD's preparation
-writes as the configurator's size fitted inside AMD's Program box (5792 by
+wrote then as the configurator's size fitted inside AMD's Program box, and
+writes as that box since unit 25d of the plan (5792 by
 3258 on NVIDIA, 3840 by 2160 on AMD). The stitching launches' documents are
 the ones of the record above. AMD's report on the Radeon 780M differs from
 NVIDIA's in the same 27 places by the same nine rules.

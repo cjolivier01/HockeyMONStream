@@ -20,6 +20,8 @@
 // (PreviewBranch.h), one more of the launcher's outputs, and a sink that discards may stand beside it. The
 // preview plays the recorded track the instance's audio names, on the device that block names
 // (MonitorSound.h), and the application's mute reaches it by the address of the instance's audio record.
+// On a stage whose stream is the panorama, as a launch that only stitches builds, the render sink's branch
+// is the stitched monitor (StitchedMonitor.h, unit 29b), with the same sound and the same mute.
 //
 // A seek runs under the sink that discards and under the render sink (unit 29), and not while the
 // process's pause stands. Nor once the stream's end has reached an output that has a place in the run's
@@ -33,7 +35,7 @@
 //
 // Every other sink, a sink bin behind a demux and a browser's transports are refused by name. The mask's
 // bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29 and 31b.
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b and 31b.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -48,6 +50,7 @@
 #include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/EncoderLimits.h"
 #include "src/apps/hstream-cli/amd_sides/FakeSinks.h"
 #include "src/apps/hstream-cli/amd_sides/MonitorSound.h"
@@ -58,6 +61,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
+#include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 using hm::application::amd::SayUnsupported;
@@ -106,6 +110,9 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
       static_cast<int>(cropper.output_height),
       camera.camera_fps_n,
       camera.camera_fps_d};
+  // Which channel a render sink of this instance is: Program's, or on a stage whose stream is the panorama
+  // the stitched monitor's (unit 29b).
+  launch->render_sinks = RenderSinksChannel(context->config);
   const auto node = hm::gpu::VaOutputPool::RenderNodeForDevice(launch->device.device);
   if (!node.ok())
     return node.status();
@@ -127,6 +134,9 @@ void set_local_render_video(LocalRenderVideo) {}
 
 void set_render_playback_realtime(gboolean enabled, gboolean preparing_calibration) {
   realtime_render_playback = enabled && !preparing_calibration;
+  // The two words are also what says which record the graph the application makes next has
+  // (CalibrationRecord.h): the sources' side reads them when it begins that graph's run.
+  hm::application::amd::calibration::SinksWereTold(enabled != FALSE, preparing_calibration != FALSE);
 }
 
 gboolean render_playback_realtime() {
@@ -151,10 +161,19 @@ gboolean create_demux_sink_bin(guint, NvDsSinkSubBinConfig*, NvDsSinkBin*, guint
 
 gboolean create_sink_bin(guint count, NvDsSinkSubBinConfig* configs, NvDsSinkBin* bin, guint index) {
   // An instance with an archive is the archives'; any other is the sink's that discards, which refuses
-  // every other type by name.
-  const absl::Status made = bin && hm::application::amd::HasArchiveSink(count, configs, index)
-      ? MakeArchiveSinksOfTheLaunch(count, configs, bin, index)
-      : hm::application::amd::MakeFakeSinks(count, configs, bin, index);
+  // every other type by name. A graph that prepares a stitching calibration discards (unit 30a): the
+  // passes of a mask of a selected time have one such sink by the application's own shaping, and a graph
+  // that calibrates and is kept or made again with an archive or a preview on it is the plan's unit 30b.
+  // The start-up refuses that launch before its game is claimed where it can see it; this is for the one
+  // it could not see, a game the configurator finds stale.
+  const bool writes_or_shows = bin && hm::application::amd::HasArchiveSink(count, configs, index);
+  const bool prepares =
+      hm::application::amd::calibration::RecordOfTheGraph() != hm::application::amd::calibration::Record::kPlays;
+  const absl::Status made = writes_or_shows && prepares
+      ? hm::application::amd::Unsupported(
+            "create_sink_bin", "an archive or a preview on a graph that calibrates its stitching")
+      : writes_or_shows ? MakeArchiveSinksOfTheLaunch(count, configs, bin, index)
+                        : hm::application::amd::MakeFakeSinks(count, configs, bin, index);
   if (made.ok())
     return TRUE;
   // A refusal is its own sentence; anything else names the function it stopped.
@@ -216,6 +235,16 @@ gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser) {
   const int kind = static_cast<int>(type);
   if (private_browser || (kind != hm::sink_schema::kFake && kind != hm::sink_schema::kRender))
     return FALSE;
+  // A graph that prepares a stitching calibration takes no seek (unit 30a). A pass and a graph that is made
+  // again are retired when their calibration is complete, and a seek is taken again in the graph that
+  // replaces them. A graph that is kept takes one from its first picture on: until then its stitcher's
+  // worker holds the pairs a seek's flush would have to pass, and that picture is the calibration's end.
+  using hm::application::amd::calibration::Record;
+  const Record record = hm::application::amd::calibration::RecordOfTheGraph();
+  if (record == Record::kPrepares || (record == Record::kKept && hm::application::amd::run::PicturesOut() == 0)) {
+    std::fputs("A seek is not taken in a graph that calibrates its stitching\n", stderr);
+    return FALSE;
+  }
   // While the process's pause stands the cameras are held, and a seek's new source would be held with
   // them until its seek ran out. This question is the one place a seek can be turned down, and its answer
   // has one word for every reason: why is said here, once a seek, because the application asks no further

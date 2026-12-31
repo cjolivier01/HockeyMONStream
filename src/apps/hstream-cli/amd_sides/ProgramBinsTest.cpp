@@ -688,13 +688,18 @@ absl::Status StandInDetectorBin(
   return status;
 }
 
-// The tops of the detections that leave the mask's bin, for a frame with the two, under two ratios.
-std::set<int> Survivors(const Game& game, const fs::path& directory, hm::gst::PluginProperties properties) {
+// The tops of the detections that leave the mask's bin, for a frame with the two, under two ratios; or for
+// a frame with `boxes`.
+std::set<int> Survivors(
+    const Game& game,
+    const fs::path& directory,
+    hm::gst::PluginProperties properties,
+    const std::vector<Proposal>& boxes = {kUpperBox, kLowerBox}) {
   auto config = std::make_unique<NvDsDsFieldMaskConfig>();
   MaskConfig(game, std::move(properties), config.get());
   NvDsPrimaryGieBin detector{};
   NvDsDsFieldMaskBin mask;
-  const absl::Status first = StandInDetectorBin(directory, kComponent, {kUpperBox, kLowerBox}, &detector);
+  const absl::Status first = StandInDetectorBin(directory, kComponent, boxes, &detector);
   const absl::Status second = BuildFieldMaskBin(config.get(), &mask);
   Expect(first.ok() && second.ok(), "the two bins are built: " + first.ToString() + second.ToString());
   if (!first.ok() || !second.ok())
@@ -745,6 +750,18 @@ void TestTheRatios(const Game& game, const fs::path& directory) {
   Expect(
       Survivors(game, directory, {{kRaise, "0"}, {"require-existing-mask", "0"}, {kLower, "0.5"}}) == lower,
       "a saved mask that is not required is still read and still prunes");
+  // A ratio is the number that is written, past its third decimal. What a ratio moves a detection's bottom
+  // by is the detection's height times the ratio, cut to whole rows. A detection 17 high stands with its
+  // bottom at row 17, one row below the ice's first. 0.1176 of its height is 1.9992 rows, which is one: its
+  // bottom is tested on the ice's first row. 0.1177 is 2.0009 rows, which is two: it is tested a row above
+  // the ice. (0.117, the first three decimals of both, is 1.989 rows.)
+  const Proposal seventeen{28, 0, 36, 17, .9f, 0, 0};
+  Expect(
+      Survivors(game, directory, {{kRaise, "0"}, {kLower, "0.1176"}}, {seventeen, kLowerBox}) == both,
+      "a ratio of 0.1176 leaves a detection 17 high on the ice's first row");
+  Expect(
+      Survivors(game, directory, {{kRaise, "0"}, {kLower, "0.1177"}}, {seventeen, kLowerBox}) == lower,
+      "a ratio of 0.1177 is not 0.117: the detection's bottom is tested a row above the ice");
 }
 
 // What the application reads of a detector's bin at its pad `src`: the batch, and in a recording run a

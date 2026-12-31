@@ -2,7 +2,7 @@
 // environment asks, the rink map's choice, the document's part of a launch, each channel's output settings
 // with their sizes and waits, the window a channel is given, and each refusal's words. Nothing is made or
 // drawn: no device, no display and no file but the baseline.
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -57,6 +57,7 @@ void ExpectStatus(
 
 const PreviewChannelName kProgram{PreviewPicture::kProgram, 0};
 const PreviewChannelName kStitched{PreviewPicture::kStitched, 0};
+const PreviewChannelName kMonitor{PreviewPicture::kMonitor, 0};
 PreviewChannelName Camera(unsigned camera) {
   return {PreviewPicture::kCamera, camera};
 }
@@ -891,6 +892,85 @@ void TestTheWindows() {
   Expect(PreviewWindowOf(odd, 0, false, Camera(1)) == std::optional<uintptr_t>(11), "the right camera by its name");
   Expect(!PreviewWindowOf(odd, 0, false, Camera(0)), "the left camera was not named");
 }
+
+// The stitched monitor (unit 29b): the render sink's picture of a launch that only stitches. It has
+// Stitched's name, and the pace, the waits and the launch's own window as Program's preview has them.
+void TestTheStitchedMonitor() {
+  // Its name is Stitched's, with or without a number; the name alone is Stitched's own channel.
+  Expect(PreviewChannelText(kMonitor) == "stitched", "the stitched monitor is named stitched");
+  Expect(PreviewChannelText({PreviewPicture::kMonitor, 3}) == "stitched", "the stitched monitor has no number");
+  const auto named = PreviewChannelOf("stitched");
+  Expect(named && named->picture == PreviewPicture::kStitched, "the name stitched is Stitched's own channel");
+
+  // Its output: the panorama at the size the desktop's bounds allow, as Stitched's, and paced and with the
+  // launch's waits whole, as Program's.
+  const PreviewLaunch launch = CaseLaunch();
+  PreviewLaunch paced = launch;
+  paced.realtime = true;
+  int context = 0;
+  auto* const display = reinterpret_cast<GstContext*>(&context);
+  const auto monitor = ResolvePreviewOutput(paced, kMonitor, 12348, 3258, 30000, 1001, 1002, display);
+  Expect(monitor.ok(), "the monitor's output: " + monitor.status().ToString());
+  if (monitor.ok()) {
+    const auto& sink = monitor->sink;
+    Expect(
+        monitor->channel.picture == PreviewPicture::kMonitor && monitor->picture_width == 12348 &&
+            monitor->picture_height == 3258,
+        "the monitor's picture is the panorama, kept");
+    Expect(
+        GST_VIDEO_INFO_WIDTH(&sink.video) == 1778 && GST_VIDEO_INFO_HEIGHT(&sink.video) == 468 &&
+            GST_VIDEO_INFO_FORMAT(&sink.video) == GST_VIDEO_FORMAT_P010_10LE,
+        "the monitor shows the panorama at 1778 by 468, ten bits");
+    Expect(sink.realtime, "a paced launch's monitor keeps the pace");
+    Expect(
+        sink.operation_timeout == 30 * GST_SECOND && sink.cancellation_poll == 10 * GST_MSECOND,
+        "the monitor has the launch's waits whole");
+    Expect(sink.video.fps_n == 30000 && sink.video.fps_d == 1001, "the pair clock's rate");
+    Expect(
+        sink.kind == hm::program::VaProgramSinkKind::kPreview && sink.device == 1 && sink.pool_frames == 8 &&
+            sink.output_fd == -1 && sink.window == 1002 && sink.gl_context == display && !sink.audio &&
+            sink.overlay_reference && *sink.overlay_reference == std::make_pair(1600u, 900u) &&
+            monitor->filter == Filter::kCubic,
+        "the monitor is otherwise as Program's");
+  }
+  const auto unpaced = ResolvePreviewOutput(launch, kMonitor, 12348, 3258, 30000, 1001, 0, nullptr);
+  Expect(unpaced.ok() && !unpaced->sink.realtime, "an unpaced launch's monitor is not paced");
+  // Stitched's own preview of the same panorama is never paced and has a quarter of the wait.
+  const auto beside = ResolvePreviewOutput(paced, kStitched, 12348, 3258, 30000, 1001, 0, nullptr);
+  Expect(
+      beside.ok() && !beside->sink.realtime && beside->sink.operation_timeout == 7500 * GST_MSECOND && monitor.ok() &&
+          GST_VIDEO_INFO_WIDTH(&beside->sink.video) == GST_VIDEO_INFO_WIDTH(&monitor->sink.video) &&
+          GST_VIDEO_INFO_HEIGHT(&beside->sink.video) == GST_VIDEO_INFO_HEIGHT(&monitor->sink.video),
+      "Stitched's own preview is the same size, unpaced, with a quarter of the wait");
+  ExpectStatus(
+      ResolvePreviewOutput(launch, kMonitor, 0, 0, 30, 1, 0, nullptr),
+      absl::StatusCode::kInvalidArgument,
+      "The preview of stitched has no picture",
+      "the monitor without a picture");
+  ExpectStatus(
+      ResolvePreviewOutput(launch, kMonitor, 640, 360, 0, 1, 0, nullptr),
+      absl::StatusCode::kInvalidArgument,
+      "The preview of stitched has no frame rate",
+      "the monitor without a rate");
+
+  // Its window: the desktop's Stitched window under the desktop's channels, and the launch's own without
+  // them, as Program's preview has the launch's own.
+  const std::map<std::string, guint64> desktop{{"stitched", 1002}, {"source0", 1003}};
+  Expect(
+      PreviewWindowOf(desktop, 0, false, kMonitor) == std::optional<uintptr_t>(1002), "the desktop's Stitched window");
+  Expect(
+      PreviewWindowOf(desktop, 77, false, kMonitor) == std::optional<uintptr_t>(1002),
+      "the desktop's window goes before the launch's own");
+  Expect(PreviewWindowOf(desktop, 0, true, kMonitor) == std::optional<uintptr_t>(0), "no window offscreen");
+  const std::map<std::string, guint64> programs{{"program", 1001}};
+  Expect(!PreviewWindowOf(programs, 77, false, kMonitor), "Program's window is not the monitor's");
+  const std::map<std::string, guint64> plain;
+  Expect(PreviewWindowOf(plain, 77, false, kMonitor) == std::optional<uintptr_t>(77), "the launch's own window");
+  Expect(PreviewWindowOf(plain, 0, false, kMonitor) == std::optional<uintptr_t>(0), "a window of the monitor's own");
+  Expect(PreviewWindowOf(plain, 77, true, kMonitor) == std::optional<uintptr_t>(0), "no window offscreen without them");
+  // Stitched's own channel still has no window without the desktop's channels.
+  Expect(!PreviewWindowOf(plain, 77, false, kStitched), "Stitched's own channel has none without the desktop's");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -905,6 +985,7 @@ int main(int argc, char** argv) {
   TestTheLaunch();
   TestAnOutput();
   TestTheWindows();
+  TestTheStitchedMonitor();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }
