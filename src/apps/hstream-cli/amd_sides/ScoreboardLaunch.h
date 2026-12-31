@@ -57,15 +57,42 @@ struct ScoreboardUse {
   bool camera = false;
   // A reading layout is in use, whatever the corners.
   bool read = false;
-  // The launch draws or reads a board at corners nobody has chosen: the cropper asks at its first picture.
-  // Not so where the corners are saved, the game's or a layer's, and not where they are the four zeros that
-  // switch the board off.
+  // The launch draws or reads a board, and its cropper finds no corners for it: the cropper asks at its
+  // first picture. The configurator hands the cropper the corners the launch resolves where they are four
+  // points that are not all nought, the game's or a layer's. For anything else, the four zeros among it,
+  // it hands none, and a cropper without corners reads the game's own file at its first picture: four
+  // points there are drawn at, the four zeros there switch the board off, and a file with neither is asked
+  // for. So a launch asks where it resolves no corners, and where it resolves the four zeros by a layer that
+  // is not the game's own file, over a game whose own file holds none.
   bool unselected = false;
 };
 
 // The use of a resolved launch; an error, in the launcher's words, where a resolver refuses its settings:
 // the readings', Program's size, which the board's placement is resolved against, and the board's own.
 absl::StatusOr<ScoreboardUse> ReadScoreboardUse(const ProgramLaunch& launch);
+
+// Whether the game's own file holds corners as the cropper reads them there
+// (PlayCropperPriv::LoadScoreboardPerspectiveFromConfig): `rink.scoreboard.perspective_polygon` a sequence
+// of four, the four zeros among them.
+bool GameHoldsCorners(const ProgramLaunch& launch);
+
+// What the application's configurator reads of the camera's settings on every line, whatever the launch
+// does with a board (Configurator::apply_scoreboard_perspective, for every pipeline that has the cropper's
+// section): `rink.scoreboard.camera` a map whose `enabled` is a scalar, read as a boolean; and, where the
+// layout's variable asks for a paused run's picture (`editor`: PausedLayoutFrame::Requested),
+// `preview_max_dimension` read as a whole number. The two reads stand in no handler there: a value that
+// does not read ends the process with the game claimed. Why such a launch is not opened, as the words of a
+// refusal; nothing where the three read.
+std::optional<std::string> CameraSettingsNotRead(const ProgramLaunch& launch, bool editor);
+
+// The configurator's statements that CameraSettingsNotRead writes a second time, as they stand in
+// configurator.cpp.
+inline constexpr const char* kCameraSettingsStatements[] = {
+    "if (!camera || !camera->IsMap() || !(*camera)[\"enabled\"].IsScalar())",
+    "return absl::InvalidArgumentError(\"Effective baseline is missing rink.scoreboard.camera.enabled\");",
+    "(*camera)[\"preview_max_dimension\"].as<int>();",
+    "if ((*camera)[\"enabled\"].as<bool>()) {",
+};
 
 // The same launch without the corners it has, as a new alignment or a turn of the stitched output leaves
 // it: the configurator retires the corners a game has saved with the output they were chosen on, and the

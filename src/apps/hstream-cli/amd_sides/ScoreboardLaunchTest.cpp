@@ -412,6 +412,7 @@ void TheStatements(const char* selector, const char* configurator) {
   };
   stand_once(selector, amd::kSelectorFirstPictureStatements);
   stand_once(configurator, amd::kTimelineDirectoryStatements);
+  stand_once(configurator, amd::kCameraSettingsStatements);
 }
 
 void TheVariable() {
@@ -487,8 +488,157 @@ void TheTimeline() {
   ClearEnvironment();
 }
 
-std::optional<std::string> Whole(const std::vector<std::string>& options, amd::ScoreboardLine line = {}) {
-  return amd::ScoreboardLaunchNotOpened(Resolved(options), line);
+std::optional<std::string> Whole(
+    const std::vector<std::string>& options,
+    amd::ScoreboardLine line = {},
+    const fs::path& overlay = {}) {
+  return amd::ScoreboardLaunchNotOpened(Resolved(options, overlay), line);
+}
+
+// The four zeros by a layer that is not the game's own file. The configurator hands the cropper no corners
+// for them, and a cropper without corners reads the game's own file at its first picture: so the launch asks
+// where that file holds none, draws where it holds corners, and has no board where it holds the zeros.
+void TheZerosByALayer() {
+  ClearEnvironment();
+  const fs::path zeros = tree.root / "zeros.yaml";
+  Write(zeros, YAML::Load("rink: {scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}}"));
+  amd::ScoreboardLine plays;
+  const std::string ends = "a launch that would end at its first picture: ";
+
+  // The game's own file, as the cropper reads it.
+  SaveCorners("~");
+  Expect(!amd::GameHoldsCorners(Resolved()), "a game whose own file holds no corners");
+  SaveCorners(kCorners);
+  Expect(amd::GameHoldsCorners(Resolved()), "a game whose own file holds four points");
+  SaveCorners(kZeros);
+  Expect(amd::GameHoldsCorners(Resolved()), "a game whose own file holds the four zeros");
+  SaveCorners("[[1, 1], [9, 1], [9, 5]]", /*named=*/false);
+  Expect(!amd::GameHoldsCorners(Resolved({}, zeros)), "three points are no corners to the cropper");
+  // An overlay's corners are not the game's own.
+  SaveCorners("~");
+  const fs::path given = tree.root / "given-corners.yaml";
+  Write(given, YAML::Load(std::string("rink: {stitched_output_generation: an output, scoreboard: "
+                                      "{perspective_polygon: ") + kCorners + "}}"));
+  Expect(!amd::GameHoldsCorners(Resolved({}, given)), "corners by an overlay are not the game's own file's");
+  Expect(Use({kShown}, false, given) == "", "and are handed to the cropper: nobody is asked");
+
+  // Over a game whose own file holds none: the cropper asks.
+  Expect(Use({kShown}, false, zeros) == "unselected", "drawn, the zeros by an overlay: " + Use({kShown}, false, zeros));
+  Expect(
+      Use({kHidden, layout_option}, false, zeros) == "read unselected",
+      "read, the zeros by an overlay: " + Use({kHidden, layout_option}, false, zeros));
+  Expect(Use({kHidden}, false, zeros) == "", "neither drawn nor read: " + Use({kHidden}, false, zeros));
+  Expect(amd::AsksAtTheFirstPicture(Resolved({kShown}, zeros), plays), "such a launch asks at its first picture");
+  for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+    Set(unattended, "1");
+    const std::string said = Text(Whole({kShown, layout_option}, plays, zeros));
+    Expect(
+        said.rfind(ends, 0) == 0 && said.find(kUnselected) != std::string::npos,
+        std::string("a layout with nobody to ask, the zeros by an overlay, ") + unattended + ": " + said);
+    Expect(!Whole({kShown}, plays, zeros), std::string("with no layout such a launch is played: ") + unattended);
+    ClearEnvironment();
+  }
+  Set("HM_SCOREBOARD_BIND_HOST", "192.0.2.1");
+  const std::string bound = Text(Whole({kShown}, plays, zeros));
+  Expect(
+      bound.rfind(ends, 0) == 0 && bound.find(kBindHost) != std::string::npos,
+      "a bind host the selector turns down, the zeros by an overlay: " + bound);
+  ClearEnvironment();
+  // By the account's settings, a layer below the game's own file.
+  const fs::path account = tree.home / ".hstream" / "hstream.yaml";
+  const std::string preferences = Read(account.c_str());
+  Write(account, YAML::Load("rink: {scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}}"));
+  SaveCorners("~", /*named=*/false);
+  {
+    // The game's own file names no corners at all: the account's zeros are what the launch resolves.
+    YAML::Node saved = YAML::Clone(tree.saved);
+    saved["rink"]["scoreboard"].remove("perspective_polygon");
+    Write(tree.settings, saved);
+  }
+  Expect(Use({kShown}) == "unselected", "the zeros by the account's settings: " + Use({kShown}));
+  std::ofstream(account) << preferences;
+
+  // Over a game whose own file holds corners the cropper draws at them, and nobody is asked; over one whose
+  // own file holds the zeros the board is off.
+  SaveCorners(kCorners);
+  Expect(
+      Use({kShown}, false, zeros) == "",
+      "the zeros by an overlay over a game's corners: " + Use({kShown}, false, zeros));
+  Expect(!amd::AsksAtTheFirstPicture(Resolved({kShown}, zeros), plays), "such a launch asks nobody");
+  Set("HM_NO_SCOREBOARD", "1");
+  Expect(!Whole({kShown, layout_option}, plays, zeros), "and is opened with nobody to ask");
+  ClearEnvironment();
+  SaveCorners(kZeros);
+  Expect(
+      Use({kShown}, false, zeros) == "",
+      "the zeros by an overlay over the game's zeros: " + Use({kShown}, false, zeros));
+  // A line that retires the game's corners leaves its file without them.
+  SaveCorners(kCorners);
+  Expect(Use({kShown}, true, zeros) == "unselected", "and where a new alignment retires the game's corners");
+  SaveCorners(kCorners);
+}
+
+// What the configurator reads of the camera's settings on every line, whatever the board's use: neither read
+// stands in a handler there.
+void TheConfiguratorsReads() {
+  ClearEnvironment();
+  SaveCorners(kCorners);
+  const std::string cannot =
+      "a launch whose scoreboard camera's settings the application cannot read once the game is claimed: ";
+  const std::string missing =
+      "a launch the application refuses once the game is claimed: Effective baseline is missing "
+      "rink.scoreboard.camera.enabled";
+  const auto unread = [](const std::vector<std::string>& options, bool editor, const fs::path& overlay = {}) {
+    return Text(amd::CameraSettingsNotRead(Resolved(options, overlay), editor));
+  };
+  Expect(unread({}, false) == "it is opened" && unread({}, true) == "it is opened", "the baseline's camera reads");
+  // The switch: a boolean as yaml reads one, whatever the board's use.
+  for (const char* value : {"perhaps", "0", "1", "2"}) {
+    const std::string said = unread({kHidden, std::string("rink.scoreboard.camera.enabled=") + value}, false);
+    Expect(
+        said.rfind(cannot + "rink.scoreboard.camera.enabled is no boolean (", 0) == 0,
+        std::string("a camera's switch that is ") + value + ": " + said);
+  }
+  for (const char* value : {"true", "false", "yes", "no", "on", "off"})
+    Expect(
+        unread({kHidden, std::string("rink.scoreboard.camera.enabled=") + value}, false) == "it is opened",
+        std::string("a camera's switch that is ") + value);
+  // The layout preview's size: a whole number, where a paused run's picture is asked for and only there.
+  for (const char* value : {"wide", "2048.5", "1e3"}) {
+    const std::string option = std::string("rink.scoreboard.camera.preview_max_dimension=") + value;
+    Expect(unread({option}, false) == "it is opened", std::string("a size that is ") + value + ", with no editor");
+    const std::string said = unread({option}, true);
+    Expect(
+        said.rfind(cannot + "rink.scoreboard.camera.preview_max_dimension is no whole number (", 0) == 0,
+        std::string("a size that is ") + value + ", for the editor: " + said);
+  }
+  Expect(
+      unread({"rink.scoreboard.camera.preview_max_dimension=1024"}, true) == "it is opened",
+      "a size that is a whole number");
+  // The camera's settings are a map, and its switch one value.
+  const fs::path listed = tree.root / "switch-listed.yaml";
+  Write(listed, YAML::Load("rink: {scoreboard: {camera: {enabled: [true]}}}"));
+  Expect(unread({}, false, listed) == missing, "a switch that is a list: " + unread({}, false, listed));
+  // The whole question asks it first, on either line.
+  amd::ScoreboardLine plays, panorama;
+  panorama.calibration_only = true;
+  for (const amd::ScoreboardLine& line : {plays, panorama}) {
+    const std::string said = Text(Whole({kHidden, "rink.scoreboard.camera.enabled=1"}, line));
+    Expect(
+        said.rfind(cannot + "rink.scoreboard.camera.enabled is no boolean (", 0) == 0,
+        std::string("a switch that does not read, on ") + (line.calibration_only ? "the panorama's" : "Program's") +
+            " line: " + said);
+  }
+  // The dimension is asked where the application takes the variable for a request.
+  Set(kVariable, (tree.root / "frames").c_str());
+  const std::string sized = Text(Whole({kHidden, "rink.scoreboard.camera.preview_max_dimension=wide"}, plays));
+  Expect(
+      sized.rfind(cannot + "rink.scoreboard.camera.preview_max_dimension is no whole number (", 0) == 0,
+      "a size that does not read, with the layout's variable: " + sized);
+  ClearEnvironment();
+  Expect(
+      !Whole({kHidden, "rink.scoreboard.camera.preview_max_dimension=wide"}, plays),
+      "and is not asked without the variable");
 }
 
 void TheWholeQuestion() {
@@ -661,6 +811,8 @@ int main(int argc, char* argv[]) {
   const std::string saved = Listing(tree.games);
   TheTimeline();
   TheWholeQuestion();
+  TheZerosByALayer();
+  TheConfiguratorsReads();
   // Every question read the game and wrote nothing of it: what differs from the first listing is what this
   // test saved itself, and one directory it made.
   SaveCorners(kCorners);

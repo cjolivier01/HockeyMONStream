@@ -57,7 +57,9 @@ bool ValidPublicHost(const std::string& host) {
   return label_length > 0 && label_length <= 63 && !label_starts_with_hyphen && previous != '-';
 }
 
-absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& configuration) {
+// `game_holds_corners`: the game's own file holds corners as the cropper reads them there, once the line has
+// done with them what it does (a new alignment retires them).
+absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& configuration, bool game_holds_corners) {
   ScoreboardUse use;
   // The board's own camera first: it supplies the picture and needs no corners, and nothing else is read
   // of a launch that has it. A switch that does not read is the launcher's own readers' to refuse, below.
@@ -86,6 +88,10 @@ absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& conf
         configuration, size->width, size->height, hm::program::ScoreboardSizes::kSharedCropper, &*readings);
     if (!board.ok())
       return board.status();
+    // The four zeros by a layer: the configurator hands the cropper no corners for them, and the cropper
+    // then reads the game's own file. A game whose own file holds none is asked for them.
+    if (*board && (*board)->corners == hm::program::ScoreboardCorners::kSwitchedOff && !game_holds_corners)
+      use.unselected = true;
     return use;
   } catch (const std::exception& error) {
     // What the loader makes of a document it cannot read a key of.
@@ -100,8 +106,43 @@ absl::StatusOr<ScoreboardUse> UseOn(const ProgramLaunch& launch, const Scoreboar
 
 } // namespace
 
+bool GameHoldsCorners(const ProgramLaunch& launch) {
+  try {
+    const auto polygon = get_node(launch.saved, "rink.scoreboard.perspective_polygon");
+    return polygon && polygon->IsSequence() && polygon->size() == 4;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 absl::StatusOr<ScoreboardUse> ReadScoreboardUse(const ProgramLaunch& launch) {
-  return UseOf(launch.configuration);
+  return UseOf(launch.configuration, GameHoldsCorners(launch));
+}
+
+std::optional<std::string> CameraSettingsNotRead(const ProgramLaunch& launch, bool editor) {
+  const std::string what =
+      "a launch whose scoreboard camera's settings the application cannot read once the game is claimed: ";
+  // The configurator's own reads, in its order (Configurator::apply_scoreboard_perspective).
+  try {
+    const auto camera = get_node(launch.Restored().values, "rink.scoreboard.camera");
+    if (!camera || !camera->IsMap() || !(*camera)["enabled"].IsScalar())
+      return kApplications + std::string("Effective baseline is missing rink.scoreboard.camera.enabled");
+    if (editor) {
+      try {
+        (void)(*camera)["preview_max_dimension"].as<int>();
+      } catch (const std::exception& failure) {
+        return what + "rink.scoreboard.camera.preview_max_dimension is no whole number (" + failure.what() + ")";
+      }
+    }
+    try {
+      (void)(*camera)["enabled"].as<bool>();
+    } catch (const std::exception& failure) {
+      return what + "rink.scoreboard.camera.enabled is no boolean (" + failure.what() + ")";
+    }
+  } catch (const std::exception& failure) {
+    return what + failure.what();
+  }
+  return std::nullopt;
 }
 
 hm::config::ProgramConfiguration WithoutCorners(const ProgramLaunch& launch) {
@@ -117,7 +158,8 @@ hm::config::ProgramConfiguration WithoutCorners(const ProgramLaunch& launch) {
 
 absl::StatusOr<ScoreboardUse> ReadScoreboardUseWithoutCorners(const ProgramLaunch& launch) {
   try {
-    return UseOf(WithoutCorners(launch));
+    // The corners are retired in the game's own file too.
+    return UseOf(WithoutCorners(launch), false);
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what());
   }
@@ -229,6 +271,9 @@ std::optional<std::string> TimelineDirectoryNotResolved(const ProgramLaunch& lau
 }
 
 std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch, const ScoreboardLine& line) {
+  // What the configurator reads of the camera's settings on every line, whatever the board's use.
+  if (const auto unread = CameraSettingsNotRead(launch, hm::scoreboard::PausedLayoutFrame::Requested()))
+    return *unread;
   if (!line.calibration_only) {
     const auto use = UseOn(launch, line);
     if (!use.ok())

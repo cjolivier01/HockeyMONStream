@@ -7272,6 +7272,135 @@ void ThePlayerScansLines(const fs::path& games) {
   opened(program, "Program of the game as it was");
 }
 
+// ---- The scoreboard's other doors (unit 30d) ----
+
+// What the start-up reads as the application's configurator does, on every line it opens, and the corners
+// its cropper would look for in the game's own file. Asked after ThePlayerScansLines, in the environment it
+// leaves.
+void TheScoreboardsOtherDoors(const fs::path& games) {
+  const fs::path game = games / "saved";
+  const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+  const auto with = [](std::vector<std::string> line, const std::vector<std::string>& more) {
+    line.insert(line.end(), more.begin(), more.end());
+    return line;
+  };
+  const std::vector<std::string> panorama = with(program, {"--stitching-calibration-only"});
+  const auto opened = [&](const std::vector<std::string>& line, const std::string& why) {
+    std::optional<int> finished = 1;
+    Silent(why, [&] { finished = Start(line); });
+    Expect(!finished, why + ": the launch goes on");
+  };
+  // A refusal whose words begin so: a reader's own words follow them.
+  const auto refused_beginning = [&](
+                                     const std::vector<std::string>& line,
+                                     const std::string& words,
+                                     const std::string& why) {
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(said.rfind("The AMD application does not yet support " + words, 0) == 0, why + ": " + said);
+  };
+  const std::string cannot =
+      "a launch whose scoreboard camera's settings the application cannot read once the game is claimed: ";
+  const std::string hidden = "--options=pipeline.hmplaycropper.show-scoreboard=0";
+
+  // THE CAMERA'S SWITCH is read by the configurator on every line, whatever the launch does with a board, in
+  // no handler: a switch that is no boolean would end the process with the game claimed. The launcher's
+  // readers refuse it only where the board is drawn or read.
+  WriteMaskedGame(game);
+  opened(with(program, {hidden}), "Program with its board hidden");
+  for (const char* value : {"0", "1", "perhaps"}) {
+    const std::string option = std::string("--options=rink.scoreboard.camera.enabled=") + value;
+    refused_beginning(
+        with(program, {hidden, option}),
+        cannot + "rink.scoreboard.camera.enabled is no boolean (",
+        std::string("Program with its board hidden and a camera's switch that is ") + value);
+    refused_beginning(
+        with(panorama, {option}),
+        cannot + "rink.scoreboard.camera.enabled is no boolean (",
+        std::string("the panorama's line with a camera's switch that is ") + value);
+  }
+  opened(with(program, {hidden, "--options=rink.scoreboard.camera.enabled=false"}), "a switch that reads");
+
+  // THE LAYOUT PREVIEW'S SIZE is read so where the layout's variable asks for a paused run's picture.
+  {
+    const std::string sized = "--options=rink.scoreboard.camera.preview_max_dimension=wide";
+    opened(with(program, {hidden, sized}), "a size that is no number, without the layout's variable");
+    const fs::path frames = games.parent_path() / "layout-frames-of-a-size";
+    fs::create_directories(frames);
+    setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+    refused_beginning(
+        with(program, {hidden, sized}),
+        cannot + "rink.scoreboard.camera.preview_max_dimension is no whole number (",
+        "Program with the layout's variable and a size that is no number");
+    refused_beginning(
+        with(panorama, {sized}),
+        cannot + "rink.scoreboard.camera.preview_max_dimension is no whole number (",
+        "the panorama's line with the layout's variable and a size that is no number");
+    opened(
+        with(program, {hidden, "--options=rink.scoreboard.camera.preview_max_dimension=1024"}),
+        "the layout's variable and a size that is a whole number");
+    unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+  }
+
+  // THE FOUR ZEROS BY A LAYER THAT IS NOT THE GAME'S OWN FILE. The configurator hands the cropper no corners
+  // for them, and the cropper then reads the game's own file: over a game whose own file holds none it asks
+  // at its first picture, and a launch that would end there is refused before the claim.
+  {
+    const std::string ends =
+        "a launch that would end at its first picture: the launch draws or reads a scoreboard, saved has no corners "
+        "for it, and the scoreboard's selection would end there (";
+    const fs::path zeros = games.parent_path() / "zeros-by-an-overlay.yaml";
+    std::ofstream(zeros) << "rink:\n  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n";
+    const std::vector<std::string> overlaid = with(program, {"--settings-overlay", zeros.string()});
+    const fs::path layout = games.parent_path() / "reader-of-the-zeros.json";
+    std::ofstream(layout) << R"({"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [639, 320],)"
+                          << R"( "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}})";
+    const std::string read = "--options=rink.scoreboard.readings.layout=" + layout.string();
+    // The game's own file holds no corners.
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n" +
+            std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: null}\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    opened(overlaid, "the zeros by an overlay over a game without corners, with an operator to ask");
+    Expect(
+        hm::application::amd::StartUpKept().asks_at_first_picture,
+        "the zeros by an overlay over a game without corners: the launch asks at its first picture");
+    const std::string unselected =
+        "Scoreboard readings require saved scoreboard corners. Select the board before running with prompts "
+        "disabled.";
+    for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+      setenv(unattended, "1", 1);
+      refused_beginning(
+          with(overlaid, {read}),
+          ends + unselected + ")",
+          std::string("the zeros by an overlay, a layout and nobody to ask: ") + unattended);
+      unsetenv(unattended);
+    }
+    setenv("HM_SCOREBOARD_BIND_HOST", "192.0.2.1", 1);
+    refused_beginning(
+        overlaid,
+        ends + "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0)",
+        "the zeros by an overlay under a bind host the selector turns down");
+    unsetenv("HM_SCOREBOARD_BIND_HOST");
+    // The game's own file holds the zeros, or corners: nobody is asked.
+    WriteMaskedGame(game);
+    setenv("HM_NO_SCOREBOARD", "1", 1);
+    opened(with(overlaid, {read}), "the zeros by an overlay over the game's own zeros, with nobody to ask");
+    unsetenv("HM_NO_SCOREBOARD");
+    Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "such a launch asks nobody");
+  }
+  WriteMaskedGame(game);
+}
+
+
 // The arithmetic the offsets are read back by is the configurator's own: the statement stands in its
 // source as media/CutFrameOffset.h writes it. A change of the one is then a change of the other.
 void TheConfiguratorsCut(const char* source) {
@@ -7460,6 +7589,8 @@ int main(int argc, char** argv) {
   TheLaunchTheStartUpOpens(games);
   // The player scan's lines (unit 31f), in the environment those rows leave.
   ThePlayerScansLines(games);
+  // The scoreboard's other doors (unit 30d), in the same environment.
+  TheScoreboardsOtherDoors(games);
   // And after it: from here on the process is a detection benchmark's launch.
   TheDeviceRecordOfABenchmark(games, chapters);
   std::error_code ignored;

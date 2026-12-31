@@ -993,6 +993,60 @@ def main():
                 "127.0.0.1 or 0.0.0.0)")
     program_refused([], selector, "Program of a pending calibration",
                     program_game(program_settings("    status: complete\n", "    status: pending\n")), **unserved)
+    # What the application's configurator reads of the scoreboard camera's settings on every line, whatever the
+    # launch does with a board, in no handler (unit 30d): its switch as a boolean, and the layout preview's
+    # size as a whole number where the layout's variable asks for a paused run's picture. A value that does
+    # not read would end the process with the game claimed: the built program refuses the launch before the
+    # claim, with everything as it was. The reader's own words follow the refusal's.
+    def unread(arguments, words, name, game, line=PROGRAM, **more):
+        run = launch(*line, *arguments, game=game, **more)
+        expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
+        expect(run.err.startswith("The AMD application does not yet support " + words) and
+               run.err.endswith(" (hm::application::StartUp)\n"), f"{name}: refused by name: {run.err!r}")
+        expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
+        expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
+        expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
+
+    cannot = "a launch whose scoreboard camera's settings the application cannot read once the game is claimed: "
+    hidden = "--options=pipeline.hmplaycropper.show-scoreboard=0"
+    unread([hidden, "--options=rink.scoreboard.camera.enabled=1"],
+           cannot + "rink.scoreboard.camera.enabled is no boolean (",
+           "Program with its board hidden and a camera's switch that is no boolean", program)
+    unread(["--options=rink.scoreboard.camera.enabled=perhaps"],
+           cannot + "rink.scoreboard.camera.enabled is no boolean (",
+           "the panorama's line with a camera's switch that is no boolean", complete, line=PLAYBACK)
+    kept_frames = os.path.join(root, "frames-kept")
+    os.makedirs(kept_frames)
+    unread([hidden, "--options=rink.scoreboard.camera.preview_max_dimension=wide"],
+           cannot + "rink.scoreboard.camera.preview_max_dimension is no whole number (",
+           "the layout's variable and a layout preview's size that is no number", program,
+           HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR=kept_frames)
+    # The four zeros by a layer that is not the game's own file (unit 30d): the configurator hands the cropper
+    # no corners for them, the cropper reads the game's own file, which holds none, and asks at its first
+    # picture. Under a bind host the selector turns down that launch is refused for the page it could not
+    # serve, as the launch of the same game with no corners in any layer is.
+    zeros = os.path.join(root, "zeros-by-an-overlay.yaml")
+    with open(zeros, "w") as overlay:
+        overlay.write("rink:\n  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n")
+    program_refused(["--settings-overlay", zeros], selector,
+                    "Program with the four zeros by an overlay, of a game whose own file has no corners", program,
+                    **unserved)
+    # What the configurator's mapping refuses of a scoreboard's settings for a board that is neither drawn nor
+    # read, where the AMD launcher asks nothing of them and plays: the two sizes, the scale, the position, the
+    # two flips and the corners' shape. The start-up does not ask them. Such a launch ends once the game is
+    # claimed, in order: the configurator's sentence, a failing status, the claim given back and the game as
+    # it was. One of the nine, by the built program: a scale that is not positive.
+    run = launch(*PROGRAM, hidden, "--options=rink.scoreboard.scoreboard_scale=-1", "--start-time=1", "-t=0.251",
+                 game=program)
+    name = "a hidden, unread board with a scale that is not positive"
+    said = run.err + run.out
+    expect(run.status not in (0, 78), f"{name}: ends with a failing status of its own, not {run.status}")
+    expect("Scoreboard scale must be finite and positive" in said,
+           f"{name}: the configurator's sentence: {said[-1500:]!r}")
+    expect("does not yet support" not in said, f"{name}: the start-up opened the launch: {said[:600]!r}")
+    left = [path for path in run.made if path.startswith("home/Videos") and not path.endswith(".lock")]
+    expect(left == [], f"{name}: the game is as it was, but for its locks' files: {left}")
+    expect(not any(path.endswith("game-operation.yaml") for path in run.made), f"{name}: no claim is left")
     # The stitching benchmark plays a saved calibration and makes none. Of a game the start-up sees calibrate
     # its line is refused by the game's name before the game is claimed, with nothing made in the game; the
     # configurator's own refusal, behind the claim and before it writes, stands behind that for what the
