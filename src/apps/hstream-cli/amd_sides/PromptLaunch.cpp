@@ -9,11 +9,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <filesystem>
 #include <utility>
 
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 
@@ -182,6 +184,25 @@ std::optional<std::string> PromptWithoutAnOwner(
       "; the AMD launcher reserves an owner for every calibration";
 }
 
+std::optional<std::string> PromptedToolMissing(const LaunchPrompts& prompts) {
+  if (!prompts.leveling && !prompts.crop)
+    return std::nullopt;
+  static constexpr char kRefused[] = "calibrating with a prompt without Hugin's tools: ";
+  try {
+    for (const auto& [variable, tool] : {std::pair{"HM_NONA", "nona"}, std::pair{"HM_ENBLEND", "enblend"}}) {
+      const auto found = hm::stitching::HuginProject::ResolveExecutable(variable, tool);
+      if (!found.ok())
+        return kRefused + std::string(found.status().message()) +
+            " (an operator's answer can ask for the crop by the content, or for a geometry the in-process "
+            "renderer declines, and nona and enblend render both)";
+    }
+  } catch (const std::filesystem::filesystem_error& error) {
+    // The look for a tool can itself fail, at a directory of the PATH that cannot be searched.
+    return kRefused + std::string("a tool cannot be looked for: ") + error.what();
+  }
+  return std::nullopt;
+}
+
 std::optional<std::string> PromptedCalibrationNotOpened(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
@@ -191,12 +212,15 @@ std::optional<std::string> PromptedCalibrationNotOpened(
   const PromptsAsked asked = PromptsTheEnvironmentAsksFor();
   if (!asked.Any())
     return std::nullopt;
-  return PromptWithoutAnOwner(
-      asked,
-      PromptsOf(asked, ReadPromptedCalibration(launch, seen)),
-      OwnerOf(ReadCalibrationOwnership(launch, line, seen)),
-      launch.game.filename().string(),
-      seen.why);
+  const LaunchPrompts prompts = PromptsOf(asked, ReadPromptedCalibration(launch, seen));
+  if (auto refused = PromptWithoutAnOwner(
+          asked,
+          prompts,
+          OwnerOf(ReadCalibrationOwnership(launch, line, seen)),
+          launch.game.filename().string(),
+          seen.why))
+    return refused;
+  return PromptedToolMissing(prompts);
 }
 
 } // namespace hm::application::amd

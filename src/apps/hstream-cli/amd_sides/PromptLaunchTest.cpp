@@ -1,10 +1,14 @@
 // What the AMD start-up reads of a calibration's prompts (PromptLaunch.h), on plain inputs: which values of
 // a variable ask, which prompts a launch is asked row by row, who owns the calibration a launch makes in each
-// of the configurator's ways, what is read of a resolved launch, and the words of the refusal. No game, no
-// launch and no device.
+// of the configurator's ways, what is read of a resolved launch, the words of the refusal, and the two tools
+// an answer can call for. No game, no launch and no device.
 // docs/gpu-backend-one-application-plan.md, unit 30f.
+#include <sys/stat.h>
+
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -46,6 +50,17 @@ std::string Shown(const LaunchPrompts& prompts) {
 bool Same(const LaunchPrompts& one, const LaunchPrompts& other) {
   return one.leveling == other.leveling && one.crop == other.crop && one.ice_before_crop == other.ice_before_crop &&
       one.mask == other.mask;
+}
+
+// The two tools' variables, each a path or nothing.
+void SetTools(const char* nona, const char* enblend) {
+  const std::pair<const char*, const char*> variables[] = {{"HM_NONA", nona}, {"HM_ENBLEND", enblend}};
+  for (const auto& [name, value] : variables) {
+    if (value)
+      setenv(name, value, 1);
+    else
+      unsetenv(name);
+  }
 }
 
 void SetVariables(const char* leveling, const char* crop, const char* paint) {
@@ -507,7 +522,9 @@ void TestTheRefusal() {
       !amd::PromptWithoutAnOwner(none, of_a_solve, CalibrationOwner::kNone, "a-game", "why"),
       "no variable asks, whatever the launch would be asked");
 
-  // Of a resolved launch: the environment, what the start-up sees, the owner.
+  // Of a resolved launch: the environment, what the start-up sees, the owner. The two tools an answer can
+  // call for are there: a program that is one.
+  SetTools("/bin/sh", "/bin/sh");
   const amd::ProgramLaunch fresh = Launch("{stitching: {mapping_backend: nona}}", "{}");
   amd::CalibratingLine line;
   SetVariables(nullptr, nullptr, nullptr);
@@ -591,6 +608,102 @@ void TestTheRefusal() {
       !amd::PromptedCalibrationNotOpened(Launch("{}", complete), line, Seen(false, true)),
       "the owner the line names opens it");
   SetVariables(nullptr, nullptr, nullptr);
+  SetTools(nullptr, nullptr);
+}
+
+// The two tools an operator's answer can call for, asked of a launch that is asked its leveling or its crop.
+void TestTheTools() {
+  namespace fs = std::filesystem;
+  const fs::path none = fs::temp_directory_path() / "prompt-launch-test-no-tool";
+  std::ofstream(none) << "#!/bin/sh\nexit 0\n";
+  chmod(none.c_str(), 0644);
+  const std::string no_tool = none.string();
+  const LaunchPrompts leveling{true, false, false, false}, crop{false, true, false, false},
+      of_a_solve{true, true, false, true}, ice{false, false, true, false}, mask{false, false, false, true}, nothing{};
+  const std::string tail =
+      " (an operator's answer can ask for the crop by the content, or for a geometry the in-process renderer "
+      "declines, and nona and enblend render both)";
+  SetTools("/bin/sh", "/bin/sh");
+  for (const LaunchPrompts& prompts : {leveling, crop, of_a_solve, ice, mask, nothing})
+    Expect(!amd::PromptedToolMissing(prompts), "both tools are found: " + Shown(prompts));
+  const struct {
+    const char* variable;
+    const char* nona;
+    const char* enblend;
+  } missing[] = {{"HM_NONA", no_tool.c_str(), "/bin/sh"}, {"HM_ENBLEND", "/bin/sh", no_tool.c_str()}};
+  for (const auto& tool : missing) {
+    SetTools(tool.nona, tool.enblend);
+    const std::string words = std::string("calibrating with a prompt without Hugin's tools: ") + tool.variable +
+        " is not executable: " + no_tool + tail;
+    for (const LaunchPrompts& prompts : {leveling, crop, of_a_solve}) {
+      const auto refused = amd::PromptedToolMissing(prompts);
+      Expect(
+          refused && *refused == words,
+          std::string(tool.variable) + " that is no program, a launch asked " + Shown(prompts) + ": " +
+              refused.value_or("it is opened"));
+    }
+    // A launch that is asked neither its leveling nor its crop is given no geometry by its operator.
+    for (const LaunchPrompts& prompts : {ice, mask, nothing})
+      Expect(
+          !amd::PromptedToolMissing(prompts),
+          std::string(tool.variable) + " that is no program, a launch asked " + Shown(prompts));
+  }
+  // Both missing: the first one is said.
+  SetTools(no_tool.c_str(), no_tool.c_str());
+  auto refused = amd::PromptedToolMissing(of_a_solve);
+  Expect(
+      refused && refused->find("HM_NONA is not executable") != std::string::npos &&
+          refused->find("HM_ENBLEND") == std::string::npos,
+      "both missing: " + refused.value_or("it is opened"));
+
+  // Of a resolved launch: asked behind the owner's refusal, and only of a launch that is asked a geometry.
+  const char* complete = "{hstream_ui: {stitching_calibration: {invalidation_id: an-owner, status: complete}}}";
+  const char* pending = "{hstream_ui: {stitching_calibration: {invalidation_id: an-owner, status: pending}}}";
+  amd::CalibratingLine line;
+  SetTools("/bin/sh", no_tool.c_str());
+  SetVariables("1", "1", "1");
+  refused = amd::PromptedCalibrationNotOpened(
+      Launch("{stitching: {mapping_backend: nona}}", pending), line, Seen(true, true));
+  Expect(
+      refused && refused->find("calibrating with a prompt without Hugin's tools: HM_ENBLEND is not executable") == 0,
+      "a solve under its owner, asked its leveling and its crop, with a tool missing: " +
+          refused.value_or("it is opened"));
+  refused =
+      amd::PromptedCalibrationNotOpened(Launch("{stitching: {mapping_backend: nona}}", "{}"), line, Seen(true, true));
+  Expect(
+      refused && refused->find("calibrating with a prompt and no owner: ") == 0,
+      "the owner is asked before the tools: " + refused.value_or("it is opened"));
+  Expect(
+      !amd::PromptedCalibrationNotOpened(
+          Launch("{stitching: {mapping_backend: nona}}", complete), line, Seen(false, true)),
+      "a mask alone under its owner is asked no geometry, and no tool");
+  Expect(
+      !amd::PromptedCalibrationNotOpened(
+          Launch("{stitching: {mapping_backend: opencv-magsac}}", pending), line, Seen(true, true)),
+      "a solve whose mapping is not Hugin's is asked neither its leveling nor its crop, and no tool");
+  SetVariables(nullptr, nullptr, "1");
+  Expect(
+      !amd::PromptedCalibrationNotOpened(
+          Launch("{stitching: {mapping_backend: nona}}", pending), line, Seen(true, true)),
+      "the paint's variable alone on a solve asks for no tool");
+  SetVariables(nullptr, "1", nullptr);
+  refused = amd::PromptedCalibrationNotOpened(
+      Launch("{stitching: {mapping_backend: nona}}", pending), line, Seen(true, true));
+  Expect(
+      refused && refused->find("HM_ENBLEND is not executable") != std::string::npos,
+      "the crop's variable alone on a solve asks for both: " + refused.value_or("it is opened"));
+  Expect(
+      !amd::PromptedCalibrationNotOpened(
+          Launch("{stitching: {mapping_backend: nona}}", pending), line, Seen(false, false)),
+      "a line that plays is asked for no tool");
+  SetVariables(nullptr, nullptr, nullptr);
+  Expect(
+      !amd::PromptedCalibrationNotOpened(
+          Launch("{stitching: {mapping_backend: nona}}", pending), line, Seen(true, true)),
+      "no variable: no tool is asked for");
+  SetTools(nullptr, nullptr);
+  std::error_code ignored;
+  fs::remove(none, ignored);
 }
 } // namespace
 
@@ -600,6 +713,7 @@ int main() {
   TestTheOwner();
   TestWhatIsRead();
   TestTheRefusal();
+  TestTheTools();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }
