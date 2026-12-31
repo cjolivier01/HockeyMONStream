@@ -227,7 +227,8 @@ std::optional<std::string> ReadLayoutFrameVariable() {
   return Variable(kLayoutFrameVariable);
 }
 
-std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool calibrates) {
+std::optional<std::string> LayoutFrameNotKept(
+    const std::optional<std::string>& variable, bool calibrates, bool turns) {
   if (!variable)
     return std::nullopt;
   const std::string what =
@@ -239,6 +240,8 @@ std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& 
     return what + ": its value is no absolute path of a directory";
   if (calibrates)
     return what + " on a launch that calibrates first";
+  if (turns)
+    return what + " on a launch that turns the saved output";
   return std::nullopt;
 }
 
@@ -300,7 +303,9 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     // A stitched playback reads no board, and the configurator resolves the reading settings of every line.
     return kApplications + std::string(readings.status().message());
   }
-  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.calibrates))
+  // A launch that retires the corners and calibrates nothing turns the saved output and makes no mask: the
+  // panorama's line alone at another rotation.
+  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.calibrates, line.retires_corners))
     return *frame;
   return TimelineDirectoryNotResolved(launch, hm::scoreboard::PausedLayoutFrame::Requested());
 }

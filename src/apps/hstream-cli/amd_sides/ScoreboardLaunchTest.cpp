@@ -452,6 +452,16 @@ void TheVariable() {
       amd::LayoutFrameNotKept(directory.string(), true) == what + " on a launch that calibrates first",
       "a directory, on a launch that calibrates: " + Text(amd::LayoutFrameNotKept(directory.string(), true)));
   Expect(amd::LayoutFrameNotKept("frames", true) == no_path, "the value is asked first");
+  // A launch that turns the saved output and calibrates nothing (unit 30c) has a sentence of its own; one
+  // that calibrates as well is told of the calibration.
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), false, true) == what + " on a launch that turns the saved output",
+      "a directory, on a launch that turns: " + Text(amd::LayoutFrameNotKept(directory.string(), false, true)));
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), true, true) == what + " on a launch that calibrates first",
+      "a directory, on a launch that calibrates and turns");
+  Expect(amd::LayoutFrameNotKept("frames", false, true) == no_path, "the value is asked first of a turn too");
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, false, true), "no variable, on a launch that turns");
   // As the variable is set.
   ClearEnvironment();
   Expect(!amd::ReadLayoutFrameVariable(), "not set");
@@ -733,7 +743,13 @@ void TheWholeQuestion() {
   amd::ScoreboardLine plays, panorama, calibrates, solves;
   panorama.calibration_only = true;
   calibrates.calibrates = true;
+  // A launch that makes its alignment, and Program's line of a launch that turns the saved output (unit
+  // 30c), which makes the mask again for the turned output: each calibrates and retires the corners.
   solves.calibrates = solves.retires_corners = true;
+  // The panorama's line alone at another rotation: it makes no mask, and the configurator has retired the
+  // corners all the same.
+  amd::ScoreboardLine turned_panorama = panorama;
+  turned_panorama.retires_corners = true;
   const std::string ends = "a launch that would end at its first picture: ";
   const std::string frame =
       "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR)";
@@ -858,11 +874,19 @@ void TheWholeQuestion() {
   Expect(said == frame + " on a launch that calibrates first", "on a launch that calibrates: " + Text(said));
   said = Whole({kShown}, solves);
   Expect(said == frame + " on a launch that calibrates first", "on a launch that solves: " + Text(said));
+  said = Whole({kShown}, turned_panorama);
+  Expect(
+      said == frame + " on a launch that turns the saved output",
+      "on the panorama alone at another rotation: " + Text(said));
   Set(kVariable, "frames");
   for (const amd::ScoreboardLine& line : {plays, panorama, calibrates}) {
     said = Whole({kShown}, line);
     Expect(said == frame + ": its value is no absolute path of a directory", "a relative value: " + Text(said));
   }
+  ClearEnvironment();
+  Expect(!Whole({kShown}, turned_panorama), "the panorama alone at another rotation, without the variable");
+  Expect(!amd::AsksAtTheFirstPicture(Resolved({kShown}), turned_panorama), "and it has no cropper to ask");
+  Set(kVariable, "frames");
   // The first picture's refusal comes before the variable's.
   SaveCorners("~");
   Set("HM_NO_SCOREBOARD", "1");

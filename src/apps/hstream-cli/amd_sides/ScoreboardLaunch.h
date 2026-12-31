@@ -37,8 +37,9 @@
 // The picture a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`): with the
 // variable the application pauses its pipeline at a pause of the process and keeps the board of the frame
 // its preview presents. A launch is opened with it where its value is an absolute path of a directory, on a
-// line the start-up sees play; a launch it sees calibrate keeps the refusal, and so does any other value,
-// though the application takes one that does not begin with `/` for no request at all.
+// line the start-up sees play; a launch it sees calibrate or turn the saved output keeps the refusal, and
+// so does any other value, though the application takes one that does not begin with `/` for no request at
+// all.
 //
 // The directory the readings' timeline is written to is the configurator's to resolve once the game is
 // claimed, for a launch that reads a board and for one the editor may give a layout: it is asked here first,
@@ -177,8 +178,11 @@ std::optional<std::string> ReadLayoutFrameVariable();
 
 // Why a launch with the layout's variable is not opened, as the words of a refusal; nothing where the
 // variable is not set, and nothing where its value is an absolute path of a directory on a launch the
-// start-up sees play. `calibrates`: the start-up sees the launch calibrate.
-std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool calibrates);
+// start-up sees play. `calibrates`: the start-up sees the launch calibrate. `turns`: it sees the launch
+// turn the saved output (unit 30c), which a launch that makes no mask does without calibrating; no launch
+// has played either with the variable.
+std::optional<std::string> LayoutFrameNotKept(
+    const std::optional<std::string>& variable, bool calibrates, bool turns = false);
 
 // Why the directory a launch's readings' timeline is written to does not resolve, as the words of a
 // refusal; nothing where it resolves and where the launch keeps none. The configurator resolves it once the
@@ -205,8 +209,9 @@ struct ScoreboardLine {
   bool calibration_only = false;
   // The start-up sees the launch calibrate.
   bool calibrates = false;
-  // The start-up sees the launch make its alignment: the corners the game has saved are retired with the
-  // output they were chosen on, and the launch is asked as one without them.
+  // The start-up sees the launch make its alignment or turn the saved output (unit 30c): the corners the
+  // game has saved are retired with the output they were chosen on, and the launch is asked as one without
+  // them.
   bool retires_corners = false;
   // The launch writes an archive or shows a preview.
   bool outputs = false;
