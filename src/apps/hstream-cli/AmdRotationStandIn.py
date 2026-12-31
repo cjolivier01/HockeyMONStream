@@ -351,6 +351,13 @@ class Launch:
     def prepare(self):
         """What the launch makes before it plays, and what it says of that."""
         angle = self.prepare_game()
+        # The launcher reserves the completed calibration of a saved game before its stitched playback, and
+        # its reservation binds one setting where the game does not hold it yet; the application binds none.
+        if self.panorama and not self.restarted and self.application == (self.fault == "panorama_binds"):
+            game = self.saved.read()
+            if not game.setdefault("stitching", {}).get("auto_input_lens_frozen"):
+                game["stitching"]["auto_input_lens_frozen"] = True
+                self.saved.write(game)
         # The launcher says the records of a calibration's end and of its playback for every stitched
         # playback, one that calibrated nothing included; the application says none for such a one.
         if self.panorama and not self.restarted and self.application == (self.fault == "stitched_restart_other"):
@@ -415,9 +422,9 @@ class Launch:
                             code="INVALID_ARGUMENT")
             if self.options.get("stitching.rink_mask_input.max_raw_bytes") == "0":
                 limits = "stitching.rink_mask_input requires positive byte limits"
-                if not self.application:
-                    # The launcher's reservation has written the one setting it binds, and its refusal behind
-                    # the reservation says the calibration's failure record.
+                if not self.application and not stitching.get("auto_input_lens_frozen"):
+                    # The launcher's reservation has written the one setting it binds, where the game did not
+                    # hold it yet; its refusal behind the reservation says the calibration's failure record.
                     stitching["auto_input_lens_frozen"] = True
                     self.saved.write(game)
                 if self.application == (self.fault == "reserved_other"):
@@ -646,7 +653,7 @@ class Playback:
             return False
         if self.launch.replays and angle != self.launch_angle and self.fault != "replay_turned":
             # A run that replays a recording produces the recording's output and no other.
-            self.refuse_epoch("FAILED_PRECONDITION: " + TURNED_UNDER_A_REPLAY)
+            self.refuse_epoch(TURNED_UNDER_A_REPLAY)
             if self.fault == "replay_ends":
                 self.failed = TURNED_UNDER_A_REPLAY
             return False

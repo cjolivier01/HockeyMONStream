@@ -1664,6 +1664,23 @@ def settled(game):
     return game.config.read_bytes(), game.mask.read_bytes() if game.mask.is_file() else None
 
 
+def left_as_it_was(run, before, changed):
+    """The saved game behind a launch that makes nothing of it: its mask, and its settings to the byte. A
+    program that reserves a completed calibration before its stitched playback, as the launcher does, has
+    bound the one setting its reservation binds, where the game did not hold it yet. `changed` is the
+    sentence that says the game is not as it was."""
+    game = run.game
+    config, mask = before
+    now = settled(game)
+    assert now[1] == mask, changed
+    if now[0] != config:
+        from AmdSavedRotationTest import leaves
+        was, has = leaves(yaml.safe_load(config)), leaves(game.saved())
+        differ = sorted(key for key in set(was) | set(has) if was.get(key) != has.get(key))
+        bound = {"stitching.auto_input_lens_frozen"} if run.answers["refused_first"]["reserved"] else set()
+        assert differ and set(differ) <= bound, (changed, differ)
+
+
 def another_angle(game, *taken):
     """A whole angle that is neither the saved mask's, nor the game's own, nor one of `taken`."""
     saved = game.saved()
@@ -1891,7 +1908,7 @@ def saved_panorama(run):
     assert summary and int(summary[1]) > 0 and int(summary[2]) == 0, (
         "the panorama at the saved rotation", same[-3000:])
     stitched_says(run, same, "the panorama at the saved rotation")
-    assert settled(game) == before, "The panorama at the saved rotation changed the saved game"
+    left_as_it_was(run, before, "The panorama at the saved rotation changed the saved game")
     run.write_corners()
     before = settled(game)
     angle = another_angle(game)
@@ -1903,7 +1920,7 @@ def saved_panorama(run):
     assert MASK_MADE not in other, "The panorama made a mask"
     stitched_says(run, other, "the panorama at another rotation")
     if answers["panorama"] == "leaves":
-        assert settled(game) == before, "The panorama at another rotation changed the saved game"
+        left_as_it_was(run, before, "The panorama at another rotation changed the saved game")
         return dict(angle=angle, answer="leaves")
     left = game.saved()
     assert "stitched_output_generation" not in left.get("rink", {}) and not game.mask.exists(), (
