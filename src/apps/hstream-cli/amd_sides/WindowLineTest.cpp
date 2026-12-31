@@ -103,8 +103,9 @@ void SaveWithKeptFrame(const Tree& tree, const std::string& id, const std::funct
 }
 
 void TheTables() {
-  // The two keys are lines of the playback's table, and of no other: a launch the start-up sees calibrate
-  // names neither.
+  // The two keys are lines of the playback's table, and of no other table of the calibration's own: a launch
+  // the start-up sees calibrate names them by the window's table of such a line (unit 30i,
+  // WindowCalibration.h), and a line that is none of the window's names neither.
   for (const char* key : {kMethod, kPrecision}) {
     Expect(amd::PlaybackMayName(key), std::string("a playback line may name ") + key);
     Expect(amd::CalibratingLineMayName(key), std::string("a line that may calibrate and plays may name ") + key);
@@ -117,9 +118,17 @@ void TheTables() {
   Expect(
       !amd::CalibratingLineNamesMore(launch),
       "a line that plays is not refused for naming the two: " + Text(amd::CalibratingLineNamesMore(launch)));
+  for (const amd::CalibratingLine& line : {Program(), Panorama()})
+    Expect(
+        !amd::CalibrationNamesOutsideItsTable(launch, line),
+        "a line of the window's that calibrates names the two: " +
+            Text(amd::CalibrationNamesOutsideItsTable(launch, line)));
+  amd::CalibratingLine retains = Panorama();
+  retains.materializes = true;
   Expect(
-      Says(amd::CalibrationNamesOutsideItsTable(launch), "calibrating: the launch's options or overlay name "),
-      "a launch that calibrates is refused for naming one: " + Text(amd::CalibrationNamesOutsideItsTable(launch)));
+      Says(amd::CalibrationNamesOutsideItsTable(launch, retains), "calibrating: the launch's options or overlay name "),
+      "a line that only retains a plan's frames is refused for naming one: " +
+          Text(amd::CalibrationNamesOutsideItsTable(launch, retains)));
   // Their other spellings stay what they were: no line of a table.
   for (const char* other :
        {"stitching.sync-method",
@@ -562,7 +571,8 @@ void TheLine(Tree& tree) {
   Expect(
       Says(asked(both, plays), "synchronizing the cameras again: "),
       "both: the method is said: " + Text(asked(both, plays)));
-  // A launch the start-up sees calibrate is its table's to refuse, and is not asked here.
+  // A launch the start-up sees calibrate is asked by the window's table of such a line (WindowCalibration.h),
+  // and is not asked here.
   for (const auto* options : {&method, &precision, &both})
     Expect(!asked(*options, calibrates), "a launch that calibrates is not asked: " + Text(asked(*options, calibrates)));
   // Nothing is written by any of it: the tree is as it was once the kept frame's file and the chapters'

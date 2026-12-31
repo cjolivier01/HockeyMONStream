@@ -637,6 +637,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/CalibrationPairs.h",
     "amd_sides/CalibrationRecord.h",
     "amd_sides/CalibrationLaunch.h",
+    "amd_sides/WindowCalibration.h",
     "amd_sides/DetectionBenchmark.h",
     "amd_sides/BenchmarkLaunch.h",
     "amd_sides/TurnedLaunch.h",
@@ -4114,6 +4115,37 @@ cc_test(
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan", "//src/libs/media:test_mp4"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What the start-up reads of the desktop's main window's settings on a launch it sees calibrate (unit 30i):
+# the second table of such a launch, its constant at the one value the window writes, each playing setting
+# as the application reads it, the configurator's statements the tone's reader writes a second time, and
+# where the closed table's questions ask it. A game that holds nothing; no launch and no GPU.
+cc_test(
+    name = "amd_window_calibration_test",
+    size = "small",
+    srcs = ["amd_sides/WindowCalibrationTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location //configs:baseline.yaml)",
+        "$(location //configs:ds_hockey_app_config.yaml)",
+        "$(location //configs:play_tracker_config.yaml)",
+        "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
+        "$(location //configs:config_infer_yolov8_hockey.yaml)",
+        "$(location configurator.cpp)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    # The configurator's source is read for the statements the tone's reader writes a second time.
+    data = [
+        "configurator.cpp",
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8_hockey.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+        "//configs:play_tracker_config.yaml",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
 # The passes of a calibration behind the stereo source element, on the device and without the application:

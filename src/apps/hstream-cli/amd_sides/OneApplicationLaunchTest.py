@@ -1779,14 +1779,32 @@ def main():
                     "a forced calibration with a first-frame mask into archives, with a projection named")
 
     # The kind closed by construction (unit 30a, CalibrationLaunch.h), by the built programs. A launch the
-    # start-up sees calibrate names only the settings its table opens: a forced line that names a section's
-    # switch is refused by the key. The sample application's timed remake is refused on every line. And a
-    # game under no owner that has lost every mapping file, whose settings still name a stitched output: the
+    # start-up sees calibrate names only the settings its tables open: a forced line that names the matcher's
+    # resolution is refused by the key, and one that switches the sound off by the window's constant, which
+    # a line names at 1 alone (unit 30i). The sample application's timed remake is refused on every line. And
+    # a game under no owner that has lost every mapping file, whose settings still name a stitched output: the
     # solve could not replace it. Each with everything as it was.
+    playback_refused(["--force-reconfigure", "--options=stitching.control_point_resolution=1k"],
+                     "calibrating: the launch's options or overlay name stitching.control_point_resolution, and a "
+                     "launch that calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+                     "a forced calibration that names a setting outside its tables", complete)
     playback_refused(["--force-reconfigure", "--options=pipeline.hmaudio.enable=0"],
-                     "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that "
-                     "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
-                     "a forced calibration that names a section's switch", complete)
+                     "a constant of the desktop's lines at another value: the launch's options or overlay name "
+                     "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
+                     "a forced calibration that switches the sound off", complete)
+    # The window's settings that a calibration reads (unit 30i): a memory profile that is none of the three is
+    # refused in the configurator's words, and a stitch at eight bits by the key, because the AMD launcher
+    # calibrates at ten whatever the key says. The first line also has the window's word of no label, which
+    # the parser makes a key of: the line is refused for its profile, so the label's key was a table's.
+    playback_refused(["--force-reconfigure", "--output-label=", "--options=runtime.gpu_memory_profile=tiny"],
+                     "calibrating with a setting that does not read: runtime.gpu_memory_profile must be auto, low, "
+                     "or standard (got 'tiny')",
+                     "a forced calibration under a memory profile that is none", complete)
+    playback_refused(["--force-reconfigure", "--options=pipeline.hmstitcher.properties.high-bit-depth=0"],
+                     "calibrating at eight bits: pipeline.hmstitcher.properties.high-bit-depth switches the stitch's "
+                     "ten bits off, and the application makes a calibration's stills and the frame its rink mask "
+                     "keeps at the stitch's precision; the AMD launcher calibrates at ten bits whatever the key says",
+                     "a forced calibration at eight bits", complete)
     # A line's sinks and sources are named by its two options alone: the application applies a line's other
     # options after it has switched the pipeline's sinks and sources by those two, so one that names a sink's
     # or a source's switch or type would make a sink or a source the start-up never saw. Refused by its name

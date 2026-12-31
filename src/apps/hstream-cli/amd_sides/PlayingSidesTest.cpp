@@ -5344,16 +5344,13 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         opened(stitched, "a stitched playback with the window's two settings under the layout's variable");
         unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
       }
-      // A launch the start-up sees calibrate names neither: its table is closed.
-      for (const char* key : {"stitching.sync_method=audio", "pipeline.hmstitcher.properties.high-bit-depth=auto"}) {
-        const std::string name = std::string(key).substr(0, std::string(key).find('='));
-        refused_for(
+      // A launch the start-up sees calibrate names both by the window's table of such a line (unit 30i,
+      // WindowCalibration.h): the method where the launch synchronizes by one a launch has synchronized by,
+      // the precision where the calibration is made at ten bits.
+      for (const char* key : {"stitching.sync_method=audio", "pipeline.hmstitcher.properties.high-bit-depth=auto"})
+        opened(
             with({"--force-reconfigure", std::string("--options=") + key}),
-            "calibrating: the launch's options or overlay name " + name +
-                ", and a launch that calibrates saved names only the settings its table opens "
-                "(kOpenCalibrationSettings)",
-            "a forced calibration that names " + name);
-      }
+            std::string("a forced calibration that names ") + key);
     }
     // The mask's frame time (unit 30a): another than the saved mask's makes the mask again, in passes of
     // their own where it is a time; the mask's own, named, makes nothing. A mask of the first frame is made
@@ -5650,6 +5647,19 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       }
       opened(with({"--force-reconfigure"}), "a forced panorama of the same game frames nothing");
       masked("");
+      // The main window names the framing on its line (unit 30i): the key is of the window's table on a
+      // launch that calibrates, and the same rule answers it. The game's own settings frame nothing here.
+      {
+        const std::string by_the_line = "--options=pipeline.ds-playtracker.private-properties.rink-camera-enable=1";
+        std::ofstream(game / "_hockeymon" / "rink-map.yaml") << "a map\n";
+        std::vector<std::string> again = program_with(first_frame);
+        again.push_back(by_the_line);
+        opened(again, "a mask made again by a line that frames the camera by its own word");
+        std::vector<std::string> forced = program;
+        forced.insert(forced.end(), {"--force-reconfigure", undrawn, by_the_line});
+        refused_for(forced, framed_over("--force-reconfigure"), "a forced line that frames the camera by its own word");
+        masked("");
+      }
     }
     // The review of a saved ice mask (unit 30f: the prompts). With the variable of the mask's review at exactly
     // 1, a saved mask that is not marked reviewed is one the application's configurator makes again under the
@@ -7966,26 +7976,83 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   }
   // THE KIND CLOSED BY CONSTRUCTION (CalibrationLaunch.h), as the start-up says each.
   {
-    // The closed table: a launch the start-up sees calibrate names only the settings its table opens. A
-    // forced line that switches the sound off is refused by the key; the same option on a line that plays
-    // is the wider rule's, which opens it.
+    // The closed table: a launch the start-up sees calibrate names only the settings its tables open. A
+    // forced line that names the matcher's resolution is refused by the key. The sound's switch is a constant
+    // of the window's lines (unit 30i): switched off on a forced line it is that constant at another value;
+    // the same option on a line that plays is the wider rule's, which opens it.
     WriteGame(game, kCompleteSettings);
     refused_for(
+        with({"--force-reconfigure", "--options=stitching.control_point_resolution=1k"}),
+        "calibrating: the launch's options or overlay name stitching.control_point_resolution, and a launch that "
+        "calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
+        "a forced line that names a setting outside its tables");
+    refused_for(
         with({"--force-reconfigure", "--options=pipeline.hmaudio.enable=0"}),
-        "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that calibrates "
-        "saved names only the settings its table opens (kOpenCalibrationSettings)",
-        "a forced line that names a section's switch");
+        "a constant of the desktop's lines at another value: the launch's options or overlay name "
+        "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
+        "a forced line that switches the sound off");
+    // The panorama's line, which the window's Restart Stage forces, may name the window's settings of both
+    // lines alone: a setting of Program's stages on it is a key of no table there. The same key on Program's
+    // forced line is the window's.
+    refused_for(
+        with({"--force-reconfigure", "--options=plot.plot_pose=false"}),
+        "calibrating: the launch's options or overlay name plot.plot_pose, and a launch that calibrates saved "
+        "names only the settings its table opens (kOpenCalibrationSettings)",
+        "a forced line of the panorama's that names a setting of Program's line alone");
+    opened(
+        {"p",
+         "-g",
+         "saved",
+         "--enable-sources=URI-MULTIPLE",
+         "--enable-sinks=FAKE",
+         "--force-reconfigure",
+         "--options=plot.plot_pose=false"},
+        "a forced line of Program's that names the same setting");
     // A forced line that also turns the saved output calibrates: it is asked in the calibration's name, and
     // the turn's own name is for a launch that turns and calibrates nothing.
     refused_for(
         with(
             {"--force-reconfigure",
              "--options=stitching.post_stitch_rotate_degrees=1.5",
-             "--options=pipeline.hmaudio.enable=0"}),
-        "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that calibrates "
-        "saved names only the settings its table opens (kOpenCalibrationSettings)",
-        "a forced line that turns and names a section's switch");
+             "--options=stitching.control_point_resolution=1k"}),
+        "calibrating: the launch's options or overlay name stitching.control_point_resolution, and a launch that "
+        "calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
+        "a forced line that turns and names a setting outside its tables");
     opened(with({"--options=pipeline.hmaudio.enable=0"}), "the same option on a line that plays");
+    // The window's settings that a calibration reads, at the values a launch was played with (unit 30i): the
+    // session's memory profile by each of its words, the cameras synchronized by each of the methods, and
+    // Hugin's own renderer. A word no reader takes is refused in the reader's sentence, and so is a stitch at
+    // eight bits, at which the AMD launcher makes no calibration.
+    for (const char* option :
+         {"runtime.gpu_memory_profile=low",
+          "runtime.gpu_memory_profile=standard",
+          "stitching.sync_method=imu",
+          "stitching.sync_method=auto",
+          "stitching.canvas_renderer=hugin"})
+      opened(
+          with({"--force-reconfigure", std::string("--options=") + option}),
+          std::string("a forced line that names ") + option);
+    // The window names the outputs' label on every line, by a word the parser makes the key of
+    // (`--output-label=`, also with no text): open on a line that calibrates, and read by the label's own
+    // normalizer where an option gives the key as it stands.
+    opened(with({"--force-reconfigure", "--output-label="}), "a forced line with the window's word of no label");
+    opened(with({"--force-reconfigure", "--output-label=first period"}), "a forced line under a label");
+    refused_for(
+        with({"--force-reconfigure", "--options=output.label=p/1"}),
+        "calibrating with a setting that does not read: Output label accepts only ASCII letters, numbers, spaces, "
+        "hyphens and underscores",
+        "a forced line whose label, by an option, is none");
+    refused_for(
+        with({"--force-reconfigure", "--options=runtime.gpu_memory_profile=tiny"}),
+        "calibrating with a setting that does not read: runtime.gpu_memory_profile must be auto, low, or standard "
+        "(got 'tiny')",
+        "a forced line under a memory profile that is none");
+    refused_for(
+        with({"--force-reconfigure", "--options=pipeline.hmstitcher.properties.high-bit-depth=0"}),
+        "calibrating at eight bits: pipeline.hmstitcher.properties.high-bit-depth switches the stitch's ten bits "
+        "off, and the application makes a calibration's stills and the frame its rink mask keeps at the stitch's "
+        "precision; the AMD launcher calibrates at ten bits whatever the key says",
+        "a forced line at eight bits");
     {
       // A solve whose matcher's model the stitching library neither has nor names an asset for: DeDoDe with
       // LightGlue, whose model is never fetched. The application would end such a launch behind the forced
