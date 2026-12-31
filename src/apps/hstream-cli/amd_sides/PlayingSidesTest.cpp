@@ -8105,6 +8105,30 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     game_with(eight, "ten", kBoxOff);
     plays("the box off over an eight-bit frame");
 
+    // ONE SWITCH (StitchPrecision.h). The sources' side reads the stitcher's precision from the stitcher's
+    // typed property, under both of its spellings, and the stitcher takes both among its private properties;
+    // the configurator decides the precision, and with it the cameras' format, the tone and the kept frame's
+    // format, by `pipeline.hmstitcher.properties.high-bit-depth` alone, over which it writes 1 or 0, which
+    // the side reads as ten bits and eight (WhatTheBuilderRefuses has the side's rows). So a launch whose
+    // settings name the switch any other way is refused by name, on both lines, before the game is claimed:
+    // the start-up and the side read one precision of every launch that is opened.
+    for (const auto& [other, settings] :
+         {std::pair<const char*, const char*>{
+              "pipeline.hmstitcher.properties.high_bit_depth",
+              "pipeline: {hmstitcher: {properties: {high_bit_depth: false}}}\n"},
+          {"pipeline.hmstitcher.private-properties.high-bit-depth",
+           "pipeline: {hmstitcher: {private-properties: {high-bit-depth: 0}}}\n"},
+          {"pipeline.hmstitcher.private-properties.high_bit_depth",
+           "pipeline: {hmstitcher: {private-properties: {high_bit_depth: ' 1'}}}\n"}}) {
+      const std::string words =
+          std::string("a stitch precision under another name than the configurator's: the launch's settings name ") +
+          other + ", which the stitcher or its bin reads as the stitcher's precision, and the configurator decides " +
+          "the precision by pipeline.hmstitcher.properties.high-bit-depth alone";
+      game_with(ten, "ten", settings);
+      refused_for(program, words, std::string("Program of a game whose settings name ") + other);
+      refused_for(with({}), words, std::string("the stitched playback of a game whose settings name ") + other);
+    }
+
     // A BOARD THAT IS READ, AT EIGHT BITS (unit 30d). The configurator gives a stitcher the board's saved
     // corners to leave untoned only on a high-bit stitch, whose tone is the stitcher's; at eight bits the tone
     // is the cropper's, behind the reader, the stitcher is given none and the reader reads every frame. So the

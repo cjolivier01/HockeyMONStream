@@ -437,6 +437,77 @@ void TheArchive(const Tree& tree) {
   Cameras(tree, true, true);
 }
 
+// A value at a dotted path of the settings.
+void Set(const YAML::Node& settings, const std::string& path, const std::string& value) {
+  YAML::Node node = settings;
+  size_t at = 0;
+  for (size_t dot = path.find('.'); dot != std::string::npos; dot = path.find('.', at)) {
+    node.reset(node[path.substr(at, dot - at)]);
+    at = dot + 1;
+  }
+  node[path.substr(at)] = value;
+}
+
+void TheSwitch(const Tree& tree) {
+  // ONE SWITCH. Under the configurator's key, what this reads of a value is what the configurator writes over
+  // the key, 1 for ten bits and 0 for eight, which is what the sources' side reads of the stitcher's switch.
+  Cameras(tree, true, true);
+  const std::pair<const char*, bool> values[] = {
+      {"1", true}, {"0", false}, {"true", true}, {"false", false}, {"TRUE", true}, {"False", false}};
+  for (const auto& [value, ten] : values) {
+    Save(tree, "", [&](YAML::Node& settings) { Set(settings, kPrecision, value); });
+    const auto precision = amd::PrecisionOfTheLaunch(Resolved({}));
+    Expect(
+        precision.ok() && precision->ten_bits && *precision->ten_bits == ten && precision->chapters == 0,
+        std::string("the game's switch at ") + value + " is " + (ten ? "ten" : "eight") + " bits");
+  }
+  // A value with a blank is no mode to the configurator, which ends the launch for it: no side is asked.
+  for (const char* blank : {" 1", "0 ", " true", "tr ue", " "}) {
+    Save(tree, "", [&](YAML::Node& settings) { Set(settings, kPrecision, blank); });
+    Expect(
+        !amd::PrecisionOfTheLaunch(Resolved({})).ok(),
+        std::string("a value with a blank names no mode: [") + blank + "]");
+  }
+  // The switch under another name, in a layer under the launch's own: refused by name on every line, a
+  // benchmark's too, whatever its value. The side would read it, or the stitcher would, and the configurator
+  // decides the cameras' format, the tone and the kept frame by its own key.
+  const auto asked = [](const amd::CalibratingLine& line, const std::vector<std::string>& options = {}) {
+    amd::SeenCalibration seen;
+    return amd::PrecisionNotPlayed(Resolved(options), line, &seen);
+  };
+  amd::CalibratingLine benchmark = Panorama();
+  benchmark.benchmark = true;
+  for (const char* other : amd::kOtherNamesOfTheStitchPrecision) {
+    const std::string words =
+        std::string("a stitch precision under another name than the configurator's: the launch's settings name ") +
+        other + ", which the stitcher or its bin reads as the stitcher's precision, and the configurator decides " +
+        "the precision by pipeline.hmstitcher.properties.high-bit-depth alone";
+    for (const char* value : {"0", "1", " 1", "perhaps"}) {
+      Save(tree, "", [&](YAML::Node& settings) { Set(settings, other, value); });
+      Expect(asked(Program()) == words, std::string(other) + "=" + value + " in the game: " + Text(asked(Program())));
+      Expect(asked(Panorama()) == words, std::string(other) + " on the panorama's line: " + Text(asked(Panorama())));
+      Expect(asked(benchmark) == words, std::string(other) + " on a benchmark's line: " + Text(asked(benchmark)));
+    }
+    // By the account's settings, a layer under the launch's own too.
+    Save(tree, "");
+    YAML::Node account;
+    Set(account, other, "0");
+    Write(tree.home / ".hstream" / "hstream.yaml", account);
+    Expect(asked(Program()) == words, std::string(other) + " in the account's settings: " + Text(asked(Program())));
+    Write(tree.home / ".hstream" / "hstream.yaml", YAML::Load("rink: {camera: {zoom_in_aggressiveness: 37}}"));
+    // By the launch's own options the name is its table's to refuse (ProgramLaunch.h, CalibrationLaunch.h):
+    // nothing is said of it here.
+    Expect(
+        !asked(Program(), {std::string(other) + "=0"}),
+        std::string(other) +
+            " by the line's own option is not this question's: " + Text(asked(Program(), {std::string(other) + "=0"})));
+  }
+  // The configurator's key itself is no other name.
+  Save(tree, "", Box(false));
+  Expect(!asked(Program()), "the configurator's own key is asked nothing here: " + Text(asked(Program())));
+  Save(tree, "");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -448,6 +519,7 @@ int main(int argc, char** argv) {
   TheMode(tree);
   TheKeptFrame(tree);
   TheArchive(tree);
+  TheSwitch(tree);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }

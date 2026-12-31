@@ -123,7 +123,9 @@ std::optional<std::string> StitchPrecisionIsNotTheKeptFrames(const ProgramLaunch
 // which the question above refuses. Nothing of the game is read.
 bool LaunchMovesTheStitchPrecision(const ProgramLaunch& launch);
 
-// The configurator's statements that the two functions above write a second time.
+// The configurator's statements that the two functions above write a second time, and the one that writes
+// the precision it decided over the stitcher's switch as 1 or 0: where the start-up's reading and the
+// sources' side's meet (StitchPrecision.h).
 inline constexpr const char* kStitchPrecisionStatements[] = {
     "add_mode_candidate(\"pipeline.hmstitcher.properties.high-bit-depth\", 2);",
     "add_mode_candidate(\"hstream_ui.camera_controls.Use_10_Bit_Grading\", 1);",
@@ -141,6 +143,7 @@ inline constexpr const char* kStitchPrecisionStatements[] = {
     "if (!depth.has_value() || *depth == 0) {",
     "decision.source_count > 0 && decision.unknown_source_count == 0 && decision.minimum_source_bit_depth >= 10;",
     "if (format.ok() && format->bit_depth > 0) {",
+    "stitcher_properties[\"high-bit-depth\"] = high_bit_depth ? 1 : 0;",
     "const int high_bit_depth = pipeline[\"hmstitcher\"][\"properties\"][\"high-bit-depth\"].as<int>();",
     "const std::string expected_format = high_bit_depth ? \"half4-bits\" : \"rgba8\";",
     "const bool changed = *retained_rink_mask_input_format_ != expected_format;",

@@ -53,10 +53,30 @@
 // header gives none) with the stitched archive: the configurator asks a decoder once the game is claimed,
 // and the sinks' side refuses an eight-bit panorama there, as before.
 //
+// ONE SWITCH. The sources' side reads the stitcher's precision too, once the game is claimed: the stitcher's
+// typed property as the stitcher's bin reads it (Sources.cpp, TenBitStitch: `high-bit-depth` or
+// `high_bit_depth` among the stitcher's properties, the last one said, read as the plugin properties' parser
+// reads a switch), and the stitcher itself takes the same two names among its private properties
+// (stitcher.cpp). The two readings meet in one statement of the configurator, which writes the precision it
+// decided over the stitcher's `high-bit-depth` as 1 or 0 (kStitchPrecisionStatements holds it to the
+// source): the mode this file reads is the mode that statement's value comes from, and 1 and 0 are what the
+// side reads as ten bits and eight. That holds while the configurator's key is the only name of the switch
+// in the stitcher's section, so a launch whose settings name it any other way is refused here by name, on
+// every line: no launch is opened whose start-up reads one precision and whose side would read another.
+// (A launch's own options and overlay are the tables' to refuse, key by key, and are.)
+//
 // What is written here a second time is the configurator's, as in WindowLine.h, whose reader of a mode
 // this uses: the two keys, the mode's words and the automatic decision.
 // docs/gpu-backend-one-application-plan.md, unit 30k.
 namespace hm::application::amd {
+
+// The names of the stitcher's precision that the configurator does not decide by and the stitcher's bin, the
+// sources' side or the stitcher reads all the same.
+inline constexpr const char* kOtherNamesOfTheStitchPrecision[] = {
+    "pipeline.hmstitcher.properties.high_bit_depth",
+    "pipeline.hmstitcher.private-properties.high-bit-depth",
+    "pipeline.hmstitcher.private-properties.high_bit_depth",
+};
 
 // The precision a launch stitches at.
 struct LaunchPrecision {
@@ -82,11 +102,13 @@ struct LaunchPrecision {
 // An error where the chosen key's value names no mode, in the configurator's words.
 absl::StatusOr<LaunchPrecision> PrecisionOfTheLaunch(const ProgramLaunch& launch);
 
-// What the start-up does with the precision of a launch that is no benchmark's. `seen` is what unit 30a's
-// reader saw of the launch's calibration; where the game's rink mask keeps a frame of another precision
-// than the launch's and nothing shows yet that the launch calibrates, it is made a launch that makes its
-// mask, in passes of their own, with why.
+// What the start-up does with the precision of a launch. `seen` is what unit 30a's reader saw of the
+// launch's calibration; where the game's rink mask keeps a frame of another precision than the launch's and
+// nothing shows yet that the launch calibrates, it is made a launch that makes its mask, in passes of their
+// own, with why. A benchmark's line is asked the first refusal alone.
 // Returns why the launch is not opened, as the words of a refusal:
+//   - "a stitch precision under another name than the configurator's: ..." where a layer under the launch's
+//     own names the switch by one of kOtherNamesOfTheStitchPrecision;
 //   - "a stitched archive from a panorama that is not the stitcher's ten-bit one (...)", the sinks' side's
 //     words, for an eight-bit stitch with the stitched archive among the line's sinks: the sentence the
 //     window's rule says of a line that names eight bits itself;

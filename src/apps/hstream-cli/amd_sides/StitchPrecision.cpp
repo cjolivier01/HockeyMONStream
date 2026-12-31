@@ -24,6 +24,9 @@ namespace {
 // The sink of the stitched archive, by the name the line's option takes.
 constexpr char kStitchedArchive[] = "ENCODE_STITCHED_FILE";
 
+// The rank of the leaves a launch names itself, by its options and its overlay (hm::config::RecordLeafRanks).
+constexpr int kLaunchRank = 3;
+
 // The key the configurator takes the mode from and its value: of the stitcher's key and the controls' key,
 // each where it holds a value, the one of the higher rank, and the stitcher's own where the ranks are equal
 // (Configurator::configure_source_bit_depth; WindowLine.h, ResolveStitchPrecisionMode). Nothing where
@@ -128,6 +131,19 @@ std::optional<std::string> PrecisionNotPlayed(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
     SeenCalibration* seen) {
+  // One switch (StitchPrecision.h): the stitcher's precision under a name the configurator does not decide
+  // by would set the stitcher, and what the sources' side reads of it, apart from the precision the
+  // configurator decides everything else by. A launch's own options and overlay are its tables' to refuse.
+  for (const char* other : kOtherNamesOfTheStitchPrecision) {
+    const hm::config::ProgramConfiguration& resolved = launch.Restored();
+    const auto rank = resolved.ranks.find(other);
+    if (rank != resolved.ranks.end() && rank->second >= kLaunchRank)
+      continue;
+    if (const auto named = get_node(resolved.values, other); named && named->IsDefined())
+      return std::string("a stitch precision under another name than the configurator's: the launch's settings name ") +
+          other + ", which the stitcher or its bin reads as the stitcher's precision, and the configurator decides " +
+          "the precision by " + kStitchPrecision + " alone";
+  }
   // A benchmark's graph is shaped by a function of its own, plays a saved calibration and makes no mask.
   if (line.benchmark)
     return std::nullopt;
