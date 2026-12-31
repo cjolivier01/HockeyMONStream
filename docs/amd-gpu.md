@@ -30,7 +30,10 @@ unpaced fakesink. `benchmark-detection` adds the MIGraphX detector to the paired
 readers and the saved stitcher and discards its detections, for each selected
 model at FP32 and FP16; BF16 and INT8 are TensorRT engines and are listed as
 not run. The three targets prefer NVIDIA on mixed hosts and detect AMD-only
-machines. See [stitching benchmark](stitching-benchmark.md),
+machines. With `BENCHMARK_ARGS=--shared-graph` each runs the shared
+application, `hstream-cli-one`, in the launcher's place
+([the one application's benchmarks](#the-one-applications-benchmarks)). See
+[stitching benchmark](stitching-benchmark.md),
 [decode benchmark](decode-benchmark.md) and
 [detection benchmark](detection-benchmark.md).
 
@@ -1492,7 +1495,10 @@ discards](#the-one-applications-stitched-playback), and from [unit
 in a preview](#the-one-applications-preview). From [unit
 30a](gpu-backend-one-application-plan.md#unit-30a-calibration-the-stages) it
 calibrates [a game it has to calibrate
-first](#a-calibration-in-the-one-application).
+first](#a-calibration-in-the-one-application). From [unit
+31c](gpu-backend-one-application-plan.md#unit-31c-the-benchmarks) it runs
+[the decode benchmark and the application's detection
+benchmark](#the-one-applications-benchmarks).
 
 ```sh
 bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-one
@@ -1509,9 +1515,10 @@ with the launcher's parser, runs a valid `--clean` or
 `--clean-from-control-points` with the launcher's cleaner, the text of
 `AmdCleanStitching.inc` that both programs include, without selecting a
 runtime, and selects the private runtimes for every other launch. A launch
-that is neither a question nor a cleanup, and neither of the two playbacks
-below, still ends there, before diagnostics, before GStreamer and before a game
-is claimed, with status 78 and one line:
+that is neither a question nor a cleanup, neither of the two playbacks below
+nor one of [the two benchmarks](#the-one-applications-benchmarks), still ends
+there, before diagnostics, before GStreamer and before a game is claimed, with
+status 78 and one line:
 `The AMD application does not yet support starting a launch: ARGUMENTS
 (hm::application::StartUp)`. Three one-question forms that `main` answers
 through a seam's function pass the start-up and are refused by that function.
@@ -1581,7 +1588,9 @@ there, so the stitcher's bin has no converter of its own. The sink is a
 The start-up lets the launch on only in a form both programs' option tables
 read alike (the playback's own options; a value that is a word of its own
 may not begin with a dash; the game, the sinks and the sources each named
-once; no rotation named), only into `FAKE` alone, only where both programs
+once; no rotation named), only into `FAKE` alone or under a window
+([below](#stitched-playback-under-a-window-in-the-one-application)), only
+where both programs
 would read the same structural file, which `HM_CONFIG_ROOT` naming another
 directory undoes, and only in an environment that asks for no managed run
 and names no runner of the launcher's (`HSTREAM_AMD_PROGRAM_RUNNER`). A game
@@ -1740,6 +1749,14 @@ once the first is gone. The cache is asked once in a pass that prepares a
 detector, which is once a launch today: every launch the one application
 plays has one such pass. The stitcher's
 output buffers are the launcher's, as in the stitched playback above.
+Program's size is the launcher's too, whatever the stitched canvas: model
+preparation writes the launcher's Program box, 3840 by 2160 as shipped, as
+the cropper's size in the place of the size the configurator made from the
+canvas, also under `no-crop` and for a box that is not 16 by 9, where the
+launcher maps the panorama, or the camera's 16 by 9 rectangle, onto the box
+each axis by itself. That holds on a line that names nothing in the
+cropper's own property maps, which the application's builder reads and
+the launcher does not read for a size.
 
 The start-up decides what it opens before the game is claimed, from a
 reading of the launch that writes nothing. A game the application has to
@@ -1760,12 +1777,13 @@ What differs from the launcher's Program into `FAKE`, and is kept:
 - `FAKE` is a plain discard sink, as NVIDIA's is. The launcher's discard
   output converts each picture and reads the sound, so the two programs' rates
   into `FAKE` are not one measure.
-- Program's size is the configurator's fitted inside the launcher's Program
-  box, 3840 by 2160 as shipped. The box is the launcher's: a number of
-  `video_out.output_width` or `output_height` stands in for the configured
-  one where a layer above it gives one, and one of the two alone takes the
-  other from the configured shape. A line on which the launcher's layers
-  and the resolved settings give two boxes is refused.
+- A line on which the launcher's layers and the resolved settings give two
+  boxes for Program is refused, where the launcher plays it by its layers.
+  The box is the launcher's: a number of `video_out.output_width` or
+  `output_height` stands in for the configured one where a layer above it
+  gives one, and one of the two alone takes the other from the configured
+  shape; model preparation reads it from the resolved settings, which have
+  no layers.
 - The stitcher's workspace is the memory profile's unless a launch chooses
   it, as in the stitched playback above: none on a card that reports more
   than 8 GiB, where the launcher has the compact one.
@@ -1951,18 +1969,26 @@ archive is the players' one, and with the moving boxes' switch the plain
 one, as in the launcher: the play tracker's own drawing is shown by a
 preview's Play layer alone.
 
-Refused by name at the start-up, before the game is claimed: a stitched
-playback with the render sink (`--stitching-calibration-only`), which the
-launcher plays and
-[unit 29b](gpu-backend-one-application-plan.md#unit-29b-stitched-playback-under-a-window)
-opens; beside a preview, a recording's replay and a camera planned over it,
-a managed run (for the telemetry alone or into archives) and a recording the
-launch makes itself, each of which the launcher plays and
-[unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview)
-opens, as it opens a camera framed by the rink map, a detector that passes
-frames by, the rink map on an archive and an archive at the launcher's
-bitrate key beside a preview
-([below](#the-rink-map-rink-framing-an-interval-and-the-launchers-bitrate-in-the-one-application));
+A preview that stands alone or beside archives plays what a line without it
+plays of a recording
+([unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview)):
+a recording the launch makes, a replay of a recording's tracks or of its
+detections, a camera planned over the replayed tracks, a managed run for the
+telemetry alone or into archives, and a recorded game played again under the
+finalizer. A seek sent into a run that records or replays is carried out by
+neither program: each refuses it in its own words. A desktop's launch whose
+own layer switches its recording off records nothing there either. Such a
+preview also plays the rink map on the archives, a camera framed by the rink
+map, a detector that passes frames by and an archive at the launcher's
+bitrate key
+([below](#the-rink-map-rink-framing-an-interval-and-the-launchers-bitrate-in-the-one-application)).
+
+Refused by name at the start-up, before the game is claimed: beside a
+preview and the sink that discards (`RENDER,FAKE`), a recording's replay, a
+managed run, a telemetry directory the launch names, a camera framed by the
+rink map and a detector that passes frames by, each of which the launcher
+plays and the desktop does not send
+([unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview));
 an `HSTREAM_AMD_PREVIEW_OFFSCREEN` that is neither 0 nor 1, a GL
 platform that is not EGL and, for a window the launch names, a window system
 that is not X11, each in the launcher's words. Refused as a launch: `--show`,
@@ -1970,7 +1996,10 @@ that is not X11, each in the launcher's words. Refused as a launch: `--show`,
 `--headless-render-video`, the desktop's channels without a window for
 Program, and a launch that is to leave a paused picture for the scoreboard's
 layout. A seek under a preview is
-[unit 29](gpu-backend-one-application-plan.md#unit-29-seek)'s.
+[unit 29](gpu-backend-one-application-plan.md#unit-29-seek)'s, and a stitched
+playback under a window
+[unit 29b](gpu-backend-one-application-plan.md#unit-29b-stitched-playback-under-a-window)'s:
+[below](#stitched-playback-under-a-window-in-the-one-application).
 
 `AmdPreviewCases.py` holds the launcher's preview cases as functions of a
 program and its role, with a table of what each program says where the
@@ -1982,7 +2011,7 @@ one application. They need a saved game as the lifecycle tests do, with its
 rink mask and, for the rink map's case, a reviewed rink map; a directory
 MIOpen can write; and take a model cache to keep between runs in
 `HSTREAM_AMD_TEST_MODEL_CACHE`. `amd_preview_outputs_graph_test` opens the
-three kinds of output on a Radeon with made-up pictures, and is in
+four kinds of output on a Radeon with made-up pictures, and is in
 `make test-amd-video`.
 
 #### A seek in the one application
@@ -2052,6 +2081,105 @@ on either backend. `amd_seek_steps_graph_test` replaces a real source
 through the nine steps on a Radeon (manual, in `make test-amd-video`). The
 preview's cases (`AmdPreviewCases.py`) seek under a window: `seek_render`,
 `seek_paced` and `desktop_seeks`, the desktop's own sequence of commands.
+
+#### Stitched playback under a window in the one application
+
+From
+[unit 29b](gpu-backend-one-application-plan.md#unit-29b-stitched-playback-under-a-window)
+`hstream-cli-one` plays a saved game's stitched playback under a window:
+
+```sh
+HSTREAM_AMD_PREVIEW_OFFSCREEN=1 \
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=RENDER \
+  --stitching-calibration-only \
+  --ui-preview-windows=stitched:1002,source0:1003,source1:1004 \
+  --ui-preview-active=stitched --render-realtime --start-time=60 -t=20
+```
+
+A launch that only stitches builds the application's graph without the
+stages that take the panorama for Program, so what an instance hands its
+sinks is the panorama, and its render sink is the stitched monitor: the
+launcher's own output for this stage
+(`VaProgramBridge::CreateStitchedMonitor`) behind the branch Program's
+preview has on a Program launch (`amd_sides/StitchedMonitor.h`). It shows
+the whole panorama with the brand mark at the size the desktop's preview
+budget allows, is opened as the launcher's paced output with
+`--render-realtime` and plays one camera's recorded track. Without
+`--ui-preview-windows` the launch has that one window, the preview's own or
+the one `--render-window-id` names.
+With it the monitor is the channel `stitched`, and each camera the desktop
+names a window for has its channel behind the sources. Such a launch has no
+Program, and no other Stitched is attached: Stitched's own channel takes the
+tracked panorama, which this stage does not make. The sink that discards
+may stand beside the render sink. The commands, the pause, the capture and
+the seek are the ones of [the preview](#the-one-applications-preview) and of
+[a seek](#a-seek-in-the-one-application), and what those sections say the
+application answers in its own way holds here too: the launch's channel
+under request 2, a selection or a capture in a launch without the desktop's
+channels, the key `p`, a seek's answer.
+
+What differs from the launcher's stitched playback under a window beside
+that, and is kept:
+
+- The launcher says the size of the monitor's picture before the run
+  (`HSTREAM_AMD_STITCHED_PREVIEW width=W height=H`). The application says no
+  such record: its monitor opens at the first panorama, and the channel's
+  `ready` names the size.
+- A capture of `main` under the desktop's channels is the render sink's
+  picture as the application reads it on NVIDIA, with no identity and no
+  receipt; the launcher answers it as it answers `stitched`. A capture of
+  `program`, which the stage has no channel for, is refused without a
+  reason, where the launcher says `This run has no preview of that channel`.
+- The layers' command in a launch without the desktop's channels is
+  `failed ... reason=preview-unavailable`; the launcher applies it.
+- The sink that discards beside the render sink is a branch of its own; the
+  launcher plays the monitor alone. Either reports every pair once.
+- The monitor is given the stage's stream, which is eight bits unless a
+  stitched archive is written, as on NVIDIA; the launcher asks its stitcher
+  for the ten-bit panorama. Either is one conversion of the stitcher's, and
+  the monitor fits either into the same ten-bit picture. The stitcher cuts
+  the eight-bit panorama where no tone is applied and rounds the ten-bit
+  one, so without a tone the application's picture is the launcher's less
+  one level in 45 to 47 of 100 samples, and never more than two levels off.
+  The plan's section has a capture of each program's monitor against its
+  camera frames, the two pictures' means with a tone and without, and one
+  pair compared sample by sample.
+- The desktop's Rink checkbox (`HSTREAM_UI_PREVIEW_RINK_MAP=1`) brings no map
+  on this line in either program, whatever its other variables hold, and
+  neither says a word of one: the monitor draws none.
+- The monitor's fit runs beside a stitch more often than in the launcher.
+  The launcher's stitcher hands its panorama to the monitor on its own
+  thread, so the fit is on the card before the next stitch; in the
+  application the panorama passes the two queues of the sinks' bin first.
+  On the Radeon RX 9060 XT, under Stitched's window with the fit by area,
+  the application's runs played 52.1 to 56.6 pairs a second where the
+  launcher's played 54.7 to 56.5, and into the sink that discards the two
+  played one rate; none of these is a counted reading. Nothing is changed
+  for it here: the plan's section has the readings, and it is a row of the
+  cutover's gate.
+
+Refused by name at the start-up, before the game is claimed: an archive
+beside the window where the line names it among its sinks, which the
+launcher's parser turns down too (an option of the line that switches an
+archive's section on is not seen: the plan's section has what such a launch
+does); a window for Program among the desktop's, which the launcher plays
+beside Stitched's window and has no channel for; a managed run, which the
+launcher refuses once its finalizer has made the manifest (`Archive
+publication requires a video sink`, or `Publication requires telemetry
+capture` for the telemetry alone); and the stitching benchmark with the
+render sink, which plays into the sink that discards alone. Refused as a
+launch: `--show` and `--show-scaled`, which the launcher plays, and the
+settings of a calibration that the desktop's own line names
+([unit 30](gpu-backend-one-application-plan.md#unit-30-calibration)).
+
+`AmdStitchedPreviewCases.py` holds the cases as functions of a program and
+its role: `amd_stitched_preview_lifecycle_test` plays them with the launcher
+and `amd_stitched_preview_one_test` with `hstream-cli-one` (both manual, on
+a Radeon, with what the preview's cases need), and
+`amd_stitched_preview_case_test` against a stand-in program without a
+device. `amd_preview_capture_one_test` captures the monitor's picture in its
+`calibration` case, and `amd_preview_outputs_graph_test` opens the monitor
+among its four kinds of output.
 
 #### A recording in the one application
 
@@ -2196,16 +2324,22 @@ are made, in the launcher's sentence. An archive whose bitrate the key does
 not decide keeps the application's own rule: its sink's bitrate, or the
 cameras' bits a pixel, held at the encoder's highest.
 
-On a line with the render sink each of the four is refused by its name,
-before the game is claimed, until
-[unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview):
-`a preview beside a camera framed by the rink map`, `a preview beside a
-detector that passes frames by`, `a preview beside the rink map on an
-archive` and `a preview beside an archive at the launcher's bitrate key`,
-each with its key and `with the render sink` in parentheses. A preview that
-has no archive to draw the map on, alone or beside the sink that discards,
-is opened with `output.rink-map` on, and so is a line whose key decides no
-archive's bitrate.
+On a line with the render sink each of the four is played as without it
+where the preview stands alone or beside archives
+([unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview)).
+Beside a preview and the sink that discards a framed camera and an interval
+are refused by name, before the game is claimed: `a preview and the sink
+that discards beside a camera framed by the rink map` and `a preview and the
+sink that discards beside a detector that passes frames by`, each with its
+key and `with RENDER and FAKE` in parentheses; the rink map and the key need
+an archive, which that line has not. A launch that draws the game's rink map
+on its archives and on its preview (the desktop's Rink checkbox) loads the
+map once: the preview's side takes the map the sinks' side loaded. What the
+launcher's resolver refuses of the rink map's settings (`output.rink-map`: a
+size, a position or a count of pool frames it does not take, a value that
+does not convert) is refused of every Program line before the game is
+claimed, in the launcher's words, whatever the line's sinks and with the map
+off too, as the launcher refuses it of every Program launch.
 
 The cases for these are seven more of `AmdRestCases.py`, played where a
 start gives it `--settings` and names none (`rink_map`,
@@ -2217,6 +2351,91 @@ Radeon against `hstream-cli-one` with the launcher beside it, and
 (both manual). Under one compiled detector and one bitrate the two programs'
 archives with the map, of a framed run and with an interval are equal by
 `amd_sides/ArchivePairs.py`, and their recordings are the same to the bit.
+
+The cases for the four beside a preview are ten of `AmdRestPreviewCases.py`,
+played where a start gives it `--settings` and names none: the seven above
+with a preview on every line, a launch with the map on its archive and on its
+preview whose loads of the map are counted, a preview alone beside a
+recording, and the two lines beside the sink that discards.
+`amd_rest_preview_settings_one_test` plays them on a Radeon against
+`hstream-cli-one` with the launcher beside it and
+`amd_rest_preview_settings_lifecycle_test` against the launcher (both manual);
+`amd_rest_preview_settings_case_test` holds them to a stand-in.
+
+#### The one application's benchmarks
+
+`hstream-cli-one` runs two benchmarks, and the benchmark drivers can measure
+it in the launcher's place.
+
+```sh
+hstream-cli-one --benchmark-decode GAME --seconds=20
+hstream-cli-one --benchmark-detection -g GAME --enable-sources=URI-MULTIPLE \
+  --enable-sinks=FAKE --time-limit=86400 \
+  --options=pipeline.primary-gie.config-file=CONFIGS/config_infer_yolov8m_hockey_roles_fp16.yaml
+make benchmark-detection GAME_ID=GAME GPU_TYPE=amd BENCHMARK_ARGS=--shared-graph
+```
+
+The decode benchmark is the one the launcher runs: the start-up selects the
+runtime, starts diagnostics, GStreamer and the selected runtime's VA plugin,
+and hands the command line to the shared benchmark
+([decode benchmark](decode-benchmark.md)). It claims no game and writes
+nothing into one.
+
+The detection benchmark is the application's, as on NVIDIA: the stitched
+playback with the MIGraphX detector on every stitched frame, into the sink
+that discards, and no stage that consumes a detection. The launch says what
+it measures in the launcher's record, the card it runs on, and at its end the
+frames that reached the sink and the objects the detector's component put on
+the frames that left the detector, a seek's runs together:
+
+```text
+HSTREAM_PIPELINE_MODE mode=detection-benchmark downstream-video-stages=disabled
+HSTREAM_DETECTION_BENCHMARK backend=amd source=va-stereo config=FILE precision=fp16 tiled=0 sink=discard model=ONNX
+HSTREAM_BENCHMARK_DEVICE name=NAME node=NODE
+HSTREAM_AMD_COMPLETE frames=N track-observations=0
+HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=N detections=M
+```
+
+It is another graph than the launcher's `--benchmark-detection`, which is a
+loop of the launcher's own over raw pairs: the two programs' numbers are not
+comparable.
+
+Where the two programs differ:
+
+- The line. The application's is a stitched playback's line with the
+  benchmark's flag in the stage's place: the cameras named
+  (`--enable-sources=URI-MULTIPLE`), the sink that discards alone, and a time
+  limit. The launcher's names no sources and takes a clip's end for a limit.
+- What is refused, and when. Before the game is claimed the application
+  refuses what the launcher's benchmark ends a launch for, in the launcher's
+  words (a rotated stitched output, stitching that is off, a replay of a
+  recording), and everything a stitched playback's line is refused for. A
+  detector AMD does not prepare ends the launch at model preparation, with
+  status 3 where the launcher's is 1, behind the claim: the game is left as
+  a playback leaves it, six paths of its state changed, with no claim.
+- The record's inference file. Named through a link of another name, it is
+  said by the name the launch's settings give it in the application's record
+  and by the link's target in the launcher's. For a file named by its own
+  name the two records are the same line.
+- The progress screen's option. The launcher's parser takes `--progress-ui`
+  on a benchmark's line and its benchmark draws no screen; the application's
+  line admits the option, and the application is handed it.
+- `--benchmark-stitching` is the launcher's. The application's stitching
+  benchmarks are its stitched playback, which the stitching driver's
+  streaming suite measures with `--shared-graph`, and the repeated pair
+  (`--benchmark-stitching-only`).
+- A plain stitched playback says no device record, and a benchmark's launch
+  does. The drivers read a run without the record by the host's one AMD
+  display device.
+
+`amd_detection_benchmark_test` holds the functions behind the two answers
+and the count without a device, `amd_sides_test` asks the two answers
+themselves of a file named from a directory, `amd_benchmark_text_test` holds
+the statements the start-up finishes the decode benchmark with, its handler
+of GLib's log, the VA plugin's file it hands that benchmark and the three
+refusals to the launcher's text, and the manual
+`decode_benchmark_one_test` runs the decode benchmark's hardware test against
+`hstream-cli-one` on a Radeon.
 
 #### A calibration in the one application
 
@@ -2361,12 +2580,20 @@ variable (`HSTREAM_RINK_LEVELING_FLOW`, `HSTREAM_PROJECTION_CROP_FLOW`,
 is not marked reviewed under the last of them: the application would make
 that mask again under the review's prompt, and the launcher opens its
 review; a scoreboard whose saved corners a new alignment would retire; and a
-turned output. One line never calibrates: the stitching benchmark
+turned output. Three lines never calibrate. The stitching benchmark
 (`--benchmark-stitching-only`) plays a saved calibration, so on a game the
 start-up sees calibrate it is refused by the game's name before the claim
 (`the stitching benchmark of a game that would be calibrated first: ...`);
 the configurator's own refusal of it, behind the claim and before it writes,
-stands behind that for what the start-up does not see.
+stands behind that for what the start-up does not see. The detection
+benchmark (`--benchmark-detection`) is refused the same way (`the detection
+benchmark of a game that would be calibrated first: ...`), and the
+configurator has no refusal of its own behind it. And the stitched playback
+under a window plays a saved calibration: with one of the calibration's four
+options its line is refused by the option's name (`calibrating under the
+stitched monitor: ...`), and a calibration the start-up sees on it, which is
+then made in the launch's own graph, is refused as a preview on such a graph
+is; the desktop's own line of a calibration is 30b.
 
 The run's two records are the playback's. The launcher says them of the
 playback that follows a calibration and never of the calibration, and the

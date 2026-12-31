@@ -142,9 +142,13 @@ struct CalibratingLine {
   std::optional<uint64_t> start_ns;
   // The owner the line names for the calibration (`--clean-expected-invalidation-id`), where it names one.
   std::optional<std::string> owner;
-  // The line is the stitching benchmark's (`--benchmark-stitching-only`), which plays a saved calibration:
-  // the application shapes its graph with a function of its own.
+  // The line is a benchmark's, the stitching benchmark's (`--benchmark-stitching-only`) or the detection
+  // benchmark's (`--benchmark-detection`), which plays a saved calibration: the application shapes its graph
+  // with a function of its own.
   bool benchmark = false;
+  // That benchmark is the detection benchmark, whose shaping is the stitching benchmark's with the detector
+  // on every frame.
+  bool detection = false;
 
   // A launch of Program makes the rink mask; one of the panorama alone where it is asked for it.
   bool MakesMask() const {
@@ -206,7 +210,9 @@ struct LaunchPipeline {
 // alone, Program's stages off by the application's own configure_stitching_calibration_pipeline
 // (StitchingCalibrationMode.h), or, for the stitching benchmark's line, by its
 // configure_stitching_benchmark_pipeline, which leaves the cameras, the stitcher and one sink that discards
-// and sets the sample's timed remake and its loop to nought. It is the graph the launch plays, and the one
+// and sets the sample's timed remake and its loop to nought, or, for the detection benchmark's, by its
+// configure_detection_benchmark_pipeline (DetectionBenchmark.h), which is that function and the detector on
+// every frame. It is the graph the launch plays, and the one
 // that calibrates where the mask is of the first frame or none is made. Where Program's line replays a
 // recording (`telemetry.reuse.mode`), the application switches the detector's section off once it has
 // opened the recording, and the tracker's too for a replay of tracks (PipelineApp.cpp, behind
@@ -272,7 +278,8 @@ absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const ProgramLaunch& lau
 // about what a line names reads the paths of the resolver's ranks or the document's values, which are the
 // settings too. A layer below the launch's own is no concern of this: it is in the document before the
 // sections are switched, and the start-up shapes the same document (PipelinesOf).
-// `benchmark` says that the line is the stitching benchmark's: where the application's own shaping of that
+// `benchmark` says that the line is a benchmark's, the stitching benchmark's or the detection benchmark's,
+// whose shaping goes through the stitching benchmark's whole: where the application's own shaping of that
 // line leaves every sink off but one that discards, a sink's `enable` and `type` are not asked, whichever
 // of the options and the overlay names them: the shaping sets both after everything of the launch
 // (PipelineMadeAgainOnATimer has the function and how it is asked). Nothing else of a sink is the
@@ -563,13 +570,15 @@ std::optional<std::string> SolveCannotReplaceTheSavedOutput(
 // refused by name, on every line, whichever layer names it, until a unit plays a timed remake. The AMD
 // launcher does not read the key and plays such a line.
 //
-// THE STITCHING BENCHMARK'S LINE (`benchmark`) is asked of its document as the application's own function
-// leaves it, here and in LineNamesItsSinksOrSources: the application shapes that line's pipeline after the
-// line's options (hm::pipeline_internal::configure_stitching_benchmark_pipeline, through
-// use_only_fake_sink: every `sink*` and `hmaudio*` section off, one sink that discards, the timed remake
-// and the loop at nought), so what it sets no setting of the launch has a say in. The start-up shapes its
-// copy of the document with that function itself: nothing of it is written a second time, and a change of
-// the function changes the answers here.
+// A BENCHMARK'S LINE (`benchmark`) is asked of its document as the application's own function leaves it,
+// here and in LineNamesItsSinksOrSources: the application shapes that line's pipeline after the line's
+// options (hm::pipeline_internal::configure_stitching_benchmark_pipeline, through use_only_fake_sink: every
+// `sink*` and `hmaudio*` section off, one sink that discards, the timed remake and the loop at nought), so
+// what it sets no setting of the launch has a say in. The start-up shapes its copy of the document with that
+// function itself: nothing of it is written a second time, and a change of the function changes the answers
+// here. The detection benchmark's own function (configure_detection_benchmark_pipeline) calls that one
+// whole and then switches the detector on: of the sinks and the timer it leaves what that one leaves, which
+// amd_calibration_launch_test holds.
 std::optional<std::string> PipelineMadeAgainOnATimer(const ProgramLaunch& launch, bool benchmark = false);
 
 // Why the panorama's line is not opened for what it says of a recording, as the words of a refusal; nothing

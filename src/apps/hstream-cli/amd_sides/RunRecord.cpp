@@ -19,9 +19,12 @@ std::atomic<uint64_t> pictures{0};
 // The pictures of the runs of pairs before the last seek.
 std::atomic<uint64_t> earlier{0};
 std::atomic<uint64_t> observations{0};
+std::atomic<uint64_t> detections{0};
 std::atomic<bool> ended{false};
 // Whether the run's records are said: not for a graph that prepares a calibration and is retired for it.
 std::atomic<bool> said{true};
+// The launch's, not a run's: no run's beginning takes it back.
+std::atomic<bool> detections_reported{false};
 } // namespace
 
 void Begin(std::function<std::optional<FirstPair>()> asked, bool says) {
@@ -34,6 +37,7 @@ void Begin(std::function<std::optional<FirstPair>()> asked, bool says) {
   pictures.store(0);
   earlier.store(0);
   observations.store(0);
+  detections.store(0);
   ended.store(false);
 }
 
@@ -111,12 +115,30 @@ void EndOut() {
   ended.store(true);
 }
 
+void Detections(uint64_t more) {
+  detections.fetch_add(more);
+}
+
+void ReportDetections() {
+  detections_reported.store(true);
+}
+
+bool DetectionsReported() {
+  return detections_reported.load();
+}
+
 void SayComplete(bool ended_well) {
-  if (ended.exchange(false) && ended_well && said.load())
+  if (ended.exchange(false) && ended_well && said.load()) {
     g_print(
         "HSTREAM_AMD_COMPLETE frames=%" G_GUINT64_FORMAT " track-observations=%" G_GUINT64_FORMAT "\n",
         earlier.load() + pictures.load(),
         observations.load());
+    if (detections_reported.load())
+      g_print(
+          "HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=%" G_GUINT64_FORMAT " detections=%" G_GUINT64_FORMAT "\n",
+          earlier.load() + pictures.load(),
+          detections.load());
+  }
   std::lock_guard lock(mutex);
   first_pair = nullptr;
 }

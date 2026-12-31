@@ -80,7 +80,9 @@
 //
 // Program's channel is the render sink's branch of the sinks' bin, which makes the element, fills it, and
 // owns the output: the bin opens it with its other outputs, keeps the stream's end back for it and gives
-// it up. The output is lent to the channel while it stands.
+// it up. The output is lent to the channel while it stands. On a launch that only stitches (unit 29b) the
+// render sink's branch is the stitched monitor's channel, `stitched`: made, filled, owned and lent in the
+// same way, and what is said here of Program's channel as the lent one is said of it too.
 //
 // Two things pause an output, and it stays paused while either holds. One is the process's pause, which the
 // desktop asks for before it stops the process (RunPause.h): Stitched's and a camera's channel take it
@@ -108,7 +110,7 @@
 // and the end of its flush at the channel's entry is the old place's, and the output is not let finish
 // by it when the element goes down. An output that has had the stream's end before the seek cannot begin
 // it, and the seek does not begin (PreviewChannelSeekParty).
-// docs/gpu-backend-one-application-plan.md, units 28 and 29.
+// docs/gpu-backend-one-application-plan.md, units 28, 29 and 29b.
 namespace hm::application::amd {
 
 // What a preview's window draws have done (VaProgramSink::PreviewDrawn).
@@ -199,11 +201,12 @@ struct PreviewChannelParts {
 
 // Stitched's or a camera's channel, whole, with the pad `sink`: named `stitched_gpu_preview_sink` or
 // `source<N>_gpu_preview_sink`. A floating reference, or null where it could not be made: for Program's
-// channel, without an opener or without a count of events.
+// channel or the stitched monitor's, without an opener or without a count of events.
 GstElement* MakePreviewChannel(PreviewChannelParts parts);
 
-// Program's channel: a bin of the channel's class named `name` and nothing in it, for the sinks' bin to
-// fill as it fills a branch. A floating reference, or null for a channel that is not Program's.
+// The render sink's channel, Program's or the stitched monitor's: a bin of the channel's class named `name`
+// and nothing in it, for the sinks' bin to fill as it fills a branch. A floating reference, or null for a
+// channel that is neither.
 GstElement* NewProgramPreviewChannel(const char* name, PreviewChannelParts parts);
 
 // Which channel `element` is; nothing for an element that is no channel of this class.

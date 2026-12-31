@@ -48,6 +48,7 @@
 #include "hstream/src/libs/stitching/Synchronization.h"
 #include "hstream/src/libs/tracking/LookAheadCamera.h"
 #include "src/apps/hstream-cli/ChapterLengths.h"
+#include "src/apps/hstream-cli/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/StitchFrameTimePlan.h"
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
@@ -387,7 +388,9 @@ absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const YAML::Node& docume
     if (own["hmstitcher"].IsMap())
       own["hmstitcher"]["enable"] = 1;
     if (line.calibration_only) {
-      if (line.benchmark)
+      if (line.benchmark && line.detection)
+        hm::pipeline_internal::configure_detection_benchmark_pipeline(own);
+      else if (line.benchmark)
         hm::pipeline_internal::configure_stitching_benchmark_pipeline(own);
       else
         hm::pipeline_internal::configure_stitching_calibration_pipeline(own, line.with_mask);

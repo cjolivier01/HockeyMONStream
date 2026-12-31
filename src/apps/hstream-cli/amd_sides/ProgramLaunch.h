@@ -109,7 +109,9 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
 // layout's file, and hm::program::ResolveProgramScoreboardConfig; four corners at nought with no layout
 // are no scoreboard); and "sizing Program as the AMD launcher does: ..." where the launcher's size of
 // Program, by its own resolver and the launch's layers, is not the one the application's step gives from
-// the resolved document (ProgramSize.h).
+// the resolved document (ProgramSize.h). Last, what the launcher's resolver refuses of the rink map's settings
+// (`output.rink-map`), in the launcher's words: the launcher resolves them for every Program launch, whatever
+// its sinks and with the map off too, so every Program line is asked here, and no reading behind this asks again.
 //
 // `into_archives` says that the line writes archives (unit 26). Two forms of a scoreboard in use are played
 // there, each and both: a reading layout in use, and saved corners at which the board is drawn. A run that
@@ -312,7 +314,8 @@ bool PlaybackMayName(const std::string& path);
 // of a refusal; nothing where it writes them (unit 26). `sinks` are the line's, by the names its option takes.
 //
 // The rink map on an archive is drawn (unit 31b, ArchiveRinkMap.h): each archive's output is given the map,
-// as the launcher's is. Settings of it that do not resolve are refused in the resolver's words.
+// as the launcher's is. Settings of it that the launcher's resolver refuses are refused before this is asked,
+// for every line (ProgramLaunchNotPlayed).
 //
 // A container or a profile that a layer above the baseline names for the sink of one of the line's
 // archives and that the AMD outputs do not write: a container other than MP4, and a profile other than
@@ -344,21 +347,5 @@ std::optional<std::string> ProgramArchivesNotWritten(const ProgramLaunch& launch
 // source (`source-id`, `link-to-demux`), and are passed over: an AMD launch has one device
 // (runtime.amd.gpu_id), one source, and draws into the desktop's window or into none.
 std::optional<std::string> ProgramPreviewNotShown(const ProgramLaunch& launch);
-
-// Why the one application does not play what a resolved Program launch has to do with a recording beside a
-// preview, as the words of a refusal; nothing where the launch has nothing of that kind. `game_id` is the
-// line's and `into_archives` whether the line writes archives. Asked for a line that has the render sink,
-// after RecordingLaunchNotPlayed has said what the AMD launcher refuses of the same launch.
-//
-// What a launch asks of a recording is played by a line without the render sink (RecordingLaunch.h), and a
-// preview by a line that asks none of it: no launch has played the two together. Refused by name, each until
-// a unit plays it (unit 31e of the plan): a recording's replay, and with it a camera planned over one; a
-// managed run (`HSTREAM_JOB_MANIFEST`, where it names a manifest), for the telemetry alone or beside
-// archives; and a recording the launch makes itself, where the AMD launcher's resolver gives it a directory.
-// The AMD launcher plays each of them.
-std::optional<std::string> RecordingNotPlayedBesideAPreview(
-    const ProgramLaunch& launch,
-    const std::string& game_id,
-    bool into_archives);
 
 } // namespace hm::application::amd

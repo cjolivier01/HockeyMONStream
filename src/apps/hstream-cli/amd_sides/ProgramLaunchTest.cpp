@@ -689,6 +689,17 @@ int main(int argc, char** argv) {
                 "analytics; disable pipeline.player-analytics.pose.enable"),
         "what the launcher's admission refuses is refused in its words: " + Said(said));
   }
+  // A Program launch with one of the stages that take the panorama switched off by a layer, the cropper
+  // among them, is one the launcher's admission refuses: no such launch goes on, so no stage of the one
+  // application has a part of Program's stages and not the rest. (The stage that only stitches has none of
+  // them, by its line: there the render sink is the stitched monitor, StitchedMonitor.h, unit 29b.)
+  for (const char* stage : {"hmplaycropper", "ds-playtracker", "ds-fieldmask", "tracker", "primary-gie"}) {
+    const std::string path = std::string("pipeline.") + stage + ".enable";
+    const auto said = said_of({path + "=0"});
+    Expect(
+        said == "what the AMD launcher's admission refuses: AMD Program currently requires " + path + "=1",
+        std::string("Program without ") + stage + " is refused in the admission's words: " + Said(said));
+  }
   // What the launcher's shared graph plays and the one application has not been shown to play yet: a
   // rotated stitched output, whose row is below. The diagnostic drawings are played since unit 28, a
   // detector's interval and a camera framed by the rink map since unit 31b.
@@ -785,8 +796,8 @@ int main(int argc, char** argv) {
   }
   {
     // The archives of a launch the one application plays (unit 26): written, with the rink map on them too
-    // (unit 31b), which each archive's output draws; settings of the map that do not resolve are the
-    // resolver's own refusal.
+    // (unit 31b), which each archive's output draws. Settings of the map that the launcher's resolver refuses
+    // are refused of every line by the reading before this one, and this one does not read them.
     const std::set<std::string> program{"ENCODE_FILE"}, copy{"ENCODE_PROGRAM_4K_FILE"};
     const std::set<std::string> four{
         "ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_STITCHED_FILE"};
@@ -800,12 +811,38 @@ int main(int argc, char** argv) {
     const auto mapped = written_of({"output.rink-map.enable=true"}, four);
     Expect(!mapped, "the archives of a launch with the rink map on them are written: " + Said(mapped));
     const auto unsized = written_of({"output.rink-map.size=huge"}, four);
+    Expect(!unsized, "the map's settings are not read by the archives' reading: " + Said(unsized));
+    // The rink map's settings (`output.rink-map`) in the reading every Program line passes: the launcher
+    // resolves them for every launch, whatever its sinks and with the map off too, and what its resolver
+    // refuses is refused in the launcher's words.
+    const std::string refuses = "a Program launch the AMD launcher refuses: ";
+    const std::string invalid = refuses + "Invalid output.rink-map size, position or pool-frames (2..32)";
+    const std::string on = "output.rink-map.enable=true";
+    for (const auto& [option, what] : std::initializer_list<std::pair<const char*, const char*>>{
+             {"output.rink-map.size=huge", "a size"},
+             {"output.rink-map.position=centre", "a position"},
+             {"output.rink-map.pool-frames=1", "a count of pool frames below two"},
+             {"output.rink-map.pool-frames=33", "a count of pool frames above thirty-two"}}) {
+      const std::string of = std::string(what) + " the map's resolver does not take";
+      Expect(said_of({on, option}) == invalid, of + ": " + Said(said_of({on, option})));
+      const auto off = said_of({"output.rink-map.enable=false", option});
+      Expect(off == invalid, of + ", with the map off: " + Said(off));
+      Expect(said_of({option}) == invalid, of + ", with the map not named: " + Said(said_of({option})));
+    }
+    const auto unconverted = said_of({"output.rink-map.enable=perhaps"});
     Expect(
-        unsized ==
-            std::string(
-                "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
-                "pool-frames (2..32)"),
-        "a rink map that does not resolve is refused in the resolver's words: " + Said(unsized));
+        unconverted && unconverted->rfind(refuses + "Missing or invalid output.rink-map settings: ", 0) == 0,
+        "a switch of the map that does not convert is the resolver's refusal: " + Said(unconverted));
+    for (const char* option :
+         {"output.rink-map.size=icon",
+          "output.rink-map.size=large",
+          "output.rink-map.position=lower-left",
+          "output.rink-map.pool-frames=2",
+          "output.rink-map.pool-frames=32"})
+      Expect(
+          !said_of({on, option}),
+          std::string("settings the map's resolver takes are played: ") + option + ": " + Said(said_of({on, option})));
+    Expect(!said_of({on}), "and the map on with the settings the baseline has: " + Said(said_of({on})));
 
     // The launcher's own bitrate, `runtime.amd.output.bitrate_kbps` (unit 31b): a line that names it is
     // written, and the number the launcher writes an archive at, where the key decides it, is kept for the
@@ -1228,6 +1265,26 @@ int main(int argc, char** argv) {
       return (theirs.ok() ? std::to_string(theirs->width) + "x" + std::to_string(theirs->height) : "refused") + " | " +
           (mine.ok() ? std::to_string(mine->width) + "x" + std::to_string(mine->height) : "refused");
     };
+    // What the step itself writes for a launch (FitProgramSize, unit 25d): the box of the launch's resolved
+    // document in place of the configurator's size, whatever the canvas. Asked with the configurator's own
+    // size for a canvas whose Program is over the shipped box and is not 16 by 9 to the pixel (4200 high:
+    // 7466 by 4200) and for one under it (2000 high: 3554 by 2000), as `one and other`.
+    const auto stepped = [&](const std::vector<std::string>& options) -> std::string {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      if (!launch.ok())
+        return launch.status().ToString();
+      std::string said;
+      for (const char* written :
+           {"output-width: \"7466\", output-height: \"4200\"", "output-width: \"3554\", output-height: \"2000\""}) {
+        YAML::Node pipeline = YAML::Load(std::string("hmplaycropper: {enable: 1, ") + written + "}");
+        const absl::Status status = amd::FitProgramSize(launch->configuration.values, pipeline);
+        const YAML::Node cropper = pipeline["hmplaycropper"];
+        said += std::string(said.empty() ? "" : " and ") +
+            (status.ok() ? cropper["output-width"].Scalar() + "x" + cropper["output-height"].Scalar()
+                         : std::string(status.message()));
+      }
+      return said;
+    };
     const auto configured = amd::ResolveProgramLaunch(Launch("game"));
     const YAML::Node output =
         configured.ok() ? configured->configuration.values["runtime"]["amd"]["output"] : YAML::Node();
@@ -1235,6 +1292,9 @@ int main(int argc, char** argv) {
     Expect(width > 0 && height > 0 && width * 9 == height * 16, "the baseline's Program size is 16 by 9");
     const std::string shipped = std::to_string(width) + "x" + std::to_string(height);
     Expect(sizes({}) == shipped + " | " + shipped, "a launch that names no size: " + sizes({}));
+    Expect(
+        stepped({}) == shipped + " and " + shipped,
+        "and the step writes that size on a canvas over the box and on one under it: " + stepped({}));
     struct Sized {
       std::vector<std::string> options;
       const char* size;
@@ -1252,6 +1312,11 @@ int main(int argc, char** argv) {
           sizes(sized.options) == both,
           sized.options.front() + ": the launcher's size and the step's: " + sizes(sized.options));
       Expect(!said_of(sized.options), sized.options.front() + ": the line plays: " + Said(said_of(sized.options)));
+      // A line that plays is sized by the step as the launcher sizes it, whatever the box's shape and
+      // whichever of the box and the canvas's Program is the larger.
+      Expect(
+          stepped(sized.options) == std::string(sized.size) + " and " + sized.size,
+          sized.options.front() + ": the step writes the launcher's size: " + stepped(sized.options));
     }
     // The layers say otherwise: the game's own two numbers under an option that names the configured size.
     // The launcher takes the option's; the document shows two numbers of `video_out`.

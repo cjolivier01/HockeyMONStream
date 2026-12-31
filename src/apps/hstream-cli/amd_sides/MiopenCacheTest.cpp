@@ -137,14 +137,15 @@ void TestWhatCanBeWritten(const fs::path& scratch) {
         "a version's directory that cannot be listed: " + Why(versions));
     chmod((versions / "3.6.2.8faffed0f").c_str(), 0700);
     // A directory that is not named as a version is not MIOpen's: what it holds is not looked at. A name
-    // with a part that holds no digit, or with another mark than a dot between its parts, is none.
+    // with a part that holds no digit, the third as much as the first two, or with another mark than a dot
+    // between its parts, is none.
     chmod((versions / "another" / "gfx1200_16.ukdb").c_str(), 0400);
-    for (const char* name : {".1.2", "3..1", "3x6x2"})
+    for (const char* name : {".1.2", "3..1", "3x6x2", "3.6.x"})
       fs::create_directories(versions / name);
-    for (const char* name : {"another", "3.x.1", "12.0", ".1.2", "3..1", "3x6x2"})
+    for (const char* name : {"another", "3.x.1", "12.0", ".1.2", "3..1", "3x6x2", "3.6.x"})
       chmod((versions / name).c_str(), 0500);
     Expect(Why(versions) == "it can", "directories of other names are not looked into: " + Why(versions));
-    for (const char* name : {"another", "3.x.1", "12.0", ".1.2", "3..1", "3x6x2"})
+    for (const char* name : {"another", "3.x.1", "12.0", ".1.2", "3..1", "3x6x2", "3.6.x"})
       chmod((versions / name).c_str(), 0700);
     // A version's name with nothing behind its third number, and a file of such a name.
     fs::create_directories(versions / "3.6.2");

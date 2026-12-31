@@ -47,6 +47,10 @@ HSTREAM_AMD_TEST_LOGS, a directory, what each launch printed is kept there, a fi
 
 amd_rest_case_test plays every one of the eight against a stand-in program (AmdRestStandIn.py), and
 amd_rest_settings_case_test every one of the seven: no GPU.
+
+AmdRestPreviewCases.py plays these launches beside a preview, with the helpers of this file: where a case
+or a helper here takes `beside`, that is its preview (the words of its line, its environment, its sinks and
+what is held of what it shows).
 """
 
 import contextlib
@@ -173,6 +177,8 @@ ARCHIVE_RECORD = re.compile(r"^HSTREAM_AMD_ARCHIVE sink=\d+ width=\d+ height=\d+
 LAUNCHERS_BITRATE = "--options=runtime.amd.output.bitrate_kbps="
 # The word a run that planned its camera is published under (docs/output-labels.md).
 PLANNED_LABEL = "lookahead"
+
+
 REPLAY_RECORD = re.compile(r"^HSTREAM_TELEMETRY_REPLAY mode=(tracks|detections) run=([0-9a-f-]{36})$")
 PLANNED_RECORD = re.compile(r"^HSTREAM_LOOK_AHEAD_CAMERA status=planned run=([0-9a-f-]{36}) ms=\d+$")
 # The seek a replay is sent, half a second into the run, and its generation.
@@ -288,6 +294,10 @@ class Context:
             self, one, other, kinds))
         self.compiles = compiles
         self.lost_frames = lost_frames
+        # A preview that every launch of a case stands beside (AmdRestPreviewCases.py sets one for the cases
+        # it plays), or nothing: it gives a line its sinks and its words and a launch its environment, and
+        # says what is held of what a launch that played to its end showed.
+        self.beside = None
 
 
 class Case:
@@ -300,12 +310,17 @@ class Case:
         self.game = self.root / context.game
         self.before = harness.saved_state(self.root, context.game)
         self.kept = 0
+        # Which program made each launch, for what is held of a launch by its role.
+        self.roles = {}
 
     def line(self, cli, sinks, *more, start=True):
         context = self.context
-        return [cli, "-g", context.game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
+        beside = context.beside
+        return [cli, "-g", context.game, "--enable-sources=URI-MULTIPLE",
+                "--enable-sinks=" + (beside.sinks(sinks) if beside else sinks),
                 *(["--start-time=" + context.start] if start else []), lifecycle().PROGRAM_FAKE_DETECTOR,
-                "--options=runtime.amd.model_cache.directory=" + str(context.cache), *more]
+                "--options=runtime.amd.model_cache.directory=" + str(context.cache), *more,
+                *(beside.words if beside else [])]
 
     def environment(self, application, more=None):
         env = lifecycle().clean_environment()
@@ -320,7 +335,13 @@ class Case:
 
     def launch(self, args, steps=(), application=None, env=None):
         application = self.context.application if application is None else application
+        if self.context.beside:
+            env = self.context.beside.env(self, env)
+        began = time.monotonic()
         run = launches().play(args, self.environment(application, env), steps, self.context.patience)
+        # How long the launch lasted, from just before it was started until it had ended and been read.
+        self.lasted = time.monotonic() - began
+        self.roles[id(run)] = "one" if application else "launcher"
         self.keep(text_of(run), "one" if application else "launcher")
         return run
 
@@ -362,13 +383,17 @@ class Case:
         times = [moment for _, moment in frames]
         assert 0 <= times[0] - Fraction(context.start) * 10**9 < context.period, (name, times[0], context.start)
         for index, moment in enumerate(times):
-            assert abs(moment - (times[0] + index * context.period)) <= 1000, (name, index, moment, times[0])
+            assert abs(moment - (times[0] + index * context.period)) <= 1000, (
+                name, "a pair is not one period after the one before it", index, moment, times[0])
         # (4) A bounded run holds the pairs whose time from the first is less than its length.
         if bounded is not None:
             assert len(frames) == math.ceil(bounded * context.rate), (name, len(frames), bounded, context.rate)
         # (5) The game is not claimed any more, and no process of the launch is left.
         assert not self.claimed(), (name, "claimed")
         assert not run.left, (name, "a process is left", run.left)
+        # (6) Beside a preview, what the preview showed.
+        if context.beside:
+            context.beside.shown(name, [line for _, line in run.log], self.roles.get(id(run), context.role))
         return times, int(complete[0].rsplit("=", 1)[1])
 
     def announced(self, run, what=""):
@@ -429,15 +454,30 @@ def encoded_apart(context, one, other, kinds):
 
 
 class Followed:
-    """What a managed run's program printed, read while it runs. The finalizer keeps its program's output in
-    the run's working directory (`pipeline.log`), which goes with the publication: the file is read every few
-    hundredths of a second, and the longest reading is kept. What a run prints as it begins is in it; its last
-    lines need not be."""
+    """What a managed run's program printed, read while it runs, and what the run is told at a line of it.
 
-    def __init__(self, path):
+    The finalizer keeps its program's output in the run's working directory (`pipeline.log`), which goes with
+    the publication: the file is read every few hundredths of a second, and the longest reading is kept. What
+    a run prints as it begins is in it; its last lines need not be. Each whole line is kept with the time it
+    was first read at, in seconds from when the reading began.
+
+    `steps` are (when, told) pairs, each taken once, in their order: `when` is a function of the lines read so
+    far, and `told` a line that is then written to the launch's input, which the finalizer hands on to its
+    program. That input is given to this reader by a step of the launch's own (`hand`), taken as the launch
+    starts. A step waits no longer than the launch lasts, which the launch's own patience bounds.
+    """
+
+    def __init__(self, path, steps=()):
         self.path, self.text = Path(path), ""
+        self.began = time.monotonic()
+        self.log, self.taken, self.pending = [], [], list(steps)
+        self.input, self.grew = None, None
         self.done = threading.Event()
         self.reader = threading.Thread(target=self.read, daemon=True)
+
+    def hand(self, process, _found):
+        """A step's act of the launch: the launch's input, by which this tells the run what its steps say."""
+        self.input = process.stdin
 
     def read(self):
         while True:
@@ -445,8 +485,20 @@ class Followed:
                 text = self.path.read_text(errors="replace")
             except OSError:
                 text = ""
+            now = time.monotonic() - self.began
             if len(text) > len(self.text):
-                self.text = text
+                whole = text[:text.rfind("\n") + 1].splitlines()
+                self.log += [(now, line.strip()) for line in whole[len(self.log):]]
+                self.text, self.grew = text, now
+            while self.pending and self.input is not None and self.pending[0][0]([line for _, line in self.log]):
+                _, told = self.pending.pop(0)
+                self.taken.append((now, len(self.log)))
+                try:
+                    self.input.write(told + "\n")
+                    self.input.flush()
+                except (OSError, ValueError):
+                    # The run has ended and closed its input: the case fails on what it left.
+                    pass
             if self.done.is_set():
                 return
             time.sleep(0.02)
@@ -652,18 +704,18 @@ class Replays:
         self.role = "one" if application else "launcher"
         self.count = 0
 
-    def record(self):
-        """Program into the sink that discards for RECORDED seconds, recorded into the game's directory.
-        Returns the database and its run."""
+    def record(self, seconds=RECORDED):
+        """Program into the sink that discards for RECORDED seconds, or for `seconds`, recorded into the
+        game's directory. Returns the database and its run."""
         case, context = self.case, self.case.context
         private = "--options=pipeline.ds-playtracker.private-properties."
         what = " (the recording by the %s)" % self.role
         run = case.launch(
-            case.line(self.cli, "FAKE", "-t=%s" % RECORDED, private + "telemetry-db-dir=" + str(case.game),
+            case.line(self.cli, "FAKE", "-t=%s" % seconds, private + "telemetry-db-dir=" + str(case.game),
                       private + "telemetry-game-id=" + context.game),
             application=self.application)
         try:
-            times, _ = case.held(run, RECORDED, what)
+            times, _ = case.held(run, seconds, what)
             database = case.announced(run, what)
             assert database.parent == case.game, (case.name + what, "where the recording lies", database)
             held = recording(database)
@@ -675,10 +727,12 @@ class Replays:
             raise
         return database, held.run
 
-    def replay(self, database, run_id, mode, *more, cli=None, application=None, status=0, records=True, steps=()):
-        """Program for REPLAYED seconds with the recording's detections or tracks in the detector's place,
-        recorded into a directory of its own, or, with `records` false, with no telemetry directory on its
-        line; `steps` are what the launch is sent (the launches' reader's). Returns the launch and where it
+    def replay(self, database, run_id, mode, *more, cli=None, application=None, status=0, records=True, steps=(),
+               sinks="FAKE", limit=REPLAYED, env=None):
+        """Program for REPLAYED seconds, or for `limit`, with the recording's detections or tracks in the
+        detector's place, recorded into a directory of its own, or, with `records` false, with no telemetry
+        directory on its line: into the sink that discards, or into `sinks`; `steps` are what the launch is
+        sent (the launches' reader's) and `env` what is added to its environment. Returns the launch and where it
         recorded."""
         case, context = self.case, self.case.context
         cli = self.cli if cli is None else cli
@@ -688,18 +742,19 @@ class Replays:
         private = "--options=pipeline.ds-playtracker.private-properties."
         recorded = [private + "telemetry-db-dir=" + str(recordings), private + "telemetry-game-id=" + context.game]
         run = case.launch(
-            case.line(cli, "FAKE", "-t=%s" % REPLAYED, "--require-telemetry-replay",
+            case.line(cli, sinks, "-t=%s" % limit, "--require-telemetry-replay",
                       "--options=telemetry.reuse.mode=" + mode, "--options=telemetry.reuse.database=" + database.name,
                       "--options=telemetry.reuse.run_id=" + run_id, *(recorded if records else []), *more),
-            steps, application=application)
+            steps, application=application, env=env)
         return run, recordings
 
 
-def replay_held(case, run, recordings, source, run_id, mode, what, planned=False):
-    """What a replay that plays is held to. Returns its recording."""
+def replay_held(case, run, recordings, source, run_id, mode, what, planned=False, bounded=REPLAYED):
+    """What a replay that plays is held to: one that plays REPLAYED seconds, or `bounded` seconds, or, with
+    none, as far as it was let. Returns its recording."""
     name = case.name + what
     try:
-        times, observed = case.held(run, REPLAYED, what)
+        times, observed = case.held(run, bounded, what)
         said = [REPLAY_RECORD.match(line.strip()) for _, line in run.log
                 if line.startswith("HSTREAM_TELEMETRY_REPLAY ")]
         assert len(said) == 1 and said[0] and said[0].groups() == (mode, run_id), (
@@ -821,18 +876,21 @@ def planned_frames(context, database, run_id):
     return plan
 
 
-def look_ahead_case(context, name):
+def look_ahead_case(context, name, beside=None):
     """A camera planned over a recording (`rink.camera.look_ahead.enabled`) in a run that replays its tracks.
 
     The launcher's admission refuses the key by name, with nothing played and nothing left. The one
     application plans: it says so once, with the run it planned over, and the `program` frame it records for a
     sample is, to a hundredth of a pixel, the frame the plan's tool gives for that frame of the recording; the
-    follower's own frame is recorded beside it as `program-native`.
+    follower's own frame is recorded beside it as `program-native`. With `beside`, a preview, the launch has
+    the render sink and the planned run shows Program in its window.
     """
     case = Case(context, name)
+    key = ["--options=rink.camera.look_ahead.enabled=true"] + (beside.words if beside else [])
+    preview = dict(sinks=beside.sinks("FAKE"), env=beside.env(case)) if beside else {}
     replays = Replays(case, context.cli, context.application)
     source, run_id = replays.record()
-    run, recordings = replays.replay(source, run_id, "tracks", "--options=rink.camera.look_ahead.enabled=true")
+    run, recordings = replays.replay(source, run_id, "tracks", *key, **preview)
     refused = context.answers["planned"]
     try:
         text = text_of(run)
@@ -866,11 +924,12 @@ def look_ahead_case(context, name):
             assert any(program[place] != native[place] for place in program), (
                 name, "the planned frame is the follower's own in every sample")
             told.update(frames=len(held.frames()), planned=len(program), worst=round(worst, 6))
+            if beside:
+                told["draws"] = beside.shown(name, [line for _, line in run.log], context.role)
         if context.application and context.launcher and context.answers["planned"] is None:
             # The launcher's own answer, beside the application's: its admission refuses the key.
             other, their_recordings = replays.replay(
-                source, run_id, "tracks", "--options=rink.camera.look_ahead.enabled=true", cli=context.launcher,
-                application=False)
+                source, run_id, "tracks", *key, cli=context.launcher, application=False, **preview)
             their_text = text_of(other)
             assert other.code == 1 and LOOK_AHEAD_REFUSED in their_text, (
                 name, "the launcher's refusal", other.code, their_text[-2000:])
@@ -885,32 +944,45 @@ def look_ahead_case(context, name):
 
 
 class ManagedReplay:
-    """One managed run that replays a recording: the finalizer, the program under it, what the program printed
-    while it ran, and what the run left in the game. It replays the recording's tracks into the 4K copy, or,
-    `alone`, its detections into the sink that discards under a manifest for the telemetry alone."""
+    """One managed run: the finalizer, the program under it, what the program printed while it ran, and what
+    the run left in the game. It replays a recording's tracks into the 4K copy, or, `alone`, its detections
+    into the sink that discards under a manifest for the telemetry alone.
 
-    def __init__(self, case, cli, application, source, source_run, *more, alone=False):
+    `mode` names what it replays where that is not its kind's own, and with no `source` it replays nothing
+    and detects. With `beside`, a preview, the line has the render sink among its sinks and the preview's
+    environment (its words are among `more`). `limit` is the run's length in seconds, and with `stop` the run
+    is told to stop that many pairs after its preview's first picture."""
+
+    def __init__(self, case, cli, application, source, source_run, *more, alone=False, mode=None, limit=REPLAYED,
+                 beside=None, stop=None):
         context = case.context
         assert context.finalizer, (case.name, "the case needs the finalizer: --finalizer=PATH")
         self.case, self.application, self.alone = case, application, alone
-        self.mode = "detections" if alone else "tracks"
+        self.mode = mode or ("detections" if alone else "tracks")
+        self.replays, self.beside, self.limit, self.stop = source is not None, beside, limit, stop
         self.role = "one" if application else "launcher"
         self.run_id = "replay-" + uuid.uuid4().hex
         work_root = context.directory / ("%s-%s-work-%s" % (case.name, context.role, self.role))
         self.work = work_root / context.game / "runs" / self.run_id
         private = "--options=pipeline.ds-playtracker.private-properties."
+        sinks = "FAKE" if alone else MANAGED_SINK
+        if beside:
+            sinks = beside.sinks(sinks)
+        replayed = ["--require-telemetry-replay", "--options=telemetry.reuse.mode=" + self.mode,
+                    "--options=telemetry.reuse.database=" + source.name,
+                    "--options=telemetry.reuse.run_id=" + source_run] if self.replays else []
         args = [context.finalizer, "--game-dir", str(case.game), "--work-root", str(work_root), "--run-id",
                 self.run_id, *(["--telemetry-only"] if alone else []), "--",
-                *case.line(cli, "FAKE" if alone else MANAGED_SINK, "-t=%s" % REPLAYED, "--require-telemetry-replay",
-                           "--options=telemetry.reuse.mode=" + self.mode,
-                           "--options=telemetry.reuse.database=" + source.name,
-                           "--options=telemetry.reuse.run_id=" + source_run,
+                *case.line(cli, sinks, "-t=%s" % limit, *replayed,
                            "--options=hstream_ui.job.capture_telemetry=true", "--options=pipeline.hmaudio.enable=1",
                            private + "telemetry-db-dir=" + str(work_root / context.game),
                            private + "telemetry-game-id=" + context.game, *more)]
         self.before = set(case.game.iterdir())
-        with Followed(self.work / "pipeline.log") as followed:
-            self.run = case.launch(args, application=application)
+        # A run that is stopped is told so by its program's own lines, which the finalizer keeps in a file.
+        told = [(beside.stopped(self.role, stop), "q")] if stop is not None else []
+        with Followed(self.work / "pipeline.log", told) as followed:
+            self.run = case.launch(args, [(launches().After(0), followed.hand)] if told else (),
+                                   application=application, env=beside.env(case) if beside else None)
         self.printed = followed
         case.keep(followed.text, self.role + "-program")
         self.receipt_name = "hstream-job-" + self.run_id + ".yaml"
@@ -926,7 +998,7 @@ class ManagedReplay:
         return int(said[0].group(1))
 
     def published(self, source, source_run, what, label=None, planned=False):
-        """What a managed replay that publishes is held to. Returns what it published, by kind, and its number."""
+        """What a managed run that publishes is held to. Returns what it published, by kind, and its number."""
         import yaml
         case, context, name = self.case, self.case.context, self.case.name + what
         text = self.text()
@@ -935,12 +1007,21 @@ class ManagedReplay:
             assert "MIOpen Error" not in text, (name, "MIOpen could not keep its kernels")
             assert not case.claimed(), (name, "claimed")
             assert not self.run.left, (name, "a process is left", self.run.left)
-            # The program said which run it replays, once, and asked the model cache for nothing.
             said = [REPLAY_RECORD.match(line) for line in self.printed.lines()
                     if line.startswith("HSTREAM_TELEMETRY_REPLAY ")]
-            assert len(said) == 1 and said[0] and said[0].groups() == (self.mode, source_run), (
-                name, "the replay's record", [line for line in self.printed.lines() if "TELEMETRY_REPLAY" in line])
-            assert "MIGraphX cache" not in text, (name, "a replay asked the model cache")
+            if self.replays:
+                # The program said which run it replays, once, and asked the model cache for nothing.
+                assert len(said) == 1 and said[0] and said[0].groups() == (self.mode, source_run), (
+                    name, "the replay's record",
+                    [line for line in self.printed.lines() if "TELEMETRY_REPLAY" in line])
+                assert "MIGraphX cache" not in text, (name, "a replay asked the model cache")
+            else:
+                assert not said, (name, "a run that replays nothing said a replay", said)
+            if self.beside:
+                # The preview's first picture; the run's last lines go with its working directory.
+                self.beside.shown(name, self.printed.lines(), self.role, whole=False)
+            if self.stop is not None:
+                assert self.printed.taken, (name, "the run ended before it was told to stop", text[-3000:])
             receipt = yaml.safe_load((case.game / "_hockeymon" / self.receipt_name).read_text())
             assert receipt["state"] == "complete" and not self.work.exists(), (name, receipt["state"], str(self.work))
             assert receipt["telemetry_required"] is True and receipt["telemetry_only"] is self.alone, (
@@ -969,12 +1050,22 @@ class ManagedReplay:
                 sidecar = json.loads(artifacts["sidecar"].read_text())
                 assert sidecar["game_id"] == context.game and sidecar["kind"] == "program_4k", (name, sidecar)
             # The published recording: complete, one sample a pair, and the recording's own for the part played.
+            # A run that was stopped played as far as it was let: no fewer pairs than it was stopped after.
             held = recording(artifacts["telemetry"])
-            frames = math.ceil(REPLAYED * context.rate)
-            assert (held.game, held.completed, held.outcome) == (context.game, 1, "end-of-stream"), (name, held.told())
-            assert len(held.frames()) == frames and held.run != source_run, (name, held.told(), frames)
-            differ = first_samples_differ(artifacts["telemetry"], source, frames, planned)
-            assert differ is None, (name, "the replay is not its recording's first samples", differ)
+            assert (held.game, held.completed, held.outcome) == (context.game, 1, "end-of-stream"), (
+                name, "the published recording is not closed complete", held.told())
+            if self.stop is None:
+                frames = math.ceil(self.limit * context.rate)
+                assert len(held.frames()) == frames, (name, held.told(), frames)
+            else:
+                frames = len(held.frames())
+                assert self.stop <= frames < math.ceil(self.limit * context.rate), (
+                    name, "the samples of a run that was stopped", held.told(), self.stop)
+            self.frames = frames
+            if self.replays:
+                assert held.run != source_run, (name, held.told())
+                differ = first_samples_differ(artifacts["telemetry"], source, frames, planned)
+                assert differ is None, (name, "the replay is not its recording's first samples", differ)
             # The archive holds a picture for each pair, with the camera's sound.
             if not self.alone:
                 context.archive(artifacts[MANAGED_KIND], frames, True)
@@ -997,7 +1088,7 @@ def kept_apart(context, case, role, artifacts):
     return directory
 
 
-def replay_managed_case(context, name):
+def replay_managed_case(context, name, beside=None):
     """A recorded game played again under the finalizer: a managed run that replays a recording's tracks into
     the 4K copy, and one for the telemetry alone that replays its detections into the sink that discards.
 
@@ -1008,14 +1099,16 @@ def replay_managed_case(context, name):
     application the launcher records, both programs replay its recording under the finalizer, the launcher's
     archive at the bitrate the application says it writes at, and the two published archives and the
     published recordings of each kind of run are the same: the archives by the archive comparer, the
-    recordings to the bit.
+    recordings to the bit. With `beside`, a preview, the runs have the render sink beside the 4K copy, and
+    alone in the run for the telemetry alone, and each shows Program in its window.
     """
     case = Case(context, name)
+    words = beside.words if beside else []
     held_to_launcher = context.application and context.launcher
     recorder = Replays(case, context.launcher, False) if held_to_launcher else Replays(
         case, context.cli, context.application)
     source, source_run = recorder.record()
-    own = ManagedReplay(case, context.cli, context.application, source, source_run)
+    own = ManagedReplay(case, context.cli, context.application, source, source_run, *words, beside=beside)
     artifacts, number = own.published(source, source_run, " (by the %s)" % context.role)
     told = dict(case=name, role=context.role, exit=own.run.code, number=number,
                 published=sorted(path.name for path in artifacts.values()))
@@ -1023,7 +1116,8 @@ def replay_managed_case(context, name):
     if held_to_launcher:
         # The launcher's archive at the application's bitrate, by the launcher's own key.
         bitrate = own.bitrate()
-        theirs = ManagedReplay(case, context.launcher, False, source, source_run, LAUNCHERS_BITRATE + str(bitrate))
+        theirs = ManagedReplay(case, context.launcher, False, source, source_run, LAUNCHERS_BITRATE + str(bitrate),
+                               *words, beside=beside)
         their_artifacts, their_number = theirs.published(source, source_run, " (by the launcher)")
         assert their_number == number + 1 and theirs.bitrate() == bitrate, (
             name, "the launcher's run", their_number, number, theirs.bitrate(), bitrate)
@@ -1037,13 +1131,15 @@ def replay_managed_case(context, name):
         leaves += theirs.leaves()
         artifacts = dict(artifacts, **{"their " + kind: path for kind, path in their_artifacts.items()})
     # The run for the telemetry alone, which replays the recording's detections.
-    alone = ManagedReplay(case, context.cli, context.application, source, source_run, alone=True)
+    alone = ManagedReplay(case, context.cli, context.application, source, source_run, *words, alone=True,
+                          beside=beside)
     recorded, alone_number = alone.published(source, source_run, " (for the telemetry alone, by the %s)" % context.role)
     told.update(alone=recorded["telemetry"].name, alone_number=alone_number)
     leaves += alone.leaves()
     artifacts["alone"] = recorded["telemetry"]
     if held_to_launcher:
-        theirs = ManagedReplay(case, context.launcher, False, source, source_run, alone=True)
+        theirs = ManagedReplay(case, context.launcher, False, source, source_run, *words, alone=True,
+                               beside=beside)
         their_recorded, _ = theirs.published(source, source_run, " (for the telemetry alone, by the launcher)")
         differ = lifecycle().recordings_differ(recorded["telemetry"], their_recorded["telemetry"])
         assert differ is None, (name, "the two programs' recordings of the run for the telemetry alone", differ)
@@ -1058,7 +1154,7 @@ def replay_managed_case(context, name):
     print(json.dumps(told), flush=True)
 
 
-def look_ahead_managed_case(context, name):
+def look_ahead_managed_case(context, name, beside=None):
     """A recorded game played again with the planned camera: the managed replay of a recording's tracks into
     the 4K copy, with `rink.camera.look_ahead.enabled`.
 
@@ -1066,11 +1162,12 @@ def look_ahead_managed_case(context, name):
     status, nothing is published and no claim is left. The one application plans: it says so once, with the
     run it planned over, and the finalizer publishes the run's outputs under the word a planned run has
     (`lookahead`), with the game's next number; the published recording holds the plan's frames as `program`
-    and the follower's as `program-native`.
+    and the follower's as `program-native`. With `beside`, a preview, the run has the render sink beside the
+    4K copy.
     """
     import yaml
     case = Case(context, name)
-    key = "--options=rink.camera.look_ahead.enabled=true"
+    key = ["--options=rink.camera.look_ahead.enabled=true"] + (beside.words if beside else [])
     held_to_launcher = context.application and context.launcher
     recorder = Replays(case, context.launcher, False) if held_to_launcher else Replays(
         case, context.cli, context.application)
@@ -1096,7 +1193,7 @@ def look_ahead_managed_case(context, name):
             raise
         return [replay.receipt_name, PUBLICATION_LOCK]
 
-    own = ManagedReplay(case, context.cli, context.application, source, source_run, key)
+    own = ManagedReplay(case, context.cli, context.application, source, source_run, *key, beside=beside)
     artifacts = {}
     if context.answers["planned"]:
         leaves += refused(own, " (by the launcher)")
@@ -1128,7 +1225,7 @@ def look_ahead_managed_case(context, name):
         told.update(exit=own.run.code, number=number, planned=len(program), worst=round(worst, 6),
                     published=sorted(path.name for path in artifacts.values()))
         if held_to_launcher:
-            theirs = ManagedReplay(case, context.launcher, False, source, source_run, key)
+            theirs = ManagedReplay(case, context.launcher, False, source, source_run, *key, beside=beside)
             leaves += refused(theirs, " (the launcher beside the application)")
             told["launcher_refuses"] = True
     for path in [source, *artifacts.values()]:
@@ -1454,6 +1551,8 @@ def rink_map_managed_case(context, name):
             assert "MIOpen Error" not in text, (name, "MIOpen could not keep its kernels")
             assert not case.claimed() and not run.left, (name, "what the run left", run.left)
             assert not any(line.startswith(MAP_RECORD) for line in followed.lines()), (name, "the map was unavailable")
+            if context.beside:
+                context.beside.shown(name, followed.lines(), role, whole=False)
             receipt_name = "hstream-job-" + run_id + ".yaml"
             receipt = yaml.safe_load((case.game / "_hockeymon" / receipt_name).read_text())
             assert receipt["state"] == "complete" and not work.exists(), (name, receipt["state"], str(work))

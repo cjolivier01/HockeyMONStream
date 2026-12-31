@@ -12,25 +12,29 @@
 // choice of the workspace.
 //
 // The application's configurator resolves `runtime.gpu_memory_profile` for the launch's device, as on
-// NVIDIA. A card of at most 8 GiB gets the low profile, which gives the stitcher one output buffer and the
-// compact workspace wherever no layer above the baseline names them; a larger card keeps the structural
-// file's two buffers and gets no compact workspace. The AMD launcher has no such profile. Its stitcher has
-// `pipeline.hmstitcher.num-output-buffers` as the launch's layers resolve it, which is the structural file's
-// two unless a layer names the key, and the compact workspace where `runtime.amd.compact_stitch_workspace`
-// says so, which the baseline does (program/StreamingProgram.cpp, ConfigurePlaybackStitcher).
+// NVIDIA. A card of at most 8 GiB gets the low profile, and so does any card where a launch chooses it
+// (`runtime.gpu_memory_profile=low`, the desktop's Low-memory choice). The low profile gives the stitcher
+// one output buffer and the compact workspace wherever no layer above the baseline names them; under the
+// standard one the stitcher keeps the structural file's two buffers and gets no compact workspace. The AMD
+// launcher has no such profile. Its stitcher has `pipeline.hmstitcher.num-output-buffers` as the launch's
+// layers resolve it, which is the structural file's two unless a layer names the key, and the compact
+// workspace where `runtime.amd.compact_stitch_workspace` says so, which the baseline does
+// (program/StreamingProgram.cpp, ConfigurePlaybackStitcher).
 //
 // The output buffers are the launcher's. The profile's one buffer made Program slower than the launcher's
 // on a card of 8 GiB. So the one application's stitcher has what the launcher's reading of the launch's
 // layers gives: a layer's number where a layer names `pipeline.hmstitcher.num-output-buffers`, else the
 // structural file's. That is another number than the configurator's only where the memory profile lowered
-// it.
+// it. The step does not look at the profile: a low profile that a launch chose loses its one output buffer
+// for the launcher's two as well, on any card.
 //
-// The workspace is not the launcher's on every card. On a card of at most 8 GiB the profile's answer is
-// the launcher's already. On a card that reports more the launcher has the compact workspace by the
-// baseline's key and the configurator gives none. The launcher's default runner is what the application is
-// held to, and on the Radeon 780M Program read above that runner without the workspace and under it with
-// it (the plan's section has the numbers). So the baseline's key decides nothing here, and what a launch
-// chooses does, in this order:
+// The workspace is not the launcher's on every card. Under the low profile, on a card of at most 8 GiB or
+// where a launch chose it, the profile's answer is the launcher's already. On a card that reports more,
+// under the standard profile, the launcher has the compact workspace by the baseline's key and the
+// configurator gives none. The launcher's default runner is what the application is held to, and on the
+// Radeon 780M Program read above that runner without the workspace and under it with it (the plan's
+// section has the numbers). So the baseline's key decides nothing here, and what a launch chooses does, in
+// this order:
 //   1. the stitcher's own property, where a layer above the baseline names it
 //      (`pipeline.hmstitcher.private-properties.compact-workspace`, or `compact_workspace`);
 //   2. else the launcher's key, `runtime.amd.compact_stitch_workspace`, where a layer above the baseline

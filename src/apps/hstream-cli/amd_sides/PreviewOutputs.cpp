@@ -1,5 +1,5 @@
 // The outputs of an AMD launch's preview (PreviewOutputs.h).
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
 #include "src/apps/hstream-cli/amd_sides/PreviewOutputs.h"
 
 #include <algorithm>
@@ -11,6 +11,7 @@
 #include "hstream/src/libs/media/Mp4AudioReader.h"
 #include "hstream/src/libs/program/VaProgramBridge.h"
 #include "hstream/src/libs/stitching/FieldMaskArtifact.h"
+#include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 
 namespace hm::application::amd {
 namespace {
@@ -222,7 +223,8 @@ absl::StatusOr<std::unique_ptr<PreviewOutput>> OpenPreviewOutput(
   const int width = GST_VIDEO_INFO_WIDTH(&settings.sink.video), height = GST_VIDEO_INFO_HEIGHT(&settings.sink.video);
   if (width <= 0 || height <= 0 || settings.picture_width <= 0 || settings.picture_height <= 0)
     return absl::InvalidArgumentError("The preview of " + name + " was given no size");
-  if (sound && picture != PreviewPicture::kProgram)
+  // The render sink's output plays the sound: Program's, or the stitched monitor's (unit 29b).
+  if (sound && picture != PreviewPicture::kProgram && picture != PreviewPicture::kMonitor)
     return absl::InvalidArgumentError("The preview of " + name + " plays no sound");
   if (rink_map && (picture == PreviewPicture::kCamera || !rink_map->map))
     return absl::InvalidArgumentError(
@@ -260,6 +262,17 @@ absl::StatusOr<std::unique_ptr<PreviewOutput>> OpenPreviewOutput(
       break;
     case PreviewPicture::kCamera:
       bridge = program::VaProgramBridge::CreateCameraPreview(handoff, sink, settings.filter, output->Completed());
+      break;
+    case PreviewPicture::kMonitor:
+      // The stitched monitor (unit 29b): the launcher's, with the sound and without a rink map.
+      bridge = OpenStitchedMonitor(
+          handoff,
+          sink,
+          settings.filter,
+          {settings.picture_width, settings.picture_height},
+          std::move(audio),
+          output->Completed(),
+          map.has_value());
       break;
   }
   if (!bridge.ok())

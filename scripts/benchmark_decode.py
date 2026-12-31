@@ -302,6 +302,7 @@ def main():
                         help="decoded frames per camera, in place of --seconds; all of them are counted")
     parser.add_argument("--build", action="store_true")
     parser.add_argument("--runner", type=Path, help="run.sh beside an existing build's bazel-bin")
+    bench.add_shared_graph_option(parser)
     parser.add_argument("--bazel", default=os.environ.get("BAZEL", "bazelisk"))
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
     parser.add_argument("--build-root", type=Path, default=cache / "hstream-stitching-benchmark" / platform.node())
@@ -323,8 +324,11 @@ def main():
     args.gpu_type = bench.gpu_type(os.environ.get("GPU_TYPE"))
     with bench.cancellation_handlers():
         runner = bench.build_runtime(args) if args.build else args.runner or bench.REPO / "run.sh"
-        binary = runner.resolve().parent / "bazel-bin/src/apps/hstream-cli/hstream-cli"
+        binary = runner.resolve().parent / "bazel-bin/src/apps/hstream-cli" / bench.cli_name(args)
         bench.check_backend(binary, args.gpu_type)
+        # The build, and its program where that is not the build's own hstream-cli: the benchmark is the same
+        # native one in both of an AMD build's programs.
+        build = args.gpu_type if binary.name == "hstream-cli" else f"{args.gpu_type} ({binary.name})"
         command = [str(binary), "--benchmark-decode", args.game_id]
         if args.frames is not None:
             command.append(f"--frames={args.frames}")
@@ -334,7 +338,7 @@ def main():
         # The last check under these handlers. A terminal run goes on checking in supervise().
         bench.check_cancelled()
         if drawn:
-            title = f"Hardware decode benchmark · {args.game_id} · {args.gpu_type} · {platform.node()}"
+            title = f"Hardware decode benchmark · {args.game_id} · {build} · {platform.node()}"
             display = Display(bench.CONSOLE, title, args.frames, seconds, args.gpu_type)
             # The child's stderr would be drawn over the table when it is a terminal; sent
             # anywhere else it stays the child's own. Python has no sys.stderr for a closed descriptor.
@@ -356,7 +360,7 @@ def main():
     # benchmark therefore inherits ignored.
     bench.check_cancelled()
     # Redirected output is the native benchmark's own, line for line, under this header.
-    print(f"Benchmarking {args.gpu_type} hardware decode")
+    print(f"Benchmarking {build} hardware decode")
     for line in pipeline_lines(args.gpu_type, getattr(sys.stdout, "encoding", None)):
         print(line.plain)
     sys.stdout.flush()

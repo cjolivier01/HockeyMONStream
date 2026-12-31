@@ -50,6 +50,7 @@
 #include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 #include "hstream/src/libs/tracking/LookAheadCamera.h"
+#include "src/apps/hstream-cli/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
@@ -813,6 +814,47 @@ void TheShaping(const fs::path& configs) {
     Expect(shaped(false) == "1 0 1 loop 1 timer 5", "the panorama's line, by its sinks' types: " + shaped(false));
     Expect(
         shaped(true) == "1 1 0 loop 0 timer 0", "the stitching benchmark's line, by its own shaping: " + shaped(true));
+    // The detection benchmark's line is shaped by the application's own function for it, which is the stitching
+    // benchmark's and the detector on every frame: the same cameras, sink and timer, and a detector that the
+    // stitching benchmark's line switches off.
+    const YAML::Node detecting = YAML::Load(
+        "stitching: {rink_mask_frame_time: auto}\npipeline:\n  source0: {enable: 0, type: " + cameras +
+        "}\n  sink0: {enable: 0, type: 98}\n  sink1: {enable: 0, type: " + discards +
+        "}\n  hmstitcher: {enable: 0}\n  primary-gie: {enable: 0, interval: 4}\n"
+        "  tests: {file-loop: 1, pipeline-recreate-sec: 5}\n");
+    const auto benchmarked = [&](bool detection) {
+      amd::CalibratingLine line = Panorama();
+      line.benchmark = true;
+      line.detection = detection;
+      const auto made = asking::PipelinesOf(detecting, line);
+      if (!made.ok() || made->size() != 1)
+        return "not one pipeline: " + made.status().ToString();
+      const YAML::Node& graph = made->front().pipeline;
+      return Switch(graph, "source0") + " " + Switch(graph, "sink0") + " " + Switch(graph, "sink1") + " detector " +
+          Switch(graph, "primary-gie") + " every " + graph["primary-gie"]["interval"].as<std::string>() + " timer " +
+          graph["tests"]["pipeline-recreate-sec"].as<std::string>();
+    };
+    Expect(
+        benchmarked(false) == "1 1 0 detector 0 every 4 timer 0",
+        "the stitching benchmark's line switches the detector off: " + benchmarked(false));
+    Expect(
+        benchmarked(true) == "1 1 0 detector 1 every 0 timer 0",
+        "the detection benchmark's line, by its own shaping: " + benchmarked(true));
+    // What the start-up asks of a benchmark's sinks and of its timer it asks of the pipeline as the stitching
+    // benchmark's function leaves it, for either benchmark: the detection benchmark's function leaves the
+    // sinks and the tests' section as that one does.
+    {
+      YAML::Node stitching = YAML::Clone(detecting["pipeline"]), detection = YAML::Clone(detecting["pipeline"]);
+      hm::pipeline_internal::configure_stitching_benchmark_pipeline(stitching);
+      hm::pipeline_internal::configure_detection_benchmark_pipeline(detection);
+      for (const char* section : {"sink0", "sink1", "tests", "source0", "hmstitcher"})
+        Expect(
+            YAML::Dump(stitching[section]) == YAML::Dump(detection[section]),
+            std::string("the detection benchmark's shaping leaves ") + section + " as the stitching benchmark's does");
+      Expect(
+          YAML::Dump(stitching["primary-gie"]) != YAML::Dump(detection["primary-gie"]),
+          "and differs from it in the detector's section");
+    }
   }
   // A recording's replay, as the application shapes the graph once it has opened the recording: on
   // Program's line the detector's section is off, and the tracker's too where the recording's tracks are

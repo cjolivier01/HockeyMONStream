@@ -27,7 +27,9 @@
 // sound monitor's clock where it plays sound, and plays the recorded track of one camera, each picture with
 // the sound that covers it. Stitched's is the launcher's Stitched preview, the whole panorama with the brand
 // mark, and a camera's the launcher's camera preview: both open hidden, convert nothing while hidden, wait
-// for no surface, keep a failure of their own to themselves and go on taking pictures after it.
+// for no surface, keep a failure of their own to themselves and go on taking pictures after it. On a launch
+// that only stitches the render sink's output is the launcher's stitched monitor (StitchedMonitor.h, unit
+// 29b): the whole panorama with the brand mark, with the pace and the sound as Program's has them.
 //
 // What only the run's first pair tells is given when an output is opened: the cameras' colorimetry, which
 // its surface is tagged with, and the pair's time, which the sound starts from.
@@ -38,7 +40,7 @@
 // says that it has the mask when it has put it on its device. A mask that cannot be read is said once for
 // each of the two channels, in the record the desktop reads, and the layer then draws nothing:
 //   HSTREAM_PREVIEW_OVERLAY channel=C rink-mask=FILE status=validation-failed message=WHY
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
 namespace hm::application::amd {
 
 // What the run's first pair tells every output of a preview.
@@ -49,7 +51,7 @@ struct PreviewClock {
   GstClockTime first_pair = 0;
 };
 
-// The sound Program's preview plays: the recorded track of one camera, on a device.
+// The sound Program's preview plays, or the stitched monitor: the recorded track of one camera, on a device.
 struct PreviewSound {
   // How the track is read, the selected camera's chapters, and where the track stands at the pair clock's
   // zero, less the first pair's time: as an archive's.
@@ -69,12 +71,12 @@ struct PreviewRinkMap {
 };
 
 // Opens the output of one channel, by its settings, for the element `handoff` its branch ends in. Program's
-// takes the sound, where the launch has any; Program's and Stitched's take the rink map, where the desktop
-// asked for it. `taken` is said for each picture the output takes.
+// and the stitched monitor's take the sound, where the launch has any; Program's and Stitched's take the
+// rink map, where the desktop asked for it. `taken` is said for each picture the output takes.
 //
-// Invalid arguments: settings without a size, sound for a channel that is not Program's, a rink map for a
-// camera's or without its prepared map, and a recorded track without a chapter. What the launcher's output
-// refuses is refused in its words.
+// Invalid arguments: settings without a size, sound for a channel that is neither Program's nor the
+// stitched monitor's, a rink map for a camera's, for the stitched monitor's or without its prepared map,
+// and a recorded track without a chapter. What the launcher's output refuses is refused in its words.
 absl::StatusOr<std::unique_ptr<PreviewOutput>> OpenPreviewOutput(
     const PreviewOutputSettings& settings,
     const PreviewClock& clock,

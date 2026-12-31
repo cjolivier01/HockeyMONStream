@@ -16,6 +16,7 @@
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 
@@ -166,6 +167,9 @@ absl::Status BuildDetectorBin(const NvDsGieConfig* config, const DetectorMaker& 
       g_object_set_data(G_OBJECT(*detector), kBordersGiven, GINT_TO_POINTER(1));
       gst_object_unref(out);
     }
+    // A detection benchmark's launch counts what leaves its detector, once an element (DetectionBenchmark.h).
+    if (component)
+      benchmark::CountDetections(*detector, *component);
   }
   const absl::Status housed = House(detector, "primary_gie_bin", "primary_gie", bin, &NvDsPrimaryGieBin::primary_gie);
   // The kept detector stands in its bin, or the bin could not be made and the reference was let go: either

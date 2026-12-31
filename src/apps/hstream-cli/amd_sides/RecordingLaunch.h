@@ -49,7 +49,13 @@
 // - THE STRUCTURAL FILE a line names (`-c FILE`, `--cfg-file`) is the one the launch reads anyway, the
 //   bundled `ds_hockey_app_config.yaml`, by the file's identity and its directory's; any other file, and two
 //   files, are refused by name.
-// docs/gpu-backend-one-application-plan.md, unit 31a.
+// - BESIDE A PREVIEW (the line has the render sink) each of these is played as without one, where the
+//   preview stands alone or beside archives: a replay and a camera planned over it, a recording the launch
+//   makes, a managed run for the telemetry alone or into archives, and a desktop's launch whose recording
+//   is switched off. With the sink that discards beside the preview none of them has been played, and each
+//   is refused by name (RecordingNotPlayedBesideAPreview): the desktop names that sink only where it names
+//   no other.
+// docs/gpu-backend-one-application-plan.md, units 31a and 31e.
 namespace hm::application::amd {
 
 // The options a line may hold for a recording, by their long names, beside a playback's (Startup.cpp): a
@@ -123,6 +129,24 @@ std::optional<std::string> RecordingLaunchNotPlayed(
     const ProgramLaunch& launch,
     const hm::program::AmdPipelineOptions& options,
     bool into_archives);
+
+// Why the one application does not play what a resolved Program launch has to do with a recording on a line
+// that has the render sink, as the words of a refusal; nothing where it plays it, or where the launch has
+// nothing of that kind. `beside_the_discard_sink` is whether the sink that discards stands beside the
+// render sink. Asked after RecordingLaunchNotPlayed has said what the AMD launcher refuses of the same
+// launch.
+//
+// A preview alone or beside archives: nothing is refused here. Each of these has been played beside a
+// preview by a launch for real (unit 31e of the plan): a recording's replay and a camera planned over one,
+// a managed run for the telemetry alone and one into archives, a recording the launch makes itself, and a
+// desktop's launch whose own layer switches its recording off.
+//
+// A preview and the sink that discards: no launch has played one of them there, and each is refused by
+// name: a recording's replay; a managed run (`HSTREAM_JOB_MANIFEST`, where it names a manifest); and a
+// telemetry directory the launch's settings name (a key of either spelling that holds a text of some
+// length), whether the AMD launcher records into it or the launch's own layer switches the recording off.
+// The AMD launcher plays each of them.
+std::optional<std::string> RecordingNotPlayedBesideAPreview(const ProgramLaunch& launch, bool beside_the_discard_sink);
 
 // Whether the launch the start-up opened is one the AMD launcher records nothing of while it is no managed
 // run: a desktop's launch whose own layer switched the recording off, or a launch that names no directory.

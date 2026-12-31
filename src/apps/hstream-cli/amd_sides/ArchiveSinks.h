@@ -164,6 +164,11 @@ struct ArchiveSinksOutputs {
   // seek (RunSeek::TakeFirst for the bin's party). Asked for every Program picture, on the thread that
   // brings it, before anything else; a bin that is given none meets no seek.
   std::function<bool()> first_of_a_place;
+  // What the render sink's output is called where an error of the bin's names it: it could not be opened,
+  // did not end, could not be paused or resumed, could not begin a seek or take up the place one came to.
+  // Program's preview, unless the bin's maker says otherwise: on a launch that only stitches the render
+  // sink's output is the stitched monitor, which is no preview of Program (StitchedMonitor.h, unit 29b).
+  std::string preview_words = "Program's preview";
 };
 
 // Fills `bin` for the archives, the render sink and the sinks that discard which the configuration enables

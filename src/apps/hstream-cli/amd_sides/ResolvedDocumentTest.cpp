@@ -504,6 +504,14 @@ void TheSteps(const fs::path& games) {
     Expect(
         absl::IsUnimplemented(status) && status.message() == files_own(2),
         "an interval that only the inference file names is refused by the file: " + status.ToString());
+    // Nought alone is no interval: the least one, and one below nought, are refused as any other.
+    for (const int frames : {1, -1}) {
+      std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: " << frames << "\n";
+      status = models::IntervalIsTheSections(every);
+      Expect(
+          absl::IsUnimplemented(status) && status.message() == files_own(frames),
+          "a file's own interval of " + std::to_string(frames) + " is refused by the file: " + status.ToString());
+    }
     every.interval = 0;
     Expect(models::IntervalIsTheSections(every).ok(), "the section's 0 stands in the file's place");
     every.interval = 3;
@@ -720,18 +728,38 @@ void TheDetectorAndProgramsSize(
   detector["enable"] = 0;
   detector.remove("workspace-size");
 
-  // Program's size: the configurator's, fitted inside the launcher's box, with the detector on or off.
-  pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
+  // Program's size: the launcher's box, `runtime.amd.output`, in place of the configurator's, with the
+  // detector on or off. The configurator's own size for a canvas 4200 high, whose 16:9 is no whole number:
+  // fitted inside the box in its own shape it would be 3838 by 2160 (unit 25d).
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"7466\", output-height: \"4200\"}");
   status = prepare(pipeline, games, preparation);
   const YAML::Node cropper = pipeline["hmplaycropper"];
   Expect(
       status.ok() && cropper["output-width"].Scalar() == "3840" && cropper["output-height"].Scalar() == "2160",
-      "the cropper's size is fitted inside runtime.amd.output: " + status.ToString() + " " +
-          cropper["output-width"].Scalar() + "x" + cropper["output-height"].Scalar());
+      "the cropper's size is runtime.amd.output: " + status.ToString() + " " + cropper["output-width"].Scalar() + "x" +
+          cropper["output-height"].Scalar());
   status = prepare(pipeline, games, preparation);
   Expect(
       status.ok() && cropper["output-width"].Scalar() == "3840" && cropper["output-height"].Scalar() == "2160",
-      "a second preparation leaves a fitted size as it is");
+      "a second preparation leaves the box as it is");
+  Expect(
+      !cropper["runtime-output-max-width"].IsDefined() && !cropper["runtime-output-max-height"].IsDefined(),
+      "and neither makes a ceiling where the configurator wrote none");
+  // A canvas the configurator did not know: a ceiling and no size. The box is written as the size, so that
+  // the cropper never sizes itself, and the ceiling is the box too.
+  pipeline["hmplaycropper"] =
+      YAML::Load("{enable: 1, gpu-id: 0, runtime-output-max-width: \"7680\", runtime-output-max-height: \"4320\"}");
+  status = prepare(pipeline, games, preparation);
+  {
+    const YAML::Node sized = pipeline["hmplaycropper"];
+    Expect(
+        status.ok() && sized["output-width"].IsDefined() && sized["output-width"].Scalar() == "3840" &&
+            sized["output-height"].IsDefined() && sized["output-height"].Scalar() == "2160" &&
+            sized["runtime-output-max-width"].Scalar() == "3840" &&
+            sized["runtime-output-max-height"].Scalar() == "2160",
+        "a ceiling and no size: the cropper is given the box as its size: " + status.ToString());
+  }
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"7466\", output-height: \"4200\"}");
   pipeline["hmplaycropper"].remove("output-height");
   status = prepare(pipeline, games, preparation);
   Expect(
@@ -740,29 +768,30 @@ void TheDetectorAndProgramsSize(
       "a size the configurator did not write whole is refused: " + status.ToString());
   // A cropper that is off renders no Program: its section is left as the configurator wrote it, whatever
   // it holds.
-  pipeline["hmplaycropper"] = YAML::Load("{enable: 0, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 0, gpu-id: 0, output-width: \"7466\", output-height: \"4200\"}");
   status = prepare(pipeline, games, preparation);
   Expect(
-      status.ok() && pipeline["hmplaycropper"]["output-width"].Scalar() == "5792" &&
-          pipeline["hmplaycropper"]["output-height"].Scalar() == "3258",
+      status.ok() && pipeline["hmplaycropper"]["output-width"].Scalar() == "7466" &&
+          pipeline["hmplaycropper"]["output-height"].Scalar() == "4200",
       "a cropper that is off keeps the configurator's size: " + status.ToString());
   pipeline["hmplaycropper"] = YAML::Load("{enable: 0, gpu-id: 0, output-width: \"5792\"}");
   status = prepare(pipeline, games, preparation);
   Expect(status.ok(), "and a size that is not whole is no matter there: " + status.ToString());
-  // A cropper's section that is written as a text holds no switch and no size: nothing is fitted.
+  // A cropper's section that is written as a text holds no switch and no size: nothing is written.
   pipeline["hmplaycropper"] = "text";
   status = prepare(pipeline, games, preparation);
   Expect(
       status.ok() && pipeline["hmplaycropper"].IsScalar() && pipeline["hmplaycropper"].Scalar() == "text",
       "a cropper's section that is a text is left to the parser: " + status.ToString());
   // The size is written before the detector is read: a launch that is refused for its detector has it.
-  pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"5792\", output-height: \"3258\"}");
+  pipeline["hmplaycropper"] = YAML::Load("{enable: 1, gpu-id: 0, output-width: \"7466\", output-height: \"4200\"}");
   detector["enable"] = 1;
   detector["plugin-type"] = 1;
   status = prepare(pipeline, games, preparation);
   Expect(
-      absl::IsUnimplemented(status) && pipeline["hmplaycropper"]["output-width"].Scalar() == "3840",
-      "the size is fitted before the detector is read");
+      absl::IsUnimplemented(status) && pipeline["hmplaycropper"]["output-width"].Scalar() == "3840" &&
+          pipeline["hmplaycropper"]["output-height"].Scalar() == "2160",
+      "the size is written before the detector is read");
   detector.remove("plugin-type");
   detector["enable"] = 0;
   Expect(pipeline.remove("hmplaycropper"), "the cropper's section is taken out again");
