@@ -1,11 +1,12 @@
 // What the start-up reads of a Program launch that has to do with a recording (RecordingLaunch.h): the
 // structural file a line names, a replay and a camera planned over it, what the AMD launcher's resolver
 // says a launch records for each kind of launch, a managed run's manifest, each refusal by its words, the
-// one answer that is kept, and model preparation's step for it.
+// one answer that is kept, model preparation's step for it, and what a line with the render sink is not
+// played for.
 //
 // The game is this test's own, of files that hold nothing: no media is read, no recording is opened and no
 // GPU is asked. Every reading is held to writing nothing below the test's tree.
-// docs/gpu-backend-one-application-plan.md, unit 31a.
+// docs/gpu-backend-one-application-plan.md, units 31a and 31e.
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -19,6 +20,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "hstream/src/libs/common/ConfigPath.h"
@@ -645,6 +647,179 @@ void TestALaunch(const fs::path& root) {
   amd::KeepRecordingSwitchedOff(false);
 }
 
+// What a line with the render sink is not played for of a recording (unit 31e): nothing where the preview
+// stands alone or beside archives, and each kind by its name where the sink that discards stands beside it.
+void TestBesideAPreview(const fs::path& root) {
+  const std::string directory = (root / "recordings").string();
+  const std::string named = "pipeline.ds-playtracker.private-properties.telemetry-db-dir=" + directory;
+  const std::string off = "hstream_ui.job.capture_telemetry=false";
+  const fs::path manifest = root / "work" / "run.yaml";
+  const std::string beside = "a preview and the sink that discards ";
+  const std::string replayed = beside + "beside a recording's replay (telemetry.reuse.mode with RENDER and FAKE)";
+  const std::string managed = beside + "in a managed run (HSTREAM_JOB_MANIFEST with RENDER and FAKE)";
+  const std::string recorded =
+      beside + "beside a recording the launch names (a telemetry directory with RENDER and FAKE)";
+  const auto say = [&](const std::vector<std::string>& options, bool discards, const fs::path& overlay = {}) {
+    return amd::RecordingNotPlayedBesideAPreview(Resolved(options, overlay), discards);
+  };
+  for (const char* name : {"HSTREAM_JOB_MANIFEST", "HSTREAM_UI_PARENT_PID", "HSTREAM_UI_PREVIEW_OVERLAYS"})
+    unsetenv(name);
+  const std::string before = Listing(root);
+
+  // A preview alone or beside archives: what a line without it plays of a recording is played.
+  const std::vector<std::pair<std::vector<std::string>, std::string>> kinds{
+      {kTracks, "a replay of a recording's tracks"},
+      {kDetections, "a replay of its detections"},
+      {With(kTracks, {kPlan}), "a camera planned over replayed tracks"},
+      {{named}, "a recording the launch makes"},
+      {{named, off}, "a recording of a launch of neither kind, whatever its job's choice"}};
+  Expect(!say({}, false), "a preview of a launch that asks nothing of a recording: " + Text(say({}, false)));
+  for (const auto& [options, what] : kinds)
+    Expect(
+        !say(options, false), "beside a preview alone or beside archives, " + what + ": " + Text(say(options, false)));
+
+  // A preview and the sink that discards: nothing where the launch asks nothing of a recording, and each
+  // kind by its name.
+  Expect(!say({}, true), "a preview and the sink that discards, with nothing of a recording: " + Text(say({}, true)));
+  Expect(say(kTracks, true) == replayed, "a replay of tracks there: " + Text(say(kTracks, true)));
+  Expect(say(kDetections, true) == replayed, "a replay of detections there: " + Text(say(kDetections, true)));
+  Expect(
+      say(With(kTracks, {kPlan}), true) == replayed,
+      "a planned camera there, by its replay: " + Text(say(With(kTracks, {kPlan}), true)));
+  Expect(say({named}, true) == recorded, "a recording the launch makes there: " + Text(say({named}, true)));
+  Expect(say({named, off}, true) == recorded, "whatever its job's choice says: " + Text(say({named, off}, true)));
+  // A replay comes before a directory: the first of the two is the one named.
+  Expect(say(With(kTracks, {named}), true) == replayed, "a replay that also records, by its replay");
+  // A selection that does not read is the reader's to refuse, where anything is read at all.
+  Expect(
+      say({"telemetry.reuse.mode=sometimes"}, true) ==
+          std::string(kLaunchers) + "Telemetry replay: unknown reuse mode: sometimes",
+      "a selection that does not read, beside the sink that discards: " +
+          Text(say({"telemetry.reuse.mode=sometimes"}, true)));
+  Expect(!say({"telemetry.reuse.mode=sometimes"}, false), "and nothing is read for a preview alone");
+  // A directory of no name is none.
+  Expect(
+      !say({"pipeline.ds-playtracker.private-properties.telemetry-db-dir="}, true),
+      "a directory of no name is no recording");
+  // Nor is another of the play tracker's private settings, whatever text it holds.
+  Expect(
+      !say({"pipeline.ds-playtracker.private-properties.telemetry-game-id=game"}, true),
+      "a private setting that names no directory is no recording");
+  // Private settings that are no map, in a section or a pipeline that is none, name no directory.
+  for (const char* path : {"private-properties", "ds-playtracker", "pipeline"}) {
+    amd::ProgramLaunch launch = Resolved();
+    YAML::Node pipeline = launch.configuration.values["pipeline"];
+    if (std::string(path) == "pipeline")
+      launch.configuration.values["pipeline"] = "a text";
+    else if (std::string(path) == "ds-playtracker")
+      pipeline["ds-playtracker"] = "a text";
+    else
+      pipeline["ds-playtracker"]["private-properties"] = "a text";
+    Expect(
+        !amd::RecordingNotPlayedBesideAPreview(launch, true),
+        std::string(path) +
+            " that is no map names no directory: " + Text(amd::RecordingNotPlayedBesideAPreview(launch, true)));
+  }
+
+  // A desktop's launch whose own layer switches its recording off records nothing: played beside a preview
+  // alone, and refused beside the sink that discards for the directory its settings name, which the
+  // launcher's answer no longer holds. A directory the game's settings hold is such a one.
+  setenv("HSTREAM_UI_PARENT_PID", "1", 1);
+  setenv("HSTREAM_UI_PREVIEW_OVERLAYS", "", 1);
+  {
+    const auto launchers = amd::LaunchersRecording(Resolved({named, off}), "game");
+    Expect(launchers.ok() && launchers->directory.empty(), "a desktop's launch that switches its recording off");
+  }
+  Expect(!say({named, off}, false), "is played beside a preview alone: " + Text(say({named, off}, false)));
+  Expect(
+      say({named, off}, true) == recorded,
+      "and refused beside the sink that discards: " + Text(say({named, off}, true)));
+  for (const char* key : {"telemetry-db-dir", "telemetry_db_dir", "telemetry-csv-dir", "telemetry_csv_dir"}) {
+    const fs::path saved = root / "saved-directory.yaml";
+    Write(saved, YAML::Load(std::string("pipeline: {ds-playtracker: {private-properties: {") + key + ": /saved}}}"));
+    Expect(
+        say({off}, true, saved) == recorded,
+        std::string(key) + ": a directory a layer of settings holds, switched off: " + Text(say({off}, true, saved)));
+    Expect(!say({off}, false, saved), std::string(key) + ": and played beside a preview alone");
+    fs::remove(saved);
+  }
+  Expect(!say({off}, true), "a desktop's launch that names no directory is played there: " + Text(say({off}, true)));
+  Expect(say({named}, true) == recorded, "one that records is refused there");
+  // What the launcher's resolver refuses of a launch is RecordingLaunchNotPlayed's to say, which is asked
+  // first: this names the directory.
+  Expect(
+      say({named, "hstream_ui.job.capture_telemetry=later"}, true) == recorded,
+      "a job's choice that is no switch: " + Text(say({named, "hstream_ui.job.capture_telemetry=later"}, true)));
+  // Two keys name one directory, and the launcher records into the later one's: where that is of no name it
+  // records nothing, and the launch still names a directory.
+  {
+    const fs::path two = root / "two-directories.yaml";
+    std::ofstream(two) << "pipeline: {ds-playtracker: {private-properties: {telemetry-db-dir: /first, "
+                          "telemetry_csv_dir: \"\"}}}\n";
+    const auto launchers = amd::LaunchersRecording(Resolved({}, two), "game");
+    Expect(
+        launchers.ok() && launchers->directory.empty(), "two keys, the later of no name: the launcher records nothing");
+    Expect(say({}, true, two) == recorded, "and the line is refused for the directory the first names");
+    fs::remove(two);
+  }
+  unsetenv("HSTREAM_UI_PARENT_PID");
+  unsetenv("HSTREAM_UI_PREVIEW_OVERLAYS");
+  Expect(Listing(root) == before, "none of the readings so far wrote anything");
+
+  // A managed run, where the variable names a manifest: played beside a preview alone, whatever its kind
+  // (the kind against the line's sinks is RecordingLaunchNotPlayed's), and refused beside the sink that
+  // discards before anything of its recording is asked.
+  fs::create_directories(manifest.parent_path());
+  std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+  setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+  const std::string with_manifest = Listing(root);
+  Expect(!say({}, false), "a managed run beside a preview alone: " + Text(say({}, false)));
+  Expect(!say(kTracks, false), "one that replays, too");
+  Expect(say({}, true) == managed, "a managed run beside a preview and the sink that discards: " + Text(say({}, true)));
+  Expect(say({named}, true) == managed, "by its manifest, before its directory: " + Text(say({named}, true)));
+  Expect(say(kDetections, true) == replayed, "and by its replay before its manifest");
+  // A manifest's name that is empty is no managed run.
+  setenv("HSTREAM_JOB_MANIFEST", "", 1);
+  Expect(!say({}, true), "an empty name of a manifest is no managed run: " + Text(say({}, true)));
+  Expect(say({named}, true) == recorded, "and such a launch that records is refused by its directory");
+  unsetenv("HSTREAM_JOB_MANIFEST");
+  Expect(Listing(root) == with_manifest, "none of those readings wrote anything");
+  fs::remove_all(manifest.parent_path());
+
+  // A directory that a layer below the launch's own holds: the game's own settings, and the account's. The
+  // launch's line and its overlay name none, and the launch names a telemetry directory all the same: refused
+  // beside the sink that discards, with the desktop's switch off too, and played beside a preview alone.
+  const fs::path settings = root / "games" / "game" / "_hockeymon" / "config.yaml";
+  const fs::path account = root / "home" / ".hstream" / "hstream.yaml";
+  for (const fs::path& layer : {settings, account}) {
+    const std::string of = layer == settings ? "the game's own settings hold" : "the account's settings hold";
+    const YAML::Node kept = YAML::LoadFile(layer.string());
+    YAML::Node holds = YAML::Clone(kept);
+    holds["pipeline"]["ds-playtracker"]["private-properties"]["telemetry-db-dir"] = directory;
+    Write(layer, holds);
+    const std::string written = Listing(root);
+    {
+      const auto launchers = amd::LaunchersRecording(Resolved(), "game");
+      Expect(
+          launchers.ok() && launchers->directory == directory,
+          "the launcher records into a directory " + of + ": " +
+              (launchers.ok() ? launchers->directory.string() : launchers.status().ToString()));
+    }
+    Expect(say({}, true) == recorded, "a directory " + of + ", beside the sink that discards: " + Text(say({}, true)));
+    Expect(!say({}, false), "a directory " + of + ", beside a preview alone: " + Text(say({}, false)));
+    setenv("HSTREAM_UI_PARENT_PID", "1", 1);
+    setenv("HSTREAM_UI_PREVIEW_OVERLAYS", "", 1);
+    Expect(
+        say({off}, true) == recorded,
+        "a directory " + of + ", in a desktop's launch that switches its recording off: " + Text(say({off}, true)));
+    Expect(!say({off}, false), "which a preview alone plays, with a directory " + of);
+    unsetenv("HSTREAM_UI_PARENT_PID");
+    unsetenv("HSTREAM_UI_PREVIEW_OVERLAYS");
+    Expect(Listing(root) == written, "the readings wrote nothing, with a directory " + of);
+    Write(layer, kept);
+  }
+}
+
 void TestTheStep() {
   const auto pipeline = [](const std::string& settings) {
     return YAML::Load("ds-playtracker:\n  enable: 1\n  private-properties:\n" + settings + "    show: 0\n");
@@ -778,6 +953,7 @@ int main(int argc, char** argv) {
   TestWhatALaunchRecords(root);
   TestAManifest(root);
   TestALaunch(root);
+  TestBesideAPreview(root);
   TestTheStep();
 
   fs::remove_all(root, ignored);

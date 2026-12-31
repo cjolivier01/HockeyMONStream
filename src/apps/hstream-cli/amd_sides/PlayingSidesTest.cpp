@@ -49,6 +49,7 @@
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/BenchmarkLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
@@ -2048,6 +2049,78 @@ void ThePreviewsChannelsAcrossASeek(const fs::path& games, const Chapters& chapt
   application.stage_contexts[0].clear();
 }
 
+// The desktop's preview map in a launch whose instance keeps the game's map for its archives (Preview.cpp,
+// unit 31e): the builder takes the map the sinks' element keeps, as the AMD launcher hands its archives' map
+// to its preview, and the preview's map is ready though this test's game has none to load. Where the element
+// keeps none the builder loads its own: of this game it says that there is none. That a launch with both
+// maps loads the game's map once is not held here, where a second load would say nothing: the count of the
+// tool's runs holds it on a Radeon (`rink_maps_preview` of AmdRestPreviewCases.py).
+void ThePreviewTakesTheArchivesMap(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::application::amd;
+  setenv("HSTREAM_UI_PREVIEW_RINK_MAP", "1", 1);
+  setenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN", "7", 1);
+  for (const bool kept : {true, false}) {
+    const std::string name = kept ? "mapped" : "unmapped";
+    Application application;
+    application.rink_requested = true;
+    const auto preview = application.MakePreview();
+    const auto context = Context(games, name, chapters);
+    application.stage_contexts[0] = {context};
+    const std::vector<std::shared_ptr<HmApp>> contexts{context};
+    NvDsConfig& config = context->config;
+    NvDsPipeline& pipeline = context->pipeline;
+    NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+    pipeline.pipeline = gst_pipeline_new(name.c_str());
+    config.num_sink_sub_bins = 1;
+    config.sink_bin_sub_bin_config[0].enable = TRUE;
+    config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+    ArchiveLaunch launch;
+    launch.program = {3840, 2160, 25, 1};
+    launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+    launch.pending_events = 16;
+    launch.default_keyframe_interval = 60;
+    absl::Status made;
+    Silent("the sinks of an instance with a render sink", [&] {
+      made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+    });
+    Expect(made.ok(), name + ": the sinks with a render sink are made: " + made.ToString());
+    if (!made.ok())
+      break;
+    gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+    // The map an instance that writes archives keeps with its sinks' element (ArchiveRinkMap.h).
+    auto archives = std::make_shared<ArchiveRinkMap>();
+    archives->map = std::make_shared<hm::stitching::PlaybackRinkMap>();
+    if (kept)
+      Expect(KeepArchiveRinkMap(sinks.bin, archives, 0, {}), "the instance's sinks keep the game's map");
+    application.windows["program"] = 41943047;
+    absl::Status built;
+    std::string said;
+    const std::string complained = Written(
+        STDERR_FILENO, [&] { said = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); }); });
+    Expect(built.ok(), name + ": Program's preview with the desktop's map is built: " + built.ToString());
+    const bool ready = said.find("HSTREAM_RINK_MAP status=ready teams=unknown run=7\n") != std::string::npos;
+    const bool unavailable = complained.find("HSTREAM_RINK_MAP status=unavailable run=7 message=") != std::string::npos;
+    if (kept)
+      Expect(
+          ready && !unavailable && application.rink_active,
+          "the preview's map is the one its instance's sinks keep, of a game that has none to load: " + said +
+              complained);
+    else
+      Expect(
+          !ready && unavailable && !application.rink_active,
+          "a preview whose instance keeps no map loads its own, which this game has not: " + said + complained);
+    Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
+    application.routes.forget_routes();
+    application.channels.clear();
+    Silent("the launch's sinks go", [&] { ForgetLaunchArchiveSinks(); });
+    gst_object_unref(pipeline.pipeline);
+    pipeline.pipeline = nullptr;
+    application.stage_contexts[0].clear();
+  }
+  unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
+  unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
+}
+
 // The preview's builder on a stage's pipeline, as far as nothing stands in the graph: what it refuses by
 // name before it attaches anything, in the order it asks, and that a refusal leaves no channel.
 void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
@@ -3186,66 +3259,124 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         refused(preview("RENDER", more), "a preview's line with " + more.front());
       refused(preview("RENDER,FAKE,ENCODE_FILE"), "a preview, the sink that discards and an archive");
       refused(preview("RENDER,RENDER"), "the render sink twice");
-      // What a launch has to do with a recording is played without a preview, and a preview without it: beside
-      // a preview each is refused by name (ProgramLaunch.h, RecordingNotPlayedBesideAPreview), behind what
-      // the AMD launcher refuses of the same launch. A managed run first, of either kind.
+      // What a launch has to do with a recording is played beside a preview that stands alone or beside
+      // archives as it is played without one (unit 31e, RecordingLaunch.h): a managed run of either kind, a
+      // replay and a camera planned over it, a recording the launch makes, and a desktop's launch whose
+      // recording is switched off. Beside a preview and the sink that discards each is refused by name
+      // (RecordingNotPlayedBesideAPreview), behind what the AMD launcher refuses of the same launch. A
+      // managed run first, of either kind.
       {
         const std::string launchers = "a Program launch the AMD launcher refuses: ";
-        const fs::path manifest = games.parent_path() / "preview-run.yaml";
-        setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
-        std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
-        for (const char* sinks : {"RENDER", "RENDER,FAKE", "FAKE,RENDER"})
-          refused_for(
-              preview(sinks),
-              "a preview in a managed run for the telemetry alone (HSTREAM_JOB_MANIFEST with the render sink)",
-              std::string("a managed run for the telemetry alone under a preview: ") + sinks);
-        std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
-        for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_STITCHED_FILE,RENDER,ENCODE_PROGRAM_4K_FILE"})
-          refused_for(
-              preview(sinks),
-              "a preview beside archives in a managed run (HSTREAM_JOB_MANIFEST with the render sink)",
-              std::string("a managed run into archives with a preview beside them: ") + sinks);
-        // What the launcher refuses of a managed run is said in its words, with a preview as without.
-        refused_for(
-            preview("RENDER"),
-            "a managed run the AMD launcher refuses: Archive publication requires a video sink",
-            "a managed run into archives whose line has a preview alone");
-        fs::remove(manifest);
-        // A manifest's name that is empty is no managed run: the preview is opened as with none.
-        setenv("HSTREAM_JOB_MANIFEST", "", 1);
-        unprepared();
-        draws(
-            preview("RENDER,ENCODE_FILE"),
-            "egl - -",
-            "a preview beside an archive under a manifest's name that is empty");
-        unprepared();
-        unsetenv("HSTREAM_JOB_MANIFEST");
-        // A recording's replay, and a camera planned over it.
+        const std::string managed = "a managed run the AMD launcher refuses: ";
+        const std::string discarded = "a preview and the sink that discards ";
+        const std::string in_a_run = discarded + "in a managed run (HSTREAM_JOB_MANIFEST with RENDER and FAKE)";
+        const std::string replayed =
+            discarded + "beside a recording's replay (telemetry.reuse.mode with RENDER and FAKE)";
+        const std::string recorded =
+            discarded + "beside a recording the launch names (a telemetry directory with RENDER and FAKE)";
+        // A line that is opened with its preview: the launch is given what a preview needs, which for the
+        // desktop's windows is an X11 window.
+        const auto shown = [&](const std::vector<std::string>& line, const std::string& why) {
+          bool windows = false;
+          for (const std::string& word : line)
+            windows = windows || word.rfind("--ui-preview-windows", 0) == 0;
+          unprepared();
+          draws(line, windows ? "egl x11 -" : "egl - -", why);
+          unprepared();
+        };
         const std::vector<std::string> tracks{
             "--options=telemetry.reuse.mode=tracks",
             "--options=telemetry.reuse.database=saved_telemetry-1.db",
             "--options=telemetry.reuse.run_id=run"};
+        const std::vector<std::string> detections{
+            "--options=telemetry.reuse.mode=detections", "--options=telemetry.reuse.database=a.db"};
+        const std::string plan = "--options=rink.camera.look_ahead.enabled=true";
+        // The desktop's own words on such a line: its window for Program, shown from the launch on, and the
+        // source's pace.
+        const std::vector<std::string> desktops{
+            "--ui-preview-windows=program:1001", "--ui-preview-active=program", "--render-realtime"};
         const auto and_also = [](std::vector<std::string> words, const std::vector<std::string>& more) {
           words.insert(words.end(), more.begin(), more.end());
           return words;
         };
-        const std::string replayed =
-            "a preview beside a recording's replay (telemetry.reuse.mode with the render sink)";
-        refused_for(preview("RENDER", tracks), replayed, "a preview beside a replay of a recording's tracks");
+        const fs::path manifest = games.parent_path() / "preview-run.yaml";
+        setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+        std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+        shown(preview("RENDER"), "a managed run for the telemetry alone under a preview");
+        shown(preview("RENDER", desktops), "the same run under the desktop's window, at the source's pace");
+        shown(
+            preview("RENDER", and_also(desktops, detections)),
+            "a managed run for the telemetry alone under a preview that replays a recording's detections");
+        for (const char* sinks : {"RENDER,FAKE", "FAKE,RENDER"})
+          refused_for(
+              preview(sinks),
+              in_a_run,
+              std::string("a managed run for the telemetry alone under a preview and the sink that discards: ") +
+                  sinks);
+        // What the launcher refuses of a managed run is said in its words, with a preview as without.
         refused_for(
-            preview(
-                "RENDER,ENCODE_FILE",
-                {"--options=telemetry.reuse.mode=detections", "--options=telemetry.reuse.database=a.db"}),
-            replayed,
+            preview("RENDER,ENCODE_FILE"),
+            managed + "Telemetry-only publication cannot start a video archive",
+            "a managed run for the telemetry alone whose line has an archive beside the preview");
+        refused_for(
+            preview("RENDER", {"--options=hstream_ui.job.capture_telemetry=false"}),
+            managed + "Publication requires telemetry capture",
+            "a managed run for the telemetry alone under a preview whose job records none");
+        std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+        for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_STITCHED_FILE,RENDER,ENCODE_PROGRAM_4K_FILE"})
+          shown(preview(sinks), std::string("a managed run into archives with a preview beside them: ") + sinks);
+        // A recorded game played again under a manifest, beside a preview: a replay of tracks into the 4K
+        // copy, and the same with the camera planned over them.
+        shown(
+            preview("RENDER,ENCODE_PROGRAM_4K_FILE", and_also(desktops, tracks)),
+            "a managed run into the 4K copy beside a preview that replays a recording's tracks");
+        shown(
+            preview("RENDER,ENCODE_PROGRAM_4K_FILE", and_also(tracks, {plan})),
+            "and with a camera planned over the replayed tracks");
+        refused_for(
+            preview("RENDER"),
+            managed + "Archive publication requires a video sink",
+            "a managed run into archives whose line has a preview alone");
+        refused_for(
+            preview("RENDER,FAKE"),
+            managed + "Archive publication requires a video sink",
+            "and one whose line has a preview and the sink that discards");
+        std::ofstream(manifest) << "state: created\n";
+        refused_for(
+            preview("RENDER"),
+            managed + "Managed pipeline requires a running manifest",
+            "a run that is not under way, under a preview");
+        fs::remove(manifest);
+        // A manifest's name that is empty is no managed run: the preview is opened as with none.
+        setenv("HSTREAM_JOB_MANIFEST", "", 1);
+        shown(preview("RENDER,ENCODE_FILE"), "a preview beside an archive under a manifest's name that is empty");
+        unsetenv("HSTREAM_JOB_MANIFEST");
+        // A recording's replay, and a camera planned over it.
+        shown(preview("RENDER", tracks), "a preview beside a replay of a recording's tracks");
+        shown(
+            preview("RENDER", and_also(desktops, tracks)),
+            "the same replay under the desktop's window, at the source's pace");
+        shown(
+            preview("RENDER,ENCODE_FILE", detections),
             "a preview beside an archive and a replay of a recording's detections");
-        refused_for(
-            preview("RENDER,FAKE", and_also(tracks, {"--options=rink.camera.look_ahead.enabled=true"})),
-            replayed,
-            "a preview beside a camera planned over replayed tracks");
-        refused_for(
+        shown(
             preview("RENDER", and_also(tracks, {"--require-telemetry-replay"})),
-            replayed,
             "a preview beside a replay its line requires");
+        shown(preview("RENDER", and_also(tracks, {plan})), "a preview beside a camera planned over replayed tracks");
+        refused_for(
+            preview("RENDER,FAKE", tracks),
+            replayed,
+            "a preview and the sink that discards beside a replay of a recording's tracks");
+        refused_for(
+            preview("FAKE,RENDER", and_also(tracks, {plan})),
+            replayed,
+            "a preview and the sink that discards beside a camera planned over replayed tracks");
+        // What is refused of a replay or of a plan without a preview is refused with one, in the same words.
+        refused_for(
+            preview("RENDER", {plan}),
+            "a camera planned over a recording: rink.camera.look_ahead.enabled plans the camera over a recorded run: "
+            "record the game's telemetry, then set telemetry.reuse.mode to tracks and select that recording",
+            "a planned camera beside a preview without a replay of tracks");
         refused_for(
             preview("RENDER", {"--require-telemetry-replay"}),
             launchers + "Historical telemetry was required but no reuse mode was selected",
@@ -3253,40 +3384,70 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         // A recording the launch makes itself: a directory its line names.
         const std::string directory = "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=" +
             (games.parent_path() / "preview-recordings").string();
+        const std::string off = "--options=hstream_ui.job.capture_telemetry=false";
+        shown(preview("RENDER", {directory}), "a preview whose launch records into a directory it names");
+        Expect(!hm::application::amd::RecordingSwitchedOff(), "and its recording is not switched off");
+        shown(
+            preview("RENDER", and_also(desktops, {directory})),
+            "the same launch under the desktop's window, at the source's pace");
+        shown(preview("RENDER,ENCODE_FILE", {directory}), "and with an archive beside the preview");
         refused_for(
-            preview("RENDER", {directory}),
-            "a preview beside a recording the launch makes (a telemetry directory with the render sink)",
-            "a preview whose launch records into a directory it names");
-        refused_for(
-            preview("RENDER,ENCODE_FILE", {directory}),
-            "a preview beside a recording the launch makes (a telemetry directory with the render sink)",
-            "and with an archive beside the preview");
-        // A desktop's launch whose own layer switches that recording off records nothing, and is opened.
+            preview("RENDER,FAKE", {directory}),
+            recorded,
+            "a preview and the sink that discards in a launch that records into a directory it names");
+        // A desktop's launch whose own layer switches that recording off records nothing: opened beside a
+        // preview, with its answer kept for model preparation; with the sink that discards beside the
+        // preview it is refused for the directory it names.
         setenv("HSTREAM_UI_PARENT_PID", "1", 1);
         setenv("HSTREAM_UI_PREVIEW_OVERLAYS", "", 1);
-        unprepared();
-        draws(
-            preview("RENDER", {directory, "--options=hstream_ui.job.capture_telemetry=false"}),
-            "egl - -",
-            "a desktop's preview whose launch switches its recording off");
-        unprepared();
+        shown(preview("RENDER", {directory, off}), "a desktop's preview whose launch switches its recording off");
+        Expect(hm::application::amd::RecordingSwitchedOff(), "and its answer is kept for model preparation");
+        shown(preview("RENDER", {directory}), "a desktop's preview whose launch records");
+        Expect(!hm::application::amd::RecordingSwitchedOff(), "and the answer is the last launch's");
+        refused_for(
+            preview("RENDER,FAKE", {directory, off}),
+            recorded,
+            "the desktop's launch that switches its recording off, with the sink that discards beside the preview");
         unsetenv("HSTREAM_UI_PARENT_PID");
         unsetenv("HSTREAM_UI_PREVIEW_OVERLAYS");
         Expect(
             !fs::exists(games.parent_path() / "preview-recordings"),
             "no directory is made for a recording before the claim");
+        // Nothing is made before the claim with a preview either: a managed run that captures into its game
+        // is opened where the game has its state directory, and refused for its calibration, with no such
+        // directory made, where it has none (RecordingLaunch.h, LaunchersRecording).
+        setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+        std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+        const std::vector<std::string> into_the_game = preview(
+            "RENDER",
+            {"--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=" +
+             (game / "preview-recordings").string()});
+        shown(into_the_game, "a managed run under a preview that captures into a directory inside its game");
+        const fs::path aside = games.parent_path() / "preview-state-aside";
+        fs::rename(game / "_hockeymon", aside);
+        refused_for(
+            into_the_game,
+            "calibrating: the saved stitching calibration of saved is not complete (no saved settings)",
+            "the same run under a preview, of a game without its state directory");
+        Expect(!fs::exists(fs::symlink_status(game / "_hockeymon")), "and no state directory is made for it");
+        fs::rename(aside, game / "_hockeymon");
+        Expect(!fs::exists(game / "preview-recordings"), "nor a directory for the recording, in either");
+        fs::remove(manifest);
+        unsetenv("HSTREAM_JOB_MANIFEST");
       }
-      // The four settings a line without a preview plays since unit 31b are refused beside a preview, each by
-      // its name (SettingsBesideAPreview.h), with the game as it was: the rink map on an archive, a camera
-      // framed by the rink map, a detector that passes frames by and an archive at the launcher's own bitrate
-      // key. A preview alone has no archive to draw the map on, as the sink that discards has none, and a key
-      // that decides no archive's bitrate changes nothing: both are opened.
+      // The four settings a line without a preview plays since unit 31b are played beside a preview that
+      // stands alone or beside archives (unit 31e): the rink map on an archive, a camera framed by the rink
+      // map, a detector that passes frames by and an archive at the launcher's own bitrate key. Beside a
+      // preview and the sink that discards, a framed camera and an interval are refused, each by its name
+      // (SettingsBesideAPreview.h), with the game as it was; the map and the key need an archive, which that
+      // line has not, and are passed over there.
       {
-        const auto beside = [](const std::string& what, const std::string& key) {
-          return "a preview beside " + what + " (" + key + " with the render sink)";
+        const auto discarded = [](const std::string& what, const std::string& key) {
+          return "a preview and the sink that discards beside " + what + " (" + key + " with RENDER and FAKE)";
         };
         const std::string mapped = "--options=output.rink-map.enable=true";
         const std::string framed = "--options=pipeline.ds-playtracker.private-properties.rink-camera-enable=1";
+        const std::string interval = "--options=pipeline.primary-gie.interval=1";
         const std::string keyed = "--options=runtime.amd.output.bitrate_kbps=20000";
         // The game has its map's file, so that a framed line is one the readings before this one play.
         std::ofstream(game / "_hockeymon" / "rink-map.yaml") << "a map\n";
@@ -3313,49 +3474,82 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           return text;
         };
         const std::string before = listing();
-        for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_STITCHED_FILE,RENDER"})
-          refused_for(
-              preview(sinks, {mapped}),
-              beside("the rink map on an archive", "output.rink-map.enable"),
-              std::string("the rink map on an archive beside a preview: ") + sinks);
+        refused_for(
+            preview("RENDER,FAKE", {framed}),
+            discarded(
+                "a camera framed by the rink map", "pipeline.ds-playtracker.private-properties.rink-camera-enable"),
+            "a camera framed by the rink map beside a preview and the sink that discards");
+        refused_for(
+            preview("FAKE,RENDER", {interval}),
+            discarded("a detector that passes frames by", "pipeline.primary-gie.interval"),
+            "a detector that passes frames by beside the sink that discards and a preview");
+        refused_for(
+            preview("RENDER,FAKE", {framed, interval, mapped, keyed}),
+            discarded(
+                "a camera framed by the rink map", "pipeline.ds-playtracker.private-properties.rink-camera-enable"),
+            "the four together beside a preview and the sink that discards: framing is said");
+        // A line that also names a recording is refused for the recording, which the start-up asks first.
+        refused_for(
+            preview(
+                "RENDER,FAKE",
+                {interval,
+                 "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=" +
+                     (game / "preview-recordings").string()}),
+            "a preview and the sink that discards beside a recording the launch names (a telemetry directory with "
+            "RENDER and FAKE)",
+            "a recording and an interval beside a preview and the sink that discards: the recording is said");
+        // What the launcher refuses of such a launch is said in its words, behind the preview as without one.
         for (const char* sinks : {"RENDER", "RENDER,FAKE", "RENDER,ENCODE_FILE"})
           refused_for(
-              preview(sinks, {framed}),
-              beside(
-                  "a camera framed by the rink map", "pipeline.ds-playtracker.private-properties.rink-camera-enable"),
-              std::string("a camera framed by the rink map beside a preview: ") + sinks);
-        for (const char* sinks : {"RENDER", "RENDER,ENCODE_PROGRAM_4K_FILE"})
+              preview(sinks, {framed, "--options=pipeline.ds-playtracker.private-properties.rink-camera-zoom=1"}),
+              "a Program launch the AMD launcher refuses: "
+              "pipeline.ds-playtracker.private-properties.rink-camera-zoom is not a rink-framing setting",
+              std::string("a name that is no rink-framing setting, on a preview's line: ") + sinks);
+        // What the launcher's resolver refuses of the rink map's settings is said in its words on a preview's
+        // line as on every other, with the map on and with it off.
+        for (const char* sinks : {"RENDER", "RENDER,FAKE", "FAKE,RENDER", "RENDER,ENCODE_FILE"}) {
+          const std::string refuses =
+              "a Program launch the AMD launcher refuses: "
+              "Invalid output.rink-map size, position or pool-frames (2..32)";
           refused_for(
-              preview(sinks, {"--options=pipeline.primary-gie.interval=1"}),
-              beside("a detector that passes frames by", "pipeline.primary-gie.interval"),
-              std::string("a detector that passes frames by beside a preview: ") + sinks);
-        for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE,RENDER"})
+              preview(sinks, {mapped, "--options=output.rink-map.size=huge"}),
+              refuses,
+              std::string("a rink map's size that its resolver does not take, on a preview's line: ") + sinks);
           refused_for(
-              preview(sinks, {keyed}),
-              beside("an archive at the launcher's bitrate key", "runtime.amd.output.bitrate_kbps"),
-              std::string("the launcher's bitrate key beside a preview and an archive it decides: ") + sinks);
-        // What the launcher refuses of such a launch is said in its words, behind the preview as without one.
-        refused_for(
-            preview("RENDER", {framed, "--options=pipeline.ds-playtracker.private-properties.rink-camera-zoom=1"}),
-            "a Program launch the AMD launcher refuses: "
-            "pipeline.ds-playtracker.private-properties.rink-camera-zoom is not a rink-framing setting",
-            "a name that is no rink-framing setting, on a preview's line");
+              preview(sinks, {"--options=output.rink-map.pool-frames=1"}),
+              refuses,
+              std::string("a count of the map's pool frames that it does not take, with the map off: ") + sinks);
+        }
         Expect(
             !before.empty() && listing() == before,
             "the refusals beside a preview left the game as it was, by every file's size, time and bytes");
+        // Each of the four beside a preview that stands alone or beside archives is opened, with its preview.
+        const auto shown = [&](const char* sinks, const std::vector<std::string>& more, const std::string& why) {
+          unprepared();
+          draws(preview(sinks, more), "egl - -", why + ": " + sinks);
+          unprepared();
+        };
+        for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_STITCHED_FILE,RENDER"})
+          shown(sinks, {mapped}, "the rink map on an archive beside a preview");
+        for (const char* sinks : {"RENDER", "RENDER,ENCODE_FILE"})
+          shown(sinks, {framed}, "a camera framed by the rink map beside a preview");
+        for (const char* sinks : {"RENDER", "RENDER,ENCODE_PROGRAM_4K_FILE"})
+          shown(sinks, {interval}, "a detector that passes frames by beside a preview");
+        for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE,RENDER"})
+          shown(sinks, {keyed}, "the launcher's bitrate key beside a preview and an archive it decides");
+        shown("RENDER,ENCODE_FILE", {framed, interval, mapped, keyed}, "the four together beside a preview");
+        Expect(listing() == before, "and the start-up made nothing in the game for them");
         fs::remove(game / "_hockeymon" / "rink-map.yaml");
-        unprepared();
-        draws(preview("RENDER", {mapped}), "egl - -", "a preview alone, with the rink map named");
-        unprepared();
-        draws(preview("RENDER,FAKE", {mapped}), "egl - -", "a preview and the sink that discards, with the rink map named");
-        unprepared();
-        draws(preview("RENDER", {keyed}), "egl - -", "a preview alone, with the launcher's bitrate key named");
-        unprepared();
-        draws(
-            preview("RENDER,ENCODE_PROGRAM_MOBILE_FILE", {keyed}),
-            "egl - -",
+        // A line that writes no archive has nothing to draw the map on, and a key that decides no archive's
+        // bitrate changes nothing.
+        shown("RENDER", {mapped}, "a preview alone, with the rink map named");
+        shown("RENDER,FAKE", {mapped}, "a preview and the sink that discards, with the rink map named");
+        shown("RENDER", {keyed}, "a preview alone, with the launcher's bitrate key named");
+        shown("RENDER,FAKE", {keyed}, "a preview and the sink that discards, with the launcher's bitrate key named");
+        shown(
+            "RENDER,ENCODE_PROGRAM_MOBILE_FILE",
+            {keyed},
             "a preview beside the mobile copy, whose bitrate the key does not decide");
-        unprepared();
       }
       // Unit 25's rule holds on a preview's line: no setting the calibration is made from.
       refused_for(
@@ -3598,6 +3792,20 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     std::vector<std::string> mapped_archives = archived;
     mapped_archives.push_back("--options=output.rink-map.enable=true");
     opened(mapped_archives, "Program into two archives with the rink map on them");
+    // What the launcher's resolver refuses of the map's settings is refused of every Program line, in the
+    // launcher's words: the launcher ends such a launch whatever its sinks, with the map on and with it off.
+    const std::string unmapped =
+        "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or pool-frames (2..32)";
+    for (const std::vector<std::string>* line : {&program, &archived}) {
+      std::vector<std::string> huge = *line;
+      huge.push_back("--options=output.rink-map.enable=true");
+      huge.push_back("--options=output.rink-map.size=huge");
+      refused_for(huge, unmapped, "a rink map's size that its resolver does not take: " + line->at(4));
+      std::vector<std::string> pooled = *line;
+      pooled.push_back("--options=output.rink-map.pool-frames=1");
+      refused_for(
+          pooled, unmapped, "a count of the map's pool frames that it does not take, the map off: " + line->at(4));
+    }
     // The launcher's own bitrate named by the line (unit 31b): the launcher writes its Program archive and its
     // 4K copy at it, and so does the one application, by the number the launcher's own resolver gives; what
     // that resolver refuses of the line is refused in its words. The sink that discards has no bitrate, and
@@ -4021,6 +4229,41 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
          "--enable-sinks=FAKE,ENCODE_FILE",
          "--time-limit=86400"},
         "a benchmark into an archive beside the sink that discards");
+    // With the render sink the benchmark's line is no line either, alone or beside the sink that discards
+    // (unit 31e): what the start-up refuses of a recording and of two settings beside a preview and that
+    // sink is Program's, and a benchmark's line, which is read as the stitched playback's, never comes to
+    // those readings. With a telemetry directory or a detector's interval named, which such a Program line
+    // is refused for by name, the benchmark's line is refused as a launch all the same.
+    for (const char* sinks : {"RENDER", "RENDER,FAKE", "FAKE,RENDER"}) {
+      const std::vector<std::string> shown{
+          "p",
+          "--benchmark-detection",
+          "-g",
+          "saved",
+          "--enable-sources=URI-MULTIPLE",
+          std::string("--enable-sinks=") + sinks,
+          "--time-limit=86400"};
+      const std::string into = std::string("a benchmark into ") + sinks;
+      refused(shown, into);
+      for (const char* named :
+           {"--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=recordings",
+            "--options=telemetry.reuse.mode=tracks",
+            "--options=pipeline.primary-gie.interval=2",
+            "--options=output.rink-map.size=huge"}) {
+        std::vector<std::string> line = shown;
+        line.push_back(named);
+        refused(line, into + " with " + named);
+      }
+    }
+    // The rink map's settings are Program's line's to be asked for (unit 31e, ProgramLaunch.h): the launcher
+    // resolves them in its Program launch, and neither in its benchmark nor in its stitched playback. A
+    // benchmark's line with settings the map's resolver refuses is opened, as the stitched playback's is.
+    opened(
+        measured({"--options=output.rink-map.size=huge"}),
+        "a benchmark with a rink map's size the launcher's resolver refuses of a Program launch");
+    opened(
+        with({"--options=output.rink-map.size=huge"}),
+        "a stitched playback with a rink map's size the launcher's resolver refuses of a Program launch");
     refused(
         {"p", "--benchmark-detection", "-g", "saved", "--enable-sinks=FAKE", "--time-limit=86400"},
         "a benchmark without its sources");
@@ -4544,6 +4787,7 @@ int main(int argc, char** argv) {
   TheSinks();
   TheWindowsOfARenderSink(games, chapters);
   ThePreviewsChannelsAcrossASeek(games, chapters);
+  ThePreviewTakesTheArchivesMap(games, chapters);
   ThePreviewOfAStage(games, chapters);
   TheLastRecordOfAStage(games, chapters);
   TheBuildersOfProgramsBins(games, chapters);
