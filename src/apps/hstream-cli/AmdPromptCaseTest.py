@@ -306,6 +306,12 @@ def main():
                 # A prompt has no deadline.
                 ("prompt_deadline", "prompt_held", False, ("the launch ended while its prompt was held", "13")),
                 ("prompt_deadline", "prompt_held", True, ("the launch ended while its prompt was held", "13")),
+                # An answer whose directory is gone is the case's expectation, with the launch's status, and no
+                # error of the file system: whether the operator's hold ends before the launch does or after.
+                ("prompt_directory_gone", "prompt_held", False,
+                 ("the launch ended while its prompt was held", "13")),
+                ("prompt_directory_gone", "prompt_held", True,
+                 ("the launch ended while its prompt was held", "13")),
                 # A line's reference that is another time: each program's own answer.
                 ("reference_edit_other", "other_reference", False, ("the status",)),
                 ("reference_edit_other", "other_reference", True, ("the status",)),

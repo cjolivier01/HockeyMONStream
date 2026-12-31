@@ -106,6 +106,10 @@ class Launch(base.Launch):
         response.unlink(missing_ok=True)
         if self.fault == "claim_released_while_asked":
             self.claim.unlink(missing_ok=True)
+        if self.fault == "prompt_directory_gone":
+            # The directory goes before the record that names it: whenever the operator answers, its answer
+            # finds no directory. The launch then ends by itself, as one that gave its prompt up does.
+            self.clear(directory)
         say("%s status=ready directory-hex=%s" % (RECORD[prompt], os.fsencode(str(directory)).hex()))
         began = time.monotonic()
         while not response.exists():
@@ -113,6 +117,8 @@ class Launch(base.Launch):
             if self.fault == "prompt_deadline" and time.monotonic() - began > 0.1:
                 say("HSTREAM_CALIBRATION stage=calibration status=failed message=Timed out waiting for final stereo "
                     "pair (0/60)")
+                raise Stopped(13)
+            if self.fault == "prompt_directory_gone" and time.monotonic() - began > 1.0:
                 raise Stopped(13)
         return response.read_text()
 
