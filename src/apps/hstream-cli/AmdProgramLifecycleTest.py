@@ -44,8 +44,10 @@ import urllib.request
 # dash in the time's place once the test has waited for that launch, which it then forgets, until the test's end
 # closes its input. Then it kills each group it still knows. A test that ends in order has waited for every
 # launch, and its watch kills nothing. It reads no list of processes: a number is signalled only as the group of
-# a launch it was told and the test never waited for, and not where the process of that number has another
-# start by then, which is another process.
+# a launch it was told and the test never waited for, and only while the process of that number is there with
+# the start it was told. Where the process of that number has another start by then, it is another process;
+# where no process has the number, nothing says whose group it is: the watch signals nothing whose start it
+# cannot compare, so what a launch whose first process is gone left in its group stays.
 WATCH = r"""
 import os, signal, sys
 launches = {}
@@ -61,10 +63,11 @@ for group, started in launches.items():
         continue
     try:
         with open("/proc/%d/stat" % group) as stat:
-            if stat.read().rsplit(")", 1)[1].split()[19] != started:
-                continue
+            same = stat.read().rsplit(")", 1)[1].split()[19] == started
     except (OSError, IndexError):
-        pass
+        same = False
+    if not same:
+        continue
     try:
         os.killpg(group, signal.SIGKILL)
     except OSError:
@@ -105,12 +108,15 @@ def launched_apart(args, **words):
     A case reads what a launch left behind by the launch's session, and nothing that ends a test reaches another
     session: a test that was killed (its rule's timeout, a job that is cut) left its launch playing, an archive
     with no bound but a clip a day long, or an application that waits paused with its input closed. The watch
-    is one process for a test process, in a session of its own, with a pipe from the test: when the test ends,
-    however it ends, the pipe closes and the watch kills the group of each launch the test has not waited for,
-    a stopped one too. Nothing here depends on which thread makes a launch or on what else the test's threads
-    do meanwhile: no code of the test's runs between a launch's fork and its program. What a launch started in
-    a group of its own ends by the program's own handling of its parent's end, as hstream-finalize's program
-    does. The launch is a `subprocess.Popen` (Apart) in everything a case does with it.
+    is one process for a test process, in a session of its own, with a pipe from the test: when the test's
+    process ends, in order or killed, alone or with its process group as a build tool kills a test at its
+    rule's time, the pipe closes and the watch kills the group of each launch the test has not waited for
+    whose first process is still there, a stopped one too. Two ends it does not see: a test that is stopped
+    has not ended, and a kill that reaches the watch's own session ends the watch with what it knew. Nothing
+    here depends on which thread makes a launch or on what else the test's threads do meanwhile: no code of
+    the test's runs between a launch's fork and its program. What a launch started in a group of its own ends
+    by the program's own handling of its parent's end, as hstream-finalize's program does. The launch is a
+    `subprocess.Popen` (Apart) in everything a case does with it.
     """
     state = sys.modules.get("amd_launch_watch")
     if state is None:
@@ -144,15 +150,22 @@ def launched_apart(args, **words):
     return process
 
 
-def left_by_a_killed_test(cases, call, patience=60, stopped=False):
+def left_by_a_killed_test(cases, call, patience=60, stopped=False, group=False):
     """For a twin's row: what is left of a launch whose test was killed, five seconds later: nothing.
 
     A test of its own, a process that loads the cases' file `cases` and plays one launch by `call`, Python
     source that is given the launch's arguments as `args`, an environment as `env` and an empty directory as
     `scratch`; the program of `args` says its session and then waits a minute, or with `stopped` stops itself
     for a minute. `call` may put a program between the test and that one, as a finalizer is. The test is
-    killed once the program is up. Returns the numbers of the processes of the launch's session that still run
-    then. It signals nothing but the test it started: a program that is left ends when its minute is over.
+    killed once the program is up: its process alone, or with `group` the process group it was started as the
+    first process of, which is how a build tool ends a test at its rule's time. Returns the numbers of the
+    processes of the launch's session that still run then. It signals nothing but the test it started and,
+    with `group`, what that test kept in its own group: a program that is left ends when its minute is over.
+
+    Where the row's own test did not come as far as its kill (it ended by itself, its program did not come up
+    within `patience` seconds or did not stop itself) the row was not played, and what is returned says so in
+    two entries of words: neither nothing nor one process, so a row fails for it whichever of the two it
+    expects, as an expectation with its reason and not as an error of the twin's own.
     """
     # A program that is left may still write there when the directory is removed.
     with tempfile.TemporaryDirectory(prefix="killed-test-", ignore_cleanup_errors=True) as kept:
@@ -188,7 +201,8 @@ def left_by_a_killed_test(cases, call, patience=60, stopped=False):
         ])
         test = subprocess.Popen([sys.executable, "-c", source, str(cases), str(said), str(scratch)],
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+                                env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+                                **(dict(process_group=0) if group else {}))
 
         def running(state=None):
             found = []
@@ -205,19 +219,33 @@ def left_by_a_killed_test(cases, call, patience=60, stopped=False):
                     found.append(int(entry.name))
             return sorted(found)
 
+        unplayed, session = None, None
         try:
             until = time.monotonic() + patience
-            while not said.exists():
-                assert test.poll() is None, ("the test that plays the launch ended by itself", test.returncode)
-                assert time.monotonic() < until, "the launch's program did not come up"
-                time.sleep(0.02)
-            session = int(said.read_text())
-            while stopped and not running("T"):
-                assert time.monotonic() < until, "the launch's program did not stop itself"
-                time.sleep(0.02)
+            while unplayed is None and not said.exists():
+                if test.poll() is not None:
+                    unplayed = "the test that plays the launch ended by itself, with status %d" % test.returncode
+                elif time.monotonic() >= until:
+                    unplayed = "the launch's program did not come up in %d s" % patience
+                else:
+                    time.sleep(0.02)
+            if unplayed is None:
+                session = int(said.read_text())
+            while stopped and unplayed is None and not running("T"):
+                if time.monotonic() >= until:
+                    unplayed = "the launch's program did not stop itself in %d s" % patience
+                else:
+                    time.sleep(0.02)
         finally:
-            test.kill()
+            if group and test.returncode is None:
+                # The test is this process's child and was not waited for: the number is its own, and the
+                # group of that number is the one it was started as the first process of.
+                os.killpg(test.pid, signal.SIGKILL)
+            else:
+                test.kill()
             test.wait()
+        if unplayed is not None:
+            return ["the row's own test was not played", unplayed]
         until = time.monotonic() + 5
         while running() and time.monotonic() < until:
             time.sleep(0.05)
