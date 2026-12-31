@@ -9,6 +9,7 @@
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/utils.h"
 #include "src/apps/hstream-cli/StitchFrameTimePlan.h"
+#include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 
 namespace hm::application::amd::calibration {
 namespace {
@@ -32,8 +33,17 @@ Record RecordOf(const Graph& graph) {
   return made_again ? Record::kPrepares : Record::kKept;
 }
 
-uint64_t PairsOut(Record record, uint64_t pictures, const StitcherPairs* stitcher) {
-  return record == Record::kPlays || !stitcher ? pictures : pictures + stitcher->NotHandedOn();
+uint64_t PairsOut(Record record, uint64_t pictures, const StitcherPairs* stitcher, const scan::GatedPairs* gate) {
+  switch (record) {
+    case Record::kPlays:
+      return pictures;
+    case Record::kPrepares:
+    case Record::kKept:
+      return stitcher ? pictures + stitcher->NotHandedOn() : pictures;
+    case Record::kScans:
+      return gate ? pictures + gate->NotHandedOn() : pictures;
+  }
+  return pictures;
 }
 
 void SinksWereTold(bool paced, bool preparing) {
@@ -45,16 +55,29 @@ absl::StatusOr<Record> RecordOfTheGraphBeingMade(const YAML::Node& document, uin
   Graph graph;
   graph.paced = said_paced.load();
   graph.preparing = said_preparing.load();
-  // A graph that prepares nothing plays whatever its document holds: nothing of it is read.
-  if (!graph.preparing)
+  // A graph that prepares nothing plays whatever else its document holds, but for a player scan's graph,
+  // which is known by its pipeline as the application's shaping of a scan's line leaves it: nothing else of
+  // the document is read.
+  if (!graph.preparing) {
+    try {
+      if (scan::IsAScansPipeline(document["pipeline"]))
+        return Record::kScans;
+    } catch (const std::exception&) {
+      // A document whose pipeline does not read is no scan's.
+    }
     return RecordOf(graph);
+  }
   const auto pass = PreparationPass(document);
   if (!pass.ok())
     return pass.status();
+  // A graph that only retains a plan's frames is retired for its calibration as a pass is.
+  const auto retains = RetainsFrames(document);
+  if (!retains.ok())
+    return retains.status();
   const auto reference = ReferenceTime(document);
   if (!reference.ok())
     return reference.status();
-  graph.pass = *pass;
+  graph.pass = *pass || *retains;
   graph.start_ns = start_ns;
   graph.reference_ns = *reference;
   return RecordOf(graph);
@@ -68,10 +91,12 @@ Record RecordOfTheGraph() {
   return begun.load();
 }
 
-absl::StatusOr<bool> PreparationPass(const YAML::Node& document) {
-  const char* const kKey = "pipeline.hmstitcher.private-properties.mask-preparation";
+namespace {
+// A flag of the stitcher's private settings as the application writes one into a pipeline's document: on,
+// off, or not there.
+absl::StatusOr<bool> StitchersFlag(const YAML::Node& document, const char* key) {
   try {
-    const auto value = hm::get_node(document, kKey);
+    const auto value = hm::get_node(document, key);
     if (!value || value->IsNull())
       return false;
     // The application writes 1. A layer's own spelling is read as the stitcher's settings read a flag, and
@@ -82,8 +107,17 @@ absl::StatusOr<bool> PreparationPass(const YAML::Node& document) {
       return value->as<bool>();
     }
   } catch (const std::exception&) {
-    return absl::InvalidArgumentError(std::string(kKey) + " must be a number or a truth value");
+    return absl::InvalidArgumentError(std::string(key) + " must be a number or a truth value");
   }
+}
+} // namespace
+
+absl::StatusOr<bool> PreparationPass(const YAML::Node& document) {
+  return StitchersFlag(document, "pipeline.hmstitcher.private-properties.mask-preparation");
+}
+
+absl::StatusOr<bool> RetainsFrames(const YAML::Node& document) {
+  return StitchersFlag(document, "pipeline.hmstitcher.private-properties.materialize-selected-frames-only");
 }
 
 absl::StatusOr<int64_t> ReferenceTime(const YAML::Node& document) {

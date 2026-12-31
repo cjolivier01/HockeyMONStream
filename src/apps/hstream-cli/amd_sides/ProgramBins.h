@@ -47,11 +47,24 @@ absl::Status BuildDetectorBin(const NvDsGieConfig* config, const DetectorMaker& 
 // the component it tracks: on a frame the detector passed by, the objects are the tracker's own.
 guint GiveDetectionBorders(NvDsBatchMeta* batch, int component);
 
+// The two ratios a detection is tested against the rink mask with, as the mask's bin is built with them:
+// the two properties the configurator wrote into the mask's section, each one's text read as a double and
+// narrowed, and the last one named where a name stands twice. An error where a ratio is not set or is no
+// finite number, and for any other property but `require-existing-mask`, which is refused by its name in
+// the builder's. The mask's element has no property to ask afterwards, so what is said of a built bin's
+// ratios (the player scan's report: ScanGraph.h, unit 31f) is read by this one function too.
+struct MaskRatios {
+  float raise_bbox_center_by_height_ratio;
+  float lower_bbox_bottom_by_height_ratio;
+};
+absl::StatusOr<MaskRatios> MaskRatiosOf(const NvDsDsFieldMaskConfig& config);
+
 // The field mask's bin, `dsfieldmask_bin`, around the reader of a game's saved rink mask, which is named
 // `dsfieldmask0`. The game is the one whose saved mask the configuration names (`detection_mask_file`),
-// and the two ratios a detection is tested with are the two properties the configurator wrote; a
-// configuration without either is refused, and so is any other property but `require-existing-mask`,
-// which changes nothing here: this reader always requires the saved mask and makes none.
+// and the two ratios a detection is tested with are the two properties the configurator wrote
+// (MaskRatiosOf); a configuration without either is refused, and so is any other property but
+// `require-existing-mask`, which changes nothing here: this reader always requires the saved mask and
+// makes none.
 absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldMaskBin* bin);
 
 // The tracker's bin, `tracking_bin`, around the panorama's tracker, which is named `tracking_tracker`.
