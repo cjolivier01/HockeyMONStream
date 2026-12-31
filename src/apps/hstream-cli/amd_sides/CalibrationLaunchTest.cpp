@@ -6267,6 +6267,28 @@ void TheSavedSolveInputs(const fs::path& settings, const fs::path& game, const Y
         "Reframe requires the complete retained selected PNG bundle",
         "a view edit where the plan's frames are gone, no fingerprint named");
     fs::rename(aside, bundle);
+    // A bundle that is there and does not load: a thumbnail of it was changed, and the store's inspection
+    // reads the thumbnails. The store's own words, and neither "nothing" nor the sentence of a bundle that
+    // is not there.
+    {
+      const fs::path thumbnail = bundle / "left_0.jpg";
+      std::string picture;
+      {
+        std::ifstream input(thumbnail, std::ios::binary);
+        picture.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+      }
+      Expect(!picture.empty(), "the bundle has its first thumbnail for the view edit's row: " + thumbnail.string());
+      if (!picture.empty()) {
+        fs::permissions(thumbnail, fs::perms::owner_write, fs::perm_options::add);
+        std::ofstream(thumbnail, std::ios::binary | std::ios::trunc) << "another picture";
+        write(with_plan(true));
+        const std::string said = framed();
+        Expect(
+            !said.empty() && said != "nothing" && said != "Reframe requires the complete retained selected PNG bundle",
+            "a view edit where a thumbnail of the plan's bundle was changed is the store's to refuse: " + said);
+        std::ofstream(thumbnail, std::ios::binary | std::ios::trunc) << picture;
+      }
+    }
     std::ofstream(record) << kept;
     write(with_plan(true));
   }
