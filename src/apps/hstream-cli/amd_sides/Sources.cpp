@@ -142,6 +142,9 @@ struct MadeFrom {
   hm::program::VaStereoSourceSettings settings{};
   std::array<Rate, 2> rates{};
   Rate pair{};
+  // Each camera's first chapter's file as it was just before its header was read: the camera's rate, its
+  // codec and its size are that header's. Empty for a camera whose file could not be asked.
+  hm::program::VaStereoChapterIdentities headers{};
 };
 
 // What the side keeps of one bin's sources beside the bin's own members.
@@ -153,9 +156,10 @@ struct Kept {
   std::array<Rate, 2> rate{};
   // The rate the pairs are delivered and counted at: the configuration's, which is the slower camera's.
   Rate pair{};
-  // What the bin's source was made from. A seek's source is made from the same (unit 29d): nothing of it
-  // changes in a run that goes on, and reading it again was a part of every seek. Kept across a seek, with
-  // what else stays there; a pipeline's first source reads.
+  // What the bin's source was made from. A seek's source is made from the same (unit 29d) while the
+  // configurations name the same cameras and each camera's first chapter is the file its header was read
+  // from (StillFrom): reading it again was a part of every seek. Kept across a seek, with what else stays
+  // there; a pipeline's first source reads.
   std::optional<MadeFrom> made_from;
   // Why the source's waits stand still: the pipeline's pause, the stage's nested calibration phases and
   // operator selections, the process's pause; with the clock its wait for its last pairs is measured on.
@@ -555,6 +559,15 @@ absl::StatusOr<MadeFrom> ReadSource(HmApp* context, NvDsSourceConfig* configs) {
     made.chapters = Chapters(config);
     if (made.chapters.empty())
       return Unsupported(kFunction, "a source that is no playlist of recorded chapters");
+    // The first chapter's file as it is before its header is read: a seek's source is made from this
+    // reading again only while the file is still this one (StillFrom). A file that changes between this
+    // look and the two reads below is then one that has changed.
+    {
+      std::array<std::vector<std::filesystem::path>, 2> header;
+      header[camera] = {made.chapters.front()};
+      if (auto seen = hm::program::ReadVaStereoChapters(header))
+        read.headers[camera] = std::move((*seen)[camera]);
+    }
     // The camera's own rate as the configurator read it, which is the rate its offset was cut at.
     const auto format = hm::stitching::ReadCameraTrackFormat(made.chapters.front().string());
     if (!format.ok())
@@ -601,20 +614,26 @@ absl::StatusOr<MadeFrom> ReadSource(HmApp* context, NvDsSourceConfig* configs) {
   return read;
 }
 
-// Whether what a source was made from is what these configurations are read to, as far as they say it
-// themselves: each camera's chapters and correction, and the rate of the pairs. What else a source is made
-// from (the launch's document, the stitcher's depth, the chapters' headers) has no way to change in a run
-// that goes on.
+// Whether what a source was made from is what a source made now would be made from. As far as these
+// configurations say it themselves: each camera's chapters and correction, and the rate of the pairs. And
+// each camera's first chapter, whose header gave the camera's rate, codec and size, is still the file it
+// was when that header was read, by one stat a camera and no open: a chapter can be replaced while a run
+// plays, and a source made then is made from the file as it is, as every seek's source was. What else a
+// source is made from (the launch's document, the stitcher's depth) is not read again in a run that goes
+// on. The other chapters are the reader's to ask (VaStereoSourceElement::GiveReader).
 bool StillFrom(const MadeFrom& from, const NvDsSourceConfig* configs) {
+  std::array<std::vector<std::filesystem::path>, 2> headers;
   for (guint camera = 0; camera < 2; ++camera) {
     const NvDsSourceConfig& config = configs[camera];
     const auto& made = from.settings.cameras[camera];
-    if (made.chapters != Chapters(config) ||
+    if (made.chapters.empty() || made.chapters != Chapters(config) ||
         made.correction.horizontal != (config.camera_input_flip == 2 || config.camera_input_flip == 4) ||
         made.correction.vertical != (config.camera_input_flip == 2 || config.camera_input_flip == 6))
       return false;
+    headers[camera] = {made.chapters.front()};
   }
-  return from.pair.numerator == configs[0].camera_fps_n && from.pair.denominator == configs[0].camera_fps_d;
+  return from.pair.numerator == configs[0].camera_fps_n && from.pair.denominator == configs[0].camera_fps_d &&
+      hm::program::VaStereoChaptersAre(headers, from.headers);
 }
 
 // The sources of a pipeline, made: the bin filled and the side's record kept. `sought` says that the run
@@ -645,9 +664,9 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   }
 
   // What the source is made from. A pipeline's first source reads it. A seek's source is made from what the
-  // source it replaces was made from (unit 29d), where the configurations still name the same cameras: the
-  // launch's document and the chapters' headers are what they were, and reading them was a part of every
-  // seek.
+  // source it replaces was made from (unit 29d), where the configurations still name the same cameras and
+  // each camera's first chapter is still the file its header was read from: the launch's document and those
+  // headers are what they were then, and reading them was a part of every seek.
   std::optional<MadeFrom> kept_from;
   if (sought) {
     std::lock_guard lock(kept_mutex);

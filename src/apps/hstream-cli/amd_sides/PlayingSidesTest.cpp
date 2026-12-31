@@ -2220,9 +2220,7 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
   runs("with nothing said");
   // The reader lent across a seek (unit 29d, LentReader.h). No source here is started, so no thread leaves a
   // reader and a removal lends none. One that stands lent, a stand-in told by its offsets, is taken by the
-  // next making, whose element is given it. And a seek's source is made from what the source it replaces
-  // was made from: with a chapter's file away, whose header a pipeline's first source reads, a seek's source
-  // is made all the same.
+  // next making, whose element is given it.
   {
     auto& slot = hm::application::amd::LentReaderOfTheProcess();
     Expect(!slot.Holds(), "no reader stands lent where no source ran");
@@ -2231,10 +2229,106 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
     slot.Put(std::move(stood));
     replace("with a reader lent");
     Expect(!slot.Holds(), "the making takes the reader that stood lent, for its element");
-    const fs::path away = chapters.left_first.string() + ".away";
-    fs::rename(chapters.left_first, away);
-    replace("with a chapter's file away");
-    fs::rename(away, chapters.left_first);
+    // A seek's source is made from what the source it replaces was made from, and reads nothing anew. The
+    // stitcher's depth is what tells here: a pipeline's first source reads it, no configuration of a seek
+    // says it, and no run changes it. Said otherwise between two seeks, it leaves the seek's source the
+    // decoders' format the first source was given.
+    const auto format = [&]() -> GstVideoFormat {
+      const auto* settings = Element(&bin) ? VaStereoSourceElement::Settings(Element(&bin)) : nullptr;
+      return settings ? settings->decoded_format : GST_VIDEO_FORMAT_UNKNOWN;
+    };
+    auto& depth = context->config.hmsticher_config.plugin_properties;
+    const auto said = depth;
+    const auto say_depth = [&](const char* value) {
+      depth.clear();
+      depth.push_back({"high-bit-depth", value});
+    };
+    Expect(format() == GST_VIDEO_FORMAT_P010_10LE, "the first source's decoders give ten bits");
+    say_depth("0");
+    replace("with the stitcher's depth said otherwise");
+    Expect(
+        format() == GST_VIDEO_FORMAT_P010_10LE,
+        "a seek's source is made from what the source before it was made from, and not read anew");
+    // A later chapter is the reader's to ask and not the side's: no source's making reads its header. With
+    // the left camera's second chapter away a seek's source is made all the same, from what was kept.
+    const fs::path away = chapters.left_second.string() + ".away";
+    fs::rename(chapters.left_second, away);
+    replace("with a later chapter's file away");
+    fs::rename(away, chapters.left_second);
+    Expect(format() == GST_VIDEO_FORMAT_P010_10LE, "a later chapter's file is not the making's to ask");
+    // A camera's first chapter is: its header gave the camera's rate, its codec and its size. Where that
+    // file is no longer the one the header was read from, a seek's source is read anew, as every seek's
+    // source was, and so takes the depth as it is said now. Its time is moved here.
+    const auto move_time = [&](const fs::path& file) {
+      std::error_code failed;
+      fs::last_write_time(file, fs::last_write_time(file, failed) + std::chrono::seconds(2), failed);
+      Expect(!failed, "the time of " + file.filename().string() + " is moved: " + failed.message());
+    };
+    move_time(chapters.left_first);
+    replace("with the left camera's first chapter's time moved");
+    Expect(format() == GST_VIDEO_FORMAT_NV12, "a seek whose camera's first chapter changed is read anew");
+    say_depth("1");
+    replace("behind a seek that was read anew");
+    Expect(
+        format() == GST_VIDEO_FORMAT_NV12,
+        "and the seek behind it is made from that reading, the file being what it was");
+    move_time(chapters.right);
+    replace("with the right camera's first chapter's time moved");
+    Expect(format() == GST_VIDEO_FORMAT_P010_10LE, "either camera's first chapter is asked");
+    // What the configurations say themselves beside the chapters: each camera's correction, by its two
+    // halves, and the rate of the pairs. A seek that says one of them otherwise is read anew.
+    const auto correction = [&](size_t camera) -> std::
+                                                   pair<bool, bool> {
+                                                     const auto* settings = Element(&bin)
+                                                         ? VaStereoSourceElement::Settings(Element(&bin))
+                                                         : nullptr;
+                                                     return settings
+          ? std::pair<bool, bool>{settings->cameras[camera].correction.horizontal,
+                                  settings->cameras[camera].correction.vertical}
+          : std::pair<bool, bool>{false, false};
+                                                   };
+    Expect(
+        correction(0) == std::pair<bool, bool>{false, false} && correction(1) == std::pair<bool, bool>{false, false},
+        "the cameras are not turned");
+    say_depth("0");
+    configs[0].camera_input_flip = 4;
+    replace("with the left camera mirrored");
+    Expect(
+        format() == GST_VIDEO_FORMAT_NV12 && correction(0) == std::pair<bool, bool>{true, false},
+        "a seek whose camera is mirrored is read anew");
+    // From mirrored to turned upside down as well: the mirror stays and the other half changes.
+    say_depth("1");
+    configs[0].camera_input_flip = 2;
+    replace("with the left camera turned upside down as well");
+    Expect(
+        format() == GST_VIDEO_FORMAT_P010_10LE && correction(0) == std::pair<bool, bool>{true, true},
+        "a seek whose camera's other half is corrected too is read anew");
+    say_depth("0");
+    configs[1].camera_input_flip = 6;
+    replace("with the right camera upside down");
+    Expect(
+        format() == GST_VIDEO_FORMAT_NV12 && correction(1) == std::pair<bool, bool>{false, true},
+        "either camera's correction is asked");
+    say_depth("1");
+    configs[0].camera_input_flip = 0;
+    configs[1].camera_input_flip = 0;
+    replace("with the cameras as they were");
+    Expect(
+        format() == GST_VIDEO_FORMAT_P010_10LE && correction(0) == std::pair<bool, bool>{false, false} &&
+            correction(1) == std::pair<bool, bool>{false, false},
+        "and back");
+    // The rate of the pairs, said in other numbers that are the same rate: read anew, and taken.
+    say_depth("0");
+    configs[0].camera_fps_n = 50;
+    configs[0].camera_fps_d = 2;
+    replace("with the pairs' rate said in other numbers");
+    Expect(format() == GST_VIDEO_FORMAT_NV12, "a seek whose configuration says the pairs' rate otherwise is read anew");
+    say_depth("1");
+    configs[0].camera_fps_n = 25;
+    configs[0].camera_fps_d = 1;
+    replace("with the pairs' rate as it was");
+    Expect(format() == GST_VIDEO_FORMAT_P010_10LE, "and back");
+    depth = said;
     Expect(!slot.Holds(), "and a source that never ran lends none");
     // What a source was made from is used again only while the configurations name the same cameras: a seek
     // whose left camera has its second chapter alone is made from that list, read anew, and the seek behind
@@ -2491,12 +2585,22 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
   replace("while a publication is pending");
   runs("after a replacement while a publication was pending");
 
-  // A source that is made again without a seek begins with nothing said: a pipeline's first source.
+  // A source that is made again without a seek begins with nothing said: a pipeline's first source. The
+  // reader that stands lent is its own all the same (unit 29d): that is the making behind a release inside
+  // one pass, as at a calibration's restart, and it takes what the slot holds.
   Silent("a phase before a source made again", [&] { update_uri_playlist_calibration_phase(&bin, TRUE); });
   gst_bin_remove(GST_BIN(pipeline), Element(&bin));
+  {
+    hm::program::VaStereoLentReader stood;
+    stood.config.frame_offsets = {3.5, 0};
+    hm::application::amd::LentReaderOfTheProcess().Put(std::move(stood));
+  }
   SilentButForTheMux("a source made again without a seek", [&] {
     Expect(create_multi_source_bin(2, configs, &bin), "the source is made again");
   });
+  Expect(
+      !hm::application::amd::LentReaderOfTheProcess().Holds(),
+      "a pipeline's first source takes the reader that stands lent, as a seek's does");
   Silent("what a source made again keeps", [&] {
     Expect(uri_playlist_calibration_idle_time_us(&bin) == G_MAXINT64, "a source made again keeps no phase");
   });
@@ -2510,6 +2614,54 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
   Silent("the removal before a creation that fails", [&] {
     Expect(SeekRemove(&bin, pipeline), "the source is taken out");
   });
+  // A camera's first chapter that is gone: the seek's source is read anew, and the reading says what it says
+  // of a pipeline's first source there. (A source made from what was kept would have been made, and its
+  // reader would have said otherwise, later.)
+  {
+    const fs::path gone = chapters.left_first.string() + ".gone";
+    fs::rename(chapters.left_first, gone);
+    const std::string sought = Says("a seek's source whose camera's first chapter is gone", [&] {
+      Expect(!SeekCreate(&bin, pipeline, 2, configs), "no source is made of a first chapter that is gone");
+    });
+    const std::string first = Says("a pipeline's first source whose camera's first chapter is gone", [&] {
+      Expect(!create_multi_source_bin(2, configs, &bin), "nor a pipeline's first source");
+    });
+    fs::rename(gone, chapters.left_first);
+    Expect(
+        !sought.empty() && sought == first && sought.find("The cameras' source could not be made: ") == 0 &&
+            sought.find("(create_multi_source_bin)") != std::string::npos,
+        "a seek's source says of the chapter what a pipeline's first source says: " + sought + " | " + first);
+    Expect(zeros(), "and the bin is still zeros");
+  }
+  // The rate of the pairs by each of its two numbers alone, which is another rate than the cameras': the
+  // seek's source is read anew, and the reading refuses it as it refuses a pipeline's first source. (A
+  // source made from what was kept would have been made.)
+  {
+    const std::string could_not = "The cameras' source could not be made: ";
+    configs[0].camera_fps_n = 50;
+    const std::string numerator = Says("a seek's source at another numerator of the pairs' rate", [&] {
+      Expect(!SeekCreate(&bin, pipeline, 2, configs), "no source is made at another numerator");
+    });
+    configs[0].camera_fps_n = 25;
+    Expect(
+        numerator ==
+            could_not +
+                "The sources are configured for 50/1 pairs a second, and the cameras deliver 25/1 "
+                "(create_multi_source_bin)\n",
+        "a seek at another numerator of the pairs' rate is read anew and refused: " + numerator);
+    configs[0].camera_fps_d = 2;
+    const std::string denominator = Says("a seek's source at another denominator of the pairs' rate", [&] {
+      Expect(!SeekCreate(&bin, pipeline, 2, configs), "no source is made at another denominator");
+    });
+    configs[0].camera_fps_d = 1;
+    Expect(
+        denominator ==
+            could_not +
+                "The sources are configured for 25/2 pairs a second, and the cameras deliver 25/1 "
+                "(create_multi_source_bin)\n",
+        "a seek at another denominator of the pairs' rate is read anew and refused: " + denominator);
+    Expect(zeros(), "and the bin is still zeros");
+  }
   configs[1].live_source = TRUE;
   const std::string refused = Says("a seek's source that cannot be made", [&] {
     Expect(!SeekCreate(&bin, pipeline, 2, configs), "no source is made");
