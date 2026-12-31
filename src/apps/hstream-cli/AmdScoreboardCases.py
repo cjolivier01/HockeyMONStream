@@ -71,7 +71,7 @@ import AmdProgramLifecycleTest as harness
 
 CASES = [
     # A scoreboard in use on a line.
-    "saved_archive", "forms_discard", "forms_preview", "graphic_archive", "panorama_layout",
+    "saved_archive", "forms_discard", "forms_preview", "graphic_archive", "panorama_layout", "hidden_scale",
     # The selector, at the first picture and on request.
     "select_unattended", "select_request", "select_declined", "select_first", "reselect_capture", "reselect_open",
     "reselect_setting", "reselect_replace", "second_request", "stop_at_first", "stop_page_archive", "wait_at_end",
@@ -104,6 +104,8 @@ UNSELECTED = ("Scoreboard readings require saved scoreboard corners. Select the 
               "disabled.")
 BIND_HOST = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"
 SNAPSHOT_CHANGED = "Stitched snapshot changed while the scoreboard selector was open"
+# What the application's configurator says of a scoreboard's scale that is not positive.
+SCALE = "Scoreboard scale must be finite and positive"
 # What a timed run says when its position has stood for a minute and it ends itself.
 STOOD = "Timed run saw no video-time progress for"
 PNG = b"\x89PNG\r\n\x1a\n"
@@ -141,6 +143,11 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  resolver reads the launch's corners as the zeros and draws nothing (`off`). The
 #                  application's configurator hands its cropper no corners for the zeros, and a cropper
 #                  without corners reads the game's own file: the game's board is drawn (`game`)
+#   hidden_scale   a setting the application's configurator refuses of every scoreboard, here a scale that is
+#                  not positive, on a launch whose board is neither drawn nor read. The launcher asks nothing
+#                  of a scoreboard's settings there and plays (`plays`). The application's start-up opens the
+#                  line, and its configurator ends the launch once the game is claimed, with its status and
+#                  its sentence (`ends`, with the status)
 #   save_refused   the status of a run whose Save the selector refused, and how the run names the cropper
 #                  with the selector's sentence: the launcher's own line, the application's error of the
 #                  element
@@ -171,13 +178,14 @@ ANSWERS = {
     "launcher": dict(
         first=1, seek="HSTREAM_SEEK status=failed generation=%d reason=scoreboard-selection\n", setting="refused",
         stale_overlay=("refuses", 1, "belongs to another stitched output"), zeros_overlay="off",
+        hidden_scale=("plays",),
         save_refused=(1, "hstream-cli:"), unattended=("first-picture", 1), at_launch=True, stop_counted=True,
         timeline=False,
         restart=[("calibration", "complete"), ("playback-restart", "started"), ("playback-restart", "complete")],
         pause_page=("HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n", "plays")),
     "one": dict(
         first=2, seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active\n",
-        setting="waits", stale_overlay=("plays",), zeros_overlay="game",
+        setting="waits", stale_overlay=("plays",), zeros_overlay="game", hidden_scale=("ends", 3),
         save_refused=(13, "ERROR from playcropper0:"),
         unattended=("claim", 78), at_launch=False, stop_counted=False, timeline=True,
         restart=[("calibration", "complete"), ("playback-restart", "complete")],
@@ -476,9 +484,11 @@ class Operator:
         self.case, self.points, self.cancel, self.hold = case, points, cancel, hold
         self.starts_from, self.then, self.leave_open = starts_from, then, leave_open
         self.page = self.draft = None
+        # How long the look took, from the step that found the page to the moment `then` goes out.
+        self.took = 0.0
 
     def __call__(self, process, found):
-        case = self.case
+        case, began = self.case, time.monotonic()
         assert found.group(0) not in case.pages, (case.name, "the page of an earlier selection was announced again")
         case.pages.append(found.group(0))
         self.page = found
@@ -496,6 +506,7 @@ class Operator:
         assert picture == (case.state / "s.png").read_bytes(), (case.name, "the page does not show the game's snapshot")
         if not self.leave_open:
             self.answer()
+        self.took = time.monotonic() - began
         return self.then
 
     def answer(self, process=None, found=None):
@@ -832,10 +843,10 @@ def forms_discard_case(context, name):
     """Both forms of a scoreboard in use, into the sink that discards: the board drawn at saved corners and
     read with a layout.
 
-    Half a second, ten readings a second: the run plays its pairs, says a reading for each due frame, opens
-    no page and leaves the corners as saved. A program that keeps the readings' timeline writes the run's
-    readings, line for line; the launcher keeps none. Beside the one application the launcher plays the same
-    line, and the two say the same readings.
+    Half a second, ten readings a second: the run plays its pairs, says two readings and more, each of its
+    own pairs, opens no page and leaves the corners as saved. A program that keeps the readings' timeline
+    writes the run's readings, line for line; the launcher keeps none. Beside the one application the
+    launcher plays the same line, and the two say the same readings.
     """
     case = Case(context, name)
     wall = case.wall()
@@ -891,6 +902,39 @@ def forms_preview_case(context, name):
     assert case.corners() == wall, (name, case.corners())
     case.close()
     return dict(readings=counted, frames=len(states))
+
+
+def hidden_scale_case(context, name):
+    """A setting the application's configurator refuses of every scoreboard, on a launch whose board is
+    neither drawn nor read: a scale that is not positive, with the board hidden and no layout in use.
+
+    The launcher asks nothing of a scoreboard's settings there and plays the run's pairs. The application's
+    start-up opens the line, and its configurator ends the launch once the game is claimed, in order: its own
+    sentence and status, no pair, no claim left, the game's settings the same bytes, and nothing else of the
+    game changed that a playback does not touch. A launch of the built program that goes on needs its models,
+    so it is made here, on a device's host, and not by the launch test.
+    """
+    case = Case(context, name)
+    case.set_corners(case.wall())
+    before = harness.saved_state(case.root, context.game)
+    run = case.launch(case.line("FAKE", "0.5", HIDDEN, "--options=rink.scoreboard.scoreboard_scale=-1"))
+    answer = context.answers["hidden_scale"]
+    after = harness.saved_state(case.root, context.game)
+    changed = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
+    if answer[0] == "plays":
+        played = len(case.held(run))
+        assert SCALE not in text_of(run), (name, "the scale of a hidden, unread board was asked", text_of(run)[-2000:])
+    else:
+        case.refused(run, answer[1], SCALE, "a hidden, unread board's scale")
+        assert "does not yet support" not in text_of(run), (
+            name, "the start-up turned the line down", text_of(run)[-2000:])
+        assert before["config.yaml"][3] == after["config.yaml"][3], (name, "the settings were written")
+        strangers = harness.program_fake_strangers(changed, context.application)
+        assert not strangers, (name, "changed in the game by a launch its configurator ended", strangers)
+        played = 0
+    case.no_page(run, "a hidden, unread board")
+    case.close()
+    return dict(frames=played, changed=changed)
 
 
 def graphic_archive_case(context, name):
@@ -1265,7 +1309,7 @@ def stop_page_archive_case(context, name):
     Stop and saves nothing; the pair that waited at the cropper for the operator comes out, and the pairs
     behind it; the run ends in order, and its archive holds every pair it says, whole. The one application
     gives the pairs behind its cropper and the archive's closing five seconds from the Stop: the case says
-    how long the run took from the page's look, behind which the Stop is sent, to its last line."""
+    how long the run took from the Stop, which is sent when the page has been looked at, to its last line."""
     case, reads = Case(context, name), context.reads
     wall = case.wall()
     case.set_corners(wall)
@@ -1282,7 +1326,7 @@ def stop_page_archive_case(context, name):
     assert watcher.closed(), (name, "the page outlived its run")
     assert case.corners() == wall, (name, case.corners())
     case.close()
-    return dict(frames=frames, before=before, behind_the_look=round(run.log[-1][0] - looked, 1))
+    return dict(frames=frames, before=before, behind_the_stop=round(run.log[-1][0] - looked - watcher.took, 2))
 
 
 def wait_at_end_case(context, name):

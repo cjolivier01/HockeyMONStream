@@ -223,6 +223,17 @@ class Run:
         host = self.environment.get("HM_SCOREBOARD_BIND_HOST")
         return bool(host) and host not in ("127.0.0.1", "0.0.0.0")
 
+    def scale_refused(self):
+        """A scale that is not positive. The application's configurator refuses it of every scoreboard, once
+        the game is claimed; the launcher asks only of a board that is drawn or read."""
+        scale = self.setting("rink.scoreboard.scoreboard_scale")
+        try:
+            wrong = scale is not None and not float(scale) > 0
+        except (TypeError, ValueError):
+            wrong = True
+        asks = self.application or self.shows() or self.layout()
+        return wrong and asks != (self.fault == "scale_other_way")
+
     def read(self):
         for line in sys.stdin:
             self.input.put(line.rstrip("\n"))
@@ -591,6 +602,16 @@ class Run:
             self.leave(1)
         self.state.mkdir(parents=True, exist_ok=True)
         self.claim.write_text("owner: stand-in\n")
+        if self.scale_refused():
+            # The configurator's first step once the game is claimed: nothing of the game is written.
+            if self.fault == "scale_writes":
+                self.config.write_text(self.config.read_text() + "# written\n")
+            if self.application:
+                sys.stderr.write("INVALID_ARGUMENT: %s\n" % ("Scoreboard scale" if self.fault == "scale_unsaid"
+                                                             else "Scoreboard scale must be finite and positive"))
+                self.leave(3)
+            sys.stderr.write("hstream-cli: INVALID_ARGUMENT: Scoreboard scale must be positive\n")
+            self.leave(1)
         if self.fault == "miopen_error":
             say("MIOpen Error: unable to open database file\n")
         if self.fault == "error_line":

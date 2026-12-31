@@ -169,8 +169,8 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in cases.CASES:
             accepted(case, True, "the one application's role")
-        expect(len(cases.CASES) == 30 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
-               "thirty cases, and the camera's two")
+        expect(len(cases.CASES) == 31 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
+               "thirty-one cases, and the camera's two")
         expect(cases.cases_of(True) == cases.CASES and cases.cases_of(False) == cases.CASES + cases.CAMERA_CASES,
                "the launcher plays the camera's two where no case is named, and the one application does not")
         # Beside the one application the launcher plays the same line, and the two are compared.
@@ -197,6 +197,11 @@ def main():
                 ("stale_played", "saved_archive", False, ("the status",)),
                 ("zeros_other_way", "saved_archive", False, ("an overlay's zeros draw a board",)),
                 ("zeros_other_way", "saved_archive", True, ("an overlay's zeros over the game's corners",)),
+                ("scale_other_way", "hidden_scale", False, ("the status",)),
+                ("scale_other_way", "hidden_scale", True, ("the status",)),
+                ("scale_unsaid", "hidden_scale", True, ("the words",)),
+                ("scale_writes", "hidden_scale", True, ("the settings were written",)),
+                ("claim_left", "hidden_scale", True, ("claimed",)),
                 ("no_readings", "forms_discard", False, ("the readings of half a second",)),
                 ("no_readings", "forms_discard", True, ("the readings of half a second",)),
                 ("timeline_other_way", "forms_discard", True, ("the timeline's line",)),
