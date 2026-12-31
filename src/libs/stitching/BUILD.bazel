@@ -9,6 +9,10 @@ INCLUDE_PREFIX = "hstream/src/libs/stitching"
 # solve inputs and view keys.
 exports_files(["StitchingReframe.cpp"])
 
+# The selector's source as a file, for a test in another package that holds the statements of its first
+# picture's rule to standing once there.
+exports_files(["ScoreboardSelector.cpp"])
+
 cc_library(
     name = "calibration_image_limits",
     hdrs = ["CalibrationImageLimits.h"],

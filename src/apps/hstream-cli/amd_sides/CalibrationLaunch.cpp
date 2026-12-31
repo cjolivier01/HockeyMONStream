@@ -33,7 +33,6 @@
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
-#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
@@ -1445,45 +1444,6 @@ std::optional<std::string> CalibrationOfALaterPart(
       if (replay.ok() && replay->mode != hm::recording::ReplayMode::kOff)
         return std::string("a launch the application refuses once the game is claimed: ") + kReplayNeedsCalibration +
             " (" + name + " would be calibrated first: " + seen.why + ")";
-    }
-    if (!line.calibration_only && seen.solves) {
-      // A new alignment is a new stitched output, and the corners a game has saved are of the output it
-      // replaces: the configurator retires them, and a launch that draws or reads the board then asks for
-      // them at its first picture. Whether the launch draws or reads a board is the launcher's own question,
-      // asked of the launch with the saved corners and without them: a game without corners is refused by
-      // that question's own words, as on a line that plays.
-      const auto with = hm::program::ProgramScoreboardUnselected(launch.configuration);
-      if (!with.ok())
-        return "a Program launch the AMD launcher refuses: " + std::string(with.status().message());
-      if (!*with) {
-        // A copy of the document of its own: an assignment to the copied handle would give the launch's own
-        // document the copy's content, and what is taken out below would be gone from the launch.
-        hm::config::ProgramConfiguration bare = launch.configuration;
-        bare.values.reset(YAML::Clone(launch.configuration.values));
-        // In a resolved document neither section is left empty by this, so neither is taken away.
-        hm::remove_yaml_key_path(bare.values, {"rink", "scoreboard", "perspective_polygon"});
-        hm::remove_yaml_key_path(bare.values, {"pipeline", "hmplaycropper", "scoreboard-perspective-polygon"});
-        // The same question of the same settings: of the corners it reads whether their place is null and
-        // nothing else, and nothing it reads before that is changed by taking them out, so what answered
-        // with them answers without them and no row can make it fail here. Were it to, that is the
-        // launcher's refusal and no answer of either kind.
-        const auto without = hm::program::ProgramScoreboardUnselected(bare);
-        if (!without.ok())
-          return "a Program launch the AMD launcher refuses: " + std::string(without.status().message());
-        if (*without)
-          return "selecting the scoreboard's corners: the launch draws or reads a scoreboard, and the new alignment "
-                 "of " +
-              name + " retires the corners the game has saved (" + seen.why + ")";
-      }
-    }
-    if (!line.calibration_only && seen.turns && !seen.solves) {
-      // A turn retires the corners with the output they were chosen on: a launch that draws or reads the
-      // board at corners would ask for them at its first picture (unit 30d).
-      const auto board = turned::TurnRetiresCornersInUse(launch, seen.turn);
-      if (!board.ok())
-        return "a Program launch the AMD launcher refuses: " + std::string(board.status().message());
-      if (*board)
-        return **board;
     }
   } catch (const std::exception& error) {
     return "a launch the AMD launcher refuses: Program startup configuration: " + std::string(error.what());

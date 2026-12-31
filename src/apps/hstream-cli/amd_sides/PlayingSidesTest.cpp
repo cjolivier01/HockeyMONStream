@@ -69,6 +69,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScanTestDetector.h"
+#include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 #include "src/apps/hstream-cli/amd_sides/TurnedLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/TurnedOutput.h"
@@ -4615,6 +4616,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "HSTREAM_JOB_MANIFEST",
         "HSTREAM_AMD_PROGRAM_RUNNER",
         "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR",
+        "HM_NO_SCOREBOARD",
+        "HSTREAM_PROGRAM_BATCH",
+        "HM_SCOREBOARD_BIND_HOST",
+        "HM_SCOREBOARD_ALLOW_REMOTE",
+        "HM_SCOREBOARD_PUBLIC_HOST",
         "HM_CONFIG_ROOT",
         "HM_MAX_CONTROL_POINTS",
         "HM_STITCH_CALIBRATION_FRAME_COUNT",
@@ -5022,19 +5028,40 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
 
   // Program of the same game (unit 25): the start-up reads the launch as the AMD launcher would resolve it.
   // The game has no rink mask, which the application makes (unit 30a). It has no scoreboard's corners
-  // either and the launch draws the board, so the launch would ask for them at its first picture: the
-  // selector is a later part's of that unit, refused by name.
+  // either and the launch draws the board: the shared cropper asks for them at Program's first picture,
+  // behind the mask, and the launch goes on (unit 30d). The record keeps that it asks, for the selection's
+  // watch. Where the launch writes an archive or shows a preview, the page behind a calibration is refused
+  // by name: no launch has played one.
   const std::string selecting =
-      "selecting the scoreboard's corners: the launch draws or reads a scoreboard and saved has no saved corners";
+      "selecting the scoreboard's corners behind a calibration, with an archive or a preview on the launch: the "
+      "launch draws or reads a scoreboard, and Program of saved would ask for its corners at its first picture once "
+      "the game is calibrated";
+  const auto first_picture = [](const std::string& sentence) {
+    return "a launch that would end at its first picture: the launch draws or reads a scoreboard, saved has no "
+           "corners for it, and the scoreboard's selection would end there (" +
+        sentence + ")";
+  };
+  const auto asks_at_first_picture = [] { return hm::application::amd::StartUpKept().asks_at_first_picture; };
   {
-    std::optional<int> finished;
-    const std::string said = Says("Program", [&] {
-      finished = Start({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"});
-    });
-    Expect(finished && *finished == 78, "Program: refused with 78");
-    Expect(
-        said == Refusal("hm::application::StartUp", selecting.c_str()),
-        "Program of a game that has neither a rink mask nor corners is refused for the selector: " + said);
+    const std::vector<std::string> unselected{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+    opened(unselected, "Program of a game that has neither a rink mask nor corners: the page behind the mask");
+    Expect(asks_at_first_picture(), "and the record keeps that the launch asks at its first picture");
+    // With nobody to ask the cropper saves the four zeros that switch the board off, and a detached run asks
+    // nobody: both are played, and no page is owed.
+    for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+      setenv(unattended, "1", 1);
+      opened(unselected, std::string("the same with nobody to ask: ") + unattended);
+      Expect(!asks_at_first_picture(), std::string("and no page is owed: ") + unattended);
+      unsetenv(unattended);
+    }
+    // A page the selector cannot serve ends the run there too: in the selector's sentence.
+    setenv("HM_SCOREBOARD_BIND_HOST", "192.0.2.1", 1);
+    refused_for(
+        unselected,
+        first_picture("HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"),
+        "a bind host the selector turns down");
+    unsetenv("HM_SCOREBOARD_BIND_HOST");
     // The same game with its scoreboard switched off, still without a mask: the mask is made, and the
     // line goes on.
     WriteGame(
@@ -5044,6 +5071,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     opened(
         {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"},
         "Program of a game that has no rink mask: the mask is made");
+    Expect(!asks_at_first_picture(), "a board that is switched off asks nobody");
     // The same game with its rink mask, the frame the mask was made from, a record of its maps that reads
     // and a scoreboard that is switched off: Program goes on.
     WriteGame(
@@ -5059,6 +5087,56 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            "max-canvas-dimension-applied=0\n";
     const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
     opened(program, "Program of a game that has its mask");
+    // The same game without corners, which plays at once (unit 30d): the page at Program's first picture,
+    // for a board that is drawn and for one that is read with a layout. With nobody to ask a layout in use
+    // would end the run at that picture, in the cropper's sentence: refused before the claim.
+    {
+      WriteGame(
+          game,
+          std::string(kCompleteSettings) + "    rink_mask_status: complete\n" + "rink:\n" + std::string(kMaskFrame));
+      std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+      std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+          << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+             "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+             "max-canvas-dimension-applied=0\n";
+      opened(program, "Program of a game that has its mask and no corners: the page at its first picture");
+      Expect(asks_at_first_picture(), "and the record keeps that it asks");
+      const fs::path layout = games.parent_path() / "reader.json";
+      std::ofstream(layout) << R"({"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [639, 320],)"
+                            << R"( "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}})";
+      std::vector<std::string> read = program;
+      read.push_back("--options=rink.scoreboard.readings.layout=" + layout.string());
+      opened(read, "the same game read with a layout: the page");
+      Expect(asks_at_first_picture(), "a board that is read asks too");
+      for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+        setenv(unattended, "1", 1);
+        refused_for(
+            read,
+            first_picture(
+                "Scoreboard readings require saved scoreboard corners. Select the board before running with "
+                "prompts disabled."),
+            std::string("a layout in use with nobody to ask: ") + unattended);
+        opened(program, std::string("the board drawn, with nobody to ask: ") + unattended);
+        Expect(!asks_at_first_picture(), std::string("no page is owed: ") + unattended);
+        unsetenv(unattended);
+      }
+      // Its archives and a preview of that game: a page at a first picture that no calibration comes before.
+      opened(
+          {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"},
+          "Program into an archive of a game without corners: the page at its first picture");
+      // The game as it was: its mask and a scoreboard that is switched off.
+      WriteGame(
+          game,
+          std::string(kCompleteSettings) +
+              "    rink_mask_status: complete\n"
+              "rink:\n" +
+              std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n");
+      std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+      std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+          << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+             "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+             "max-canvas-dimension-applied=0\n";
+    }
     // The stitched playback's two rules of this unit, on Program's line.
     const auto program_with = [&](const std::string& word) {
       std::vector<std::string> line = program;
@@ -5152,6 +5230,15 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         std::vector<std::string> line = program_with(method + "audio");
         line.push_back(precision + "auto");
         opened(line, "Program with the window's two settings at what the game is saved with");
+        // And under the scoreboard layout's variable, which the window sets for every native launch at a
+        // directory the desktop makes for it: kept on a line that plays (unit 30d).
+        const fs::path frames = games.parent_path() / "window-line-layout-frames";
+        fs::create_directories(frames);
+        setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+        opened(line, "Program with the window's two settings under the layout's variable");
+        std::vector<std::string> stitched = with({method + "audio", precision + "auto"});
+        opened(stitched, "a stitched playback with the window's two settings under the layout's variable");
+        unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
       }
       // A launch the start-up sees calibrate names neither: its table is closed.
       for (const char* key : {"stitching.sync_method=audio", "pipeline.hmstitcher.properties.high-bit-depth=auto"}) {
@@ -5180,12 +5267,16 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       std::vector<std::string> from_start = program_with(first_frame);
       from_start.push_back("--start-time=0");
       opened(from_start, "the same with the beginning named");
-      // A reference the game does not have is a solve, which retires the corners the game saved: the
-      // launch switches its board off.
+      // A reference the game does not have is a solve, which retires the corners the game saved, the four
+      // at nought that switch its board off among them: Program then asks for corners at its first picture
+      // (unit 30d), unless the launch switches its board off.
       std::vector<std::string> referenced = program_with(first_frame);
       referenced.push_back("--stitch-frame-time=00:00:05");
+      opened(referenced, "the same with a reference that is not the beginning: the page behind the solve");
+      Expect(asks_at_first_picture(), "a solve retires the corners, and the launch asks at its first picture");
       referenced.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
-      opened(referenced, "the same with a reference that is not the beginning: the graph is made again");
+      opened(referenced, "the same with the board switched off by the launch: the graph is made again");
+      Expect(!asks_at_first_picture(), "a launch without a board asks nobody");
     }
     // The same game, its settings with one line more: its mask and its maps' record are written again.
     // `claim`: lines of the saved calibration's own state, which stand behind its owner.
@@ -5249,12 +5340,10 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(panorama, "the panorama alone of that game, which writes nothing");
       Expect(Listing(game) == listed, "each leaves that game as it was");
       kept_output(false);
-      refused_for(
-          program,
-          "selecting the scoreboard's corners behind a turn: the launch's rotation is 0 degrees, the scoreboard "
-          "corners of saved would be retired with the saved output, and the launch draws or reads a scoreboard and "
-          "would ask for them again at its first picture",
-          "Program of the same game with the rotation's process gone: the launch turns it");
+      // The launch turns it. The turn retires the corners the game has saved, the four at nought among them,
+      // and the board the launch draws is asked for at its first picture, behind the mask (unit 30d).
+      opened(program, "Program of the same game with the rotation's process gone: the launch turns it");
+      Expect(asks_at_first_picture(), "and asks for its board's corners, which the turn retires");
       opened(masked_panorama, "the panorama with its mask, the rotation's process gone");
       opened(panorama, "the panorama alone, the rotation's process gone");
     }
@@ -5343,8 +5432,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     }
     // A rotation left authorized that set the game's corners aside (unit 30c): the configurator gives them
     // back when it settles the authorization, behind the claim. The start-up reads the settings as they
-    // stand, without corners: a launch that draws the board is refused for the selector, and one with its
-    // board off goes on.
+    // stand, without corners: it takes a launch that draws the board for one that asks at its first picture
+    // (unit 30d), which goes on into the sink that discards. The cropper then finds the corners the settling
+    // gave back and asks nobody. One with its board off goes on too.
     WriteGame(
         game,
         std::string(kCompleteSettings) +
@@ -5359,13 +5449,14 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
            "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
            "max-canvas-dimension-applied=0\n";
-    refused_for(
-        program,
-        selecting,
-        "Program with its board drawn, of a game whose corners a rotation left authorized set aside");
+    opened(program, "Program with its board drawn, of a game whose corners a rotation left authorized set aside");
+    Expect(
+        asks_at_first_picture(),
+        "the start-up reads that game as it stands, without its corners, and takes the launch for one that asks");
     opened(
         program_with("--options=pipeline.hmplaycropper.show-scoreboard=0"),
         "and the same game with its board off, which the configurator settles");
+    Expect(!asks_at_first_picture(), "with its board off that launch asks nobody");
     masked("");
     // A calibration a desktop left pending is completed in the launch's own graph, and the start-up hands
     // the request on to what it sees of the calibration: of this game, which has its mask, the line into an
@@ -6280,8 +6371,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       fs::remove(manifest);
       unsetenv("HSTREAM_JOB_MANIFEST");
     }
-    // A scoreboard in use: this game's four corners at nought are none; the board's own camera is one, and
-    // so are saved corners at which the board is drawn.
+    // A scoreboard in use: this game's four corners at nought are none. The board's own camera is refused
+    // on every line of Program's; saved corners at which the board is drawn are played (unit 30d).
     const std::string not_yet = "what the one application does not play yet: ";
     refused_for(
         program_with("--options=rink.scoreboard.camera.enabled=true"),
@@ -6300,24 +6391,43 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
            "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
            "max-canvas-dimension-applied=0\n";
-    refused_for(
-        program,
-        not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
-        "Program of a game whose scoreboard is drawn at saved corners");
+    opened(program, "Program of a game whose scoreboard is drawn at saved corners");
+    Expect(!asks_at_first_picture(), "a board at saved corners asks nobody");
     masked("");
     // Program at another rotation than the saved output's turns it, and makes the mask for its own output
-    // (unit 30c): the launch is opened where its board is off, and refused in the turn's name where it draws
-    // or reads a board, whose corners the turn retires.
+    // (unit 30c). The turn retires the corners with the output they were chosen on, so a board that is drawn
+    // or read is asked as one without corners (unit 30d): into the sink that discards the launch is opened
+    // and asks for them at its first picture, behind the mask; with an archive on the line that page is
+    // refused by name, as behind any calibration; and where it would end the launch, the launch is refused
+    // before the claim.
     std::vector<std::string> turned = program;
     turned.push_back("--options=stitching.post_stitch_rotate_degrees=1.5");
-    refused_for(
-        turned,
-        "selecting the scoreboard's corners behind a turn: the launch's rotation is 1.5 degrees, the scoreboard "
-        "corners of saved would be retired with the saved output, and the launch draws or reads a scoreboard and "
-        "would ask for them again at its first picture",
-        "Program at a rotation with its board drawn");
+    opened(turned, "Program at a rotation with its board drawn");
+    Expect(asks_at_first_picture(), "a turn retires the corners: the launch asks at its first picture");
+    {
+      std::vector<std::string> written = turned;
+      for (std::string& word : written)
+        if (word == "--enable-sinks=FAKE")
+          word = "--enable-sinks=ENCODE_FILE";
+      refused_for(
+          written,
+          "selecting the scoreboard's corners behind a calibration, with an archive or a preview on the launch: the "
+          "launch draws or reads a scoreboard, and Program of saved would ask for its corners at its first picture "
+          "once the game is calibrated",
+          "Program at a rotation with its board drawn, into an archive");
+      setenv("HM_SCOREBOARD_BIND_HOST", "192.0.2.1", 1);
+      std::optional<int> finished;
+      const std::string said = Says("a turn whose page cannot be served", [&] { finished = Start(turned); });
+      Expect(
+          finished && *finished == 78 &&
+              said.find("a launch that would end at its first picture: the launch draws or reads a scoreboard, "
+                        "saved has no corners for it") != std::string::npos,
+          "a turn whose first picture's page the selector cannot serve is refused: " + said);
+      unsetenv("HM_SCOREBOARD_BIND_HOST");
+    }
     turned.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
     opened(turned, "Program at a rotation with its board off");
+    Expect(!asks_at_first_picture(), "a turn with the board off asks nobody");
     {
       std::vector<std::string> replayed = turned;
       replayed.push_back("--require-telemetry-replay");
@@ -6466,11 +6576,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(timed, "an archive's line with a mask of another time: made in passes");
       std::vector<std::string> again = archived;
       again.push_back("--force-reconfigure");
+      // A new alignment retires the corners the game has saved, the four at nought among them, and Program
+      // would then ask for them under its archives: the page behind a calibration is played into the sink
+      // that discards alone.
       refused_for(
-          again,
-          "selecting the scoreboard's corners: the launch draws or reads a scoreboard, and the new alignment of "
-          "saved retires the corners the game has saved (--force-reconfigure)",
-          "a forced launch into archives, of a game whose board is switched off by its corners");
+          again, selecting, "a forced launch into archives, of a game whose board is switched off by its corners");
       again.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
       opened(again, "the same with the board switched off by the launch: calibrated in passes");
     }
@@ -6481,9 +6591,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "an archive's line of a game with an authorization and no output for it");
     masked("");
     opened(archived, "and the same line of the game without it");
-    // A scoreboard in use on an archive's line (unit 26): saved corners at which the board is drawn are
-    // played there, where Program into the sink that discards is refused for them; the board's own camera
-    // is refused on an archive's line too.
+    // A scoreboard in use on an archive's line (unit 26) and on every other (unit 30d): saved corners at
+    // which the board is drawn are played into archives, into the sink that discards and beside a preview;
+    // the board's own camera is refused on an archive's line too.
     WriteGame(
         game,
         std::string(kCompleteSettings) +
@@ -6498,20 +6608,14 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
            "max-canvas-dimension-applied=0\n";
     opened(archived, "an archive's line of a game whose scoreboard is drawn at saved corners");
-    refused_for(
-        program,
-        not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
-        "and Program into the sink that discards, of the same game, is refused for it");
-    // With a preview beside the archives the saved corners are refused as on a line without an archive: no
-    // launch has played them under a preview.
-    refused_for(
+    opened(program, "and Program into the sink that discards, of the same game");
+    opened(
         {"p",
          "-g",
          "saved",
          "--enable-sources=URI-MULTIPLE",
          "--enable-sinks=ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,RENDER"},
-        not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
-        "and the archives' line with a preview beside the archives is refused for it");
+        "and the archives' line with a preview beside the archives");
     masked("");
     std::vector<std::string> filmed = archived;
     filmed.push_back("--options=rink.scoreboard.camera.enabled=true");
@@ -6522,9 +6626,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     WriteGame(game, kCompleteSettings);
   }
   // Program into its archives (unit 26): the Program archive, the 4K copy, the mobile copy and the stitched
-  // archive, any of them and no other sink, are Program's line as well. The game here has no scoreboard's
-  // corners and the launch draws the board, so each is refused for the selector: the line was read as
-  // Program's.
+  // archive, any of them and no other sink, are Program's line as well. The game here has no rink mask and
+  // no scoreboard's corners, and the launch draws the board, so each is refused for the selector's page
+  // behind the mask's calibration, under its archives: the line was read as Program's.
   const auto program_of = [&](const std::string& sinks, const std::string& why) {
     std::optional<int> finished;
     const std::string said = Says(why, [&] {
@@ -7021,6 +7125,18 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           "a detection benchmark whose inference file is not there");
     }
     opened(measured({"--clip-end-time", "0:03", "-s", "0:01"}), "a benchmark with a clip's end beside its limit");
+    // A benchmark's line with the scoreboard layout's variable is no line, whatever the variable holds: no
+    // benchmark has been played with a pipeline that pauses at a pause of the process (unit 30d).
+    {
+      const fs::path frames = games.parent_path() / "benchmark-frames";
+      fs::create_directories(frames);
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      refused(measured({}), "a detection benchmark with the layout's variable, a directory");
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", "", 1);
+      refused(measured({}), "a detection benchmark with the layout's variable set to nothing");
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+      opened(measured({}), "the same benchmark without the variable");
+    }
     // No line the application's own benchmark takes without a limit: the launcher's takes a clip's end
     // for one.
     refused(
@@ -7404,24 +7520,28 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // A managed run publishes archives: Program into its archives is Program's line under one (unit 26), and
   // Program into the sink that discards is Program's line under one too (unit 31a): a run for the telemetry
   // alone. The game here has no rink mask's file, so Program's line makes one first, under the managed run
-  // too (unit 30b): each line is read as Program's and goes on to Program's own questions, which are asked
-  // before its manifest is read: the launch draws the board and the game has no corners.
+  // too (unit 30b): each line is read as Program's and goes on to Program's own questions. The recording's
+  // reads the manifest, which is not there; the scoreboard's, of a board without corners (unit 30d), comes
+  // behind it.
+  const std::string no_manifest =
+      "a managed run whose manifest does not read (HSTREAM_JOB_MANIFEST): Unable to open run manifest: No such file "
+      "or directory";
   refused_for(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
-      selecting,
+      no_manifest,
       "a managed run of Program into the 4K copy, of a game without its rink mask");
   refused_for(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"},
-      selecting,
+      no_manifest,
       "a managed run of Program into the sink that discards, of a game without its rink mask");
   setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
   refused_for(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
-      selecting,
+      no_manifest,
       "a calibration left pending for Program into an archive, under a managed run");
   unsetenv("HSTREAM_JOB_MANIFEST");
-  // Without the managed run the same line goes on to Program's own questions: the launch draws the board
-  // and the game has no corners.
+  // Without the managed run the same line goes on to Program's own questions: the launch draws the board,
+  // the game has no corners, and the page would come behind the calibration, under the archive.
   refused_for(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
       selecting,
@@ -7438,13 +7558,36 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   refused(playback, "the variable set to nothing");
   unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
   opened(playback, "the same line without the variable");
-  // The picture a paused run leaves for the scoreboard's layout is its preview's to hold: not this launch.
-  setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", "/var/tmp/layout-frames", 1);
-  refused(playback, "a paused run's picture asked for the scoreboard's layout");
-  setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", "", 1);
-  refused(playback, "that variable set to nothing");
-  unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
-  opened(playback, "the same line without that variable");
+  // The picture a paused run keeps for the scoreboard's layout (unit 30d): kept on a line the start-up sees
+  // play, where the variable's value is an absolute path of a directory. Any other value is refused by name,
+  // and so is a launch the start-up sees calibrate.
+  {
+    const std::string frame =
+        "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR)";
+    const fs::path frames = games.parent_path() / "layout-frames";
+    fs::create_directories(frames);
+    setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+    opened(playback, "a paused run's picture asked for the scoreboard's layout, on the panorama's line");
+    for (const std::string& value : {std::string(), std::string("layout-frames"), (frames / "none").string()}) {
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", value.c_str(), 1);
+      refused_for(
+          playback, frame + ": its value is no absolute path of a directory", "that variable set to '" + value + "'");
+    }
+    // A game the application calibrates first keeps the refusal.
+    setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+    refused_for(
+        with({"--force-reconfigure"}),
+        frame + " on a launch that calibrates first",
+        "that variable on a forced launch of the panorama");
+    // And so does a launch that turns the saved output and calibrates nothing (unit 30c), the panorama alone
+    // at another rotation than its game's saved output: no launch has played a turn with the variable.
+    refused_for(
+        with({"--options=stitching.post_stitch_rotate_degrees=1.5"}),
+        frame + " on a launch that turns the saved output",
+        "that variable on the panorama's line at another rotation");
+    unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+    opened(playback, "the same line without that variable");
+  }
 
   // The terminal progress screen and what a line says of it: the four flags bare, the four numbers in
   // decimal digits with no nought before them, which is how both tables read one number.
@@ -7609,6 +7752,14 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "the stitching benchmark of a game without a calibration");
     WriteGame(game, kCompleteSettings);
     opened(benchmark, "the stitching benchmark of a calibrated game");
+    // With the scoreboard layout's variable its line is no line, as the detection benchmark's is not: no
+    // benchmark has been played with a pipeline that pauses at a pause of the process (unit 30d).
+    const fs::path frames = games.parent_path() / "stitching-benchmark-frames";
+    fs::create_directories(frames);
+    setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+    refused(benchmark, "the stitching benchmark with the layout's variable, a directory");
+    unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+    opened(benchmark, "the same benchmark without the variable");
   }
   // Where the calibration's frames are in the recording is the last thing asked of an opened line
   // (CalibrationLaunch.h). The game's cameras are recordings here, with a fifth of a second behind their
@@ -8423,6 +8574,42 @@ void ThePlayerScansLines(const fs::path& games) {
     no_line(with(scan, starts), std::string("a scan under ") + variable);
     unsetenv(variable);
   }
+  // The layout's variable is kept on a playback's line where it names a directory (unit 30d); a scan's line
+  // with it is no line all the same: no scan has been played with it.
+  {
+    const std::string frames = (games / "frames-of-a-scan").string();
+    fs::create_directories(frames);
+    setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+    opened(program, "Program's line with the layout's variable, a directory");
+    no_line(with(scan, starts), "a scan with the layout's variable, a directory");
+    unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+  }
+  // A SCAN'S GRAPH HAS NO CROPPER: what Program's line is asked of a scoreboard whose corners nobody has
+  // chosen (unit 30d), a page its selector could not serve among it, is not asked of a scan of the same
+  // game, which draws no board and asks for no corners.
+  {
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n" +
+            std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: null}\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    setenv("HM_SCOREBOARD_BIND_HOST", "192.0.2.1", 1);
+    refused_for(
+        program,
+        "a launch that would end at its first picture: the launch draws or reads a scoreboard, saved has no corners "
+        "for it, and the scoreboard's selection would end there (HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or "
+        "0.0.0.0)",
+        "Program of a game without corners, under a bind host the selector turns down");
+    opened(with(scan, starts), "a scan of that game, whose graph has no cropper to ask");
+    unsetenv("HM_SCOREBOARD_BIND_HOST");
+    WriteMaskedGame(game);
+  }
 
   // THE CALIBRATION'S THREE VARIABLES are not asked of a scan's line: the application takes them out of its
   // environment before anything reads them. Another calibration's run in the environment, with no owner on
@@ -8826,6 +9013,303 @@ void ThePlayerScansLines(const fs::path& games) {
   opened(program, "Program of the game as it was");
 }
 
+// ---- The scoreboard's other doors (unit 30d) ----
+
+// What the start-up reads as the application's configurator does, on every line it opens, and the corners
+// its cropper would look for in the game's own file. Asked after ThePlayerScansLines, in the environment it
+// leaves.
+void TheScoreboardsOtherDoors(const fs::path& games) {
+  const fs::path game = games / "saved";
+  const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+  const auto with = [](std::vector<std::string> line, const std::vector<std::string>& more) {
+    line.insert(line.end(), more.begin(), more.end());
+    return line;
+  };
+  const std::vector<std::string> panorama = with(program, {"--stitching-calibration-only"});
+  const auto opened = [&](const std::vector<std::string>& line, const std::string& why) {
+    std::optional<int> finished = 1;
+    Silent(why, [&] { finished = Start(line); });
+    Expect(!finished, why + ": the launch goes on");
+  };
+  // A refusal whose words begin so: a reader's own words follow them.
+  const auto refused_beginning = [&](
+                                     const std::vector<std::string>& line,
+                                     const std::string& words,
+                                     const std::string& why) {
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(said.rfind("The AMD application does not yet support " + words, 0) == 0, why + ": " + said);
+  };
+  const std::string cannot =
+      "a launch whose scoreboard camera's settings the application cannot read once the game is claimed: ";
+  const std::string hidden = "--options=pipeline.hmplaycropper.show-scoreboard=0";
+
+  // THE CAMERA'S SWITCH is read by the configurator on every line, whatever the launch does with a board, in
+  // no handler: a switch that is no boolean would end the process with the game claimed. The launcher's
+  // readers refuse it only where the board is drawn or read.
+  WriteMaskedGame(game);
+  opened(with(program, {hidden}), "Program with its board hidden");
+  for (const char* value : {"0", "1", "perhaps"}) {
+    const std::string option = std::string("--options=rink.scoreboard.camera.enabled=") + value;
+    refused_beginning(
+        with(program, {hidden, option}),
+        cannot + "rink.scoreboard.camera.enabled is no boolean (",
+        std::string("Program with its board hidden and a camera's switch that is ") + value);
+    refused_beginning(
+        with(program, {"--options=rink.scoreboard.display=none", option}),
+        cannot + "rink.scoreboard.camera.enabled is no boolean (",
+        std::string("Program with no board displayed and a camera's switch that is ") + value);
+    refused_beginning(
+        with(panorama, {option}),
+        cannot + "rink.scoreboard.camera.enabled is no boolean (",
+        std::string("the panorama's line with a camera's switch that is ") + value);
+  }
+  opened(with(program, {"--options=rink.scoreboard.display=none"}), "Program with no board displayed");
+  opened(with(program, {hidden, "--options=rink.scoreboard.camera.enabled=false"}), "a switch that reads");
+
+  // WHAT THE CONFIGURATOR'S MAPPING REFUSES of a board that is neither drawn nor read (the two sizes, the
+  // scale, the position, the two flips, the corners' shape) the start-up does not ask: the launcher asks
+  // nothing of those settings there and plays, and the application's configurator ends such a launch in
+  // order once the game is claimed (amd_resolved_document_test holds its nine sentences; the scoreboard's
+  // case `hidden_scale` launches one).
+  opened(
+      with(program, {hidden, "--options=rink.scoreboard.scoreboard_scale=-1"}),
+      "a hidden, unread board with a scale that is not positive");
+
+  // THE LAYOUT PREVIEW'S SIZE is read so where the layout's variable asks for a paused run's picture.
+  {
+    const std::string sized = "--options=rink.scoreboard.camera.preview_max_dimension=wide";
+    opened(with(program, {hidden, sized}), "a size that is no number, without the layout's variable");
+    const fs::path frames = games.parent_path() / "layout-frames-of-a-size";
+    fs::create_directories(frames);
+    setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+    refused_beginning(
+        with(program, {hidden, sized}),
+        cannot + "rink.scoreboard.camera.preview_max_dimension is no whole number (",
+        "Program with the layout's variable and a size that is no number");
+    refused_beginning(
+        with(panorama, {sized}),
+        cannot + "rink.scoreboard.camera.preview_max_dimension is no whole number (",
+        "the panorama's line with the layout's variable and a size that is no number");
+    opened(
+        with(program, {hidden, "--options=rink.scoreboard.camera.preview_max_dimension=1024"}),
+        "the layout's variable and a size that is a whole number");
+    unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+  }
+
+  // THE FOUR ZEROS BY A LAYER THAT IS NOT THE GAME'S OWN FILE. The configurator hands the cropper no corners
+  // for them, and the cropper then reads the game's own file: over a game whose own file holds none it asks
+  // at its first picture, and a launch that would end there is refused before the claim.
+  {
+    const std::string ends =
+        "a launch that would end at its first picture: the launch draws or reads a scoreboard, saved has no corners "
+        "for it, and the scoreboard's selection would end there (";
+    const fs::path zeros = games.parent_path() / "zeros-by-an-overlay.yaml";
+    std::ofstream(zeros) << "rink:\n  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n";
+    const std::vector<std::string> overlaid = with(program, {"--settings-overlay", zeros.string()});
+    const fs::path layout = games.parent_path() / "reader-of-the-zeros.json";
+    std::ofstream(layout) << R"({"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [639, 320],)"
+                          << R"( "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}})";
+    const std::string read = "--options=rink.scoreboard.readings.layout=" + layout.string();
+    // The game's own file holds no corners.
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n" +
+            std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: null}\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    opened(overlaid, "the zeros by an overlay over a game without corners, with an operator to ask");
+    Expect(
+        hm::application::amd::StartUpKept().asks_at_first_picture,
+        "the zeros by an overlay over a game without corners: the launch asks at its first picture");
+    const std::string unselected =
+        "Scoreboard readings require saved scoreboard corners. Select the board before running with prompts "
+        "disabled.";
+    for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+      setenv(unattended, "1", 1);
+      refused_beginning(
+          with(overlaid, {read}),
+          ends + unselected + ")",
+          std::string("the zeros by an overlay, a layout and nobody to ask: ") + unattended);
+      unsetenv(unattended);
+    }
+    setenv("HM_SCOREBOARD_BIND_HOST", "192.0.2.1", 1);
+    refused_beginning(
+        overlaid,
+        ends + "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0)",
+        "the zeros by an overlay under a bind host the selector turns down");
+    unsetenv("HM_SCOREBOARD_BIND_HOST");
+    // The game's own file holds the zeros, or corners: nobody is asked.
+    WriteMaskedGame(game);
+    setenv("HM_NO_SCOREBOARD", "1", 1);
+    opened(with(overlaid, {read}), "the zeros by an overlay over the game's own zeros, with nobody to ask");
+    unsetenv("HM_NO_SCOREBOARD");
+    Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "such a launch asks nobody");
+
+    // THE CONVERSE: A NULL BY A LAYER ABOVE A GAME WHOSE OWN FILE HOLDS CORNERS. The configurator takes the
+    // cropper's key out for a null as for the zeros, the cropper reads the game's own file, finds its four
+    // points and asks nobody: each of the three lines is played.
+    const fs::path none = games.parent_path() / "no-corners-by-an-overlay.yaml";
+    std::ofstream(none) << "rink:\n  scoreboard: {perspective_polygon: ~}\n";
+    const std::vector<std::string> nulled = with(program, {"--settings-overlay", none.string()});
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n" +
+            std::string(kMaskFrame) +
+            "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+      setenv(unattended, "1", 1);
+      opened(
+          with(nulled, {read}),
+          std::string("a null by an overlay over a game's corners, a layout and nobody to ask: ") + unattended);
+      unsetenv(unattended);
+      Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "such a launch asks nobody");
+    }
+    setenv("HM_SCOREBOARD_BIND_HOST", "192.0.2.1", 1);
+    opened(nulled, "a null by an overlay over a game's corners, under a bind host the selector turns down");
+    unsetenv("HM_SCOREBOARD_BIND_HOST");
+    Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "such a launch asks nobody");
+  }
+  WriteMaskedGame(game);
+}
+
+
+// The selection's watch as the sources' side tells it (SelectionWatch.h, unit 30d), through the sources' seam
+// and the sinks' question, with no device: a launch whose start-up says that it asks for its scoreboard's
+// corners at its first picture owes that picture from the making of its sources, where its pipeline has a
+// cropper, and a seek is refused until it is out; a pipeline without a cropper owes none; a launch that asks
+// nobody owes none; a seek's replacement of the sources keeps what is owed; and a pipeline that is released
+// owes nothing. Asked after TheScoreboardsOtherDoors, in the environment it leaves.
+void TheSelectionsWatchAtTheSources(const fs::path& games, const Chapters& chapters) {
+  namespace run = hm::application::amd::run;
+  const fs::path game = games / "saved";
+  const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+  const char* const kOwed =
+      "A seek is not taken before the first picture of a launch that asks for the scoreboard's corners there\n";
+  Application application;
+  const auto preview = application.MakePreview();
+  // The start-up's record of a launch of the saved game, with its own file's corners as given.
+  const auto started = [&](const char* corners, const std::string& why) {
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n" +
+            std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: " + corners + "}\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    std::optional<int> finished = 1;
+    Silent(why, [&] { finished = Start(program); });
+    Expect(!finished, why + ": the launch goes on");
+  };
+  // Whether a seek is admitted under the sink that discards, and what the side says of it.
+  const auto seek = [](std::string* said) {
+    gboolean admitted = FALSE;
+    const std::string printed = Written(STDOUT_FILENO, [&] {
+      *said = Written(STDERR_FILENO, [&] { admitted = sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    });
+    Expect(printed.empty(), "the seek's question says nothing on the standard output: " + printed);
+    return admitted != FALSE;
+  };
+  const auto taken = [&](const std::string& why) {
+    std::string said;
+    Expect(seek(&said) && said.empty(), why + ": the seek is taken: " + said);
+  };
+  const auto owed = [&](const std::string& why) {
+    std::string said;
+    Expect(!seek(&said) && said == kOwed, why + ": the seek is refused for the picture that is owed: " + said);
+  };
+  // The sources of a pipeline, made through the seam; released by the caller.
+  const auto made = [&](const std::string& why, bool cropper) {
+    const auto context = Context(games, "watched", chapters);
+    application.stage_contexts[0] = {context};
+    context->config.hmplaycropper_config.enable = cropper ? TRUE : FALSE;
+    SilentButForTheMux(why, [&] {
+      Expect(
+          create_multi_source_bin(2, context->config.multi_source_config, &context->pipeline.multi_src_bin),
+          why + ": the sources are made");
+    });
+    return context;
+  };
+  const auto released = [&](const std::shared_ptr<HmApp>& context, const std::string& why) {
+    Silent(why + ": the sources go", [&] { release_uri_playlist_generation_state(&context->pipeline.multi_src_bin); });
+    application.stage_contexts[0].clear();
+  };
+
+  // A LAUNCH THAT ASKS at its first picture: a drawn board, a game whose own file holds no corners, an
+  // operator to ask.
+  started("~", "Program of a game without corners, with an operator to ask");
+  Expect(hm::application::amd::StartUpKept().asks_at_first_picture, "the start-up's record says that the launch asks");
+  {
+    const std::string why = "a line that asks, its sources made with a cropper";
+    const auto context = made(why, true);
+    owed(why);
+    // A seek's replacement of the sources keeps the pipeline, its cropper and what is owed.
+    NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+    if (hm::sources::Element(&bin)) {
+      GstElement* pipeline = gst_pipeline_new(nullptr);
+      Expect(gst_bin_add(GST_BIN(pipeline), hm::sources::Element(&bin)), why + ": a pipeline takes the element");
+      Silent(why + ": a seek's removal", [&] {
+        Expect(hm::sources::SeekRemove(&bin, pipeline), "the source is taken out");
+      });
+      owed(why + ", while a seek has taken its source out");
+      SilentButForTheMux(why + ": a seek's creation", [&] {
+        Expect(
+            hm::sources::SeekCreate(&bin, pipeline, 2, context->config.multi_source_config), "a new source is made");
+      });
+      owed(why + ", behind a seek's new source");
+      // The new element is taken out of this test's pipeline again; the side keeps it until the release.
+      if (GstElement* element = hm::sources::Element(&bin))
+        gst_bin_remove(GST_BIN(pipeline), element);
+      gst_object_unref(pipeline);
+    }
+    // The first picture is out: nothing is owed.
+    const std::string picture = Written(STDOUT_FILENO, [] { run::PictureOut(0); });
+    Expect(picture.rfind("HSTREAM_AMD_FRAME sequence=", 0) == 0, why + ": a picture's record: " + picture);
+    taken(why + ", once a picture is out");
+    released(context, why);
+  }
+  {
+    const std::string why = "a line that asks, its sources made without a cropper";
+    const auto context = made(why, false);
+    taken(why);
+    released(context, why);
+  }
+  {
+    const std::string why = "a line that asks, its sources made with a cropper and released";
+    const auto context = made(why, true);
+    owed(why + ", before the release");
+    released(context, why);
+    taken(why);
+  }
+  // A LAUNCH THAT ASKS NOBODY: the game's own file holds corners.
+  started("[[100, 50], [400, 50], [400, 150], [100, 150]]", "Program of a game with corners");
+  Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "the start-up's record says that it asks nobody");
+  {
+    const std::string why = "a line that asks nobody, its sources made with a cropper";
+    const auto context = made(why, true);
+    taken(why);
+    released(context, why);
+  }
+  WriteMaskedGame(game);
+}
+
 // The arithmetic the offsets are read back by is the configurator's own: the statement stands in its
 // source as media/CutFrameOffset.h writes it. A change of the one is then a change of the other.
 // The forms of a launch's line that no unit opens (unit 31h, LaunchForms.h), asked of the start-up as main
@@ -9065,6 +9549,10 @@ int main(int argc, char** argv) {
   TheLaunchTheStartUpOpens(games);
   // The player scan's lines (unit 31f), in the environment those rows leave.
   ThePlayerScansLines(games);
+  // The scoreboard's other doors (unit 30d), in the same environment.
+  TheScoreboardsOtherDoors(games);
+  // The selection's watch as the sources' side tells it (unit 30d), behind the start-up's rows.
+  TheSelectionsWatchAtTheSources(games, chapters);
   // The line's remaining forms (unit 31h), in the same environment.
   TheLinesRemainingForms();
   // And after it: from here on the process is a detection benchmark's launch.

@@ -519,7 +519,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   const Tree tree = MakeTree("amd-archive-bitrate", argv + 1);
-  const auto plain = amd::ProgramLaunchNotPlayed(Resolved(), true);
+  const auto plain = amd::ProgramLaunchNotPlayed(Resolved());
   Expect(!plain, "the one application plays Program of the test's game into archives: " + Text(plain));
   Expect(
       !amd::LaunchersBitratesKept().program && !amd::LaunchersBitratesKept().copy,

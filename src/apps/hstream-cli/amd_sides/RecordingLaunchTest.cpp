@@ -273,7 +273,6 @@ void TestAReplayAndAPlan(const fs::path& root) {
     Expect(!recorded.refused, replay.front() + ": a replay is played: " + Text(recorded.refused));
     Expect(same(launch, recorded), replay.front() + ": and the admission is asked about the launch itself");
     Expect(!amd::ProgramLaunchNotPlayed(launch), replay.front() + ": Program's reading plays it");
-    Expect(!amd::ProgramLaunchNotPlayed(launch, true), replay.front() + ": into archives too");
   }
   // A selection that does not read, in the reader's words.
   {

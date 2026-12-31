@@ -7,7 +7,9 @@
 // (amd_model_preparation_graph_test compiles one on a device).
 // The sinks' seam is asked for an instance's archives with a stage's context too (unit 26): each case of it
 // ends at something the context's document refuses, before the device's render node is looked for.
-// docs/gpu-backend-one-application-plan.md, units 23 to 26.
+// And the configurator's own mapping of a scoreboard's settings is asked on such a context (unit 30d): what
+// it refuses, it refuses with a status and one of nine sentences.
+// docs/gpu-backend-one-application-plan.md, units 23 to 26 and 30d.
 #include <unistd.h>
 
 #include <atomic>
@@ -1475,6 +1477,77 @@ void TheArchivesOfAStage(const fs::path& games) {
   const absl::Status installed = hm::application::amd::TheRinkMapInstall(place)(hm::rink_map::Configuration{});
   Expect(installed.ok(), "the install of a stage's sinks is the application's own: " + installed.ToString());
 }
+
+// What the configurator's mapping refuses of a scoreboard's settings (Configurator::apply_scoreboard_perspective,
+// for every pipeline that has the cropper's section, whatever the launch does with a board): each with a
+// status and one of nine sentences, none by an exception. The AMD start-up does not ask these
+// (ScoreboardLaunch.h, unit 30d): where the board is drawn or read the launcher's resolvers refuse such a
+// setting first, and where it is neither the launcher plays and the application ends so, in order, once
+// the game is claimed.
+void TheScoreboardsMapping(const fs::path& games) {
+  struct Row {
+    const char* name;
+    const char* key;
+    const char* value;
+    std::string sentence;
+    // The sentence is the whole message; otherwise its beginning, and the reader's words follow.
+    bool whole;
+  };
+  const std::string corners = "rink.scoreboard.perspective_polygon";
+  const Row rows[] = {
+      {"width", "projected_width", "[1]", "rink.scoreboard.projected_width must be a scalar", true},
+      {"height", "projected_height", "[1]", "rink.scoreboard.projected_height must be a scalar", true},
+      {"scale", "scoreboard_scale", "-1", "Scoreboard scale must be finite and positive", true},
+      {"position",
+       "position",
+       "lower-left",
+       "Scoreboard position must be upper-left, upper-center or upper-right",
+       true},
+      {"flip-horizontal", "flip_horizontal", "sideways", "rink.scoreboard.flip_horizontal requires a boolean", true},
+      {"flip-vertical", "flip_vertical", "[true]", "rink.scoreboard.flip_vertical requires a boolean", true},
+      {"corners-scalar", "perspective_polygon", "7", corners + " must be null or four [x, y] points", true},
+      {"corners-three",
+       "perspective_polygon",
+       "[[1, 2], [3, 4], [5, 6]]",
+       corners + " must contain four [x, y] points",
+       true},
+      {"corners-fraction",
+       "perspective_polygon",
+       "[[100.5, 20], [300, 20], [300, 120], [100, 120]]",
+       "Invalid " + corners + ": ",
+       false},
+  };
+  // The mapping of a context whose pipeline has the cropper's section with its board hidden and no layout:
+  // a launch that draws no board and reads none. `key` names one setting of the scoreboard to write.
+  const auto mapped = [&](const std::string& name, const char* key, const char* value) -> std::optional<absl::Status> {
+    const auto context = Context(games, "mapping-" + name);
+    Written(context)["pipeline"]["hmplaycropper"]["enable"] = 1;
+    Written(context)["pipeline"]["hmplaycropper"]["show-scoreboard"] = 0;
+    if (key)
+      Written(context)["rink"]["scoreboard"][key] = YAML::Load(value);
+    try {
+      return context->configurator().apply_supported_baseline_mappings();
+    } catch (const std::exception& error) {
+      Expect(false, "the mapping of " + name + " ends in a status, not in an exception: " + error.what());
+      return std::nullopt;
+    }
+  };
+  const auto plain = mapped("plain", nullptr, nullptr);
+  Expect(
+      plain && plain->ok(),
+      "the mapping of a hidden board whose settings read: " + (plain ? plain->ToString() : std::string("none")));
+  for (const Row& row : rows) {
+    const auto status = mapped(row.name, row.key, row.value);
+    if (!status)
+      continue;
+    const std::string said(status->message());
+    const bool sentence =
+        row.whole ? said == row.sentence : said.rfind(row.sentence, 0) == 0 && said.size() > row.sentence.size();
+    Expect(
+        absl::IsInvalidArgument(*status) && sentence,
+        std::string("the mapping of rink.scoreboard.") + row.key + ": " + row.value + ": " + status->ToString());
+  }
+}
 } // namespace
 
 int main() {
@@ -1501,6 +1574,7 @@ int main() {
   ModelPreparation(games);
   TheDevice(games);
   TheArchivesOfAStage(games);
+  TheScoreboardsMapping(games);
   std::error_code ignored;
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

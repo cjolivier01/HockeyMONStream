@@ -103,6 +103,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/amd_sides/SeekSteps.h"
+#include "src/apps/hstream-cli/amd_sides/SelectionWatch.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/amd_sides/TurnedOutput.h"
 #include "src/apps/hstream-cli/amd_sides/WaitReasons.h"
@@ -113,6 +114,7 @@ using hm::application::amd::RunPause;
 using hm::application::amd::RunSeek;
 using hm::application::amd::SayResourceErrorFromAnotherThread;
 using hm::application::amd::SayUnsupported;
+using hm::application::amd::SelectionWatch;
 using hm::application::amd::Unsupported;
 using hm::application::amd::calibration::Record;
 using hm::application::amd::calibration::StitcherPairs;
@@ -277,6 +279,15 @@ GstPadProbeReturn WatchTheStitcher(GstPad*, GstPadProbeInfo*, gpointer data) {
   // held, and the count behind it.
   if (kept_here && turned)
     hm::application::amd::turned::KeepForTheRun(turned);
+  return GST_PAD_PROBE_REMOVE;
+}
+
+// The first event a source sends down its pad, in a graph that has a cropper: the graph is built by then,
+// and no picture has reached the cropper, so the selection's watch has it before it can ask for the
+// scoreboard's corners (SelectionWatch.h). `data` is the cropper's bin, the context's own, which holds the
+// element once the graph is built. On the source's streaming thread, once.
+GstPadProbeReturn GiveTheWatchItsCropper(GstPad*, GstPadProbeInfo*, gpointer data) {
+  SelectionWatch::OfTheRun().Cropper(static_cast<const NvDsHmVideoPrepBin*>(data)->playcropper);
   return GST_PAD_PROBE_REMOVE;
 }
 
@@ -637,6 +648,23 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   } else {
     hm::application::amd::run::Begin(std::move(first_pair), hm::application::amd::calibration::SaysPictures(kind));
     hm::application::amd::calibration::GraphBegan(kind);
+    // The selection's watch begins with a pipeline's sources, which the application makes first
+    // (SelectionWatch.h). Whether the launch asks for its scoreboard's corners at its first picture is the
+    // start-up's word, and holds for the pipeline that has a cropper: a pass of a calibration has none. A
+    // seek keeps the pipeline, its cropper and what the watch knows of them.
+    const bool crops = context->config.hmplaycropper_config.enable;
+    SelectionWatch::OfTheRun().Begin(crops && hm::application::amd::StartUpKept().asks_at_first_picture);
+    if (crops) {
+      if (GstPad* out = gst_element_get_static_pad(made, "src")) {
+        gst_pad_add_probe(
+            out,
+            GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
+            GiveTheWatchItsCropper,
+            &context->pipeline.common_elements.hmplaycropper_bin,
+            nullptr);
+        gst_object_unref(out);
+      }
+    }
   }
   // The cameras' recordings, for a sink that reads a camera's sound itself.
   hm::application::amd::run::Recorded(
@@ -780,6 +808,9 @@ void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
       kept.erase(found);
     }
   }
+  // The pipeline goes, and its cropper with it: the selection's watch has nothing to watch.
+  if (!replaced)
+    SelectionWatch::OfTheRun().Forget();
   if (unturned)
     hm::application::amd::turned::EndForTheRun(unturned);
   unturned.reset();
@@ -1116,6 +1147,9 @@ void update_uri_playlist_calibration_phase(NvDsSrcParentBin* bin, gboolean activ
 }
 
 void update_uri_playlist_operator_selection_phase(NvDsSrcParentBin* bin, gboolean active) {
+  // The selection's watch is told each edge too, with no lock of this side held: the sinks' side asks it
+  // before it admits a seek (SelectionWatch.h).
+  SelectionWatch::OfTheRun().Phase(active);
   std::lock_guard lock(kept_mutex);
   const auto found = kept.find(bin);
   if (found != kept.end())

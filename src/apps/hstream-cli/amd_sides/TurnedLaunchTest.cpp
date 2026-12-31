@@ -753,23 +753,17 @@ void TestWhatATurnMeets(const Tree& tree) {
     const char* name;
     std::vector<std::string> options;
     bool drops;
-    // What the launch is refused for: a replay's mode, or nothing; and whether its board needs corners.
+    // What the launch is refused for: a replay's mode, or nothing. A board at corners the turn retires is
+    // the scoreboard's own question, asked of the launch without them (ScoreboardLaunch.h, unit 30d).
     const char* replays;
-    bool board;
   };
   const std::vector<Row> rows = {
-      {"a launch at the saved angle", {stays}, false, nullptr, true},
-      {"a turn with the board hidden", {turns, hidden}, true, nullptr, false},
-      {"a turn with the board drawn", {turns}, true, nullptr, true},
-      {"a turn before a replay of tracks", {turns, hidden, "telemetry.reuse.mode=tracks"}, true, "tracks", false},
-      {"a turn before a replay of detections",
-       {turns, hidden, "telemetry.reuse.mode=detections"},
-       true,
-       "detections",
-       false},
-      {"a replay at the saved angle", {stays, hidden, "telemetry.reuse.mode=tracks"}, false, nullptr, false},
-      // The board's own camera brings its picture: no corners of the stitched output are asked for.
-      {"a turn with the board's own camera", {turns, "rink.scoreboard.camera.enabled=true"}, true, nullptr, false},
+      {"a launch at the saved angle", {stays}, false, nullptr},
+      {"a turn with the board hidden", {turns, hidden}, true, nullptr},
+      {"a turn with the board drawn", {turns}, true, nullptr},
+      {"a turn before a replay of tracks", {turns, hidden, "telemetry.reuse.mode=tracks"}, true, "tracks"},
+      {"a turn before a replay of detections", {turns, hidden, "telemetry.reuse.mode=detections"}, true, "detections"},
+      {"a replay at the saved angle", {stays, hidden, "telemetry.reuse.mode=tracks"}, false, nullptr},
   };
   for (const Row& row : rows) {
     const auto launch = resolved(row.options);
@@ -790,55 +784,8 @@ void TestWhatATurnMeets(const Tree& tree) {
                   std::string(row.replays) + " are of the output the recording was made on",
               0) == 0,
           what + ": the refusal's words: " + **replay);
-    const auto board = turned::BoardNeedsCorners(launch);
-    Expect(
-        board.ok() && *board == row.board,
-        what + ": whether its board needs corners: " + (board.ok() ? "" : board.status().ToString()));
-    const auto corners = turned::TurnRetiresCornersInUse(launch, *seen);
-    Expect(
-        corners.ok() && corners->has_value() == (row.drops && row.board),
-        what + ": whether the corners refuse it: " + (corners.ok() ? Text(*corners) : corners.status().ToString()));
-    if (corners.ok() && *corners)
-      Expect(
-          (*corners)->rfind(
-              "selecting the scoreboard's corners behind a turn: the launch's rotation is 5 degrees, "
-              "the scoreboard corners of meets would be retired with the saved output",
-              0) == 0,
-          what + ": the refusal's words: " + **corners);
   }
   Expect(Listing(tree.games / game) == before, "the readings left the game as it was");
-  // Corners the game has saved do not answer the question: a turn retires them. Under the canonical key
-  // and under the cropper's own, in either spelling and in either of its maps.
-  for (const char* corners :
-       {"{rink: {scoreboard: {perspective_polygon: [[1, 2], [3, 4], [5, 6], [7, 8]]}}}",
-        "{pipeline: {hmplaycropper: {scoreboard-perspective-polygon: \"1,2,3,4,5,6,7,8\"}}}",
-        "{pipeline: {hmplaycropper: {scoreboard_perspective_polygon: \"1,2,3,4,5,6,7,8\"}}}",
-        "{pipeline: {hmplaycropper: {properties: {scoreboard-perspective-polygon: \"1,2,3,4,5,6,7,8\"}}}}",
-        "{pipeline: {hmplaycropper: {private-properties: {scoreboard_perspective_polygon: \"1,2,3,4,5,6,7,8\"}}}}"}) {
-    YAML::Node cornered = YAML::Clone(saved);
-    const YAML::Node more = YAML::Load(corners);
-    if (more["rink"])
-      cornered["rink"]["scoreboard"]["perspective_polygon"] = more["rink"]["scoreboard"]["perspective_polygon"];
-    else
-      cornered["pipeline"] = more["pipeline"];
-    Write(state / "config.yaml", cornered);
-    const std::string written = Listing(tree.games / game);
-    const auto launch = resolved({turns});
-    const std::string document = YAML::Dump(launch.configuration.values);
-    const auto board = turned::BoardNeedsCorners(launch);
-    Expect(Listing(tree.games / game) == written, std::string("the question leaves the game as it was: ") + corners);
-    Expect(board.ok() && *board, std::string("a board with saved corners needs them again behind a turn: ") + corners);
-    // The launch's own document is as it was, to the byte: the question is asked of a copy of its own.
-    Expect(
-        YAML::Dump(launch.configuration.values) == document,
-        std::string("the launch's own settings are as they were: ") + corners);
-    const auto turn = turned::SeeTurn(launch);
-    const auto refused = turn.ok() ? turned::TurnRetiresCornersInUse(launch, *turn) : turn.status();
-    Expect(
-        refused.ok() && *refused && YAML::Dump(launch.configuration.values) == document,
-        std::string("and behind the refusal that asks it: ") + corners);
-  }
-  Write(state / "config.yaml", saved);
   // A replay's selection that does not read is the reading's error, in the reader's words.
   {
     const auto launch = resolved({turns, hidden, "telemetry.reuse.mode=sometimes"});
