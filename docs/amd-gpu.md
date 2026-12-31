@@ -2679,13 +2679,10 @@ that is pending; saved maps of another canvas width, on every launch of
 such a game; an archive or a preview on a launch that calibrates in the
 graph it asks for; a managed run and a recording's replay on a launch that
 calibrates; a saved frame plan, saved manual control points or retained
-frame inputs on a launch that solves; a calibration under a prompt's
-variable (`HSTREAM_RINK_LEVELING_FLOW`, `HSTREAM_PROJECTION_CROP_FLOW`,
-`HSTREAM_RINK_MASK_PAINT_FLOW` at 1), which includes a saved rink mask that
-is not marked reviewed under the last of them: the application would make
-that mask again under the review's prompt, and the launcher opens its
-review; a scoreboard whose saved corners a new alignment would retire; and a
-turned output. Four lines never calibrate. The stitching benchmark
+frame inputs on a launch that solves; a scoreboard whose saved corners a new
+alignment would retire; and a turned output. A calibration under a prompt's
+variable that has no owner is refused too, and that refusal is final (below).
+Four lines never calibrate. The stitching benchmark
 (`--benchmark-stitching-only`) plays a saved calibration, so on a game the
 start-up sees calibrate it is refused by the game's name before the claim
 (`the stitching benchmark of a game that would be calibrated first: ...`);
@@ -2806,8 +2803,134 @@ What differs from the launcher's calibration of the same line, and is kept:
   launcher has no stage and plays; in the application the stitcher finds the
   mask, says that stage complete, and the pipeline is made again.
 - A game edited while its playback restarts: the launcher refuses each of
-  three edits by name. The application does not play that launch yet: the
-  launcher's check comes with a prompt's variable.
+  three edits by name (`Camera sources changed during calibration`, `Rink
+  mask changed before playback could restart`). The application takes no
+  fingerprint across its restart: its playback reads the game again and
+  plays the mask it finds, an edited picture or an edited selection alike.
+  The camera's edit stays the launcher's alone.
+
+**The prompts of a calibration.** A calibration can stop for its operator
+three times: for the rink's leveling, for the crop, and for the review of
+the ice mask, which is painted. The stitching library asks each where one
+variable of the launch's environment is exactly 1
+(`HSTREAM_RINK_LEVELING_FLOW`, `HSTREAM_PROJECTION_CROP_FLOW`,
+`HSTREAM_RINK_MASK_PAINT_FLOW`), says a record that names a directory
+(`HSTREAM_RINK_LEVELING status=ready directory-hex=...`, and the same for
+`HSTREAM_PROJECTION_CROP` and `HSTREAM_RINK_MASK_PAINT`), and waits there,
+with no deadline, for the answer's file: `.rink-leveling-response` (`skip`,
+or `use YAW PITCH ROLL`), `.projection-crop-response` (`use AUTO LEFT RIGHT
+TOP BOTTOM`), `.rink-mask-paint-response` (`keep`, or strokes). A desktop
+shows a dialog for each record and writes the file. All of it is the shared
+stitcher's work on its worker, inside a calibration phase, so the one
+application plays a calibration under its prompts with no side of its own:
+the source's one wait against a clock stands while the operator is asked.
+A prompt held for 35 seconds in the alignment's pass and again in the
+mask's pass, each longer than `runtime.amd.operation_timeout_ms`, is
+answered and the launch goes on to its end. A prompt under outputs is not
+played yet: a calibration made in the graph its launch asks for, with an
+archive, a preview or the stitched monitor on the line, is refused as
+before, with a prompt's variable and without.
+
+What the application's start-up decides before it claims the game is the
+owner (`amd_sides/PromptLaunch.h`). The library answers a leveling and a
+crop only for a calibration that has one, and ends a solve without where
+the prompt would be asked (behind the matching, before the optimizer), after
+the game is written. So a launch that would calibrate under
+one of the three variables is opened where the configurator will give its
+stitcher an owner: the one its line names, a pending or a complete
+calibration's own, a new one for a forced line of a game that had one, for a
+line's reference that is another time, or for a first capture at a reference
+that is not the recording's beginning. Where it has none the launch is
+refused by name (`calibrating with a prompt and no owner: ...`), whichever
+variable asks; that is final. A launch that is asked its leveling or its
+crop is also asked for Hugin's `nona` and `enblend` (`calibrating with a
+prompt without Hugin's tools: ...`): an answer can ask for the crop by the
+content, which those two render whatever renderer the settings name. So is
+a launch that is asked the ice before a crop by the content; and every solve
+whose framing crops by the content is asked for the two with no prompt at
+all (`calibrating without Hugin's tools: ...`). A line that plays is asked
+nothing, whatever the variables say, because no calibration runs; with the
+baseline's switches a desktop's main window sets the crop's variable on
+every line it launches where the mapping is Hugin's, a view edit's line
+without its review apart.
+
+Where the two programs answer a prompted launch differently:
+
+- A calibration that has no owner, a new game by a plain line among them:
+  the launcher reserves an owner for every calibration and plays it under
+  its prompts; the application refuses it before the claim.
+- A saved rink mask that is not marked reviewed
+  (`rink.mask_frame.manually_reviewed`), under the review's variable: the
+  launcher reviews the saved mask before it plays Program, with no stage of
+  a calibration; the application's configurator finds that mask not
+  configured and the mask is made again under the review, as on NVIDIA. On
+  the Radeon 780M the launcher's launch took 8.5 s and the application's
+  17.1 s, each for a quarter of a second of Program.
+- An interrupt inside a prompt ends the launcher with status 130 and the
+  application with status 1; neither leaves a claim, the prompt's directory
+  or a half-written calibration: the alignment's files are all there or none
+  is, and an interrupt in the mask's review leaves the alignment published
+  with its mask still to make.
+- A termination inside a prompt: the launcher ends with status 143 and
+  leaves nothing. The application has no handler for it in a playing stage,
+  as told above: it dies by the signal with the game claimed, the prompt's
+  directory and the review's link where they stood, and, inside a solve,
+  the solve's own stills (the stitching library's scratch directory of a
+  solve: both cameras' stills, about 167 MB a directory, one for each
+  termination inside a solve), which nothing removes afterwards: the
+  library's guard does not run in a process that dies by the signal. A later
+  launch of that game is refused (`Game is owned by pipeline ...; wait for
+  confirmed completion or cancellation cleanup`, status 9) and writes
+  nothing, until an operator has reviewed the claim and released it
+  (`docs/ownership-recovery.md`). The files of the alignment are all there
+  or none is, for both programs.
+- A line's reference that is another time than a complete calibration's,
+  under the variables: the launcher refuses the line; the application
+  solves again at that reference and asks its prompts under the owner its
+  configurator publishes.
+- A game the start-up reads as complete and only the configurator finds
+  stale, under the crop's variable: the launcher refuses it in Program
+  (`Program requires compatible saved stitching artifacts`, status 1), the
+  calibration as it was. The application calibrates it behind the claim,
+  under the saved calibration's owner where it has one. A game the
+  application calibrated itself has no owner: its solve ends at `Interactive
+  cropping requires a reserved calibration generation` with status 13, and
+  the game is left with its maps, without its rink mask and without the name
+  of its stitched output. The start-up then sees a game that would be
+  calibrated: the next launch under the variable is refused before the
+  claim, and one without it calibrates the game and plays it. A desktop's
+  operator does not come to that end. The main window plans every Play
+  (`HStreamWindow::prepareStitchingCalibrationRun`): it reserves a new owner
+  in the game's settings before it starts the process and names it on the
+  line, by `--clean-expected-invalidation-id` and in the environment, and it
+  publishes a calibration as pending under that owner for every game whose
+  settings do not hold the window's own record of a complete calibration,
+  which a game the application calibrated itself does not hold. So the
+  window's first Play of such a game, and its next after a solve that
+  failed, is a calibration under an owner. The ownerless end is a command
+  line's, with the variable set by hand. The start-up cannot see such a game
+  before; the hole is the stale game's, a shared line's matter, and is named
+  here, not closed.
+- A tool an answer can call for, `nona` or `enblend`, that is missing: the
+  launcher looks for no tool before its solve (read from its code; no launch
+  was made with one missing) and starts, and its solve fails where the two
+  are needed: for a crop by the content, the operator's or the settings',
+  for a geometry the in-process renderer declines or fails to render, and
+  on every render where the settings name Hugin's renderer. The application
+  refuses the launch before the claim (held without a device).
+
+`AmdPromptCases.py` plays the prompts' cases against either program by its
+role, over the calibration's cases below: an operator of the case's own
+answers each prompt through its file, with no display.
+`amd_prompt_cases_test` runs it against the launcher and
+`amd_prompt_cases_one_test` against `hstream-cli-one` (both manual, on a
+Radeon, with the calibration's cases' environment; the case of a game edited
+while its playback restarts holds the game's settings with a write lease,
+which a network file system does not give). `amd_prompt_case_test` holds the
+cases to a stand-in and needs no device; it plays that case where its
+scratch gives such a lease, and says in a line that it does not where the
+scratch gives none. `amd_prompt_launch_test` holds `PromptLaunch.*` on plain
+inputs.
 
 `AmdCalibrationCases.py` plays the calibration's cases against either
 program by its role, each on a game of its own that holds the two cameras

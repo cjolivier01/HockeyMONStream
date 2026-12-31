@@ -183,10 +183,10 @@
 //    recording's replay on a launch that calibrates; and a scoreboard whose saved corners a new alignment
 //    retires; a game that saves a frame plan, where the launch solves, names another reference or another
 //    count; a game that saves manual control points or the fingerprint of retained frame inputs, where the
-//    launch solves; and a calibration under a prompt's variable, a saved ice mask that is not marked
-//    reviewed among them: under the variable of the mask's review the configurator makes such a mask again
-//    and the AMD launcher opens its review, so the start-up sees the launch calibrate, on Program's line and
-//    on the panorama's with its mask alike. No solve is opened that a changed choice asks for: a matcher or a filter
+//    launch solves; and a calibration under a prompt's variable that has no owner (PromptLaunch.h), a
+//    saved ice mask that is not marked reviewed among them: under the review's variable the configurator
+//    makes such a mask again and the AMD launcher opens its review, so the start-up sees the launch
+//    calibrate, on either line with a mask. No solve is opened that a changed choice asks for: a matcher or a filter
 //    of the control points that is not the saved calibration's own, read as the configurator resolves them,
 //    saved maps of another canvas, and a count that is not the one the configurator saves for a reference by
 //    the line are refused by name (ChoiceIsNotTheSavedCalibrations, CountIsNotTheSavedGames), because the
