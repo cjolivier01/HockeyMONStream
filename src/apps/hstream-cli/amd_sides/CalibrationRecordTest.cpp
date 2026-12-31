@@ -384,6 +384,14 @@ void TestWhatTheOutputsAre() {
     // A closed graph reads nothing of the game for an output, so it never needs the calibration to stand.
     Expect(outputs.open || !outputs.calibrated_when_made, std::string("closed reads nothing: ") + Name(row.record));
   }
+  // A record the rule has no line for, as a kind that is added one day is until it gets its line: closed, on
+  // a calibration that does not stand. Nothing is written or shown for a graph the rule does not know.
+  {
+    const calibration::Outputs unknown = calibration::OutputsOf(static_cast<Record>(250));
+    Expect(
+        !unknown.open && !unknown.calibrated_when_made,
+        "a record without a line in the rule has its outputs closed, and reads nothing of the game");
+  }
   // A graph made by the rule's own parts: one pass in a graph that is made again closes its outputs, and the
   // graph the application keeps opens them before its calibration stands.
   const Graph made_again{true, true, false, 0, 0};

@@ -416,6 +416,37 @@ void TestTheRinkMask(const std::filesystem::path& directory) {
         asked == 5 && visits == 2 && again.image != nullptr && again.generation == saved,
         "a name that is another output's reads the mask again, for that output: " + again.generation);
     Expect(said.lines.empty(), "and nothing is said of a mask that is read");
+    // A third output, whose mask does not validate: the name holds another size than the mask's file is of.
+    // The reader that holds the mask of the output before answers no image under the new name, so that no
+    // frame of that output is tinted with the mask of another, and each channel says once why.
+    {
+      const auto unlike =
+          hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=6b\n", 0, 64, 64);
+      Expect(unlike.ok(), "a stitched output of another size has a name: " + unlike.status().ToString());
+      saved = unlike.ok() ? *unlike : std::string();
+      const PreviewRinkMask refused = later();
+      Expect(asked == 6 && visits == 3, "a name that is a third output's reads the mask again");
+      Expect(
+          refused.image == nullptr && refused.generation == saved,
+          "a mask that does not validate for the output named now leaves no image: the one read for the output "
+          "before does not stand in under the new name: " +
+              refused.generation);
+      Expect(
+          said.lines.size() == 2 &&
+              said.lines.front().find("field mask dimensions do not exactly match the live stitched canvas") !=
+                  std::string::npos,
+          "and each channel says why: " + (said.lines.empty() ? std::string() : said.lines.front()));
+      said.lines.clear();
+      Expect(
+          later().image == nullptr && asked == 7 && visits == 3 && said.lines.empty(),
+          "read and said once: the same name is not read again");
+      // The output before, named again: its mask is read again and taken.
+      saved = renamed.ok() ? *renamed : std::string();
+      const PreviewRinkMask back = later();
+      Expect(
+          asked == 8 && visits == 4 && back.image != nullptr && back.generation == saved && said.lines.empty(),
+          "and the output read before, named again, has its mask again: " + back.generation);
+    }
     // A name that holds no size: the canvas has no size, and each channel says so once.
     visits = 0;
     PreviewRinkMaskSource sizeless = source(mask);

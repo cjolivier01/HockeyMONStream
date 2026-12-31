@@ -141,7 +141,8 @@ constexpr Outputs OutputsOf(Record record) {
       // whose pictures are not said.
       return {false, false};
   }
-  // No record is left: every one has its line above.
+  // No record is left: every one has its line above. A value that is none of them, as a kind is that is
+  // added before its line, is closed: nothing is written or shown for a graph the rule does not know.
   return {false, false};
 }
 

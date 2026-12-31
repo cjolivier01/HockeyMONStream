@@ -2601,6 +2601,8 @@ void TheSinksReadTheGraphsRecord(const fs::path& games, const Chapters& chapters
 // The preview of a graph a calibration retires, and of the graph that replaces it on the same context (unit
 // 30b): the closed sinks and a closed build, which publishes every channel the launch names, attaches and
 // shows none and reads nothing of the game; then the open sinks and an ordinary build, with the same preview.
+// The retired graph has its cameras, made as the application makes them, with a window for one: a closed
+// build publishes that camera's channel and puts nothing behind the cameras.
 void ThePreviewOfAGraphACalibrationRetires(const fs::path& games, const Chapters& chapters) {
   using namespace hm::application::amd;
   setenv("HSTREAM_UI_PREVIEW_RINK_MAP", "1", 1);
@@ -2615,6 +2617,7 @@ void ThePreviewOfAGraphACalibrationRetires(const fs::path& games, const Chapters
   const std::vector<std::shared_ptr<HmApp>> contexts{context};
   NvDsConfig& config = context->config;
   NvDsPipeline& pipeline = context->pipeline;
+  NvDsSrcParentBin& sources = pipeline.multi_src_bin;
   NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
   config.num_sink_sub_bins = 1;
   config.sink_bin_sub_bin_config[0].enable = TRUE;
@@ -2626,13 +2629,30 @@ void ThePreviewOfAGraphACalibrationRetires(const fs::path& games, const Chapters
   launch.default_keyframe_interval = 60;
   application.windows["program"] = 41943047;
   application.windows["stitched"] = 41943048;
+  application.windows["source0"] = 41943049;
   const auto map_said = [](const std::string& text) { return text.find("HSTREAM_RINK_MAP") != std::string::npos; };
   // The launch's own selection, as the application gives it to its route owner before the first graph.
   Expect(application.routes.initialize_selection("program", 1), "the launch's channel is the selection");
 
-  // The graph the application retires: the record the sources' side said of it, its sinks closed.
-  calibration::GraphBegan(calibration::Record::kPrepares);
+  // The graph the application retires. Its cameras first, made by the seam's own builder and standing in the
+  // pipeline with something behind them, as the cameras of a launch's graph stand before its stitcher.
   pipeline.pipeline = gst_pipeline_new("retired");
+  SilentButForTheMux("the cameras of a graph that is retired", [&] {
+    Expect(create_multi_source_bin(2, config.multi_source_config, &sources), "the retired graph's cameras are made");
+  });
+  GstElement* const cameras = hm::sources::Element(&sources);
+  GstElement* const behind = gst_element_factory_make("fakesink", "behind_the_cameras");
+  Expect(cameras && behind, "the retired graph has its cameras and something behind them");
+  if (cameras && behind) {
+    gst_bin_add_many(GST_BIN(pipeline.pipeline), cameras, behind, nullptr);
+    Expect(gst_element_link(cameras, behind), "something stands behind the retired graph's cameras");
+    // No device is asked in this test: the cameras and what stands behind them stay as they are made when
+    // the pipeline's state is asked below, which is asked of the sinks.
+    gst_element_set_locked_state(cameras, TRUE);
+    gst_element_set_locked_state(behind, TRUE);
+  }
+  // The record the sources' side said of it, and its sinks closed.
+  calibration::GraphBegan(calibration::Record::kPrepares);
   launch.closed = true;
   absl::Status made;
   Silent("the closed sinks of an instance with a render sink", [&] {
@@ -2650,12 +2670,34 @@ void ThePreviewOfAGraphACalibrationRetires(const fs::path& games, const Chapters
         !map_said(said) && !map_said(complained) && !application.rink_active,
         "a closed build reads no rink map and says nothing of one: " + said + complained);
     Expect(
-        application.channels.count("program") == 1 && application.channels.count("stitched") == 1,
-        "a closed build publishes every channel the launch names a window for");
+        application.channels.count("program") == 1 && application.channels.count("stitched") == 1 &&
+            application.channels.count("source0") == 1,
+        "a closed build publishes every channel the launch names a window for, a camera's among them");
     if (const auto stitched = application.channels.find("stitched"); stitched != application.channels.end())
       Expect(
           stitched->second.sink && !GST_OBJECT_PARENT(stitched->second.sink),
           "Stitched's channel of a closed build stands in no graph");
+    // A camera's channel of a closed build is in no graph either, and nothing is put behind the cameras of
+    // the graph that is retired: an attached channel would open its output on that graph's pictures.
+    if (const auto camera = application.channels.find("source0"); camera != application.channels.end())
+      Expect(
+          camera->second.sink && !GST_OBJECT_PARENT(camera->second.sink),
+          "a camera's channel of a closed build stands in no graph");
+    {
+      GstElement* tee = gst_bin_get_by_name(GST_BIN(pipeline.pipeline), kCameraPreviewTee);
+      Expect(tee == nullptr, "a closed build puts no tee behind the retired graph's cameras");
+      if (tee)
+        gst_object_unref(tee);
+      GstPad* in = behind ? gst_element_get_static_pad(behind, "sink") : nullptr;
+      GstPad* before = in ? gst_pad_get_peer(in) : nullptr;
+      Expect(
+          before && GST_OBJECT_PARENT(before) == GST_OBJECT(cameras),
+          "and what stood behind the cameras still stands there, with nothing between");
+      if (before)
+        gst_object_unref(before);
+      if (in)
+        gst_object_unref(in);
+    }
     if (const auto program = application.channels.find("program"); program != application.channels.end()) {
       Expect(
           program->second.sink && GST_OBJECT_PARENT(program->second.sink) == GST_OBJECT(sinks.bin),
@@ -2673,19 +2715,26 @@ void ThePreviewOfAGraphACalibrationRetires(const fs::path& games, const Chapters
         "the retired graph's sinks arrive in PAUSED with no picture");
     gst_element_set_state(pipeline.pipeline, GST_STATE_NULL);
   }
-  // The application retires it: the routes and the records forgotten, the sinks gone, the pipeline destroyed.
+  // The application retires it: the routes and the records forgotten, the sinks and the cameras gone, the
+  // pipeline destroyed.
   application.routes.forget_routes();
   application.channels.clear();
-  Silent("the closed sinks go", [&] { ForgetLaunchArchiveSinks(); });
+  Silent("the closed sinks and the retired graph's cameras go", [&] {
+    ForgetLaunchArchiveSinks();
+    release_uri_playlist_generation_state(&sources);
+  });
   gst_object_unref(pipeline.pipeline);
   pipeline.pipeline = nullptr;
   std::memset(static_cast<void*>(&sinks), 0, sizeof sinks);
+  std::memset(static_cast<void*>(&sources), 0, sizeof sources);
 
   // The graph that replaces it, on the same context and with the same preview: the record plays, the sinks
-  // are open, and the build is an ordinary one. Stitched's window is left out here: its channel is attached
-  // behind the tracked panorama, which this stage's stand-in pipeline has not (PreviewAttach.h has its test).
+  // are open, and the build is an ordinary one. Stitched's window and the camera's are left out here: their
+  // channels are attached behind the tracked panorama and behind the cameras, which this stage's stand-in
+  // pipeline has not (PreviewAttach.h has its test, and the channels across a seek theirs above).
   calibration::GraphBegan(calibration::Record::kPlays);
   application.windows.erase("stitched");
+  application.windows.erase("source0");
   pipeline.pipeline = gst_pipeline_new("replaced");
   launch.closed = false;
   Silent("the open sinks of the same instance", [&] {
@@ -2738,6 +2787,72 @@ void ThePreviewOfAGraphACalibrationRetires(const fs::path& games, const Chapters
   application.stage_contexts[0].clear();
   unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
   unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
+}
+
+// The preview of a graph that plays and follows no retired one (unit 30b): the first build of a launch that
+// calibrates nothing is an open one, and it is not taken for the build of a graph that replaces a retired
+// one. Its selected channel is shown from its first picture under the launch's own request and owes no
+// answer, until the application arms it.
+void ThePreviewOfAGraphThatFollowsNone(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::application::amd;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "first", chapters);
+  // Program's stage: its render sink is Program's preview.
+  OfProgramsStage(*context);
+  application.stage_contexts[0] = {context};
+  const std::vector<std::shared_ptr<HmApp>> contexts{context};
+  NvDsConfig& config = context->config;
+  NvDsPipeline& pipeline = context->pipeline;
+  NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+  config.num_sink_sub_bins = 1;
+  config.sink_bin_sub_bin_config[0].enable = TRUE;
+  config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+  ArchiveLaunch launch;
+  launch.program = {3840, 2160, 25, 1};
+  launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+  launch.pending_events = 16;
+  launch.default_keyframe_interval = 60;
+  application.windows["program"] = 41943047;
+  // The launch's own selection, as the application gives it to its route owner before the first graph.
+  Expect(
+      application.routes.initialize_selection("program", 1), "the launch's channel is the selection of a first graph");
+  calibration::GraphBegan(calibration::Record::kPlays);
+  pipeline.pipeline = gst_pipeline_new("first");
+  absl::Status made;
+  Silent("the open sinks of a first graph with a render sink", [&] {
+    made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+  });
+  Expect(made.ok(), "the sinks of a first graph are made, open: " + made.ToString());
+  if (made.ok()) {
+    gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+    absl::Status built;
+    Written(STDERR_FILENO, [&] { Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); }); });
+    Expect(built.ok(), "the preview of a first graph that plays is built: " + built.ToString());
+    const auto program = application.channels.find("program");
+    Expect(program != application.channels.end(), "with Program's channel");
+    if (program != application.channels.end()) {
+      Expect(
+          application.routes.selected_channel() == "program" && application.routes.operation_generation() == 1,
+          "the selection stands at the launch's own request");
+      Expect(
+          !LookAtPreviewChannel(program->second.sink),
+          "after a first open build the selected channel owes nothing: no closed channel stood before it");
+      // The application arms its selection once the graph plays, and the channel owes that answer.
+      const auto armed = application.routes.select_current("program", 2, {});
+      Expect(
+          armed.status == hm::preview::RouteOwner::Status::kActivated,
+          "the channel of a first graph is armed as any: " + armed.reason);
+      Expect(LookAtPreviewChannel(program->second.sink), "and armed, it owes its first picture");
+    }
+    Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
+  }
+  application.routes.forget_routes();
+  application.channels.clear();
+  Silent("the first graph's sinks go", [&] { ForgetLaunchArchiveSinks(); });
+  gst_object_unref(pipeline.pipeline);
+  pipeline.pipeline = nullptr;
+  application.stage_contexts[0].clear();
 }
 
 // The preview's builder on a stage's pipeline, as far as nothing stands in the graph: what it refuses by
@@ -7693,6 +7808,7 @@ int main(int argc, char** argv) {
   ThePreviewTakesTheArchivesMap(games, chapters);
   TheSinksReadTheGraphsRecord(games, chapters);
   ThePreviewOfAGraphACalibrationRetires(games, chapters);
+  ThePreviewOfAGraphThatFollowsNone(games, chapters);
   ThePreviewOfAStage(games, chapters);
   TheStitchedMonitorOfAStage(games, chapters);
   TheLastRecordOfAStage(games, chapters);
