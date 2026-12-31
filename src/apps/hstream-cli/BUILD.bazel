@@ -5196,7 +5196,8 @@ py_test(
 
 # The slot of a lent reader (amd_sides/LentReader.h), with things in the place of readers: what is put stays
 # until it is taken, replaced or let go; what leaves without being handed on ends on the thread that made it
-# leave, with the slot's lock free; two threads; and the process's slot. No device and no reader.
+# leave, with the slot's lock free; four threads at once, every thing told by its name; and the process's
+# slot. No device and no reader.
 cc_test(
     name = "amd_lent_reader_test",
     size = "small",
