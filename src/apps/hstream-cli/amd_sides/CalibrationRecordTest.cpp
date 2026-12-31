@@ -1,8 +1,13 @@
 // What the run's record says of a graph that prepares a calibration (CalibrationRecord.h): which of the
 // three records a graph has, row by row and against the application's own rule for the graphs it makes
 // again; what each record says and counts; a pass read from a pipeline the application's own functions
-// shaped; the reference time read as the application reads it. No graph and no device.
-// docs/gpu-backend-one-application-plan.md, unit 30a.
+// shaped; the reference time read as the application reads it; and what each record's outputs are (unit
+// 30b). No graph and no device.
+// docs/gpu-backend-one-application-plan.md, units 30a and 30b.
+//
+// And the record's fourth kind, a player scan's graph (unit 31f): which graph is one, by a pipeline the
+// application's own function shaped; that it says nothing; and that its pairs out are the pictures at its
+// sinks and the pictures its gate took out, on a stand-in for the detector's bin.
 #include <gst/gst.h>
 
 #include <cstdint>
@@ -17,6 +22,9 @@
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationPairs.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
+#include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
+#include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ScanTestDetector.h"
 
 namespace {
 namespace calibration = hm::application::amd::calibration;
@@ -48,6 +56,8 @@ const char* Name(Record record) {
       return "prepares";
     case Record::kKept:
       return "kept";
+    case Record::kScans:
+      return "scans";
   }
   return "?";
 }
@@ -346,6 +356,250 @@ void TestTheGraphBeingMade() {
     Expect(calibration::RecordOfTheGraph() == began, std::string("the graph that began: ") + Name(began));
   }
 }
+
+void TestWhatTheOutputsAre() {
+  // Each record's outputs, a row a record: whether they take pictures, and whether the game's calibration
+  // stands when the graph is made.
+  struct Row {
+    Record record;
+    bool open, calibrated_when_made;
+  };
+  const Row rows[] = {
+      {Record::kPlays, true, true},
+      {Record::kPrepares, false, false},
+      {Record::kKept, true, false},
+      {Record::kScans, false, false},
+  };
+  for (const Row& row : rows) {
+    const calibration::Outputs outputs = calibration::OutputsOf(row.record);
+    Expect(outputs.open == row.open, std::string("the outputs take pictures: ") + Name(row.record));
+    Expect(
+        outputs.calibrated_when_made == row.calibrated_when_made,
+        std::string("the calibration stands when the graph is made: ") + Name(row.record));
+    // A graph whose pictures are not said writes and shows none of them, and one that says them shows them:
+    // the two rules name the same graphs.
+    Expect(
+        outputs.open == calibration::SaysPictures(row.record),
+        std::string("outputs are open where pictures are said: ") + Name(row.record));
+    // A closed graph reads nothing of the game for an output, so it never needs the calibration to stand.
+    Expect(outputs.open || !outputs.calibrated_when_made, std::string("closed reads nothing: ") + Name(row.record));
+  }
+  // A record the rule has no line for, as a kind that is added one day is until it gets its line: closed, on
+  // a calibration that does not stand. Nothing is written or shown for a graph the rule does not know.
+  {
+    const calibration::Outputs unknown = calibration::OutputsOf(static_cast<Record>(250));
+    Expect(
+        !unknown.open && !unknown.calibrated_when_made,
+        "a record without a line in the rule has its outputs closed, and reads nothing of the game");
+  }
+  // A graph made by the rule's own parts: one pass in a graph that is made again closes its outputs, and the
+  // graph the application keeps opens them before its calibration stands.
+  const Graph made_again{true, true, false, 0, 0};
+  const Graph kept{false, true, false, 0, 0};
+  const Graph pass{false, true, true, 0, 0};
+  const Graph plays{true, false, false, 0, 0};
+  Expect(!calibration::OutputsOf(calibration::RecordOf(made_again)).open, "a paced graph that calibrates: closed");
+  Expect(!calibration::OutputsOf(calibration::RecordOf(pass)).open, "a pass: closed");
+  Expect(
+      calibration::OutputsOf(calibration::RecordOf(kept)).open &&
+          !calibration::OutputsOf(calibration::RecordOf(kept)).calibrated_when_made,
+      "an unpaced graph that calibrates at the recording's beginning: open, before its calibration");
+  Expect(
+      calibration::OutputsOf(calibration::RecordOf(plays)).open &&
+          calibration::OutputsOf(calibration::RecordOf(plays)).calibrated_when_made,
+      "a graph that calibrates nothing: open, on a calibration that stands");
+}
+
+// ---- A player scan's graph (unit 31f): the record's fourth kind ----
+
+void TestAScansGraph() {
+  namespace scan = hm::application::amd::scan;
+  // What a scan's record says: nothing, as the AMD launcher's scan says neither record.
+  Expect(
+      !calibration::SaysPictures(Record::kScans) && !calibration::SaysTheEnd(Record::kScans),
+      "a scan's graph says neither a picture nor its end");
+
+  // Which graph is a scan's: one that prepares nothing and whose pipeline is a scan's as the application's
+  // own shaping of a scan's line leaves it. The shaping is the application's function, called here on a
+  // copy: a change of what it writes changes these rows.
+  const auto record = [](bool paced, bool preparing, const YAML::Node& pipeline, uint64_t start) {
+    YAML::Node document;
+    document["pipeline"] = pipeline;
+    calibration::SinksWereTold(paced, preparing);
+    return calibration::RecordOfTheGraphBeingMade(document, start);
+  };
+  const auto is =
+      [&](const char* what, bool paced, bool preparing, const YAML::Node& pipeline, uint64_t start, Record kind) {
+        const auto read = record(paced, preparing, pipeline, start);
+        Expect(
+            read.ok() && *read == kind,
+            std::string(what) + ": " + (read.ok() ? Name(*read) : std::string(read.status().message())));
+      };
+  YAML::Node scans = Pipeline();
+  hm::pipeline_internal::configure_stitching_player_scan_pipeline(scans);
+  Expect(scan::IsAScansPipeline(scans), "the application's shaping of a scan's line leaves a scan's pipeline");
+  Expect(!scan::IsAScansPipeline(Pipeline()), "a pipeline as it is configured is none");
+  is("a pipeline as it is configured plays", false, false, Pipeline(), 0, Record::kPlays);
+  is("a scan's graph", false, false, scans, 0, Record::kScans);
+  is("a scan's graph from a place in the recording", false, false, scans, 60 * kSecond, Record::kScans);
+  is("a scan's graph, whatever the pace last said at the sinks", true, false, scans, 0, Record::kScans);
+  // A graph that prepares a calibration is none of a scan's, whatever its pipeline: the application ends a
+  // scan of a game it would have to calibrate before it makes a graph. Its record is the calibration's.
+  is("a graph that prepares, with a scan's pipeline: kept", false, true, scans, 0, Record::kKept);
+  is("the same, paced: made again", true, true, scans, 0, Record::kPrepares);
+  // What goes through the scan's shaping and is none: a pass of a mask's preparation and the frames'
+  // materialization, each with the detector and the mask switched off again.
+  {
+    YAML::Node pass = Pipeline();
+    hm::pipeline_internal::configure_rink_mask_preparation_pipeline(pass, true);
+    Expect(!scan::IsAScansPipeline(pass), "a pass of a mask's preparation is no scan's pipeline");
+    is("a pass's pipeline in a graph that prepares nothing plays", false, false, pass, 0, Record::kPlays);
+    is("a pass", false, true, pass, 0, Record::kPrepares);
+    YAML::Node materializes = Pipeline();
+    hm::pipeline_internal::configure_selected_frame_materialization_pipeline(materializes);
+    Expect(!scan::IsAScansPipeline(materializes), "the frames' materialization is no scan's pipeline");
+    // A graph that prepares a calibration and only retains a plan's frames is retired, whatever its times:
+    // where a calibrating graph that is no pass would be kept (not paced, from the recording's beginning,
+    // with the reference there), a materialization's says nothing.
+    is("a graph that calibrates from the beginning, not paced: kept", false, true, Pipeline(), 0, Record::kKept);
+    is("a materialization's graph, with the same times", false, true, materializes, 0, Record::kPrepares);
+    is("a materialization's graph, paced", true, true, materializes, 0, Record::kPrepares);
+    is("a materialization's graph from a place", false, true, materializes, 60 * kSecond, Record::kPrepares);
+    const auto retains = [](const YAML::Node& pipeline) {
+      YAML::Node document;
+      document["pipeline"] = pipeline;
+      return calibration::RetainsFrames(document);
+    };
+    auto read = retains(materializes);
+    Expect(read.ok() && *read, "the application's shaping of a materialization retains frames");
+    read = retains(Pipeline());
+    Expect(read.ok() && !*read, "a pipeline as it is configured retains none");
+    read = retains(pass);
+    Expect(read.ok() && !*read, "nor does a pass of a mask's preparation");
+    read = calibration::PreparationPass(YAML::Load("{}"));
+    const auto none = calibration::RetainsFrames(YAML::Load("{}"));
+    Expect(read.ok() && !*read && none.ok() && !*none, "a document without a pipeline is neither");
+    // The key's own values, read as the pass's mark is; one that does not read is refused where a
+    // calibration is prepared, and is not read where none is.
+    for (const auto& [text, expected] : std::vector<std::pair<std::string, int>>{
+             {"1", 1}, {"0", 0}, {"true", 1}, {"false", 0}, {"~", 0}, {"[1]", -1}}) {
+      YAML::Node pipeline = Pipeline();
+      pipeline["hmstitcher"]["private-properties"]["materialize-selected-frames-only"] = YAML::Load(text);
+      read = retains(pipeline);
+      Expect(
+          expected < 0 ? !read.ok() : read.ok() && *read == (expected == 1),
+          "materialize-selected-frames-only: " + text +
+              (read.ok() ? std::string(*read ? " retains" : " does not") : " is refused"));
+      if (expected < 0) {
+        Expect(
+            read.status().message() ==
+                "pipeline.hmstitcher.private-properties.materialize-selected-frames-only must be a number or a truth "
+                "value",
+            "it is refused by the key's name: " + std::string(read.status().message()));
+        Expect(!record(false, true, pipeline, 0).ok(), "and so is the graph that prepares a calibration with it");
+        is("and is not read where nothing is prepared", false, false, pipeline, 0, Record::kPlays);
+      }
+    }
+    is("the materialization's pipeline in a graph that prepares nothing plays",
+       false,
+       false,
+       materializes,
+       0,
+       Record::kPlays);
+  }
+  // Each part of the mark counts: a scan's pipeline with one changed is none, and plays.
+  struct Change {
+    const char* what;
+    void (*change)(YAML::Node);
+  };
+  for (const Change& row : {
+           Change{"the detector off", [](YAML::Node p) { p["primary-gie"]["enable"] = 0; }},
+           Change{"the mask off", [](YAML::Node p) { p["ds-fieldmask"]["enable"] = 0; }},
+           Change{
+               "a mask that does not require the saved one",
+               [](YAML::Node p) { p["ds-fieldmask"]["require-existing-mask"] = 0; }},
+           Change{"the tracker on", [](YAML::Node p) { p["tracker"]["enable"] = 1; }},
+           Change{"the play tracker on", [](YAML::Node p) { p["ds-playtracker"]["enable"] = 1; }},
+           Change{"the cropper on", [](YAML::Node p) { p["hmplaycropper"]["enable"] = 1; }},
+           Change{"a second sink", [](YAML::Node p) { p["sink1"]["enable"] = 1; }},
+           Change{"a sink that does not discard", [](YAML::Node p) { p["sink0"]["type"] = 4; }},
+       }) {
+    YAML::Node changed = YAML::Clone(scans);
+    row.change(changed);
+    is((std::string("a scan's pipeline with ") + row.what + " plays").c_str(),
+       false,
+       false,
+       changed,
+       0,
+       Record::kPlays);
+  }
+  // A document without a pipeline, or with one that is no map, plays.
+  calibration::SinksWereTold(false, false);
+  for (const char* yaml : {"{}", "pipeline: 3", "pipeline: [1]", "pipeline: ~"}) {
+    const auto read = calibration::RecordOfTheGraphBeingMade(YAML::Load(yaml), 0);
+    Expect(read.ok() && *read == Record::kPlays, std::string("a document that holds ") + yaml + " plays");
+  }
+
+  // The pairs that came out of a scan's graph: the pictures at its sinks and the pictures its gate took
+  // out, by the count begun at the detector's bin. Three pictures are given; the first and the third are
+  // taken out, the second is a sample and is handed on.
+  hm::application::amd::scan::StandInDetector detector("calibration-record-test-scan");
+  const auto gate = scan::GatedPairs::Begin(detector.bin);
+  Expect(gate.ok(), "the count begins at the stand-in: " + gate.status().ToString());
+  if (gate.ok()) {
+    detector.Begin();
+    Expect(
+        detector.Give(0, false) == GST_FLOW_OK && detector.Give(1, true) == GST_FLOW_OK &&
+            detector.Give(2, false) == GST_FLOW_OK,
+        "the stand-in takes three pictures");
+    Expect(
+        gate->Taken() == 3 && gate->HandedOn() == 1 && gate->NotHandedOn() == 2 && gate->Inside() == 0,
+        "the gate's counts: " + std::to_string(gate->Taken()) + " taken, " + std::to_string(gate->HandedOn()) +
+            " handed on, " + std::to_string(gate->NotHandedOn()) + " not handed on");
+    Expect(
+        calibration::PairsOut(Record::kScans, 1, nullptr, &*gate) == 3, "a scan's graph adds what its gate took out");
+    Expect(calibration::PairsOut(Record::kScans, 0, nullptr, &*gate) == 2, "and to nothing");
+    // The gate is a scan's graph's alone: no other record adds it.
+    for (const Record other : {Record::kPlays, Record::kPrepares, Record::kKept})
+      Expect(
+          calibration::PairsOut(other, 1, nullptr, &*gate) == 1,
+          std::string("a graph that ") + Name(other) + " does not add a gate's count");
+  }
+  Expect(calibration::PairsOut(Record::kScans, 7, nullptr, nullptr) == 7, "a scan's graph whose count was not begun");
+  Expect(calibration::PairsOut(Record::kScans, 7, nullptr) == 7, "the same, asked without a gate");
+  // A scan's stitcher hands on every batch and is not asked: a watch that says otherwise adds nothing.
+  GstElement* stitcher = GST_ELEMENT(gst_object_ref_sink(gst_element_factory_make("identity", nullptr)));
+  g_object_set(G_OBJECT(stitcher), "drop-buffer-flags", GST_BUFFER_FLAG_DROPPABLE, nullptr);
+  const auto pairs = calibration::StitcherPairs::Watch(stitcher);
+  Expect(pairs != nullptr, "the stand-in stitcher is watched");
+  if (pairs) {
+    gst_element_set_state(stitcher, GST_STATE_PLAYING);
+    GstPad* sink = gst_element_get_static_pad(stitcher, "sink");
+    gst_pad_send_event(sink, gst_event_new_stream_start("calibration-record-test-scans-stitcher"));
+    GstSegment segment;
+    gst_segment_init(&segment, GST_FORMAT_TIME);
+    gst_pad_send_event(sink, gst_event_new_segment(&segment));
+    for (const GstClockTime time : {GstClockTime{0}, GstClockTime{1}}) {
+      GstBuffer* batch = gst_buffer_new();
+      GST_BUFFER_PTS(batch) = time;
+      if (time == 0)
+        GST_BUFFER_FLAG_SET(batch, GST_BUFFER_FLAG_DROPPABLE);
+      gst_pad_chain(sink, batch);
+    }
+    gst_object_unref(sink);
+    gst_element_set_state(stitcher, GST_STATE_NULL);
+    Expect(pairs->NotHandedOn() == 1, "the stand-in stitcher did not hand on a batch");
+    Expect(calibration::PairsOut(Record::kScans, 4, pairs.get()) == 4, "a scan's graph does not ask its stitcher");
+    Expect(calibration::PairsOut(Record::kKept, 4, pairs.get()) == 5, "which a graph that calibrates does");
+  }
+  gst_object_unref(stitcher);
+
+  // The record of a scan's graph, for the sides that are asked next.
+  calibration::GraphBegan(Record::kScans);
+  Expect(calibration::RecordOfTheGraph() == Record::kScans, "the graph that began: scans");
+  calibration::GraphBegan(Record::kPlays);
+  calibration::SinksWereTold(false, false);
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -357,6 +611,8 @@ int main(int argc, char** argv) {
   TestAPass();
   TestTheReference();
   TestTheGraphBeingMade();
+  TestWhatTheOutputsAre();
+  TestAScansGraph();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }

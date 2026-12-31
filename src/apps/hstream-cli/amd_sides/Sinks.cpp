@@ -33,9 +33,17 @@
 // application would make its whole pipeline again at a seek, which no AMD side answers for, so the
 // audio's builder refuses such a sound for the instance that discards too.
 //
+// A graph that prepares a stitching calibration and is retired for it (unit 30b; CalibrationRecord.h,
+// OutputsOf) has the same sinks, closed: every branch drops its pictures and counts them, no file's place
+// is taken, no archive's line is said, no rink map is loaded, and nothing ever opens. The application makes
+// the graph again on the same context once the calibration is complete, and that graph's sinks write and
+// show. A graph that calibrates and is kept has its sinks open, as a graph that calibrates nothing: its
+// first picture comes when its calibration is complete. Program's copy of a ten-bit panorama is prepared
+// by the sinks as they go up, for every pipeline of a stage (PanoramaCopy.h).
+//
 // Every other sink, a sink bin behind a demux and a browser's transports are refused by name. The mask's
 // bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b and 31b.
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b, 30b, 31b and 31f.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -54,6 +62,7 @@
 #include "src/apps/hstream-cli/amd_sides/EncoderLimits.h"
 #include "src/apps/hstream-cli/amd_sides/FakeSinks.h"
 #include "src/apps/hstream-cli/amd_sides/MonitorSound.h"
+#include "src/apps/hstream-cli/amd_sides/PanoramaCopy.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
@@ -70,8 +79,15 @@ namespace {
 std::atomic<bool> realtime_render_playback{false};
 
 // The sinks of an instance with archives: what the launch gives them is read from the context the bin
-// belongs to, that context's resolved document and the launch's device.
-absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* configs, NvDsSinkBin* bin, guint index) {
+// belongs to, that context's resolved document and the launch's device. `open` is whether the graph's
+// outputs are (CalibrationRecord.h, OutputsOf): a graph that is retired for the calibration it prepares has
+// them closed.
+absl::Status MakeArchiveSinksOfTheLaunch(
+    guint count,
+    NvDsSinkSubBinConfig* configs,
+    NvDsSinkBin* bin,
+    guint index,
+    bool open) {
   using namespace hm::application::amd;
   HmApp* context = ContextOf(bin);
   if (!context)
@@ -89,8 +105,10 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
   // archives, as the AMD launcher loads its archives' map only where it encodes: the load resolves the map's
   // settings itself, and loads nothing where they turn the map off. An instance that writes none loads no
   // map; its settings are resolved alone, so that settings that do not resolve are refused there too.
+  // A closed instance loads none either: the map is the game's, of the calibration the graph is about to
+  // make again, and nothing of it is drawn. The graph that replaces this one loads it.
   std::shared_ptr<const ArchiveRinkMap> rink_map;
-  if (archives) {
+  if (archives && open) {
     const auto loaded = LoadArchiveRinkMap(document);
     if (!loaded.ok())
       return loaded.status();
@@ -117,6 +135,11 @@ absl::Status MakeArchiveSinksOfTheLaunch(guint count, NvDsSinkSubBinConfig* conf
   if (!node.ok())
     return node.status();
   launch->encoders = DeviceArchiveEncoders(*node);
+  launch->closed = !open;
+  // Program's copy of a ten-bit panorama, where the context's stitcher bin makes one: asked as the sinks go
+  // up, when that bin stands. The context outlives its pipelines, and the record is read on the thread that
+  // changes the pipeline's state, which is the one that builds it.
+  launch->going_up = [stitcher = &context->pipeline.hmstitcher_bin] { return PreparePanoramaCopy(*stitcher); };
   // The AMD launcher's own bitrate key, where it decides an archive's bitrate: written into the sink before
   // the archive's settings are made of it, or refused as the launcher's output refuses a number its encoder
   // does not take (ArchiveBitrate.h, unit 31b).
@@ -160,19 +183,21 @@ gboolean create_demux_sink_bin(guint, NvDsSinkSubBinConfig*, NvDsSinkBin*, guint
 }
 
 gboolean create_sink_bin(guint count, NvDsSinkSubBinConfig* configs, NvDsSinkBin* bin, guint index) {
-  // An instance with an archive is the archives'; any other is the sink's that discards, which refuses
-  // every other type by name. A graph that prepares a stitching calibration discards (unit 30a): the
-  // passes of a mask of a selected time have one such sink by the application's own shaping, and a graph
-  // that calibrates and is kept or made again with an archive or a preview on it is the plan's unit 30b.
-  // The start-up refuses that launch before its game is claimed where it can see it; this is for the one
-  // it could not see, a game the configurator finds stale.
+  // An instance with an archive or a render sink is the archives'; any other is the sink's that discards,
+  // which refuses every other type by name. The passes of a mask of a selected time have one such sink by
+  // the application's own shaping (unit 30a). A graph that calibrates with an archive or a render sink on
+  // it has the archives' sinks (unit 30b): closed where the graph is retired for its calibration and made
+  // again, open where the application keeps it, by the record the sources' side said when it began the
+  // graph (CalibrationRecord.h, OutputsOf).
+  // A player scan's graph discards (unit 31f): a graph is a scan's only with the one sink that discards
+  // which the application's shaping of a scan's line leaves it, so this refusal has no launch to meet.
+  using hm::application::amd::calibration::Record;
   const bool writes_or_shows = bin && hm::application::amd::HasArchiveSink(count, configs, index);
-  const bool prepares =
-      hm::application::amd::calibration::RecordOfTheGraph() != hm::application::amd::calibration::Record::kPlays;
-  const absl::Status made = writes_or_shows && prepares
-      ? hm::application::amd::Unsupported(
-            "create_sink_bin", "an archive or a preview on a graph that calibrates its stitching")
-      : writes_or_shows ? MakeArchiveSinksOfTheLaunch(count, configs, bin, index)
+  const Record record = hm::application::amd::calibration::RecordOfTheGraph();
+  const hm::application::amd::calibration::Outputs outputs = hm::application::amd::calibration::OutputsOf(record);
+  const absl::Status made = writes_or_shows && record == Record::kScans
+      ? hm::application::amd::Unsupported("create_sink_bin", "an archive or a preview on a player scan's graph")
+      : writes_or_shows ? MakeArchiveSinksOfTheLaunch(count, configs, bin, index, outputs.open)
                         : hm::application::amd::MakeFakeSinks(count, configs, bin, index);
   if (made.ok())
     return TRUE;
@@ -243,6 +268,13 @@ gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser) {
   const Record record = hm::application::amd::calibration::RecordOfTheGraph();
   if (record == Record::kPrepares || (record == Record::kKept && hm::application::amd::run::PicturesOut() == 0)) {
     std::fputs("A seek is not taken in a graph that calibrates its stitching\n", stderr);
+    return FALSE;
+  }
+  // Nor does a player scan's graph (unit 31f): a scan samples its recording in the order of its frames and
+  // ends itself at its last sample, and the shared scan fails on a timeline that goes back. The AMD
+  // launcher's scan takes no command at all.
+  if (record == Record::kScans) {
+    std::fputs("A seek is not taken in a player scan's graph\n", stderr);
     return FALSE;
   }
   // While the process's pause stands the cameras are held, and a seek's new source would be held with

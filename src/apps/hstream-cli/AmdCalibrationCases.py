@@ -57,7 +57,10 @@ from AmdProgramLifecycleTest import clean_environment
 CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "stopped", "owner_stopped",
          "restart", "kept", "restart_edit", "completed", "forced", "reference", "owner", "with_mask", "desk_pending",
          "archive", "preview", "reference_edit", "choice_edit", "maps_gone", "neural", "forced_choice",
-         "reference_choice", "candidate", "edited"]
+         "reference_choice", "candidate", "edited",
+         # A calibration in the graph the launch asks for, with outputs on that graph (unit 30b).
+         "restart_outputs", "kept_outputs", "completed_outputs", "monitor", "monitor_kept", "replay_refused",
+         "framed_refused"]
 
 # The stages of a solve and of a rink mask, by the names the stitcher's records give them.
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
@@ -68,6 +71,10 @@ REFERENCE_FIXED = "AMD playback requires --stitch-frame-time to match the saved 
 
 # A reference past the end of any recording that is shorter than a day, and the last the grammar takes.
 PAST_END = "23:59:59"
+
+# What a claim of a game leaves in its state directory once it is given back: the locks' files and the rink
+# journal, each empty or as the claim wrote it.
+CLAIM_LEAVES = (".game-operation.lock", ".hstream-config.lock", ".hstream-rink-journal-v1", ".hstream-rink.lock")
 
 # What each program says where the answer is the launcher's own.
 #   state          when a calibration is saved with a state of its own (`hstream_ui.stitching_calibration`:
@@ -137,8 +144,32 @@ PAST_END = "23:59:59"
 #                  saved calibration, says no record and writes nothing (`plays`)
 #   restart_edit   who holds a game that is edited while its playback restarts: the launcher's own check of
 #                  its four edits (AmdOnePassCalibrationTest.check_db_restart_edit), which holds the launcher's
-#                  records and the words of its three refusals. What the application says of those edits is its
-#                  own lines' to say, and no launch of it has played them: nothing stands here until one has.
+#                  records and the words of its three refusals. What the application says of the mask's two
+#                  edits is the prompts' cases' (AmdPromptCases.py, `restart_edit`); nothing stands here.
+#   archives       the archives a Program line with outputs names beside its preview: Program's archive for
+#                  the launcher, whose own runner writes no stitched archive; Program's and the stitched one
+#                  for the application
+#   layers         the layers a preview is launched with (HSTREAM_UI_PREVIEW_OVERLAYS), or nothing: the
+#                  launcher's own runner draws no Rink layer; the application's preview is launched with the
+#                  three, and says the rink mask its Rink layer loaded
+#   drawn          whether the case reads, of a preview that draws into no window, how many pictures each
+#                  channel drew (HSTREAM_AMD_PREVIEW_DRAWN, said at the run's end). The application's preview
+#                  says the count on every such line. The launcher's own Program runner says none; its shared
+#                  graph, which plays the panorama's line under a window, says one, and these cases do not
+#                  read it there: the launcher's preview is held by the channel's first picture alone
+#   replay         the status and the words of Program's launch that replays a recording on a game that is
+#                  still to be calibrated, and what the refusal may leave in the game's state that was not
+#                  there: the launcher's own sentence, said once it holds the game, whose claim leaves its
+#                  three lock files and the rink journal in a new game; the application's start-up's, which
+#                  holds the application's own sentence, before it claims the game, and leaves nothing
+#   framed         the status and the words of a forced launch of a game whose own settings frame the camera
+#                  by the rink map: the application's start-up's, before it claims the game. The launcher's
+#                  own runner takes no framed camera, and its case is not played
+#   kept           the status and the words of a launch with an output on its line that calibrates in its own
+#                  graph, is not paced, plays from the recording's beginning and has its reference there: the
+#                  application would keep the graph that calibrated and go on playing in it, and its start-up
+#                  refuses an output on such a graph before it claims the game. Nothing for the launcher,
+#                  which calibrates in passes of its own from any start and plays
 ANSWERS = {
     "launcher": dict(state="always",
                      stale=("refuses", 1, "Program requires compatible saved stitching artifacts"),
@@ -150,7 +181,11 @@ ANSWERS = {
                      reference_edit=("refuses", 1, REFERENCE_FIXED), past_end=(1, REFERENCE_FIXED),
                      choice_edit=("plays",), reference_count=(1, REFERENCE_FIXED), maps_gone=("solves",),
                      reference_choice=(1, REFERENCE_FIXED), reference_width=("solves",), unmasked="omitted",
-                     shown="restarts"),
+                     shown="restarts",
+                     archives="ENCODE_FILE", layers=None, drawn=False,
+                     replay=(1, "Historical telemetry requires its original completed calibration", CLAIM_LEAVES),
+                     framed=None,
+                     kept=None),
     "one": dict(state="owned", stale=("calibrates",), pending_owner="kept",
                 restart=[("calibration", "complete"), ("playback-restart", "complete")],
                 interrupted=1, mask_only="plays", forced_owner="none",
@@ -166,14 +201,23 @@ ANSWERS = {
                 reference_choice=(78, "calibrating again at another reference with another choice than the saved "
                                       "calibration's"),
                 reference_width=("refuses", 78, "the saved maps are of another canvas width"),
-                unmasked="pending", shown="plays"),
+                unmasked="pending", shown="plays",
+                archives="ENCODE_FILE,ENCODE_STITCHED_FILE", layers="players,play,rink", drawn=True,
+                replay=(78, "a launch the application refuses once the game is claimed: Historical telemetry "
+                            "requires completed, unchanged stitching calibration", ()),
+                framed=(78, "a camera framed by the rink map on a launch that makes its alignment"),
+                kept=(78, "an archive, a preview or the stitched monitor on a graph that calibrates and goes on "
+                          "playing")),
 }
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
 NOT_PLAYED = {
     "one": dict(restart_edit="the edits of a game while its playback restarts are the launcher's own check, made "
                              "with a prompt's variable and a telemetry database: the application's answers to "
-                             "them are not written"),
+                             "the mask's two edits are the prompts' cases' (AmdPromptCases.py, restart_edit)"),
+    "launcher": dict(framed_refused="the launcher's own runner takes no camera framed by the rink map; on the "
+                                    "graph of its that frames it calibrates such a game and then ends at the "
+                                    "map's load, which this case does not play"),
 }
 
 # The maps a launch that makes the alignment writes: two of them tell a new solve by their times.
@@ -984,16 +1028,18 @@ def desk_pending(case):
     return dict(frames=frames)
 
 
-def unplayed(case, run, status, words, before, what):
+def unplayed(case, run, status, words, before, what, leaves=()):
     """A launch that is refused and leaves the game as it was: its status and words, no record of a
-    calibration, no pair, and the game's state listed before and after and the same."""
+    calibration, no pair, and the game's state listed before and after and the same, but for the files
+    `leaves` names where they were not there before."""
     case.ended(run, status, what)
     text = text_of(run)
     assert words in text, (case.name, what, "the refusal's words", text[-3000:])
     assert not re.search(r"^HSTREAM_CALIBRATION stage=", text, re.M), (case.name, what, "a record", text[-3000:])
     assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (case.name, what, "a pair")
     after = case.listing()
-    changed = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
+    changed = sorted(name for name in set(before) | set(after)
+                     if before.get(name) != after.get(name) and not (name in leaves and name not in before))
     assert not changed, (case.name, what, "the launch changed the game", changed)
 
 
@@ -1378,6 +1424,216 @@ def edited(case):
     keep_game(first)
     keep_game(second)
     return dict(frames=frames, set=fingerprint[:12])
+
+
+# The sound device a preview of these cases plays to, and the desktop's channels of Program's line and of the
+# panorama's.
+SOUND = "--options=pipeline.hmaudio.alsa-dest-device=hstream_null"
+CHANNELS = ["--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program"]
+MONITORS = ["--ui-preview-windows=stitched:1002,source0:1003", "--ui-preview-active=stitched"]
+
+
+def unseen(case, more=None):
+    """What a launch with a preview is given: no window to draw into, and a device that plays nothing."""
+    devices = case.root / "asound.conf"
+    devices.parent.mkdir(parents=True, exist_ok=True)
+    devices.write_text("</usr/share/alsa/alsa.conf>\n"
+                       "pcm.hstream_null { type linear slave { pcm null format S16_LE } }\n")
+    env = dict(HSTREAM_AMD_PREVIEW_OFFSCREEN="1", ALSA_CONFIG_PATH=str(devices))
+    env.update(more or {})
+    return env
+
+
+def shown(case, run, what, channel):
+    """A launch under the desktop's channels showed `channel` and no other: that channel said once that its
+    first picture was presented, no channel failed, and, where the role's program says such a count, the
+    channel says at the run's end how many pictures it drew, more than none. A graph that is retired for its
+    calibration shows none: a second first picture would be its. Returns the count, or nothing."""
+    text = text_of(run)
+    ready = re.findall(r"^HSTREAM_PREVIEW channel=(\S+) status=ready ", text, re.M)
+    assert ready == [channel], (case.name, what, "the channels that said a first picture", ready)
+    assert not re.search(r"^HSTREAM_PREVIEW channel=\S+ status=failed ", text, re.M), (
+        case.name, what, "a channel failed", text[-3000:])
+    if not case.context.answers["drawn"]:
+        return None
+    drawn = dict((name, int(count)) for name, count in
+                 re.findall(r"^HSTREAM_AMD_PREVIEW_DRAWN channel=(\S+) pictures=(\d+) ", text, re.M))
+    assert drawn.get(channel, 0) > 0, (case.name, what, "the pictures the channel drew", drawn)
+    return drawn[channel]
+
+
+def written(case, what, frames, sinks):
+    """The archives a launch wrote: one for each archive its line names, each with a picture for each pair the
+    run said. A graph that is retired for its calibration opens none: a file too many would be its."""
+    named = [sink for sink in sinks.split(",") if sink.startswith("ENCODE_")]
+    files = case.archives()
+    assert len(files) == len(named), (case.name, what, "the archives written", [str(path) for path in files], named)
+    for path in files:
+        held = pictures(path)
+        assert held == frames, (case.name, what, "the pictures of " + path.name, held, frames)
+    return sorted(path.name for path in files)
+
+
+def outputs_line(case, *extra, start=None, env=None):
+    """Program's line of the case into the role's archives and under a preview with the desktop's channels,
+    and what it is launched with, the role's layers among it. Returns the line, the environment and the
+    sinks."""
+    answers = case.context.answers
+    sinks = answers["archives"] + ",RENDER"
+    environment = unseen(case, env)
+    if answers["layers"]:
+        environment["HSTREAM_UI_PREVIEW_OVERLAYS"] = answers["layers"]
+    return with_sinks(case.line(SOUND, *CHANNELS, *extra, start=start), sinks), environment, sinks
+
+
+def outputs(case, what, *extra, start=None, env=None, calibrated=False):
+    """That line launched and played to its end. Returns the run, its pairs, its archives and the pictures its
+    preview drew."""
+    answers = case.context.answers
+    line, environment, sinks = outputs_line(case, *extra, start=start, env=env)
+    run = case.launch(line, env=environment)
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    if not calibrated:
+        case.solved(run, what)
+    names = written(case, what, frames, sinks)
+    drew = shown(case, run, what, "program")
+    if answers["layers"]:
+        # The Rink layer says the mask it loaded: the game's own, which this launch made.
+        mask = "HSTREAM_PREVIEW_OVERLAY channel=program rink-mask=%s status=loaded" % (case.state / "rink_mask_0.png")
+        assert text_of(run).count(mask + "\n") == 1, (case.name, what, "the Rink layer's mask", text_of(run)[-3000:])
+    return run, frames, names, drew
+
+
+def restart_outputs(case):
+    """A new game, a rink mask of the first frame, from after the recording's start, with archives and a
+    preview on the line. The launcher calibrates in passes and plays. The application calibrates in the graph
+    the line asks for, with every output closed, retires it and makes it again: the archives are written and
+    the preview is shown by the graph that replaces it, once each."""
+    what = "a first-frame mask with outputs on its graph"
+    _, frames, names, drew = outputs(case, what, "--options=stitching.rink_mask_frame_time=auto")
+    saved = case.saved()
+    assert saved["rink"]["mask_frame"]["selection"] == "auto", (case.name, saved["rink"]["mask_frame"])
+    return dict(frames=frames, archives=names, drawn=drew)
+
+
+def kept_outputs(case):
+    """That launch from the recording's start, not paced, its reference the start. The launcher calibrates in
+    passes from any start, and plays. The application would keep the graph that calibrated and go on playing
+    in it, with the outputs on it: its start-up refuses the launch before it claims the game, the game listed
+    before and after and the same, and no archive written."""
+    what = "a first-frame mask at the start with outputs on its graph"
+    mask = "--options=stitching.rink_mask_frame_time=auto"
+    answer = case.context.answers["kept"]
+    if not answer:
+        _, frames, names, drew = outputs(case, what, mask, start="0")
+        return dict(frames=frames, archives=names, drawn=drew)
+    line, environment, _ = outputs_line(case, mask, start="0")
+    before = case.listing()
+    run = case.launch(line, env=environment)
+    unplayed(case, run, answer[0], answer[1], before, what)
+    assert not case.archives(), (case.name, what, "an archive was written", case.archives())
+    return dict(frames=0, status=answer[0])
+
+
+def completed_outputs(case):
+    """A completion a desktop asks for of a calibration that is complete already, with archives and a preview
+    on the line: nothing of the calibration is made again, and the outputs are the launch's own."""
+    case.calibrated()
+    owner, maps = case.owner(), case.maps()
+    mask = (case.state / "rink_mask_0.png").stat().st_mtime_ns
+    env = dict(HSTREAM_CALIBRATION_PENDING="1")
+    extra = []
+    if owner:
+        env["HSTREAM_CALIBRATION_INVALIDATION_ID"] = owner
+        extra.append("--clean-expected-invalidation-id=" + owner)
+    what = "a completion of a complete calibration with outputs on its graph"
+    run, frames, names, drew = outputs(case, what, *extra, env=env, calibrated=True)
+    last = case.stages(run)
+    assert last == case.context.answers["completed"], (case.name, "the stages of a completion", last)
+    assert case.maps() == maps, (case.name, "the launch replaced the maps")
+    assert (case.state / "rink_mask_0.png").stat().st_mtime_ns == mask, (case.name, "the launch replaced the mask")
+    assert case.owner() == owner, (case.name, "the owner", owner, case.owner())
+    return dict(frames=frames, archives=names, drawn=drew)
+
+
+def monitored_line(case, *extra, start=None):
+    """The panorama's line of the case under the stitched monitor and the desktop's channels."""
+    return with_sinks(case.line(SOUND, "--stitching-calibration-only", *MONITORS, *extra, start=start), "RENDER")
+
+
+def monitored(case, what, *extra, start=None):
+    """That line launched: a new game is calibrated and its panorama shown. Returns the pairs and the pictures
+    the monitor drew."""
+    run = case.launch(monitored_line(case, *extra, start=start), env=unseen(case))
+    case.ended_well(run, what)
+    frames = case.played(run, what, tracks=False)
+    drew = shown(case, run, what, "stitched")
+    assert not case.archives(), (case.name, what, "an archive was written", case.archives())
+    return run, frames, drew
+
+
+def monitor(case):
+    """The stitched panorama alone under its monitor, at the source's pace: a new game's alignment is made in
+    the graph the line asks for, which the application retires and makes again; the monitor shows the
+    panorama of the graph that replaces it."""
+    what = "the panorama under its monitor"
+    run, frames, drew = monitored(case, what, "--render-realtime")
+    case.solved(run, what, mask=False)
+    return dict(frames=frames, drawn=drew)
+
+
+def monitor_kept(case):
+    """The panorama with its rink mask of the first frame under its monitor, from the recording's start and
+    not paced. The launcher calibrates in passes and shows the panorama. The application would keep the graph
+    that calibrated, with the monitor on it: its start-up refuses the launch before it claims the game, the
+    game listed before and after and the same."""
+    what = "the panorama with its mask under its monitor, at the start"
+    extra = ["--stitching-calibration-with-ice-mask", "--options=stitching.rink_mask_frame_time=auto"]
+    answer = case.context.answers["kept"]
+    if not answer:
+        run, frames, drew = monitored(case, what, *extra, start="0")
+        case.solved(run, what)
+        assert (case.state / "rink_mask_0.png").exists(), (case.name, "no mask was made")
+        return dict(frames=frames, drawn=drew)
+    before = case.listing()
+    run = case.launch(monitored_line(case, *extra, start="0"), env=unseen(case))
+    unplayed(case, run, answer[0], answer[1], before, what)
+    assert not case.archives(), (case.name, what, "an archive was written", case.archives())
+    return dict(frames=0, status=answer[0])
+
+
+def replay_refused(case):
+    """A recording's replay on Program's line of a game that is still to be calibrated, into an archive: both
+    programs refuse it, each in its own words, and make nothing of a calibration. The application refuses
+    before it claims the game: nothing of the game is listed after that was not there before. The launcher
+    refuses once it holds the game: what its claim leaves is there, and nothing else."""
+    status, words, leaves = case.context.answers["replay"]
+    before = case.listing()
+    run = case.launch(with_sinks(case.line(), "ENCODE_FILE") + ["--options=telemetry.reuse.mode=tracks"])
+    unplayed(case, run, status, words, before, "a replay over a game that is still to be calibrated", leaves)
+    assert not case.archives(), (case.name, "an archive was written", case.archives())
+    return dict(frames=0, status=status)
+
+
+def framed_refused(case):
+    """A forced launch of a calibrated game whose own settings frame the camera by the rink map, the game
+    holding a map's file. The map is of the alignment the launch replaces: the application refuses the launch
+    before it claims the game, the game listed before and after and the same."""
+    answer = case.context.answers["framed"]
+    assert answer, (case.name, "not played by this program: " + NOT_PLAYED[case.context.role]["framed_refused"])
+    case.calibrated()
+    # The game's own settings frame the camera: one section more at their end, every other byte as it was.
+    settings = case.config.read_text()
+    assert not re.search(r"^pipeline:", settings, re.M), (case.name, "the game's settings hold a pipeline's section")
+    case.config.write_text(settings + ("" if settings.endswith("\n") else "\n") +
+                           "pipeline:\n  ds-playtracker:\n    private-properties:\n      rink-camera-enable: 1\n")
+    (case.state / "rink-map.yaml").write_text("a map of the alignment the game has\n")
+    maps, before = case.maps(), case.listing()
+    run = case.launch(case.line("--force-reconfigure"))
+    unplayed(case, run, answer[0], answer[1], before, "a forced launch of a game whose settings frame the camera")
+    assert case.maps() == maps, (case.name, "the launch replaced the maps")
+    return dict(frames=0, status=answer[0])
 
 
 def keep_game(case):

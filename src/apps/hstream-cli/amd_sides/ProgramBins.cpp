@@ -179,11 +179,9 @@ absl::Status BuildDetectorBin(const NvDsGieConfig* config, const DetectorMaker& 
   return housed;
 }
 
-absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldMaskBin* bin) {
-  if (!config || !bin)
-    return NothingHanded();
+absl::StatusOr<MaskRatios> MaskRatiosOf(const NvDsDsFieldMaskConfig& config) {
   std::optional<float> raise, lower;
-  for (const hm::gst::PluginProperty& property : config->plugin_properties) {
+  for (const hm::gst::PluginProperty& property : config.plugin_properties) {
     if (property.name == "require-existing-mask")
       continue;
     std::optional<float>* ratio = property.name == "raise-bbox-center-by-height-ratio" ? &raise
@@ -200,6 +198,15 @@ absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldM
     return absl::InvalidArgumentError("pipeline.ds-fieldmask.properties.raise-bbox-center-by-height-ratio is not set");
   if (!lower)
     return absl::InvalidArgumentError("pipeline.ds-fieldmask.properties.lower-bbox-bottom-by-height-ratio is not set");
+  return MaskRatios{*raise, *lower};
+}
+
+absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldMaskBin* bin) {
+  if (!config || !bin)
+    return NothingHanded();
+  const auto ratios = MaskRatiosOf(*config);
+  if (!ratios.ok())
+    return ratios.status();
   const fs::path mask(config->detection_mask_file);
   if (mask.empty())
     return absl::InvalidArgumentError("pipeline.ds-fieldmask.detection-mask names no rink mask");
@@ -208,7 +215,8 @@ absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldM
     return absl::InvalidArgumentError(
         "pipeline.ds-fieldmask.detection-mask is not a game's saved rink mask: " + mask.string());
   return House(
-      hm::program::CreateSavedFieldMask(game, *raise, *lower),
+      hm::program::CreateSavedFieldMask(
+          game, ratios->raise_bbox_center_by_height_ratio, ratios->lower_bbox_bottom_by_height_ratio),
       "dsfieldmask_bin",
       "dsfieldmask0",
       bin,

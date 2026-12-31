@@ -60,6 +60,7 @@
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
+#include "src/apps/hstream-cli/amd_sides/PromptLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 
 namespace hm::application::amd {
@@ -95,6 +96,9 @@ bool On(const YAML::Node& flag) {
 // The rank of the leaves a launch names itself, by its options and its overlay (hm::config::RecordLeafRanks).
 constexpr int kLaunchRank = 3;
 
+// The control points' selection, a key of the closed table that a materialization's line does not name.
+constexpr char kControlPointSelection[] = "stitching.control_point_selection";
+
 // Whether the launch's own leaves name the setting at `path`.
 bool TheLaunchNames(const hm::config::ProgramConfiguration& launch, const std::string& path) {
   const auto rank = launch.ranks.find(path);
@@ -104,19 +108,24 @@ bool TheLaunchNames(const hm::config::ProgramConfiguration& launch, const std::s
 // The pipeline of a benchmark's line as the application leaves it once everything of the launch is applied,
 // as far as its sinks and its timer go: a copy of `pipeline` shaped by the stitching benchmark's function
 // (hm::pipeline_internal::configure_stitching_benchmark_pipeline, which the detection benchmark's calls
-// whole, after the line's options). What that function sets, no setting of the launch has a say in.
-YAML::Node AsTheBenchmarkShapes(const YAML::Node& pipeline) {
+// whole, after the line's options). What that function sets, no setting of the launch has a say in. With
+// `scan`, the same of a player scan's line (unit 31f), by the application's function for a scan
+// (configure_stitching_player_scan_pipeline).
+YAML::Node AsTheBenchmarkShapes(const YAML::Node& pipeline, bool scan = false) {
   YAML::Node shaped = YAML::Clone(pipeline);
-  hm::pipeline_internal::configure_stitching_benchmark_pipeline(shaped);
+  if (scan)
+    hm::pipeline_internal::configure_stitching_player_scan_pipeline(shaped);
+  else
+    hm::pipeline_internal::configure_stitching_benchmark_pipeline(shaped);
   return shaped;
 }
 
 // Whether that shaping leaves the pipeline's sinks its own, whatever the launch's settings say of one: every
 // `sink*` section off but `sink0`, which is on and discards.
-bool BenchmarkSwitchesItsSinks(const YAML::Node& pipeline) {
+bool BenchmarkSwitchesItsSinks(const YAML::Node& pipeline, bool scan = false) {
   if (!pipeline.IsDefined() || !pipeline.IsMap())
     return false;
-  const YAML::Node shaped = AsTheBenchmarkShapes(pipeline);
+  const YAML::Node shaped = AsTheBenchmarkShapes(pipeline, scan);
   bool discards = false;
   for (const auto& entry : shaped) {
     const std::string& name = entry.first.Scalar();
@@ -297,8 +306,9 @@ std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& laun
       return unread(std::string(width.status().message()));
     if (const auto time = hm::stitching::read_rink_mask_frame_time(document); !time.ok())
       return unread(std::string(time.status().message()));
-    // The two switches, as the configurator and the launcher's resolvers read one: 0, 1 or a boolean.
-    for (const char* key : {"telemetry.enabled", "pipeline.hmplaycropper.show-scoreboard"}) {
+    // The three switches, as the configurator and the launcher's resolvers read one: 0, 1 or a boolean.
+    for (const char* key :
+         {"telemetry.enabled", "pipeline.hmplaycropper.show-scoreboard", "hstream_ui.job.capture_telemetry"}) {
       const auto value = get_node(document, key);
       if (!value || !value->IsDefined() || value->IsNull())
         continue;
@@ -372,7 +382,7 @@ std::optional<std::string> LineOptionsNameOneSettingTwice(const ProgramLaunch& l
   return std::nullopt;
 }
 
-std::optional<std::string> LineNamesItsSinksOrSources(const ProgramLaunch& launch, bool benchmark) {
+std::optional<std::string> LineNamesItsSinksOrSources(const ProgramLaunch& launch, bool benchmark, bool scan) {
   const auto refusal = [](const std::string& path, bool by_option, const char* why) {
     return "a sink or a source that a setting of the launch's own names: the launch's " +
         std::string(by_option ? "options name " : "overlay names ") + path +
@@ -384,7 +394,8 @@ std::optional<std::string> LineNamesItsSinksOrSources(const ProgramLaunch& launc
     // asked of the launch's document as the application's function leaves it. A leaf is the options' where
     // it is, or stands below, a leaf of the options' own layer (ProgramLaunch::option_keys, the settings the
     // options are and not the keys as written); else it is the overlay's.
-    const bool own_sinks = benchmark && BenchmarkSwitchesItsSinks(launch.configuration.values["pipeline"]);
+    const bool own_sinks =
+        (benchmark || scan) && BenchmarkSwitchesItsSinks(launch.configuration.values["pipeline"], scan);
     for (const auto& [path, rank] : launch.configuration.ranks) {
       if (rank < kLaunchRank || !Begins(path, kPipeline))
         continue;
@@ -472,11 +483,20 @@ absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const YAML::Node& docume
         hm::pipeline_internal::configure_stitching_benchmark_pipeline(own);
       else
         hm::pipeline_internal::configure_stitching_calibration_pipeline(own, line.with_mask);
+      // A materialization's line (unit 31f): the application shapes the panorama's stage further, with its
+      // own function for a materialization, after everything of the launch.
+      if (line.materializes)
+        hm::pipeline_internal::configure_selected_frame_materialization_pipeline(own);
     }
+    // A player scan's line (unit 31f): the panorama's stage with the detector on every picture and the saved
+    // mask required, by the application's own function for a scan.
+    if (line.scan)
+      hm::pipeline_internal::configure_stitching_player_scan_pipeline(own);
     // A recording's replay is Program's line's, and the application shapes the graph for it once it has
     // opened the recording: the detector off, and the tracker too where the recording's tracks are replayed.
+    // A scan's line replays none: it runs the detector itself.
     bool tracks_a_recording = false;
-    if (!line.calibration_only) {
+    if (!line.calibration_only && !line.scan) {
       const auto replay = hm::recording::ReadReplaySelection(document);
       if (replay.ok() && replay->mode != hm::recording::ReplayMode::kOff) {
         own["primary-gie"]["enable"] = 0;
@@ -487,7 +507,8 @@ absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const YAML::Node& docume
       }
     }
     pipelines.push_back({"the launch's own graph", own, tracks_a_recording});
-    if (line.MakesMask()) {
+    // A scan makes no mask, and so no pass of one.
+    if (line.MakesMask() && !line.scan) {
       const auto time = hm::stitching::read_rink_mask_frame_time(document);
       if (!time.ok())
         return time.status();
@@ -714,7 +735,11 @@ std::optional<std::string> SolveToolMissing(const YAML::Node& document) {
     const auto renderer = hm::stitching::read_canvas_renderer(document);
     if (!renderer.ok())
       return std::nullopt;
-    if (*renderer == hm::stitching::CanvasRenderer::kNative)
+    // A framing that crops by the content is rendered by nona and enblend whatever renderer is named: the
+    // in-process renderer is never asked for it. A framing that does not read is the solve's own to refuse.
+    const auto framing = hm::stitching::read_stitch_projection_framing(document);
+    const bool by_the_content = framing.ok() && framing->auto_crop;
+    if (*renderer == hm::stitching::CanvasRenderer::kNative && !by_the_content)
       return missing("HM_PANO_TRAFO", "pano_trafo");
     for (const auto& [variable, tool] : {std::pair{"HM_NONA", "nona"}, std::pair{"HM_ENBLEND", "enblend"}})
       if (const auto none = missing(variable, tool))
@@ -1005,15 +1030,16 @@ std::optional<std::string> SolveCannotReplaceTheSavedOutput(
   return std::nullopt;
 }
 
-std::optional<std::string> PipelineMadeAgainOnATimer(const ProgramLaunch& launch, bool benchmark) {
+std::optional<std::string> PipelineMadeAgainOnATimer(const ProgramLaunch& launch, bool benchmark, bool scan) {
   try {
-    // A benchmark's line: the timer as the application's own shaping of that line leaves it, in
-    // a document of its own.
+    // A benchmark's line, and a player scan's: the timer as the application's own shaping of that line
+    // leaves it, in a document of its own.
     const YAML::Node& values = launch.configuration.values;
     YAML::Node shaped(YAML::NodeType::Map);
-    const bool reshaped = benchmark && values.IsMap() && values["pipeline"].IsDefined() && values["pipeline"].IsMap();
+    const bool reshaped =
+        (benchmark || scan) && values.IsMap() && values["pipeline"].IsDefined() && values["pipeline"].IsMap();
     if (reshaped)
-      shaped["pipeline"] = AsTheBenchmarkShapes(values["pipeline"]);
+      shaped["pipeline"] = AsTheBenchmarkShapes(values["pipeline"], scan);
     const auto timer = get_node(reshaped ? shaped : values, "pipeline.tests.pipeline-recreate-sec");
     if (!timer || !timer->IsDefined())
       return std::nullopt;
@@ -1308,32 +1334,62 @@ std::optional<std::string> CalibrationOfALaterPart(
     // What the game saves for a solve: manual control points, a frame plan with its retained frames, the
     // fingerprint of retained frame inputs. The stitcher reads them from the game's own file where it
     // starts, once the game is written, and its preconditions are asked here first (SavedSolveInputsRefused).
-    if (seen.solves)
+    // A materialization's line retains a plan's frames and solves nothing (unit 31f): a plan without its
+    // retained frames is what that line is for, and its own question has asked the stitcher's preconditions.
+    // What a game saves beside a plan stays refused for it: manual control points take no plan's frames, and
+    // frames that are retained already have nothing left to retain.
+    if (seen.solves && line.materializes) {
+      const auto manual = hm::stitching::manual_control_point_fingerprint(launch.saved);
+      if (!manual.ok() || !manual->empty())
+        return "calibrating a game that saves manual control points: " + name +
+            " saves the matches its calibration is solved from (stitching.manual_control_points" +
+            (manual.ok() ? std::string() : ": " + std::string(manual.status().message())) +
+            "), and the line only retains the frames of a frame plan";
+      if (const auto inputs = get_node(launch.saved, "stitching.calibration_frame_inputs_fingerprint");
+          inputs && !inputs->IsNull())
+        return "calibrating a game that saves the fingerprint of its frame inputs: " + name +
+            " names the retained frames its calibration is solved from "
+            "(stitching.calibration_frame_inputs_fingerprint), and the line only retains the frames of a frame "
+            "plan: they are retained already";
+    } else if (seen.solves) {
       if (const auto inputs = SavedSolveInputsRefused(launch, seen))
         return inputs;
+    }
     if (!seen.Calibrates())
       return std::nullopt;
-    // The prompts of a calibration: its leveling, its crop and its ice mask's review. The stitching library
-    // takes each variable for the request where its value is 1.
-    for (const char* prompt :
-         {"HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW"}) {
-      const char* asked = std::getenv(prompt);
-      if (asked && std::string_view(asked) == "1")
-        return std::string("calibrating with a prompt: ") + prompt + " asks for it, and " + name +
-            " would be calibrated (" + seen.why + ") with its operator's leveling, crop or ice-mask review";
+    // The prompts of a calibration: its leveling, its crop and its ice mask's review, each asked where its
+    // variable is 1. Played on a calibration that has an owner, with the two tools an answer can call for;
+    // refused by name where it has none (PromptLaunch.h).
+    if (auto refused = PromptedCalibrationNotOpened(launch, line, seen))
+      return refused;
+    // A prompt beside what unit 30b opens (30g: a prompt under outputs comes with the view edit). A prompted
+    // calibration is played where no output stands on the graph that calibrates and under no manifest (unit
+    // 30f); a calibration in the line's own graph under an archive or a preview, and one in a managed run,
+    // where it is asked no prompt (unit 30b). No launch has played the two together: an operator's answer
+    // while a retired graph's outputs stand closed, or under a finalizer.
+    if (PromptsOf(PromptsTheEnvironmentAsksFor(), ReadPromptedCalibration(launch, seen)).Any()) {
+      if (seen.in_its_own_graph && writes_or_shows)
+        return "calibrating with a prompt in the graph that plays, with an archive or a preview on it: " + name +
+            " would be calibrated in the launch's own graph (" + seen.why + ") and asked its operator's answer there";
+      if (managed)
+        return "calibrating with a prompt in a managed run: " + name +
+            " would be calibrated before the run that is published (" + seen.why +
+            ") and asked its operator's answer there";
     }
-    if (seen.in_its_own_graph && writes_or_shows)
-      return "calibrating in the graph that plays, with an archive or a preview on it: " + name +
-          " would be calibrated in the launch's own graph (" + seen.why + ")";
-    if (managed)
+    // A managed run of the panorama's line: the line writes no archive and records nothing, so a run of it
+    // has nothing to publish. (The start-up takes that line under a manifest for no line before it asks.)
+    if (managed && line.calibration_only)
       return "calibrating in a managed run: " + name + " would be calibrated before the run that is published (" +
           seen.why + ")";
     if (!line.calibration_only) {
-      // A recording's replay on a launch that calibrates. What does not read is the playing line's question's.
+      // A recording's replay on a launch of Program that calibrates: no part's to open. The application
+      // refuses it once it holds the game and its configurator has written, and the AMD launcher before it
+      // reserves a calibration; said here first, in the application's sentence. What does not read is the
+      // playing line's question's.
       const auto replay = hm::recording::ReadReplaySelection(launch.configuration.values);
       if (replay.ok() && replay->mode != hm::recording::ReplayMode::kOff)
-        return "calibrating before a recording's replay: " + name +
-            " would be calibrated before the launch that replays (" + seen.why + ")";
+        return std::string("a launch the application refuses once the game is claimed: ") + kReplayNeedsCalibration +
+            " (" + name + " would be calibrated first: " + seen.why + ")";
     }
     if (!line.calibration_only && seen.solves) {
       // A new alignment is a new stitched output, and the corners a game has saved are of the output it
@@ -1371,6 +1427,82 @@ std::optional<std::string> CalibrationOfALaterPart(
   return std::nullopt;
 }
 
+namespace {
+// The calibration's reference of a launch whose line names none, as the application's configurator leaves it
+// in the document it has loaded: a document that holds `stitching.stitch_frame_time` alone, or nothing of it
+// where neither a layer nor a claim names one. Where the saved calibration's claim is bound to a reference,
+// the configurator writes that one over the layers when it loads the game, in the spelling the library's
+// checked reader gives it (Configurator::load_config, hm::stitching::checked_stitch_frame_reference); the
+// launch's own options and overlay are applied behind the game's load and still say theirs over it. So the
+// order is the launch's own leaves, then the claim, then the layers. The checked reader is asked of every
+// launch, as the load asks it, and where it refuses the game its refusal is the answer: the configurator
+// ends the launch there, for a claim's reference that does not read or the game's own key at another time
+// than the claim's.
+absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch) {
+  static constexpr char kKey[] = "stitching.stitch_frame_time";
+  const hm::config::ProgramConfiguration& resolved = launch.Restored();
+  const auto bound = hm::stitching::checked_stitch_frame_reference(launch.saved);
+  if (!bound.ok())
+    return bound.status();
+  YAML::Node document(YAML::NodeType::Map);
+  if (*bound && !TheLaunchNames(resolved, kKey)) {
+    document["stitching"]["stitch_frame_time"] = **bound;
+    return document;
+  }
+  if (const auto layered = get_node(resolved.values, kKey))
+    document["stitching"]["stitch_frame_time"] = YAML::Clone(*layered);
+  return document;
+}
+} // namespace
+
+std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen,
+    bool writes_or_shows) {
+  if (!seen.in_its_own_graph || !writes_or_shows)
+    return std::nullopt;
+  // The pace: the line's own word, else the settings' as the application reads it. What does not read as a
+  // YAML boolean is no pace.
+  bool paced = line.paced;
+  if (!paced) {
+    try {
+      const auto realtime = get_node(launch.configuration.values, "playback.realtime");
+      paced = realtime && realtime->as<bool>();
+    } catch (const std::exception&) {
+    }
+  }
+  // The start: the line's, else the settings'. One that does not resolve is not known to be after the
+  // recording's beginning.
+  uint64_t start_ns = 0;
+  if (line.start_ns) {
+    start_ns = *line.start_ns;
+  } else if (const auto start = hm::program::ResolveProgramPlaybackStart(launch.configuration); start.ok()) {
+    start_ns = *start;
+  }
+  // The reference: the line's, else the one the configurator leaves in the document it loads, which is the
+  // saved claim's where the calibration has one and the layers' where it has none (ReferenceAsConfigured).
+  int64_t reference_ns = 0;
+  try {
+    if (line.reference) {
+      reference_ns = hm::stitch_frame_time_to_nanoseconds(*line.reference);
+    } else if (const auto configured = ReferenceAsConfigured(launch); configured.ok()) {
+      if (const auto reference = calibration::ReferenceTime(*configured); reference.ok())
+        reference_ns = *reference;
+    }
+  } catch (const std::exception&) {
+  }
+  // The application's own rule, asked as it asks it of a stage with one pipeline that calibrates and has not
+  // been made again (CalibrationRecord.cpp, RecordOf).
+  if (!hm::pipeline_internal::stitch_frame_rewind_candidates(start_ns, reference_ns, {{true, false, false}}, paced)
+           .empty())
+    return std::nullopt;
+  return "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: " +
+      launch.game.filename().string() + " would be calibrated in the launch's own graph (" + seen.why +
+      "), which the application keeps where the launch is not paced, plays from the recording's beginning and has "
+      "its calibration's reference there";
+}
+
 std::optional<std::string> CalibrationFrameOutsideRecording(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
@@ -1392,20 +1524,24 @@ std::optional<std::string> CalibrationFrameOutsideRecording(
         get_node(document, "game.stitching.input_start_times").value_or(YAML::Node()));
     if (!asked.ok() || !made.ok() || *asked != *made)
       return std::nullopt;
-    // The reference, as the application has it: the line's, else the settings'. And the time of a mask
-    // that is made, where it is a selected one.
+    // The reference, as the application has it: the line's, else the one the configurator leaves in the
+    // document it loads, which is the saved claim's where the calibration has one and the layers' where it
+    // has none (ReferenceAsConfigured). And the time of a mask that is made, where it is a selected one.
     int64_t reference_ns;
     std::string reference_text;
     if (line.reference) {
       reference_ns = hm::stitch_frame_time_to_nanoseconds(*line.reference);
       reference_text = "--stitch-frame-time " + *line.reference;
     } else {
-      const auto reference = calibration::ReferenceTime(document);
+      const auto configured = ReferenceAsConfigured(launch);
+      if (!configured.ok())
+        return std::nullopt;
+      const auto reference = calibration::ReferenceTime(*configured);
       if (!reference.ok())
         return std::nullopt;
       reference_ns = *reference;
-      reference_text =
-          "stitching.stitch_frame_time " + hm::get_node_value(document, "stitching.stitch_frame_time", std::string());
+      reference_text = "stitching.stitch_frame_time " +
+          hm::get_node_value(*configured, "stitching.stitch_frame_time", std::string());
     }
     std::optional<int64_t> mask_ns;
     std::string mask_text;
@@ -1790,7 +1926,6 @@ std::optional<std::string> SavedCalibrationBindsAnother(
     return "a launch the application's configurator refuses: " + std::string(status.message());
   };
   try {
-    const YAML::Node& document = launch.configuration.values;
     const std::string owner =
         hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.invalidation_id", std::string());
     const std::string status =
@@ -1809,12 +1944,18 @@ std::optional<std::string> SavedCalibrationBindsAnother(
         return refused(absl::AbortedError("Stitch-frame time differs from the reserved calibration reference"));
     }
     // The launch's reference: the line's first, as the configurator sets its document to it before it reads
-    // anything, and else the one the settings resolve.
+    // anything, and else the one the configurator leaves in the document it loads, which is the saved
+    // claim's where the calibration has one and the layers' where it has none (ReferenceAsConfigured). A
+    // game the library's checked reader refuses is refused at that load, in the reader's words.
     std::optional<int64_t> reference;
     if (line.reference) {
       reference = hm::stitch_frame_time_to_nanoseconds(*line.reference);
-    } else if (const auto resolved = hm::stitching::private_stitch_frame_time(document); resolved.ok()) {
-      reference = *resolved;
+    } else {
+      const auto configured = ReferenceAsConfigured(launch);
+      if (!configured.ok())
+        return refused(configured.status());
+      if (const auto resolved = hm::stitching::private_stitch_frame_time(*configured); resolved.ok())
+        reference = *resolved;
     }
     // The game's own reference, on a launch that captures without an owner.
     if (seen.solves && !seen.another_reference && owner.empty() &&
@@ -1873,8 +2014,17 @@ std::optional<std::string> CalibratingLaunchNotOpened(
   // of its keys as the application reads it; the wider rule of a line that plays for one it does not. And
   // its sinks and sources by its two options alone, whatever the line: what is shaped below is then what
   // the application shapes.
-  if (const auto named = calibrates ? CalibrationNamesOutsideItsTable(launch) : CalibratingLineNamesMore(launch))
-    return named;
+  // A player scan's line was asked what it names by its own rule (ScanLaunch.h).
+  if (!line.scan)
+    if (const auto named = calibrates ? CalibrationNamesOutsideItsTable(launch) : CalibratingLineNamesMore(launch))
+      return named;
+  // A materialization's line (unit 31f) retains a plan's frames and solves nothing. The control points'
+  // selection is a key of the closed table for a line that solves (unit 30e); no launch has retained a plan's
+  // frames with the key named, and that line stays refused it by name, as it was before the table had the key.
+  if (line.materializes && TheLaunchNames(launch.configuration, kControlPointSelection))
+    return std::string("calibrating: the launch's options or overlay name ") + kControlPointSelection +
+        ", how a solve selects its control points, and a line that only retains a frame plan's frames solves "
+        "nothing: the line without the key retains them";
   // The stitching benchmark's line names of the calibration only what the benchmark varies: the configurator
   // turns down any other setting of it, once the game is claimed and before it writes.
   if (line.benchmark && !line.detection)
@@ -1887,7 +2037,7 @@ std::optional<std::string> CalibratingLaunchNotOpened(
   // stitcher's own preview on a line that plays.
   if (const auto constant = DesktopConstantIsAnother(launch, calibrates))
     return constant;
-  if (const auto switched = LineNamesItsSinksOrSources(launch, line.benchmark))
+  if (const auto switched = LineNamesItsSinksOrSources(launch, line.benchmark, line.scan || line.materializes))
     return switched;
   if (const auto turned_down = LauncherTurnsDown(launch, line))
     return turned_down;
