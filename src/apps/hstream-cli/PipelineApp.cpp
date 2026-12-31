@@ -1702,8 +1702,15 @@ absl::Status PipelineApplication::configureInstances(
       }
       hm::gst::CompressedQueues queues;
       HM_ASSIGN_OR_RETURN(queues, hm::gst::ReadCompressedQueues(config));
-      for (guint i = 0; i < app_ctx->config.num_source_sub_bins; ++i)
-        app_ctx->config.multi_source_config[i].read_ahead = queues.input;
+      // A stop retires the readers of a playlist and ends the stream behind them, so what they read ahead is dropped.
+      // Any other reader is sent the end of the stream itself, which then waits behind all the reader holds, and a
+      // stop waits five seconds for it: such a reader keeps the limits it had. A playlist is what the source bin
+      // counts as one (create_multi_source_bin).
+      for (guint i = 0; i < app_ctx->config.num_source_sub_bins; ++i) {
+        auto& source = app_ctx->config.multi_source_config[i];
+        if (source.type == NV_DS_SOURCE_URI_MULTIPLE || (source.uri_list && *source.uri_list))
+          source.read_ahead = queues.input;
+      }
       for (guint i = 0; i < app_ctx->config.num_sink_sub_bins; ++i)
         app_ctx->config.sink_bin_sub_bin_config[i].encoder_config.archive_queue = queues.output;
     } else if (g_str_has_suffix(app_ctx->app_config_file().c_str(), ".txt")) {

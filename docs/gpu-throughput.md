@@ -40,6 +40,24 @@ before starting. A sustained throughput deficit still slows the pipeline.
   queue before finalization. Set `playback.archive_queue.max_bytes` to zero to
   link each muxer directly to its file sink.
 
+A stop waits five seconds for EOS (`stop_pipeline_gracefully`), and EOS is a
+serialized event: it waits behind whatever a queue holds. A launch therefore
+gets each queue only where a stop does not have to play its contents out.
+
+* The NVIDIA application gives the read-ahead to camera playlists: the
+  URI-MULTIPLE sources that a game's recorded cameras are, and any source with
+  a `uri-list`. A stop sets those readers to NULL, which drops what they read
+  ahead, and sends EOS from behind the decoders. Any other file source is sent
+  EOS through its reader, behind all the reader holds, so it keeps the original
+  reader. `PipelineApplication::configureInstances` makes the choice.
+* A file sink that keeps the clock (`sync: 1`) is linked to its muxer directly,
+  whatever `playback.archive_queue` says. Such a sink paces the encoder, so a
+  queue before it fills at once and stays full. It absorbs no stall and holds
+  EOS for as long as its contents take to play: about 34 seconds for the 1,024
+  buffers of a 15 fps Matroska archive, which is two buffers a frame.
+  `LinkArchiveWriter` reads the sink's `sync`. The shipped archive sinks are
+  `sync: 0` and keep their queue.
+
 These are GStreamer queue thresholds. Allow for a packet or buffer list crossing
 a threshold, in-flight buffers, and multiqueue growth to keep sibling streams
 from starving. To compare with the original behavior on the same recording,

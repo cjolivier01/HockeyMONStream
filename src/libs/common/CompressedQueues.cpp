@@ -85,6 +85,18 @@ GstPadProbeReturn DetachPackets(GstPad*, GstPadProbeInfo* info, gpointer data) {
   GST_PAD_PROBE_INFO_FLOW_RETURN(info) = GST_FLOW_ERROR;
   return GST_PAD_PROBE_HANDLED;
 }
+
+// A sink that keeps the clock writes each buffer when its time has come and
+// so paces everything before it. A queue there fills as fast as the encoder
+// runs and stays full: it absorbs no stall, and the end of the stream waits
+// behind all it holds at the clock's pace. A stop waits five seconds for it.
+bool KeepsClock(GstElement* sink) {
+  gboolean sync = FALSE;
+  const auto* property = g_object_class_find_property(G_OBJECT_GET_CLASS(sink), "sync");
+  if (property && G_PARAM_SPEC_VALUE_TYPE(property) == G_TYPE_BOOLEAN)
+    g_object_get(sink, "sync", &sync, nullptr);
+  return sync;
+}
 } // namespace
 
 absl::StatusOr<CompressedQueues> ReadCompressedQueues(const YAML::Node& config) {
@@ -140,7 +152,7 @@ void ConfigureReadAhead(GstElement* element, ReadAhead limits) {
 }
 
 bool LinkArchiveWriter(GstBin* bin, GstElement* mux, GstElement* sink, ArchiveQueue limits) {
-  if (!limits.bytes)
+  if (!limits.bytes || KeepsClock(sink))
     return gst_element_link(mux, sink);
   auto* queue = gst_element_factory_make("queue", nullptr);
   if (!queue)
