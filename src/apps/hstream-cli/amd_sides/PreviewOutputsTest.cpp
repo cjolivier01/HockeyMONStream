@@ -2,7 +2,7 @@
 // turns down before it makes anything, and the Rink layer's mask: read once, where it is first asked for,
 // against the panorama's size, and what is said of a mask that cannot be read. No device, and no file but
 // the masks the test writes.
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
 #include <unistd.h>
 
 #include <cstdint>
@@ -58,6 +58,7 @@ void ExpectStatus(
 const PreviewChannelName kProgram{PreviewPicture::kProgram, 0};
 const PreviewChannelName kStitched{PreviewPicture::kStitched, 0};
 const PreviewChannelName kCamera{PreviewPicture::kCamera, 1};
+const PreviewChannelName kMonitor{PreviewPicture::kMonitor, 0};
 
 PreviewOutputSettings Settings(const PreviewChannelName& channel, int width = 768, int height = 384) {
   PreviewLaunch launch;
@@ -234,6 +235,64 @@ void TestWhatIsNotOpened() {
       absl::StatusCode::kInvalidArgument,
       "The Stitched preview cannot enlarge the panorama",
       "a panorama smaller than its preview");
+  gst_object_unref(handoff);
+}
+
+// The stitched monitor (unit 29b): what its opener turns down before it reaches a device. It takes the
+// sound, as Program's does, and no rink map.
+void TestWhatTheMonitorIsNotOpenedWith() {
+  GstElement* handoff = GST_ELEMENT(gst_object_ref_sink(hm::program::NewProgramHandoffSink(16)));
+  const PreviewClock clock = Clock();
+  PreviewOutputSettings bare;
+  bare.channel = kMonitor;
+  ExpectStatus(
+      OpenPreviewOutput(bare, clock, std::nullopt, std::nullopt, handoff, {}),
+      absl::StatusCode::kInvalidArgument,
+      "The preview of stitched was given no size",
+      "the monitor's settings without a size");
+  // The sound is taken: what is refused of it is the track's, as for Program's.
+  PreviewSound sound;
+  ExpectStatus(
+      OpenPreviewOutput(Settings(kMonitor), clock, sound, std::nullopt, handoff, {}),
+      absl::StatusCode::kInvalidArgument,
+      "the recorded track has no chapter",
+      "the monitor's sound without a chapter");
+  sound.track.chapters = {"/nonexistent/camera.mp4"};
+  sound.track.bounds = {5 * GST_SECOND, 1024 * 1024, 4096, 8192, 192000};
+  ExpectStatus(
+      OpenPreviewOutput(Settings(kMonitor), clock, sound, std::nullopt, handoff, {}),
+      absl::StatusCode::kNotFound,
+      "MP4 audio requires a local regular file: /nonexistent/camera.mp4",
+      "the monitor's sound from a chapter that cannot be read");
+  // A rink map: one that is not prepared in the words every output has for it, a prepared one in the
+  // monitor's own, whatever else the opening lacks.
+  PreviewRinkMap unprepared;
+  ExpectStatus(
+      OpenPreviewOutput(Settings(kMonitor), clock, std::nullopt, unprepared, handoff, {}),
+      absl::StatusCode::kInvalidArgument,
+      "The preview of stitched was given a rink map that is not prepared",
+      "the monitor's rink map without its map");
+  PreviewRinkMap prepared;
+  prepared.map = std::make_shared<const hm::stitching::PlaybackRinkMap>();
+  PreviewClock colourless;
+  colourless.first_pair = clock.first_pair;
+  for (const PreviewClock& first : {clock, colourless})
+    ExpectStatus(
+        OpenPreviewOutput(Settings(kMonitor), first, std::nullopt, prepared, handoff, {}),
+        absl::StatusCode::kInvalidArgument,
+        "The stitched monitor draws no rink map",
+        "a prepared rink map for the monitor");
+  // What the launcher's monitor refuses before it makes anything, in its words.
+  ExpectStatus(
+      OpenPreviewOutput(Settings(kMonitor), clock, std::nullopt, std::nullopt, nullptr, {}),
+      absl::StatusCode::kInvalidArgument,
+      "Program bridge needs its handoff sink and matching audio configuration",
+      "the monitor with no element to read");
+  ExpectStatus(
+      OpenPreviewOutput(Settings(kMonitor), colourless, std::nullopt, std::nullopt, handoff, {}),
+      absl::StatusCode::kInvalidArgument,
+      "Program bridge needs known output colorimetry",
+      "the monitor at a first pair without its colorimetry");
   gst_object_unref(handoff);
 }
 
@@ -463,6 +522,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   TestWhatIsNotOpened();
+  TestWhatTheMonitorIsNotOpenedWith();
   TestTheRinkMask(scratch);
   TestARecordWithoutSay();
   std::error_code ignored;

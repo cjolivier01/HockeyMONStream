@@ -678,6 +678,17 @@ int main(int argc, char** argv) {
                 "analytics; disable pipeline.player-analytics.pose.enable"),
         "what the launcher's admission refuses is refused in its words: " + Said(said));
   }
+  // A Program launch with one of the stages that take the panorama switched off by a layer, the cropper
+  // among them, is one the launcher's admission refuses: no such launch goes on, so no stage of the one
+  // application has a part of Program's stages and not the rest. (The stage that only stitches has none of
+  // them, by its line: there the render sink is the stitched monitor, StitchedMonitor.h, unit 29b.)
+  for (const char* stage : {"hmplaycropper", "ds-playtracker", "ds-fieldmask", "tracker", "primary-gie"}) {
+    const std::string path = std::string("pipeline.") + stage + ".enable";
+    const auto said = said_of({path + "=0"});
+    Expect(
+        said == "what the AMD launcher's admission refuses: AMD Program currently requires " + path + "=1",
+        std::string("Program without ") + stage + " is refused in the admission's words: " + Said(said));
+  }
   // What the launcher's shared graph plays and the one application has not been shown to play yet: a
   // rotated stitched output, whose row is below. The diagnostic drawings are played since unit 28, a
   // detector's interval and a camera framed by the rink map since unit 31b.

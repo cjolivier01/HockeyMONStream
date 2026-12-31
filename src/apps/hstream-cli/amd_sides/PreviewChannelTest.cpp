@@ -9,7 +9,7 @@
 // across a channel: its output's beginning, the timeline counted from nought, the answer owed again, the
 // capture's wait, the first pair. A stand-in reads the element its branch ends in as an output of the AMD
 // launcher's does, on a thread of its own. No device is needed.
-// docs/gpu-backend-one-application-plan.md, units 28 and 29.
+// docs/gpu-backend-one-application-plan.md, units 28, 29 and 29b.
 #include <sys/resource.h>
 
 #include <gst/app/gstappsrc.h>
@@ -116,6 +116,8 @@ std::string Joined(const std::vector<std::string>& lines) {
 
 const PreviewChannelName kProgram{PreviewPicture::kProgram, 0};
 const PreviewChannelName kStitched{PreviewPicture::kStitched, 0};
+// The stitched monitor's channel (unit 29b): the render sink's channel of a launch that only stitches.
+const PreviewChannelName kMonitor{PreviewPicture::kMonitor, 0};
 PreviewChannelName Camera(unsigned camera) {
   return {PreviewPicture::kCamera, camera};
 }
@@ -170,7 +172,7 @@ struct Lent {
     parts.say = records->Say();
     if (masks)
       parts.rink_mask = masks->Provider();
-    if (channel.picture == PreviewPicture::kProgram) {
+    if (channel.picture == PreviewPicture::kProgram || channel.picture == PreviewPicture::kMonitor) {
       element = NewProgramPreviewChannel("sink_sub_bin2", std::move(parts));
     } else {
       // Never started: its opener is not asked.
@@ -2577,6 +2579,168 @@ void TestAPausedPipeline() {
   }
 }
 
+// The stitched monitor's channel (unit 29b): the render sink's channel of a launch that only stitches. It
+// is the sinks' branch as Program's is, with its output lent to it and paused by its lender, and its name
+// is `stitched`: its records, its layers and the words of its failure say so. Its output's failure is the
+// run's.
+void TestTheStitchedMonitorsChannel() {
+  Records records;
+  Masks masks;
+  {
+    Lent monitor(kMonitor, &records, &masks), camera(Camera(0), &records);
+    Expect(monitor.element != nullptr, "the stitched monitor's channel is made as a branch for the sinks to fill");
+    if (!monitor.element)
+      return;
+    const auto channel = ChannelOfPreviewElement(monitor.element);
+    Expect(channel && channel->picture == PreviewPicture::kMonitor, "its element is the stitched monitor's channel");
+    Expect(
+        std::string(GST_OBJECT_NAME(monitor.element)) == "sink_sub_bin2" && GST_BIN_NUMCHILDREN(monitor.element) == 0,
+        "it is named as its branch, and is for its maker to fill");
+    Expect(!IsAPreviewsOwn(GST_OBJECT(monitor.element)), "an error of the monitor's element is the run's");
+    // It is not made whole, whatever a whole channel is made with.
+    PreviewChannelParts parts;
+    parts.channel = kMonitor;
+    parts.pending_events = 10;
+    parts.open = [](const GstCaps*, GstElement*, PreviewPictureTaken) {
+      return absl::StatusOr<std::unique_ptr<PreviewOutput>>(absl::InternalError("none"));
+    };
+    parts.frames = [](GstPad** src) {
+      GstElement* identity = gst_element_factory_make("identity", nullptr);
+      *src = gst_element_get_static_pad(identity, "src");
+      return identity;
+    };
+    Expect(!MakePreviewChannel(parts), "the stitched monitor's channel is not made whole: it is the sinks' branch");
+    // Its properties are a channel's.
+    for (const char* property : {"show-player-tracking", "show-play-tracking", "show-rink-mask"})
+      Expect(IsALayer(monitor.element, property), std::string("the monitor's ") + property + " is a layer");
+
+    // Its route on the application's owner, under the desktop's channels: the launch's own selection, armed
+    // and answered under the name `stitched`.
+    monitor.controls->size = {1778, 468};
+    camera.controls->size = {1192, 670};
+    RouteOwner owner;
+    Expect(owner.initialize_selection("stitched", 1), "the launch's selection is taken");
+    Expect(
+        owner.register_route("stitched", PreviewChannelRoute(monitor.element)) &&
+            owner.register_route("source0", PreviewChannelRoute(camera.element)),
+        "the owner takes the monitor's route as stitched");
+    ShowPreviewChannelFromTheStart(monitor.element, owner.operation_generation());
+    owner.reconcile_selection();
+    Expect(owner.selected_channel() == "stitched", "the launch's channel is the selected one");
+    int changed = 0;
+    Expect(
+        Selected(owner, "stitched", 2, &changed) == "activated: GPU preview branch re-armed",
+        "the first selection arms the launch's channel again");
+    monitor.Open();
+    camera.Open();
+    Expect(
+        monitor.controls->Calls() == std::vector<std::string>{"visible 1 0"},
+        "the monitor's output is shown from its start: " + Joined(monitor.controls->Calls()));
+    Expect(PreviewChannelSize(monitor.element) == std::make_optional(std::make_pair(1778, 468)), "the monitor's size");
+    monitor.controls->ready = true;
+    Expect(!LookAtPreviewChannel(monitor.element), "the answer is given");
+    Expect(
+        records.Take() == std::vector<std::string>{Ready("stitched", 2, "1778x468")},
+        "the monitor is ready under the name stitched, at its own size");
+    monitor.controls->Clear();
+    monitor.taken(0, 7000);
+    // Program is no channel of such a launch: asked for, the monitor is switched off and says so by name.
+    Expect(
+        Selected(owner, "program", 3, &changed) == "unavailable: the requested camera source is unavailable",
+        "a selection of Program, which the launch has not");
+    Expect(
+        records.Take() == std::vector<std::string>{Deactivated("stitched", 3)},
+        "the monitor says that it was switched off, as stitched");
+    Expect(
+        monitor.controls->Calls() == std::vector<std::string>{"visible 0 1"},
+        "and its output is hidden: " + Joined(monitor.controls->Calls()));
+    // A camera, and the monitor again.
+    Expect(Selected(owner, "source0", 4, &changed) == "activated: GPU preview branch activated", "a camera");
+    Expect(Selected(owner, "stitched", 5, &changed) == "activated: GPU preview branch activated", "the monitor again");
+    Expect(!LookAtPreviewChannel(monitor.element), "which answers again");
+    const std::vector<std::string> switched = records.Take();
+    Expect(
+        switched == (std::vector<std::string>{Deactivated("source0", 5), Ready("stitched", 5, "1778x468")}),
+        "the camera is switched off and the monitor is ready, each by its name: " + Joined(switched));
+
+    // The layers reach its output, with the mask under the name `stitched`.
+    monitor.controls->Clear();
+    Set(monitor.element, false, true, true);
+    Expect(
+        monitor.controls->Calls() ==
+            std::vector<std::string>{"layers 0 1 mask /games/g/_hockeymon/rink_mask_0.png of "
+                                     "generation-7/authorization-3 record 'HSTREAM_PREVIEW_OVERLAY "
+                                     "channel=stitched rink-mask=/games/g/_hockeymon/rink_mask_0.png'"},
+        "the monitor draws the layers, and says the mask as stitched: " + Joined(monitor.controls->Calls()));
+
+    // A failure of its output is the run's, which its own element says: the channel says none.
+    monitor.controls->ready = false;
+    Expect(Selected(owner, "stitched", 6, &changed) == "activated: GPU preview branch re-armed", "armed once more");
+    monitor.controls->failure = absl::InternalError("its window");
+    Expect(LookAtPreviewChannel(monitor.element) && records.Take().empty(), "the monitor's channel says no failure");
+    monitor.controls->failure = absl::OkStatus();
+    owner.forget_routes();
+  }
+  {
+    // With its pipeline: it is paused where the pipeline waits, and one that cannot be paused or resumed is
+    // its element's error, in the monitor's own name.
+    Lent monitor(kMonitor, &records);
+    if (!monitor.element)
+      return;
+    GstElement* pipeline = gst_pipeline_new("stitched");
+    gst_bin_add(GST_BIN(pipeline), monitor.element);
+    GstBus* bus = gst_element_get_bus(pipeline);
+    const auto to = [&](GstState state) { return gst_element_set_state(pipeline, state) != GST_STATE_CHANGE_FAILURE; };
+    const auto error = [&] {
+      GstMessage* message = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, GST_MESSAGE_ERROR);
+      if (!message)
+        return std::string();
+      GError* said = nullptr;
+      gst_message_parse_error(message, &said, nullptr);
+      const std::string text = std::string(GST_OBJECT_NAME(GST_MESSAGE_SRC(message))) + ": " + said->message;
+      g_clear_error(&said);
+      gst_message_unref(message);
+      return text;
+    };
+    Expect(to(GST_STATE_PLAYING), "the pipeline plays");
+    monitor.Open();
+    monitor.controls->Clear();
+    Expect(to(GST_STATE_PAUSED) && to(GST_STATE_PLAYING), "the pipeline waits and plays");
+    Expect(
+        monitor.controls->Calls() == (std::vector<std::string>{"paused 1", "paused 0"}),
+        "the lent monitor follows its pipeline: " + Joined(monitor.controls->Calls()));
+    // The process's pause is its lender's: the channel's own is nothing, and the lender's is the output's.
+    monitor.controls->Clear();
+    const auto own = PausePreviewChannel(monitor.element, true);
+    Expect(own.ok() && !*own && monitor.controls->Calls().empty(), "the channel's own pause is nothing for it");
+    auto asked = PauseLentPreviewOutput(monitor.element, true);
+    Expect(asked.ok() && *asked, "its lender's pause is the output's answer");
+    asked = PauseLentPreviewOutput(monitor.element, false);
+    Expect(
+        asked.ok() && *asked && monitor.controls->Calls() == (std::vector<std::string>{"paused 1", "paused 0"}),
+        "and so is its resume: " + Joined(monitor.controls->Calls()));
+    monitor.controls->paused = absl::InternalError("the device");
+    Expect(to(GST_STATE_PAUSED), "the pipeline waits");
+    const std::string paused = error();
+    Expect(
+        paused == "sink_sub_bin2: The preview of stitched could not be paused: the device",
+        "a monitor that cannot be paused with its pipeline is its element's error, by its own name: " + paused);
+    Expect(to(GST_STATE_PLAYING), "the pipeline plays");
+    monitor.controls->paused = true;
+    monitor.controls->resumed = absl::InternalError("the clock");
+    Expect(to(GST_STATE_PAUSED) && to(GST_STATE_PLAYING), "the pipeline waits and plays");
+    const std::string resumed = error();
+    Expect(
+        resumed == "sink_sub_bin2: The preview of stitched could not be resumed: the clock",
+        "nor one that cannot go on: " + resumed);
+    monitor.controls->resumed = true;
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(bus);
+    gst_object_unref(pipeline);
+  }
+  (void)records.Take();
+}
+
 // The output of a channel cannot be opened, and no thread can be started to read the branch in its place.
 // The channel then takes its pictures off the stream at its entry: whatever shares the stream with it goes
 // on, the stream's end still reaches the pipeline, and the channel answers as any that has failed.
@@ -3259,6 +3423,7 @@ int main(int argc, char** argv) {
   TestAnOutputThatCannotSayWhatItDrew();
   TestALentOutputTakenBackAfterItsElementWentDown();
   TestALookAfterTheElementWentDown();
+  TestTheStitchedMonitorsChannel();
   TestAStandInThatCannotBeMade();
   Expect(refused == 0, "no call of GLib's or GStreamer's was refused: " + std::to_string(refused.load()));
   std::cout << checks << " checks, " << failures << " failed" << std::endl;

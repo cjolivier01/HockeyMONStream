@@ -22,10 +22,19 @@
 // preview that has failed is not such a one: its output keeps the failure and begins the seek, so the run
 // goes on without that preview, as in the AMD launcher.
 //
+// A launch that only stitches (unit 29b). Its stage's stream is the panorama, and its render sink is the
+// stitched monitor (StitchedMonitor.h): the same branch of the instance's sinks, made as the channel
+// `stitched`, and lent, paused and sought as Program's is. Under the desktop's channels the builder
+// publishes that branch as `stitched` and attaches no other Stitched: the tracked panorama, which
+// Stitched's own channel takes, is not made on such a stage. The cameras' channels stand behind the sources
+// as on any stage. No rink map is prepared and nothing is said of one: the monitor draws none.
+//
 // Refused by name: a window a camera for the older renderer (`--source-render-window-ids`), a stage of
-// more than one pipeline, the desktop's channels without Program's window or without a render sink, the
-// preview of a graph a calibration retires, a browser's session and the stitcher's own preview sink.
-// docs/gpu-backend-one-application-plan.md, units 22, 23 and 28.
+// more than one pipeline, the desktop's channels without the window of the render sink's channel
+// (Program's, or on a launch that only stitches Stitched's) or without a render sink, a window for Program
+// on a launch that only stitches, the preview of a graph a calibration retires, a browser's session and
+// the stitcher's own preview sink.
+// docs/gpu-backend-one-application-plan.md, units 22, 23, 28 and 29b.
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 
 #include <algorithm>
@@ -70,6 +79,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
+#include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 #include "src/apps/hstream-cli/configurator.h"
 
 namespace {
@@ -174,16 +184,28 @@ class AmdPreview final : public hm::application::Preview {
       const absl::Status begun = Begin(context, document);
       if (!begun.ok())
         return begun;
-      // Program's channel is the render sink's branch of the instance's sinks.
-      if (!windows.count("program"))
-        return Unsupported(kBuild, "the desktop's channels without a window for Program");
+      // Program's channel is the render sink's branch of the instance's sinks. On a stage whose stream is
+      // the panorama that branch is the stitched monitor, the launch's `stitched` (unit 29b): such a launch
+      // has no Program to show.
+      const bool monitor = InstanceStreamIsThePanorama(context.config);
+      if (monitor && windows.count("program"))
+        return Unsupported(kBuild, "a window for Program on a launch that only stitches");
+      if (!windows.count(monitor ? "stitched" : "program"))
+        return Unsupported(
+            kBuild,
+            monitor ? "the desktop's channels without a window for Stitched on a launch that only stitches"
+                    : "the desktop's channels without a window for Program");
       GstElement* program = LaunchPreviewChannel(&pipeline.instance_bins[0].sink_bin);
       if (!program)
-        return Unsupported(kBuild, "a window for Program without a render sink (RENDER)");
-      Publish("program", program);
+        return Unsupported(
+            kBuild,
+            monitor ? "a window for Stitched without a render sink (RENDER) on a launch that only stitches"
+                    : "a window for Program without a render sink (RENDER)");
+      Publish(monitor ? "stitched" : "program", program);
       gst_object_unref(program);
-      // Stitched's channel takes the tracked panorama.
-      if (windows.count("stitched")) {
+      // Stitched's channel takes the tracked panorama, which a stage whose stream is the panorama does not
+      // make: its `stitched` is the monitor.
+      if (!monitor && windows.count("stitched")) {
         GstElement* tracked = hm::gst::SelectTrackedPreviewSource(
             pipeline.dsplaytracker_bin.bin,
             pipeline.common_elements.player_analytics,
@@ -327,8 +349,9 @@ class AmdPreview final : public hm::application::Preview {
       program.swap(program_);
       built_.reset();
     }
+    // The render sink's channel under its own name: Program's, or the stitched monitor's (unit 29b).
     if (program)
-      channels.emplace("program", program);
+      channels.emplace(hm::application::amd::RenderSinksChannelText(program.get()), program);
     if (display_)
       for (const auto& [name, element] : channels) {
         const auto drawn = hm::application::amd::PreviewChannelDrawn(element.get());
@@ -349,12 +372,15 @@ class AmdPreview final : public hm::application::Preview {
         window = 0;
   }
 
-  // The element of Program's channel, by the name its branch has: made when the instance's sinks are, and
-  // kept so that a capture, a window and the stage's end find Program's preview.
+  // The element of the render sink's channel, by the name its branch has: made when the instance's sinks
+  // are, and kept so that a capture, a window and the stage's end find the render sink's preview.
   GstElement* MakeProgramChannel(const char* name) {
     using namespace hm::application::amd;
     PreviewChannelParts parts;
-    parts.channel = kProgramChannel;
+    // Which channel the render sink's branch is, by the configuration of the stage's one pipeline:
+    // Program's, or on a stage whose stream is the panorama the stitched monitor's (unit 29b).
+    const NvDsConfig* configuration = StageConfiguration();
+    parts.channel = configuration ? RenderSinksChannel(*configuration) : kProgramChannel;
     parts.rink_mask = [this] {
       std::shared_ptr<const Built> built;
       {
@@ -380,9 +406,11 @@ class AmdPreview final : public hm::application::Preview {
   absl::StatusOr<hm::application::amd::ProgramPreview> ProgramFacts() {
     using namespace hm::application::amd;
     std::shared_ptr<const Built> built;
+    std::shared_ptr<GstElement> program;
     {
       std::lock_guard<std::mutex> lock(mutex_);
       built = built_;
+      program = program_;
     }
     ProgramPreview preview;
     PreviewEnvironment environment;
@@ -405,12 +433,24 @@ class AmdPreview final : public hm::application::Preview {
         return launch.status();
       preview.launch = *launch;
     }
-    preview.window =
-        PreviewWindowOf(
-            application_.ui_preview_window_ids, application_.render_window_id, environment.offscreen, kProgramChannel)
-            .value_or(0);
+    // The window of the render sink's channel: Program's, or the stitched monitor's (unit 29b).
+    preview.window = PreviewWindowOf(
+                         application_.ui_preview_window_ids,
+                         application_.render_window_id,
+                         environment.offscreen,
+                         ChannelOfPreviewElement(program.get()).value_or(kProgramChannel))
+                         .value_or(0);
     preview.display = display_ ? display_->context() : nullptr;
     return preview;
+  }
+
+  // The configuration of the one pipeline of the stage the application is on; none where the stage has no
+  // pipeline, or more than one.
+  const NvDsConfig* StageConfiguration() const {
+    const auto contexts = stages().find(stage());
+    if (contexts == stages().end() || contexts->second.size() != 1 || !contexts->second.front())
+      return nullptr;
+    return &contexts->second.front()->config;
   }
 
   // How long a capture that comes behind a seek waits for the first picture of the new place
@@ -460,26 +500,34 @@ class AmdPreview final : public hm::application::Preview {
         GameDirectory(application_.game_id && *application_.game_id ? *application_.game_id : "");
     // The desktop's rink map, where its checkbox asks for it: prepared before anything plays.
     application_.rink_map_preview_active = false;
-    const auto choice = ResolvePreviewRinkMap(
-        document, built->environment, context.config.player_analytics_config.analytics.home_is_dark);
-    if (!choice.ok())
-      return choice.status();
-    if (application_.rink_map_preview_requested && *choice) {
-      // The game's map is the one the instance's sinks loaded for their archives, where they keep one, as the
-      // AMD launcher's preview takes its archives' map (ArchiveRinkMap.h, unit 31e); else a load of its own.
-      const auto archives = ArchiveRinkMapOf(context.pipeline.instance_bins[0].sink_bin.bin);
-      auto prepared = archives ? absl::StatusOr<std::shared_ptr<const hm::stitching::PlaybackRinkMap>>(archives)
-                               : hm::stitching::LoadPlaybackRinkMap(
-                                     directory, [this] { return g_atomic_int_get(&application_.cintr) != 0; });
-      if (prepared.ok()) {
-        built->rink_map = PreviewRinkMap{std::move(*prepared), **choice};
-        application_.rink_map_preview_active = true;
-        g_print("HSTREAM_RINK_MAP status=ready teams=unknown run=%s\n", (*choice)->run_text.c_str());
-      } else {
-        g_printerr(
-            "HSTREAM_RINK_MAP status=unavailable run=%s message=%s\n",
-            (*choice)->run_text.c_str(),
-            prepared.status().ToString().c_str());
+    // A stage whose stream is the panorama reads nothing of the desktop's rink map (unit 29b): its render
+    // sink is the stitched monitor, which draws no map, and it has no Program and no tracked Stitched to draw
+    // one. The checkbox's variables are not resolved for it, whatever they hold, and no map is taken for it,
+    // the sinks' or a load: the launch plays as without them, as the AMD launcher's stitched playback does,
+    // which never reads them.
+    if (!InstanceStreamIsThePanorama(context.config)) {
+      const auto choice = ResolvePreviewRinkMap(
+          document, built->environment, context.config.player_analytics_config.analytics.home_is_dark);
+      if (!choice.ok())
+        return choice.status();
+      if (application_.rink_map_preview_requested && *choice) {
+        // The game's map is the one the instance's sinks loaded for their archives, where they keep one, as
+        // the AMD launcher's preview takes its archives' map (ArchiveRinkMap.h, unit 31e); else a load of its
+        // own.
+        const auto archives = ArchiveRinkMapOf(context.pipeline.instance_bins[0].sink_bin.bin);
+        auto prepared = archives ? absl::StatusOr<std::shared_ptr<const hm::stitching::PlaybackRinkMap>>(archives)
+                                 : hm::stitching::LoadPlaybackRinkMap(
+                                       directory, [this] { return g_atomic_int_get(&application_.cintr) != 0; });
+        if (prepared.ok()) {
+          built->rink_map = PreviewRinkMap{std::move(*prepared), **choice};
+          application_.rink_map_preview_active = true;
+          g_print("HSTREAM_RINK_MAP status=ready teams=unknown run=%s\n", (*choice)->run_text.c_str());
+        } else {
+          g_printerr(
+              "HSTREAM_RINK_MAP status=unavailable run=%s message=%s\n",
+              (*choice)->run_text.c_str(),
+              prepared.status().ToString().c_str());
+        }
       }
     }
     // The Rink layer's mask is the saved one of the stitched output the launch plays, which the game's
@@ -615,7 +663,9 @@ class AmdPreview final : public hm::application::Preview {
       watch_ = std::make_unique<PreviewWatch>();
     watch_->Add(channel);
     uint64_t party = 0, seek = 0;
-    if (name != "program") {
+    // The render sink's channel, Program's or the stitched monitor's (unit 29b), is lent by the instance's
+    // sinks, which pause it and begin its seek: it takes neither place itself.
+    if (!IsRenderSinksChannel(channel)) {
       RunPause::Party joined;
       joined.rank = RunPause::Rank::kOutput;
       joined.pause = [held] { return PausePreviewChannel(held.get(), true); };

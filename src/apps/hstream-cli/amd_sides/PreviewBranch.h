@@ -28,7 +28,11 @@
 //
 // Its failure is the run's: the branch carries the pace and the sound, and its name has nothing of a
 // preview's own in it, so the application stops a run whose Program preview fails, as the AMD launcher does.
-// docs/gpu-backend-one-application-plan.md, unit 28.
+//
+// On a launch that only stitches the render sink's branch is the stitched monitor (StitchedMonitor.h, unit
+// 29b): the same branch around the element of the preview's `stitched` channel, with the launcher's stitched
+// monitor behind it, and everything said here of Program's preview as an output of the bin is said of it.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
 namespace hm::application::amd {
 
 // What the launch's preview gives Program's output when it opens: asked at the run's first Program

@@ -438,13 +438,20 @@ struct Graph {
 
   // `callbacks`: whether the bin is told where to say a pair and the end, and whom to ask whether a
   // picture is the first of the place a seek came to. `panorama_caps`: whether the panorama's stand-in
-  // source says what its pictures are.
-  explicit Graph(std::initializer_list<guint> enabled, bool callbacks = true, bool panorama_caps = true)
+  // source says what its pictures are. `preview_words`: what the bin is told to call the render sink's
+  // output; none: the bin's own words for it.
+  explicit Graph(
+      std::initializer_list<guint> enabled,
+      bool callbacks = true,
+      bool panorama_caps = true,
+      const std::string& preview_words = "")
       : sinks(Sinks(enabled)) {
     for (const guint place : enabled)
       controls[place] = std::make_shared<Controls>();
     ArchiveSinksOutputs outputs;
     outputs.pending_events = 16;
+    if (!preview_words.empty())
+      outputs.preview_words = preview_words;
     outputs.open_program = [this](guint place, GstElement* handoff, ArchivePictureTaken taken)
         -> absl::StatusOr<std::unique_ptr<ArchiveOutput>> {
       {
@@ -1492,6 +1499,132 @@ void TestAPreview() {
         Until([&] { return both.Errors().size() == 1; }) &&
             both.Errors()[0] == "sink_bin: Program's preview could not be resumed: its clock is gone",
         "and its name: " + (both.Errors().empty() ? std::string("none") : both.Errors()[0]));
+  }
+}
+
+// The words the bin is given for the render sink's output (unit 29b). On a launch that only stitches that
+// output is the stitched monitor, and each sentence of the bin's that names it says so: it cannot be opened,
+// did not end, cannot be paused or resumed, cannot begin a seek or take up the place one came to. A bin that
+// is given no words says Program's preview, which the cases of a preview and of a seek hold; an archive's
+// output beside the monitor is still an archive's.
+void TestTheWordsOfTheRenderSinksOutput() {
+  const std::string words = "The preview of stitched";
+  const auto first = [](Graph& graph) { return graph.Errors().empty() ? std::string("none") : graph.Errors()[0]; };
+  {
+    ArchiveSinksOutputs outputs;
+    Expect(
+        outputs.preview_words == "Program's preview", "a bin's outputs name Program's preview unless told otherwise");
+  }
+  {
+    Graph graph({kPreview, kProgram}, true, true, words);
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.refused[kPreview] = absl::UnavailableError("no window takes it");
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return !graph.Errors().empty(); }), "a monitor that cannot be opened is an error on the bus");
+    Expect(
+        graph.Errors().size() == 1 && first(graph) == "sink_bin: " + words + " could not be opened: no window takes it",
+        "from the bin, in the monitor's name: " + first(graph));
+  }
+  {
+    Graph graph({kPreview}, true, true, words);
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.refused[kPreview] = absl::OkStatus();
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return !graph.Errors().empty(); }), "a monitor's opener that makes none is an error");
+    Expect(
+        graph.Errors().size() == 1 &&
+            first(graph) == "sink_bin: " + words + " could not be opened: its opener made none",
+        "in the monitor's name: " + first(graph));
+  }
+  {
+    // An archive that cannot be opened beside a monitor that can is still an archive's.
+    Graph graph({kPreview, kProgram}, true, true, words);
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.refused[kProgram] = absl::UnavailableError("no encoder takes it");
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return !graph.Errors().empty(); }), "an archive that cannot be opened is an error");
+    Expect(
+        graph.Errors().size() == 1 &&
+            first(graph) == "sink_bin: An archive's output could not be opened: no encoder takes it",
+        "in the archive's name, whatever the render sink's output is called: " + first(graph));
+  }
+  {
+    Graph graph({kPreview, 0}, true, true, words);
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.At(kPreview).Set([&] { graph.At(kPreview).whole = absl::UnavailableError("its window was closed"); });
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.End(graph.program);
+    Expect(Until([&] { return !graph.Errors().empty(); }), "a monitor that did not end in order is an error");
+    Expect(
+        graph.Errors().size() == 1 && first(graph) == "sink_bin: " + words + " did not end: its window was closed",
+        "in the monitor's name: " + first(graph));
+  }
+  {
+    // A pause and a resume the monitor refuses, and those an archive beside it refuses.
+    for (const guint refuses : {kPreview, kProgram}) {
+      const std::string whose = refuses == kPreview ? words : "An archive's output";
+      {
+        Graph graph({kPreview, kProgram}, true, true, words);
+        if (!graph.made.ok() || !graph.Play())
+          return;
+        graph.Push(graph.program, 0);
+        Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+        graph.At(refuses).Set([&] { graph.At(refuses).pause_answer = absl::InternalError("its device is gone"); });
+        const absl::StatusOr<bool> paused = PauseArchiveSinks(graph.bin->bin, true);
+        Expect(absl::IsInternal(paused.status()), "an output that cannot be paused: " + paused.status().ToString());
+        Expect(
+            Until([&] { return graph.Errors().size() == 1; }) &&
+                first(graph) == "sink_bin: " + whose + " could not be paused: its device is gone",
+            "the bin says whose: " + first(graph));
+      }
+      {
+        Graph graph({kPreview, kProgram}, true, true, words);
+        if (!graph.made.ok() || !graph.Play())
+          return;
+        graph.Push(graph.program, 0);
+        Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+        graph.At(refuses).Set([&] { graph.At(refuses).resume_answer = absl::InternalError("its clock is gone"); });
+        Expect(PauseArchiveSinks(graph.bin->bin, true).ok(), "the pause");
+        const absl::StatusOr<bool> resumed = PauseArchiveSinks(graph.bin->bin, false);
+        Expect(absl::IsInternal(resumed.status()), "an output that cannot be resumed: " + resumed.status().ToString());
+        Expect(
+            Until([&] { return graph.Errors().size() == 1; }) &&
+                first(graph) == "sink_bin: " + whose + " could not be resumed: its clock is gone",
+            "the bin says whose: " + first(graph));
+      }
+    }
+  }
+  {
+    // A seek the monitor cannot begin, and a place it cannot take up.
+    Graph graph({0, kPreview}, true, true, words);
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out before the seek");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).seek_answer = absl::DeadlineExceededError("the window"); });
+    const absl::Status stuck = BeginArchiveSinksSeek(graph.bin->bin, 43);
+    Expect(
+        absl::IsDeadlineExceeded(stuck) && stuck.message() == words + " could not begin a seek: the window",
+        "a monitor that cannot begin a seek: " + stuck.ToString());
+    Expect(graph.Errors().empty(), "which is the caller's to say: the bin posts nothing");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).seek_answer = absl::OkStatus(); });
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    Expect(BeginArchiveSinksSeek(graph.bin->bin, 44).ok(), "one more seek");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    graph.At(kPreview).Set(
+        [&] { graph.At(kPreview).first_answer = absl::FailedPreconditionError("the first pair there is not known"); });
+    graph.first_of_a_place = true;
+    graph.Push(graph.program, 30 * kFrame);
+    Expect(Until([&] { return graph.Errors().size() == 1; }), "an error is said");
+    Expect(
+        first(graph) ==
+            "sink_bin: " + words + " could not take up the place a seek came to: the first pair there is not known",
+        "in the bin's name, with whose output it is and why: " + first(graph));
   }
 }
 
@@ -3394,6 +3527,7 @@ int main(int argc, char** argv) {
   TestElementsThatCannotBeMade();
   TestTwoProgramArchives();
   TestAPreview();
+  TestTheWordsOfTheRenderSinksOutput();
   TestASeek();
   TestEndsSaidAgain();
   TestWithoutSomewhereToSay();
