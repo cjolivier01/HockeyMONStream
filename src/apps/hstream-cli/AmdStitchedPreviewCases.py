@@ -20,6 +20,8 @@ shows that camera's picture.
                             and the pace against the clock
   stitched_pause            the process's pause and resume, a second stopped in between
   stitched_key_pause_paced  the application's keys `p` and `r` at normal speed with the sound
+  stitched_key_pause_at_end those keys between the end of the sink that discards and the monitor's own, in a
+                            run that plays to the recording's end
   stitched_discard          the sink that discards beside the render sink
   stitched_desktop_seeks    the commands of the desktop's seek check, in the desktop's order, at normal speed
                             with the sound
@@ -44,6 +46,7 @@ GPU.
 """
 
 from collections import namedtuple
+from decimal import Decimal
 from fractions import Fraction
 import importlib.util
 import json
@@ -75,7 +78,7 @@ def lifecycle():
 
 
 CASES = ["stitched_window", "stitched_protocol", "stitched_realtime", "stitched_pause", "stitched_key_pause_paced",
-         "stitched_discard", "stitched_desktop_seeks", "stitched_rink_map"]
+         "stitched_key_pause_at_end", "stitched_discard", "stitched_desktop_seeks", "stitched_rink_map"]
 
 # The desktop's channels of a stitched playback: a window for Stitched and one for each camera.
 WINDOWS = "--ui-preview-windows=stitched:1002,source0:1003,source1:1004"
@@ -114,8 +117,9 @@ def stitched_case(base):
     class Stitched(base.Case):
         def line(self, sinks, *more, start=True):
             context = self.context
+            place = context.start if start is True else start
             return [context.cli, "-g", context.game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks, STAGE,
-                    *(["--start-time=" + context.start] if start else []), *more]
+                    *(["--start-time=" + place] if place else []), *more]
 
         def environment(self, more=None):
             env = super().environment(more)
@@ -136,13 +140,17 @@ def budget():
             "--options=runtime.amd.output_pool_frames=%d" % harness.PREVIEW_POOL]
 
 
-def held(case, run, steps, timelines=1, bounded=None):
+def held(case, run, steps, timelines=1, bounded=None, start=None):
     """What every launch of a stitched playback's preview is held to: what the preview cases hold every launch
     of a preview to, and for this stage: no track is observed, a bounded run holds ceil(length x rate) pairs,
     and each program says of the stage what is its own to say (ANSWERS). Returns the pairs' times, a list a
-    timeline."""
+    timeline. With `start`, the launch's own start, the launch is held as the pause cases hold one that
+    names its start and whose steps need not all be taken."""
     cases, context, name = preview(), case.context, case.name
-    stretches = cases.held(case, run, steps, timelines=timelines)
+    if start is None:
+        stretches = cases.held(case, run, steps, timelines=timelines)
+    else:
+        stretches = [[moment for _, moment in case.held(run, None, None, start=start)]]
     text = commands().text_of(run)
     pairs = sum(len(times) for times in stretches)
     assert ("HSTREAM_AMD_COMPLETE frames=%d track-observations=0\n" % pairs) in text, (
@@ -513,6 +521,77 @@ def key_pause_paced_case(context, name):
         raise
 
 
+def key_pause_at_end_case(context, name):
+    """The keys `p` and `r` between two branches' ends on the stitched line: the monitor with the sink that
+    discards beside it.
+
+    The pause cases' and the preview cases' case of this name, for the stage whose stream is the panorama
+    (AmdPauseCommandCases.py, whose readings of the bin's lines this one shares). A first launch under the
+    monitor, as a desktop's child, says the recording's length and is told to end; the launch then starts
+    `tail` seconds before the recording's end with no bound, since only a run that plays to the recording's
+    own end reads its keys until its pipeline's end has come. The sink that discards ends when the stream's
+    end reaches it, and the monitor's channel only when its output has drawn to its end, which is later; a
+    key is taken up to 40 ms after it is sent, between the two ends or behind both.
+
+    The application is given the key `p` when its sinks' bin is first given a branch's end, which GStreamer's
+    own log of the bin says, and `r` after `key_quiet`: the bin forgets the end it was given and is given it
+    again when the pipeline plays, and the run ends by the stream's end with every pair to the recording's
+    end, its last record, and a monitor that drew and was never cleared. A launch whose keys came too late
+    is played again, `tries` times in all, and one of them has to have them between two ends. The launcher
+    plays the monitor alone on this line and has no such keys: it is given them at its last pair, says of
+    each one it still reads that it has no such command, and ends as it does without them.
+    """
+    cases, base = preview(), commands()
+    case, pace = stitched_case(base)(context, name), context.pace
+    application = context.answers["key"] is None
+    runs = []
+    try:
+        known = lambda line: line.startswith("HSTREAM_PROGRESS processed_ns=") and " total_ns=unknown" not in line
+        run = case.launch(case.line("RENDER", *budget(), cases.SOUND), [(known, "q")],
+                          env=cases.preview_environment(case, {"HSTREAM_UI_PARENT_PID": str(os.getpid())}))
+        runs.append(run)
+        held(case, run, 1)
+        total = next(word[9:] for word in next(line for _, line in run.log if known(line)).split()
+                     if word.startswith("total_ns="))
+        end = Decimal(context.start) + Decimal(int(total)) / 10**9
+        start = str(end - Decimal(str(pace.tail)))
+        given, tries = [], pace.tries if application else 1
+        for attempt in range(1, tries + 1):
+            if application:
+                steps = [(lambda line: (base.bin_says(line) or ("",))[0] == "end", "p"),
+                         (base.After(pace.key_quiet), "r"), (base.After(pace.end_wait), "q")]
+            else:
+                steps = [(base.last_pair(end, context.period), "p"), (base.After(pace.key_quiet), "r")]
+            run = case.launch(case.line("RENDER,FAKE", *budget(), cases.SOUND, start=start), steps,
+                              env=cases.preview_environment(case, base.BIN_LOG if application else None))
+            runs.append(run)
+            text = base.text_of(run)
+            assert not application or len(run.taken) < 3, (
+                name, "the run did not end by the stream's end: it was told to end", text[-3000:])
+            stretches = held(case, run, None, start=start)
+            fit = (Fraction(end) * 10**9 - stretches[0][0]) / context.period
+            assert abs(fit - len(stretches[0])) <= Fraction(1, 1000), (
+                name, "the pairs to the recording's end", len(stretches[0]), float(fit))
+            refused = text.count(base.REFUSED_COMMAND)
+            assert refused <= (0 if application else len(run.taken)), (name, "the key was refused", refused)
+            draws = cases.draws_of(run)
+            assert set(draws) == {"stitched"} and draws["stitched"][0] > 0 and draws["stitched"][1] == 0, (
+                name, "the monitor drew nothing or was cleared", draws)
+            given = base.forgotten_between(run)
+            if given or not application:
+                break
+        assert given or not application, (
+            name, "the keys did not fall between two ends in any of %d launches" % tries)
+        changed = case.close()
+        print(json.dumps(dict(case=name, role=context.role, end=str(end), frames=len(stretches[0]),
+                              launches=attempt, keys=len(run.taken), refused=refused, forgotten=given, draws=draws,
+                              changed=changed)), flush=True)
+    except BaseException:
+        for run in runs[-2:]:
+            cases.printed_on_failure(run)
+        raise
+
+
 def discard_case(context, name):
     """The sink that discards beside the render sink.
 
@@ -737,6 +816,8 @@ def play_case(context, name):
         pause_case(context, name)
     elif name == "stitched_key_pause_paced":
         key_pause_paced_case(context, name)
+    elif name == "stitched_key_pause_at_end":
+        key_pause_at_end_case(context, name)
     elif name == "stitched_discard":
         discard_case(context, name)
     elif name == "stitched_desktop_seeks":

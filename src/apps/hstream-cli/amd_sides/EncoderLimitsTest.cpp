@@ -9,6 +9,7 @@
 #include <iostream>
 #include <string>
 
+#include "hstream/src/apps/apps-common/EncoderDimensions.h"
 #include "src/apps/hstream-cli/amd_sides/EncoderLimits.h"
 
 namespace {
@@ -140,6 +141,12 @@ void ExpectSizes(const char* caps, const char* eight, const char* ten, const std
   const auto p010 = EncoderSizes(element, true);
   Expect(Text(nv12) == eight, what + ", eight bits: " + Text(nv12));
   Expect(Text(p010) == ten, what + ", ten bits: " + Text(p010));
+  // The seam's function, which the configurator asks by the codec: H.264 is written at eight bits and HEVC
+  // at ten, whatever device's number comes with the question.
+  const auto h264 = hm::query_encoder_dimensions(element, false, 0);
+  const auto hevc = hm::query_encoder_dimensions(element, true, 7);
+  Expect(Text(h264) == eight, what + ", the seam's answer for H.264: " + Text(h264));
+  Expect(Text(hevc) == ten, what + ", the seam's answer for HEVC: " + Text(hevc));
   gst_object_unref(element);
 }
 
