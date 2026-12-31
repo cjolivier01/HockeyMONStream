@@ -36186,6 +36186,13 @@ environment; a game the start-up sees calibrate, which is a managed run that
 calibrates ([unit 30b](#unit-30b-calibration-under-the-desktop)'s); a
 calibration under a prompt's variable.
 
+A player scan's line and the line that only retains a scan's frames go on by
+themselves since [unit 31f](#unit-31f-the-player-scan), and every word of
+either is a playback's word. Such a line with the job's flag therefore comes
+to `JobLineRefused` and is refused by the job's name, the table's first two
+rows; without the flag neither is a managed run's line, and under a manifest
+each is no line.
+
 <a id="unit-31g-stitched-only"></a>
 **The stitched-only job.** The exporter writes the panorama's line wherever
 the one encoder of a job is the stitched archive, and writes the job's
@@ -36327,20 +36334,23 @@ beside it; both are manual.
 | `IsAPlaybackLine`, `StartUp`, `Playback` (`Startup.cpp`) | The flag as a word of a playback's line; the launcher's reading of the line without it; the job's question | `amd_playing_sides_test` (`TheExportedJob`); `amd_sides_test`; the cases |
 
 <a id="unit-31g-measure"></a>
-**Measure.** Master `576b9d4c3` is the unit's base, and no later master is
-merged into it: master `56c6faf8f`, which holds the player scan's unit,
-came as this check ended. The two meet by hand in the start-up, in two
-tests' rows, in the build file and in the documents, and that merge, with
-what it owes, is made before this unit is merged. The unit's
-commits: `fe6b9b0bf`, what a job's line may hold, with its test; `cc4bfbfe8`,
-the cases, their stand-in, their twin and their rules; `4e5a26bd0`, the
-start-up's hunk and its rows, which the measures below call the cases'
-commit; `b38e9876a`, the stitched-only job, in the start-up, the rows, the
-cases and the twin; `2fc3df385`, two comments of `Startup.cpp`, with no line
-moved; `301340f94`, the last commit of code, where the stitched-only job is
-asked what the outputs do not write of its archive's sink, with its rows;
-and the documents, with two comments that the stitched-only job made false,
-one of the package's build file and one of `JobLaunch.cpp`, no line moved.
+**Measure.** The unit was measured on master `576b9d4c3`. Three masters came
+after that check, `56c6faf8f` with the player scan's unit, `281517dae` with
+the lifecycle lists' and `eb73f9e74` with the chapters' lengths read ahead,
+and each is merged by hand: [the merges](#unit-31g-merge) say what met, what
+a merge changes of a job's launch and what was run on the merged trees. Every
+other paragraph here is of the unit's own commits, before the merges. The
+unit's commits: `fe6b9b0bf`, what a job's line may hold, with its test;
+`cc4bfbfe8`, the cases, their stand-in, their twin and their rules;
+`4e5a26bd0`, the start-up's hunk and its rows, which the measures below call
+the cases' commit; `b38e9876a`, the stitched-only job, in the start-up, the
+rows, the cases and the twin; `2fc3df385`, two comments of `Startup.cpp`,
+with no line moved; `301340f94`, the last commit of code, where the
+stitched-only job is asked what the outputs do not write of its archive's
+sink, with its rows; the documents, with two comments that the stitched-only
+job made false, one of the package's build file and one of `JobLaunch.cpp`,
+no line moved; and the three merges, `93fc0bfa3`, `d43cb3661` and
+`fbde20a0e`.
 
 *The cases, on the Radeon RX 9060 XT* (`ripper`), each rule by the build
 tool as it is written, in holds of under ten minutes with the test inside
@@ -36407,33 +36417,33 @@ At the base the build tool had nothing of the two programs to make again
 (1,649 actions found done): none of their inputs differs between the two
 commits.
 
-*NVIDIA.* The unit adds or changes ten sources of
-`//src/apps/hstream-cli`, the package's build file and the documents. 57
-rules of the package name one of the ten, the sides' library among them,
-which the one application links; 56 are AMD-only, which a CUDA build leaves
-out. The 57th is `amd_job_case_test`, the new portable test: its sources are
+*NVIDIA.* The unit adds or changes ten sources of `//src/apps/hstream-cli`,
+the package's build file and the documents. At the unit's own head 57 rules
+of the package name one of the ten, the sides' library among them, which the
+one application links; 56 are AMD-only, which a CUDA build leaves out. The
+57th is `amd_job_case_test`, the new portable test: its sources are
 `AmdJobCases.py`, `AmdJobStandIn.py` and `AmdJobCaseTest.py`, all new, with
-`AmdProgramLifecycleTest.py` and `amd_sides/ArchivePairs.py`, which the
-unit does not change, and its data the exporter and the baseline, which it
-does not change either. In the build file the unit adds one header to the
-sides' list, which AMD-only rules alone read, and its four rules. So no
-rule that a CUDA build had before the unit names a file the unit changes,
-no source or script that such a rule compiled or ran changes, and no pair by
-hash was made, on x86-64 or on the Jetson. What a CUDA build has of the unit
-was asked once, at `301340f94`, on `monster`: the target kinds of the CUDA
+`AmdProgramLifecycleTest.py` and `amd_sides/ArchivePairs.py`, which the unit
+does not change, and its data the exporter and the baseline, which it does
+not change either. In the build file the unit adds one header to the sides'
+list, which AMD-only rules alone read, and its four rules. So no rule that a
+CUDA build had before the unit names a file the unit changes, no source or
+script that such a rule compiled or ran changes, and no pair by hash was
+made, on x86-64 or on the Jetson. What a CUDA build has of the unit was asked
+once, at `301340f94`, on `monster`: the target kinds of the CUDA
 configuration (`scripts/check_target_kinds.py cuda`: 1,565 rules, 1,309 in a
 CUDA build, 255 left out as AMD-only and one by a constraint of its own, no
 problem), and `amd_job_case_test` built and run by the build tool in that
-configuration: passed, 136 cases. On the Jetson the same test was run once
-by `python3`, in a container without a display, on the files of
-`301340f94`: 136 cases, every expectation holds. Nothing is built on the
-board, so its exporter there was the board's installed `hstream-job`, a
-package of master `d82e2ae79`; between that commit and the unit's head no
-line differs in the exporter, in the libraries its rule names or in the
-baseline. The Jetson's kernel has no file of a process's children; the cases
-find what a run left by its session, and read no such file. The target kinds
-of the ROCm configuration were asked at the same commit on `ripper`: 1,565
-rules, 1,204 in a ROCm build and 361 left out as NVIDIA-only, no problem.
+configuration: passed, 136 cases. On the Jetson the same test was run once by
+`python3`, in a container without a display, on the files of `301340f94`: 136
+cases, every expectation holds. Nothing is built on the board, so its
+exporter there was the board's installed `hstream-job`, a package of master
+`d82e2ae79`; between that commit and the unit's head no line differs in the
+exporter, in the libraries its rule names or in the baseline. The Jetson's
+kernel has no file of a process's children; the cases find what a run left by
+its session, and read no such file. The target kinds of the ROCm
+configuration were asked at the same commit on `ripper`: 1,565 rules, 1,204
+in a ROCm build and 361 left out as NVIDIA-only, no problem.
 
 *The start-up's time* is the program's own record of it
 (`HSTREAM_TIMING scope=startup step=process`), read from the cases' logs,
@@ -36443,21 +36453,156 @@ same line without the flag, `bare`'s control by the application, 1001.0 ms.
 The flag costs the start-up one look at the line's words and a second
 reading by the launcher's parser.
 
-*The logs.* Each count above is a line of a log of the unit's evidence.
-The cases: `card-ripper-c1.txt`, `c2.txt`, `c4.txt` and `c5.txt` say each
-hold in a line, `rule-ripper-TAG-PIECE.log` has each hold's account with
-the cases' own lines, and `rule-ripper-TAG-PIECE-launch-*` what each launch
-printed and each comparison's lines. The tests without a device:
-`set-ripper-f3.txt` and `tests-ripper-f3-pN.log`, part 9 the three rules
-started with their own arguments; the kinds, `kinds-ripper-rocm-f3.log`.
-The launcher's files: `ripper-launcher-pair.txt` and the two lists
-`shipped-ripper-rocm-base.sha` and `shipped-ripper-rocm-head.sha`. The CUDA
-build: `kinds-monster-cuda-m1.log` and `twin-monster-cuda-m1.log`. The
-Jetson: `twin-stubby-j1.log`.
+<a id="unit-31g-merge"></a>
+*The merges.* The merge of master `56c6faf8f`, which holds [unit
+31f](#unit-31f-the-player-scan), is `93fc0bfa3`, by hand in six files. In
+`amd_sides/Startup.cpp` the head comment keeps the scan's two lines as item
+13, the exported job is item 14 and "every other launch" item 15;
+`IsAPlaybackLine` takes both units' flags; and two tests of `Playback` are
+written from both units' lines: the first takes the stitched-only job beside
+a scan's line and a materialization's, and a manifest makes the panorama's
+line no line but for the stitched-only job, as it makes a scan's.
+`amd_playing_sides_test` and `one_application_launch_test` have both units'
+rows, the scan's first, the build file both units' rules, and `AGENTS.md` and
+`docs/amd-gpu.md` both units' text. This document and `amd_sides_test` git
+joined. The merged tree differs from master in the fourteen paths in which
+the unit differed from its base.
+
+The two units make one thing together, and the merge adds its rows. Since
+unit 31f every word of a scan's line and of a materialization's is a
+playback's word, so such a line with the job's flag comes to the job's
+question and is refused by the job's name, where before the merge it was
+refused as any other launch. Six rows of `amd_playing_sides_test` and two of
+`one_application_launch_test` hold that, a scan's line without the flag under
+a manifest among them, which is no line; and `amd_job_launch_test` holds the
+words `JobLineRefused` knows a scan and a materialization by to the lists
+`ScanLaunch.h` has for the start-up.
+
+What the merge changes of a job's launch, by its diff. Before the claim: the
+two tests of `Playback` that are written by hand, and unit 31f's questions of
+a scan and of a materialization, each behind a test that is false on a job's
+line. Behind the claim, three functions of unit 31f's that a job's launch
+runs: the record of the graph being made first asks whether the pipeline is a
+scan's, `create_sink_bin` chooses between its refusal, the archives and the
+sinks that discard by the record's kind, and the mask's bin reads its two
+ratios through a function of their own. Each reads as the same decision for a
+graph that plays. So the cases were played once more on that merged tree, on
+the Radeon RX 9060 XT, by the one application with the launcher beside it:
+`bare` and the stitched-only job, five launches in one hold. Each of the
+three comparisons says `equal`, with the encoded pictures and the encoded
+sound the same bytes: `bare`, 89 pictures, against the launcher's control and
+against the application's own, and the stitched-only job, 60 pictures,
+against the stitched archive of Program's line. The four launches that run
+the detector found the one compiled before. No launch printed a `MIOpen
+Error` line, no claim was left, and the game the rule copies from was the
+same 26 files before and after.
+
+On that merged tree, without a device, as above: the package's 97 test rules
+that are neither manual nor NVIDIA's, unit 31f's among them, and
+`//src/apps/hstream-job:job_script_test`: every one passes. Among them
+`amd_playing_sides_test`, 5,092 checks; `amd_job_launch_test`, 180;
+`amd_sides_test`, 363, and `amd_sides_capture_test`, 364;
+`one_application_launch_test`, 875 launches of the built program and no
+failed expectation; `amd_job_case_test`, 136 cases; and `job_script_test`, 45
+tests. The three rules that give their arguments by a loop were started again
+with the arguments their rules give, and pass. The target kinds under ROCm
+there: 1,573 rules, 1,212 in a ROCm build and 361 left out as NVIDIA-only, no
+problem. On `monster`, the target kinds under CUDA: 1,573 rules, 1,310 in a
+CUDA build, 262 left out as AMD-only and one by a constraint of its own, no
+problem, which is unit 31f's eight rules more than at the unit's own head,
+one of them in a CUDA build; and `amd_job_case_test` by the build tool in a
+CUDA build: passed, 136 cases.
+
+The merge of master `281517dae`, which holds [unit
+31d](#unit-31d-both-lifecycle-lists), is `d43cb3661`. That unit changes no
+source of a program: it brings three Python sources of its cases, five rules
+at the end of the package's build file, and its documents. Three files met by
+hand: the build file, where both units' rules stand at the end, `AGENTS.md`
+and this document; `docs/amd-gpu.md` git joined. Between the two masters no
+file differs that a test of the set compiles or that a launch passes, so the
+set and the cases of the first merge stand for the second. What reads the
+merged build file was asked again on the second merged tree: the target kinds
+under ROCm, 1,578 rules, 1,217 in a ROCm build and 361 left out as
+NVIDIA-only, no problem; under CUDA, 1,578 rules, 1,311 in a CUDA build, 266
+left out as AMD-only and one by a constraint of its own, no problem; and
+`amd_job_case_test` by the build tool in a CUDA build: passed, 136 cases.
+
+The merge of master `eb73f9e74`, which holds [unit
+24b](#unit-24b-the-chapters-lengths-read-ahead), is `fbde20a0e`. That unit
+changes a source of the program: where the sources' side has made a bin's
+sources it begins one thread that asks the chapters' lengths ahead of the
+application (`amd_sides/ChapterLengthsAhead.*`), and it ends that reading
+where the sources are released. One file met by hand, `AGENTS.md`, in two
+places; the build file, the rows of `amd_playing_sides_test` and this
+document git joined. On that merged tree the device-free set ran once more:
+96 of the package's 99 test rules that are neither manual nor NVIDIA's, every
+one that links the sides among them and the two that units 31d and 24b
+brought, and `//src/apps/hstream-job:job_script_test`: every one passes.
+Among them `amd_playing_sides_test`, 5,117 checks; `amd_job_launch_test`,
+180; `amd_sides_test`, 363, and `amd_sides_capture_test`, 364;
+`one_application_launch_test`, 875 launches of the built program and no
+failed expectation; `amd_job_case_test`, 136 cases; and `job_script_test`, 45
+tests. The three rules that give their arguments by a loop were started again
+with the arguments their rules give, and pass. The other three rules are
+stand-in twins that link nothing of the sides,
+`amd_pause_commands_case_test`, `amd_seek_case_test` and
+`amd_program_fake_case_test`: they were not run again, and stand by their
+pass on the first merged tree, where their rules and the eleven files those
+name are the same bytes as here (the table below). The target kinds there:
+under ROCm, 1,579 rules, 1,218 in a ROCm build and 361 left out as
+NVIDIA-only, no problem; under CUDA, 1,579 rules, 1,311 in a CUDA build, 267
+left out as AMD-only and one by a constraint of its own, no problem; and
+`amd_job_case_test` by the build tool in a CUDA build: passed, 136 cases. The
+cases were not played again on it. What the reading ahead changes is who
+first asks a chapter's length, and a seek made before a launch's first
+progress record. No case of the job seeks: every run's standard input is
+closed, so no command reaches a launch, and the one thing a case sends is a
+signal to the finalizer once its program has said twenty pairs, with the
+pairs said by then held to a bound and not to a number.
+
+| File of a twin's rule | SHA-256, its first sixteen digits, on both trees |
+| --- | --- |
+| `src/apps/hstream-cli/AmdPauseCommandCases.py` | `b0bda2ecbfd4ce4f` |
+| `src/apps/hstream-cli/AmdPauseCommandsCaseTest.py` | `8531d40a3e71dfe1` |
+| `src/apps/hstream-cli/AmdPauseCommandsStandIn.py` | `5fdc28e869b793c6` |
+| `src/apps/hstream-cli/AmdProgramFakeCaseTest.py` | `291a5bf3d36939b2` |
+| `src/apps/hstream-cli/AmdProgramFakeStandIn.py` | `09bc25d78aed53ef` |
+| `src/apps/hstream-cli/AmdProgramLifecycleTest.py` | `f32634ef65f6539c` |
+| `src/apps/hstream-cli/AmdSeekCaseTest.py` | `3f419b43b23a5c00` |
+| `src/apps/hstream-cli/AmdSeekCases.py` | `469d3b2db53c15dd` |
+| `src/apps/hstream-cli/AmdSeekStandIn.py` | `4a0f4d0e0e59b725` |
+| `src/apps/hstream-cli/amd_sides/CameraRectangles.py` | `0be7f2fd4ce64284` |
+| `src/libs/recording/schema.sql` | `2c9e2fbfadae01be` |
+
+Not made again on a merged tree: the launcher's ten files, since no file that
+the launcher's rules name is among the fourteen paths; and the Jetson's run
+of the twin, whose three sources and what they import are the same bytes.
+
+*The logs.* Each count above is a line of a log of the unit's evidence. The
+cases: `card-ripper-c1.txt`, `c2.txt`, `c4.txt` and `c5.txt` say each hold in
+a line, `rule-ripper-TAG-PIECE.log` has each hold's account with the cases'
+own lines, and `rule-ripper-TAG-PIECE-launch-*` what each launch printed and
+each comparison's lines. The tests without a device: `set-ripper-f3.txt` and
+`tests-ripper-f3-pN.log`, part 9 the three rules started with their own
+arguments; the kinds, `kinds-ripper-rocm-f3.log`. The launcher's files:
+`ripper-launcher-pair.txt` and the two lists `shipped-ripper-rocm-base.sha`
+and `shipped-ripper-rocm-head.sha`. The CUDA build:
+`kinds-monster-cuda-m1.log` and `twin-monster-cuda-m1.log`. The Jetson:
+`twin-stubby-j1.log`. The merges: `merge-93fc0bfa3-cc.diff` and
+`merge-d43cb3661-cc.diff` are what each changed against both of its parents.
+On the first merged tree: `set-ripper-g1.txt`, `tests-ripper-g1-pN.log` and
+`kinds-ripper-rocm-g1.log`, the cases' `card-ripper-c6.txt` and
+`rule-ripper-c6-OM.*`, and `kinds-monster-cuda-m2.log` with
+`twin-monster-cuda-m2.log`. On the second: `kinds-ripper-rocm-g2.log`, and
+`kinds-monster-cuda-m3.log` with `twin-monster-cuda-m3.log`. On the third:
+`merge-fbde20a0e-cc.diff`, `set-ripper-g3.txt`, `tests-ripper-g3-pN.log`,
+`kinds-ripper-rocm-g3.log`, `kinds-monster-cuda-m4.log` with
+`twin-monster-cuda-m4.log`, and the twins' files by hash on both trees,
+`twins-files-93fc0bfa3-fbde20a0e.sha256`.
 
 **What no check holds.**
 
-- The cases ran once, on the Radeon RX 9060 XT. The Radeon 780M was not
+- The cases ran on one Radeon, the RX 9060 XT. The Radeon 780M was not
   asked.
 - The stitched-only job was played with its archive's filter and bitrate
   named by the recipe, as `archives` names them for the launcher's sake. A
@@ -36483,6 +36628,16 @@ Jetson: `twin-stubby-j1.log`.
   change, and no case makes it fail.
 - The other units' case sets and hardware tests were not run against this
   start-up: the unit's check has its own cases alone.
+- On a merged tree the cases were played only as far as `bare` and the
+  stitched-only job, by the one application with the launcher beside it, and
+  on the first merged tree alone: no job was played with the chapters'
+  lengths read ahead. The other ten cases and the launcher's own role were
+  played before the merges, and the launcher's ten files were compared
+  before them.
+- Three stand-in twins of other units (`amd_pause_commands_case_test`,
+  `amd_seek_case_test`, `amd_program_fake_case_test`) were not run on the
+  third merged tree: they link nothing of the sides, and stand by their pass
+  on the first, with the same rules and files.
 - The start-up's time is read from the cases' logs, a launch each: it is no
   counted reading.
 
