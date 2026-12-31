@@ -9842,17 +9842,15 @@ void TheExportedJob(const fs::path& games) {
   setenv("HSTREAM_AMD_PROGRAM_RUNNER", "streaming", 1);
   refused(bare, "a job under a runner's name");
   unsetenv("HSTREAM_AMD_PROGRAM_RUNNER");
-  // A job is played of a game that plays, and of one that is short of its rink mask alone where the mask is
-  // of a selected time, which is made in passes of its own (unit 31j). One that turns the saved output, one
-  // that makes its alignment and one that calibrates in the graph it asks for is refused by the job's name,
-  // with the start-up's few words for what it sees, before every other question of the calibration: the same
-  // line without the flag is its line's own.
+  // A job is played of a game that plays, of one that is short of its rink mask alone where the mask is of
+  // a selected time, which is made in passes of its own, and at a rotation that turns the saved output (unit
+  // 31j). One that makes its alignment and one that calibrates in the graph it asks for is refused by the
+  // job's name, with the start-up's few words for what it sees, before every other question of the
+  // calibration: the same line without the flag is its line's own.
   const std::string calibrates = "an encode job of a game that would be calibrated first: saved (";
   const std::string plays_saved =
       "): a job plays a saved alignment, and makes a rink mask only where it is of a selected time, in passes of "
       "its own";
-  const std::string turns = "an encode job that would turn the saved output: saved (";
-  const std::string at_its_rotation = "): a job plays the saved output at its own rotation";
   const auto not_played = [&](
                               const std::vector<std::string>& line,
                               const std::string& begins,
@@ -9986,14 +9984,49 @@ void TheExportedJob(const fs::path& games) {
     opened(bare, "the job of the game whose settings pace playback, which plays");
     plays(true);
   }
-  // A job that turns the saved output, on either of its lines.
+  // A job that turns the saved output is its line's launch that turns (unit 30c), on either of its lines.
+  // The stitched-only job plays the turned panorama. Program's job makes the turned output's mask in passes
+  // of its own, and its corners are retired with the output they were chosen on: the board the baseline
+  // draws is then asked for at the first picture, and the page there, behind the passes and under an
+  // archive, is refused in the scoreboard's own sentence, with the flag as without it; a detached run, a
+  // run with prompts disabled and a line that hides the board ask nobody and go on.
   {
+    const std::string page_behind =
+        "selecting the scoreboard's corners behind a calibration, with an archive or a preview on the launch: the "
+        "launch draws or reads a scoreboard, and Program of saved would ask for its corners at its first picture "
+        "once the game is calibrated";
     std::vector<std::string> turned = bare;
     turned.push_back("--stitch-rotate-degrees=1.5");
-    not_played(turned, turns, at_its_rotation, "a job that turns the saved output");
+    refused_for(turned, page_behind, "a job that turns the saved output, whose board would be asked for at a page");
+    refused_for(flagless(turned), page_behind, "and the same line without the flag, in the same sentence");
+    for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+      setenv(unattended, "1", 1);
+      opened(turned, std::string("a job that turns the saved output, with nobody to ask: ") + unattended);
+      unsetenv(unattended);
+    }
+    std::vector<std::string> hidden = turned;
+    hidden.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+    opened(hidden, "a job that turns the saved output and hides its board");
+    {
+      // A turn whose mask is of the first frame is made in the graph the job asks for.
+      std::vector<std::string> first_frame = hidden;
+      first_frame.push_back("--options=stitching.rink_mask_frame_time=auto");
+      first_frame.push_back("--start-time=5");
+      not_played(first_frame, calibrates, plays_saved, "a job that turns with a mask of the first frame");
+    }
     turned = stitched_only;
     turned.push_back("--stitch-rotate-degrees=1.5");
-    not_played(turned, turns, at_its_rotation, "the stitched-only job that turns the saved output");
+    opened(turned, "the stitched-only job that turns the saved output");
+    // The stitched archive's filter and bitrate, which a job's recipe names, are lines of the closed table.
+    turned.push_back("--options=pipeline.sink5.interpolation-method=default");
+    turned.push_back("--options=pipeline.sink5.bitrate=40000000");
+    opened(turned, "the stitched-only job that turns, with its archive's filter and bitrate named");
+    turned.push_back("--options=pipeline.sink5.codec=2");
+    refused_for(
+        turned,
+        "calibrating: the launch's options or overlay name pipeline.sink5.codec, and a launch that calibrates saved "
+        "names only the settings its table opens (kOpenCalibrationSettings)",
+        "the stitched-only job that turns and names another key of its archive's sink");
   }
   // A job under the variable of the layout's editor is no line, either of them; the same line without the
   // flag keeps the picture a paused run shows, where the variable names a directory by its absolute path.

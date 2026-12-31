@@ -29,6 +29,13 @@ file gone) has its mask made first, on Program's line, by both programs: the mas
 complete, the mask's file and the frame it was made from are written, and the calibration is complete under
 the owner it had; nothing of it is in an archive.
 
+A launch at a rotation (`--stitch-rotate-degrees`) that is not the one the game's saved output is of turns that
+output, by both programs: the saved rink mask, the stitched still and the scoreboard's corners go, and the
+settings name the turned output. Program's line then makes the turned output's mask first, as above; the
+panorama's line makes none and leaves the game without the three. An archive says the rotation its pictures
+are of. A line that hides the board (`pipeline.hmplaycropper.show-scoreboard=0`) draws and reads none and
+asks for no corners.
+
 A run claims the game while it plays and leaves what a playback writes. It begins at the line's start, or at the
 game's saved one (`playback.start_seconds`), with the first pair at or after it, and plays the line's limit or
 to the recording's end. It asks the model cache its user configuration names for one detector: a miss by the run
@@ -329,7 +336,7 @@ def program(words):
     told = json.loads(os.environ["JOB_STAND_IN"])
     fault, application = told.get("fault"), told["application"]
     game, start, limit, sinks, options, label = None, None, None, None, {}, ""
-    job, stage = False, False
+    job, stage, rotation = False, False, Decimal(0)
     while words:
         word = words.pop(0)
         if word == "-g":
@@ -340,6 +347,8 @@ def program(words):
             limit = Fraction(word.split("=", 1)[1])
         elif word.startswith("--enable-sinks="):
             sinks = word.split("=", 1)[1]
+        elif word.startswith("--stitch-rotate-degrees="):
+            rotation = Decimal(word.split("=", 1)[1])
         elif word.startswith("--output-label="):
             label = word.split("=", 1)[1]
         elif word == "--encode-job":
@@ -450,6 +459,22 @@ def program(words):
     if fault == "stranger":
         (state / "left-behind.txt").write_text("x\n")
 
+    # A launch at another rotation than the game's saved output turns it, by both programs: the saved rink mask,
+    # the stitched still and the scoreboard's corners go, and the settings name the turned output. Program's
+    # line then makes the turned output's mask, below; the panorama's line makes none.
+    saved_text = (state / "config.yaml").read_text()
+    named = re.search(r"^  stitched_output_generation: (.*)$", saved_text, re.M)
+    output = "unturned" if rotation == 0 else "turned by %s" % rotation
+    turns = named is not None and named.group(1) != output and fault != "does_not_turn"
+    if turns:
+        for gone in ("rink_mask_0.png", "s.png"):
+            if (state / gone).exists() and not (fault == "turn_keeps_the_mask" and gone == "rink_mask_0.png"):
+                (state / gone).unlink()
+        saved_text = saved_text.replace(named.group(0), "  stitched_output_generation: " + output)
+        if fault != "turn_keeps_the_corners":
+            saved_text = re.sub(r"^(\s*perspective_polygon:).*$", r"\1 ~", saved_text, flags=re.M)
+        (state / "config.yaml").write_text(saved_text)
+
     # A game short of its rink mask alone, on Program's line: the saved calibration is pending from the mask's
     # stage and the mask's file is gone. Both programs make the mask before the graph that plays, in passes of
     # their own that discard: the mask's stage, started and complete, the mask's file, the frame it was made
@@ -457,7 +482,8 @@ def program(words):
     # has restarted; the launcher that it starts, and that it has.
     saved = calibration_state(state / "config.yaml")
     mask = state / "rink_mask_0.png"
-    if not stage and saved.get("rink_mask_status") == "pending" and not mask.exists() and fault != "makes_no_mask":
+    owed = saved.get("rink_mask_status") == "pending" or turns
+    if not stage and owed and not mask.exists() and fault != "makes_no_mask":
         record = "HSTREAM_CALIBRATION stage=%s status=%s message=%s"
         if fault == "solves_too":
             print(record % ("features", "started", "Finding features"), flush=True)
@@ -476,7 +502,8 @@ def program(words):
             marks = {}
         if fault == "another_owner":
             marks["invalidation_id"] = "another-owner"
-        save_calibration_state(state / "config.yaml", marks)
+        if saved.get("rink_mask_status") == "pending":
+            save_calibration_state(state / "config.yaml", marks)
         print(record % ("rink-mask", "complete", "Ice surface calibration is ready"), flush=True)
         if fault == "mask_twice":
             print(record % ("rink-mask", "complete", "Ice surface calibration is ready"), flush=True)
@@ -532,7 +559,10 @@ def program(words):
     # nought, on an archive of Program's picture; and read there where the line names a layout.
     config = state / "config.yaml"
     corners = None if stage else saved_corners(config)
-    if not stage and corners is None and re.search(r"^\s*perspective_polygon:\s*~\s*$", config.read_text(), re.M):
+    hidden = options.get("pipeline.hmplaycropper.show-scoreboard") == "0"
+    if hidden:
+        corners = None
+    if not stage and not hidden and corners is None and re.search(r"^\s*perspective_polygon:\s*~\s*$", config.read_text(), re.M):
         # Corners nobody has chosen: the first picture is answered by the run's environment.
         detached = os.environ.get("HSTREAM_PROGRAM_BATCH") == "1"
         unasked = os.environ.get("HM_NO_SCOREBOARD") == "1"
@@ -565,7 +595,8 @@ def program(words):
                         1 if fault == "pass_in_the_archive" and not partial else 0),
                     first_ns=times[0] + (1 if fault == "other_pictures" else 0), last_ns=times[pictures - 1],
                     bitrate=bitrate, sound=True, partial=partial, rink_map=panel(kind),
-                    board=board and kind != "stitched" and fault != "draws_no_board")
+                    board=board and kind != "stitched" and fault != "draws_no_board",
+                    rotation=str(Decimal(0) if fault in ("does_not_turn", "archive_unturned") else rotation))
 
     def register(kind, path):
         run = read(manifest)

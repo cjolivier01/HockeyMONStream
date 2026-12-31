@@ -404,10 +404,12 @@
 //    a selected time (unit 31j): the application makes that mask in passes of their own, which have the
 //    sink that discards alone and no audio branch with the flag as without it, and the graph that follows
 //    is the job's own. A managed run that calibrates (item 12) and a launch that turns the saved output
-//    (item 16) go on without the flag. With it no launch has played a job that turns, one that makes its
-//    alignment or one that calibrates in the graph it asks for, and each is refused by the job's name,
-//    behind what the start-up sees of the calibration and before every other question of it, the turn
-//    first (JobNotPlayedYet). The application never takes the settings' pace for a job, so a job whose
+//    (item 16) go on without the flag, and a job at a rotation that turns the saved output is its line's
+//    launch that turns: the stitched-only job plays the turned panorama, and Program's job makes the turned
+//    output's mask in passes. With the flag no launch has played a job that makes its alignment or one
+//    that calibrates in the graph it asks for, and each is refused by the job's name, behind what the
+//    start-up sees of the calibration and before every other question of it (JobNotPlayedYet). The
+//    application never takes the settings' pace for a job, so a job whose
 //    mask is made in the graph it asks for, on a graph the application would keep, is refused first in
 //    item 12's own sentence with the pace read as the line's own word alone. A job under the variable of
 //    the layout's editor is no line.
@@ -1204,23 +1206,23 @@ std::optional<std::string> Playback(
            "launch's: " +
         launch.game + " (" + seen->why + "): the one application does not measure such a game yet";
   }
-  // A job is played of a game that plays, and of a game short of its rink mask alone where the mask is of a
+  // A job is played of a game that plays; of a game short of its rink mask alone where the mask is of a
   // selected time, which the application makes in passes of their own that discard, with the flag as
-  // without it (units 31g and 31j, JobLaunch.h). A managed run that calibrates (unit 30b) and a launch that
-  // turns the saved output (unit 30c) go on without the job's flag. No launch with the flag has played a job
-  // that turns, one that makes its alignment or one that calibrates in the graph it asks for: each is
-  // refused by the job's name, here, before every other question of the calibration, the turn first. One
-  // of them is asked unit 30b's own question before that: a job whose rink mask is made in the graph it
-  // asks for, under its archives, on a graph the application would keep. The application never takes the
-  // settings' pace for a job, so that question reads a job's pace as the line's own word alone
-  // (CalibratingLine::job), and such a job is refused in its sentence whatever the settings pace.
+  // without it; and at a rotation that turns the saved output, as its line turns it (units 31g and 31j,
+  // JobLaunch.h). A managed run that calibrates (unit 30b) goes on without the job's flag. No launch with the
+  // flag has played a job that makes its alignment or one that calibrates in the graph it asks for: each is
+  // refused by the job's name, here, before every other question of the calibration. One of them is asked
+  // unit 30b's own question before that: a job whose rink mask is made in the graph it asks for, under its
+  // archives, on a graph the application would keep. The application never takes the settings' pace for a
+  // job, so that question reads a job's pace as the line's own word alone (CalibratingLine::job), and such
+  // a job is refused in its sentence whatever the settings pace.
   if (job) {
-    if (!seen->turns && !seen->solves && seen->in_its_own_graph)
+    if (!seen->solves && seen->in_its_own_graph)
       if (const auto kept =
               hm::application::amd::OutputsOnAGraphTheCalibrationKeeps(*resolved, calibrating, *seen, true))
         return *kept;
-    if (const auto yet = hm::application::amd::JobNotPlayedYet(
-            launch.game, seen->turns, seen->solves, seen->in_its_own_graph, seen->why))
+    if (const auto yet =
+            hm::application::amd::JobNotPlayedYet(launch.game, seen->solves, seen->in_its_own_graph, seen->why))
       return *yet;
   }
   // A scan reads a saved calibration too, and makes none (unit 31f): where the start-up sees the launch

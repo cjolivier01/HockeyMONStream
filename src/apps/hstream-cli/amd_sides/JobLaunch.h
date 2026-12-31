@@ -199,12 +199,12 @@ std::optional<std::string> JobLineRefused(
     char* argv[],
     const std::function<const char*(const char*)>& variable = {});
 
-// A job is played of a game that plays, and of a game that is short of its rink mask alone where the mask
-// is of a selected time (unit 31j). What a launch with the job's flag does that no launch with it has
-// played, as the words of a refusal; nothing for a launch that neither turns, nor makes its alignment, nor
-// calibrates in the graph it asks for. `game` is the game's name; `turns`, `solves` and `in_its_own_graph`
-// are what the start-up sees of the launch (CalibrationLaunch.h, SeeCalibration; TurnedLaunch.h), `why` its
-// few words for it.
+// A job is played of a game that plays, of a game that is short of its rink mask alone where the mask is of
+// a selected time, and at a rotation that turns the saved output (unit 31j). What a launch with the job's
+// flag does that no launch with it has played, as the words of a refusal; nothing for a launch that neither
+// makes its alignment nor calibrates in the graph it asks for. `game` is the game's name; `solves` and
+// `in_its_own_graph` are what the start-up sees of the launch (CalibrationLaunch.h, SeeCalibration), `why`
+// its few words for it.
 //
 // THE MASK IN PASSES. A rink mask of a selected time is made in passes of their own, before the graph the
 // line asks for (PipelineApp.cpp, `rink_mask_preparation_`). With the flag the application's configurator
@@ -217,10 +217,17 @@ std::optional<std::string> JobLineRefused(
 // is the job's own, of a game that plays. Such a job is played by both roles (the job's case
 // `mask_passes`), and nothing here refuses it.
 //
-// What no launch with the flag has played stays refused by the job's name:
+// THE TURN. A job at a rotation that is not the saved output's is its line's launch that turns (unit 30c,
+// TurnedLaunch.h): the configurator drops the game's saved rink mask, stitched still and scoreboard corners
+// once the game is claimed. The stitched-only job then plays the turned panorama into its archive and
+// leaves the game without the three, as the panorama's line does. Program's job makes the turned output's
+// mask, in passes where it is of a selected time, and plays; its corners are retired, so a board it draws
+// or reads is asked for at its first picture, by the environment the job runs in, and the page there, behind
+// the mask's passes and under an archive, is the scoreboard's own question to refuse (ScoreboardLaunch.h).
+// Both are played by both roles (the job's cases `turned_stitched` and `turned_program`), and nothing here
+// refuses a turn.
 //
-//   "an encode job that would turn the saved output: GAME (WHY): a job plays the saved output at its own
-//   rotation", asked first: a launch that turns writes its game whether it calibrates or not;
+// What no launch with the flag has played stays refused by the job's name:
 //
 //   "an encode job of a game that would be calibrated first: GAME (WHY): a job plays a saved alignment, and
 //   makes a rink mask only where it is of a selected time, in passes of its own", for a launch that makes
@@ -230,7 +237,7 @@ std::optional<std::string> JobLineRefused(
 //   own word alone (CalibratingLine::job), and a graph it would keep under an archive is refused first, in
 //   that question's own sentence (OutputsOnAGraphTheCalibrationKeeps, unit 30b).
 std::optional<std::string> JobNotPlayedYet(
-    const std::string& game, bool turns, bool solves, bool in_its_own_graph, const std::string& why);
+    const std::string& game, bool solves, bool in_its_own_graph, const std::string& why);
 
 struct ProgramLaunch;
 

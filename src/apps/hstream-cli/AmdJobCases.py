@@ -81,6 +81,16 @@ The cases:
                 job says the mask's stage and no other, once, the game has its mask and a complete calibration
                 under the owner it had, its maps are as they were, and the job's 4K copy is the launcher's
                 control's. Between the two runs the case takes the mask out again
+  turned_program  a job at a rotation that is not the saved output's (TURN), its board hidden by the recipe:
+                the launch turns the saved output, as its line does. Both programs make the turned output's
+                rink mask in passes of their own and play: each run says the mask's stage, once, the game's
+                settings name another stitched output than before and its maps are as they were, and the
+                job's 4K copy is the launcher's control's. Between the two runs the case puts the game's
+                saved output back as it was
+  turned_stitched  the stitched-only job at that rotation: the panorama's line makes no mask, so the job plays
+                the turned panorama into its archive and leaves the game without its rink mask, its stitched
+                still and its corners. Its archive is the stitched archive of the launcher's managed run of
+                Program's line at the same rotation, on the game as it was
   direct        the job's line started without the finalizer, which names no manifest
   watch         a job exported with a browser's watch (`--watch-program`)
   prompts       a job exported with its calibration's prompts kept (`--calibration-prompts`), under the
@@ -142,7 +152,8 @@ lifecycle.module = None
 
 CASES = ["bare", "archives", "capture_off", "label", "second_run", "moved", "interrupted", "terminated",
          "stitched_only", "stitched_map", "board_drawn", "board_read", "desktop_recipe", "corners_detached",
-         "corners_unasked", "corners_page", "mask_passes", "direct", "watch", "prompts"]
+         "corners_unasked", "corners_page", "mask_passes", "turned_program", "turned_stitched", "direct", "watch",
+         "prompts"]
 
 # The job's flag, and the one line the exporter writes it on: the control is the script without that line.
 FLAG = "--encode-job"
@@ -233,6 +244,17 @@ MASK_STAGE = "rink-mask"
 # What a launch that makes a rink mask of a selected time leaves in the game beside the mask's file: the frame
 # the mask was made from, kept for the mask a rotation makes again, under this directory.
 MASK_INPUTS = "rink-mask-input/"
+
+# A rotation of the stitched output that is not the reference game's, which is saved unturned: an angle a
+# float holds exactly, as six digits name it. And the word that hides the board: a turn retires the game's
+# saved corners with the output they were chosen on, the four zeros among them, and the board the settings
+# draw would then be asked for at the launch's first picture.
+TURN = "--stitch-rotate-degrees=1.5"
+BOARD_HIDDEN = "--options=pipeline.hmplaycropper.show-scoreboard=0"
+# What of a game's saved state a launch that turns the saved output replaces or removes, and a case puts back
+# between two runs: the settings, the rink mask, the stitched still, and the frames kept for a mask.
+TURNED = ("config.yaml", MASK_FILE, "rink_mask_1.png", "s.png")
+STILL = "s.png"
 
 # Corners nobody has chosen. The shared cropper answers a first picture without corners by its environment:
 # a detached run asks nobody and saves nothing; with prompts disabled the selector saves the four zeros that
@@ -649,6 +671,36 @@ class Case:
         """The corners the copy's settings hold now, or nothing where the key is null."""
         return lifecycle().scoreboard_corners(self.config)
 
+    def keep(self):
+        """Keeps what a launch that turns the saved output replaces or removes of the copy's state (TURNED and
+        the frames kept for a mask), with every file's times. Returns where."""
+        kept = self.directory / ("kept-%d" % len(list(self.directory.glob("kept-*"))))
+        kept.mkdir()
+        for name in TURNED:
+            if (self.state / name).exists():
+                shutil.copy2(self.state / name, kept / name)
+        if (self.state / MASK_INPUTS).is_dir():
+            shutil.copytree(self.state / MASK_INPUTS, kept / MASK_INPUTS, copy_function=shutil.copy2)
+        return kept
+
+    def put_back(self, kept):
+        """Puts what `keep` kept back, each file with its bytes and times, and takes out what was not there:
+        the copy's saved output is the one it had, and what its runs published stays."""
+        for name in TURNED:
+            if (kept / name).exists():
+                shutil.copy2(kept / name, self.state / name)
+            elif (self.state / name).exists():
+                (self.state / name).unlink()
+        if (self.state / MASK_INPUTS).is_dir():
+            shutil.rmtree(self.state / MASK_INPUTS)
+        if (kept / MASK_INPUTS).is_dir():
+            shutil.copytree(kept / MASK_INPUTS, self.state / MASK_INPUTS, copy_function=shutil.copy2)
+
+    def output(self):
+        """The stitched output the copy's settings name (`rink.stitched_output_generation`), as text."""
+        import yaml
+        return str((yaml.safe_load(self.config.read_text()).get("rink") or {}).get("stitched_output_generation"))
+
     def calibration(self):
         """The state the copy's settings save of its calibration (`hstream_ui.stitching_calibration`)."""
         import yaml
@@ -752,15 +804,17 @@ class Case:
         self.leaves |= {new[0].name, PUBLICATION_LOCK}
         return new[0].name, yaml.safe_load(new[0].read_text())
 
-    def close(self, claimed=False, masked=False):
+    def close(self, claimed=False, masked=False, turned=False):
         """What the case's runs left in the game: what a playback writes, the receipts of its runs and the
         publication's lock, and no artifact of the calibration among it. With `masked` the case's runs made
         the rink mask: the mask's file and the frames kept for it are theirs, and nothing else of the
-        calibration. Then the copy goes."""
+        calibration. With `turned` they turned the saved output: the mask, the stitched still and the frames
+        kept for a mask are theirs to replace or remove. Then the copy goes."""
         harness, context = lifecycle(), self.context
         after = harness.saved_state(self.root, context.game)
         changed = sorted(path for path in set(self.before) | set(after) if self.before.get(path) != after.get(path))
-        masks = [path for path in changed if masked and (path == MASK_FILE or (path + "/").startswith(MASK_INPUTS))]
+        masks = [path for path in changed if (masked or turned) and (
+            path == MASK_FILE or (path + "/").startswith(MASK_INPUTS) or (turned and path in TURNED))]
         artifacts = [path for path in changed if path not in masks and (
             path.endswith((".pto", ".tif", ".png")) or path == "stitching_canvas_provenance")]
         assert not artifacts, (self.name, "an artifact of the calibration changed", artifacts)
@@ -1220,7 +1274,7 @@ def refused_case(context, name):
     print(json.dumps(told), flush=True)
 
 
-def stitched_only_case(context, name, mapped=False):
+def stitched_only_case(context, name, mapped=False, turned=False):
     """The stitched archive alone: the exporter writes the panorama's line for it, and the job publishes that
     archive and no recording.
 
@@ -1231,10 +1285,18 @@ def stitched_only_case(context, name, mapped=False):
     With `mapped` the recipe turns the game's rink map on. The job then says of no map that it is unavailable,
     and its archive is held to that stitched archive in everything but its pictures being the same: those are
     held to a floor (MAP_FLOOR, which says what differs in them).
+
+    With `turned` the recipe names a rotation that is not the saved output's, and hides the board, which
+    Program's line would otherwise ask for once the turn has retired the game's corners. Program's line by the
+    launcher turns the saved output and makes the turned output's mask; the case then puts the game's saved
+    output back, and the job turns it again: the panorama's line makes no mask, so the job leaves the game
+    without its rink mask, its stitched still and its corners, and names another stitched output than before.
     """
     stitched = ["--options=pipeline.sink5.interpolation-method=default",
                 "--options=pipeline.sink5.bitrate=%d" % STITCHED_BPS]
-    case = Case(context, name, recipe(context, *stitched, *(MAP_WORDS if mapped else [])))
+    case = Case(context, name, recipe(context, *stitched, *(MAP_WORDS if mapped else []),
+                                      *([TURN, BOARD_HIDDEN] if turned else [])))
+    kept, output = (case.keep(), case.output()) if turned else (None, None)
     frames = math.ceil(PLAYED * context.rate)
     told = dict(case=name, role=context.role)
     answer = context.answers["stitched_only"]
@@ -1258,6 +1320,10 @@ def stitched_only_case(context, name, mapped=False):
             theirs, _, _ = published(case, launched, ["program-4k", "stitched"], True,
                                      " (Program's line, by the launcher)", frames=frames)
             told["program"] = sorted(path.name for path in theirs.values())
+            if turned:
+                assert case.output() != output, (name, "Program's line by the launcher did not turn the saved output")
+                case.put_back(kept)
+                assert case.output() == output, (name, "the game's saved output was not put back")
         job = case.export(context.cli, True, "--enable-sinks", ARCHIVES["stitched"][0])
         ran = case.run([job], True)
         mine, number, _ = published(case, ran, ["stitched"], False, " (the job, by the one application)",
@@ -1267,6 +1333,15 @@ def stitched_only_case(context, name, mapped=False):
         if mapped:
             unavailable = [line for line in ran.printed.splitlines() if MAP_UNAVAILABLE in line]
             assert not unavailable, (name, "the job says that its rink map is unavailable", unavailable[:3])
+        if turned:
+            # The panorama's line that turns: nothing is calibrated, and the game is left without the three.
+            stages = [stage for stage, _ in STAGE.findall(ran.printed) if stage not in ("calibration", "playback-restart")]
+            assert not stages, (name, "the stitched-only job that turns says a stage of a calibration", stages)
+            left = [path for path in (MASK_FILE, STILL) if (case.state / path).exists()]
+            assert not left and case.corners() is None, (
+                name, "what the stitched-only job that turns left of the saved output", left, case.corners())
+            assert case.output() != output, (name, "the job did not turn the saved output", case.output())
+            told["turned"] = True
         if theirs and mapped:
             differ = context.compare(kept_apart(case, "job", mine, ["stitched"]),
                                      kept_apart(case, "program", theirs, ["stitched"]), "stitched", MAP_FLOOR)
@@ -1279,7 +1354,47 @@ def stitched_only_case(context, name, mapped=False):
                                      kept_apart(case, "program", theirs, ["stitched"]), "stitched")
             assert differ is None, (name, "the job's archive is not the stitched archive of Program's line", differ)
             told["equal_to_the_stitched_archive_of_programs_line"] = True
-    told["changed"] = case.close()
+    told["changed"] = case.close(turned=turned)
+    print(json.dumps(told), flush=True)
+
+
+def turned_program_case(context, name):
+    """Program's job at a rotation that is not the saved output's, its board hidden by the recipe: the launch
+    turns the saved output, as its line without the flag does, and makes the turned output's rink mask, which
+    is of a selected time, in passes of its own.
+
+    Each run says the mask's stage, started and complete, once, and no stage of a solve; the game then has a
+    rink mask, its settings name another stitched output than the game had, and its maps are as they were.
+    The control and the job each turn the game as it was: between the two the case puts the saved output
+    back. The job's archive is the launcher's control's.
+    """
+    case = Case(context, name, recipe(context, TURN, BOARD_HIDDEN))
+    kept, output = case.keep(), case.output()
+    maps = {path: told for path, told in case.before.items() if path.startswith("mapping_") or path.endswith(".pto")}
+    outputs = []
+
+    def after(ran, what, operator):
+        stages = STAGE.findall(ran.printed)
+        said = [(stage, status) for stage, status in stages if stage not in ("calibration", "playback-restart")]
+        assert said and {stage for stage, _ in said} == {MASK_STAGE}, (
+            name + what, "the stages the run says of its calibration", stages)
+        assert [status for _, status in said].count("complete") == 1 and said[-1][1] == "complete", (
+            name + what, "the mask's stage is complete once, at its end", said)
+        assert (case.state / MASK_FILE).is_file() and (case.state / MASK_FILE).stat().st_size > 0, (
+            name + what, "the game has no rink mask")
+        assert case.output() != output, (name + what, "the run did not turn the saved output", case.output())
+        now = lifecycle().saved_state(case.root, context.game)
+        moved = sorted(path for path in maps if now.get(path) != maps[path])
+        assert not moved, (name + what, "the run replaced the alignment's files", moved)
+        outputs.append(case.output())
+
+    def between():
+        case.put_back(kept)
+        assert case.output() == output, (name, "the game's saved output was not put back")
+
+    told = played(case, frames=math.ceil(PLAYED * context.rate), after=after, between=between)
+    told.update(same_output=len(set(outputs)) == 1, corners=case.corners())
+    told["changed"] = case.close(turned=True)
     print(json.dumps(told), flush=True)
 
 
@@ -1402,8 +1517,10 @@ def play_case(context, name):
         moved_case(context, name)
     elif name in ("interrupted", "terminated"):
         stopped_case(context, name)
-    elif name in ("stitched_only", "stitched_map"):
-        stitched_only_case(context, name, mapped=name == "stitched_map")
+    elif name in ("stitched_only", "stitched_map", "turned_stitched"):
+        stitched_only_case(context, name, mapped=name == "stitched_map", turned=name == "turned_stitched")
+    elif name == "turned_program":
+        turned_program_case(context, name)
     elif name in ("board_drawn", "board_read"):
         board_case(context, name)
     elif name == "desktop_recipe":

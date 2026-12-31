@@ -106,6 +106,11 @@ namespace hm::application::amd {
 // (configure_rink_mask_preparation_pipeline, down to use_only_fake_sink), and PipelinesOf shapes a pass
 // so. In the graph that plays it is the setting it is on a line that plays, and the sinks' side is asked
 // for the instance's audio there (ArchiveLaunch.h). The job's case `mask_passes` is its launch for real.
+// With it stand the stitched archive's filter and bitrate, two settings of that archive's own sink that a
+// job's recipe names (a job that turns the saved output writes its game, so its line is held to this
+// table): a pass has that sink switched off, and the graph that plays is asked for the archive's settings
+// by the archives' own question before the claim, on a line that calibrates or turns as on one that plays
+// (ProgramArchivesNotWritten). The job's cases `turned_stitched` and `turned_program` are their launches.
 //
 // The nine after it are what the Stitching Experiments dialog names on the line of a candidate's solve
 // beside its count (unit 30e; StitchingExperimentDialog.cpp, base_arguments). Six are constants of the
@@ -156,6 +161,11 @@ inline constexpr OpenSetting kOpenCalibrationSettings[] = {
     {"pipeline.hmaudio.enable",
      "the switch of the recorded sound, which the exported job's line names: a calibration's pass has no audio "
      "branch whatever it says, and the graph that plays takes it as a line that plays does"},
+    {"pipeline.sink5.interpolation-method",
+     "the stitched archive's resize filter, which a job's recipe names for the AMD launcher's sake: the "
+     "archives' own question reads it before the claim (ArchiveLaunch.h)"},
+    {"pipeline.sink5.bitrate",
+     "the stitched archive's bitrate, which a job's recipe names beside its filter: read by the same question"},
 };
 
 // A setting the desktop writes at one value itself, and that value as its source has it. The six are one

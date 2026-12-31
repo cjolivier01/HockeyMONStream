@@ -332,8 +332,11 @@ void TheTable() {
       "runtime.amd.model_cache.directory",
       "pipeline.hmaudio.alsa-dest-device",
       "hstream_ui.job.capture_telemetry",
-      // The switch of the recorded sound, which the exported job's line names (unit 31j).
-      "pipeline.hmaudio.enable"};
+      // The switch of the recorded sound, which the exported job's line names, and the stitched archive's
+      // filter and bitrate, which a job's recipe names (unit 31j).
+      "pipeline.hmaudio.enable",
+      "pipeline.sink5.interpolation-method",
+      "pipeline.sink5.bitrate"};
   // The two settings the rotation's option writes (unit 30c): of the calibration's own settings, and open
   // on a playback's line too, which names the rotation by every spelling its table has.
   const std::set<std::string> rotations(
@@ -357,7 +360,7 @@ void TheTable() {
     Expect(std::string(open.why).size() > 10, key + " says why it is open");
     Expect(
         calibrations.count(key) + others.count(key) + rotations.count(key) + dialogs.count(key) == 1,
-        key + " is one of the twenty-six");
+        key + " is one of the twenty-eight");
     // The closed table of a launch that calibrates, and the wider rule of a line that plays.
     Expect(amd::CalibrationMayName(key), "a launch that calibrates may name " + key);
     // The table names leaves: a key below one of its keys is none of it, and neither is a key that only
@@ -1968,6 +1971,8 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             "pipeline.hmaudio.alsa-dest-device=hstream_null",
             "pipeline.hmaudio.enable=0",
             "pipeline.hmaudio.enable=1",
+            "pipeline.sink5.interpolation-method=default",
+            "pipeline.sink5.bitrate=40000000",
             "stitching.control_point_filtering.epipolar_ransac=false",
             "stitching.calibration_frame_count=2",
             "stitching.max_output_width=2048",

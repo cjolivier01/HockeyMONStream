@@ -134,7 +134,7 @@ def main(arguments):
             "      - --start-time=00:00:01\n    capture_telemetry: true\n"
             "  stitching_calibration:\n    status: complete\n    rink_mask_status: complete\n"
             "    invalidation_id: the-twins-calibration\n"
-            "rink:\n  mask_frame:\n    selection: -00:00:01\n"
+            "rink:\n  mask_frame:\n    selection: -00:00:01\n  stitched_output_generation: unturned\n"
             "  scoreboard:\n    perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]\n"
             "playback:\n  start_seconds: 1\n")
         for name in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1", ".manifest.lock",
@@ -190,7 +190,7 @@ def main(arguments):
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
             accepted(case, True, "the one application held to the launcher", launcher=True)
-        expect(len(module.CASES) == 20, "twenty cases")
+        expect(len(module.CASES) == 22, "twenty-two cases")
 
         both = (False, True)
         status, claim, process = ("the finalizer's status",), ("claimed",), ("a process is left",)
@@ -289,6 +289,21 @@ def main(arguments):
                 ("pass_in_the_archive", "mask_passes", both, ("the archive's pictures",)),
                 ("launcher_plays_the_job", "mask_passes", (False,), status),
                 ("refuses_the_mask_job", "mask_passes", (True,), status),
+                # A job that turns the saved output. Program's: a program that does not turn, one that turns
+                # and makes no mask, one that says the mask complete twice, one that replaces a map. The
+                # stitched-only job's: one that does not turn, one that leaves the mask, one that leaves
+                # the corners, and the launcher's two answers.
+                ("does_not_turn", "turned_program", both, ("the stages the run says of its calibration",)),
+                ("makes_no_mask", "turned_program", both, ("the stages the run says of its calibration",)),
+                ("mask_twice", "turned_program", both, ("the mask's stage is complete once",)),
+                ("replaces_the_maps", "turned_program", both, ("the run replaced the alignment's files",)),
+                ("launcher_plays_the_job", "turned_program", (False,), status),
+                ("does_not_turn", "turned_stitched", (True,), ("what the stitched-only job that turns left",)),
+                ("turn_keeps_the_mask", "turned_stitched", (True,), ("what the stitched-only job that turns left",)),
+                ("turn_keeps_the_corners", "turned_stitched", (True,),
+                 ("what the stitched-only job that turns left",)),
+                ("launcher_plays_the_job", "turned_stitched", (False,), ("the program's words",)),
+                ("launcher_plays_the_panorama", "turned_stitched", (False,), status),
                 # A job that is stopped: each program's own answer.
                 ("launcher_completes", "terminated", (False,), ("the working archive",)),
                 ("cancel_keeps_claim", "terminated", (False,), ("the game's claim",)),
@@ -389,6 +404,17 @@ def main(arguments):
                 launcher=True, launcher_fault="another_owner")
         refused("replaces_the_maps", "mask_passes", True, "the run replaced the alignment's files",
                 "the job, by the one application", launcher=True)
+        # A job that turns, beside the launcher: a program that plays the saved output unturned, whichever of
+        # the two; an archive of another rotation than the control's; and the launcher's Program line that
+        # does not turn, which the stitched-only job's case holds before it puts the saved output back.
+        refused(None, "turned_program", True, stages, "the control, by the launcher", launcher=True,
+                launcher_fault="does_not_turn")
+        refused("does_not_turn", "turned_program", True, stages, "the job, by the one application", launcher=True)
+        refused("archive_unturned", "turned_program", True, controls, "rotation", launcher=True)
+        refused(None, "turned_stitched", True, "Program's line by the launcher did not turn the saved output",
+                launcher=True, launcher_fault="does_not_turn")
+        refused("archive_unturned", "turned_stitched", True,
+                "the job's archive is not the stitched archive of Program's line", "rotation", launcher=True)
 
         try:
             module.play_case(module.Context("/no/such/program", False, "twin", START, scratch / "none", rate=RATE),

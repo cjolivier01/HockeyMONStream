@@ -219,8 +219,11 @@ JOB_CALIBRATES = ("an encode job of a game that would be calibrated first: game 
 JOB_UNDER_A_PROMPT = ("calibrating with a prompt in a managed run: game would be calibrated before the run that is "
                       "published (the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks "
                       "for its review (rink.mask_frame.manually_reviewed)) and asked its operator's answer there")
-JOB_TURNS = ("an encode job that would turn the saved output: game (", "): a job plays the saved output at its own "
-             "rotation")
+# A job that turns the saved output is its line's launch that turns (unit 31j): Program's job, whose corners the
+# turn retires, would ask for them at a page behind the mask's passes, under its archive.
+JOB_TURNS_TO_A_PAGE = ("selecting the scoreboard's corners behind a calibration, with an archive or a preview on the "
+                       "launch: the launch draws or reads a scoreboard, and Program of game would ask for its "
+                       "corners at its first picture once the game is calibrated")
 # Hugin's tools, each named by its variable as a program every host has: a launch the start-up sees solving is
 # asked for the tools a solve runs, and this test does not depend on Hugin being installed.
 TOOLS = {name: "/bin/true" for name in ("HM_PTO_GEN", "HM_AUTOOPTIMISER", "HM_PANO_MODIFY", "HM_PANO_TRAFO",
@@ -2314,13 +2317,15 @@ def main():
                 "a job with a forced calibration", running, **under)
     job_refused([*stitched_only, "--force-reconfigure"], JOB_CALIBRATES % "--force-reconfigure",
                 "the stitched-only job with a forced calibration", running, **under)
-    for line, name in ((job, "a job that turns the saved output"),
-                       (stitched_only, "the stitched-only job that turns the saved output")):
-        run = launch(*line, "--stitch-rotate-degrees=1.5", game=running, **under)
-        begins, ends = (refusal("hm::application::StartUp", JOB_TURNS[0] + "\0" + JOB_TURNS[1]).split("\0"))
-        expect((run.status, run.out, run.made, run.notes, run.diagnostics) == (78, "", [], [], 0) and
-               run.err.startswith(begins) and run.err.endswith(ends) and len(run.err) > len(begins) + len(ends),
-               f"{name}: {run.status} {run.err!r} {run.made}")
+    # A job that turns the saved output is its line's launch that turns. Program's job would ask for its
+    # board's corners at a page behind the mask's passes, under its archive: the scoreboard's own refusal. The
+    # stitched-only job goes on and needs a device; here it also names a key the closed table does not open.
+    job_refused([*job, "--stitch-rotate-degrees=1.5"], JOB_TURNS_TO_A_PAGE,
+                "a job that turns the saved output, whose board would be asked for at a page", running, **under)
+    job_refused([*stitched_only, "--stitch-rotate-degrees=1.5", "--options=pipeline.sink5.codec=2"],
+                "calibrating: the launch's options or overlay name pipeline.sink5.codec, and a launch that "
+                "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+                "the stitched-only job that turns the saved output, with a key outside the table", running, **under)
     # A job under the variable of the layout's editor is no line, either of them.
     refused_at_the_start(job, game=running, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="/tmp", **under)
     refused_at_the_start(stitched_only, game=running, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="/tmp", **under)
