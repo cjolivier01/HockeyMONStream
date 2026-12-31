@@ -1424,6 +1424,31 @@ void TestTheWatch() {
       const int looks = program.controls->readies - before;
       Expect(looks <= 5, "it looks once in its period, however often it was armed: " + std::to_string(looks));
     }
+    // Two channels owe their answers at once, which the application's one selection never makes: a turn
+    // looks at every channel it was given, so the second is answered while the first still owes.
+    {
+      PreviewWatch both(context, 5);
+      both.Add(program.element);
+      both.Add(stitched.element);
+      program.controls->ready = false;
+      stitched.controls->ready = true;
+      PreviewChannelRoute(program.element).prepare(12);
+      PreviewChannelRoute(stitched.element).prepare(13);
+      (void)records.Take();
+      Turn(context, 60);
+      Expect(both.Standing(), "the watch stands while the first of two channels owes");
+      Expect(
+          records.Take() == std::vector<std::string>{Ready("stitched", 13, "1192x670")},
+          "a turn looks at every channel: the second is answered while the first still owes");
+      program.controls->ready = true;
+      Expect(
+          Until([&] {
+            g_main_context_iteration(context, FALSE);
+            return !both.Standing();
+          }),
+          "and the watch goes with the first one's answer");
+      Expect(records.Take() == std::vector<std::string>{Ready("program", 12, "1192x670")}, "which is said too");
+    }
     owner.forget_routes();
   }
   // Nothing of a watch is left on the context.
@@ -1898,6 +1923,17 @@ void TestBeforeAnOutputIsOpen() {
   Expect(
       !PreviewChannelRoute(refusing.element).active(),
       "an output that refuses to be shown leaves its channel inactive");
+  // One that has taken pictures when its channel is shown from the start is shown from the channel's next
+  // picture, as any selection counts: the pictures it has taken stay as they were.
+  Lent counted(Camera(0), &records);
+  counted.Open();
+  counted.taken(0, 1000);
+  counted.taken(1, 1100);
+  counted.controls->Clear();
+  ShowPreviewChannelFromTheStart(counted.element, 6);
+  Expect(
+      counted.controls->Calls() == std::vector<std::string>{"visible 1 101"},
+      "an output that has taken pictures is shown from the one after them: " + Joined(counted.controls->Calls()));
   owner.forget_routes();
 }
 
@@ -1976,6 +2012,23 @@ void TestAnOutputThatCannotBeOpened(bool none) {
   Expect(paused.ok() && *paused, "a pause of the process is made, with nothing of its own to pause");
   const auto resumed = PausePreviewChannel(graph.channel, false);
   Expect(resumed.ok() && *resumed, "and its resume");
+  // The layers it is asked for are kept and read back, as before an output opens: the application sets a
+  // selection on every channel's sink or on none (PipelineApp.cpp, apply_preview_overlay_state), and a
+  // channel that shows nothing has nothing of it to refuse.
+  Set(graph.channel, true, false, true);
+  Expect(Are(graph.channel, true, false, true), "the layers set on a failed channel read back as they were set");
+  Set(graph.channel, false, false, false);
+  Expect(Are(graph.channel, false, false, false), "and so do none");
+  // Behind a seek's beginning a capture of it says so at once: nothing takes a picture of the new place,
+  // so there is none to wait for.
+  Expect(BeginPreviewChannelSeek(graph.channel, 41).ok(), "a seek begins across a failed channel");
+  const gint64 asked_at = g_get_monotonic_time();
+  const auto behind = CapturePreviewChannel(graph.channel, 100, 5 * GST_SECOND);
+  const gint64 answered_after = (g_get_monotonic_time() - asked_at) / 1000;
+  Expect(
+      !behind.ok() && behind.status().message().find("The preview has failed") == 0 && answered_after < 1000,
+      "a capture of it behind a seek's beginning says at once that the preview has failed: after " +
+          std::to_string(answered_after) + " ms, " + behind.status().ToString());
   gst_element_set_state(graph.pipeline, GST_STATE_NULL);
   const auto drawn = PreviewChannelDrawn(graph.channel);
   Expect(drawn && drawn->pictures == 0 && drawn->cleared == 0, "it drew nothing");
@@ -2323,6 +2376,61 @@ void TestAPausedPipeline() {
     Expect(
         graph.controls->Calls() == std::vector<std::string>{"cancel"},
         "a pipeline that goes down pauses no output: " + Joined(graph.controls->Calls()));
+  }
+  {
+    // The order at the element's own change of state: the output is paused before the element's children
+    // are, so that its clock stands still from the picture it has, and goes on only once they play again.
+    Graph graph;
+    graph.Play();
+    graph.Push();
+    Expect(Until([&] { return graph.controls->pictures == 1; }), "the output stands and has a picture");
+    GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+    Expect(handoff != nullptr, "the sink the channel's output reads from");
+    if (handoff) {
+      std::string at_the_pause, at_the_resume;
+      {
+        std::lock_guard<std::mutex> lock(graph.controls->mutex);
+        graph.controls->when_paused = [&](bool paused) {
+          (paused ? at_the_pause : at_the_resume) = gst_element_state_get_name(GST_STATE(handoff));
+        };
+      }
+      Expect(waits(graph) && plays(graph), "the pipeline waits and plays");
+      {
+        std::lock_guard<std::mutex> lock(graph.controls->mutex);
+        graph.controls->when_paused = nullptr;
+      }
+      Expect(
+          at_the_pause == "PLAYING",
+          "the output is paused while the element's children still play: its sink was in " + at_the_pause);
+      Expect(at_the_resume == "PLAYING", "and goes on only once they play again: its sink was in " + at_the_resume);
+      gst_object_unref(handoff);
+    }
+  }
+  {
+    // A channel below its pipeline's own level, as the render sink's stands in the sinks' bins: what it
+    // follows is its pipeline, not the bin it stands in. A pipeline that waits pauses its output; one on its
+    // way down pauses none, though the bin around the channel is asked for PAUSED on that way.
+    Records records;
+    Lent program(kProgram, &records);
+    GstElement* pipeline = gst_pipeline_new("below");
+    GstElement* around = gst_bin_new("sink_bin");
+    gst_bin_add(GST_BIN(around), program.element);
+    gst_bin_add(GST_BIN(pipeline), around);
+    const auto to = [&](GstState state) { return gst_element_set_state(pipeline, state) != GST_STATE_CHANGE_FAILURE; };
+    Expect(to(GST_STATE_PLAYING), "a pipeline with a channel inside a bin plays");
+    program.Open();
+    program.controls->Clear();
+    Expect(to(GST_STATE_PAUSED) && to(GST_STATE_PLAYING), "the pipeline waits and plays");
+    Expect(
+        program.controls->Calls() == (std::vector<std::string>{"paused 1", "paused 0"}),
+        "a channel inside a bin follows its pipeline's wait: " + Joined(program.controls->Calls()));
+    program.controls->Clear();
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    Expect(
+        program.controls->Calls().empty(),
+        "and a pipeline on its way down pauses no output of a channel inside a bin: " +
+            Joined(program.controls->Calls()));
+    gst_object_unref(pipeline);
   }
   {
     // An output that cannot be paused with its pipeline: an error of the element, in the output's name. An
@@ -3634,6 +3742,140 @@ void TestTheEndSaidAgainAfterAWait() {
   Expect(finishes() == 1, "going down, the output is let finish, once: " + Joined(graph.controls->Calls()));
 }
 
+// A pause of the process that meets an output behind its stream's end (unit 28b). An output that has read
+// its end draws what it holds on its own thread, each picture against a deadline of its own, and answers a
+// pause that it has nothing to pause. A process stopped through that would run the deadline out: the pause
+// waits until the output has drawn all it was given, as the sinks' bin waits for an output that is being
+// finished. Going down afterwards, the output is not asked to finish a second time.
+void TestAPauseBehindTheEnd() {
+  Graph graph;
+  std::mutex gate;
+  std::condition_variable turned;
+  bool at_the_end = false, drawn = false;
+  {
+    std::lock_guard<std::mutex> lock(graph.controls->mutex);
+    graph.controls->when_at_end = [&] {
+      std::unique_lock<std::mutex> held(gate);
+      at_the_end = true;
+      turned.notify_all();
+      turned.wait(held, [&] { return drawn; });
+    };
+  }
+  graph.Play();
+  graph.Push(2);
+  Expect(Until([&] { return graph.controls->pictures == 2; }), "two pictures are taken");
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end reaches the pipeline");
+  {
+    std::unique_lock<std::mutex> held(gate);
+    turned.wait(held, [&] { return at_the_end; });
+  }
+  // As an output that has read its end answers a pause: it has nothing to pause.
+  graph.controls->paused = false;
+  graph.controls->Clear();
+  std::atomic<bool> answered{false};
+  absl::StatusOr<bool> paused = false;
+  std::thread pauser([&] {
+    paused = PausePreviewChannel(graph.channel, true);
+    answered = true;
+  });
+  g_usleep(300 * G_TIME_SPAN_MILLISECOND);
+  Expect(!answered, "a pause of the process waits for an output that draws what it holds behind its end");
+  {
+    std::lock_guard<std::mutex> held(gate);
+    drawn = true;
+  }
+  turned.notify_all();
+  pauser.join();
+  Expect(paused.ok() && *paused, "and is made once the output has drawn all it was given");
+  Expect(
+      graph.controls->Calls() == (std::vector<std::string>{"paused 1", "finish"}),
+      "the output was asked to pause, and then let finish: " + Joined(graph.controls->Calls()));
+  const auto resumed = PausePreviewChannel(graph.channel, false);
+  Expect(resumed.ok() && *resumed, "the resume");
+  Expect(
+      graph.controls->Calls() == (std::vector<std::string>{"paused 1", "finish"}),
+      "an output that had nothing to pause is not resumed: " + Joined(graph.controls->Calls()));
+  // A second pause finds an output that has finished: it is asked to pause, and is not let finish again.
+  const auto second = PausePreviewChannel(graph.channel, true);
+  Expect(
+      second.ok() && *second && graph.controls->Calls() == (std::vector<std::string>{"paused 1", "finish", "paused 1"}),
+      "a second pause does not let a finished output finish again: " + Joined(graph.controls->Calls()));
+  (void)PausePreviewChannel(graph.channel, false);
+  graph.controls->drawn = PreviewDraws{2, 0, 2};
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(
+      graph.controls->Calls() == (std::vector<std::string>{"paused 1", "finish", "paused 1"}),
+      "going down, an output a pause let finish is not asked again, and is not given up: " +
+          Joined(graph.controls->Calls()));
+  const auto kept = PreviewChannelDrawn(graph.channel);
+  Expect(kept && kept->pictures == 2, "what it drew is kept");
+
+  // An output that has nothing to pause and no end behind it is not waited for: the pause is made at once.
+  // Asked on a thread of the test's: a pause that waited here would wait for an end that is not coming, and
+  // the test says so and lets the stream end.
+  Graph playing;
+  playing.Play();
+  playing.Push();
+  Expect(Until([&] { return playing.controls->pictures == 1; }), "an output stands and has a picture");
+  playing.controls->paused = false;
+  playing.controls->Clear();
+  std::atomic<bool> made{false};
+  absl::StatusOr<bool> at_once = false;
+  std::thread asking([&] {
+    at_once = PausePreviewChannel(playing.channel, true);
+    made = true;
+  });
+  const bool returned = Until([&] { return made.load(); }, 3000);
+  Expect(returned, "a pause does not wait for an output that has nothing to pause and no end behind it");
+  if (!returned)
+    playing.End();
+  asking.join();
+  Expect(
+      at_once.ok() && *at_once && playing.controls->Calls() == std::vector<std::string>{"paused 1"},
+      "and such an output is not asked to finish: " + Joined(playing.controls->Calls()));
+}
+
+// What a channel keeps of an output that is let finish is what the output says once it has finished: its
+// last pictures are drawn while it finishes, and a selection that waited for one of them is answered by the
+// look that follows.
+void TestTheEndKeptOnceTheOutputHasFinished() {
+  Graph graph;
+  RouteOwner owner;
+  owner.initialize_selection("stitched", 1);
+  owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+  ShowPreviewChannelFromTheStart(graph.channel, 1);
+  owner.reconcile_selection();
+  graph.Play();
+  Expect(owner.select_current("stitched", 2, {}).reason == "GPU preview branch re-armed", "the channel is armed");
+  graph.Push(3);
+  Expect(Until([&] { return graph.controls->pictures == 3; }), "three pictures are taken");
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end reaches the pipeline");
+  {
+    // The window has drawn one picture, and none of the selection, until the output finishes: the last two
+    // are drawn while it does.
+    std::lock_guard<std::mutex> lock(graph.controls->mutex);
+    graph.controls->drawn = PreviewDraws{1, 0, 1};
+    graph.controls->ready = false;
+    graph.controls->when_finished = [&] {
+      std::lock_guard<std::mutex> held(graph.controls->mutex);
+      graph.controls->drawn = PreviewDraws{3, 0, 3};
+      graph.controls->ready = true;
+    };
+  }
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  const auto drawn = PreviewChannelDrawn(graph.channel);
+  Expect(
+      drawn && drawn->pictures == 3,
+      "what the window drew is kept once the output has finished: " +
+          (drawn ? std::to_string(drawn->pictures) : std::string("nothing")));
+  Expect(
+      graph.records.Take() == std::vector<std::string>{Ready("stitched", 2, "1192x670")},
+      "and the selection that waited for a last picture is answered by what the finished output says");
+  owner.forget_routes();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3683,6 +3925,8 @@ int main(int argc, char** argv) {
   TestTheStitchedMonitorsChannel();
   TestAnOpeningThatFailsBesideABranch();
   TestTheEndSaidAgainAfterAWait();
+  TestAPauseBehindTheEnd();
+  TestTheEndKeptOnceTheOutputHasFinished();
   Expect(refused == 0, "no call of GLib's or GStreamer's was refused: " + std::to_string(refused.load()));
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

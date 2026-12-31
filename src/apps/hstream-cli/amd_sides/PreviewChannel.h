@@ -63,8 +63,10 @@
 // that the branch holds nobody up and the run still ends with its stream. Nothing more is asked of the
 // element an output would have read: an opener that fails on a thread of its own, as the AMD launcher's
 // does, has ended that element, and an ended one refuses every picture and the stream's end
-// (program/ProgramHandoffSink.h). The element's name has `gpu_preview` in it: the application's bus handlers
-// tell by that that an error is a preview's own and leave the run alone.
+// (program/ProgramHandoffSink.h). Such a channel keeps the layers it is asked for and reads them back, as
+// one does before its output opens, and a capture of it says at once that the preview has failed. The
+// element's name has `gpu_preview` in it: the application's bus handlers tell by that that an error is a
+// preview's own and leave the run alone.
 //
 // Going down, the element lets its output finish only where the sink the output reads from has handed it
 // the stream's end, which the element learns from that sink's own end-of-stream message. The output then
@@ -98,7 +100,9 @@
 // any other's, and lets it go on when the pipeline plays again. A pipeline on its way down passes through
 // PAUSED as well and pauses nothing: its next step gives the outputs up. An output that opens while
 // something holds is not asked to pause: it has no picture yet, and its clock has not started. One
-// function of the channel asks the output, for both and for every channel.
+// function of the channel asks the output, for both and for every channel. A pause of the process that finds
+// the channel's own output behind its stream's end, with nothing to pause, waits until that output has drawn
+// what it holds: it draws each picture against a deadline of its own, which a stopped process would run out.
 //
 // A seek (RunSeek.h, unit 29) replaces the sources under a pipeline that stays, and every channel stays
 // with it. Before the graph is flushed the output behind each channel begins the seek
@@ -250,7 +254,8 @@ struct PreviewChannelCapture {
 };
 // Not found where the channel has no output yet or shows no picture; the output's own words otherwise.
 // Behind a seek the window has nothing of the new place until the channel's output has taken a picture
-// there: a capture that comes before that waits for the picture, for at most `wait`, and then asks.
+// there: a capture that comes before that waits for the picture, for at most `wait`, and then asks. A
+// channel whose output could not be opened takes no picture: its capture does not wait.
 absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(
     GstElement* channel,
     size_t maximum_bytes,
@@ -304,6 +309,8 @@ absl::StatusOr<bool> SetPreviewChannelWindow(GstElement* channel, uintptr_t wind
 // The process is about to be stopped (`paused`), or goes on: the channel's output is paused behind the
 // picture it has, and no output opens until the resume. True where a pause is made and a resume owed;
 // false for a channel that has gone down. The output's own status where it could not be paused or resumed.
+// An output that had nothing to pause and has been handed its stream's end is let finish before the pause
+// is answered.
 absl::StatusOr<bool> PausePreviewChannel(GstElement* channel, bool paused);
 
 // The process's pause for the output that is lent to Program's channel, which its lender asks in the place

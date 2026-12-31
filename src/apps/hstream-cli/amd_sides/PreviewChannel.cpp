@@ -42,8 +42,12 @@ class Unopened final : public PreviewOutput {
   absl::Status Failure() override {
     return why_;
   }
+  // It draws nothing, so it has nothing of the layers to refuse: the channel keeps what it was asked for,
+  // and whoever set the layers reads them back. The application sets a selection on every channel's sink or
+  // on none (PipelineApp.cpp, apply_preview_overlay_state): a refusal here would take the selection from
+  // Program's preview as well.
   absl::Status SetLayers(bool, bool, const PreviewRinkMask*, const std::string&) override {
-    return Refusal();
+    return absl::OkStatus();
   }
   absl::StatusOr<hm::program::PreviewFrameCapture> Capture(size_t, std::optional<hm::preview::CaptureMetadata>*)
       override {
@@ -253,7 +257,10 @@ class Channel {
     // read behind the letting go, and the picture it waits for is on its way. Played on a Radeon by the
     // capture's test (AmdPreviewCaptureTest.py, `capture_behind_seek_ns`): a capture sent with a seek is
     // made, of the new place, within a second of its timeline's start.
-    if (Output()) {
+    //
+    // A channel whose output could not be opened takes no picture, of the new place or of any: its capture
+    // has none to wait for, and says at once that the preview has failed.
+    if (Output() && !Unread()) {
       const gint64 until = g_get_monotonic_time() + static_cast<gint64>(wait / GST_USECOND);
       while (awaited_.load() && g_get_monotonic_time() < until)
         g_usleep(2 * G_TIME_SPAN_MILLISECOND);
@@ -357,6 +364,12 @@ class Channel {
     const absl::StatusOr<bool> held = HoldOutput(PausedFor::kProcess, true);
     if (!held.ok())
       return held.status();
+    // An output that had nothing to pause where its sink has handed it the stream's end has read that end:
+    // it draws what it holds on its own thread, each picture against a deadline of its own, which a stopped
+    // process would run out. It is waited for, as the sinks' bin waits for an output that is being finished
+    // when a pause comes (ArchiveSinks.cpp, Pause): nothing of it is left then that a stop could meet.
+    if (!*held)
+      FinishBehindTheEnd();
     return true;
   }
 
@@ -644,7 +657,8 @@ class Channel {
     PreviewOutput* output = owned_.get();
     if (!output)
       return;
-    if (finish)
+    // One that a pause of the process waited for has finished already (FinishBehindTheEnd).
+    if (finish && !finished_)
       (void)output->Finish();
     KeepTheEnd(output, finish);
     if (!finish)
@@ -716,6 +730,23 @@ class Channel {
   PreviewOutput* Output() {
     std::lock_guard<std::mutex> lock(mutex_);
     return output_;
+  }
+
+  // The channel's own output has been handed the stream's end and is not paused: it is let finish, which
+  // lasts as long as it takes to draw what it holds, each picture against the output's own deadline. An
+  // element that goes down meanwhile finishes or gives up its output itself (GiveUp).
+  void FinishBehindTheEnd() {
+    std::lock_guard<std::mutex> calls(calls_);
+    PreviewOutput* output;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      output = handed_ && !output_paused_ && !stopped_ && !finished_ ? owned_.get() : nullptr;
+    }
+    if (!output)
+      return;
+    (void)output->Finish();
+    std::lock_guard<std::mutex> lock(mutex_);
+    finished_ = true;
   }
 
   void Say(const std::string& record) const {
@@ -885,6 +916,8 @@ class Channel {
   // The element has gone down; the sink has handed the output the stream's end; how many openings are
   // under way.
   bool stopped_ = false, handed_ = false;
+  // The channel's own output was let finish behind its stream's end, by a pause of the process.
+  bool finished_ = false;
   // The output has begun a seek whose flush is not over at the entry.
   bool seek_flushing_ = false;
   // The stream's end has come to the entry of a channel nobody reads behind, and no flush has taken it

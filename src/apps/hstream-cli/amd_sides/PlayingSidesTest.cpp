@@ -2169,6 +2169,27 @@ void ThePreviewsChannelsAcrossASeek(const fs::path& games, const Chapters& chapt
   std::map<std::string, GstElement*> elements;
   for (const auto& [name, channel] : application.channels)
     elements[name] = channel.sink;
+  // The sense of a camera's channel's place in the process's pause (unit 28b): the run's pause pauses the
+  // output behind the channel, and its resume lets it go on. The output is the test's own, lent to the
+  // channel as the sinks lend Program's: the opener the builder gives a channel is the AMD launcher's, which
+  // asks a device.
+  {
+    auto controls = std::make_shared<preview_test::Controls>();
+    preview_test::StandIn output(controls);
+    LendPreviewOutput(elements["source0"], &output);
+    controls->Clear();
+    Silent("the process's pause with a camera's channel standing", [&] { set_uri_playlist_process_paused(TRUE); });
+    std::string asked;
+    for (const std::string& call : controls->Calls())
+      asked += "[" + call + "]";
+    Expect(asked == "[paused 1]", "the run's pause pauses the output behind a camera's channel: " + asked);
+    Silent("the resume with a camera's channel standing", [&] { set_uri_playlist_process_paused(FALSE); });
+    asked.clear();
+    for (const std::string& call : controls->Calls())
+      asked += "[" + call + "]";
+    Expect(asked == "[paused 1][paused 0]", "and the run's resume lets it go on: " + asked);
+    TakeBackPreviewOutput(elements["source0"], &output, false);
+  }
 
   // The application's seek, as far as the preview sees it: the cameras' routes and records are forgotten,
   // the sources are replaced, and the builder is asked for the cameras alone.
@@ -2215,12 +2236,23 @@ void ThePreviewsChannelsAcrossASeek(const fs::path& games, const Chapters& chapt
       ++channel;
     }
   }
+  // This time the launch also names a window for a camera the graph has not: the builder says so as
+  // NVIDIA's says it, under the request the application's routes stand at, which is not nought here.
+  application.windows["source2"] = 41943050;
   printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, true, false); });
   Expect(
       built.ok() && names() == "program source0 source1" &&
           RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused + 2 &&
           RunSeek::OfTheRun().Parties() == sought + 2,
       "a second seek adds no place either");
+  Expect(
+      application.routes.operation_generation() != 0 &&
+          printed.find(
+              "HSTREAM_PREVIEW channel=source2 status=unavailable generation=" +
+              std::to_string(application.routes.operation_generation()) +
+              " message=no active camera source for XID 41943050\n") != std::string::npos,
+      "a window for a camera the graph has not is said under the routes' request: " + printed);
+  application.windows.erase("source2");
   Expect(
       application.routes.selected_channel() == "source1",
       "and the camera that was selected is still the selected one: " + application.routes.selected_channel());

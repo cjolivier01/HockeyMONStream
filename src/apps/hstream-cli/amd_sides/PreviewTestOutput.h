@@ -42,6 +42,10 @@ struct Controls {
   // ends. The element it reads has said its end by then; until this returns the output has not ended, so
   // the sinks' bin keeps its branch's end back.
   std::function<void()> when_at_end;
+  // Set by a test: run on the thread that asks the output to finish, once the output has finished and
+  // before it answers. What the output says of itself from then on is what it says with all it was given
+  // drawn.
+  std::function<void()> when_finished;
   absl::StatusOr<hm::program::PreviewFrameCapture> capture =
       absl::NotFoundError("GPU preview has not presented a frame");
   std::optional<hm::preview::CaptureMetadata> metadata;
@@ -184,6 +188,13 @@ class StandIn final : public PreviewOutput {
     controls_->Called("finish");
     if (thread_.joinable())
       thread_.join();
+    std::function<void()> then;
+    {
+      std::lock_guard<std::mutex> lock(controls_->mutex);
+      then = controls_->when_finished;
+    }
+    if (then)
+      then();
     std::lock_guard<std::mutex> lock(controls_->mutex);
     controls_->finished = true;
     return controls_->whole;
