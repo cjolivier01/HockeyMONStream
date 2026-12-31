@@ -4208,3 +4208,48 @@ cc_test(
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
+
+# The cases of a line's remaining forms (AmdLineFormCases.py), by the AMD launcher: each form of a launch's
+# line that the one application does not take, launched once as a person could write it, with what the
+# launcher answers: it plays most, and its option parser turns the others down; a launch under its runner's
+# variable, the forced calibration's letter, and the panorama's scaled window. Every case plays a private copy
+# of a saved game.
+py_test(
+    name = "amd_line_form_lifecycle_test",
+    srcs = ["AmdLineFormCases.py"],
+    main = "AmdLineFormCases.py",
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application: `hstream-cli-one` refuses each form before it claims a game, with one
+# line that names the form and says what to write instead, and takes the three that are opened. What each
+# program answers for itself is the cases' own table.
+py_test(
+    name = "amd_line_form_one_test",
+    srcs = ["AmdLineFormCases.py"],
+    main = "AmdLineFormCases.py",
+    args = ["$(location :hstream-cli-one)", "--one"],
+    data = [":hstream-cli-one"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, played against a stand-in program that answers a line as each of the two programs
+# does, against the same program doing one thing wrong, and against a program that answers as the other
+# role's does: no GPU, no game and no backend.
+py_test(
+    name = "amd_line_form_case_test",
+    srcs = ["AmdLineFormCaseTest.py", "AmdLineFormCases.py", "AmdLineFormStandIn.py"],
+    main = "AmdLineFormCaseTest.py",
+)
