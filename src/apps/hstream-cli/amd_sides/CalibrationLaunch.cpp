@@ -22,6 +22,7 @@
 
 #include "absl/strings/str_format.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
+#include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/utils.h"
@@ -37,6 +38,7 @@
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
+#include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/CalibrationPlaylists.h"
 #include "hstream/src/libs/stitching/CameraSourceStart.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
@@ -186,6 +188,21 @@ std::optional<std::string> CalibratingLineNamesMore(const ProgramLaunch& launch)
       return "calibrating: the launch's options or overlay name " + path +
           ", a setting the stitching's calibration of " + launch.game.filename().string() +
           " is made from, and a line that may calibrate names only those its table opens";
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> StitchingBenchmarkOverridesTheCalibration(const ProgramLaunch& launch) {
+  // The leaves of the launch's own rank, in their order, as the configurator's loop reads them.
+  for (const auto& [path, rank] : launch.configuration.ranks) {
+    if (rank < kLaunchRank || !hm::config::NamesCalibrationSetting(path))
+      continue;
+    if (std::any_of(
+            std::begin(kStitchingBenchmarkVaries), std::end(kStitchingBenchmarkVaries), [&](const char* varied) {
+              return path == varied;
+            }))
+      continue;
+    return "a launch the application's configurator refuses: " + std::string(kStitchingBenchmarkOverrides) + path;
   }
   return std::nullopt;
 }
@@ -712,6 +729,29 @@ std::optional<std::string> SolveToolMissing(const YAML::Node& document) {
   return std::nullopt;
 }
 
+std::optional<std::string> SolveMatcherModelMissing(const YAML::Node& document) {
+  try {
+    // The matcher and the provider as the application resolves them where a solve is due, and the graphs it
+    // then asks the library for: the provider's, and the processor's beside it where the provider is the GPU.
+    const auto matcher = hm::stitching::resolve_control_point_matcher(document);
+    const auto provider = hm::stitching::read_control_point_execution_provider(document);
+    // A matcher or a provider that does not read is the solve's own to refuse, in its words.
+    if (!matcher.ok() || !provider.ok())
+      return std::nullopt;
+    std::vector<hm::onnx::ExecutionProvider> providers{*provider};
+    if (*provider == hm::onnx::ExecutionProvider::kCuda)
+      providers.push_back(hm::onnx::ExecutionProvider::kCpu);
+    for (const auto model_provider : providers) {
+      const auto asset = hm::stitching::feature_matcher_asset_to_ensure(*matcher, model_provider);
+      if (!asset.ok())
+        return "calibrating with a matcher whose model is not there: " + std::string(asset.status().message());
+    }
+  } catch (const std::exception&) {
+    // Settings the solve cannot read are the solve's to refuse.
+  }
+  return std::nullopt;
+}
+
 namespace {
 
 // Why the configurator would not play a saved rink mask that is there and is of the launch's frame time
@@ -1190,9 +1230,12 @@ std::optional<std::string> CalibrationOfALaterPart(
     // (a game with no saved state, a missing file, a stale game) no launch has made it at another canvas
     // than the saved one's. A forced line makes the alignment again at the launch's width (unit 30e): its
     // clean removes the saved output first. A line whose reference is another time than the game's does
-    // not: the configurator publishes that request beside the pending calibration, and the launch solves,
-    // frames the alignment again and ends without a rink mask it can use (a launch showed it).
-    if (!line.forced) {
+    // not, and a forced line of another reference is such a line. There the configurator publishes that
+    // request beside the pending calibration, and the launch solves, frames the alignment again in a pass
+    // of its own, makes the mask in a third, and ends there by the application's count of preparation
+    // passes, with nothing played (a launch of the line that is not forced showed it; the forcing word does
+    // not reach the pass that frames again, and no launch has played a forced line of another reference).
+    if (!line.forced || seen.another_reference) {
       hm::program::ProgramLaunchConfig read;
       read.game = launch.game;
       read.configuration = launch.configuration;
@@ -1521,6 +1564,12 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
     // names no owner stages a new capture, and a line whose reference is another time than the game's
     // publishes the game as pending. What the saved claim holds is nothing to either.
     const bool new_owner = (line.forced && !line.owner) || seen.another_reference;
+    // The stitching benchmark's line plays the saved maps and makes nothing: the configurator neither writes
+    // the launch's choices into the game there nor reserves them, and the library reads a complete game's
+    // method that names none as the saved calibration's own. So the method is not compared on that line, and
+    // no claim is validated for it. A line that names the method there is the benchmark's own rule's to
+    // refuse (StitchingBenchmarkOverridesTheCalibration).
+    const bool stitching_benchmark = line.benchmark && !line.detection;
     // A COMPLETE GAME'S METHOD THAT DOES NOT READ. The library reads a complete game's method from the game's
     // own setting, else from the claim of the saved owner, else from a view request's record, and takes the
     // method of then where none of them has one (hm::stitching::read_saved_control_point_selection). The
@@ -1579,7 +1628,8 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
       // to its owner), and on a line that names that owner. The library's reservation validates the claim
       // there and reads the claim's own method, which ends the launch once the game is claimed. Said here
       // first, in the library's words.
-      if (!no_method && !new_owner && (line.owner ? *line.owner == owner->Scalar() : (pending || seen.solves))) {
+      if (!no_method && !new_owner && !stitching_benchmark &&
+          (line.owner ? *line.owner == owner->Scalar() : (pending || seen.solves))) {
         YAML::Node claimed_method;
         claimed_method["stitching"]["control_point_selection"] = YAML::Clone(method);
         if (const auto reads = hm::stitching::read_control_point_selection(claimed_method); !reads.ok())
@@ -1601,6 +1651,8 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
       saved_filtering.reset();
       saved_selection.reset();
     }
+    if (stitching_benchmark)
+      saved_selection.reset();
     // What a line names to play the saved calibration as it is, or to make a pending one with the method it
     // was reserved or begun with, where one setting does that: the selection's method, which the library
     // writes into the game's file for a launch whose layers resolve another.
@@ -1623,16 +1675,29 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
     } else {
       return std::nullopt;
     }
-    // A forced line that names no owner: its clean removes the saved output first, and the configurator
-    // reserves the launch's choices under a new owner. The launch makes the calibration again with its own
-    // choices (unit 30e). A forced line that names the saved calibration's owner is not such a line: the
-    // configurator stages a new owner only where the line names none, so it reserves the line's choices
-    // under the named owner, and the library refuses them there wherever that owner's claim records another
-    // choice, once the game is claimed and before the forced clean: nothing of the game is removed. Said
-    // here first, in those words. Where the library does not refuse, the forced clean runs under the named
-    // owner and the calibration is made with the launch's choices: a claim that records no method takes
-    // the launch's, and where the saved owner has no claim there is none to reserve against. (An owner
-    // that is not the saved calibration's is SavedCalibrationBindsAnother's to refuse.)
+    // A line whose reference is another time than the game's, forced or not: the configurator reserves the
+    // launch's choices under a new owner there and supersedes nothing, but the launch plays nothing. One that
+    // was not forced solved at the new reference, framed the alignment again in a pass of its own, made its
+    // mask in a third pass, and ended there by the application's count of preparation passes (a launch
+    // showed it, at the saved maps' canvas width). The forcing word does not reach the pass that frames
+    // again, and no launch has played a forced line of another reference: it is refused with the other.
+    if (seen.another_reference)
+      return "calibrating again at another reference with another choice than the saved calibration's: the launch "
+             "asks for " +
+          asked + " and the saved calibration of " + name + (claimed ? " was reserved with " : " was made with ") +
+          saved +
+          ": on such a line the application solves, frames the alignment again in a pass of its own, makes the "
+          "mask in a third pass, and its count of preparation passes then ends the launch";
+    // A forced line of the game's own reference. One that names no owner: its clean removes the saved output
+    // first, and the configurator reserves the launch's choices under a new owner. The launch makes the
+    // calibration again with its own choices (unit 30e). A forced line that names the saved calibration's
+    // owner is not such a line: the configurator stages a new owner only where the line names none, so it
+    // reserves the line's choices under the named owner, and the library refuses them there wherever that
+    // owner's claim records another choice, once the game is claimed and before the forced clean: nothing of
+    // the game is removed. Said here first, in those words. Where the library does not refuse, the forced
+    // clean runs under the named owner and the calibration is made with the launch's choices: a claim that
+    // records no method takes the launch's, and where the saved owner has no claim there is none to reserve
+    // against. (An owner that is not the saved calibration's is SavedCalibrationBindsAnother's to refuse.)
     if (line.forced) {
       const bool reserved_against =
           claimed && line.owner && *line.owner == owner->Scalar() && (selection_recorded || !selection_differs);
@@ -1642,17 +1707,6 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
              "this calibration generation (the launch asks for " +
           asked + " and the saved calibration of " + name + " was reserved with " + saved + ")";
     }
-    // A line whose reference is another time than the game's: the configurator reserves the launch's choices
-    // under a new owner there too and supersedes nothing, but the launch does not end well. It solved at the
-    // new reference, framed the alignment again in a pass of its own and ended without a rink mask it could
-    // use (a launch showed it, at the saved maps' canvas width).
-    if (seen.another_reference)
-      return "calibrating again at another reference with another choice than the saved calibration's: the launch "
-             "asks for " +
-          asked + " and the saved calibration of " + name + (claimed ? " was reserved with " : " was made with ") +
-          saved +
-          ": on such a line the application solves, frames the alignment again in a pass of its own and ends "
-          "without a rink mask it can use";
     // A claim that records no method, and a launch that resolves another than the method of then. The
     // configurator does not refuse that launch: the library records the launch's method in such a claim,
     // and the calibration is made again with it, or its pending solve goes on with it. On a line that is
@@ -1821,6 +1875,11 @@ std::optional<std::string> CalibratingLaunchNotOpened(
   // the application shapes.
   if (const auto named = calibrates ? CalibrationNamesOutsideItsTable(launch) : CalibratingLineNamesMore(launch))
     return named;
+  // The stitching benchmark's line names of the calibration only what the benchmark varies: the configurator
+  // turns down any other setting of it, once the game is claimed and before it writes.
+  if (line.benchmark && !line.detection)
+    if (const auto overridden = StitchingBenchmarkOverridesTheCalibration(launch))
+      return overridden;
   if (calibrates)
     if (const auto unread = CalibrationValueDoesNotRead(launch, line))
       return unread;

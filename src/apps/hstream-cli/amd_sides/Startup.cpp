@@ -195,10 +195,13 @@
 //    it cannot publish. A forced line makes the calibration again by the line's own word, with the launch's
 //    choices and at its canvas width (unit 30e), under a new owner where it names none. One that names the
 //    saved calibration's owner is refused another choice than that owner's claim records, in the
-//    configurator's words. A line whose reference is another time than the game's makes the calibration
-//    again with the saved calibration's choices and width alone: with another it is refused by name. A
-//    saved calibration's method that does not read, which ends a launch once the game is claimed, is
-//    refused in the stitching library's words.
+//    configurator's words. A line whose reference is another time than the game's, forced or not, makes
+//    the calibration again with the saved calibration's choices and width alone: with another it is refused
+//    by name. A saved calibration's method that does not read, which ends a launch once the game is
+//    claimed, is refused in the stitching library's words. The stitching benchmark's line is not asked for
+//    the method, and names of the calibration only what the benchmark varies
+//    (StitchingBenchmarkOverridesTheCalibration). A solve whose matcher's model the stitching library
+//    neither has nor names an asset for is refused in the library's words (SolveMatcherModelMissing).
 //    Nor a solve that could not replace the game's saved output: one under no owner on a
 //    game that has lost every mapping file (SolveCannotReplaceTheSavedOutput). The panorama's line is asked
 //    what it says of a recording, as the application asks every line. What stays open is what a launch has
@@ -1008,6 +1011,8 @@ std::optional<std::string> Playback(
   if (seen->solves) {
     if (const auto tool = hm::application::amd::SolveToolMissing(resolved->Restored().values))
       return *tool;
+    if (const auto model = hm::application::amd::SolveMatcherModelMissing(resolved->Restored().values))
+      return *model;
     if (const auto unknown = hm::application::amd::SolveSwitchUnknown(resolved->Restored().values))
       return *unknown;
     if (const auto counted = hm::application::amd::FrameCountReadTwoWays(*resolved))

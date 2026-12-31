@@ -166,6 +166,33 @@ bool CalibratingLineMayName(const std::string& path);
 // ..." with the first such key, as LaunchNamesTheCalibration says it of a playback line.
 std::optional<std::string> CalibratingLineNamesMore(const ProgramLaunch& launch);
 
+// The settings of the calibration that the stitching benchmark's line may name, as the application's
+// configurator has them (Configurator::prepare_stitching_benchmark): what the benchmark varies of how saved
+// maps are rendered. And its refusal of any other, as it stands there. amd_calibration_launch_test reads
+// configurator.cpp and holds the list and the sentence to that function.
+inline constexpr const char* kStitchingBenchmarkVaries[] = {
+    "stitching.enabled",
+    "stitching.blend_mode",
+    "stitching.blend_feather_fraction",
+    "stitching.use_cuda_pano_n",
+    "pipeline.hmstitcher.show",
+    "pipeline.hmstitcher.stitch-compute-precision",
+    "pipeline.hmstitcher.gpu-id",
+    "pipeline.hmstitcher.num-output-buffers",
+};
+inline constexpr char kStitchingBenchmarkOverrides[] =
+    "The stitching benchmark cannot override a calibration setting: ";
+
+// Why the stitching benchmark's line (`--benchmark-stitching-only`) is not opened for a setting of the
+// calibration its options or its overlay name, as the words of a refusal; nothing where they name none but
+// what the benchmark varies. The benchmark plays saved maps: the configurator turns down every other
+// setting of the calibration at the launch's own rank, once the game is claimed and before it writes
+// anything. A line that plays may name the closed table's keys (CalibratingLineNamesMore), and this line
+// plays, so without this question a key of that table would be opened here and turned down there. Said
+// here first, in the configurator's words, with the first such key in the ranks' order. A key outside both
+// tables is CalibratingLineNamesMore's, asked before this.
+std::optional<std::string> StitchingBenchmarkOverridesTheCalibration(const ProgramLaunch& launch);
+
 // Whether a launch the start-up sees calibrate may name the setting at `path`: a key of
 // kOpenCalibrationSettings itself, and nothing else. A key below one is none: the options and the overlay
 // can make a map of any key, and what reads a table key reads one value.
@@ -493,6 +520,26 @@ std::optional<std::string> CalibrationVariablesConflict(const ProgramLaunch& lau
 // declines a view; a tool that is there and fails.
 std::optional<std::string> SolveToolMissing(const YAML::Node& document);
 
+// Why a solve of this process would not begin for its matcher's model, as the words of a refusal; nothing
+// where the library has the model or names an asset for it. Where a launch looks for control points the
+// application asks the stitching library which asset the matcher's graph is, for the provider the settings
+// resolve and for the processor beside the GPU (PipelineApp.cpp, behind complete_configuration;
+// hm::stitching::feature_matcher_asset_to_ensure), and the library's answer is a status that needs no
+// network. AKAZE has no model. SuperPoint with LightGlue and LoFTR have an asset, which the application then
+// verifies in the account's store or fetches: nothing is refused for them here, and a fetch that fails ends
+// the launch behind the game's writes. DeDoDe with LightGlue has no asset: a model that is not in the store
+// ends the launch there by the library's own status ("Missing native calibration model ..."), and so does
+// any matcher whose model a variable names (HM_NATIVE_MODEL_DIR and each matcher's own) where the named
+// file is not there. On a forced line that is behind the forced clean, which has removed the saved
+// calibration. Said here first, in the library's words. For a launch the start-up sees solving.
+// kMatcherModelStatements names the application's two statements this follows, and
+// amd_calibration_launch_test holds each to standing once in the application's source.
+std::optional<std::string> SolveMatcherModelMissing(const YAML::Node& document);
+inline constexpr const char* kMatcherModelStatements[] = {
+    "if (!stitching_materialize_selected_frames_ && app_ctx->configurator().stitching_matcher_model_required()) {",
+    "HM_ASSIGN_OR_RETURN(matcher_asset, hm::stitching::feature_matcher_asset_to_ensure(matcher, model_provider));",
+};
+
 // Why a solve of this process would not begin for one of the stitching library's four diagnostic switches,
 // as the words of a refusal; nothing where each is unset or one of its values. A solve with the mapping the
 // baseline has and the in-process renderer refuses, where it begins and so behind the game's writes, a
@@ -673,8 +720,11 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     And on a line whose reference is another time than the game's the configurator publishes the
 //     request to frame the saved alignment again beside the pending calibration: a launch of the one
 //     application solved at the new reference, framed the alignment again in a pass of its own and ended
-//     with status 10 ("Rink mask preparation did not produce a reusable mask"). The width stays refused
-//     on every line that is not forced;
+//     with status 10 ("Rink mask preparation did not produce a reusable mask") once its third pass had
+//     made the mask: the application ends a launch whose preparation takes three passes. The width stays
+//     refused on every line that is not forced, and on a forced line whose reference is another time than
+//     the game's: the forcing word does not reach the pass that frames again, and no launch has played
+//     that line;
 //   - an archive or a preview on a launch that calibrates in the graph it asks for (30b): the passes of a
 //     mask of a selected time discard, and the launch's own graph is then a saved game's playback;
 //   - a scoreboard that is drawn or read at saved corners on a launch that makes the alignment (30d): a new
@@ -953,12 +1003,21 @@ inline constexpr const char* kCalibrationFrameStatements[] = {
 //     claim that records no method takes the launch's; a saved owner without a claim has none to reserve
 //     against), the forced clean runs under the named owner and the calibration is made with the launch's
 //     choices.
-//   - A LINE OF ANOTHER REFERENCE with another choice is refused by name. A launch of it by the one
-//     application, at the saved maps' canvas width, solved at the new reference, then ran a pass that framed
-//     the saved alignment again ("Reusing saved alignment to generate the edited view"), then the mask's,
-//     and ended with status 10 ("Rink mask preparation did not produce a reusable mask"). Which of the
-//     choices brings the view's pass is not found; with the saved calibration's own choices such a line
-//     solves and plays.
+//   - A LINE OF ANOTHER REFERENCE with another choice is refused by name, a forced one too: it is asked
+//     before the forced line's own rule. A launch of the line that is not forced, by the one application at
+//     the saved maps' canvas width, solved at the new reference, then ran a pass that framed the saved
+//     alignment again ("Reusing saved alignment to generate the edited view"), then the mask's, which made
+//     the mask ("Ice surface calibration is ready"), and ended with status 10 at the application's count
+//     of three preparation passes ("Rink mask preparation did not produce a reusable mask"), with nothing
+//     played. Which of the choices brings the view's pass is not found; with the saved calibration's own
+//     choices such a line solves and plays. The forcing word does not reach the pass that frames again
+//     (the application gives it to the first configuration alone), and no launch has played the forced
+//     line.
+//   - THE STITCHING BENCHMARK'S LINE is not asked for the method. It plays the saved maps and makes
+//     nothing: the configurator neither writes the launch's choices nor reserves them there, and the
+//     library reads a complete game's method that names none as the saved calibration's own, so a game
+//     from before the method was recorded is played by that line. A line that names the method there is
+//     turned down by the benchmark's own rule (StitchingBenchmarkOverridesTheCalibration).
 // `line` and `seen` say which launch it is.
 //
 // The canvas is asked by CalibrationOfALaterPart, with the launcher's own comparison of the saved maps'

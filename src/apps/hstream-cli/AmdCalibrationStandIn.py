@@ -432,7 +432,7 @@ class Launch:
                      "force-reconfigure" not in self.flags)
             # Another canvas width than the saved maps' on a line of another reference, asked before the
             # choices: the configurator would publish a request to frame the saved alignment again beside the
-            # pending calibration. A faulty program goes on, and ends without a rink mask it can use.
+            # pending calibration. A faulty program goes on, and ends at its count of preparation passes.
             if edits and self.recorded("max-output-width") not in (None, str(self.own("max_output_width", "0"))):
                 if self.fault == "width_again_opens":
                     return "refuse", (10, "ABORTED: Rink mask preparation did not produce a reusable mask")

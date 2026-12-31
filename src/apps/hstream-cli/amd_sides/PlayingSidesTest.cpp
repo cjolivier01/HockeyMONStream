@@ -4159,6 +4159,22 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       unprepared();
       draws(preview("RENDER", {"--show"}), "egl - -", "a preview's line that says --show");
       draws(preview("RENDER,FAKE", {"--show"}), "egl - -", "and beside the sink that discards");
+      {
+        // The word switches on every section of a render type, so the start-up asks, of a line that says it,
+        // whether a layer holds a section of the render type the line's RENDER does not name
+        // (ShowSwitchesAnotherSink; 5 is the DRM sink's type, program/SinkSchema.h). With the word such a
+        // line is refused; without it the same layer is nothing to the line.
+        std::ofstream(account) << "pipeline:\n  sink9:\n    type: 5\n    enable: 0\n";
+        unprepared();
+        refused_for(
+            preview("RENDER", {"--show"}),
+            "a sink that --show would switch on: pipeline.sink9 is a render sink of the type the line's RENDER does "
+            "not name, and the application's --show switches on every section of a render type",
+            "a preview's line that says --show over a layer with a section of the DRM sink's type");
+        unprepared();
+        draws(preview("RENDER"), "egl - -", "the same layer under a line without the word");
+        fs::remove(account);
+      }
       unprepared();
       refused(preview("RENDER,FAKE,ENCODE_FILE"), "a preview, the sink that discards and an archive");
       refused(preview("RENDER,RENDER"), "the render sink twice");
@@ -6045,6 +6061,21 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "saved names only the settings its table opens (kOpenCalibrationSettings)",
         "a forced line that names a section's switch");
     opened(with({"--options=pipeline.hmaudio.enable=0"}), "the same option on a line that plays");
+    {
+      // A solve whose matcher's model the stitching library neither has nor names an asset for: DeDoDe with
+      // LightGlue, whose model is never fetched. The application would end such a launch behind the forced
+      // clean, with the saved calibration gone: refused before the claim, in the library's words. This
+      // test's home holds no model.
+      for (const char* variable : {"HM_NATIVE_MODEL_DIR", "HM_DEDODE_LIGHTGLUE_ONNX_MODEL"})
+        unsetenv(variable);
+      const fs::path stored = games.parent_path() / "home" / ".hstream" / "models" /
+          "dedode-lightglue-lc4v2-bupright-f8bd053e44d57a77.onnx";
+      refused_for(
+          with({"--force-reconfigure", "--options=stitching.control_point_matcher=dedode-lightglue"}),
+          "calibrating with a matcher whose model is not there: Missing native calibration model " + stored.string() +
+              "; export or provide the model locally and set HM_DEDODE_LIGHTGLUE_ONNX_MODEL/HM_NATIVE_MODEL_DIR",
+          "a forced line whose matcher's model is neither in the store nor fetched");
+    }
     // The table names leaves and closes the values too: a key below one of its keys is no key of it, and
     // each key's value is read as the application reads it before the game is claimed. Three lines that
     // would end behind the game's writes: a table key made a map on a forced line; a filter that is no YAML
@@ -6234,6 +6265,44 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       std::vector<std::string> timed = benchmark;
       timed.push_back("--options=pipeline.tests.pipeline-recreate-sec=5");
       opened(timed, "the stitching benchmark's line with the timer's key, which the application sets to nought");
+    }
+    {
+      // The benchmark's line names of the calibration only what the benchmark varies (unit 30e): the
+      // application's configurator turns down any other setting of it once the game is claimed, and the
+      // start-up says that first, in its words. The selection's method is such a setting; the blend is one
+      // the benchmark varies.
+      std::vector<std::string> selecting = benchmark;
+      selecting.push_back("--options=stitching.control_point_selection=legacy");
+      refused_for(
+          selecting,
+          "a launch the application's configurator refuses: The stitching benchmark cannot override a calibration "
+          "setting: stitching.control_point_selection",
+          "the stitching benchmark's line that names the selection's method");
+      std::vector<std::string> blending = benchmark;
+      blending.push_back("--options=stitching.blend_mode=alpha");
+      opened(blending, "the stitching benchmark's line that names a blend");
+      // A game from before the selection's method was recorded: its claim names a matcher and no method. A
+      // line that plays is refused for the method its layers resolve, and names the method of then to play
+      // it. The stitching benchmark's line is not asked: the configurator writes and reserves nothing there.
+      WriteGame(
+          game,
+          std::string(kCompleteSettings) +
+              "    backend_generation:\n"
+              "      invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"
+              "      control_point_matcher: akaze-hamming\n");
+      refused_for(
+          with({}),
+          "calibrating for a selection's method the saved calibration does not record: the launch asks for the "
+          "control points' selection quality-coverage, and the saved calibration of saved was reserved before the "
+          "method was recorded, with the control points' selection legacy: the application's configurator would "
+          "record the launch's method under that reservation, and the calibration would be made again with it; a "
+          "line that names stitching.control_point_selection=legacy plays the saved calibration as it is",
+          "a game from before the method was recorded, on a line that names no method");
+      opened(
+          with({"--options=stitching.control_point_selection=legacy"}),
+          "the same game on the line that names the method of then");
+      opened(benchmark, "and on the stitching benchmark's line, which is not asked for the method");
+      WriteGame(game, kCompleteSettings);
     }
     // The panorama's line and a replay's selection that does not read: the application reads the selection of
     // every line once the game is claimed.

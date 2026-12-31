@@ -46,6 +46,7 @@
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
+#include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -3063,13 +3064,26 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     // A forced line makes the alignment again at the launch's width: its clean removes the saved output
     // first. A line whose reference is another time than the game's does not: the configurator publishes the
     // request to frame the saved alignment again beside the pending calibration, and the launch then solves,
-    // frames again and ends without a rink mask it can use.
+    // frames again, makes its mask and ends at the application's count of preparation passes.
     row(later({undrawn}, forced(Program()), false), "nothing", "a forced line makes its alignment at that width");
     for (const char* reference : {"00:00:05", "00:00:00"})
       row(later({undrawn}, named(Program(), reference), false),
           "calibrating: the AMD launcher would calibrate game before it plays Program (the saved maps are of "
           "another canvas width)",
           std::string("a line that names the reference ") + reference + " is refused for the width");
+    // A forced line whose reference is another time is a line of another reference too: the forcing word
+    // does not reach the pass that frames again. One that names the game's own reference is a forced line.
+    row(later({undrawn}, named(forced(Program()), "00:00:05"), false),
+        "calibrating: the AMD launcher would calibrate game before it plays Program (the saved maps are of "
+        "another canvas width)",
+        "a forced line of another reference is refused for the width");
+    row(later({undrawn}, named(forced(Panorama()), "00:00:05"), false),
+        "calibrating: the AMD launcher would calibrate game before it plays its stitched panorama (the saved maps "
+        "are of another canvas width)",
+        "and the panorama's forced line of another reference");
+    row(later({undrawn}, named(forced(Program()), "00:00:00"), false),
+        "nothing",
+        "a forced line that names the game's own reference makes its alignment at that width");
     fs::remove(account);
   }
   // The scoreboard: a launch of Program that makes the alignment retires the corners the game has saved,
@@ -3761,10 +3775,32 @@ void TheChoices(const fs::path& settings, const fs::path& state, const YAML::Nod
     return "calibrating again at another reference with another choice than the saved calibration's: the launch "
            "asks for " +
         asked + " and the saved calibration of game " + with + " " + had +
-        ": on such a line the application solves, frames the alignment again in a pass of its own and ends "
-        "without a rink mask it can use";
+        ": on such a line the application solves, frames the alignment again in a pass of its own, makes the "
+        "mask in a third pass, and its count of preparation passes then ends the launch";
+  };
+  // A forced line whose reference is another time than the game's: a line of another reference, asked before
+  // the forced line's own rule.
+  const auto forced_renamed_choice = [&](const std::vector<std::string>& options) {
+    amd::CalibratingLine line = Program();
+    line.forced = true;
+    line.reference = "00:00:05";
+    return asks(options, line, renamed);
+  };
+  // The two benchmarks' lines, which play: the stitching benchmark's and the detection benchmark's.
+  const auto benchmark_choice = [&](const std::vector<std::string>& options, bool detection) {
+    amd::CalibratingLine line = Panorama();
+    line.benchmark = true;
+    line.detection = detection;
+    return asks(options, line, playing);
   };
   row(forced_choice({on}), "nothing", "a forced line with another filtering than the claim's");
+  row(forced_renamed_choice({on}),
+      renamed_with(filters(true, false), "was reserved with", filters(true, true)),
+      "a forced line of another reference with another filtering than the claim's");
+  row(forced_renamed_choice({both_on, loftr}),
+      renamed_with("the matcher loftr", "was reserved with", "the matcher akaze-hamming"),
+      "and with another matcher");
+  row(forced_renamed_choice({both_on}), "nothing", "a forced line of another reference with the claim's own choices");
   row(renamed_choice({on}),
       renamed_with(filters(true, false), "was reserved with", filters(true, true)),
       "a line of another reference with another filtering than the claim's");
@@ -3934,6 +3970,19 @@ void TheChoices(const fs::path& settings, const fs::path& state, const YAML::Nod
             "was reserved with",
             "the control points' selection legacy"),
         "and a line of another reference is refused for it by name");
+    row(forced_renamed_choice({}),
+        renamed_with(
+            "the control points' selection quality-coverage",
+            "was reserved with",
+            "the control points' selection legacy"),
+        "a forced one too");
+    // The stitching benchmark's line is not asked for the method: the configurator writes and reserves nothing
+    // there, and the library reads such a game's method as the saved calibration's own. The detection
+    // benchmark's line is asked as any line that plays.
+    row(benchmark_choice({}, false),
+        "nothing",
+        "the stitching benchmark's line of a game whose claim records no method");
+    row(benchmark_choice({}, true), unrecorded(false), "the detection benchmark's line of that game");
     {
       // The same claim of a calibration that is pending: its solve would go on with the launch's method.
       YAML::Node pending = reserved_with(nullptr);
@@ -4011,6 +4060,10 @@ void TheChoices(const fs::path& settings, const fs::path& state, const YAML::Nod
     // configurator's words are said.
     write(reserved_with("legacy"));
     row(choice({}), methods("quality-coverage", "legacy"), "a claim that records the method of then");
+    row(benchmark_choice({}, false), "nothing", "the stitching benchmark's line is not asked for the method");
+    row(benchmark_choice({loftr}, false),
+        superseded("the matcher loftr", "the matcher akaze-hamming"),
+        "and is asked for the matcher, as before");
     row(reservation({}, &recorded),
         library + "selection expected quality-coverage, reserved legacy;",
         "the library's reservation refuses the launch's method for such a claim");
@@ -4120,6 +4173,17 @@ void TheChoices(const fs::path& settings, const fs::path& state, const YAML::Nod
   row(renamed_choice({as_then}), "nothing", "a line of another reference with the record's own choices");
   row(forced_choice({as_then, loftr}), "nothing", "and a forced line with another matcher");
   row(forced_choice({as_then}), "nothing", "a forced line with the record's own choices");
+  row(forced_renamed_choice({as_then, loftr}),
+      renamed_with("the matcher loftr", "was made with", "the matcher akaze-hamming"),
+      "a forced line of another reference with another matcher than the record's");
+  row(forced_renamed_choice({as_then}), "nothing", "and with the record's own choices");
+  {
+    // The record's method on the stitching benchmark's line: not compared.
+    const std::string coverage = "stitching.control_point_selection=quality-coverage";
+    row(benchmark_choice({as_then, coverage}, false),
+        "nothing",
+        "the stitching benchmark's line and the record's method");
+  }
   row(forced_owned({as_then, loftr}),
       "nothing",
       "a forced line that names the saved owner, which has no claim: there is none to reserve against");
@@ -5330,6 +5394,22 @@ void TheDesktopsLines(const fs::path& settings, const YAML::Node& saved) {
     std::ofstream(settings) << saved << '\n';
   }
 
+  {
+    // A constant the launch names with a value that is no one text, as an overlay's list gives it.
+    const auto listed = Edited([](amd::ProgramLaunch& edited) {
+      edited.configuration.values["pipeline"]["hmstitcher"]["show"] = YAML::Load("[0]");
+      edited.configuration.ranks["pipeline.hmstitcher.show"] = 3;
+    });
+    if (listed) {
+      row(Said(amd::DesktopConstantIsAnother(*listed, false)),
+          another("pipeline.hmstitcher.show", " with no one value", "0"),
+          "the stitcher's own preview named as a list, on a line that plays");
+      row(Said(amd::DesktopConstantIsAnother(*listed, true)),
+          another("pipeline.hmstitcher.show", " with no one value", "0"),
+          "and on a launch that calibrates");
+    }
+  }
+
   // `--show`: a section of the DRM sink's type, which the word would switch on.
   const auto shows = [&](const YAML::Node& game) {
     std::ofstream(settings) << game << '\n';
@@ -5397,6 +5477,37 @@ void TheOtherStatements(const char* configurator, const char* dialog, const char
       }
     }
   }
+  // The stitching benchmark's rule (Configurator::prepare_stitching_benchmark): it asks the launch's own rank
+  // and the library's question of a calibration's setting, passes over the settings the start-up's list
+  // holds, in its order, and its sentence stands there once.
+  {
+    const size_t from = configuring.find("absl::Status Configurator::prepare_stitching_benchmark() {");
+    const size_t to = configuring.find("absl::Status Configurator::apply_settings_overlay(");
+    Expect(
+        from != std::string::npos && to != std::string::npos && from < to,
+        "the configurator's rule of the stitching benchmark is found");
+    if (from != std::string::npos && to != std::string::npos && from < to) {
+      const std::string function = configuring.substr(from, to - from);
+      Expect(
+          function.find("if (rank < 3 || !hm::config::NamesCalibrationSetting(path))") != std::string::npos,
+          "it asks the launch's own rank and the library's question");
+      const std::string sentence = std::string("\"") + amd::kStitchingBenchmarkOverrides + "\"";
+      const size_t at = function.find(sentence);
+      Expect(
+          at != std::string::npos && function.find(sentence, at + 1) == std::string::npos,
+          "its refusal stands there once: " + sentence);
+      std::string passed, varied;
+      const std::string comparison = "path == \"";
+      for (size_t next = function.find(comparison); next != std::string::npos;
+           next = function.find(comparison, next + 1)) {
+        const size_t begins = next + comparison.size();
+        passed += function.substr(begins, function.find('"', begins) - begins) + " ";
+      }
+      for (const char* setting : amd::kStitchingBenchmarkVaries)
+        varied += std::string(setting) + " ";
+      Expect(passed == varied, "what it passes over is the start-up's list, in its order: " + passed);
+    }
+  }
   // The desktop's constants: one statement of the dialog's source and one of the main window's, the literals
   // of each of which are the table's keys and values in its order.
   const std::string dialogs = read(dialog);
@@ -5461,6 +5572,8 @@ void TheApplicationsStatements(const char* source) {
   for (const char* statement : amd::kCalibrationFrameStatements)
     stands_once(statement);
   for (const char* statement : amd::kReplayShapingStatements)
+    stands_once(statement);
+  for (const char* statement : amd::kMatcherModelStatements)
     stands_once(statement);
 }
 
@@ -5556,6 +5669,179 @@ void TheShapes(const fs::path& configs) {
   }
 }
 
+// The stitching benchmark's line names of the calibration only what the benchmark varies
+// (StitchingBenchmarkOverridesTheCalibration): the configurator's own rule, said before the claim.
+void TheBenchmarksRule(const fs::path& configs) {
+  const auto row = [&](const std::string& got, const std::string& expected, const std::string& what) {
+    Expect(got == expected, what + ": " + got);
+  };
+  const auto overrides = [&](const std::vector<std::string>& options) {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    if (!launch.ok())
+      return "unresolved: " + launch.status().ToString();
+    return Said(asking::OfALaunch(*launch, "StitchingBenchmarkOverridesTheCalibration", [&] {
+      return amd::StitchingBenchmarkOverridesTheCalibration(*launch);
+    }));
+  };
+  const auto refused = [](const std::string& key) {
+    return "a launch the application's configurator refuses: The stitching benchmark cannot override a calibration "
+           "setting: " +
+        key;
+  };
+  row(overrides({}), "nothing", "a line that names nothing");
+  // What the benchmark varies of how saved maps are rendered, each named.
+  for (const char* option :
+       {"stitching.enabled=true",
+        "stitching.blend_mode=alpha",
+        "stitching.blend_feather_fraction=0.05",
+        "stitching.use_cuda_pano_n=true",
+        "pipeline.hmstitcher.show=0",
+        "pipeline.hmstitcher.stitch-compute-precision=fp16",
+        "pipeline.hmstitcher.gpu-id=0",
+        "pipeline.hmstitcher.num-output-buffers=2"})
+    row(overrides({option}), "nothing", std::string("what the benchmark varies: ") + option);
+  // A setting that is none of the calibration's.
+  for (const char* option :
+       {"telemetry.enabled=0", "pipeline.streammux.batch-size=2", "pipeline.hmaudio.alsa-dest-device=hstream_null"})
+    row(overrides({option}), "nothing", std::string("a setting that is none of the calibration's: ") + option);
+  // Every other setting of the calibration, the closed table's among them: the selection's method, which a
+  // line that plays names to play a game from before the method was recorded, and the rest.
+  for (const auto& [option, key] :
+       {std::pair<const char*, const char*>{
+            "stitching.control_point_selection=legacy", "stitching.control_point_selection"},
+        {"stitching.control_point_matcher=loftr", "stitching.control_point_matcher"},
+        {"stitching.control_point_filtering.epipolar_ransac=true", "stitching.control_point_filtering.epipolar_ransac"},
+        {"stitching.max_output_width=2048", "stitching.max_output_width"},
+        {"stitching.calibration_frame_count=2", "stitching.calibration_frame_count"},
+        {"pipeline.hmstitcher.calibration-frame-count=2", "pipeline.hmstitcher.calibration-frame-count"},
+        {"stitching.stitch_frame_time=00:00:05", "stitching.stitch_frame_time"},
+        {"stitching.rink_mask_frame_time=auto", "stitching.rink_mask_frame_time"}})
+    row(overrides({option}), refused(key), std::string("a setting of the calibration: ") + option);
+  row(overrides({"stitching.max_output_width=2048", "stitching.control_point_matcher=loftr"}),
+      refused("stitching.control_point_matcher"),
+      "the first of two in the keys' order");
+  row(overrides({"stitching.blend_mode=alpha", "stitching.max_output_width=2048"}),
+      refused("stitching.max_output_width"),
+      "one the benchmark varies beside one it does not");
+
+  // The whole question asks it of the stitching benchmark's line alone, behind what a line that plays may
+  // name: not of the detection benchmark's line, whose configurator has no such rule, and not of a line
+  // that plays.
+  const auto whole = [&](const std::vector<std::string>& options, const amd::CalibratingLine& line) {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    if (!launch.ok())
+      return "unresolved: " + launch.status().ToString();
+    return Said(asking::OfALaunch(*launch, "CalibratingLaunchNotOpened", [&] {
+      return amd::CalibratingLaunchNotOpened(*launch, line, configs, /*calibrates=*/false);
+    }));
+  };
+  amd::CalibratingLine stitching = Panorama(), detection = Panorama();
+  stitching.benchmark = true;
+  detection.benchmark = detection.detection = true;
+  const std::string method = "stitching.control_point_selection=legacy";
+  const std::string rule = "The stitching benchmark cannot override a calibration setting";
+  row(whole({method}, stitching),
+      refused("stitching.control_point_selection"),
+      "the stitching benchmark's line that names the selection's method");
+  Expect(
+      whole({"stitching.blend_mode=alpha"}, stitching).find(rule) == std::string::npos,
+      "the stitching benchmark's line with a blend is not the rule's: " +
+          whole({"stitching.blend_mode=alpha"}, stitching));
+  Expect(
+      whole({method}, detection).find(rule) == std::string::npos,
+      "the detection benchmark's line takes the method: " + whole({method}, detection));
+  Expect(
+      whole({method}, Panorama()).find(rule) == std::string::npos,
+      "and so does a line that plays: " + whole({method}, Panorama()));
+  row(whole({"stitching.sync_method=audio"}, stitching),
+      "calibrating: the launch's options or overlay name stitching.sync_method, a setting the stitching's "
+      "calibration of game is made from, and a line that may calibrate names only those its table opens",
+      "a key outside the tables is the playing line's rule's, said first");
+}
+
+// A solve's matcher's model (SolveMatcherModelMissing): the stitching library's own answer for the graph of
+// the launch's matcher, by the provider the settings resolve and by the processor beside the GPU.
+void TheMatchersModel(const fs::path& home, const fs::path& root) {
+  const auto row = [&](const std::string& got, const std::string& expected, const std::string& what) {
+    Expect(got == expected, what + ": " + got);
+  };
+  const std::string refusing = "calibrating with a matcher whose model is not there: ";
+  const auto asked = [&](const std::string& matcher, const std::string& provider = {}) {
+    std::vector<std::string> options{"stitching.control_point_matcher=" + matcher};
+    if (!provider.empty())
+      options.push_back("stitching.control_point_execution_provider=" + provider);
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    if (!launch.ok())
+      return "unresolved: " + launch.status().ToString();
+    return Said(amd::SolveMatcherModelMissing(launch->Restored().values));
+  };
+  // What the library answers for a matcher's graph by a provider, as the application asks it.
+  const auto library = [](hm::stitching::ControlPointMatcher matcher, hm::onnx::ExecutionProvider provider) {
+    const auto asset = hm::stitching::feature_matcher_asset_to_ensure(matcher, provider);
+    return asset.ok() ? std::string() : std::string(asset.status().message());
+  };
+  const auto dedode = hm::stitching::ControlPointMatcher::kDeDoDeLightGlue;
+  const auto superpoint = hm::stitching::ControlPointMatcher::kSuperPointLightGlue;
+  const auto loftr = hm::stitching::ControlPointMatcher::kLoFTR;
+  const auto gpu = hm::onnx::ExecutionProvider::kCuda, processor = hm::onnx::ExecutionProvider::kCpu;
+  for (const char* variable :
+       {"HM_NATIVE_MODEL_DIR",
+        "HM_PACKAGED_NATIVE_MODEL_DIR",
+        "HM_DEDODE_LIGHTGLUE_ONNX_MODEL",
+        "HM_FEATURE_MATCHER_ONNX_MODEL",
+        "HM_FEATURE_MATCHER_CUDA_ONNX_MODEL",
+        "HM_FEATURE_MATCHER_CPU_ONNX_MODEL",
+        "HM_LOFTR_ONNX_MODEL"})
+    unsetenv(variable);
+  // The test's home holds no model. DeDoDe with LightGlue has no asset: its model is never fetched.
+  const fs::path stored = home / ".hstream" / "models" / "dedode-lightglue-lc4v2-bupright-f8bd053e44d57a77.onnx";
+  const std::string missing = "Missing native calibration model " + stored.string() +
+      "; export or provide the model locally and set HM_DEDODE_LIGHTGLUE_ONNX_MODEL/HM_NATIVE_MODEL_DIR";
+  row(library(dedode, gpu), missing, "the library's answer for DeDoDe with LightGlue in a home without the model");
+  row(asked("dedode-lightglue"), refusing + missing, "DeDoDe with LightGlue, whose model is not in the store");
+  row(asked("dedode-lightglue", "cpu"), refusing + missing, "and by the processor's graph, which is the same file");
+  // AKAZE has no model; the other two have an asset, which the application verifies or fetches.
+  row(asked("akaze-hamming"), "nothing", "AKAZE has no model");
+  row(asked("superpoint-lightglue"), "nothing", "SuperPoint with LightGlue has an asset");
+  row(asked("loftr"), "nothing", "LoFTR has an asset");
+  // The model in the store, and one that is empty.
+  fs::create_directories(stored.parent_path());
+  std::ofstream(stored) << "a model";
+  row(asked("dedode-lightglue"), "nothing", "DeDoDe with LightGlue whose model is in the store");
+  std::ofstream(stored, std::ios::trunc).close();
+  row(asked("dedode-lightglue"),
+      refusing + "Native calibration model is empty: " + stored.string(),
+      "a model in the store that is empty");
+  fs::remove(stored);
+  // A directory the environment names for the models: every matcher's graph is then asked for there, the
+  // fetched ones' too, by each provider in the application's order.
+  const fs::path models = root / "named-models";
+  fs::create_directories(models);
+  setenv("HM_NATIVE_MODEL_DIR", models.c_str(), 1);
+  row(asked("loftr"), refusing + library(loftr, gpu), "LoFTR where a directory is named and holds no model");
+  Expect(!library(loftr, gpu).empty(), "which the library refuses: " + library(loftr, gpu));
+  row(asked("superpoint-lightglue"),
+      refusing + library(superpoint, gpu),
+      "SuperPoint with LightGlue there: the GPU's graph is asked first");
+  std::ofstream(models / "superpoint-lightglue-cuda-k2048-59460a88dac888ad.onnx") << "a model";
+  Expect(library(superpoint, gpu).empty(), "the GPU's graph is there: " + library(superpoint, gpu));
+  Expect(!library(superpoint, processor).empty(), "and the processor's is not");
+  row(asked("superpoint-lightglue"),
+      refusing + library(superpoint, processor),
+      "the processor's graph is asked beside the GPU's");
+  row(asked("superpoint-lightglue", "cpu"),
+      refusing + library(superpoint, processor),
+      "and alone where the settings name the processor");
+  std::ofstream(models / "superpoint-lightglue-k2048-d63a61e3b1667c0b.onnx") << "a model";
+  row(asked("superpoint-lightglue"), "nothing", "both graphs there");
+  row(asked("akaze-hamming"), "nothing", "AKAZE has no model there either");
+  unsetenv("HM_NATIVE_MODEL_DIR");
+  // A matcher that does not read is the solve's own to refuse.
+  YAML::Node unread;
+  unread["stitching"]["control_point_matcher"] = "no-such-matcher";
+  row(Said(amd::SolveMatcherModelMissing(unread)), "nothing", "a matcher that is none");
+}
+
 int main(int argc, char** argv) {
   if (argc != 10) {
     std::cout << "expected the baseline, the application's file, the camera's, two inference files, the "
@@ -5621,6 +5907,8 @@ int main(int argc, char** argv) {
   TheDesktopsLines(settings, saved);
   ThePanoramasRecording(settings, saved);
   TheChoices(settings, state, saved);
+  TheBenchmarksRule(configs);
+  TheMatchersModel(home, root);
   TheCounts(settings, saved);
   TheBindings(settings, games / "game", saved);
   TheFrames(settings, games / "game", saved);

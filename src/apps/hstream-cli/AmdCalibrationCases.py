@@ -115,13 +115,14 @@ PAST_END = "23:59:59"
 #                  than the saved calibration's, at the saved maps' canvas width: the launcher's refusal of
 #                  every reference that is not its saved one's; the application's start-up's, before it claims
 #                  the game. A launch of the application that went on solved at the new reference, framed the
-#                  alignment again in a pass of its own and ended without a rink mask it could use
+#                  alignment again in a pass of its own, made its mask in a third pass and ended there by the
+#                  application's count of preparation passes, with status 10 and nothing played
 #   reference_width a line whose reference is another time, with another canvas width than the saved maps':
 #                  the launcher takes the calibration's way in for the canvas and `solves` again there, at the
 #                  line's reference; the application `refuses` the line before it claims the game, with a
 #                  status and words. Its configurator would publish a request to frame the saved alignment
-#                  again beside the pending calibration, and a launch that went on solved, framed again and
-#                  ended without a rink mask it could use
+#                  again beside the pending calibration, and a launch that went on solved, framed again, made
+#                  its mask and ended the same way
 #   maps_gone      a game the program calibrated itself that has lost every mapping file: the launcher
 #                  `solves` again, under a new owner; the application, whose game has no owner, `refuses`
 #                  before it claims the game, with a status and words: the alignment made again could not
