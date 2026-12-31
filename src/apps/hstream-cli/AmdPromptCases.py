@@ -48,9 +48,9 @@ import AmdCalibrationCases as calibration
 from AmdCalibrationCases import MASK, SOLVE, pictures, play, text_of, unplayed, with_sinks
 from AmdOnePassCalibrationTest import set_saved_scalar
 
-CASES = ["desk_calibration", "desk_outputs", "desk_one_pass", "desk_kept", "desk_panorama", "prompt_stop",
-         "prompt_terminate", "prompt_no_owner", "review", "prompt_held", "other_reference", "stale_prompted",
-         "restart_edit"]
+CASES = ["desk_calibration", "desk_outputs", "desk_one_pass", "desk_kept", "desk_panorama", "outputs_one_pass",
+         "monitor_panorama", "prompt_stop", "prompt_terminate", "prompt_no_owner", "review", "prompt_held",
+         "other_reference", "stale_prompted", "restart_edit"]
 
 # The three variables a desktop sets, each at the one value that asks. Its main window sets the crop's on
 # every line whose mapping is Hugin's while the crop's switch is on, a line that only plays among them (not
@@ -573,6 +573,67 @@ def desk_panorama(case):
     case.leveled(what)
     case.reviewed(what)
     assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
+    return dict(frames=frames, prompts=operator.prompts())
+
+
+def outputs_one_pass(case):
+    """A desktop's calibration with a rink mask of the first frame, with Program's archive and a preview on its
+    line, where the launch begins after the recording's start: the calibration is made in the launch's own
+    graph, under its outputs, and every prompt is asked in that graph. That graph is retired for the
+    calibration and made again for the playback: the first one's outputs are closed, and the second's are the
+    launch's. One archive is written, and it holds the playback's pairs. The preview draws into no window here
+    and its sound goes to a device that plays nothing. (Where the graph that calibrates would be kept for the
+    playback, from the recording's beginning, an output on the line is refused before the game is claimed:
+    no case of the prompts'.)"""
+    what = "a calibration under its prompts in the launch's own graph, under outputs"
+    owner, maps = case.desk_game()
+    devices = case.root / "asound.conf"
+    devices.parent.mkdir(parents=True, exist_ok=True)
+    devices.write_text("</usr/share/alsa/alsa.conf>\n"
+                       "pcm.hstream_null { type linear slave { pcm null format S16_LE } }\n")
+    line = with_sinks(case.line("--clean-expected-invalidation-id=" + owner,
+                                "--options=stitching.rink_mask_frame_time=auto",
+                                "--options=pipeline.hmaudio.alsa-dest-device=hstream_null"), "RENDER,ENCODE_FILE")
+    replies = [("leveling", LEVEL), ("crop", CROP), ("paint", STROKE)]
+    run, operator = case.prompted(
+        line, dict(leveling=[LEVEL], crop=[CROP], paint=[STROKE]),
+        case.desk(owner, HSTREAM_AMD_PREVIEW_OFFSCREEN="1", ALSA_CONFIG_PATH=str(devices)))
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved_under(run, what)
+    case.answered(run, operator, replies, what)
+    case.nothing_left(operator, what)
+    case.leveled(what)
+    case.reviewed(what, strokes=True)
+    assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
+    written = case.archives()
+    assert len(written) == 1, (case.name, what, "the archives written", [str(path) for path in written])
+    held_pictures = pictures(written[0])
+    assert held_pictures == frames, (case.name, what, "the archive's pictures", held_pictures, frames)
+    return dict(frames=frames, archive=written[0].name, prompts=operator.prompts())
+
+
+def monitor_panorama(case):
+    """The desktop's Play of the stitched panorama under its window, with its rink mask, of a game it has still
+    to calibrate: the calibration is made under the stitched monitor, every prompt asked there, and the
+    panorama is then played into the monitor, which draws into no window here. No stage of Program runs and
+    no archive is written."""
+    owner, maps = case.desk_game()
+    what = "the panorama's calibration under its prompts, under the stitched monitor"
+    replies = [("leveling", LEVEL), ("crop", CROP), ("paint", KEEP)]
+    line = with_sinks(case.line("--stitching-calibration-only", "--stitching-calibration-with-ice-mask",
+                                "--clean-expected-invalidation-id=" + owner), "RENDER")
+    run, operator = case.prompted(line, dict(leveling=[LEVEL], crop=[CROP], paint=[KEEP]),
+                                  case.desk(owner, HSTREAM_AMD_PREVIEW_OFFSCREEN="1"))
+    case.ended_well(run, what)
+    frames = case.played(run, what, tracks=False)
+    case.solved_under(run, what)
+    case.answered(run, operator, replies, what)
+    case.nothing_left(operator, what)
+    case.leveled(what)
+    case.reviewed(what)
+    assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
+    assert not case.archives(), (case.name, what, "an archive was written", case.archives())
     return dict(frames=frames, prompts=operator.prompts())
 
 

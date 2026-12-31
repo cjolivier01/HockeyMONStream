@@ -181,7 +181,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}) or (case in HOLDING and not leases):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 13, "thirteen cases")
+        expect(len(module.CASES) == 15, "fifteen cases")
         expect(module.NOT_PLAYED == {"launcher": module.NOT_PLAYED["launcher"]} and
                list(module.NOT_PLAYED["launcher"]) == ["restart_edit"], "one case is not played by one role")
         refused(None, "restart_edit", False, "not played by this program")
@@ -270,6 +270,16 @@ def main():
                 # A calibration with an archive and a preview on its line.
                 ("archive_missing", "desk_outputs", True, ("the archives written",)),
                 ("archive_short", "desk_outputs", False, ("the archive's pictures",)),
+                # A calibration under its prompts in the launch's own graph, under outputs, and the panorama's
+                # under the stitched monitor (unit 30g's second part).
+                ("crop_unasked", "outputs_one_pass", True, ("the prompts' records",)),
+                ("paint_unasked", "outputs_one_pass", False, ("the prompts' records",)),
+                ("archive_missing", "outputs_one_pass", False, ("the archives written",)),
+                ("archive_missing", "outputs_one_pass", True, ("the archives written",)),
+                ("archive_short", "outputs_one_pass", True, ("the archive's pictures",)),
+                ("leveling_unasked", "monitor_panorama", True, ("the stages",)),
+                ("answer_ignored", "monitor_panorama", False, ("the leveling's angles in the game",)),
+                ("preview_archives", "monitor_panorama", True, ("an archive was written",)),
                 # A stop inside a prompt: the status is each program's own, and so is what a termination leaves.
                 ("interrupt_status", "prompt_stop", False, ("the status", "7")),
                 ("interrupt_status", "prompt_stop", True, ("the status", "7")),
