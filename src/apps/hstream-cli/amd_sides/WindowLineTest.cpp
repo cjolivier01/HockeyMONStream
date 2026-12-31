@@ -556,8 +556,8 @@ void TheLine(Tree& tree) {
       Says(asked(method, plays), "synchronizing the cameras again: "), "another method: " + Text(asked(method, plays)));
   const std::vector<std::string> precision{std::string(kMethod) + "=audio", std::string(kPrecision) + "=0"};
   Expect(
-      Says(asked(precision, plays), "making the rink mask again at another precision: "),
-      "another precision: " + Text(asked(precision, plays)));
+      Says(asked(precision, plays), "stitching at eight bits by the launch's own word: "),
+      "eight bits by the line's word: " + Text(asked(precision, plays)));
   const std::vector<std::string> both{std::string(kMethod) + "=imu", std::string(kPrecision) + "=0"};
   Expect(
       Says(asked(both, plays), "synchronizing the cameras again: "),
@@ -566,14 +566,16 @@ void TheLine(Tree& tree) {
   for (const auto* options : {&method, &precision, &both})
     Expect(!asked(*options, calibrates), "a launch that calibrates is not asked: " + Text(asked(*options, calibrates)));
   // Nothing is written by any of it: the tree is as it was once the kept frame's file and the chapters'
-  // headers were read. The game forces ten bits, so that the window's `auto` is another mode and reads both.
-  SaveWithKeptFrame(tree, ten, [](YAML::Node& settings) {
-    settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = true;
-    settings["game"]["videos"]["left"] = std::vector<std::string>{"left10.mp4", "left8.mp4"};
+  // headers were read. The game forces eight bits over ten-bit cameras and a frame kept at eight, so that the
+  // window's `auto` is another mode, gives ten bits and reads both.
+  SaveWithKeptFrame(tree, KeptFrame(tree, "rgba8"), [](YAML::Node& settings) {
+    settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = false;
+    settings["game"]["videos"]["left"] = std::vector<std::string>{"left10.mp4", "left10b.mp4"};
   });
   const std::string before = Listing(tree.root);
   Expect(
-      Says(asked(window, plays), "=auto, which stitches at eight bits"),
+      Says(asked(window, plays), "=auto, which stitches at ten bits") &&
+          Says(asked(window, plays), "at eight bits (rgba8)"),
       "the chapters and the kept frame are read: " + Text(asked(window, plays)));
   (void)asked(both, plays);
   (void)asked(precision, plays);
