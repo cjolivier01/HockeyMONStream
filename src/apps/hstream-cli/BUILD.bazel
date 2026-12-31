@@ -628,6 +628,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/RecordingLaunch.h",
     "amd_sides/StitchedMonitor.h",
     "amd_sides/StitchedLaunch.h",
+    "amd_sides/JobLaunch.h",
     "amd_sides/ArchiveRinkMap.h",
     "amd_sides/RinkFramingLaunch.h",
     "amd_sides/DetectorInterval.h",
@@ -4188,4 +4189,29 @@ py_test(
     ],
     main = "AmdCalibrationCaseTest.py",
     imports = ["."],
+)
+
+# ---- The exported job by the one application on AMD (unit 31g) ----
+
+# The exported job at the start of a launch (amd_sides/JobLaunch.h): which lines hold the job's flag, the line
+# the AMD launcher's parser is handed and what that parser makes of it, each refusal of a job's line by its
+# words and in its order, and the application's statements that are said a second time, each standing once in
+# configurator.cpp or in PipelineApp.cpp. Words and an environment of the test's own: no launch, no game, no
+# GPU.
+cc_test(
+    name = "amd_job_launch_test",
+    size = "small",
+    srcs = ["amd_sides/JobLaunchTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location configurator.cpp)",
+        "$(location PipelineApp.cpp)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "PipelineApp.cpp",
+        "configurator.cpp",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
