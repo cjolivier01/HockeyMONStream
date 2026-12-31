@@ -94,10 +94,10 @@ bool TheLaunchNames(const hm::config::ProgramConfiguration& launch, const std::s
   return rank != launch.ranks.end() && rank->second >= kLaunchRank;
 }
 
-// The pipeline of the stitching benchmark's line as the application leaves it once everything of the launch
-// is applied: a copy of `pipeline` shaped by the application's own function for that line
-// (hm::pipeline_internal::configure_stitching_benchmark_pipeline, which the application calls after the
-// line's options). What that function sets, no setting of the launch has a say in.
+// The pipeline of a benchmark's line as the application leaves it once everything of the launch is applied,
+// as far as its sinks and its timer go: a copy of `pipeline` shaped by the stitching benchmark's function
+// (hm::pipeline_internal::configure_stitching_benchmark_pipeline, which the detection benchmark's calls
+// whole, after the line's options). What that function sets, no setting of the launch has a say in.
 YAML::Node AsTheBenchmarkShapes(const YAML::Node& pipeline) {
   YAML::Node shaped = YAML::Clone(pipeline);
   hm::pipeline_internal::configure_stitching_benchmark_pipeline(shaped);
@@ -302,7 +302,7 @@ std::optional<std::string> LineNamesItsSinksOrSources(const ProgramLaunch& launc
   };
   static constexpr std::string_view kPipeline = "pipeline.";
   try {
-    // The stitching benchmark's sinks are the application's own to switch, after everything of the launch:
+    // A benchmark's sinks are the application's own to switch, after everything of the launch:
     // asked of the launch's document as the application's function leaves it. A leaf is the options' where
     // it is, or stands below, a leaf of the options' own layer (ProgramLaunch::option_keys, the settings the
     // options are and not the keys as written); else it is the overlay's.
@@ -327,7 +327,7 @@ std::optional<std::string> LineNamesItsSinksOrSources(const ProgramLaunch& launc
         continue;
       if (source && key == "csv-file-path")
         return refusal(path, by_option, "the setting brings sources from a list of its own");
-      // On the stitching benchmark's line a sink's switch and type are the shaping function's, which sets
+      // On a benchmark's line a sink's switch and type are the shaping function's, which sets
       // them after everything of the launch. Nothing else of a sink is: its own file is loaded before.
       const bool shaped = !source && own_sinks && (key == "enable" || key == "type");
       if (shaped)
@@ -906,7 +906,7 @@ std::optional<std::string> SolveCannotReplaceTheSavedOutput(
 
 std::optional<std::string> PipelineMadeAgainOnATimer(const ProgramLaunch& launch, bool benchmark) {
   try {
-    // The stitching benchmark's line: the timer as the application's own shaping of that line leaves it, in
+    // A benchmark's line: the timer as the application's own shaping of that line leaves it, in
     // a document of its own.
     const YAML::Node& values = launch.configuration.values;
     YAML::Node shaped(YAML::NodeType::Map);

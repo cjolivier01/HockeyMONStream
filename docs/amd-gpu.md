@@ -2161,15 +2161,16 @@ that, and is kept:
 Refused by name at the start-up, before the game is claimed: an archive
 beside the window where the line names it among its sinks, which the
 launcher's parser turns down too (an option of the line that switches an
-archive's section on is not seen: the plan's section has what such a launch
-does); a window for Program among the desktop's, which the launcher plays
+archive's section on is refused by the option's name); a window for
+Program among the desktop's, which the launcher plays
 beside Stitched's window and has no channel for; a managed run, which the
 launcher refuses once its finalizer has made the manifest (`Archive
 publication requires a video sink`, or `Publication requires telemetry
 capture` for the telemetry alone); and the stitching benchmark with the
 render sink, which plays into the sink that discards alone. Refused as a
-launch: `--show` and `--show-scaled`, which the launcher plays, and the
-settings of a calibration that the desktop's own line names
+launch: `--show` and `--show-scaled`, which the launcher plays. The options
+of a calibration that the desktop's own line names are refused by the
+option's name
 ([unit 30](gpu-backend-one-application-plan.md#unit-30-calibration)).
 
 `AmdStitchedPreviewCases.py` holds the cases as functions of a program and
@@ -2409,7 +2410,9 @@ Where the two programs differ:
 - What is refused, and when. Before the game is claimed the application
   refuses what the launcher's benchmark ends a launch for, in the launcher's
   words (a rotated stitched output, stitching that is off, a replay of a
-  recording), and everything a stitched playback's line is refused for. A
+  recording), and everything a stitched playback's line is refused for;
+  a game the launch would calibrate first, which a stitched playback's line
+  calibrates, is refused by the game's name. A
   detector AMD does not prepare ends the launch at model preparation, with
   status 3 where the launcher's is 1, behind the claim: the game is left as
   a playback leaves it, six paths of its state changed, with no claim.
@@ -2526,8 +2529,10 @@ name it (`HM_PTO_GEN`, and with the NONA mapping `HM_AUTOOPTIMISER` and
 Hugin's renderer); for a calibration the two variables a desktop sets
 (`HM_MAX_CONTROL_POINTS`, `HM_STITCH_CALIBRATION_FRAME_COUNT`), which have to
 be the settings' numbers; and for a game whose cameras are saved where two
-of the calibration's frames are in the recording: a reference pair counted
-from the recording's end, and the frame of a rink mask of a selected time.
+of the calibration's frames are in the recording: the reference pair,
+whether its time is counted from the recording's end or from its beginning
+(with the launch's start, for a reference at the beginning), and the frame
+of a rink mask of a selected time.
 Each refusal ends the launch with status 78 and leaves the game as it was.
 
 No solve is opened that a changed choice asks for. A line whose matcher or
@@ -2553,7 +2558,7 @@ only then; a tool that is there and fails, and `nona` and `enblend` where
 the in-process renderer declines a view; a section of the pipeline that the
 application's own parser does not take; a matcher's model that has to be
 fetched; the detector's compile; the graph's plugins; a chapter's header;
-the device's memory. Three ends leave more than a pending game, and the
+the device's memory. Four ends leave more than a pending game, and the
 plan's section for unit 30a tells each. A forced line whose reference or
 whose start lies outside the recording removes the calibration and makes
 none, as the launcher's does on the same line; so does a forced line on a
@@ -2565,14 +2570,15 @@ again on a game without an owner and cannot publish its mask: every later
 launch that makes its mask then ends the same way until one with
 `--force-reconfigure`. That is the shared configurator's end, as on NVIDIA.
 And a view's choice changed in a layer makes the configurator publish a view
-edit, which the start-up refuses by name from then on and the launcher
-plays.
+edit where the game's saved state is complete, which the start-up refuses by
+name from then on and the launcher plays; on a game with no saved state it
+is met as a solver's choice is.
 
 Refused by name before the claim, each a later part of the plan's [unit
 30](gpu-backend-one-application-plan.md#unit-30-calibration): a view edit
-that is pending and saved maps of another canvas width where the alignment
-is kept; an archive or a preview on a launch that calibrates in the graph it
-asks for; a managed run and a recording's replay on a launch that
+that is pending; saved maps of another canvas width, on every launch of
+such a game; an archive or a preview on a launch that calibrates in the
+graph it asks for; a managed run and a recording's replay on a launch that
 calibrates; a saved frame plan, saved manual control points or retained
 frame inputs on a launch that solves; a calibration under a prompt's
 variable (`HSTREAM_RINK_LEVELING_FLOW`, `HSTREAM_PROJECTION_CROP_FLOW`,
@@ -2587,8 +2593,9 @@ start-up sees calibrate it is refused by the game's name before the claim
 the configurator's own refusal of it, behind the claim and before it writes,
 stands behind that for what the start-up does not see. The detection
 benchmark (`--benchmark-detection`) is refused the same way (`the detection
-benchmark of a game that would be calibrated first: ...`), and the
-configurator has no refusal of its own behind it. And the stitched playback
+benchmark of a game that would be calibrated first: ...`), and no refusal
+behind it is the benchmark's own: the configurator asks its benchmark's rule
+of the stitching benchmark alone. And the stitched playback
 under a window plays a saved calibration: with one of the calibration's four
 options its line is refused by the option's name (`calibrating under the
 stitched monitor: ...`), and a calibration the start-up sees on it, which is

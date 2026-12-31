@@ -111,7 +111,7 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
 // Program, by its own resolver and the launch's layers, is not the one the application's step gives from
 // the resolved document (ProgramSize.h). Last, what the launcher's resolver refuses of the rink map's settings
 // (`output.rink-map`), in the launcher's words: the launcher resolves them for every Program launch, whatever
-// its sinks and with the map off too, so every Program line is asked here, and no reading behind this asks again.
+// its sinks and with the map off too, so every Program line is asked it: here, and by the start-up's reading below.
 //
 // `into_archives` says that the line writes archives (unit 26). Two forms of a scoreboard in use are played
 // there, each and both: a reading layout in use, and saved corners at which the board is drawn. A run that
@@ -143,7 +143,7 @@ absl::StatusOr<bool> SavedMaskIsTheLaunchs(const ProgramLaunch& launch);
 absl::StatusOr<std::optional<std::string>> WhyProgramCalibratesFirst(const ProgramLaunch& launch);
 // What is refused of a Program launch whatever the state of its calibration: a replay, what the launcher's
 // admission refuses, what the one application does not play yet, the scoreboard's selector, a scoreboard in
-// use, and Program's size. ProgramLaunchNotPlayed is the first, said as "calibrating: ...", and then this.
+// use, Program's size and the rink map's settings. ProgramLaunchNotPlayed is "calibrating: ...", and then this.
 std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramLaunch& launch, bool into_archives);
 
 // Why a resolved launch of either playback line, the stitched panorama's or Program's, is not opened for its

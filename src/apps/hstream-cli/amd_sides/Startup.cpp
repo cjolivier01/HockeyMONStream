@@ -146,7 +146,7 @@
 //    launch calibrate (item 12), the detection benchmark's line is refused by the game's name as the stitching
 //    benchmark's is, and what the launch's settings say of its sinks and of the timed remake is asked of its
 //    pipeline as the application's own function for that line leaves it. Behind the claim the configurator
-//    has no refusal of its own for a detection benchmark: of what item 6 leaves of a game it still drops a
+//    has no refusal that is the detection benchmark's: of what item 6 leaves of a game it still drops a
 //    stale game's rink masks, stitched still and canvas keys and still asks for a view edit a lower layer
 //    names; it does not check the maps for the stitcher's start and claims no calibration. None was played.
 //    With the render sink, alone or beside the sink that discards, the benchmark's line is no line (item
@@ -220,7 +220,7 @@
 //    Three lines never calibrate. The stitching benchmark's (`--benchmark-stitching-only`) plays a saved
 //    calibration, and where the start-up sees its launch calibrate it is refused by the game's name; the
 //    configurator's own refusal of it, behind the claim and before it writes, stands behind that. The
-//    detection benchmark's (item 11) is refused the same way, with no refusal of the configurator's behind it.
+//    detection benchmark's (item 11) is refused the same way, and no refusal behind it is the benchmark's own.
 //    And the stitched playback under a window (item 10) plays a saved calibration: with one of this item's
 //    four options that line is refused by the option's name, so a calibration the start-up sees on it is
 //    made in the launch's own graph, and is refused as a preview on such a graph is; the desktop's own line
