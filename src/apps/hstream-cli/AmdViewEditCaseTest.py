@@ -119,7 +119,7 @@ def main():
 
         # What the stand-in reads of a role's answers in the calibration's table.
         read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "completed",
-                "reference_edit", "past_end", "choice_edit", "reference_count", "maps_gone")
+                "reference_edit", "past_end", "choice_edit", "reference_count", "maps_gone", "unmasked", "shown")
 
         def answers_of(role):
             return {key: calibration.ANSWERS[role][key] for key in read}
