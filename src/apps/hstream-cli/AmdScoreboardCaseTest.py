@@ -256,6 +256,8 @@ def main():
                 ("tones_board", "layout_panorama", True, ("the board under an exposure",)),
                 ("tones_board", "layout_panorama_preview", True, ("the board under an exposure",)),
                 ("no_frame", "layout_panorama", True, ("no picture was kept",)),
+                ("no_frame", "layout_panorama_preview", False, ("no picture was kept",)),
+                ("tones_board", "layout_panorama", False, ("the board under an exposure",)),
                 # What every launch is held to.
                 ("claim_left", "forms_discard", True, ("claimed",)),
                 ("claim_left", "select_declined", False, ("claimed",)),

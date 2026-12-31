@@ -457,7 +457,8 @@ class Run:
                 self.capture(line.split(" ", 2)[2])
 
     def keeps_frame(self):
-        return self.frames is not None and (not self.panorama or self.application)
+        # Either program keeps the picture on either line: the panorama's stitcher is given the corners too.
+        return self.frames is not None
 
     def pause(self, generation, open_page):
         fails = self.application != (self.fault == "pause_page_wrong")

@@ -152,7 +152,6 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #   capture_pts    whether a capture's time is that of the last pair the run completed, counted from its
 #                  first
 #   restart        the records of a calibration's end and of the playback that follows, in their order
-#   panorama_frame whether a stitched playback keeps the paused picture for the layout's editor
 #   pause_page     a pause of the process with the layout's variable, into an archive alone, while the page
 #                  is open. The variable makes a pause first pause the pipeline, and an archive's sink waits
 #                  for a picture the cropper holds: the launcher pauses no pipeline and says `prepared`; the
@@ -164,13 +163,13 @@ ANSWERS = {
         save_refused=(1, "hstream-cli:"), unattended=("first-picture", 1), at_launch=True, stop_counted=True,
         timeline=False, capture_pts=True,
         restart=[("calibration", "complete"), ("playback-restart", "started"), ("playback-restart", "complete")],
-        panorama_frame=None, pause_page="HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n"),
+        pause_page="HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n"),
     "one": dict(
         first=2, seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active\n",
         setting="waits", stale_overlay=None, save_refused=(13, "ERROR from playcropper0:"), unattended=("claim", 78),
         at_launch=False, stop_counted=False, timeline=True, capture_pts=None,
         restart=[("calibration", "complete"), ("playback-restart", "complete")],
-        panorama_frame=True, pause_page="runtime process pause failed"),
+        pause_page="runtime process pause failed"),
 }
 
 # How long the operator takes, in seconds: a long look, which is longer than the 30 s a run gives each wait
@@ -1406,8 +1405,8 @@ def layout_case(context, name):
     `frame.png` in the directory: the stitched picture inside the corners, with as many pixels as its
     description says. Program's line then takes a first layout the editor saves while the run is paused
     (`selected-layout.json`, under the pause's number): it says readings from the resume on. A stitched
-    playback reads no board; where the program keeps the picture there, its stitcher has left the corners
-    untoned under an exposure, so the board has the levels it has once the exposure is taken off.
+    playback reads no board and keeps the picture all the same: its stitcher has left the corners untoned
+    under an exposure, so the board has the levels it has once the exposure is taken off.
     """
     sinks, panorama = LAYOUTS[name]
     case, reads = Case(context, name), context.reads
@@ -1420,23 +1419,17 @@ def layout_case(context, name):
     renders = "RENDER" in sinks
     if renders:
         env = case.preview_environment(env)
-    keeps = not panorama or context.answers["panorama_frame"]
     found = {}
 
     def keep(tag, generation, layout=False):
         def act(process, _):
-            if keeps:
-                assert (kept / "frame.json").exists() and (kept / "frame.png").exists(), (
-                    name, tag, "no picture was kept", sorted(path.name for path in kept.iterdir()))
-                described, levels = reads.frame(kept)
-                assert "error" not in described and described.get("source") == "stitched", (name, tag, described)
-                assert len(levels) == int(described["width"]) * int(described["height"]) > 0, (
-                    name, tag, "the picture's pixels", len(levels), described)
-                found[tag] = levels
-            elif keeps is not None:
-                assert not (kept / "frame.json").exists(), (name, tag, "a picture was kept")
-            else:
-                found[tag + "-kept"] = (kept / "frame.json").exists()
+            assert (kept / "frame.json").exists() and (kept / "frame.png").exists(), (
+                name, tag, "no picture was kept", sorted(path.name for path in kept.iterdir()))
+            described, levels = reads.frame(kept)
+            assert "error" not in described and described.get("source") == "stitched", (name, tag, described)
+            assert len(levels) == int(described["width"]) * int(described["height"]) > 0, (
+                name, tag, "the picture's pixels", len(levels), described)
+            found[tag] = levels
             if layout:
                 # As the editor writes it: the layout, its key, the pause it was saved under, and an
                 # alignment, which is empty for a layout nobody has fitted.
@@ -1449,13 +1442,10 @@ def layout_case(context, name):
         # The largest exposure, a gain of 2 ** 0.65: a high-bit stitcher then tones every frame.
         line = case.panorama(sinks, "20", *(PANORAMA_WINDOWS + [SILENT] if renders else []),
                              "--options=video_out.tone.exposure=1.3")
-        if keeps:
-            steps = [(20, "@process-pause 1"), (prepared(1), keep("exposed", 1)),
-                     (resumed(1), "@set-properties hmstitcher0 exposure=0"),
-                     ("runtime property hmstitcher0 exposure=0\n", None), (More(20), "@process-pause 2"),
-                     (prepared(2), keep("plain", 2)), (resumed(2), None), (More(5), "q")]
-        else:
-            steps = [(20, "@process-pause 1"), (prepared(1), keep("paused", 1)), (resumed(1), None), (More(5), "q")]
+        steps = [(20, "@process-pause 1"), (prepared(1), keep("exposed", 1)),
+                 (resumed(1), "@set-properties hmstitcher0 exposure=0"),
+                 ("runtime property hmstitcher0 exposure=0\n", None), (More(20), "@process-pause 2"),
+                 (prepared(2), keep("plain", 2)), (resumed(2), None), (More(5), "q")]
         run = case.launch(line, steps, env=env, runner=False)
     else:
         line = case.line(sinks, "20", *(WINDOWS + [SILENT] if renders else []), SHOWN,
@@ -1466,10 +1456,9 @@ def layout_case(context, name):
                  (READING, None), (More(5), "q")]
         run = case.launch(line, steps, env=env)
     times = case.held(run, steps=len(steps))
-    if keeps:
-        assert any(line.startswith(LAYOUT_READY + "stitched") for _, line in run.log), (
-            name, "the run did not say that its picture is ready")
-    if panorama and keeps:
+    assert any(line.startswith(LAYOUT_READY + "stitched") for _, line in run.log), (
+        name, "the run did not say that its picture is ready")
+    if panorama:
         def level(levels):
             return sum(levels) / len(levels)
         exposed, plain = level(found["exposed"]), level(found["plain"])
@@ -1478,7 +1467,7 @@ def layout_case(context, name):
         assert abs(exposed - plain) < 2 and raised - plain > 8, (
             name, "the board under an exposure, without it, and what the gain would make of it", exposed, plain, raised)
         found = dict(exposed=round(exposed, 2), plain=round(plain, 2), with_gain=round(raised, 2))
-    elif not panorama:
+    else:
         before = [line for _, line in run.log[:run.taken[1][1]] if line.startswith(READING)]
         assert not before, (name, "a reading before the editor's layout", before[:2])
         found = dict(pixels=len(found["first"]), readings=len(readings_of(run)))
@@ -1510,10 +1499,11 @@ def layout_pause_page_case(context, name):
         steps += [(lambda line: answer in line, operator.answer)]
     steps += [(cancelled, None)]
     path, run = case.archive("paused", "1", steps=steps, env={"HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": str(kept)})
-    reads.whole(path, reads.frames(path))
+    frames = reads.frames(path)
+    reads.whole(path, frames)
     assert case.corners() == wall, (name, case.corners())
     case.close()
-    return dict(frames=reads.frames(path) if path.exists() else 0, paused=paused)
+    return dict(frames=frames, paused=paused)
 
 
 def camera_drawn_case(context, name):
