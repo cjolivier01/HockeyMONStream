@@ -2205,17 +2205,30 @@ void TheSinks() {
             "place (create_sink_bin)\n",
         what + " without a place: " + said);
   }
-  // A graph that prepares a stitching calibration discards (unit 30a): an archive or a render sink on it is
-  // refused by name, whether the graph is retired for its calibration or kept, and wherever its bin stands;
-  // a sink that discards is made on it as on a graph that plays.
+  // A graph that prepares a stitching calibration has the archives' sinks where an archive or a render sink
+  // is enabled (unit 30b), closed where the graph is retired for its calibration and open where it is kept:
+  // they are the archives' bin's to make, from the context the bin belongs to, as on a graph that plays, and
+  // a bin that is in no stage's pipeline has none. A sink that discards is made on such a graph as on a graph
+  // that plays.
   {
     namespace calibration = hm::application::amd::calibration;
     for (const calibration::Record record : {calibration::Record::kPrepares, calibration::Record::kKept}) {
       calibration::GraphBegan(record);
       for (const NvDsSinkType type : {NV_DS_SINK_ENCODE_FILE, NV_DS_SINK_RENDER_EGL}) {
+        const std::string what = std::string(type == NV_DS_SINK_ENCODE_FILE ? "an archive" : "a render sink") +
+            " on a graph that calibrates, outside a stage";
         auto file = sinks;
         file[1].type = type;
-        refused(file, 0, "an archive or a preview on a graph that calibrates its stitching");
+        NvDsSinkBin made{};
+        said = Says(what, [&] {
+          Expect(!create_sink_bin(file.size(), file.data(), &made, 0), "no bin for " + what);
+        });
+        Expect(
+            said ==
+                "The sinks' bin could not be made: The archives' sinks were asked for outside the pipeline of a "
+                "stage (create_sink_bin)\n",
+            what + ": the archives' own sentence, and no refusal of the graph: " + said);
+        Expect(std::memcmp(&made, &none, sizeof made) == 0, what + ": the bin is as it was");
       }
       NvDsSinkBin discards{};
       Silent("a sink that discards on a graph that calibrates", [&] {
@@ -2452,6 +2465,27 @@ void ThePreviewsChannelsAcrossASeek(const fs::path& games, const Chapters& chapt
   std::map<std::string, GstElement*> elements;
   for (const auto& [name, channel] : application.channels)
     elements[name] = channel.sink;
+  // The sense of a camera's channel's place in the process's pause (unit 28b): the run's pause pauses the
+  // output behind the channel, and its resume lets it go on. The output is the test's own, lent to the
+  // channel as the sinks lend Program's: the opener the builder gives a channel is the AMD launcher's, which
+  // asks a device.
+  {
+    auto controls = std::make_shared<preview_test::Controls>();
+    preview_test::StandIn output(controls);
+    LendPreviewOutput(elements["source0"], &output);
+    controls->Clear();
+    Silent("the process's pause with a camera's channel standing", [&] { set_uri_playlist_process_paused(TRUE); });
+    std::string asked;
+    for (const std::string& call : controls->Calls())
+      asked += "[" + call + "]";
+    Expect(asked == "[paused 1]", "the run's pause pauses the output behind a camera's channel: " + asked);
+    Silent("the resume with a camera's channel standing", [&] { set_uri_playlist_process_paused(FALSE); });
+    asked.clear();
+    for (const std::string& call : controls->Calls())
+      asked += "[" + call + "]";
+    Expect(asked == "[paused 1][paused 0]", "and the run's resume lets it go on: " + asked);
+    TakeBackPreviewOutput(elements["source0"], &output, false);
+  }
 
   // The application's seek, as far as the preview sees it: the cameras' routes and records are forgotten,
   // the sources are replaced, and the builder is asked for the cameras alone.
@@ -2498,12 +2532,23 @@ void ThePreviewsChannelsAcrossASeek(const fs::path& games, const Chapters& chapt
       ++channel;
     }
   }
+  // This time the launch also names a window for a camera the graph has not: the builder says so as
+  // NVIDIA's says it, under the request the application's routes stand at, which is not nought here.
+  application.windows["source2"] = 41943050;
   printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, true, false); });
   Expect(
       built.ok() && names() == "program source0 source1" &&
           RunPause::OfTheRun().Parties(RunPause::Rank::kOutput) == paused + 2 &&
           RunSeek::OfTheRun().Parties() == sought + 2,
       "a second seek adds no place either");
+  Expect(
+      application.routes.operation_generation() != 0 &&
+          printed.find(
+              "HSTREAM_PREVIEW channel=source2 status=unavailable generation=" +
+              std::to_string(application.routes.operation_generation()) +
+              " message=no active camera source for XID 41943050\n") != std::string::npos,
+      "a window for a camera the graph has not is said under the routes' request: " + printed);
+  application.windows.erase("source2");
   Expect(
       application.routes.selected_channel() == "source1",
       "and the camera that was selected is still the selected one: " + application.routes.selected_channel());
@@ -2630,6 +2675,307 @@ void ThePreviewTakesTheArchivesMap(const fs::path& games, const Chapters& chapte
   unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
 }
 
+// create_sink_bin reads the graph's record (unit 30b), held here without a device by the one thing an open
+// instance reads of the game before the launch's device is asked for: the archives' rink map. The game's
+// settings turn the map on and the game has none, so an instance whose outputs are open says the record of a
+// map that cannot be loaded, and one whose outputs are closed loads none and says nothing. Whether the sinks
+// are then made is the device's to say, which this test has not.
+void TheSinksReadTheGraphsRecord(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::application::amd;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "record", chapters, "output:\n  rink-map:\n    enable: true\n");
+  OfProgramsStage(*context);
+  application.stage_contexts[0] = {context};
+  NvDsConfig& config = context->config;
+  NvDsSinkBin& sinks = context->pipeline.instance_bins[0].sink_bin;
+  config.num_sink_sub_bins = 1;
+  config.sink_bin_sub_bin_config[0].enable = TRUE;
+  config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_ENCODE_FILE;
+  struct Row {
+    calibration::Record record;
+    bool loads;
+    const char* what;
+  };
+  for (const Row& row :
+       {Row{calibration::Record::kPlays, true, "a graph that plays"},
+        Row{calibration::Record::kKept, true, "a graph that calibrates and is kept"},
+        Row{calibration::Record::kPrepares, false, "a graph that is retired for its calibration"}}) {
+    calibration::GraphBegan(row.record);
+    const std::string complained = Written(STDERR_FILENO, [&] {
+      Written(STDOUT_FILENO, [&] { create_sink_bin(1, config.sink_bin_sub_bin_config, &sinks, 0); });
+    });
+    const bool said = complained.find("HSTREAM_OUTPUT_RINK_MAP status=unavailable message=") != std::string::npos;
+    Expect(
+        said == row.loads,
+        std::string(row.what) + (row.loads ? ": its sinks load the archives' map" : ": its sinks load no map") + ": " +
+            complained);
+    if (sinks.bin)
+      gst_object_unref(gst_object_ref_sink(sinks.bin));
+    Silent("the sinks go", [&] { ForgetLaunchArchiveSinks(); });
+    std::memset(static_cast<void*>(&sinks), 0, sizeof sinks);
+  }
+  calibration::GraphBegan(calibration::Record::kPlays);
+  application.stage_contexts[0].clear();
+}
+
+// The preview of a graph a calibration retires, and of the graph that replaces it on the same context (unit
+// 30b): the closed sinks and a closed build, which publishes every channel the launch names, attaches and
+// shows none and reads nothing of the game; then the open sinks and an ordinary build, with the same preview.
+// The retired graph has its cameras, made as the application makes them, with a window for one: a closed
+// build publishes that camera's channel and puts nothing behind the cameras.
+void ThePreviewOfAGraphACalibrationRetires(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::application::amd;
+  setenv("HSTREAM_UI_PREVIEW_RINK_MAP", "1", 1);
+  setenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN", "9", 1);
+  Application application;
+  application.rink_requested = true;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "retired", chapters);
+  // Program's stage: its render sink is Program's preview.
+  OfProgramsStage(*context);
+  application.stage_contexts[0] = {context};
+  const std::vector<std::shared_ptr<HmApp>> contexts{context};
+  NvDsConfig& config = context->config;
+  NvDsPipeline& pipeline = context->pipeline;
+  NvDsSrcParentBin& sources = pipeline.multi_src_bin;
+  NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+  config.num_sink_sub_bins = 1;
+  config.sink_bin_sub_bin_config[0].enable = TRUE;
+  config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+  ArchiveLaunch launch;
+  launch.program = {3840, 2160, 25, 1};
+  launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+  launch.pending_events = 16;
+  launch.default_keyframe_interval = 60;
+  application.windows["program"] = 41943047;
+  application.windows["stitched"] = 41943048;
+  application.windows["source0"] = 41943049;
+  const auto map_said = [](const std::string& text) { return text.find("HSTREAM_RINK_MAP") != std::string::npos; };
+  // The launch's own selection, as the application gives it to its route owner before the first graph.
+  Expect(application.routes.initialize_selection("program", 1), "the launch's channel is the selection");
+
+  // The graph the application retires. Its cameras first, made by the seam's own builder and standing in the
+  // pipeline with something behind them, as the cameras of a launch's graph stand before its stitcher.
+  pipeline.pipeline = gst_pipeline_new("retired");
+  SilentButForTheMux("the cameras of a graph that is retired", [&] {
+    Expect(create_multi_source_bin(2, config.multi_source_config, &sources), "the retired graph's cameras are made");
+  });
+  GstElement* const cameras = hm::sources::Element(&sources);
+  GstElement* const behind = gst_element_factory_make("fakesink", "behind_the_cameras");
+  Expect(cameras && behind, "the retired graph has its cameras and something behind them");
+  if (cameras && behind) {
+    gst_bin_add_many(GST_BIN(pipeline.pipeline), cameras, behind, nullptr);
+    Expect(gst_element_link(cameras, behind), "something stands behind the retired graph's cameras");
+    // No device is asked in this test: the cameras and what stands behind them stay as they are made when
+    // the pipeline's state is asked below, which is asked of the sinks.
+    gst_element_set_locked_state(cameras, TRUE);
+    gst_element_set_locked_state(behind, TRUE);
+  }
+  // The record the sources' side said of it, and its sinks closed.
+  calibration::GraphBegan(calibration::Record::kPrepares);
+  launch.closed = true;
+  absl::Status made;
+  Silent("the closed sinks of an instance with a render sink", [&] {
+    made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+  });
+  Expect(made.ok(), "the closed sinks with a render sink are made: " + made.ToString());
+  if (made.ok()) {
+    gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+    absl::Status built;
+    std::string said;
+    const std::string complained = Written(
+        STDERR_FILENO, [&] { said = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, true); }); });
+    Expect(built.ok(), "the preview of a graph a calibration retires is built, closed: " + built.ToString());
+    Expect(
+        !map_said(said) && !map_said(complained) && !application.rink_active,
+        "a closed build reads no rink map and says nothing of one: " + said + complained);
+    Expect(
+        application.channels.count("program") == 1 && application.channels.count("stitched") == 1 &&
+            application.channels.count("source0") == 1,
+        "a closed build publishes every channel the launch names a window for, a camera's among them");
+    if (const auto stitched = application.channels.find("stitched"); stitched != application.channels.end())
+      Expect(
+          stitched->second.sink && !GST_OBJECT_PARENT(stitched->second.sink),
+          "Stitched's channel of a closed build stands in no graph");
+    // A camera's channel of a closed build is in no graph either, and nothing is put behind the cameras of
+    // the graph that is retired: an attached channel would open its output on that graph's pictures.
+    if (const auto camera = application.channels.find("source0"); camera != application.channels.end())
+      Expect(
+          camera->second.sink && !GST_OBJECT_PARENT(camera->second.sink),
+          "a camera's channel of a closed build stands in no graph");
+    {
+      GstElement* tee = gst_bin_get_by_name(GST_BIN(pipeline.pipeline), kCameraPreviewTee);
+      Expect(tee == nullptr, "a closed build puts no tee behind the retired graph's cameras");
+      if (tee)
+        gst_object_unref(tee);
+      GstPad* in = behind ? gst_element_get_static_pad(behind, "sink") : nullptr;
+      GstPad* before = in ? gst_pad_get_peer(in) : nullptr;
+      Expect(
+          before && GST_OBJECT_PARENT(before) == GST_OBJECT(cameras),
+          "and what stood behind the cameras still stands there, with nothing between");
+      if (before)
+        gst_object_unref(before);
+      if (in)
+        gst_object_unref(in);
+    }
+    if (const auto program = application.channels.find("program"); program != application.channels.end()) {
+      Expect(
+          program->second.sink && GST_OBJECT_PARENT(program->second.sink) == GST_OBJECT(sinks.bin),
+          "Program's channel of a closed build is the render sink's closed branch of the instance's sinks");
+      // The application arms its selection once the graph plays: the closed channel takes the request and
+      // owes an answer it never gives, for no output stands behind it.
+      const auto armed = application.routes.select_current("program", 2, {});
+      Expect(
+          armed.status == hm::preview::RouteOwner::Status::kActivated && armed.reason == "GPU preview branch re-armed",
+          "the closed channel is armed as any: " + armed.reason);
+      Expect(LookAtPreviewChannel(program->second.sink), "and owes its first picture, which it has not");
+    }
+    Expect(
+        gst_element_set_state(pipeline.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+        "the retired graph's sinks arrive in PAUSED with no picture");
+    gst_element_set_state(pipeline.pipeline, GST_STATE_NULL);
+  }
+  // The application retires it: the routes and the records forgotten, the sinks and the cameras gone, the
+  // pipeline destroyed.
+  application.routes.forget_routes();
+  application.channels.clear();
+  Silent("the closed sinks and the retired graph's cameras go", [&] {
+    ForgetLaunchArchiveSinks();
+    release_uri_playlist_generation_state(&sources);
+  });
+  gst_object_unref(pipeline.pipeline);
+  pipeline.pipeline = nullptr;
+  std::memset(static_cast<void*>(&sinks), 0, sizeof sinks);
+  std::memset(static_cast<void*>(&sources), 0, sizeof sources);
+
+  // The graph that replaces it, on the same context and with the same preview: the record plays, the sinks
+  // are open, and the build is an ordinary one. Stitched's window and the camera's are left out here: their
+  // channels are attached behind the tracked panorama and behind the cameras, which this stage's stand-in
+  // pipeline has not (PreviewAttach.h has its test, and the channels across a seek theirs above).
+  calibration::GraphBegan(calibration::Record::kPlays);
+  application.windows.erase("stitched");
+  application.windows.erase("source0");
+  pipeline.pipeline = gst_pipeline_new("replaced");
+  launch.closed = false;
+  Silent("the open sinks of the same instance", [&] {
+    made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+  });
+  Expect(made.ok(), "the sinks of the graph that replaces it are made, open: " + made.ToString());
+  if (made.ok()) {
+    gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+    absl::Status built;
+    std::string said;
+    const std::string complained = Written(
+        STDERR_FILENO, [&] { said = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); }); });
+    Expect(built.ok(), "the same preview builds the graph that replaces it: " + built.ToString());
+    Expect(
+        complained.find("HSTREAM_RINK_MAP status=unavailable run=9 message=") != std::string::npos,
+        "and that build reads the game's map, which this game has not: " + said + complained);
+    Expect(
+        application.channels.count("program") == 1 && application.channels.count("stitched") == 0,
+        "with the channels that build names, and none of the retired graph's");
+    if (const auto program = application.channels.find("program"); program != application.channels.end()) {
+      Expect(
+          program->second.sink && GST_OBJECT_PARENT(program->second.sink) == GST_OBJECT(sinks.bin),
+          "Program's channel is the render sink's branch of the new sinks");
+      // The application does not arm again for a graph it makes again: the selection stands at the request
+      // it armed the closed channel under. The channel that takes its place owes that answer.
+      Expect(
+          application.routes.selected_channel() == "program" && application.routes.operation_generation() == 2,
+          "the selection stands as the application armed it");
+      Expect(
+          LookAtPreviewChannel(program->second.sink),
+          "the channel of the graph that replaces a retired one owes the first picture the closed one could not say");
+      // The Rink layer of that channel reads its mask's output from the game as it is saved, not from the
+      // document the launch resolved before the calibration: this game names no output, so there is no mask
+      // and nothing is said of one. (Read from the document, which has no output either, the layer would say
+      // that the stitched canvas has no size.)
+      const std::string layered =
+          Written(STDOUT_FILENO, [&] { g_object_set(program->second.sink, "show-rink-mask", TRUE, nullptr); });
+      Expect(
+          layered.find("HSTREAM_PREVIEW_OVERLAY") == std::string::npos,
+          "the Rink layer of the graph that replaces a retired one says nothing of a mask the game has not: " +
+              layered);
+    }
+    Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
+  }
+  application.routes.forget_routes();
+  application.channels.clear();
+  Silent("the launch's sinks go", [&] { ForgetLaunchArchiveSinks(); });
+  gst_object_unref(pipeline.pipeline);
+  pipeline.pipeline = nullptr;
+  application.stage_contexts[0].clear();
+  unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
+  unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
+}
+
+// The preview of a graph that plays and follows no retired one (unit 30b): the first build of a launch that
+// calibrates nothing is an open one, and it is not taken for the build of a graph that replaces a retired
+// one. Its selected channel is shown from its first picture under the launch's own request and owes no
+// answer, until the application arms it.
+void ThePreviewOfAGraphThatFollowsNone(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::application::amd;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "first", chapters);
+  // Program's stage: its render sink is Program's preview.
+  OfProgramsStage(*context);
+  application.stage_contexts[0] = {context};
+  const std::vector<std::shared_ptr<HmApp>> contexts{context};
+  NvDsConfig& config = context->config;
+  NvDsPipeline& pipeline = context->pipeline;
+  NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+  config.num_sink_sub_bins = 1;
+  config.sink_bin_sub_bin_config[0].enable = TRUE;
+  config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+  ArchiveLaunch launch;
+  launch.program = {3840, 2160, 25, 1};
+  launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+  launch.pending_events = 16;
+  launch.default_keyframe_interval = 60;
+  application.windows["program"] = 41943047;
+  // The launch's own selection, as the application gives it to its route owner before the first graph.
+  Expect(
+      application.routes.initialize_selection("program", 1), "the launch's channel is the selection of a first graph");
+  calibration::GraphBegan(calibration::Record::kPlays);
+  pipeline.pipeline = gst_pipeline_new("first");
+  absl::Status made;
+  Silent("the open sinks of a first graph with a render sink", [&] {
+    made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+  });
+  Expect(made.ok(), "the sinks of a first graph are made, open: " + made.ToString());
+  if (made.ok()) {
+    gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+    absl::Status built;
+    Written(STDERR_FILENO, [&] { Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); }); });
+    Expect(built.ok(), "the preview of a first graph that plays is built: " + built.ToString());
+    const auto program = application.channels.find("program");
+    Expect(program != application.channels.end(), "with Program's channel");
+    if (program != application.channels.end()) {
+      Expect(
+          application.routes.selected_channel() == "program" && application.routes.operation_generation() == 1,
+          "the selection stands at the launch's own request");
+      Expect(
+          !LookAtPreviewChannel(program->second.sink),
+          "after a first open build the selected channel owes nothing: no closed channel stood before it");
+      // The application arms its selection once the graph plays, and the channel owes that answer.
+      const auto armed = application.routes.select_current("program", 2, {});
+      Expect(
+          armed.status == hm::preview::RouteOwner::Status::kActivated,
+          "the channel of a first graph is armed as any: " + armed.reason);
+      Expect(LookAtPreviewChannel(program->second.sink), "and armed, it owes its first picture");
+    }
+    Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
+  }
+  application.routes.forget_routes();
+  application.channels.clear();
+  Silent("the first graph's sinks go", [&] { ForgetLaunchArchiveSinks(); });
+  gst_object_unref(pipeline.pipeline);
+  pipeline.pipeline = nullptr;
+  application.stage_contexts[0].clear();
+}
+
 // The preview's builder on a stage's pipeline, as far as nothing stands in the graph: what it refuses by
 // name before it attaches anything, in the order it asks, and that a refusal leaves no channel.
 void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
@@ -2657,7 +3003,14 @@ void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
   application.windows["stitched"] = 41943048;
   refused({context, context}, false, "the desktop's preview on a stage that is not one pipeline");
   refused({nullptr}, false, "the desktop's preview on a stage that is not one pipeline");
-  refused(contexts, true, "the desktop's preview on a graph a calibration retires");
+  // The application's word that it retires the graph, and the record the sources' side said of it, are one
+  // rule's two answers (unit 30b): a build of which they say two things is refused by name.
+  refused(contexts, true, "the desktop's preview on a graph the application retires and the run's record plays");
+  hm::application::amd::calibration::GraphBegan(hm::application::amd::calibration::Record::kKept);
+  refused(contexts, true, "the desktop's preview on a graph the application retires and the run's record plays");
+  hm::application::amd::calibration::GraphBegan(hm::application::amd::calibration::Record::kPrepares);
+  refused(contexts, false, "the desktop's preview on a graph the run's record retires and the application keeps");
+  hm::application::amd::calibration::GraphBegan(hm::application::amd::calibration::Record::kPlays);
   // The desktop names a window for Program with every other: channels without one are refused, once the
   // launch's settings for a preview have been read.
   refused(contexts, false, "the desktop's channels without a window for Program");
@@ -3714,6 +4067,16 @@ void WriteGame(const fs::path& game, const std::string& settings) {
 // as both option tables read it, and Program's lines. A game the application would calibrate first is
 // calibrated (unit 30a): the line goes on. Every other line is refused as a launch, and what of a
 // calibration is a later part's of that unit is refused by name.
+// The start-up's words for an archive, a preview or the stitched monitor on a graph that calibrates and that
+// the application keeps (unit 30b), of the game these rows have.
+std::string KeptGraph(const std::string& why) {
+  return "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: saved "
+         "would be calibrated in the launch's own graph (" +
+      why +
+      "), which the application keeps where the launch is not paced, plays from the recording's beginning and "
+      "has its calibration's reference there";
+}
+
 void TheLaunchTheStartUpOpens(const fs::path& games) {
   for (const char* name :
        {"HSTREAM_AMD_VA_RUNTIME",
@@ -3990,8 +4353,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "only those its table opens";
   };
   for (const char* option :
-       {"stitching.control_point_selection=legacy",
-        "stitching.projection=cylindrical",
+       {"stitching.projection=cylindrical",
         "hstream_ui.stitching_calibration.frame_count=3",
         "game.videos.left=other.mp4",
         "video_in.rotate_degrees=90"}) {
@@ -4006,12 +4368,29 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "stitching.control_point_filtering.homography_consistency=true",
         "stitching.max_output_width=4096",
         "stitching.rink_mask_frame_time=00:01:00",
-        "stitching.stitch_frame_time=00:00:00"}) {
+        "stitching.stitch_frame_time=00:00:00",
+        // The dialog's (unit 30e): the selection's method, the blend, and the desktop's constants at the
+        // values the desktop writes.
+        "stitching.control_point_selection=legacy",
+        "stitching.control_point_selection=quality-coverage",
+        "stitching.blend_mode=alpha",
+        "stitching.blend_feather_fraction=0.1",
+        "pipeline.hmstitcher.show=0",
+        "pipeline.streammux.batch-size=2",
+        "pipeline.streammux.batched-push-timeout=2147483647"}) {
     const std::string key = std::string(option).substr(0, std::string(option).find('='));
     opened(
         with({std::string("--options=") + option}),
         "a stitched playback that names " + key + ", which a line that may calibrate may name");
   }
+  refused_for(
+      with({"--options=pipeline.hmstitcher.show=1"}),
+      "a constant of the desktop's lines at another value: the launch's options or overlay name "
+      "pipeline.hmstitcher.show at 1, and a line names it at 0 alone",
+      "the stitcher's own preview switched on by the line");
+  opened(
+      with({"--options=pipeline.streammux.batch-size=4"}),
+      "a constant of the mux at another value, on a line that plays: a setting outside the calibration's");
   opened(
       with({"--options", "stitching.calibration_frame_count=4", "--start-time=1"}),
       "a frame count named in a word of its own");
@@ -4229,10 +4608,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(referenced, "the same with a reference that is not the beginning: the graph is made again");
     }
     // The same game, its settings with one line more: its mask and its maps' record are written again.
-    const auto masked = [&](const std::string& more) {
+    // `claim`: lines of the saved calibration's own state, which stand behind its owner.
+    const auto masked = [&](const std::string& more, const std::string& claim = std::string()) {
       WriteGame(
           game,
-          std::string(kCompleteSettings) +
+          std::string(kCompleteSettings) + claim +
               "    rink_mask_status: complete\n"
               "rink:\n" +
               std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
@@ -4252,25 +4632,92 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     opened(program, "and the same game without it");
     // A calibration a desktop left pending is completed in the launch's own graph, and the start-up hands
     // the request on to what it sees of the calibration: of this game, which has its mask, the line into an
-    // archive calibrates under the request alone, and that is a later part's.
+    // archive calibrates under the request alone, in the graph the line asks for (unit 30b). From the
+    // recording's beginning the application would keep that graph, and an archive on a kept graph is refused
+    // by name; from after the beginning it makes the graph again, and the line goes on. Without the request
+    // nothing is calibrated.
     {
       const std::vector<std::string> archive{
           "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"};
-      const std::string completed =
-          "calibrating in the graph that plays, with an archive or a preview on it: saved would be calibrated in the "
-          "launch's own graph (a completion the environment asks for (HSTREAM_CALIBRATION_PENDING))";
+      std::vector<std::string> later = archive;
+      later.push_back("--start-time=1");
       setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
       refused_for(
-          archive, completed, "a calibration left pending for Program into an archive, of a game with its mask");
-      setenv("HSTREAM_CALIBRATION_PENDING", "0", 1);
+          archive,
+          KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
+          "a calibration left pending for Program into an archive, of a game with its mask");
+      opened(later, "the same from a second in: the graph that calibrates is made again");
+      // The reference the kept graph is decided by is the one the configurator leaves in the document it
+      // loads: the reference the saved calibration's claim is bound to, which it writes over the layers,
+      // and where the calibration has no claim what the layers say. A claim and the account's settings that
+      // say two things, both ways.
       {
-        std::optional<int> finished;
-        const std::string said = Says("no completion", [&] { finished = Start(archive); });
-        Expect(
-            said.find("calibrating in the graph that plays") == std::string::npos,
-            "the same line without the request calibrates nothing: " + said);
+        const fs::path account = games.parent_path() / "home" / ".hstream" / "hstream.yaml";
+        fs::create_directories(account.parent_path());
+        const auto claimed = [&](const std::string& time) {
+          masked(
+              "",
+              "    backend_generation:\n      invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"
+              "      stitch_frame_time: '" +
+                  time + "'\n");
+        };
+        const std::string completion = "a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)";
+        claimed("00:00:00");
+        refused_for(archive, KeptGraph(completion), "a claim bound to the beginning, where no layer names a reference");
+        std::ofstream(account) << "stitching: {stitch_frame_time: '00:10:00'}\n";
+        refused_for(
+            archive,
+            KeptGraph(completion),
+            "a claim bound to the beginning under an account that names ten minutes: the application keeps the graph");
+        masked("");
+        opened(archive, "no claim under that account: the graph is made again");
+        std::error_code gone;
+        fs::remove(account, gone);
+        claimed("00:10:00");
+        opened(archive, "a claim bound to ten minutes, where no layer names a reference: the graph is made again");
+        std::ofstream(account) << "stitching: {stitch_frame_time: '00:00:00'}\n";
+        opened(archive, "a claim bound to ten minutes under an account that names the beginning: made again too");
+        fs::remove(account, gone);
+        masked("");
       }
+      setenv("HSTREAM_CALIBRATION_PENDING", "0", 1);
+      opened(archive, "the same line with the request at nought");
       unsetenv("HSTREAM_CALIBRATION_PENDING");
+    }
+    // A camera framed by the rink map (unit 30b): the game's own settings frame it, and the game has a map's
+    // file. Played, and with its mask made again, the line goes on. A launch that makes the alignment again
+    // is refused by the game's name: the map is of the alignment it replaces. The panorama's line frames
+    // nothing.
+    {
+      masked("pipeline:\n  ds-playtracker:\n    private-properties: {rink-camera-enable: 1}\n");
+      std::ofstream(game / "_hockeymon" / "rink-map.yaml") << "a map\n";
+      const std::string undrawn = "--options=pipeline.hmplaycropper.show-scoreboard=0";
+      const auto framed_over = [](const std::string& why) {
+        return "a camera framed by the rink map on a launch that makes its alignment: the reviewed rink map of "
+               "saved is of the alignment the launch replaces (" +
+            why + "), and rink-aware framing could not start behind the calibration";
+      };
+      opened(program, "Program of a game whose settings frame the camera");
+      opened(program_with(first_frame), "the same with its mask made again: the alignment stands");
+      for (const char* sinks : {"FAKE", "ENCODE_FILE", "RENDER"}) {
+        const std::vector<std::string> forced{
+            "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", std::string("--enable-sinks=") + sinks,
+            "--force-reconfigure", undrawn};
+        refused_for(
+            forced,
+            framed_over("--force-reconfigure"),
+            std::string("a forced launch of a game whose settings frame the camera, into ") + sinks);
+      }
+      {
+        std::vector<std::string> referenced = program_with("--stitch-frame-time=00:00:05");
+        referenced.push_back(undrawn);
+        refused_for(
+            referenced,
+            framed_over("the line's reference is another time than the calibration's (--stitch-frame-time)"),
+            "a reference the game does not have, of a game whose settings frame the camera");
+      }
+      opened(with({"--force-reconfigure"}), "a forced panorama of the same game frames nothing");
+      masked("");
     }
     // The review of a saved ice mask (unit 30f: the prompts). With the variable of the mask's review at exactly
     // 1, a saved mask that is not marked reviewed is one the application's configurator makes again under the
@@ -4519,12 +4966,33 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
                {"--render-window-id="},
                {"--render-realtime=1"},
                {"--ui-preview-realtime"},
-               {"--show"},
                {"--show-scaled", "0.5"},
                {"--headless-render-video"},
                {"--source-render-window-ids=5"},
                {"--web-preview-run-id=4c1f6f2a-55a5-4b0c-8d0b-6a3d9f6f2b11"}})
         refused(preview("RENDER", more), "a preview's line with " + more.front());
+      // `--show` (unit 30e) is a word of a line that has the render sink among its sinks: the application
+      // switches every sink of a render type on for it, which the line's sinks have done already.
+      unprepared();
+      draws(preview("RENDER", {"--show"}), "egl - -", "a preview's line that says --show");
+      draws(preview("RENDER,FAKE", {"--show"}), "egl - -", "and beside the sink that discards");
+      {
+        // The word switches on every section of a render type, so the start-up asks, of a line that says it,
+        // whether a layer holds a section of the render type the line's RENDER does not name
+        // (ShowSwitchesAnotherSink; 5 is the DRM sink's type, program/SinkSchema.h). With the word such a
+        // line is refused; without it the same layer is nothing to the line.
+        std::ofstream(account) << "pipeline:\n  sink9:\n    type: 5\n    enable: 0\n";
+        unprepared();
+        refused_for(
+            preview("RENDER", {"--show"}),
+            "a sink that --show would switch on: pipeline.sink9 is a render sink of the type the line's RENDER does "
+            "not name, and the application's --show switches on every section of a render type",
+            "a preview's line that says --show over a layer with a section of the DRM sink's type");
+        unprepared();
+        draws(preview("RENDER"), "egl - -", "the same layer under a line without the word");
+        fs::remove(account);
+      }
+      unprepared();
       refused(preview("RENDER,FAKE,ENCODE_FILE"), "a preview, the sink that discards and an archive");
       refused(preview("RENDER,RENDER"), "the render sink twice");
       // What a launch has to do with a recording is played beside a preview that stands alone or beside
@@ -4683,8 +5151,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
             "no directory is made for a recording before the claim");
         // Nothing is made before the claim with a preview either: a managed run that captures into its game
         // is opened where the game has its state directory, and where it has none the game is a new one,
-        // which no managed run calibrates yet (unit 30a): refused for that, with no such directory made
-        // (RecordingLaunch.h, LaunchersRecording).
+        // which a managed run calibrates (unit 30b): the line is refused before the launcher's resolver of
+        // its recording is asked, which would make that directory (RecordingLaunch.h, LaunchersRecording).
         setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
         std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
         const std::vector<std::string> into_the_game = preview(
@@ -4694,10 +5162,12 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         shown(into_the_game, "a managed run under a preview that captures into a directory inside its game");
         const fs::path aside = games.parent_path() / "preview-state-aside";
         fs::rename(game / "_hockeymon", aside);
+        // A new game has no corners for the board the baseline draws: the launch switches its board off.
+        std::vector<std::string> of_a_new_game = into_the_game;
+        of_a_new_game.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
         refused_for(
-            into_the_game,
-            "calibrating in a managed run: saved would be calibrated before the run that is published (no saved "
-            "cameras)",
+            of_a_new_game,
+            "a managed run of a game that has no state directory (" + (game / "_hockeymon").string() + ")",
             "the same run under a preview, of a game without its state directory");
         Expect(!fs::exists(fs::symlink_status(game / "_hockeymon")), "and no state directory is made for it");
         fs::rename(aside, game / "_hockeymon");
@@ -4831,13 +5301,27 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           preview("RENDER", {"--options=stitching.calibration_frame_count=3"}),
           "egl - -",
           "a preview's line that names a frame count");
-      // A calibration in the launch's own graph with a preview on it is a later part's (unit 30a).
-      refused_for(
-          preview("RENDER", {first_frame}),
-          "calibrating in the graph that plays, with an archive or a preview on it: saved would be calibrated in "
-          "the launch's own graph (" +
-              other_time + ")",
-          "a preview's line with a mask of the first frame");
+      // A calibration in the launch's own graph with a preview on it (unit 30b): the mask of the first frame
+      // is made in the graph the line asks for, alone, with the sink that discards and with an archive. Not
+      // paced and from the recording's beginning the application would keep that graph: refused by name.
+      // Paced, or from after the beginning, it makes the graph again and the line goes on.
+      for (const char* sinks : {"RENDER", "RENDER,FAKE", "RENDER,ENCODE_FILE"}) {
+        refused_for(
+            preview(sinks, {first_frame}),
+            KeptGraph(other_time),
+            std::string("a mask of the first frame under a preview, from the beginning: ") + sinks);
+        Expect(!hm::gpu_preview::renderer_available(), "a launch that is refused has no renderer");
+        draws(
+            preview(sinks, {first_frame, "--render-realtime"}),
+            "egl - -",
+            std::string("a mask of the first frame under a paced preview: ") + sinks);
+        unprepared();
+        draws(
+            preview(sinks, {first_frame, "--start-time=1"}),
+            "egl - -",
+            std::string("a mask of the first frame under a preview, from a second in: ") + sinks);
+        unprepared();
+      }
       // A render sink's own size, clock or lateness, where a layer names one: the AMD preview has each by
       // another rule, and the line is refused by name, with a preview alone and beside an archive. What
       // names NVIDIA's device is passed over. A line without the render sink shows no preview and is not
@@ -4982,6 +5466,36 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(archived, "a managed run of Program into an archive");
       opened(and_also(archived, tracks), "the same run with a recording's tracks replayed");
       opened(and_also(archived, and_also(tracks, {plan})), "and with a camera planned over them");
+      // A managed run of a launch that calibrates (unit 30b): its mask made again, in passes of their own
+      // or in the graph the line asks for, and a calibration a desktop left pending. In that graph, from
+      // the recording's beginning, the application would keep the graph with the archive on it: refused by
+      // name, under a manifest as without one; from after the beginning the run goes on. With a recording's
+      // replay such a launch is refused in the application's own sentence.
+      opened(
+          and_also(archived, {"--options=stitching.rink_mask_frame_time=-2"}),
+          "a managed run whose mask is made again in passes");
+      refused_for(
+          and_also(archived, {first_frame}),
+          KeptGraph(other_time),
+          "a managed run whose mask is made again in the launch's own graph, from the beginning");
+      opened(
+          and_also(archived, {first_frame, "--start-time=1"}),
+          "a managed run whose mask is made again in the launch's own graph, from a second in");
+      setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
+      refused_for(
+          archived,
+          KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
+          "a managed run that completes a calibration left pending, from the beginning");
+      opened(
+          and_also(archived, {"--start-time=1"}),
+          "a managed run that completes a calibration left pending, from a second in");
+      unsetenv("HSTREAM_CALIBRATION_PENDING");
+      refused_for(
+          and_also(archived, and_also(tracks, {first_frame})),
+          "a launch the application refuses once the game is claimed: Historical telemetry requires completed, "
+          "unchanged stitching calibration (saved would be calibrated first: " +
+              other_time + ")",
+          "a managed run that replays a recording and makes its mask again");
       refused_for(program, managed + "Archive publication requires a video sink", "the same run with no archive");
       std::ofstream(manifest) << "state: created\n";
       refused_for(program, managed + "Managed pipeline requires a running manifest", "a run that is not under way");
@@ -5008,8 +5522,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       refused(playback, "a stitched playback under a manifest's name that is empty");
       // Nothing is made before the claim. The launcher's resolver of a launch's recording makes a game's
       // state directory for a managed run that captures into the game (RecordingLaunch.h): a game without
-      // that directory is a new game, which no managed run calibrates yet (unit 30a): it is refused for that
-      // before the resolver is asked, and none is made.
+      // that directory is a new game, which a managed run calibrates (unit 30b): the line is refused by
+      // name before the resolver is asked, and none is made.
       setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
       std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
       const std::vector<std::string> into_the_game = program_and(
@@ -5017,9 +5531,12 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(into_the_game, "a managed run that captures into a directory inside its game");
       const fs::path aside = games.parent_path() / "state-aside";
       fs::rename(game / "_hockeymon", aside);
+      // A new game has no corners for the board the baseline draws: the launch switches its board off.
+      std::vector<std::string> of_a_new_game = into_the_game;
+      of_a_new_game.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
       refused_for(
-          into_the_game,
-          "calibrating in a managed run: saved would be calibrated before the run that is published (no saved cameras)",
+          of_a_new_game,
+          "a managed run of a game that has no state directory (" + (game / "_hockeymon").string() + ")",
           "the same run of a game without its state directory");
       Expect(!fs::exists(fs::symlink_status(game / "_hockeymon")), "and no state directory is made for it");
       fs::rename(aside, game / "_hockeymon");
@@ -5189,17 +5706,16 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         projected,
         naming("stitching.projection"),
         "an archive's line with the rink map and a projection is refused for the projection");
-    // A calibration in the launch's own graph with an archive on it is a later part's (unit 30a); the passes
-    // of a mask of a selected time discard, and the archives are then a saved game's playback.
+    // A calibration in the launch's own graph with an archive on it (unit 30b): a mask of the first frame is
+    // made in the graph the line asks for, which the application keeps from the recording's beginning
+    // (refused by name) and makes again from after it (the archives are the second graph's); the passes of
+    // a mask of a selected time discard, and the archives are then a saved game's playback.
     {
       std::vector<std::string> first = archived;
       first.push_back(first_frame);
-      refused_for(
-          first,
-          "calibrating in the graph that plays, with an archive or a preview on it: saved would be calibrated in "
-          "the launch's own graph (" +
-              other_time + ")",
-          "an archive's line with a mask of the first frame");
+      refused_for(first, KeptGraph(other_time), "an archive's line with a mask of the first frame, from the beginning");
+      first.push_back("--start-time=1");
+      opened(first, "an archive's line with a mask of the first frame, from a second in: the graph is made again");
       std::vector<std::string> timed = archived;
       timed.push_back("--options=stitching.rink_mask_frame_time=-2");
       opened(timed, "an archive's line with a mask of another time: made in passes");
@@ -5429,50 +5945,87 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "egl - -",
         "a stitched playback under a window that names a frame count");
     unprepared();
-    // The stitched monitor plays a saved calibration (units 29b and 30a). With one of the four options of a
-    // line that calibrates the line is refused by the option's name, and a calibration the start-up sees on
-    // it is made in the launch's own graph, which is refused as a preview on such a graph is.
+    // A calibration under the stitched monitor (unit 30b). Each of the four options of a line that
+    // calibrates stands on the line with the render sink, alone or with the sink that discards beside it.
+    // Where the start-up sees no calibration on the line it goes on with its monitor: the mask of a game
+    // that has it, a reference that is the game's own, the saved calibration's owner. A forced solve is made
+    // in the launch's own graph: at the source's pace or from after the recording's beginning the
+    // application makes that graph again and the line goes on; not paced and from the beginning it would
+    // keep the graph with the monitor on it, and the line is refused by name.
     for (const char* option :
          {"--stitching-calibration-with-ice-mask",
-          "--force-reconfigure",
           "--stitch-frame-time=00:00:00",
           "--clean-expected-invalidation-id=8829c680-ca2d-4a48-90ac-4c39669a597e"}) {
-      const std::string name = std::string(option).substr(0, std::string(option).find('='));
-      for (const char* sinks : {"RENDER", "RENDER,FAKE"})
-        refused_for(
+      for (const char* sinks : {"RENDER", "RENDER,FAKE"}) {
+        draws(
             stitched_into(sinks, {option}),
-            "calibrating under the stitched monitor: " + name +
-                " on a stitched playback's line with the render sink, and the monitor plays a saved calibration",
-            std::string("a stitched playback under a window with ") + option);
+            "egl - -",
+            std::string("a stitched playback under a window with ") + option + ": " + sinks);
+        unprepared();
+      }
     }
-    // The first of them that the line holds is the one named.
+    for (const char* sinks : {"RENDER", "RENDER,FAKE"}) {
+      refused_for(
+          stitched_into(sinks, {"--force-reconfigure"}),
+          KeptGraph("--force-reconfigure"),
+          std::string("a forced stitched playback under a window, from the beginning: ") + sinks);
+      draws(
+          stitched_into(sinks, {"--force-reconfigure", "--render-realtime"}),
+          "egl - -",
+          std::string("a forced stitched playback under a window, at the source's pace: ") + sinks);
+      unprepared();
+      draws(
+          stitched_into(sinks, {"--force-reconfigure", "--start-time=1"}),
+          "egl - -",
+          std::string("a forced stitched playback under a window, from a second in: ") + sinks);
+      unprepared();
+    }
     refused_for(
         stitched_into("RENDER", {"--stitch-frame-time=00:00:00", "--force-reconfigure"}),
-        "calibrating under the stitched monitor: --force-reconfigure on a stitched playback's line with the render "
-        "sink, and the monitor plays a saved calibration",
-        "a stitched playback under a window with two of them");
+        KeptGraph("--force-reconfigure"),
+        "a stitched playback under a window with two of them, from the beginning");
+    draws(
+        stitched_into("RENDER", {"--stitch-frame-time=00:00:00", "--force-reconfigure", "--render-realtime"}),
+        "egl - -",
+        "a stitched playback under a window with two of them, at the source's pace");
+    unprepared();
+    draws(
+        stitched_into("RENDER", {"--force-reconfigure", windows, "--ui-preview-active=stitched", "--render-realtime"}),
+        "egl x11 -",
+        "a forced stitched playback under the desktop's channels, at the source's pace");
+    unprepared();
     // The reference and the owner are each a line into the sink that discards alone, as the mask's flag and
     // the forced line are in the rows of a line that calibrates.
     for (const char* option :
          {"--stitch-frame-time=00:00:00", "--clean-expected-invalidation-id=8829c680-ca2d-4a48-90ac-4c39669a597e"})
       opened(stitched_into("FAKE", {option}), std::string("a stitched playback without a window with ") + option);
     {
-      const std::string in_its_graph =
-          "calibrating in the graph that plays, with an archive or a preview on it: saved would be calibrated in "
-          "the launch's own graph (";
+      // A completion a desktop asks for, and a calibration that is pending under its owner: each is made in
+      // the launch's own graph, under the monitor: at the source's pace the line goes on, and not paced from
+      // the recording's beginning it is refused by name.
       setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
       refused_for(
           stitched_into("RENDER"),
-          in_its_graph + "a completion the environment asks for (HSTREAM_CALIBRATION_PENDING))",
-          "a stitched playback under a window with a completion asked");
+          KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
+          "a stitched playback under a window with a completion asked, from the beginning");
+      draws(
+          stitched_into("RENDER", {"--render-realtime"}),
+          "egl - -",
+          "a stitched playback under a window with a completion asked, at the source's pace");
+      unprepared();
       unsetenv("HSTREAM_CALIBRATION_PENDING");
       std::string pending = kCompleteSettings;
       pending.replace(pending.find("status: complete"), std::strlen("status: complete"), "status: pending");
       WriteGame(game, pending);
       refused_for(
           stitched_into("RENDER,FAKE"),
-          in_its_graph + "the calibration is pending under its owner and its files are not yet removed (stage input))",
-          "a stitched playback under a window of a game whose calibration is pending");
+          KeptGraph("the calibration is pending under its owner and its files are not yet removed (stage input)"),
+          "a stitched playback under a window of a game whose calibration is pending, from the beginning");
+      draws(
+          stitched_into("RENDER,FAKE", {"--render-realtime"}),
+          "egl - -",
+          "a stitched playback under a window of a game whose calibration is pending, at the source's pace");
+      unprepared();
       WriteGame(game, kCompleteSettings);
     }
     // The render sink's own section, by the rule of Program's preview.
@@ -5552,7 +6105,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // What is no line, as it was: a window the launch asks to be shown, the desktop's windows without
     // Stitched's, a channel shown first that has no window, and windows without the channel shown first.
     unprepared();
-    refused(stitched_into("RENDER", {"--show"}), "a stitched playback into a window the launch asks to be shown");
+    draws(stitched_into("RENDER", {"--show"}), "egl - -", "a stitched playback under a window that says --show");
+    unprepared();
     refused(
         stitched_into("RENDER", {"--ui-preview-windows=source0:41943049", "--ui-preview-active=source0"}),
         "a stitched playback under channels without Stitched's window");
@@ -5866,8 +6420,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // The stitched playback's rules hold for it: of the settings the calibration is made from it names only
     // what a line may name (unit 30a), the saved calibration is complete, and no rotation is left authorized.
     refused_for(
-        measured({"--options=stitching.control_point_selection=legacy"}),
-        naming("stitching.control_point_selection"),
+        measured({"--options=stitching.mapping_backend=nona"}),
+        naming("stitching.mapping_backend"),
         "a benchmark that names a setting of the calibration no line may name");
     // A benchmark's sinks and its timer are the application's own shaping's (unit 30a): asked of the pipeline
     // as the function for that line leaves it. Its cameras are the line's, as on any line.
@@ -6101,23 +6655,21 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   refused(playback, "a managed run");
   // A managed run publishes archives: Program into its archives is Program's line under one (unit 26), and
   // Program into the sink that discards is Program's line under one too (unit 31a): a run for the telemetry
-  // alone. The game here has no rink mask's file, so Program's line makes one first, and a calibration under
-  // a managed run is a later part's (unit 30a): each line is read as Program's and refused for that, before
-  // its manifest is read.
-  const std::string managed_calibration =
-      "calibrating in a managed run: saved would be calibrated before the run that is published (no saved rink mask)";
+  // alone. The game here has no rink mask's file, so Program's line makes one first, under the managed run
+  // too (unit 30b): each line is read as Program's and goes on to Program's own questions, which are asked
+  // before its manifest is read: the launch draws the board and the game has no corners.
   refused_for(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
-      managed_calibration,
+      selecting,
       "a managed run of Program into the 4K copy, of a game without its rink mask");
   refused_for(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"},
-      managed_calibration,
+      selecting,
       "a managed run of Program into the sink that discards, of a game without its rink mask");
   setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
   refused_for(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
-      managed_calibration,
+      selecting,
       "a calibration left pending for Program into an archive, under a managed run");
   unsetenv("HSTREAM_JOB_MANIFEST");
   // Without the managed run the same line goes on to Program's own questions: the launch draws the board
@@ -6232,29 +6784,32 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // A game whose calibration is pending, failed, without a status or not saved at all is calibrated (unit
   // 30a): its line goes on.
   calibrated(replaced("status: complete", "status: pending"), "a calibration that is pending");
-  // Not in a managed run: a calibration under one is a later part's. The game is the pending one.
+  // In a managed run too (unit 30b): Program's line of the pending game is asked what a managed run of a
+  // calibrated game is asked, and nothing for its calibration. A manifest that is not there is refused by
+  // its name's variable; a name that is empty names no managed run. The launch switches its board off: the
+  // solve retires the corners.
   {
     setenv("HSTREAM_JOB_MANIFEST", "/no/such/manifest.json", 1);
     std::optional<int> finished;
     const std::string why = "a managed run of Program into the 4K copy, of a game that is calibrated first";
-    const std::string said = Says(why, [&] {
-      finished = Start({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"});
-    });
+    const std::vector<std::string> calibrating_run{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE",
+        "--options=pipeline.hmplaycropper.show-scoreboard=0"};
+    const std::string said = Says(why, [&] { finished = Start(calibrating_run); });
     unsetenv("HSTREAM_JOB_MANIFEST");
     Expect(finished && *finished == 78, why + ": refused with 78");
     Expect(
-        said.find("calibrating in a managed run: saved would be calibrated before the run that is published (") !=
-            std::string::npos,
+        said.find("calibrating in a managed run") == std::string::npos &&
+            said.find("a managed run whose manifest does not read (HSTREAM_JOB_MANIFEST)") != std::string::npos,
         why + ": " + said);
-    // A manifest's name that is empty names no managed run: the same line is not refused as one.
     setenv("HSTREAM_JOB_MANIFEST", "", 1);
-    const std::string unnamed = Says(why + ", the manifest's name empty", [&] {
-      (void)Start({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"});
-    });
+    std::optional<int> unmanaged = 1;
+    const std::string unnamed =
+        Says(why + ", the manifest's name empty", [&] { unmanaged = Start(calibrating_run); });
     unsetenv("HSTREAM_JOB_MANIFEST");
     Expect(
-        unnamed.find("calibrating in a managed run") == std::string::npos,
-        "a manifest whose name is empty is no managed run: " + unnamed);
+        !unmanaged && unnamed.find("a managed run") == std::string::npos,
+        "a manifest whose name is empty is no managed run, and the launch goes on: " + unnamed);
   }
   // A capture the saved claim binds is resumed where the claim began it, and the line names that start: the
   // start-up hands the line's start to the calibration's readings (CalibrationLaunch.h,
@@ -6274,6 +6829,15 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         finished && *finished == 78 &&
             said.find("a launch the application's configurator refuses: ") != std::string::npos,
         why + ": " + said);
+    // The capture's reference is the claim's, whatever a layer below the game names: the configurator
+    // writes the bound reference over the layers when it loads the game, so under an account that names
+    // another time the same calibration is resumed, and is not refused for a reference the application's
+    // document never holds (CalibrationLaunch.cpp, ReferenceAsConfigured).
+    std::ofstream(account) << "stitching: {stitch_frame_time: '00:10:00'}\n";
+    opened(
+        with({"--start-time=1", "-t=0.251"}),
+        "the same calibration at its claim's start, under an account that names another reference");
+    fs::remove(account);
   }
   calibrated(replaced("status: complete", "status: failed"), "a calibration that failed");
   calibrated(without("    status: complete\n"), "a calibration without a status");
@@ -6353,6 +6917,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "    backend_generation:\n"
         "      invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"
         "      control_point_matcher: akaze-hamming\n"
+        "      control_point_selection: quality-coverage\n"
         "      control_point_filtering: {epipolar_ransac: true, homography_consistency: true}\n");
     WriteGame(game, claimed);
     const std::string both = "--options=stitching.control_point_filtering.epipolar_ransac=true,"
@@ -6408,6 +6973,21 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "saved names only the settings its table opens (kOpenCalibrationSettings)",
         "a forced line that names a section's switch");
     opened(with({"--options=pipeline.hmaudio.enable=0"}), "the same option on a line that plays");
+    {
+      // A solve whose matcher's model the stitching library neither has nor names an asset for: DeDoDe with
+      // LightGlue, whose model is never fetched. The application would end such a launch behind the forced
+      // clean, with the saved calibration gone: refused before the claim, in the library's words. This
+      // test's home holds no model.
+      for (const char* variable : {"HM_NATIVE_MODEL_DIR", "HM_DEDODE_LIGHTGLUE_ONNX_MODEL"})
+        unsetenv(variable);
+      const fs::path stored = games.parent_path() / "home" / ".hstream" / "models" /
+          "dedode-lightglue-lc4v2-bupright-f8bd053e44d57a77.onnx";
+      refused_for(
+          with({"--force-reconfigure", "--options=stitching.control_point_matcher=dedode-lightglue"}),
+          "calibrating with a matcher whose model is not there: Missing native calibration model " + stored.string() +
+              "; export or provide the model locally and set HM_DEDODE_LIGHTGLUE_ONNX_MODEL/HM_NATIVE_MODEL_DIR",
+          "a forced line whose matcher's model is neither in the store nor fetched");
+    }
     // The table names leaves and closes the values too: a key below one of its keys is no key of it, and
     // each key's value is read as the application reads it before the game is claimed. Three lines that
     // would end behind the game's writes: a table key made a map on a forced line; a filter that is no YAML
@@ -6598,6 +7178,44 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       timed.push_back("--options=pipeline.tests.pipeline-recreate-sec=5");
       opened(timed, "the stitching benchmark's line with the timer's key, which the application sets to nought");
     }
+    {
+      // The benchmark's line names of the calibration only what the benchmark varies (unit 30e): the
+      // application's configurator turns down any other setting of it once the game is claimed, and the
+      // start-up says that first, in its words. The selection's method is such a setting; the blend is one
+      // the benchmark varies.
+      std::vector<std::string> selecting = benchmark;
+      selecting.push_back("--options=stitching.control_point_selection=legacy");
+      refused_for(
+          selecting,
+          "a launch the application's configurator refuses: The stitching benchmark cannot override a calibration "
+          "setting: stitching.control_point_selection",
+          "the stitching benchmark's line that names the selection's method");
+      std::vector<std::string> blending = benchmark;
+      blending.push_back("--options=stitching.blend_mode=alpha");
+      opened(blending, "the stitching benchmark's line that names a blend");
+      // A game from before the selection's method was recorded: its claim names a matcher and no method. A
+      // line that plays is refused for the method its layers resolve, and names the method of then to play
+      // it. The stitching benchmark's line is not asked: the configurator writes and reserves nothing there.
+      WriteGame(
+          game,
+          std::string(kCompleteSettings) +
+              "    backend_generation:\n"
+              "      invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"
+              "      control_point_matcher: akaze-hamming\n");
+      refused_for(
+          with({}),
+          "calibrating for a selection's method the saved calibration does not record: the launch asks for the "
+          "control points' selection quality-coverage, and the saved calibration of saved was reserved before the "
+          "method was recorded, with the control points' selection legacy: the application's configurator would "
+          "record the launch's method under that reservation, and the calibration would be made again with it; a "
+          "line that names stitching.control_point_selection=legacy plays the saved calibration as it is",
+          "a game from before the method was recorded, on a line that names no method");
+      opened(
+          with({"--options=stitching.control_point_selection=legacy"}),
+          "the same game on the line that names the method of then");
+      opened(benchmark, "and on the stitching benchmark's line, which is not asked for the method");
+      WriteGame(game, kCompleteSettings);
+    }
     // The panorama's line and a replay's selection that does not read: the application reads the selection of
     // every line once the game is claimed.
     {
@@ -6672,18 +7290,19 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         game,
         std::string(kCompleteSettings) + "stitching:\n  calibration_frame_selection: {selected: [a pair, a pair]}\n");
     opened(with({}), "a game that saves a frame plan is played");
+    // The fixture's plan is two words and no plan the library parses: a launch that solves is refused for it
+    // by the question of the values, which the library's preparation of the choices reads the plan for.
     refused_for(
         with({"--force-reconfigure"}),
-        "calibrating a game that saves a frame plan: saved saves the frame pairs its calibration is solved from "
-        "(stitching.calibration_frame_selection), and the launch makes the alignment (--force-reconfigure); no "
-        "launch of the one application has solved from a plan",
-        "a forced line on a game with a frame plan");
+        "calibrating with a setting that does not read: Player frame selection: invalid plan YAML: missing required "
+        "map field",
+        "a forced line on a game whose frame plan does not parse");
     refused_for(
         with({"--options=stitching.calibration_frame_count=3"}),
         "calibrating a game that saves a frame plan: saved saves the frame pairs its calibration is solved from "
         "(stitching.calibration_frame_selection), and the line names 3 frame pairs "
-        "(stitching.calibration_frame_count) and the plan holds 2; no launch of the one application has solved from "
-        "a plan",
+        "(stitching.calibration_frame_count) and the plan holds 2; for another count the application's configurator "
+        "removes the plan",
         "a count by the line that is not the plan's");
     opened(with({"--options=stitching.calibration_frame_count=2"}), "the plan's own number by the line");
     // A pending state under its owner whose files are not marked as removed is a solve, whatever its stage:
@@ -7091,15 +7710,11 @@ void ThePlayerScansLines(const fs::path& games) {
           "stitching.control_point_selection as quality-coverage, and the saved calibration of saved was made "
           "with legacy",
       "a scan that names another selection than the saved calibration's");
-  // The two keys are a scan's line's alone: Program's line names neither.
+  // The two keys are of the table a line that plays names too (unit 30e): Program's line names the stitcher's
+  // show at the desktop's value, and the selection, which this game records no reserved choice for.
   for (const char* option : {"pipeline.hmstitcher.show=0", "stitching.control_point_selection=legacy"}) {
     const std::string key = std::string(option).substr(0, std::string(option).find('='));
-    refused_for(
-        with(program, {std::string("--options=") + option}),
-        naming + key +
-            ", a setting the stitching's calibration of saved is made from, and a line that may calibrate "
-            "names only those its table opens",
-        "Program's line that names " + key);
+    opened(with(program, {std::string("--options=") + option}), "Program's line that names " + key);
   }
 
   // THE MODEL CACHE names what a scan's report says was compiled: a launch whose settings turn it off is
@@ -7300,8 +7915,9 @@ void ThePlayerScansLines(const fs::path& games) {
       "a materialization of a plan whose clock the stitcher does not know");
   candidate();
   opened(materializes, "and of the wrapped scan's plan again");
-  // The same game on the panorama's line, which would solve from the plan: no launch of the one
-  // application has, and the line stays refused by name.
+  // The same game on the panorama's line, which would solve from the plan: a line that solves is asked the
+  // stitcher's own preconditions for what the game saves (unit 30e), and this plan's context is a fixture's,
+  // which the stitching library's reader of a plan's sources refuses.
   {
     std::vector<std::string> solves = without(materializes, "--stitching-materialize-selected-frames");
     solves.push_back("--stitching-calibration-only");
@@ -7310,10 +7926,9 @@ void ThePlayerScansLines(const fs::path& games) {
     Expect(
         finished && *finished == 78 &&
             said.find(
-                "calibrating a game that saves a frame plan: saved saves the frame pairs its calibration is "
-                "solved from (stitching.calibration_frame_selection), and the launch makes the alignment") !=
-                std::string::npos,
-        "the panorama's line of the same candidate, which would solve from the plan, stays refused: " + said);
+                "a solve from a saved frame plan that the stitcher refuses where it starts: saved: Player frame "
+                "selection has an invalid source context") != std::string::npos,
+        "the panorama's line of the same candidate, which would solve from the plan, is refused for the plan: " + said);
   }
   // The stitcher takes the calibration's owner from the environment and the application from the line.
   under(nullptr);
@@ -7365,12 +7980,14 @@ void ThePlayerScansLines(const fs::path& games) {
   no_line(with(materializes, {"--label=x"}), "a materialization with a label");
   no_line(with(materializes, {"--progress-ui"}), "a materialization with the progress screen");
   // The two words of the workflow task's line that this line does not hold (ExperimentTaskRuntime.cpp): the
-  // device by NVIDIA's option, which no line the start-up opens names, and the control points' selection, a
-  // setting of the calibration's that no line which calibrates may name.
+  // device by NVIDIA's option, which no line the start-up opens names, and the control points' selection,
+  // which a line that solves names by the calibration's table (unit 30e) and this line, which solves nothing,
+  // does not: no launch has retained a plan's frames with the key named.
   no_line(with(materializes, {"--gpu-id=0"}), "a materialization with NVIDIA's option for the device");
-  // A setting the line may not name is refused as one the calibration's table does not open. A sink's switch
-  // and the timed remake among them: the application's function for a materialization writes both after the
-  // options, as a scan's does, so neither is refused as a sink the line names or as a remake on a timer.
+  // A setting the line may not name is refused by its name: the selection by the line's own rule, any other
+  // as one the calibration's table does not open. A sink's switch and the timed remake among them: the
+  // application's function for a materialization writes both after the options, as a scan's does, so neither
+  // is refused as a sink the line names or as a remake on a timer.
   for (const char* setting :
        {"stitching.control_point_selection=quality-coverage",
         "pipeline.sink5.enable=1",
@@ -7577,6 +8194,9 @@ int main(int argc, char** argv) {
   TheWindowsOfARenderSink(games, chapters);
   ThePreviewsChannelsAcrossASeek(games, chapters);
   ThePreviewTakesTheArchivesMap(games, chapters);
+  TheSinksReadTheGraphsRecord(games, chapters);
+  ThePreviewOfAGraphACalibrationRetires(games, chapters);
+  ThePreviewOfAGraphThatFollowsNone(games, chapters);
   ThePreviewOfAStage(games, chapters);
   TheStitchedMonitorOfAStage(games, chapters);
   TheLastRecordOfAStage(games, chapters);

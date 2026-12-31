@@ -4085,12 +4085,20 @@ cc_test(
         "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
         "$(location //configs:config_infer_yolov8_hockey.yaml)",
         "$(location PipelineApp.cpp)",
+        "$(location configurator.cpp)",
+        "$(location //src/apps/hstream-ui:StitchingExperimentDialog.cpp)",
+        "$(location //src/apps/hstream-ui:HStreamWindow.cpp)",
     ],
     copts = HSTREAM_CLI_COPTS,
     # The two inference files are the baseline's detector and the one the AMD launcher's test line names.
-    # The application's source is read for the statements the start-up writes a second time.
+    # The application's source is read for the statements the start-up writes a second time; the
+    # configurator's for its own, and the Stitching Experiments dialog's and the main window's for the
+    # constants the closed table holds at the values they write.
     data = [
         "PipelineApp.cpp",
+        "configurator.cpp",
+        "//src/apps/hstream-ui:HStreamWindow.cpp",
+        "//src/apps/hstream-ui:StitchingExperimentDialog.cpp",
         "//configs:baseline.yaml",
         "//configs:config_infer_yolov8_hockey.yaml",
         "//configs:config_infer_yolov8m_hockey_roles.yaml",
@@ -4135,20 +4143,47 @@ cc_test(
     ],
 )
 
+# An edited match set made without the desktop, for the calibration's cases: a solved game's automatic
+# matches with one taken out of each frame pair, published as the match editor's Save publishes one, by the
+# stitching library's own reader and writer, and copied into the game that is solved from it. Its source
+# stands in a directory of its own, which no glob of this package takes: it is no side and no source of the
+# application.
+cc_binary(
+    name = "amd_edited_match_set",
+    testonly = True,
+    srcs = ["amd_cases/EditedMatchSet.cpp"],
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        "//src/libs/common:game_storage",
+        "//src/libs/stitching:calibration_matches",
+        "@yaml-cpp",
+    ],
+)
+
 # The calibration's cases (AmdCalibrationCases.py) by the AMD launcher, each on a game of its own that holds
 # the two cameras and nothing else: a game that is new, pending, stale or short of a file; a mask alone and
 # a mask of another time; a calibration stopped by an interrupt and by its owner; a first-frame mask, at
 # the recording's start and after it; a game edited while its playback restarts; a completion asked of a
 # calibration that is complete; a forced calibration, a reference by the line, the owner a launch names,
 # the panorama with its mask, the desktop's two variables, and a calibration with Program's archive or with
-# a preview on its line. A case can be named alone.
+# a preview on its line; a reference and a choice that are not the saved calibration's, and a game without
+# its mapping files; a new game solved with a matcher that runs a model; a forced line and a line of another
+# reference with another choice and canvas width; the Stitching Experiments dialog's two lines on a
+# candidate; and a solve from manual control points, whose edited match set amd_edited_match_set makes
+# without the desktop. A case can be named alone.
 py_test(
     name = "amd_calibration_cases_test",
     srcs = ["AmdCalibrationCases.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
     main = "AmdCalibrationCases.py",
     imports = ["."],
-    args = ["$(location :hstream-cli)", "$(location //scripts:reference_run_user_config.yaml)"],
-    data = [":hstream-cli", "//scripts:reference_run_user_config.yaml"],
+    args = [
+        "$(location :hstream-cli)",
+        "$(location //scripts:reference_run_user_config.yaml)",
+        "--editor=$(location :amd_edited_match_set)",
+    ],
+    data = [":amd_edited_match_set", ":hstream-cli", "//scripts:reference_run_user_config.yaml"],
     env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
                    "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
                    "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
@@ -4161,7 +4196,9 @@ py_test(
 # alike, and for each answer that is the launcher's own, what the application says in its place (the cases'
 # table). The cases that begin from a calibration saved under an owner are given the launcher for that game:
 # the application saves no state for a solve of its own without an owner. One case is not the application's
-# (a game edited while its playback restarts), and is not played here.
+# (a game edited while its playback restarts), and is not played here. The program built to capture the
+# configurator's document is given too: the case of the dialog's lines captures the preview's line with the
+# word `--show` and without it.
 py_test(
     name = "amd_calibration_cases_one_test",
     srcs = ["AmdCalibrationCases.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
@@ -4172,8 +4209,16 @@ py_test(
         "$(location //scripts:reference_run_user_config.yaml)",
         "--one",
         "--launcher=$(location :hstream-cli)",
+        "--capture=$(location :configurator_guard_one)",
+        "--editor=$(location :amd_edited_match_set)",
     ],
-    data = [":hstream-cli", ":hstream-cli-one", "//scripts:reference_run_user_config.yaml"],
+    data = [
+        ":amd_edited_match_set",
+        ":configurator_guard_one",
+        ":hstream-cli",
+        ":hstream-cli-one",
+        "//scripts:reference_run_user_config.yaml",
+    ],
     env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
                    "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
                    "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],

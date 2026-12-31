@@ -417,6 +417,14 @@ std::vector<NvDsSinkSubBinConfig> Sinks(std::initializer_list<guint> enabled) {
   return sinks;
 }
 
+// What the next graph is made with beyond its arguments (unit 30b): a closed bin, and what its maker asks as
+// it goes up. A test sets it before it makes a graph; the graph takes it and leaves it as it was at first.
+struct Making {
+  bool closed = false;
+  std::function<absl::Status()> going_up;
+};
+Making making;
+
 // A bin in a pipeline behind stand-in sources: `program` pushes Program's pictures and `panorama` the
 // stitched ones, where the bin takes them.
 struct Graph {
@@ -483,6 +491,9 @@ struct Graph {
       controls[place] = std::make_shared<Controls>();
     ArchiveSinksOutputs outputs;
     outputs.pending_events = 16;
+    outputs.closed = making.closed;
+    outputs.going_up = making.going_up;
+    making = Making{};
     if (!preview_words.empty())
       outputs.preview_words = preview_words;
     outputs.open_program = [this](guint place, GstElement* handoff, ArchivePictureTaken taken)
@@ -3829,6 +3840,198 @@ void TestAPipelineThatPrerolls() {
   Expect(graph.Ended(10000), "the pipeline's end comes");
   Expect(graph.Errors().empty(), "no error was said");
 }
+
+void TestAClosedBin() {
+  // The sinks of a graph that is retired for the calibration it prepares (unit 30b): laid out as the open
+  // bin, with nothing behind any branch.
+  {
+    making.closed = true;
+    Graph graph({kPreview, kProgram, kStitched, kCopy});
+    if (graph.made.ok()) {
+      const NvDsSinkBin* bin = graph.bin.get();
+      Expect(bin->num_bins == 4, "a closed bin counts its three branches and the stitched archive");
+      Expect(
+          Name(bin->bin) == "sink_bin" && Name(bin->queue) == "sink_bin_queue" && Name(bin->tee) == "sink_bin_tee",
+          "a closed bin has the open bin's names");
+      for (const guint place : {kPreview, kProgram, kCopy}) {
+        const NvDsSinkBinSubBin& branch = bin->sub_bins[place];
+        const std::string number = std::to_string(place);
+        Expect(branch.bin && branch.queue && branch.sink, "a closed bin makes the branch at place " + number);
+        if (!branch.bin || !branch.queue || !branch.sink)
+          continue;
+        Expect(
+            Name(branch.bin) == "sink_sub_bin" + number && Name(branch.queue) == "sink_sub_bin_queue" + number &&
+                Name(branch.sink) == "sink_sub_bin_sink" + number,
+            "a closed branch has the open branch's names, at place " + number);
+        GstElementFactory* factory = gst_element_get_factory(branch.sink);
+        Expect(
+            factory && Name(factory) == "fakesink",
+            "a closed branch ends in a sink that drops its pictures, at place " + number);
+        Expect(
+            !Property<gboolean>(branch.sink, "async") && !Property<gboolean>(branch.sink, "sync"),
+            "which waits for no picture and keeps no clock, at place " + number);
+        Expect(
+            GST_OBJECT_PARENT(branch.sink) == GST_OBJECT(branch.bin) &&
+                GST_OBJECT_PARENT(branch.bin) == GST_OBJECT(bin->bin),
+            "inside the branch's own bin, at place " + number);
+      }
+      Expect(
+          graph.preview_branches == (std::vector<std::pair<guint, std::string>>{{kPreview, "sink_sub_bin1"}}),
+          "the render sink's branch of a closed bin is the bin its maker hands over, asked once");
+      Expect(
+          ArchiveSinksTakeStitchedCanvas(bin),
+          "a closed bin takes the stitched canvas where an archive of it is enabled");
+      Expect(!graph.CanvasHasTarget(), "and nothing stands behind that pad");
+
+      // The pipeline waits and plays with no picture: no sink of a closed bin waits for one.
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+          "a closed bin's pipeline has arrived in PAUSED when it is asked, with no picture");
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS,
+          "and in PLAYING");
+      // Program's pictures are counted and dropped: a pair is out when every branch has dropped it.
+      for (int picture = 0; picture < 3; ++picture)
+        graph.Push(graph.program, picture * 40 * GST_MSECOND);
+      Expect(Until([&] { return graph.asked->Pairs() == 3; }), "a closed bin says a pair for each picture it drops");
+      {
+        std::lock_guard<std::mutex> lock(graph.asked->mutex);
+        bool in_order = graph.asked->pairs.size() == 3;
+        for (size_t at = 0; in_order && at < 3; ++at)
+          in_order = graph.asked->pairs[at].first == at && graph.asked->pairs[at].second == at * 40 * GST_MSECOND;
+        Expect(in_order, "each pair with its place and its picture's time");
+      }
+      // The panorama stops at the pad, and the flow goes on.
+      graph.Push(graph.panorama, 0);
+      Expect(graph.PanoramaStarted(), "the panorama's stream starts at a closed bin's pad");
+      Expect(
+          graph.PushPictureNow(graph.panorama, 40 * GST_MSECOND) == GST_FLOW_OK,
+          "a panorama is dropped at a closed bin's pad and the flow is in order");
+      Expect(!graph.CanvasHasTarget(), "no element comes for the panorama");
+      Expect(graph.asked->Opened() == 0, "a closed bin asks for no output: neither Program's nor the panorama's");
+      // Back to PAUSED in mid-run, as the application takes a graph it retires: arrived at once.
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+          "a closed bin's pipeline arrives in PAUSED in mid-run with no further picture");
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS,
+          "and plays again");
+      // A pause of the process is made with no output to pause, and its resume.
+      const auto paused = PauseArchiveSinks(bin->bin, true);
+      Expect(paused.ok() && *paused, "a pause of the process is made at a closed bin");
+      const auto resumed = PauseArchiveSinks(bin->bin, false);
+      Expect(resumed.ok(), "and its resume");
+      // The streams end: each branch's end goes on, the run's end is said once, the pipeline's comes.
+      graph.End(graph.program);
+      graph.End(graph.panorama);
+      Expect(graph.Ended(10000), "a closed bin's pipeline ends when its streams do");
+      Expect(graph.asked->Ends() == 1, "and the run's end is said once");
+      Expect(graph.asked->Pairs() == 3, "no pair more is said");
+      Expect(graph.Errors().empty(), "a closed bin says no error");
+      Expect(graph.asked->Opened() == 0, "and has asked for no output to its end");
+    }
+  }
+  // A closed bin of one archive: the branch that drops, and a pipeline that goes down without an end.
+  {
+    making.closed = true;
+    Graph graph({kProgram});
+    if (graph.made.ok() && graph.Play()) {
+      graph.Push(graph.program, 0);
+      Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a closed bin of one archive says its pair");
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_NULL) == GST_STATE_CHANGE_SUCCESS,
+          "a closed bin goes down without an end");
+      Expect(graph.asked->Ends() == 0 && graph.asked->Opened() == 0, "and has said no end and opened nothing");
+      Expect(graph.Errors().empty(), "with no error");
+    }
+  }
+  // A closed bin needs no opener, and only the channel of its render sink.
+  {
+    std::vector<NvDsSinkSubBinConfig> sinks = Sinks({kProgram, kStitched});
+    auto bin = std::make_unique<NvDsSinkBin>();
+    ArchiveSinksOutputs outputs;
+    outputs.closed = true;
+    const absl::Status made = MakeArchiveSinks(sinks.size(), sinks.data(), bin.get(), 0, std::move(outputs));
+    Expect(made.ok(), "a closed bin is made without an opener: " + made.ToString());
+    if (made.ok()) {
+      Expect(bin->num_bins == 2 && ArchiveSinksTakeStitchedCanvas(bin.get()), "with its branch and the canvas's pad");
+      gst_object_unref(gst_object_ref_sink(bin->bin));
+    }
+  }
+  {
+    std::vector<NvDsSinkSubBinConfig> sinks = Sinks({kPreview, kProgram});
+    auto bin = std::make_unique<NvDsSinkBin>();
+    ArchiveSinksOutputs outputs;
+    outputs.closed = true;
+    const absl::Status made = MakeArchiveSinks(sinks.size(), sinks.data(), bin.get(), 0, std::move(outputs));
+    Expect(
+        absl::IsInvalidArgument(made) && !bin->bin,
+        "a closed bin with a render sink is refused without the channel's bin: " + made.ToString());
+  }
+  {
+    // What an open bin is refused, a closed one is: a second stitched archive.
+    std::vector<NvDsSinkSubBinConfig> sinks = Sinks({kProgram, kStitched});
+    sinks[4].enable = TRUE;
+    sinks[4].type = NV_DS_SINK_ENCODE_STITCHED_FILE;
+    auto bin = std::make_unique<NvDsSinkBin>();
+    ArchiveSinksOutputs outputs;
+    outputs.closed = true;
+    const absl::Status made = MakeArchiveSinks(sinks.size(), sinks.data(), bin.get(), 0, std::move(outputs));
+    Expect(
+        absl::IsUnimplemented(made) && !bin->bin,
+        "a closed bin is refused a second stitched archive: " + made.ToString());
+  }
+}
+
+void TestWhatTheMakerAsksAsTheBinGoesUp() {
+  // `going_up` (unit 30b): asked once, as the bin goes from NULL to READY, and never again.
+  {
+    int asked_up = 0;
+    making.going_up = [&asked_up] {
+      ++asked_up;
+      return absl::OkStatus();
+    };
+    Graph graph({kProgram});
+    if (graph.made.ok()) {
+      Expect(asked_up == 0, "the bin's maker is not asked before the bin goes up");
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_READY) == GST_STATE_CHANGE_SUCCESS,
+          "the pipeline goes to READY");
+      Expect(asked_up == 1, "the bin's maker is asked as the bin goes from NULL to READY");
+      gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+      gst_element_set_state(graph.pipeline, GST_STATE_READY);
+      Expect(asked_up == 1, "and once a bin: a bin that goes up again asks no more");
+    }
+  }
+  // A closed bin asks the same.
+  {
+    int asked_up = 0;
+    making.closed = true;
+    making.going_up = [&asked_up] {
+      ++asked_up;
+      return absl::OkStatus();
+    };
+    Graph graph({kProgram, kStitched});
+    if (graph.made.ok()) {
+      gst_element_set_state(graph.pipeline, GST_STATE_READY);
+      Expect(asked_up == 1, "a closed bin's maker is asked as the bin goes up");
+    }
+  }
+  // What the maker refuses fails the change of state, as the bin's error.
+  {
+    making.going_up = [] { return absl::FailedPreconditionError("the copy has no converter"); };
+    Graph graph({kProgram});
+    if (graph.made.ok()) {
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE,
+          "what the bin's maker refuses as the bin goes up fails the change of state");
+      const std::vector<std::string> errors = graph.Errors();
+      Expect(
+          errors.size() == 1 && errors[0] == "sink_bin: the copy has no converter",
+          "and is the bin's error, in the maker's words");
+    }
+  }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3864,6 +4067,8 @@ int main(int argc, char** argv) {
   TestAFailedOpeningAndAPause();
   TestAPausedProcess();
   TestAPipelineThatPrerolls();
+  TestAClosedBin();
+  TestWhatTheMakerAsksAsTheBinGoesUp();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }
