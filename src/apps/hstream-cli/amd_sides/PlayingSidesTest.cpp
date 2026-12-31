@@ -7250,6 +7250,51 @@ void ThePlayerScansLines(const fs::path& games) {
 
 // The arithmetic the offsets are read back by is the configurator's own: the statement stands in its
 // source as media/CutFrameOffset.h writes it. A change of the one is then a change of the other.
+// The forms of a launch's line that no unit opens (unit 31h, LaunchForms.h), asked of the start-up as main
+// asks it, in the environment the rows before leave.
+void TheLinesRemainingForms() {
+  // A CLEANUP'S WORD GIVEN A VALUE, in a line the launcher's parser turns down. GLib takes a flag that is
+  // given a value, so the word names a cleanup as the bare word does, and the line ends as the launcher's
+  // own cleanup of such a line ends: with the parser's words and the launcher's status. It is never read
+  // as a launch, which would let the application's own cleaner have it. The diagnostics a cleanup starts
+  // are switched off for the rows: they would be this test's own for the rest of the process.
+  setenv("HSTREAM_DIAGNOSTICS_DISABLE", "1", 1);
+  struct TurnedDown {
+    std::vector<std::string> line;
+    const char* words;
+    const char* why;
+  };
+  for (const TurnedDown& row : {
+           TurnedDown{
+               {"p", "-g", "saved", "--clean=1", "--no-such-option"},
+               "INVALID_ARGUMENT: Unknown option --no-such-option",
+               "a cleanup's word given a value"},
+           TurnedDown{
+               {"p", "-g", "saved", "--no-such-option", "--clean-from-control-points=0"},
+               "INVALID_ARGUMENT: Unknown option --no-such-option",
+               "the other cleanup's word given a value, behind the word the parser turns down"},
+           TurnedDown{
+               {"p", "-g", "saved", "--clean", "--no-such-option"},
+               "INVALID_ARGUMENT: Unknown option --no-such-option",
+               "the bare word"},
+       }) {
+    std::optional<int> finished;
+    const std::string said = Says(row.why, [&] { finished = Start(row.line); });
+    const std::string ends = std::string("hstream-cli: ") + row.words + "\n";
+    Expect(finished && *finished == 1, std::string(row.why) + ": the line ends with the launcher's status");
+    Expect(
+        said.size() >= ends.size() && said.compare(said.size() - ends.size(), ends.size(), ends) == 0,
+        std::string(row.why) + ": the launcher's parser's words end what is said: " + said);
+    Expect(
+        said.find("starting a launch") == std::string::npos &&
+            said.find("The AMD application does not") == std::string::npos,
+        std::string(row.why) + ": the line is not read as a launch: " + said);
+  }
+  // The handler a cleanup gives GLib's errors is the process's from then on: the default again.
+  g_set_printerr_handler(nullptr);
+  unsetenv("HSTREAM_DIAGNOSTICS_DISABLE");
+}
+
 void TheConfiguratorsCut(const char* source) {
   std::ifstream file(source);
   std::stringstream text;
@@ -7439,6 +7484,8 @@ int main(int argc, char** argv) {
   TheLaunchTheStartUpOpens(games);
   // The player scan's lines (unit 31f), in the environment those rows leave.
   ThePlayerScansLines(games);
+  // The line's remaining forms (unit 31h), in the same environment.
+  TheLinesRemainingForms();
   // And after it: from here on the process is a detection benchmark's launch.
   TheDeviceRecordOfABenchmark(games, chapters);
   std::error_code ignored;
