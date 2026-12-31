@@ -4210,13 +4210,15 @@ cc_test(
 
 # The prompts' cases (AmdPromptCases.py) by the AMD launcher, each on a game of its own that holds the two
 # cameras and nothing else, each prompt answered through its file by an operator of the case's own: the
-# desktop's Play of a game it has still to calibrate, into the sink that discards, with an archive and a
-# preview on its line, and with a first-frame mask in the graph that is made again and in the one that is
-# kept; an interrupt and a termination inside each prompt; a new game under the variables, which has no
-# owner but the one a program gives it; the review of a saved mask that is not marked, stopped and answered;
-# prompts held for longer than the sources' one deadline; and a line's reference that is another time. The
-# launcher's own check of a game edited while its playback restarts is the calibration's case
-# (amd_calibration_cases_test restart_edit). A case can be named alone.
+# desktop's Play of a game it has still to calibrate, into the sink that discards (and that game played
+# again under the variables, which asks nothing), with an archive and a preview on its line, with a
+# first-frame mask in the graph that is made again and in the one that is kept, and of the panorama alone
+# with its mask; an interrupt and a termination inside each prompt; a new game under the variables, which
+# has no owner but the one a program gives it; the review of a saved mask that is not marked, stopped and
+# answered; prompts held for longer than the sources' one deadline; a line's reference that is another
+# time; and a stale game under the crop's variable. The launcher's own check of a game edited while its
+# playback restarts is the calibration's case (amd_calibration_cases_test restart_edit). A case can be
+# named alone.
 HSTREAM_AMD_PROMPT_SRCS = [
     "AmdPromptCases.py",
     "AmdCalibrationCases.py",
@@ -4254,9 +4256,11 @@ py_test(
 # The same cases by the one application (`hstream-cli-one`), in its own role: what both programs are held to
 # alike, and for each answer that is a program's own, what the application says (the cases' table): a
 # calibration under a prompt's variable that has no owner is refused before the game is claimed; a saved mask
-# that is not marked is made again under its review; a termination ends the process by the signal; and what
-# its playback does with a mask that was edited while it restarted. The cases that begin from a calibration
-# saved under an owner are given the launcher for that game.
+# that is not marked is made again under its review; a termination ends the process by the signal, and a
+# later launch is refused while its claim stands; a stale game is calibrated behind the claim, under its
+# saved owner or, without one, as far as the crop it may not ask; and what its playback does with a mask
+# that was edited while it restarted. The cases that begin from a calibration saved under an owner are given
+# the launcher for that game.
 py_test(
     name = "amd_prompt_cases_one_test",
     srcs = HSTREAM_AMD_PROMPT_SRCS,

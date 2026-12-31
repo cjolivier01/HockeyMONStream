@@ -15,7 +15,10 @@ a termination alike: its status is the signal's, and it leaves nothing. The appl
 takes the game, a calibration under a prompt's variable that has no owner; makes a saved mask that is not
 marked again, under the review; ends an interrupted calibration with a status of its own; and has no handler
 for a termination: it dies by the signal with the game taken and its prompt's directory where it stood.
-Either refuses a game that another program has taken, before it writes anything.
+Either refuses a game that another program has taken, before it writes anything. A line that plays is asked
+nothing, whatever the variables say. A game whose project is newer than its maps is refused by the launcher's
+Program; the application's start-up does not see it, and its configurator calibrates it behind the claim,
+under the saved owner or, for a game that has none, as far as the first prompt a solve may not ask.
 
 A solve removes what the calibration before it had, and its crop is not asked where the game holds the
 geometry of that solve as reviewed: the same frames and the same angles.
@@ -61,6 +64,7 @@ class Launch(base.Launch):
             self.answers = dict(self.answers, interrupted=7)
         self.terminated = False
         self.reviews = False
+        self.planned = None
         self.solving = self.masking = False
         self.painted = None
         self.directories = []
@@ -259,6 +263,15 @@ class Launch(base.Launch):
             # again, under the review.
             if what == "play" and self.unreviewed(saved) and self.fault != "review_plays":
                 what = "mask"
+            # A game the start-up reads as complete and the configurator then finds stale: nothing is refused
+            # before the game is taken, and the calibration behind the claim has the saved calibration's owner
+            # or none. Under none a solve ends at the leveling or the crop it may not ask.
+            present = all((self.state / name).exists() for name in ALIGNMENT)
+            if (what == "solve" and present and self.stale() and "force-reconfigure" not in self.flags and
+                    calibration.get("status") in (None, "complete") and self.named_reference() is None):
+                if owner is None and (self.asks["leveling"] or self.asks["crop"]) and self.fault != "stale_asks":
+                    return "stale-unowned", None
+                return what, owner
             completes = os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1"
             if any(self.asks.values()) and (what != "play" or completes) and owner is None:
                 if self.fault == "no_owner_opens":
@@ -288,6 +301,9 @@ class Launch(base.Launch):
                 "cancellation cleanup" % yaml.safe_load(self.claim.read_text()).get("owner"))
             sys.exit(1)
         super().take()
+        if self.fault == "plays_asks" and self.planned == "play" and any(self.asks.values()):
+            # A line that plays is asked nothing; a faulty program asks all the same.
+            self.paint(self.saved(), self.directory("hstream-field-mask-input-%s" % uuid.uuid4().hex[:6]))
         if not self.reviews:
             return
         # The launcher's review of a saved mask, before Program: no stage of a calibration.
@@ -335,6 +351,7 @@ class Launch(base.Launch):
     def run(self):
         saved = self.saved()
         what, owner = self.plan(saved)
+        self.planned = what
         if what == "unowned":
             # As before the owner was asked: the game is taken and written, and the solve ends at its prompt.
             self.take()
@@ -345,6 +362,17 @@ class Launch(base.Launch):
                 "reserved stitching calibration generation")
             self.give_back()
             return 13
+        if what == "stale-unowned":
+            # The configurator marks the game for its calibration, which takes its rink mask away, and the
+            # solve ends at the first prompt it may not ask: the leveling's, else the crop's.
+            self.take()
+            if self.fault != "stale_keeps_mask":
+                (self.state / MASK).unlink(missing_ok=True)
+            say("HSTREAM_CALIBRATION stage=calibration status=failed message=" + (
+                "Interactive rink leveling requires a reserved stitching calibration generation"
+                if self.asks["leveling"] else "Interactive cropping requires a reserved calibration generation"))
+            self.give_back()
+            return 1
         # The plan is made once: what follows is the calibration's stand-in's own run, with this plan.
         self.plan = lambda _: (what, owner)
         try:

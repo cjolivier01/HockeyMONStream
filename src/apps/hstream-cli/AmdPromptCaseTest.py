@@ -128,7 +128,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 11, "eleven cases")
+        expect(len(module.CASES) == 13, "thirteen cases")
         expect(module.NOT_PLAYED == {"launcher": module.NOT_PLAYED["launcher"]} and
                list(module.NOT_PLAYED["launcher"]) == ["restart_edit"], "one case is not played by one role")
         refused(None, "restart_edit", False, "not played by this program")
@@ -141,10 +141,15 @@ def main():
                 ("prompt_stop", "launcher", "paint", 130), ("prompt_stop", "one", "paint", 1),
                 ("prompt_terminate", "launcher", "crop", 143), ("prompt_terminate", "one", "crop", -15),
                 ("prompt_terminate", "launcher", "later", None), ("prompt_terminate", "one", "later", "refuses"),
+                ("stale_prompted", "launcher", "owned", "refuses"), ("stale_prompted", "launcher", "own", None),
+                ("stale_prompted", "one", "owned", "calibrates"), ("stale_prompted", "one", "own", "fails"),
                 ("prompt_stop", "launcher", "later", None), ("prompt_stop", "one", "later", None),
                 ("prompt_held", "launcher", "held", HELD), ("prompt_held", "one", "held", HELD)):
             expect((found.get((case, role)) or {}).get(key) == value,
                    "%s in the %s's role found %s=%s: %s" % (case, role, key, value, found.get((case, role))))
+        for role in ("launcher", "one"):
+            expect((found.get(("desk_calibration", role)) or {}).get("again"),
+                   "desk_calibration in the %s's role played the calibrated game again under the variables" % role)
         # The answers the cases give are the ones their records are read for.
         expect(module.LEVEL == "use 0 0.5 -0.25\n" and module.LEVELED == [0.0, 0.5, -0.25], "the leveling's answer")
         expect(module.CROP.split()[2:] == [str(edge) for edge in module.CROPPED], "the crop's answer")
@@ -181,6 +186,8 @@ def main():
                 ("crop_unasked", "desk_kept", True, ("the prompts' records",)),
                 ("paint_unasked", "desk_calibration", True, ("the prompts' records",)),
                 ("paint_unasked", "desk_outputs", False, ("the prompts' records",)),
+                ("paint_unasked", "desk_panorama", True, ("the prompts' records",)),
+                ("leveling_unasked", "desk_panorama", False, ("the stages",)),
                 ("asks_twice", "desk_calibration", False, ("asked beyond the case's answers",)),
                 ("asks_twice", "prompt_held", True, ("asked beyond the case's answers",)),
                 # The crop is not asked for a geometry the game holds as reviewed.
@@ -197,6 +204,7 @@ def main():
                 ("answer_ignored", "prompt_held", True, ("the leveling's angles in the game",)),
                 ("crop_ignored", "desk_calibration", True, ("the crop in the game",)),
                 ("crop_ignored", "desk_one_pass", False, ("the crop in the game",)),
+                ("crop_ignored", "desk_panorama", True, ("the crop in the game",)),
                 ("unmarked", "desk_calibration", False, ("the mask is not marked reviewed",)),
                 ("unmarked", "review", False, ("the mask is not marked reviewed",)),
                 ("unmarked", "review", True, ("the mask is not marked reviewed",)),
@@ -224,6 +232,15 @@ def main():
                 # nothing.
                 ("claimed_plays", "prompt_terminate", True, ("the launch after it", "the status")),
                 ("claimed_writes", "prompt_terminate", True, ("the launch after it", "changed the game")),
+                # A line that plays is asked nothing, whatever the variables say.
+                ("plays_asks", "desk_calibration", False, ("a prompt was asked",)),
+                ("plays_asks", "desk_calibration", True, ("a prompt was asked",)),
+                # A stale game under the crop's variable: each program's own answer, and what a solve that ends
+                # at its prompt leaves of a game.
+                ("stale_other", "stale_prompted", False, ("the status",)),
+                ("stale_asks", "stale_prompted", True, ("the status",)),
+                ("stale_keeps_mask", "stale_prompted", True, ("what the game is left as",)),
+                ("claim_left", "stale_prompted", True, ("claimed",)),
                 # A calibration under a prompt's variable that has no owner: each program's own answer.
                 ("no_owner_opens", "prompt_no_owner", True, ("the status", "13")),
                 ("no_owner_refused", "prompt_no_owner", False, ("the status", "78")),

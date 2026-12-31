@@ -48,12 +48,17 @@ import AmdCalibrationCases as calibration
 from AmdCalibrationCases import MASK, SOLVE, pictures, play, text_of, unplayed, with_sinks
 from AmdOnePassCalibrationTest import set_saved_scalar
 
-CASES = ["desk_calibration", "desk_outputs", "desk_one_pass", "desk_kept", "prompt_stop", "prompt_terminate",
-         "prompt_no_owner", "review", "prompt_held", "other_reference", "restart_edit"]
+CASES = ["desk_calibration", "desk_outputs", "desk_one_pass", "desk_kept", "desk_panorama", "prompt_stop",
+         "prompt_terminate", "prompt_no_owner", "review", "prompt_held", "other_reference", "stale_prompted",
+         "restart_edit"]
 
-# The three variables a desktop sets as its switches say, each at the one value that asks.
+# The three variables a desktop sets, each at the one value that asks. Its main window sets the crop's on
+# every line it launches, a line that only plays among them; the paint's as its switch says; and the
+# leveling's only for a calibration it has left pending.
 VARIABLES = dict(HSTREAM_RINK_LEVELING_FLOW="1", HSTREAM_PROJECTION_CROP_FLOW="1", HSTREAM_RINK_MASK_PAINT_FLOW="1")
-PAINT = dict(HSTREAM_RINK_MASK_PAINT_FLOW="1")
+CROP_ALONE = dict(HSTREAM_PROJECTION_CROP_FLOW="1")
+# A line of the window's whose calibration is not pending, with the paint's switch on.
+PAINT = dict(CROP_ALONE, HSTREAM_RINK_MASK_PAINT_FLOW="1")
 
 # A prompt's record, by its first word, and the file its answer is.
 RECORD = dict(HSTREAM_RINK_LEVELING="leveling", HSTREAM_PROJECTION_CROP="crop", HSTREAM_RINK_MASK_PAINT="paint")
@@ -101,6 +106,15 @@ HELD = 35.0
 #               for the launcher, which leaves no claim; the application `refuses` it with a status and words
 #               and writes nothing: the game is its dead owner's until an operator has reviewed the claim and
 #               released it (docs/ownership-recovery.md)
+#   stale       a game whose project file is newer than the maps made from it, on a plain line under the
+#               crop's variable. The launcher reads the saved state, goes on to Program and `refuses` there
+#               with a status and words, the calibration as it was (`owned`: every game of its own has an
+#               owner). The application's start-up reads such a game as complete, so nothing is refused
+#               before the game is claimed; its configurator then finds the game stale and calibrates it. A
+#               game whose calibration is saved under an owner (`owned`) is calibrated again under that owner
+#               (`calibrates`). A game the application calibrated itself has none (`own`): the solve ends at
+#               the crop it may not ask, behind the game's writes (`fails`, with a status, the words, and
+#               what the game is left as: whether its maps and its mask are still there)
 #   review      a saved rink mask that is not marked reviewed, under the paint's variable: the launcher
 #               `reviews` the saved mask before it plays Program, with no stage of a calibration; the
 #               application's configurator finds that mask not configured, and the mask is made again under
@@ -124,6 +138,7 @@ ANSWERS = {
         stopped={signal.SIGINT: dict(code=128 + signal.SIGINT, claimed=False, directory=False, link=False),
                  signal.SIGTERM: dict(code=128 + signal.SIGTERM, claimed=False, directory=False, link=False)},
         claimed=None,
+        stale=dict(owned=("refuses", 1, "Program requires compatible saved stitching artifacts")),
         review="reviews", review_stop="same",
         reference=("refuses", 1, calibration.REFERENCE_FIXED),
         restart_edit=None),
@@ -132,6 +147,9 @@ ANSWERS = {
         stopped={signal.SIGINT: dict(code=1, claimed=False, directory=False, link=False),
                  signal.SIGTERM: dict(code=-signal.SIGTERM, claimed=True, directory=True, link=True)},
         claimed=("refuses", 1, "Game is owned by"),
+        stale=dict(owned=("calibrates",),
+                   own=("fails", 1, "Interactive cropping requires a reserved calibration generation",
+                        dict(maps=True, mask=False))),
         review="remakes", review_stop="claimed",
         reference=("solves",),
         restart_edit=dict(png=("plays",), selection=("plays",))),
@@ -366,7 +384,26 @@ def desk_calibration(case):
         case.name, "the review's link", operator.asked)
     assert case.owner() == owner, (case.name, "the desktop's owner was replaced", owner, case.owner())
     assert case.maps() != maps, (case.name, "the maps were not made again")
-    return dict(frames=frames, prompts=operator.prompts())
+    again = unasked(case, case.line(), dict(VARIABLES), "the calibrated game played under the three variables")
+    return dict(frames=frames, prompts=operator.prompts(), again=again)
+
+
+def unasked(case, args, env, what):
+    """A line that plays, under a prompt's variables: no calibration runs, so nothing is asked, whatever the
+    variables say. No prompt's record, no record of a calibration, the game's calibration as it was, and the
+    game played. Returns the pairs."""
+    maps, owner, mask = case.maps(), case.owner(), case.mask_hash()
+    operator = Operator(case, {})
+    run = case.launch(args, operator.steps(), env)
+    text = text_of(run)
+    assert not operator.asked and not case.said(run), (case.name, what, "a prompt was asked", case.said(run))
+    case.ended(run, 0, what)
+    assert not re.search(r"^HSTREAM_CALIBRATION stage=", text, re.M), (case.name, what, "a record", text[-3000:])
+    summary = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=(\d+)$", text, re.M)
+    assert summary and int(summary[1]) > 0, (case.name, what, "the game was not played", text[-3000:])
+    assert (case.maps(), case.owner(), case.mask_hash()) == (maps, owner, mask), (
+        case.name, what, "the calibration was touched")
+    return int(summary[1])
 
 
 def desk_outputs(case):
@@ -453,6 +490,28 @@ def refused_while_claimed(case, args, env, what):
     changed = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
     assert not changed, (case.name, what, "the launch changed the game", changed)
     assert (case.state / "game-operation.yaml").exists(), (case.name, what, "the claim was taken away")
+
+
+def desk_panorama(case):
+    """The desktop's Play of the stitched panorama alone, with its rink mask, of a game it has still to
+    calibrate: the three prompts are asked on the panorama's line as on Program's, the calibration is made,
+    and the panorama is played. No stage of Program runs."""
+    owner, maps = case.desk_game()
+    what = "the panorama's calibration under its prompts"
+    replies = [("leveling", LEVEL), ("crop", CROP), ("paint", KEEP)]
+    run, operator = case.prompted(
+        case.line("--stitching-calibration-only", "--stitching-calibration-with-ice-mask",
+                  "--clean-expected-invalidation-id=" + owner),
+        dict(leveling=[LEVEL], crop=[CROP], paint=[KEEP]), case.desk(owner))
+    case.ended_well(run, what)
+    frames = case.played(run, what, tracks=False)
+    case.solved_under(run, what)
+    case.answered(run, operator, replies, what)
+    case.nothing_left(operator, what)
+    case.leveled(what)
+    case.reviewed(what)
+    assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
+    return dict(frames=frames, prompts=operator.prompts())
 
 
 def stopped_in(case, by, script, args, env, prompt, what, published, later=None):
@@ -705,6 +764,69 @@ def other_reference(case):
         case.name, what, "the owner", state)
     assert case.maps() != maps, (case.name, what, "the maps were not made again")
     return dict(frames=frames, answer=answer_[0])
+
+
+def stale_prompted(case):
+    """A game whose project file is newer than the maps made from it, on a plain line under the crop's
+    variable, which a desktop's main window sets on every line it launches. The launcher reads the saved state,
+    goes on to Program and refuses there, the calibration as it was. The application's start-up reads such a
+    game as complete, so nothing is refused before the game is claimed, and its configurator then finds the
+    game stale and calibrates it: under the saved calibration's owner where the game has one; and under none
+    for a game the application calibrated itself, whose solve then ends at the crop it may not ask, behind the
+    game's writes. That last is what a launch nobody could refuse before leaves of a game: the case says what
+    is left, and holds the program to it."""
+    answers = case.context.prompts["stale"]
+    found = {}
+    for kind in ("owned", "own"):
+        if kind not in answers:
+            continue
+        game = case if kind == "owned" else Case(case.context, case.name + "_own")
+        what = "a stale game under the crop's variable, " + ("saved under an owner" if kind == "owned" else
+                                                               "the program's own")
+        game.calibrated(owned=kind == "owned")
+        named, maps = game.owner(), game.maps()
+        assert bool(named) == (kind == "owned" or case.context.answers["state"] == "always"), (
+            game.name, what, "the premise's owner", named)
+        with open(game.state / "hm_project.pto", "ab") as project:
+            project.write(b"\n")
+        operator = Operator(game, dict(crop=[WHOLE]))
+        run = game.launch(game.line(), operator.steps(), dict(CROP_ALONE))
+        text = text_of(run)
+        assert not operator.problems, (game.name, what, "what the operator found", operator.problems, text[-3000:])
+        answer_ = answers[kind]
+        if answer_[0] == "refuses":
+            game.ended(run, answer_[1], what)
+            assert answer_[2] in text, (game.name, what, "the refusal's words", text[-3000:])
+            assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (game.name, what, "a pair")
+            assert not operator.asked, (game.name, what, "a prompt was asked", operator.prompts())
+            assert game.maps() == maps and game.owner() == named, (game.name, what, "the calibration was replaced")
+            found[kind] = dict(answer=answer_[0], frames=0)
+        elif answer_[0] == "calibrates":
+            game.ended_well(run, what)
+            frames = game.played(run, what)
+            game.solved_under(run, what, leveling=False)
+            # The crop is asked only for a geometry the game has not reviewed; the leveling has no variable.
+            assert set(operator.prompts()) <= {"crop"}, (game.name, what, "the prompts asked", operator.prompts())
+            game.nothing_left(operator, what)
+            assert game.owner() == named, (game.name, what, "the calibration's owner was replaced", named, game.owner())
+            assert game.maps() != maps, (game.name, what, "the maps were not made again")
+            found[kind] = dict(answer=answer_[0], frames=frames, prompts=operator.prompts())
+        else:
+            _, status, words, left = answer_
+            assert run.code == status, (game.name, what, "the status", run.code, text[-4000:])
+            assert words in text, (game.name, what, "the words of the solve's end", text[-3000:])
+            assert not operator.asked, (game.name, what, "a prompt was asked under no owner", operator.prompts())
+            assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (game.name, what, "a pair")
+            assert not (game.state / "game-operation.yaml").exists(), (game.name, what, "claimed")
+            assert not run.left, (game.name, what, "a process is left", run.left)
+            assert not game.owner(), (game.name, what, "an owner was given", game.owner())
+            there = dict(maps=all((game.state / name).exists() for name in calibration.MAPS),
+                         mask=(game.state / "rink_mask_0.png").exists())
+            assert there == left, (game.name, what, "what the game is left as", there, left)
+            found[kind] = dict(answer=answer_[0], frames=0, left=there)
+    return dict(frames=sum(entry["frames"] for entry in found.values()),
+                **{kind: entry["answer"] for kind, entry in found.items()},
+                prompts={kind: entry.get("prompts") for kind, entry in found.items()})
 
 
 class Hold:
