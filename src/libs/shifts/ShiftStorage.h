@@ -80,8 +80,10 @@ class ShiftLock {
   ShiftLock& operator=(const ShiftLock&) = delete;
 
   // Writes a document of the shift directory whole: into a temporary under `work/`, synchronized, renamed
-  // into place, the directory synchronized. Whatever stands in `work/` first is removed: everything there is
-  // written under this lock, so it is what a process that died left.
+  // into place, the directory synchronized. The files and links that stand in `work/` first are removed: a
+  // save writes its temporary there under this lock, so a file there is what a process that died left. A
+  // directory there is nothing a save made and stays; one that has a temporary's name fails that document's
+  // save.
   absl::Status Save(const std::string& file_name, std::string_view bytes);
 
  private:
