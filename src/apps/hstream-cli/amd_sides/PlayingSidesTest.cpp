@@ -4036,6 +4036,12 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         program_with("--options=pipeline.hmstitcher.private-properties.high-bit-depth=0"),
         naming("pipeline.hmstitcher.private-properties.high-bit-depth"),
         "Program that names another private property of the stitcher");
+    // The stitcher's typed precision in another spelling is no line of the table: the table's key is the one
+    // spelling the window writes.
+    refused_for(
+        program_with("--options=pipeline.hmstitcher.properties.high_bit_depth=0"),
+        naming("pipeline.hmstitcher.properties.high_bit_depth"),
+        "Program that names the stitcher's precision in another spelling");
     // The desktop's main window's two settings of the calibration (unit 30h, WindowLine.h), through the
     // start-up, on both lines: each is open where naming it changes nothing the configurator decides.
     {
@@ -4055,15 +4061,40 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       // game's mask names is one that does not read.
       opened(program_with(precision + "auto"), "Program that names the precision's own mode");
       opened(with({precision + "auto"}), "a stitched playback that names the precision's own mode");
-      // Another mode. The panorama alone makes no mask, so nothing compares its precision; Program's is held to
-      // the frame its rink mask keeps.
-      opened(with({precision + "0"}), "a stitched playback at eight bits");
+      // Another mode. Eight bits by the launch's own word is refused on every line, with nothing of a kept
+      // frame read: no launch of the application has stitched at eight bits.
+      const std::string eight =
+          "stitching at eight bits by the launch's own word: the launch's options or overlay name "
+          "pipeline.hmstitcher.properties.high-bit-depth=0, which stitches at eight bits, and the settings of saved "
+          "under the launch's own give auto; a stitch at eight bits that a launch's own word asks for is not played "
+          "yet";
+      refused_for(with({precision + "0"}), eight, "a stitched playback at eight bits by the line's word");
+      refused_for(program_with(precision + "0"), eight, "Program at eight bits by the line's word");
+      // With the stitched archive on the line the sinks' own words come first, and the line's sinks are what
+      // the question is handed: Program into its archive and the stitched one.
+      {
+        std::vector<std::string> archives{
+            "p",
+            "-g",
+            "saved",
+            "--enable-sources=URI-MULTIPLE",
+            "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE",
+            precision + "0"};
+        refused_for(
+            archives,
+            "a stitched archive from a panorama that is not the stitcher's ten-bit one "
+            "(pipeline.hmstitcher.properties.high-bit-depth=0 stitches at eight bits)",
+            "Program into its archive and the stitched one at eight bits by the line's word");
+      }
+      // Ten bits by another mode's word. The panorama alone makes no mask, so nothing compares its precision;
+      // Program's is held to the frame its rink mask keeps.
+      opened(with({precision + "1"}), "a stitched playback at ten bits by the line's word");
       refused_for(
-          program_with(precision + "0"),
+          program_with(precision + "1"),
           "making the rink mask again at another precision: the launch's options or overlay name "
-          "pipeline.hmstitcher.properties.high-bit-depth=0, and the frame the rink mask of saved keeps does not read "
+          "pipeline.hmstitcher.properties.high-bit-depth=1, and the frame the rink mask of saved keeps does not read "
           "(Rink-mask input manifest differs from its reference)",
-          "Program at another precision than its game resolves, over a kept frame that does not read");
+          "Program at another mode than its game resolves, over a kept frame that does not read");
       const std::string unread = "a stitch precision that does not read: pipeline.hmstitcher.properties.high-bit-depth "
                                  "must be auto, true, false, 1, or 0";
       refused_for(program_with(precision + "2"), unread, "Program with a precision that names no mode");
@@ -6771,6 +6802,28 @@ void ThePlayerScansLines(const fs::path& games) {
   opened(with(with(scan, wraps), desktops), "the desktop's scan with the settings it names");
   opened(
       with(with(scan, starts), {"--options=telemetry.reuse.mode=detections"}), "a scan whose settings select a replay");
+  // The main window's two settings of the calibration on a scan's line (unit 30h, WindowLine.h): a scan's line
+  // names what a line that plays may, and each of the two is held on it as on a line that plays.
+  opened(
+      with(with(scan, starts), {"--options=stitching.sync_method=audio"}),
+      "a scan that names the method its game is saved with");
+  refused_for(
+      with(with(scan, starts), {"--options=stitching.sync_method=imu"}),
+      "synchronizing the cameras again: the launch's options or overlay name stitching.sync_method=imu, and the "
+      "settings of saved under the launch's own give audio; for another method than a game's cameras were "
+      "synchronized with the application's configurator can drop the game's saved camera roles and offsets and "
+      "synchronize the cameras again, which a line that plays does not",
+      "a scan that names another method");
+  opened(
+      with(with(scan, starts), {"--options=pipeline.hmstitcher.properties.high-bit-depth=auto"}),
+      "a scan that names the precision's own mode");
+  refused_for(
+      with(with(scan, starts), {"--options=pipeline.hmstitcher.properties.high-bit-depth=0"}),
+      "stitching at eight bits by the launch's own word: the launch's options or overlay name "
+      "pipeline.hmstitcher.properties.high-bit-depth=0, which stitches at eight bits, and the settings of saved "
+      "under the launch's own give auto; a stitch at eight bits that a launch's own word asks for is not played "
+      "yet",
+      "a scan at eight bits by the line's word");
   Expect(!fs::exists(report), "the start-up writes no report");
 
   // No line: a scan the two programs would read as two (a number the line leaves out), one that does not

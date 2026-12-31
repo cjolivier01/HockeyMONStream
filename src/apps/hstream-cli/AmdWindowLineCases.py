@@ -7,8 +7,11 @@ CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build),
 Program's lines as the other cases ask it, or, with `--one`, the one application (`hstream-cli-one`). Each
 case launches one line as the desktop's main window writes it for a state of its controls, word for word
 and in the window's order, with the environment the window gives its runner: the lines are built from the
-list of the window's words (amd_sides/WindowLine.py), which a test holds to the window's source. The desktop
-is not started. Every control is at the value the game resolves, as an untouched control of the window is.
+list of the window's words (amd_sides/WindowLine.py), which a test holds to the window's source in the places
+it reads. The desktop is not started. Every control is at the value the game resolves, as an untouched control
+of the window is. So a Play of Program without an archive is told to keep no scoreboard timeline, a managed
+run that records names the database's directory twice, the output root's of the game and then the run's own,
+which is where it records, and a launch that is no managed run is given a runtime cache.
 
     default_play        the window's Play as it opens: Program under the embedded windows for Stitched, Program
                         and the two cameras, Program shown, the DriveGPT database on and no export, which makes
@@ -26,13 +29,18 @@ is not started. Every control is at the value the game resolves, as an untouched
                         with: the launcher plays it, the application refuses it before the game is claimed
     another_precision   default_play with the precision's box moved to the other precision than the frame the
                         game's rink mask keeps: the launcher plays it, the application refuses it before the
-                        game is claimed
+                        game is claimed: eight bits by the line's own word in a sentence of their own, ten
+                        bits over a frame kept at eight as the mask made again
     moved_precision     default_play with the box moved to the kept frame's own precision: both play it; the
                         application reads the kept frame before the game is claimed
 
 A launch has no limit of time, as the window's has none: a case stops it with the window's own `q` once its
 pairs have come. The window's variable of its own process names the launch's parent, as either program requires:
-the case's process, or, for a managed run, the finalizer that supervises it. What both programs are held to
+the case's process, or, for a managed run, the finalizer that supervises it. The window itself starts its
+runner under a process guard, which names itself in that variable, and supervises a managed run without a
+finalizer; a case starts the program itself. The two lines the application refuses are launched without a
+managed run's manifest and variables, which the window makes before it launches: the refusal comes before
+either is read. What both programs are held to
 alike is written once (`played`, `published`); where the answer is one program's own, the case names what each
 says (ANSWERS).
 
@@ -112,14 +120,21 @@ PRECISION = ("making the rink mask again at another precision: the launch's opti
              "pipeline.hmstitcher.properties.high-bit-depth=%s, which stitches at %s, and the rink mask of %s keeps "
              "the frame it was made from at %s (%s): the application's configurator makes the mask again for "
              "another precision, which a line that plays does not")
+EIGHT_BITS = ("stitching at eight bits by the launch's own word: the launch's options or overlay name "
+              "pipeline.hmstitcher.properties.high-bit-depth=%s, which stitches at eight bits, and the settings of "
+              "%s under the launch's own give %s; a stitch at eight bits that a launch's own word asks for is not "
+              "played yet")
 NO_FILTER = ("hstream-cli: INVALID_ARGUMENT: The stitched archive needs a scaling filter: "
              "pipeline.sink5.interpolation-method")
 ANSWERS = {
     "launcher": dict(refused=None, stitched_archive=NO_FILTER),
-    "one": dict(refused=dict(method=METHOD, precision=PRECISION), stitched_archive=None),
+    "one": dict(refused=dict(method=METHOD, precision=PRECISION, eight_bits=EIGHT_BITS), stitched_archive=None),
 }
 # The two formats a rink mask's frame is kept in, and the precision each is.
 KEPT = {"half4-bits": "ten bits", "rgba8": "eight bits"}
+# The one case whose program is started in an empty directory of the case's own: the window starts its runner
+# in its runtime root, which is no test's directory, and a launch leaves nothing where it stands.
+ELSEWHERE = "render_off"
 # What each case that both programs play switches in the window, from the window as it opens.
 PLAYS = {
     "default_play": dict(),
@@ -166,12 +181,16 @@ class Line:
         reference = self.settings["stitching"]["stitch_frame_time"]
         self.reference = reference if reference != baseline["stitching"]["stitch_frame_time"] else None
         self.method = self.settings["stitching"]["sync_method"]
+        # The precision's mode the game resolves, as the settings spell a mode.
+        mode = self.settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"]
+        self.mode = {True: "true", False: "false"}.get(mode, str(mode))
         frame = (saved.get("rink") or {}).get("mask_frame") or {}
         self.kept = None
         if frame.get("input_id") and frame.get("selection") != "auto":
             manifest = self.case.game / "_hockeymon" / "rink-mask-input" / frame["input_id"] / "manifest.yaml"
             self.kept = yaml.safe_load(manifest.read_text())["format"]
         self.work_root = context.directory / ("%s-%s-work" % (name, context.role))
+        self.stands = context.directory / ("%s-%s-stands" % (name, context.role)) if name == ELSEWHERE else None
 
     def play(self, **switched):
         """A state of the window for this game: its paths and its start, and what the case switches."""
@@ -188,9 +207,12 @@ class Line:
         return args
 
     def environment(self, play):
-        """The window's environment for the launch, with a preview that draws into no window and a default
-        sound device that plays nothing."""
-        env = window.environment(play, self.case.root, self.structural.parent, os.getpid())
+        """The window's environment for the launch, with a runtime cache of the case's own where the launch is
+        no managed run, a preview that draws into no window and a default sound device that plays nothing."""
+        cache = self.context.directory / (self.name + "-" + self.context.role + "-runtime")
+        env = window.environment(play, self.case.root, self.structural.parent, os.getpid(), runtime_cache=cache)
+        if window.RUNTIME_CACHE in env:
+            cache.mkdir(exist_ok=True)
         # The window's line names no sound device, so a launch opens ALSA's `default`. The file is the whole of
         # ALSA's configuration for the launch and not an addition to the system's, whose own files are read
         # after an addition and name the session's sound server as `default`: the null device behind a wrapper
@@ -260,6 +282,11 @@ def launched(line, play):
     role = context.role
     args = [context.cli, *line.words(play)]
     when = stopped_when(role, play)
+    if line.stands is not None:
+        # A shell that becomes the program once it stands in the case's directory: the program's parent is
+        # still the case's process.
+        line.stands.mkdir()
+        args = ["/bin/sh", "-c", 'cd "$0" && exec "$@"', str(line.stands), *args]
     if not play.managed():
         seen = []
 
@@ -271,6 +298,8 @@ def launched(line, play):
     assert context.finalizer, (line.name, "the case needs the finalizer: --finalizer=PATH")
     run_id = "window-" + uuid.uuid4().hex
     work = line.work_root / context.game / "runs" / run_id
+    # The window's last word, once it has the run's manifest: the database's directory again, the run's own.
+    args = args + window.started_words(play, work)
     alone = not play.archives
     # The window's variable names its runner's parent, and either program refuses a launch whose parent is
     # another process. A managed run's runner is its supervisor's child: the window's where the window
@@ -350,6 +379,20 @@ def published(line, play, run, run_id, work, what=""):
     return kinds, [receipt_name, rest.PUBLICATION_LOCK]
 
 
+def recorded(line, play, log, work, what=""):
+    """Where a managed run of the window's line recorded: in the run's own directory, which is the directory
+    the window names last; a launch that records nothing names no database. Returns the database's path."""
+    name = line.name + what
+    said = [entry.strip()[len("HSTREAM_TELEMETRY manifest="):] for _, entry in log
+            if entry.strip().startswith("HSTREAM_TELEMETRY manifest=")]
+    if not play.capture_telemetry():
+        assert not said, (name, "a launch that records nothing named a database", said)
+        return None
+    assert len(said) == 1 and Path(said[0]).parent == work, (
+        name, "the recording's directory is the run's own", said, str(work))
+    return said[0]
+
+
 def ended_for_the_filter(line, play, words):
     """A line with the stitched archive by a program that assumes no scaling filter for it: the launch ends
     with status 1 in `words`, with no pair played, the game given back, no process left and no artifact of the
@@ -389,10 +432,14 @@ def plays_case(line, **switched):
     run, log, run_id, work = launched(line, play)
     try:
         frames, first_pair, last = played(line, play, run, log)
+        database = recorded(line, play, log, work)
         kinds, leaves = published(line, play, run, run_id, work) if play.managed() else ([], [])
         changed = line.case.close(also=leaves)
+        left = sorted(path.name for path in line.stands.iterdir()) if line.stands is not None else []
+        assert not left, (name, "the launch left a file where it stood", left)
         print(json.dumps(dict(case=name, role=context.role, exit=run.code, sinks=",".join(window.sinks(play)),
                               frames=frames, first_pair_s=first_pair, last=last, published=kinds,
+                              recorded_in_the_run=bool(database),
                               changed=[path for path in changed if not path.startswith("hstream-job-")])),
               flush=True)
     except BaseException:
@@ -409,10 +456,11 @@ def refused_case(line, words, **switched):
         run, log, run_id, work = launched(line, play)
         try:
             frames, first_pair, last = played(line, play, run, log)
+            database = recorded(line, play, log, work)
             kinds, leaves = published(line, play, run, run_id, work) if play.managed() else ([], [])
             changed = line.case.close(also=leaves)
             print(json.dumps(dict(case=name, role=context.role, exit=run.code, played=True, frames=frames,
-                                  first_pair_s=first_pair, published=kinds,
+                                  first_pair_s=first_pair, published=kinds, recorded_in_the_run=bool(database),
                                   changed=[path for path in changed if not path.startswith("hstream-job-")])),
                   flush=True)
         except BaseException:
@@ -423,9 +471,11 @@ def refused_case(line, words, **switched):
     before = harness.saved_state(line.case.root, context.game)
     listed = sorted(path.name for path in line.case.game.iterdir())
     began = time.monotonic()
-    # The line is refused before anything of a managed run is made: it is launched as the window launches it,
-    # without a supervisor.
-    run = started(line, play, [context.cli, *line.words(play)])
+    # The line is refused before anything of a managed run is read: it is launched without a supervisor and
+    # without the manifest the window makes for such a run, with the window's words for it, the run's own
+    # directory among them, which nothing has made.
+    unmade = line.work_root / context.game / "runs" / ("window-" + uuid.uuid4().hex)
+    run = started(line, play, [context.cli, *line.words(play), *window.started_words(play, unmade)])
     lasted = round(time.monotonic() - began, 3)
     try:
         text = text_of(run)
@@ -462,11 +512,14 @@ def play_case(context, name):
         assert kept in KEPT, (name, "the case needs a game whose rink mask keeps its frame", kept)
         ten = kept == "half4-bits"
         if name == "moved_precision":
-            plays_case(line, precision="1" if ten else "0")
+            # The kept frame's own precision by the box, where that is ten bits; a game whose mask keeps an
+            # eight-bit frame has no such line that plays: eight bits by the line's own word are refused.
+            assert ten, (name, "the case needs a game whose rink mask keeps a ten-bit frame", kept)
+            plays_case(line, precision="1")
+        elif ten:
+            refused_case(line, EIGHT_BITS % ("0", game, line.mode), precision="0")
         else:
-            other = "0" if ten else "1"
-            refused_case(line, PRECISION % (other, "eight bits" if ten else "ten bits", game, KEPT[kept], kept),
-                         precision=other)
+            refused_case(line, PRECISION % ("1", "ten bits", game, KEPT[kept], kept), precision="1")
 
 
 def main(arguments, context=None):
@@ -489,7 +542,7 @@ def main(arguments, context=None):
         context.answers_of_the_window = ANSWERS[context.role]
         for name in cases:
             # Each case plays a copy of the game of its own, so one that fails does not keep the next from
-            # being played: a card's turn is long to wait for.
+            # being played.
             try:
                 play_case(context, name)
             except AssertionError:

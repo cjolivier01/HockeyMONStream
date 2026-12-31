@@ -81,6 +81,11 @@ std::string Said(const std::optional<YAML::Node>& value) {
   return value->Scalar();
 }
 
+// A mode by the word the settings spell it with.
+const char* ModeName(StitchPrecisionMode mode) {
+  return mode == StitchPrecisionMode::kAuto ? "auto" : mode == StitchPrecisionMode::kOn ? "true" : "false";
+}
+
 const char* Bits(bool ten) {
   return ten ? "ten bits" : "eight bits";
 }
@@ -189,7 +194,8 @@ std::optional<std::string> StitchPrecisionIsNotTheKeptFrames(const ProgramLaunch
     // (i) The mode the launch resolves without its own word is the line's: the launch is the line without
     // the key.
     const WithoutItsOwnWord under = UnderTheLaunchsOwnWord(resolved);
-    if (const auto without = ResolveStitchPrecisionMode(under.document, under.ranks); without && *without == *mode)
+    const auto without = ResolveStitchPrecisionMode(under.document, under.ranks);
+    if (without && *without == *mode)
       return std::nullopt;
     // (ii) Another mode. What the configurator compares the precision with: the frame a rink mask of a
     // selected time keeps, where the line makes a mask and the saved game names that frame.
@@ -201,9 +207,10 @@ std::optional<std::string> StitchPrecisionIsNotTheKeptFrames(const ProgramLaunch
           (*frame)["input_id"].IsScalar())
         kept_frame = (*frame)["input_id"].Scalar();
     }
-    if (!kept_frame && !archive)
-      return std::nullopt;
-    const std::string again = "making the rink mask again at another precision: " + said;
+    // What the refusal begins with: the mask's, where the precision is compared with a kept frame or the
+    // stitched archive is on the line; the stitch's own otherwise.
+    const std::string again = kept_frame || archive ? "making the rink mask again at another precision: " + said
+                                                    : "stitching at a precision the launch's own word gives: " + said;
     // The precision the line gives. `auto` is the cameras' own: ten bits where every saved chapter's header
     // says ten or more, as the configurator decides it.
     bool ten_bits = *mode == StitchPrecisionMode::kOn;
@@ -231,6 +238,17 @@ std::optional<std::string> StitchPrecisionIsNotTheKeptFrames(const ProgramLaunch
     }
     if (archive && !ten_bits)
       return eight_bit_archive(key + "=" + named->Scalar() + " stitches at the cameras' eight bits");
+    // Eight bits by the launch's own word, on every line and whatever a kept frame is of: no launch of this
+    // application has stitched at eight bits yet (its sources decode for the ten-bit stitch, the tone moves to
+    // the cropper, and a board's corners are handed to a ten-bit stitcher alone), and a line is opened with
+    // the launch that plays it. Eight bits that the game's own settings give, with the line's word or
+    // without, is not asked here: the mode is then the one the launch resolves without the word.
+    if (!ten_bits)
+      return "stitching at eight bits by the launch's own word: " + said + ", which stitches at " +
+          (*mode == StitchPrecisionMode::kAuto ? "the cameras' eight bits" : "eight bits") + ", and the settings of " +
+          game + " under the launch's own give " + (without ? ModeName(*without) : "no mode that reads") +
+          "; a stitch at eight bits that a launch's own word asks for is not played yet";
+    // Ten bits by another mode's word: opened where nothing is compared, or the kept frame is of ten bits.
     if (!kept_frame)
       return std::nullopt;
     const auto limits = hm::stitching::ReadRinkMaskInputLimits(resolved.values);

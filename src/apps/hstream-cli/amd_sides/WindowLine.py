@@ -1,17 +1,26 @@
 """The desktop's main window's line: every word, key and variable of it, and the lines the cases play.
 
-The main window launches its runner with the words HStreamWindow::pipelineArguments makes and the environment
-HStreamWindow::startPipeline gives the process (src/apps/hstream-ui/HStreamWindow.cpp). This is the list of all
-of it: for each word, each key of `--options` and each variable, the text of the window's source that makes
-it, when the window sends it, and what the one application for AMD does with it ON A LINE THE START-UP SEES
-PLAY (a calibrated game): `PLAYED` as the AMD launcher plays it, by the unit that plays it; `OPEN`, a setting
-of the calibration's that a table's line opens; `REFUSED` by the start-up, with whose it is to open; `NEVER`
-on a line that plays, because the window sends it only where it calibrates or runs another backend.
+The main window launches its runner with the words HStreamWindow::pipelineArguments makes, the one word
+HStreamWindow::startPipeline writes behind them, and the environment startPipeline gives the process
+(src/apps/hstream-ui/HStreamWindow.cpp). This is the list of what those two functions and the functions
+they call for it write: for each word, each key of `--options` and each variable, the text of the window's
+source that makes it, when the window sends it, and what the one application for AMD does with it ON A LINE
+THE START-UP SEES PLAY (a calibrated game): `PLAYED` as the AMD launcher plays it, by the unit that plays
+it; `OPEN`, a setting of the calibration's that a table's line opens; `REFUSED` by the start-up, with whose
+it is to open; `NEVER` on a line that plays, because the window sends it only where it calibrates or runs
+another backend.
 
-amd_window_line_statements_test holds the list to the source: every word the window's function writes has its
-entry here and every entry stands in the source, as often as it says. So a word, a key or a variable the
-window gains fails that test until it is listed and classed here. The cases (AmdWindowLineCases.py) build
-their lines from the same list (`words`, `environment`): the desktop is never started for them.
+amd_window_line_statements_test holds the list to the source, in the places it reads, which its head names:
+every word those places write has its entry here and every entry stands there, as often as it says, and
+every statement a word of pipelineArguments stands under is a statement of the list, with the declarations
+those statements read (GOVERNING, DECIDED_BY), so that WHEN a word is sent is the window's own text and not a
+reading of it. A word, a key or a variable those places gain, and a condition of pipelineArguments that
+changes, fail that test until the list has them. What is made anywhere else is not seen: the value a word or
+a variable is given, a statement of a control's function beyond its strings, its fields and the statements
+named here, the condition a variable is set under, and the process guard the window starts its runner under
+(SupervisedProcess.cpp), which stands between the window and the runner and names itself in the parent's
+variable. The cases (AmdWindowLineCases.py) build their lines from the same list (`words`, `started_words`,
+`environment`): the desktop is never started for them.
 docs/gpu-backend-one-application-plan.md, unit 30h.
 """
 
@@ -127,12 +136,35 @@ WORDS = [
          "named; a board in use: unit 30d", "rink.scoreboard.readings.layout"),
     Word("--options=rink.scoreboard.readings.per_second=%1", 1, "the reading rate is not the saved one", PLAYED,
          "named; a board in use: unit 30d", "rink.scoreboard.readings.per_second"),
-    Word("--options=rink.scoreboard.readings.record=%1", 1, "Keep timeline is not the saved choice", PLAYED,
-         "named; unit 26's timeline", "rink.scoreboard.readings.record"),
+    Word("--options=rink.scoreboard.readings.record=%1", 1,
+         "Program, where Keep timeline AND an archive on the line is not the saved choice: `false` on every Play "
+         "without an archive of a game whose settings keep a timeline", PLAYED,
+         "named; unit 26's timeline, which a launch without an archive is told not to keep",
+         "rink.scoreboard.readings.record"),
     Word("--options=rink.scoreboard.teams.%1.", 1, "the generated graphic, a side that is not the saved one", PLAYED,
          "named; a board in use: unit 30d"),
     Word("--options=pipeline.hmaudio.enable=1", 1, "always", PLAYED, "units 26, 28", "pipeline.hmaudio.enable"),
 ]
+
+# HStreamWindow::startPipeline, between the arguments pipelineArguments returns and the process they are given
+# to: the one word it writes behind them, the statement that word stands under, and every other line of that
+# stretch that names the arguments, none of which changes them (the function of the pretrained assets takes
+# them as they are: PRETRAINED_ASSETS is its signature).
+START_WORDS = [
+    Word("--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=%1", 1,
+         "a managed run that records: the directory of the run's manifest, behind the word of the same key that "
+         "pipelineArguments wrote for the output root's directory of the game; the later one is the launch's",
+         PLAYED, "units 31a, 31e", "pipeline.ds-playtracker.private-properties.telemetry-db-dir"),
+]
+START_FROM = "QStringList args = pipelineArguments(false, false, &telemetry_error);"
+START_TO = "pipeline_process_->setArguments(args);"
+START_UNDER = ["if (!managed_archive_manifest_.isEmpty() && active_run_telemetry_requested_) {"]
+START_READS = [
+    "if (!setupPretrainedAssets(args)) {",
+    "args.begin(), args.end(), [](const QString& argument) { "
+    "return argument.startsWith(\"--ui-preview-windows=\"); });",
+]
+PRETRAINED_ASSETS = "bool HStreamWindow::setupPretrainedAssets(const QStringList& pipeline_args) {"
 
 # The three controls whose own functions add words to the line, where pipelineArguments calls them
 # (`call` stands once in it), with the words each function writes, as the strings of its own source.
@@ -173,6 +205,40 @@ ANALYTICS_SWITCHES = [
 ]
 # The one switch whose words are left out while its box is untouched.
 ANALYTICS_UNTOUCHED = "plot.plot_individual_player_tracking"
+# The control's fields that are no switch, in its constructor's order, by key, second key and kind. A model,
+# a bundle, a rate, a mode and the tracker's file are written only while the switch of their feature is on,
+# which the AMD launcher's admission refuses, so no line that plays has one. The side is another matter: its
+# two words are on every line of a game whose settings name which sweater is Home's (or whose control the
+# operator cleared, as `null`), played as named: the rink map's colours on a preview and an archive (units 28
+# and 31b), and no setting of the calibration's.
+ANALYTICS_FIELDS = [
+    (ANALYTICS + "pose.model", None, "model"),
+    (ANALYTICS + "pose.bundle", None, "path"),
+    (ANALYTICS + "pose.rate-hz", None, "rate"),
+    (ANALYTICS + "jersey.model", None, "model"),
+    (ANALYTICS + "jersey.bundle", None, "path"),
+    (ANALYTICS + "jersey.roi-mode", None, "roi"),
+    (ANALYTICS + "action.model", None, "model"),
+    (ANALYTICS + "action.bundle", None, "path"),
+    (ANALYTICS + "team.model", None, "model"),
+    (ANALYTICS + "team.bundle", None, "path"),
+    ("game.home_is_dark", ANALYTICS + "home-is-dark", "side"),
+    ("pipeline.tracker.reid-model", None, "model"),
+    ("pipeline.tracker.reid-config-file", None, "path"),
+]
+ANALYTICS_SIDE = ("game.home_is_dark", ANALYTICS + "home-is-dark")
+# The switch the side's field stands behind in the control.
+ANALYTICS_SIDE_BEHIND = "team.enabled"
+# The statements of the control's function that leave a field's words out or write a side's, as they stand.
+ANALYTICS_GUARDS = [
+    'if (field.key == "plot.plot_individual_player_tracking" && !changed(field))',
+    "if (field.kind == Kind::kSide) {",
+    "if (side.isEmpty() && !changed(field))",
+    'append(field.key, side.isEmpty() ? QString("null") : side);',
+    'append(field.native_alias, side.isEmpty() ? QString("null") : side);',
+    "if (field.kind == Kind::kFlag) {",
+    "if (!enabled)",
+]
 
 # The names HStreamWindow::enabledSinkNames gives the line's sinks, and what each is on a line that plays.
 SINKS = {
@@ -219,6 +285,92 @@ GUARDS = [
     ("if (capture_telemetry) {", 1),
     ("if (!job_export) {", 1),
 ]
+
+# WHEN A WORD IS SENT, as the window's own text. Every statement of pipelineArguments that a word stands under,
+# in the function's order: each `if`, `else` and `for` around a statement that writes the arguments, and
+# around a `continue` or a `return` that leaves a word out (an `else` with the condition it is the other side
+# of; the lambda that adds a window with its two ways out).
+GOVERNING = [
+    "if (!standalone && render_video && realtime_playback_toggle_ && realtime_playback_toggle_->isChecked())",
+    "if (!standalone && active_force_reconfigure_)",
+    "if (!standalone && !active_calibration_invalidation_id_.isEmpty())",
+    "if (calibration_only) {",
+    "if (!standalone && stitchingIterationSettings().paint_rink_mask)",
+    "if (render_video || embed_render_window) {",
+    "if (render_video && !embed_render_window) {",
+    "if (calibration_only) { ... } else {",
+    "if (render_video || embed_render_window) {",
+    "if (calibration_only || (!standalone && calibration_pending_)) {",
+    "if (!frame_time.isEmpty() && frame_time != default_stitch_frame_time_) {",
+    "if (embed_render_window) {",
+    "auto add_window = [&preview_windows](const QString& channel, QWidget* target) {",
+    "if (!target)",
+    "if (window_id == 0)",
+    "if (have_required_windows) {",
+    "if (!job_export && stitch_rotation.has_value()) {",
+    "if (blendMode() != kUnrepresentableBlendData) {",
+    'if (blendMode() == "alpha") {',
+    "if (!gpu_memory_profile.isEmpty())",
+    "if (!calibration_only) {",
+    "if (rink_framing_controls_)",
+    "if (player_analytics_controls_)",
+    "if (backend_.isHockeyMon() && !detectorPrecision().isEmpty()) {",
+    'if (detectorPrecision() == "int8" && prepared_int8_model_ == detectorModel() && '
+    "!prepared_int8_engine_.isEmpty())",
+    "if (backend_.isHockeyMon() && !detectorPrecision().isEmpty()) { ... } else if "
+    "(!detectorPrecision().isEmpty() && detectorSelectionChanged()) {",
+    "if (!backend_.isHockeyMon() && tiled_detection_check_)",
+    "if (!backend_.isHockeyMon() && telemetry_replay_controls_) {",
+    "if (validate_telemetry && !error.isEmpty()) {",
+    "if (capture_telemetry) {",
+    "if (!job_export) {",
+    "if (!isCalibrationRun() && scoreboard_scale_spin_ && scoreboard_scale_spin_->value() != "
+    "saved_scoreboard_scale_)",
+    "for (const auto& flip : scoreboard_flips_) {",
+    "if (!isCalibrationRun() && flip.check && flip.check->isChecked() != flip.saved)",
+    "if (!isCalibrationRun() && scoreboard_position_combo_ && "
+    "scoreboard_position_combo_->currentData().toString() != saved_scoreboard_position_)",
+    "if (!calibration_only && !backend_.isHockeyMon() && scoreboard_display_combo_) {",
+    "if (export_graphic || mode != saved_scoreboard_display_)",
+    "if (export_graphic || layout != saved_scoreboard_layout_) {",
+    "if (scoreboard_reading_rate_spin_->value() != saved_scoreboard_reading_rate_)",
+    "if (keeps_timeline != saved_scoreboard_timeline_)",
+    "if (scoreboardGraphicSelected()) {",
+    "for (size_t i = 0; i < scoreboard_teams_.size(); ++i) {",
+    "if (!job_export && scoreboard_teams_[i] == saved_scoreboard_teams_[i])",
+]
+# The declarations of pipelineArguments those statements read, and the ones these read in turn: a word's
+# condition is these with the statements over it. So Keep timeline's word is sent where the box AND an
+# archive on the line is not the saved choice, which is every Play without an archive of a game that keeps a
+# timeline.
+DECIDED_BY = [
+    "const bool render_video = !job_export && (!render_video_toggle_ || render_video_toggle_->isChecked());",
+    "const bool calibration_only = isCalibrationRun() || (job_export && enabledSinkNames(true) == "
+    'QStringList{"ENCODE_STITCHED_FILE"});',
+    "const bool embed_render_window = !standalone && (hockeyMonProgram() || "
+    "hm::ui_internal::supports_x11_embedding(QGuiApplication::platformName()) || test_embedded_preview);",
+    "const QString frame_time = standalone ? stitchFrameTime() : active_stitch_frame_time_;",
+    'const bool have_required_windows = add_window("stitched", stitched_render_target_) && '
+    '(calibration_only || add_window("program", preview_render_target_));',
+    "const auto stitch_rotation = !standalone && !active_run_game_id_.isEmpty() ? "
+    "active_stitch_rotation_override_ : stitchRotationOverride();",
+    "const QString gpu_memory_profile = !standalone && !active_run_game_id_.isEmpty() ? "
+    "active_gpu_memory_profile_ : (gpu_memory_profile_user_selected_ && gpu_memory_profile_combo_ ? "
+    "gpu_memory_profile_combo_->currentData().toString() : QString());",
+    "const bool capture_telemetry = !calibration_only && (!standalone && !active_run_game_id_.isEmpty() ? "
+    "active_run_telemetry_requested_ : drivegpt_csv_toggle_ && drivegpt_csv_toggle_->isChecked());",
+    "const bool export_graphic = job_export && scoreboardGraphicSelected();",
+    "const QString mode = scoreboard_display_combo_->currentData().toString();",
+    "const QString layout = export_graphic ? resolvedScoreboardLayout(scoreboardLayout()) : scoreboardLayout();",
+    "const bool keeps_timeline = scoreboard_timeline_check_->isChecked() && archives;",
+    'const bool test_embedded_preview = !qgetenv("HSTREAM_UI_TEST_RUNNER").isEmpty() && '
+    'qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FORCE_EMBEDDED_PREVIEW");',
+    "const bool archives = std::any_of(routes.begin(), routes.end(), [](const QString& sink) { return "
+    'sink.startsWith("ENCODE_"); });',
+    "const QStringList routes = enabledSinkNames(job_export);",
+]
+# How many statements of pipelineArguments write the arguments: each stands under GOVERNING's alone.
+STATEMENTS_OF_ARGS = 57
 
 # One variable of the launch's environment: how often the window's function sets it and takes it out.
 Variable = namedtuple("Variable", "name inserted removed when plays by")
@@ -275,6 +427,46 @@ OTHER_VARIABLES = [
     ("prepareBackendPreview", "HM_UI_INITIAL_LAUNCH", "taken out for the native runner", NEVER, "another backend's"),
 ]
 INHERITED = {"GST_GL_WINDOW": "x11"}
+# Every statement of startPipeline that hands the launch's environment to a function, in the function's order:
+# the two above, the output root's directory (which reads it, twice), the runtime's function and the process.
+ENVIRONMENT_HANDED = [
+    "applyScoreboardPromptEnvironment(env);",
+    "const QString output_work_dir = archive_output_work_dir(env, working_dir);",
+    "const QString runtime_error = configure_pipeline_runtime_environment(env, working_dir, "
+    "development_bazel_bin_);",
+    "prepareBackendPreview(env);",
+    "env.insert(\"HM_OUTPUT_WORK_DIR\", archive_output_work_dir(env, working_dir));",
+    "pipeline_process_->setProcessEnvironment(env);",
+]
+# What configure_pipeline_runtime_environment gives every launch in a ROCm build of the desktop (what stands
+# under `#ifndef HSTREAM_USE_HIP` is NVIDIA's): a runtime cache, which is the run's own for a managed run and
+# otherwise the first of the test's, the account's store and the working directory's that can be written, and
+# the working directory's two directories at the head of the plugins' and the libraries' search paths. By the
+# one application as by the launcher: under the cache the runtime's selection keeps GStreamer's registry
+# where the launch names none (gpu/AmdRuntime), and the stitching library puts a load's private copy of a
+# game that lies on a file system it does not trust (stitching/LoadSnapshotScratch); the search paths are the
+# loader's and GStreamer's. A case gives a launch that is no managed run a cache of its own; its harness
+# finds the libraries and the plugins. (The play tracker's runtime file of a launch that is no managed run
+# goes into the game's state whatever this variable holds: the shared configurator's, as on NVIDIA.)
+# Three more statements of startPipeline stand between the window and its runner, and no case follows them.
+# The window starts its runner in its runtime root (the development root, the installation's, or the desktop's
+# own directory), where a case starts its program in the test's directory, and one case in an empty directory
+# of its own. And the process the window starts is not the runner: PrepareSupervisedProcess
+# (SupervisedProcess.cpp) puts `setsid`, the process guard and a permit's arguments in the program's place,
+# with the runner and its words behind them as the guard's command. The runner's words are the window's; its
+# parent is the guard, which checks the parent's variable against the desktop and names itself in it for the
+# runner (ProcessGuard.cpp); and the claim's two variables become the permit's game and token. The start-up
+# reads neither of those two: the claim behind it is the shared application's. A launch under the guard, with
+# the desktop itself, is the cutover's to show.
+NOT_FOLLOWED = [
+    "const QString working_dir = pipelineWorkingDirectory();",
+    "pipeline_process_->setWorkingDirectory(working_dir);",
+    "const auto supervised = hm::ui::PrepareSupervisedProcess(",
+]
+RUNTIME_FUNCTION = "QString configure_pipeline_runtime_environment("
+RUNTIME_SETS = ['env.insert("HSTREAM_RUNTIME_CACHE_DIR", cache_root);']
+RUNTIME_PREPENDS = ["GST_PLUGIN_PATH", "LD_LIBRARY_PATH", "LD_LIBRARY_PATH"]
+RUNTIME_CACHE = "HSTREAM_RUNTIME_CACHE_DIR"
 
 # What the cases leave out of a line until its unit is on master, and whose it is: the line is then played
 # whole. Each is a word, a key of the constant group, or a variable.
@@ -314,6 +506,8 @@ class Play:
         self.paint = False
         self.overlays = []
         self.rink_map = True
+        # Keep timeline: as the window loaded it from the launch's settings, unless the operator set it.
+        self.keep_timeline = None
         for name, value in switched.items():
             assert hasattr(self, name), name
             setattr(self, name, value)
@@ -342,6 +536,21 @@ def setting(document, key, default=None):
             return default
         document = document[part]
     return document
+
+
+def side_of(document):
+    """Which sweater is Home's as a launch's settings name it and as the control writes it, `true` (dark) or
+    `false` (light); nothing where they name none. The control reads the canonical key and then the second."""
+    for key in ANALYTICS_SIDE:
+        named = setting(document, key, "")
+        if named is None or named == "":
+            continue
+        spelled = {True: "true", False: "false"}.get(named, str(named))
+        if spelled in ("1", "true", "yes", "on", "True"):
+            return "true"
+        if spelled in ("0", "false", "no", "off", "False"):
+            return "false"
+    return None
 
 
 def sinks(play):
@@ -404,6 +613,11 @@ def words(play, baseline, held_back=HELD_BACK):
             args.append("--options=%s=%s" % (key, value))
             if second:
                 args.append("--options=%s=%s" % (second, value))
+            if key == ANALYTICS_SIDE_BEHIND:
+                # The side's two words, where the launch's settings name which sweater is Home's.
+                side = side_of(baseline)
+                if side is not None:
+                    args += ["--options=%s=%s" % (name, side) for name in ANALYTICS_SIDE]
         tiled = setting(baseline, "pipeline.primary-gie.tiled-inference.enable", 0)
         args.append("--options=pipeline.primary-gie.tiled-inference.enable=%d" % int(tiled))
         args.append("--options=telemetry.reuse.mode=" + setting(baseline, "telemetry.reuse.mode"))
@@ -418,14 +632,33 @@ def words(play, baseline, held_back=HELD_BACK):
             args.append(private + "telemetry-db-dir=" + str(play.telemetry_directory))
             args.append(private + "telemetry-game-id=" + play.game)
     args.append("--options=hstream_ui.job.capture_telemetry=" + text(play.capture_telemetry()))
+    if not play.calibration_mode:
+        # Keep timeline (DECIDED_BY: keeps_timeline, archives): a timeline is kept with a run's archives, so the
+        # word is `false` on every Play without one of a game whose settings keep a timeline.
+        saved = bool(setting(baseline, "rink.scoreboard.readings.record", False))
+        box = saved if play.keep_timeline is None else play.keep_timeline
+        keeps = box and any(sink.startswith("ENCODE_") for sink in sinks(play))
+        if keeps != saved:
+            args.append("--options=rink.scoreboard.readings.record=" + text(keeps))
     args.append("--options=pipeline.hmaudio.enable=1")
     return [word for word in args if word not in held_back]
 
 
-def environment(play, games, configuration, parent, run=1, held_back=HELD_BACK):
+def started_words(play, run_directory):
+    """What startPipeline writes behind the words of `play` (START_WORDS): for a managed run that records, the
+    database's directory a second time, as the directory of the run's manifest. The later word is the
+    launch's: the run records into its own directory."""
+    if play.managed() and play.capture_telemetry():
+        return ["--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=" + str(run_directory)]
+    return []
+
+
+def environment(play, games, configuration, parent, run=1, held_back=HELD_BACK, runtime_cache=None):
     """What the window gives the launch's process beside what it inherits, for `play`: the games' root, the
-    window's configuration root, the launching process's number and the window's count of its runs. A managed
-    run's four variables are its supervisor's to give, and the desktop's claim of the game is no case's."""
+    window's configuration root, the launching process's number, the window's count of its runs and, for a
+    launch that is no managed run, a runtime cache (`runtime_cache`, a directory). A managed run's four
+    variables, its runtime cache among them, are its supervisor's to give, and the desktop's claim of the game
+    is no case's."""
     env = {
         "HM_GAME_DIR": str(games),
         "HM_CONFIG_ROOT": str(configuration),
@@ -442,5 +675,7 @@ def environment(play, games, configuration, parent, run=1, held_back=HELD_BACK):
         env["HSTREAM_RINK_MASK_PAINT_FLOW"] = "1"
     if play.crop_dialog:
         env["HSTREAM_PROJECTION_CROP_FLOW"] = "1"
+    if runtime_cache is not None and not play.managed():
+        env[RUNTIME_CACHE] = str(runtime_cache)
     env.update(INHERITED)
     return {name: value for name, value in env.items() if name not in held_back}

@@ -153,13 +153,31 @@ def main():
         expect(not any(word.startswith("--stitch-frame-time=") for word in stitched) and "--show" not in stitched
                and not any("pipeline.hmstitcher.show" in word for word in stitched),
                "the stitched line without its reference and without what is held back: %s" % stitched)
-        expect(line.kept == "half4-bits" and line.method == "audio", "the kept frame and the method are read")
+        expect(line.kept == "half4-bits" and line.method == "audio" and line.mode == "auto",
+               "the kept frame, the method and the precision's mode are read")
+        # The words the window writes in a line's state: no timeline for a Play without an archive, and the
+        # database's directory a second time, the run's own, for a managed run that records.
+        timeline = "--options=rink.scoreboard.readings.record=false"
+        exports = line.words(line.play(archives=["ENCODE_FILE"]))
+        expect(words[-2:] == [timeline, "--options=pipeline.hmaudio.enable=1"] and timeline not in exports
+               and timeline not in stitched,
+               "a Play without an archive is told to keep no timeline, and no other line is: %s" % words[-3:])
+        database = "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir="
+        behind = module.window.started_words(line.play(), "/work/twin/runs/R")
+        expect(behind == [database + "/work/twin/runs/R"]
+               and [word for word in words if word.startswith(database)] == [database + str(line.work_root / "twin")]
+               and module.window.started_words(line.play(drivegpt=False), "/r") == [],
+               "a managed run that records names the output root's directory and then the run's own: %s" % behind)
         environment = line.environment(line.play())
         expect(environment["HSTREAM_AMD_PREVIEW_OFFSCREEN"] == "1"
                and environment["HSTREAM_PROJECTION_CROP_FLOW"] == "1"
                and environment["HM_CONFIG_ROOT"] == str(structural.parent) and "ALSA_CONFIG_PATH" in environment
-               and environment["HSTREAM_UI_PREVIEW_RINK_MAP"] == "1",
+               and environment["HSTREAM_UI_PREVIEW_RINK_MAP"] == "1"
+               and "HSTREAM_RUNTIME_CACHE_DIR" not in environment,
                "the window's environment, with no window to draw into: %s" % sorted(environment))
+        alone = line.environment(line.play(embedded=False, render=False, drivegpt=False))
+        expect(os.path.isdir(alone.get("HSTREAM_RUNTIME_CACHE_DIR", "")),
+               "a launch that is no managed run has a runtime cache of the case's own: %s" % sorted(alone))
         expect(module.window_time("3") == "00:00:03" and module.window_time("3725.25") == "01:02:05.250",
                "a start as the window writes one")
         line.case.close()
@@ -181,6 +199,11 @@ def main():
                 ("refuses_all", "default_play", both, ("the line was refused",)),
                 ("refuses_all", "stitched", both, ("the line was refused",)),
                 ("refuses_all", "exports_alone", both, ("the line was refused",)),
+                # Where a line records, what a launch keeps for itself, and where it stands.
+                ("records_in_the_first", "default_play", both, ("the recording's directory is the run's own",)),
+                ("records_in_the_first", "exports_alone", both, ("the recording's directory is the run's own",)),
+                ("names_a_database", "render_off", both, ("a launch that records nothing named a database",)),
+                ("writes_where_it_stands", "render_off", both, ("the launch left a file where it stood",)),
                 # A line the application refuses and the launcher plays.
                 ("launcher_refuses", "another_method", (False,), ("the line was refused",)),
                 ("launcher_refuses", "another_precision", (False,), ("the line was refused",)),
@@ -193,6 +216,8 @@ def main():
                 ("precision_plays", "another_precision", (True,), ("the status of a refused launch",)),
                 ("precision_words", "another_precision", (True,), ("the refusal",)),
                 ("precision_writes", "another_precision", (True,), ("the refused launch changed the game",)),
+                # Eight bits by the line's own word have a sentence of their own, whatever a frame is kept at.
+                ("eight_bits_compared", "another_precision", (True,), ("the refusal",)),
                 # The box moved to the kept frame's own precision is opened by both.
                 ("refuses_moved", "moved_precision", both, ("the line was refused",)),
                 # The stitched archive under the window's structural file: the launcher ends the launch for the
@@ -206,6 +231,33 @@ def main():
                 ("filter_by_the_application", "paced_exports", (True,), ("the status",))):
             for application in roles:
                 refused(fault, case, application, *named)
+        # A line that lacks a word the window writes in its state is no line of the window's: the stand-in
+        # plays none, in either role.
+        builder = module.window
+        for what, name, replaced, case in (
+                ("the run's own directory behind the line", "started_words", lambda play, run: [], "default_play"),
+                ("Keep timeline's word", "words",
+                 lambda play, settings, held_back=builder.HELD_BACK, made=builder.words: [
+                     word for word in made(play, settings, held_back)
+                     if not word.startswith("--options=rink.scoreboard.readings.record=")], "nothing"),
+                ("the runtime cache", "environment",
+                 lambda *given, made=builder.environment, **named: {
+                     key: value for key, value in made(*given, **named).items()
+                     if key != builder.RUNTIME_CACHE}, "nothing")):
+            kept = getattr(builder, name)
+            setattr(builder, name, replaced)
+            try:
+                for application in both:
+                    try:
+                        with contextlib.redirect_stderr(io.StringIO()):
+                            play(case, application)
+                    except AssertionError as error:
+                        expect("the status" in str(error) or "the line was refused" in str(error),
+                               "a line without %s is no line the stand-in plays: %s" % (what, str(error)[:300]))
+                    else:
+                        expect(False, "a line without %s is played" % what)
+            finally:
+                setattr(builder, name, kept)
         # What the finalizer of a managed run does wrong.
         for fault, case, named in (
                 ("receipt_state", "default_play", ("the receipt",)),

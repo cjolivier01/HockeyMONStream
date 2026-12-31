@@ -4417,8 +4417,11 @@ cc_test(
 
 # The list of the main window's line (amd_sides/WindowLine.py: every word, every key of its options and every
 # variable of the launch's environment, each with what the one application does with it on a line that
-# plays), held to the window's own source and to its three controls', which are read as text: a word, a key
-# or a variable the window gains fails this test until the list has it. It reads seven files and runs nothing.
+# plays), held to the window's own source and to its three controls', which are read as text, in the places
+# the test's head names: the two functions that make the line and the environment, the statements a word
+# stands under, the runtime's helper, the controls' strings and fields. A word, a key or a variable those
+# places gain fails this test until the list has it; what is made anywhere else is not seen. It reads seven
+# files and runs nothing.
 py_test(
     name = "amd_window_line_statements_test",
     size = "small",

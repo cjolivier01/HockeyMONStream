@@ -24,13 +24,18 @@ launch's start, says once that the channel the launch shows drew its first pictu
 program answers a launch's own selection by, and stops at a `q` that ends a line of its input, with its last
 record. It refuses a launch whose parent is not the process the desktop's variable names, as both programs do.
 Under a manifest it registers what a managed run publishes: an archive for each archive of its line, and the
-play tracker's database where the line records one.
+play tracker's database where the line records one, which it writes into the directory the line names last
+and says with the play tracker's record. A line is the window's only with the words the window writes in its
+state: a Play of Program without an archive is told to keep no timeline where the settings keep one, and no
+other line is; a managed run that records names the database's directory twice, the manifest's own last; and
+a launch that is no managed run has a runtime cache.
 
 The one application's role. A line under a runner's name, with the scoreboard layout's variable or with a word
 that is not yet a word of a line is refused as a launch. A line whose synchronization method is not the one
 the game's settings give without the line, and a Program line whose precision is another mode than the game
-resolves and another precision than the frame the game's rink mask keeps, is refused by name before anything
-is claimed or written, with status 78. The launcher reads neither key and plays such a line.
+resolves is refused by name before anything is claimed or written, with status 78: at eight bits on every
+line, in a sentence of its own, and at ten bits over a frame the game's rink mask keeps at eight. The launcher
+reads neither key and plays such a line.
 
 The launcher's role. A line with the stitched archive is ended once the game is claimed, before a pair, for the
 scaling filter the window's structural file does not name; the application plays it.
@@ -63,7 +68,13 @@ VIDEOS = {"ENCODE_FILE": ("program", "-program_8k_output-with-audio"),
           "ENCODE_PROGRAM_4K_FILE": ("program-4k", "-program_4k_output-with-audio"),
           "ENCODE_PROGRAM_MOBILE_FILE": ("program-mobile", "-program_mobile_output-with-audio"),
           "ENCODE_STITCHED_FILE": ("stitched", "-stitched_output-with-audio")}
+EIGHT_BITS = ("stitching at eight bits by the launch's own word: the launch's options or overlay name "
+              "pipeline.hmstitcher.properties.high-bit-depth=%s, which stitches at eight bits, and the settings of "
+              "%s under the launch's own give %s; a stitch at eight bits that a launch's own word asks for is not "
+              "played yet")
 BITS = {"half4-bits": "ten bits", "rgba8": "eight bits"}
+TELEMETRY = "pipeline.ds-playtracker.private-properties.telemetry-db-dir"
+TIMELINE = "rink.scoreboard.readings.record"
 NO_FILTER = ("hstream-cli: INVALID_ARGUMENT: The stitched archive needs a scaling filter: "
              "pipeline.sink5.interpolation-method")
 
@@ -147,6 +158,8 @@ def program(words):
         print("hstream-cli refused a stale or invalid HSTREAM_UI_PARENT_PID", file=sys.stderr)
         return 78
     game, start, sinks, files, options, stitched, paced = None, None, None, [], {}, False, False
+    # Every directory the line names for the database, in the line's order: the last one is the launch's.
+    databases = []
     windows, active, reference, sources = [], None, None, False
     stems = [word.literal.split("%1")[0] for word in window.WORDS]
 
@@ -188,6 +201,8 @@ def program(words):
             for item in word[len("--options="):].split(","):
                 key, value = item.split("=", 1)
                 options[key] = value
+                if key == TELEMETRY:
+                    databases.append(value)
         else:
             return no_line(word)
         if not any(word.startswith(stem) for stem in stems + ["--options="]):
@@ -212,6 +227,21 @@ def program(words):
     saved = yaml.safe_load((state / "config.yaml").read_text()) or {}
     baseline = yaml.safe_load((structural.parent / "baseline.yaml").read_text())
     manifest = os.environ.get("HSTREAM_JOB_MANIFEST")
+    records = bool(databases) and options.get("hstream_ui.job.capture_telemetry") == "true"
+    # The words the window writes in the line's state.
+    kept_timeline = setting(saved, TIMELINE) if setting(saved, TIMELINE) is not None else setting(baseline, TIMELINE)
+    told_none = options.get(TIMELINE) == "false"
+    if TIMELINE in options and not told_none or told_none != bool(kept_timeline and not stitched and not archives):
+        return no_line("a Play of Program without an archive is told to keep no timeline, and no other line is")
+    if manifest:
+        if records and (len(databases) != 2 or os.path.realpath(databases[1]) != os.path.realpath(
+                Path(manifest).parent)):
+            return no_line("a managed run that records names the database's directory twice, the run's own last")
+    elif len(databases) > 2 or (len(databases) == 2) != records:
+        return no_line("the database's directory once without a run, and twice for a run that records")
+    cache = os.environ.get(window.RUNTIME_CACHE)
+    if not manifest and not (records or archives) and not (cache and os.path.isdir(cache)):
+        return no_line("a launch that is no managed run has a runtime cache")
 
     def refuse(words_of_it, wrong):
         """The application's refusal before the game is claimed: one line and the status, and nothing else."""
@@ -240,14 +270,19 @@ def program(words):
     frame = setting(saved, "rink.mask_frame") or {}
     if frame.get("input_id") and frame.get("selection") != "auto":
         kept = yaml.safe_load((state / "rink-mask-input" / frame["input_id"] / "manifest.yaml").read_text())["format"]
-    resolved = mode(setting(saved, key) if setting(saved, key) is not None else setting(baseline, key))
-    moved = refuses and named != resolved and not stitched and kept and fault != "precision_plays"
+    under = setting(saved, key) if setting(saved, key) is not None else setting(baseline, key)
+    resolved = mode(under)
+    moved = refuses and named != resolved and fault != "precision_plays"
     if moved or fault == "refuses_moved":
-        # The cameras of the stand-in's recording are ten bits deep.
-        ten = named != "off"
-        if (kept == "half4-bits") != ten or fault == "refuses_moved":
-            return refuse(PRECISION % (options[key], "ten bits" if ten else "eight bits", game, BITS[kept], kept),
-                          "precision")
+        # The cameras of the stand-in's recording are ten bits deep, so `auto` is ten bits.
+        if named == "off" and fault != "eight_bits_compared":
+            spelled = {True: "true", False: "false"}.get(under, str(under))
+            return refuse(EIGHT_BITS % (options[key], game, spelled), "precision")
+        compared = kept and not stitched
+        if compared and (kept == "rgba8" or named == "off") or fault == "refuses_moved":
+            ten = named != "off"
+            return refuse(PRECISION % (options[key], "ten bits" if ten else "eight bits", game,
+                                       BITS.get(kept, "no bits"), kept), "precision")
 
     claim = state / "game-operation.yaml"
     claim.write_text("owner: stand-in\n")
@@ -269,9 +304,14 @@ def program(words):
     first = 2 if application else 1
     if fault == "other_request":
         first += 1
-    records = bool(options.get("pipeline.ds-playtracker.private-properties.telemetry-db-dir")) and options.get(
-        "hstream_ui.job.capture_telemetry") == "true"
     played, pending, stopped = 0, "", False
+    # The play tracker's database, in the directory the line names last, said once.
+    database = None
+    if records:
+        database = Path(databases[0 if fault == "records_in_the_first" else -1]) / (game + "_telemetry-1.db")
+        print("HSTREAM_TELEMETRY manifest=%s" % database, flush=True)
+    if fault == "names_a_database" and not records:
+        print("HSTREAM_TELEMETRY manifest=%s" % (root / "telemetry.db"), flush=True)
     for pair in range(told["pairs"]):
         moment = start + int(pair * period) + (2 * int(period) if fault == "late_first" else 0)
         sequence = pair + (1 if fault == "gap" and pair >= 5 else 0)
@@ -300,6 +340,8 @@ def program(words):
     (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())
     if fault == "writes_an_artifact":
         (state / "seam_file.png").write_text("another seam\n")
+    if fault == "writes_where_it_stands":
+        Path("left-here.txt").write_text("a file in the launch's working directory\n")
     if manifest:
         run = json.loads(Path(manifest).read_text())
         work = Path(manifest).parent
@@ -309,9 +351,9 @@ def program(words):
             path.write_text(json.dumps(dict(frames=played)) + "\n")
             run["outputs"].append(dict(kind=kind, path=str(path), name=stem + "-1.mp4"))
         if records:
-            path = work / "telemetry.db"
-            path.write_text(json.dumps(dict(samples=played)) + "\n")
-            run["outputs"].append(dict(kind="telemetry", path=str(path), name="_telemetry-1.db"))
+            database.parent.mkdir(parents=True, exist_ok=True)
+            database.write_text(json.dumps(dict(samples=played)) + "\n")
+            run["outputs"].append(dict(kind="telemetry", path=str(database), name="_telemetry-1.db"))
         Path(manifest).write_text(json.dumps(run) + "\n")
     if fault != "claim_left":
         claim.unlink()
