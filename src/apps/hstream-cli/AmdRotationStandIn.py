@@ -282,8 +282,9 @@ class Launch:
 
     # What the game holds.
     def new_mask(self, angle):
-        """The mask of an output, another picture each time one is made."""
-        self.saved.mask.write_bytes(PNG + ("a mask of %s degrees, %s\n" % (number(angle), uuid.uuid4().hex)).encode())
+        """The mask of an output: the same picture each time it is made for that output, as a mask made
+        again from the frame a game kept is."""
+        self.saved.mask.write_bytes(PNG + ("a mask of %s degrees\n" % number(angle)).encode())
         self.saved.still.write_bytes(PNG + b"a stitched still\n")
 
     def publish(self, game, angle):
@@ -531,8 +532,9 @@ class Playback:
         self.failed = None
         self.paused = False
         # The pairs that are under way in the application's graph when a pause is acknowledged: where
-        # Program's picture has no output they come out during the pause, behind a mask that is being made.
-        self.under_way = 0
+        # Program's picture has no output they come out during the pause, the ones past the stitcher at once
+        # and the ones behind its worker behind a mask that is being made.
+        self.past, self.under_way = 0, 0
         self.frames, self.pair, self.dropped = 0, 0, 0
         self.times, self.geometries, self.order = [], [], []
         self.rink_layer = False
@@ -784,11 +786,11 @@ class Playback:
             if self.fault == "pause_unsettled":
                 settles = not settles
             if not settles and self.launch.sinks == ["FAKE"]:
-                self.under_way = 3
+                self.past, self.under_way = 1, 3
             say("HSTREAM_PROCESS_PAUSE status=prepared generation=" + line.split()[1])
         elif line.startswith("@process-resume "):
             self.paused = False
-            self.under_way = 0
+            self.past, self.under_way = 0, 0
             say("HSTREAM_PROCESS_PAUSE status=resumed generation=" + line.split()[1])
         elif line.startswith("@set-preview-overlays "):
             _, generation, players, play, rink = line.split()
@@ -847,8 +849,10 @@ class Playback:
             say(SHARED_GRAPH)
             say("HSTREAM_AMD_PREPARATION state=ready")
         if "RENDER" in launch.sinks:
-            say("HSTREAM_PREVIEW channel=program status=ready generation=1 message=First GPU frame presented "
-                "resolution=3840x2160")
+            # The launcher shows Program's channel under its first selection; the application's route owner
+            # selects the channel the launch names, and the first picture comes under its second.
+            say("HSTREAM_PREVIEW channel=program status=ready generation=%d message=First GPU frame presented "
+                "resolution=3840x2160" % (2 if self.application else 1))
         status = None
         stopping = False
         while not stopping and self.frames < self.limit:
@@ -867,6 +871,13 @@ class Playback:
                 pass
             if stopping:
                 break
+            if self.paused and self.past:
+                # A pair that was past the stitcher when the pause was acknowledged comes out.
+                self.past -= 1
+                say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (self.frames, self.pair * FRAME_NS))
+                self.frames += 1
+                self.pair += 1
+                continue
             if self.failed:
                 # An error of the stitcher's ends the run: no last record.
                 say("ERROR from hmstitcher0: " + self.failed)

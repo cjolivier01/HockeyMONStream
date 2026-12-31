@@ -77,6 +77,9 @@ EPOCH_REFUSED = "runtime command failed: hmstitcher0 stitched-output-epoch: "
 TURNED_UNDER_A_REPLAY = ("The stitched output is not turned while a recording is replayed: its detections are of "
                          "the output it was recorded from")
 SEEK = "HSTREAM_SEEK status=%s generation=%%d reason=%s"
+# The preview's first picture of Program: the launcher shows its channel under the first selection, and the
+# application, whose route owner selects the channel the launch names, under its second.
+PREVIEW_READY = "HSTREAM_PREVIEW channel=program status=ready generation="
 # The run's record of the pairs its stitcher dropped under a superseded publication, said with its last one.
 DROPPED = re.compile(r"^HSTREAM_AMD_ROTATION status=dropped pairs=(\d+)$", re.M)
 COMPLETE = re.compile(r"^HSTREAM_AMD_COMPLETE frames=(\d+) ", re.M)
@@ -108,10 +111,10 @@ NOT_YET = "The AMD application does not yet support "
 #   paused_epoch   an epoch during a pause of the process: the launcher refuses it by name; the application
 #                  takes it
 #   pause_settles  whether a pause is acknowledged once every pair the cameras gave has come out, as the
-#                  launcher's is, so that no pair of the changed output comes out before the resume; or at
-#                  once, with the pairs under way left in the graph, as the application's: behind a paused
-#                  output they wait, and where Program's picture has no output they come out, behind the
-#                  mask the stitcher's worker is making and never ahead of it
+#                  launcher's is, so that no pair comes out between the acknowledgment and the resume; or
+#                  at once, with the pairs under way left in the graph, as the application's: behind a
+#                  paused output they wait, and where Program's picture has no output they come out, the
+#                  ones past the stitcher at once and the ones behind its worker behind the mask
 #   stale_epoch    an epoch of an authorization that a newer one superseded: the launcher refuses it by name.
 #                  The application would set it, and its stitcher then drops every pair until a newer epoch
 #                  reaches it: that part of `refused` is not played by it
@@ -423,17 +426,18 @@ class Run:
         during Play publishes a mask and writes no record. The launcher plays that mask at its rotation
         whatever the record says; a program whose configurator goes by the record first makes the mask again
         at its next launch, which is made here and held: the mask's own records, the rotation kept and the
-        record written."""
+        record written. The mask it makes is of the output the game had, from the frame the game kept: the
+        same picture, where the mask is of a selected time."""
         game = self.game
         recorded = game.saved()["stitching"].get("generated_field_mask_post_stitch_rotate_degrees")
         if self.answers["stale_record"] != "masks" or recorded == game.rotation():
             return False
-        rotation, picture = game.rotation(), game.picture()
+        rotation = game.rotation()
         log = self.launch(self.live(seconds=1))
         assert "HSTREAM_CALIBRATION stage=rink-mask status=complete" in log, (
             "a stale record made no mask", log[-4000:])
         now = game.saved()["stitching"].get("generated_field_mask_post_stitch_rotate_degrees")
-        assert game.rotation() == rotation == now and game.picture() != picture, (rotation, now, game.saved()["rink"])
+        assert game.rotation() == rotation == now and game.mask.is_file(), (rotation, now, game.saved()["rink"])
         return True
 
     def release(self):
@@ -448,12 +452,11 @@ class Run:
 def during_a_pause(run, held):
     """The pause's stretch of a run's text, from the pause's acknowledgment to the answer that ends it, in which
     the rotation's mask was finished. A program whose pause settles takes no pair before the resume. One that
-    acknowledges at once has the pairs under way in its graph: they wait behind the mask the worker is making,
-    and come out behind it where Program's picture has no output."""
-    published = MASK_PUBLISHED.search(held)
-    assert published, ("The mask was not finished during the pause", held)
-    waited = held if run.answers["pause_settles"] else held[:published.start()]
-    assert "HSTREAM_AMD_FRAME " not in waited, ("A paused output took a frame", held)
+    acknowledges at once has the pairs under way in its graph, and where Program's picture has no output
+    they come out during the pause: nothing is held of them here."""
+    assert MASK_PUBLISHED.search(held), ("The mask was not finished during the pause", held)
+    if run.answers["pause_settles"]:
+        assert "HSTREAM_AMD_FRAME " not in held, ("A paused output took a frame", held)
 
 
 def turned(run):
@@ -840,7 +843,7 @@ def rink_layer(run):
         return state["loaded"] == 2
 
     steps = [
-        ("HSTREAM_PREVIEW channel=program status=ready generation=1 ", "@set-preview-overlays 2 0 0 1"),
+        (PREVIEW_READY, "@set-preview-overlays 2 0 0 1"),
         (tinted, turn),
         (run.acknowledged(state, "epoch"), committed),
         (mask_published, None),
@@ -1559,7 +1562,7 @@ def captured(run, paused, to, name, picture):
         return line.startswith(prepared_pause)
 
     steps = [
-        ("HSTREAM_PREVIEW channel=program status=ready generation=1 ", None),
+        (PREVIEW_READY, None),
         (after_frames(10), turn),
         (run.acknowledged(state, "epoch"), committed),
     ]
