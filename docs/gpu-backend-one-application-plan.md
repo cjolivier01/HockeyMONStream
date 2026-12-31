@@ -592,9 +592,15 @@ hand.
   camera's settings (`amd_sides/ScoreboardLaunch.*`); the sinks' side
   (`deepstream_sinks.h`; `amd_sides/Sinks.cpp` over
   `amd_sides/SelectionWatch.*`, which the sources' side tells) takes no seek
-  while a selection is pending. The board's own camera, the selector's page
-  behind a calibration under an archive or a preview, and the layout's
-  variable on a line that calibrates or turns the saved output stay refused.
+  while a selection is pending. The page behind a calibration is played into
+  the sink that discards, under a preview and under a preview beside an
+  archive, and the layout's variable is kept on a line that calibrates. The
+  board's own camera, the selector's page behind a calibration into archives
+  alone, the page behind a turn of the saved output under an archive or a
+  preview, and the layout's variable on a launch that turns the saved output
+  and calibrates nothing stay refused. A board at corners the launch's own
+  layer names, on a launch that makes a new alignment or turns the saved
+  output, is refused by name and stays so.
 
 - **Unit 30e** ([the solves Stitching Experiments asks
   for](#unit-30e-the-solves-stitching-experiments-asks-for)) is built. On AMD
@@ -33408,10 +33414,11 @@ each a function that writes nothing of a game):
 | `ReadScoreboardUse` | What a launch does with a board, by the launcher's resolvers: its own camera, a reading layout in use, corners its cropper would have to ask for. The camera is read first and nothing else of such a launch | the launcher's, where a resolver refuses the settings |
 | `GameHoldsCorners` | Whether the game's own file holds corners as the cropper reads them there, which it does where it is handed none: a sequence of four, the four zeros among them | |
 | `ReadScoreboardUseWithoutCorners` | The same of the launch without the corners it has, as a new alignment or a turn of the stitched output leaves it: the configurator retires `rink.scoreboard.perspective_polygon` and the cropper's own key with the output they were chosen on | the same |
+| `CornersTheLaunchNames` | Whether the launch's own layer, its options or its overlay, names four points that are not all nought, by the layer that names the key and not by what it holds, the cropper's own key ahead of the canonical one. Asked of a launch that makes a new alignment or turns the saved output with a board in use: such corners are of no output the launch makes | by name, in one wording for whatever makes the new output (`DrawnAtCornersOfTheOutputLeft`) |
 | `AtTheFirstPicture`, `FirstPictureEndsTheLaunch` | What a run does at the first picture of a launch without corners: the page opens; the four zeros are saved (`HM_NO_SCOREBOARD=1`); nobody is asked (`HSTREAM_PROGRAM_BATCH=1`); or the run ends: a layout in use with either variable, and a bind host the selector turns down | the cropper's sentence, and the selector's three |
-| `LayoutFrameNotKept` | The layout's variable: kept where its value is an absolute path of a directory on a line the start-up sees play; refused by name on a launch it sees calibrate, and on one it sees turn the saved output | the start-up's |
+| `LayoutFrameNotKept` | The layout's variable: kept where its value is an absolute path of a directory, on a line the start-up sees play or calibrate; refused by name on a launch it sees turn the saved output and calibrate nothing | the start-up's |
 | `TimelineDirectoryNotResolved` | The directory the readings' timeline is written to, for a launch that reads a board and for one the layout's editor may give a layout, with the configurator's own two functions. It is asked to resolve, not to be one the run can write: a directory that cannot be written ends the run at its end with a status, on either backend | the functions' |
-| `ScoreboardLaunchNotOpened` | All of it for a line, Program's or the panorama's, and the page behind a calibration under an archive or a preview | by name |
+| `ScoreboardLaunchNotOpened` | All of it for a line, Program's or the panorama's, with the corners a launch's own layer names behind a new alignment or a turn, and the two pages that stay refused: the page behind a calibration into archives alone, and the page behind a turn of the saved output under an archive or a preview | by name |
 | `AsksAtTheFirstPicture` | Whether an opened launch asks at its first picture: kept in the start-up's record for the selection's watch | |
 
 **A launch that would end at its first picture is refused before the
@@ -33540,15 +33547,39 @@ case sends a seek into that window.
 **The page behind a calibration.** A launch that makes the game's alignment
 retires the corners the game has saved, and the Program that follows asks for
 them at its first picture: the start-up asks such a launch as one without its
-corners. Into the sink that discards that page is played, behind a new game's
+corners. A calibration is made in one of three graphs ([unit
+30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)), and the page comes
+in each. Where the rink mask is of a selected time, which is the baseline's,
+the alignment and the mask are made in passes of their own, which have no
+cropper, and the graph the line asks for then plays a calibrated game: the
+page is that graph's first picture's. Every other calibration is made in the
+graph the line asks for, a rink mask of the first frame and a completion the
+desktop asks for of a game that needs none, and that graph has the cropper.
+The application retires it once its stitcher says the calibration complete
+and makes it again, and the page is the cropper's of the graph that replaces
+it. From the recording's beginning, where the launch is not paced, the
+application keeps the graph and plays on in it, and the cropper that asks is
+the calibrating graph's own. Either program asks once in each of the three.
+
+Into the sink that discards the page is played behind a new game's
 calibration, behind a mask alone and behind a forced calibration of a game
-with corners. Where the launch writes an archive or shows a preview it is
-refused by name ("selecting the scoreboard's corners behind a calibration,
-with an archive or a preview on the launch: ..."): no launch has played that
-page. [Unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires) plays a
-calibration under its outputs, and the page behind one waits for the
-desktop's line that calibrates ([unit
-30i](#unit-30i-the-desktops-line-that-calibrates)).
+with corners (`after_calibration`), where the line's own graph calibrates and
+is made again (`own_graph`), and where it is kept (`kept_graph`). Under a
+preview, alone and beside an archive, it is played behind passes and where
+the line's own graph calibrates (`calibration_preview`,
+`calibration_preview_archive`): the launch's channel shows its first picture
+once, behind the page's answer; the graph that is retired shows none and
+writes none; and the archive holds a picture for each pair the run said, with
+the chosen board on every one. An output on a graph the application keeps
+stays refused by [unit
+30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)'s name, whatever its
+board asks. Into archives alone the page behind a calibration stays refused
+by name ("selecting the scoreboard's corners behind a calibration, into
+archives alone: ..."): an archive's sink waits for a picture at a change of
+state, so a first picture's page stands in the way of the graph's start
+there (below), and the page waits for the archives' sinks' mend, unit 26d.
+Until December 31, 2026 the page behind a calibration was refused wherever
+the launch wrote an archive or showed a preview.
 
 **The page behind a turn.** A launch at another rotation of the stitched
 output than the game's saved output is of ([unit
@@ -33557,12 +33588,58 @@ drops them with the mask and the still, by the function a new alignment's
 retirement goes through. The start-up asks such a launch by the same flag, as
 one without its corners. Program's line makes the mask again for its turned
 output, so its page comes behind those passes: into the sink that discards
-the launch is opened and asks at its first picture, under an archive or a
-preview it is refused in the sentence of the page behind a calibration, and
-where that page would end the launch it is refused before the claim. Unit 30c
-refused every such launch in the turn's name; that refusal and its two
-functions are gone. No case of either unit has played the page behind a
-turn's mask by the application: it is under "What no check holds".
+the launch is opened and asks at its first picture, and where that page would
+end the launch it is refused before the claim. With an archive or a preview
+on the launch the page behind a turn stays refused by name, in a sentence of
+the turn's own ("selecting the scoreboard's corners behind a turn of the
+saved output, with an archive or a preview on the launch: ..."), where the
+page behind any other calibration is played under a preview: no launch has
+played the page behind a turn. Unit 30c refused every such launch in the
+turn's name; that refusal and its two functions are gone. No case of either
+unit has played the page behind a turn's mask by the application: it is under
+"What no check holds".
+
+**Corners the launch itself names.** A new alignment and a turn retire the
+corners of the game's own file: the canonical key is written null there and
+the cropper's own key removed. The start-up's reading of such a launch
+(`ReadScoreboardUseWithoutCorners`) takes both keys out of the settings the
+launch resolves, whichever layer names them. The launch's own layer is not
+the game's file. Four points that are not all nought, named by the launch's
+overlay (an option's value ends at a comma and holds no corners), stand over
+the game's null wherever the layers are read again, and they are of no
+stitched output the launch makes. The account's settings are no such layer:
+the game's null stands over whatever they name, under either key.
+
+Such a launch is refused before the claim where its board is drawn or read,
+by name: "drawing a scoreboard at corners of the output a new alignment
+leaves: the launch's options or overlay name them (KEY); the new alignment
+retires the corners of GAME's own file and leaves the line's, and nothing
+holds those to the stitched output the launch makes", and for a turn "... a
+turn leaves ...; the turn retires ...". `CornersTheLaunchNames` goes by the
+layer that names the key and not by what it holds: the game's own four
+points, named again by the overlay, are the line's. The refusal stands ahead
+of the first picture's question and of the calibration's closed table
+([unit 30a](#unit-30a-calibration-the-stages)). That table opens neither key
+at the launch's own rank, and it is asked behind the scoreboard's question:
+until December 31, 2026 it refused the same launch, by the key's name alone.
+The refusal is final: a launch that makes a new output names no corners of
+its own. The desktop gives no native Play an overlay.
+
+What the application would do with such corners is its code's, played by no
+launch, and goes by the graph the calibration is made in. Behind passes of
+their own the graph that plays is configured from the layers read again
+(`PipelineApplication::replace_stage_contexts`): its cropper is handed the
+line's corners, nobody is asked, and the board is drawn at them. Where the
+graph the line asks for calibrates, a new game's cropper has them from the
+start. And where the configurator itself retires the game's corners for that
+graph (a forced launch, a stale game, another rotation than the saved
+mask's), it takes both keys out of the document it has loaded, the line's
+among them (`remove_rotation_dependent_rink_cache_keys`), the graph that is
+made again is made from that document, and its cropper asks. The start-up
+tells none of those apart. The launcher plays such a launch: its Program
+binds the corners it resolves to the stitched output the game's file names
+when it starts, which is the one the launch made, and draws the board at the
+line's corners. That is a row of the table below.
 
 **The layout's frame.** With `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` the
 application pauses its pipeline at a pause of the process, keeps the board of
@@ -33576,10 +33653,22 @@ directory without following a link and requires it to be the user's own, with
 no bit for anybody else. For a link to a directory, another user's directory
 or one that others may enter, the launch is opened, pauses its pipeline at a
 pause of the process, and keeps no frame. A launch the start-up sees
-calibrate keeps the refusal, and so does one it sees turn the saved output
-([unit 30c](#unit-30c-a-turned-output)), which the panorama's line alone does
-without calibrating ("... on a launch that turns the saved output"): no
-launch has played a turn with the variable. With the variable a benchmark's
+calibrate is opened with the variable too, since December 31, 2026: the
+desktop sets it for every native launch, a new game's among them, and without
+a pause of the process it changes nothing of a calibration. A pause sent while
+the solve runs is each program's own answer (`layout_calibration`). The
+launcher reads no command while it calibrates and prepares the pause behind
+the calibration's completion. The application reads its commands while a pass
+runs: it pauses the pass's pipeline, which plays into the sink that discards
+whatever the line's sinks are and is paused in its time, and prepares the
+pause at once; resumed, the solve goes on. Either keeps a description alone,
+which says why there is no picture. Behind the restart a pause keeps the
+picture as on a line that plays, and once: where the application makes the
+graph again the picture is the second graph's. A launch the start-up sees
+turn the saved output and calibrate nothing, which the panorama's line alone
+does ([unit 30c](#unit-30c-a-turned-output)), keeps the refusal ("... on a
+launch that turns the saved output"): no launch has played a turn with the
+variable. With the variable a benchmark's
 line, the
 stitching benchmark's and the detection benchmark's, a player scan's and a
 materialization's are no line: none has been played with a pipeline that
@@ -33591,13 +33680,18 @@ setting of the cropper while the page is open; the restart's record behind a
 calibration; the pause with the layout's variable; the overlay that names
 another stitched output; the launch that would end at its first picture; the
 Stop with the page open into an archive; an overlay's zeros over a game with
-corners; and the mapping's refusal of a scale. The application's answer is
+corners; the mapping's refusal of a scale; the graph the line asks for where
+it calibrates, made again and kept; and a pause sent while a solve runs. The
+application's answer is
 the code's, shown by no launch, for: the request's window; an output epoch
 while a page is open and a request while an output is turned; the first
 picture's page into archives alone on a card, but for the one log named
 below; the zeros over a game without corners, which the start-up's rows hold;
 and eight of the mapping's nine sentences, which a test of the configurator's
-contexts holds. Of the footer's two commands the launcher's half is its
+contexts holds. For corners the launch's own layer names behind a new
+alignment or a turn both answers are the code's: the launcher's is played by
+no launch, and the start-up's rows hold the application's refusal. Of the
+footer's two commands the launcher's half is its
 default runner's, which no launch of this check played: the control's Program
 launches ask for the shared graph.
 
@@ -33608,8 +33702,11 @@ launches ask for the shared graph.
 | A setting of the cropper while the page is open (`@set-property`, `@set-properties`, `@set-player-drawing`, the Pipeline tab's edit) | `runtime command failed: playcropper0 NAME: the scoreboard selector is open`; the players' drawing is held | the application sets the property on the element, and the cropper takes its lock for every setting but the position, the request and the cancellation: the main context waits there for the operator, no command and no Stop is read meanwhile, and an interrupt is not acted on |
 | An output epoch while a page is open; a request while an output is turned | refused by name | set: a Save under it is refused by the selector, which ends the run; a cancel plays on |
 | `playback-restart status=complete` and the page behind a calibration | said when the page opens | said when the pipeline plays: into the sink that discards before the page |
+| The graph the line asks for where it calibrates (a rink mask of the first frame; a completion the desktop asks for), with a board without corners | the launcher calibrates in passes, whatever the mask's time and the start, and then plays: one page | the application retires the graph that calibrated and makes it again ("Destroy pipeline", "Recreate pipeline", behind `calibration=complete` and ahead of the restart's record): the page, the preview's first picture and the archive are the second graph's. From the recording's beginning, not paced, it keeps the graph (`HSTREAM_TIMING scope=calibration step=restart ... detail=kept`): the calibrating graph's own cropper asks, and the run's records count more pairs than a limit names ([unit 24d](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key)). One page in each |
+| A pause of the process sent while a launch's solve runs | no command is read while the launcher calibrates: the pause is prepared behind `calibration=complete`, ahead of the restart's record and of the first pair. With the layout's variable it keeps a description alone, the cropper's: "Select the scoreboard corners for this recording." where the board has none | the application reads its commands while a pass runs: the pause is prepared at once, ahead of the solve's end, and the solve goes on at the resume. With the layout's variable the pass's pipeline is paused first, which it is in its time, and a description alone is kept, the pass's: "Waiting for a current scoreboard frame." |
 | A pause with the layout's variable, into archives alone, with a page on request open | prepared at once; the run plays on behind the page | the pipeline's pause comes first and does not arrive in its five seconds: `runtime process pause failed: paced pipeline did not quiesce`. It completes when the page is answered, and nothing plays the pipeline again: a run with a limit is ended a minute later by the watch of its position, short of its pairs, with status 0; a run without one stands paused until a Stop |
 | Corners by an overlay that names another stitched output | refused: `belongs to another stitched output` | no such check: the game's saved name decides |
+| Four points named by the launch's own layer (its overlay), with a board in use, on a launch that makes a new alignment or turns the saved output | played: the calibration retires the game's own corners, Program binds the line's to the stitched output the game's file then names, and the board is drawn at them on the output the launch made | refused before the claim with status 78, by name ("drawing a scoreboard at corners of the output a new alignment leaves: ...", "... a turn leaves: ..."): nothing holds the line's corners to the output the launch makes. Final |
 | The footer's two commands | the default runner refuses both; the shared graph takes the position and refuses corners as a command | taken in every run |
 | A launch that would end at its first picture | plays to that picture and ends there, with status 1 | refused before the claim with status 78, in the same sentence |
 | The four zeros for the corners by a layer that is not the game's own file (an overlay, the account's settings) | the launch's zeros are handed to the cropper and switch the board off: nothing is drawn and nobody is asked | the cropper is handed no corners and reads the game's own file: over a game with corners it draws the game's board; over a game without, it asks at its first picture, and the launch that page would end is refused before the claim |
@@ -33724,14 +33821,20 @@ closes the pause above, an archive's sink that does not wait for a picture at
 a change of state: the sinks' side's, in the unit that follows this one
 there.
 
-**The cases.** `AmdScoreboardCases.py` plays thirty-one cases against either
+**The cases.** `AmdScoreboardCases.py` plays thirty-seven cases against either
 program by its role, each on a private copy of a game, with `ANSWERS` where
-the two programs differ. They are the lifecycle lists' `scoreboard_saved`,
+the two programs differ: thirty-one at the unit's merge, and six since
+December 31, 2026 (`own_graph`, `kept_graph`, `select_first_preview`,
+`calibration_preview`, `calibration_preview_archive`, `layout_calibration`).
+They are the lifecycle lists' `scoreboard_saved`,
 `scoreboard_select`, `scoreboard_reselect` and `scoreboard_faults` by role,
 the page behind a calibration of the launcher's calibration test, and what no
 case of the launcher's holds: both forms into the sink that discards and
 beside a preview, the generated graphic at saved corners, the panorama's line
-with a layout in use, corners that a forced calibration retires, and the
+with a layout in use, a first picture's page under a preview, corners that a
+forced calibration retires, the page where the graph the line asks for
+calibrates, the page behind a calibration under a preview and beside an
+archive, a pause on a line that calibrates, and the
 layout's frame. The selector's page is answered over HTTP (`GET /initial`,
 `GET /image`, `POST /save`, `POST /cancel`): no display and no browser. The
 proposal's model is named by `HM_SCOREBOARD_ONNX_MODEL`, so that a launch
@@ -33748,6 +33851,10 @@ with a home of its own fetches none.
 | `select_request`, `reselect_replace`, `second_request`, `request_at_launch`, `save_refused` | The page on request: a cancelled selection keeps what was saved, a saved one is drawn from the next picture on and is reported for the run's output; a selection replaces saved corners after a long look, and the position then moves the board; a second request is the page that is open; a request in the input at the launch; a Save the selector refuses ends the run in its sentence |
 | `reselect_open`, `reselect_capture`, `reselect_setting` | While the page is open: a seek is refused in each program's word, the position is taken, a pause is prepared and resumed, a Stop ends the run; a capture of the preview is answered with the picture the window shows; and a setting of the cropper is each program's own answer |
 | `after_calibration` | The page behind a calibration, into the sink that discards, on a game of the two cameras alone: behind a new game's alignment and mask, behind a mask alone, and behind a forced calibration, which retires the corners the game had saved. The restart's records are each program's own |
+| `own_graph`, `kept_graph` | The page where the graph the line asks for calibrates, into the sink that discards: a rink mask of the first frame on a new game, and a completion asked of the calibrated game, where the application retires that graph and makes it again, in two lines behind the calibration's completion and ahead of the restart's record; and a mask of the first frame from the recording's beginning, where the application keeps the graph and says so. One page in each launch, behind the restart's record, no pair ahead of it, the corners saved the ones chosen |
+| `select_first_preview` | A first picture's page under a preview, on a line that plays: no pair ahead of the page, the launch's channel says its first picture once, behind the page's answer, and the corners are reported for the run's output |
+| `calibration_preview`, `calibration_preview_archive` | The page behind a calibration under a preview, alone and beside an archive, on games of the two cameras alone: a new game by passes, a completion asked of it, and a second new game whose own graph solves. One page in each launch, behind the restart's record; the channel's first picture once, behind the page's answer; no channel fails; each archive holds a picture for each pair the run said, and the completion's shows the chosen board on every picture, against two archives made as that launch was made, one with the board and one without. The launcher is asked for its shared graph by name for those two: it would play them on its default runner, which tracks otherwise and draws a board of another size. A line that calibrates names no file for its archive, so each launch writes below an output directory of its own |
+| `layout_calibration` | A pause on a line that calibrates, into the sink that discards: sent while a new game's solve says its features, with the layout's variable; eight pairs into the playback behind a completion asked, where the picture is kept; and during a forced solve without the variable. Where the pause is prepared, and what the description it keeps says, are each program's own |
 | `layout_discard`, `layout_preview`, `layout_preview_discard`, `layout_archive`, `layout_preview_archive`, `layout_panorama`, `layout_panorama_preview` | The layout's frame on each set of sinks, Program's line and the panorama's: a pause leaves `frame.json` and `frame.png`, the stitched picture inside the corners; Program's line takes a first layout the editor saves while the run is paused and says readings from the resume on; on the panorama's line, with no layout in use, the kept board has under the largest exposure the exposure's gain in both programs: the stitcher is given no corners to leave untoned |
 | `layout_pause_page` | A pause with the layout's variable into an archive alone while a page on request is open, in a run of one second: each program's own answer, and the pairs behind it: the launcher's whole second, the application's short run that the watch of its position ends |
 | `stop_page_archive` | A Stop with a page on request open, into an archive: the selection ends, the pair that waited for the operator is finished, the last record names the pairs the archive holds, the archive is whole and the corners stay as saved |
@@ -34069,9 +34176,33 @@ camera, is not refused for a board it never draws.
   row and played by no case.
 - The page behind a turn's mask. The start-up opens Program's line into the
   sink that discards at another rotation with a board in use, by the rule of
-  the page behind a calibration, and rows hold that reading. No case has
+  the page behind a calibration, and rows hold that reading; under an archive
+  or a preview it refuses that page by name. No case has
   played that launch by the application: the rotation's cases that need the
   selector are to join unit 30c's cases.
+- A selection begun in the graph that is retired. Where the graph the line
+  asks for calibrates and is made again, the application pauses it once its
+  stitcher says the calibration complete, about 30 ms later in the two
+  launches of `own_graph` on the Radeon RX 9060 XT, cancels the stitcher's
+  pending work and makes the graph again; the retired graph's cropper began
+  no selection in any launch of the cases. By the code nothing keeps the
+  stitcher's first picture from that cropper in those milliseconds, and the
+  application provides for a selection that completes while the teardown
+  drains (`remember_scoreboard_selection`). No hook delays the restart: the
+  case holds one page, behind the restart's record, and does not make the
+  other order happen. It is the shared application's on both backends.
+- A pause with the layout's variable while the graph the line asks for
+  calibrates (a rink mask of the first frame, under an output): the case
+  pauses a solve that is made in passes, which play into the sink that
+  discards.
+- A kept graph under an output with a board without corners: refused by
+  [unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)'s name, and
+  rows hold the refusal; into the sink that discards `kept_graph` plays it.
+- What either program does with corners the launch's own layer names behind
+  a new alignment or a turn. The application's refusal is held by rows. What
+  it would do in each graph, and that the launcher draws the board at the
+  line's corners on the output the launch made, are read from the code: no
+  launch has played an overlay's corners on a launch that calibrates.
 - A game whose corners a rotation left authorized has set aside: a rotation
   that was authorized during Play and neither published nor taken back, its
   process gone ([unit 30c](#unit-30c-a-turned-output)). The configurator's
@@ -34113,20 +34244,23 @@ camera, is not refused for a board it never draws.
 **Not done here.** The board's own camera is [unit
 31i](#unit-31i-the-scoreboards-own-camera), a unit of its own behind this
 one, on this unit's files; its two cases are written by role here. The page
-behind a calibration under an archive or a preview joins this unit's cases
-with the desktop's line that calibrates ([unit
-30i](#unit-30i-the-desktops-line-that-calibrates)); the calibration under
-those outputs is [unit
-30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)'s. The rotation's
-seven cases that need the selector and the saved rotation's three join [unit
-30c](#unit-30c-a-turned-output)'s cases, and with them the layout's frame on
-a launch that turns, which is refused by name until then. The window's Play of a new game: the
-desktop sets the layout's variable for every native launch and a new game has
-no corners, so two refusals of this unit stand before it on a line that
-calibrates first: the variable's, and the corners' behind a calibration under
-an archive or a preview. That Play is opened with the page behind a
-calibration under outputs, by [unit
-30i](#unit-30i-the-desktops-line-that-calibrates).
+behind a calibration into archives alone waits for the archives' sinks' mend,
+unit 26d; the calibration under those outputs is [unit
+30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)'s. The board under a
+turn is a change of its own behind this one: the rotation's seven cases that
+open or answer the selector and the saved rotation's three, by role beside
+[unit 30c](#unit-30c-a-turned-output)'s cases, the page behind a turn's mask,
+which stays refused under an archive or a preview until then, and the
+layout's frame on a launch that turns. The page behind a view edit goes with
+it, once [unit 30g](#unit-30g-the-view-edit) plays the edit: its commit
+retires the game's own corners, the four zeros that switch a board off among
+them. The
+window's Play of a new game: the desktop sets the layout's variable for every
+native launch and a new game has no corners, so two refusals of this unit
+stood before it on a line that calibrates first, the variable's and the
+corners' behind a calibration under a preview. Both are lifted; the window's
+whole line of a new game is [unit
+30i](#unit-30i-the-desktops-line-that-calibrates)'s.
 
 ### Unit 30e: the solves Stitching Experiments asks for
 

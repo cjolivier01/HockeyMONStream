@@ -2828,7 +2828,8 @@ under a preview too; into archives alone that page stays refused by name. A laun
 rotation of the stitched output than the saved mask's goes on from unit 30c
 on ([a turned output in the one
 application](#a-turned-output-in-the-one-application)), and its scoreboard is
-asked the same way, because a turn retires the corners too. Three lines never
+asked the same way, because a turn retires the corners too; the page behind
+a turn is played into the sink that discards alone. Three lines never
 calibrate. The stitching benchmark
 (`--benchmark-stitching-only`) plays a saved calibration, so on a game the
 start-up sees calibrate it is refused by the game's name before the claim
@@ -3308,9 +3309,14 @@ A scoreboard that is drawn or read at corners of the stitched output is not
 refused for the turn. The turn retires the corners, and the launch is asked
 as one without them ([a scoreboard in the one
 application](#a-scoreboard-in-the-one-application)): into the sink that
-discards and under a preview it goes on and asks for its corners at its
-first picture, behind the mask; into archives alone that page stays refused
-by name, and so does a launch that page would end. With the layout's variable
+discards it goes on and asks for its corners at its first picture, behind the
+mask; with an archive or a preview on the launch that page stays refused by
+name, in a sentence of the turn's own, because no launch has played the page
+behind a turn; and so does a launch that page would end. Corners the launch's
+own layer names are not the game's, which the turn retires, and a board
+drawn or read at them is refused by name ("drawing a scoreboard at corners of
+the output a turn leaves: ..."). With the layout's
+variable
 (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) a launch that turns and calibrates
 nothing, the panorama's line alone, is refused by name.
 
@@ -3484,16 +3490,25 @@ with `HM_SCOREBOARD_ALLOW_REMOTE` and `HM_SCOREBOARD_PUBLIC_HOST`), in the
 selector's. A launch that makes the game's alignment, or turns its saved
 output, is asked the same of the launch without the corners the game has
 saved: the configurator retires them with the stitched output they were
-chosen on, and Program then asks at its first picture. That page behind a
+chosen on, and Program then asks at its first picture. Corners that such a
+launch's own layer names, which its overlay can, are not retired with the
+game's and are of no output the launch makes: where its board is drawn or
+read the launch is refused by name, for good ("drawing a scoreboard at
+corners of the output a new alignment leaves: ..."). The launcher plays it
+and draws the board at the line's corners. That page behind a
 calibration is played into the sink that discards and under a preview, alone
 or beside an archive. Where the calibration is made in passes of their own
 (a rink mask of a selected time) the page is the playing graph's. Where the
 line's own graph calibrates (a rink mask of the first frame; a completion the
 desktop asks for) the application makes that graph again once its stitcher
 says the calibration complete, and the page is the cropper's of the graph
-that replaces it: both programs ask once. Into archives alone the page behind
+that replaces it; from the recording's beginning, where the launch is not
+paced, it keeps the graph and that graph's own cropper asks. Both programs
+ask once in each. Into archives alone the page behind
 a calibration stays refused by name, until an archive's sink waits for no
-picture at a change of state. The start-up also reads
+picture at a change of state; and behind a turn of the saved output it stays
+refused wherever the launch writes an archive or shows a preview. The
+start-up also reads
 what the application's configurator
 reads of the camera's settings on every line in no handler, the camera's
 switch (`rink.scoreboard.camera.enabled`) as a boolean and, with the layout's
