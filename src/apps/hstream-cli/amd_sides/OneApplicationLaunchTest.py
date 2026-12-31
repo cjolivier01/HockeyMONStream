@@ -1827,9 +1827,10 @@ def main():
     # switch is refused by the key. The sample application's timed remake is refused on every line. And a
     # game under no owner that has lost every mapping file, whose settings still name a stitched output: the
     # solve could not replace it. Each with everything as it was.
-    playback_refused(["--force-reconfigure", "--options=pipeline.hmaudio.enable=0"],
-                     "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that "
-                     "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+    playback_refused(["--force-reconfigure", "--options=pipeline.hmplaycropper.enable=0"],
+                     "calibrating: the launch's options or overlay name pipeline.hmplaycropper.enable, and a "
+                     "launch that calibrates game names only the settings its table opens "
+                     "(kOpenCalibrationSettings)",
                      "a forced calibration that names a section's switch", complete)
     # A line's sinks and sources are named by its two options alone: the application applies a line's other
     # options after it has switched the pipeline's sinks and sources by those two, so one that names a sink's

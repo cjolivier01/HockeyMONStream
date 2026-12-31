@@ -376,10 +376,10 @@ void TheTable() {
         (calibrations.count(key) ? "a playback line may not name " : "a playback line may name ") + key);
   }
   Expect(
-      keys.size() == 25,
+      keys.size() == 28,
       "the table has the seven of the AMD launcher's test line, the count as the application reads it, the "
       "five others the calibration's cases name, the job's switch of a managed run's line, the two the "
-      "rotation's option writes and the nine of the dialog's line: " +
+      "rotation's option writes, the nine of the dialog's line and the three of the exported job's line: " +
           std::to_string(keys.size()));
   // The desktop's constants are lines of the table, each once, with the value the desktop's source writes.
   {
@@ -450,7 +450,7 @@ void TheTable() {
         "pipeline.application.use-nvmultiurisrcbin",
         "pipeline.source.csv-file-path",
         "pipeline.hmplaycropper.enable",
-        "pipeline.hmaudio.enable",
+        "pipeline.hmaudio.source-id",
         "telemetry.reuse.mode",
         "playback.start_seconds",
         "video_out.output_width",

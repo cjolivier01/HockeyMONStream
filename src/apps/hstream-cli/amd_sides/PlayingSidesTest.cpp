@@ -8092,25 +8092,29 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // THE KIND CLOSED BY CONSTRUCTION (CalibrationLaunch.h), as the start-up says each.
   {
     // The closed table: a launch the start-up sees calibrate names only the settings its table opens. A
-    // forced line that switches the sound off is refused by the key; the same option on a line that plays
-    // is the wider rule's, which opens it.
+    // forced line that switches the cropper off is refused by the key. The switch of the recorded sound is a
+    // line of the table since the exported job's line names it (unit 31j), and on a line that plays it is
+    // the wider rule's, which opens it.
     WriteGame(game, kCompleteSettings);
     refused_for(
-        with({"--force-reconfigure", "--options=pipeline.hmaudio.enable=0"}),
-        "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that calibrates "
-        "saved names only the settings its table opens (kOpenCalibrationSettings)",
+        with({"--force-reconfigure", "--options=pipeline.hmplaycropper.enable=0"}),
+        "calibrating: the launch's options or overlay name pipeline.hmplaycropper.enable, and a launch that "
+        "calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
         "a forced line that names a section's switch");
+    opened(
+        with({"--force-reconfigure", "--options=pipeline.hmaudio.enable=0"}),
+        "a forced line that switches the recorded sound off: the switch is a line of the table");
     // A forced line that also turns the saved output calibrates: it is asked in the calibration's name, and
     // the turn's own name is for a launch that turns and calibrates nothing.
     refused_for(
         with(
             {"--force-reconfigure",
              "--options=stitching.post_stitch_rotate_degrees=1.5",
-             "--options=pipeline.hmaudio.enable=0"}),
-        "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that calibrates "
-        "saved names only the settings its table opens (kOpenCalibrationSettings)",
+             "--options=pipeline.hmplaycropper.enable=0"}),
+        "calibrating: the launch's options or overlay name pipeline.hmplaycropper.enable, and a launch that "
+        "calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
         "a forced line that turns and names a section's switch");
-    opened(with({"--options=pipeline.hmaudio.enable=0"}), "the same option on a line that plays");
+    opened(with({"--options=pipeline.hmaudio.enable=0"}), "the sound's switch on a line that plays");
     {
       // A solve whose matcher's model the stitching library neither has nor names an asset for: DeDoDe with
       // LightGlue, whose model is never fetched. The application would end such a launch behind the forced
