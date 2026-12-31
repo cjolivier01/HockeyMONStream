@@ -2444,6 +2444,93 @@ refusals to the launcher's text, and the manual
 `decode_benchmark_one_test` runs the decode benchmark's hardware test against
 `hstream-cli-one` on a Radeon.
 
+#### A stop, a termination and what a run writes in the one application
+
+[Unit
+31d](gpu-backend-one-application-plan.md#unit-31d-both-lifecycle-lists)
+plays by both programs the cases of the lifecycle harness's two lists that
+no file played by a program's role and that wait for no unit still open: the
+stops of an archive's run, the clips and the archives a run writes; and one
+the lists have not, a managed run that an interrupt stops. Most of it the
+two programs answer alike: a stop in order (`q` at its first pair or at its
+twentieth, an interrupt) ends an archive's run with status 0, a last record
+and an archive that is whole, with a picture for each pair the run reported;
+a clip says how it ended (`HSTREAM_CLIP_RESULT reason=end-boundary`,
+`interrupted` or `source-eos`); three archives of one run have the sizes and
+codecs the launch names; and the stitched archive is the panorama in its own
+shape, in ten-bit HEVC, toned once.
+
+What follows is where `hstream-cli-one` answers as the NVIDIA application
+does and the launcher otherwise. Each is the application's answer and is
+kept.
+
+- **A termination.** The launcher takes SIGTERM: it says that it is
+  cancelled (`hstream-cli: CANCELLED: Program aborted`, or another word for
+  the moment the signal came at), ends with status 143, leaves nothing under
+  an archive's name and gives the game back. The application has no handler
+  for the signal while a stage plays, as on NVIDIA: the process dies by it
+  and says nothing. Each archive's file stands as far as it was written,
+  with the configurator's lock file (`NAME.hstream-lock`) beside it, and the
+  game stays claimed (`_hockeymon/game-operation.yaml`). An interrupt that
+  comes together with the termination changes neither answer.
+- **The next launch of a terminated game.** The launcher's game is free. The
+  application's is owned by the run that the signal ended: its next launch
+  is refused before anything plays, `FAILED_PRECONDITION: Game is owned by
+  pipeline ID; wait for confirmed completion or cancellation cleanup`,
+  status 9, and the claim stays as it was until the owner is reviewed
+  ([ownership recovery](ownership-recovery.md)): the desktop's **Review
+  ownership…** offers **Force release** for a recorded process that cannot
+  be verified.
+- **The input's end in a pause.** The launcher cancels a paused run whose
+  input closes (`hstream-cli: CANCELLED: Runtime input closed while Program
+  was paused`, status 1, nothing under the archive's name). To the
+  application the input's end is nothing: in the two seconds the case
+  watched it, the run reported no pair and did not end, and an interrupt
+  then ended it in order. A run with a time limit or a clip's end, as the
+  case's is, is the watchdog's after sixty seconds with no picture out
+  ([above](#a-pause-and-the-desktops-commands-in-the-one-application)): the
+  case did not wait for that.
+- **A stop that is in the input at the launch.** The launcher reads its
+  input before it plays a pair and cancels an archive's run (`Program
+  stopped before its first completed frame`, status 130, no archive). The
+  application reads its input once its graph plays: it ends in order behind
+  the pairs it has played, with status 0 and an archive of them.
+- **A seek in a run that writes an archive** is refused by both:
+  `HSTREAM_SEEK status=failed ... reason=local-render-required` by the
+  launcher, `status=rejected ... reason=nonlocal-output-active` by the
+  application.
+- **Program's channel selected with no preview.** The launcher answers a
+  record (`HSTREAM_PREVIEW channel=program status=unavailable ...
+  message=Desktop preview windows were not configured`); the application
+  answers a line of its log (`runtime preview activation failed: GPU-native
+  UI previews are not configured`). A selection of a preview's layers is
+  refused by both in the same record (`HSTREAM_PREVIEW_OVERLAYS
+  status=failed ... reason=preview-unavailable`).
+- **The stitched archive's scaling filter.** The launcher refuses a stitched
+  sink that names none (`pipeline.sink5.interpolation-method`); the
+  application takes the sink with the default filter.
+- **Records.** `HSTREAM_AMD_PANORAMA` and a playback record a pair are the
+  launcher's; the application says the stitched archive's size in the
+  archive's own record and prints playback records an interval, and only as
+  a desktop's child or under a browser.
+- **A managed run whose program is interrupted.** The launcher completes the
+  run and the finalizer publishes its archive. The application ends in order
+  too, with its archive whole in the working directory, and completes the
+  run as failed, as on NVIDIA: the finalizer publishes nothing, says
+  `Encoding did not complete; working data retained at DIRECTORY` and ends
+  with status 1. An interrupt sent to the finalizer itself fails the run
+  with either program, status 130.
+
+`amd_list_one_test` and `amd_list_outputs_one_test` play the cases on a
+Radeon against `hstream-cli-one`, and `amd_list_lifecycle_test` and
+`amd_list_outputs_lifecycle_test` against the launcher on its shared graph;
+all four are manual and need a saved game as the lifecycle tests do, and the
+outputs' two need `hstream-finalize`. Each case holds a program to its own
+answer where the two differ (`ANSWERS` in `AmdListCases.py`), and
+`amd_list_case_test` holds the cases to a stand-in with no device: of its
+host it needs Python with PyYAML and the kernel's process table, and it was
+run so on x86-64 under both builds and once on the Jetson.
+
 #### A calibration in the one application
 
 `hstream-cli-one` calibrates a game before it plays it, from [unit
