@@ -352,13 +352,15 @@ class Launch:
     def prepare(self):
         """What the launch makes before it plays, and what it says of that."""
         angle = self.prepare_game()
-        # The launcher reserves the completed calibration of a saved game before its stitched playback, and
-        # its reservation binds one setting where the game does not hold it yet; the application binds none.
+        # The launcher reserves the completed calibration of a saved game before its stitched playback: its
+        # reservation writes the game's settings again, and binds one setting where the game does not hold
+        # it yet. The application writes nothing of such a game.
         if self.panorama and not self.restarted and self.application == (self.fault == "panorama_binds"):
             game = self.saved.read()
-            if not game.setdefault("stitching", {}).get("auto_input_lens_frozen"):
-                game["stitching"]["auto_input_lens_frozen"] = True
-                self.saved.write(game)
+            game.setdefault("stitching", {}).setdefault("auto_input_lens_frozen", True)
+            if self.fault == "panorama_writes_more":
+                game["stitching"]["blend_mode"] = "alpha"
+            self.saved.write(game)
         # The launcher says the records of a calibration's end and of its playback for every stitched
         # playback, one that calibrated nothing included; the application says none for such a one.
         if self.panorama and not self.restarted and self.application == (self.fault == "stitched_restart_other"):

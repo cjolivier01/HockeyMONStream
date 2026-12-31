@@ -1669,19 +1669,19 @@ def settled(game):
 
 def left_as_it_was(run, before, changed):
     """The saved game behind a launch that makes nothing of it: its mask, and its settings to the byte. A
-    program that reserves a completed calibration before its stitched playback, as the launcher does, has
-    bound the one setting its reservation binds, where the game did not hold it yet. `changed` is the
-    sentence that says the game is not as it was."""
+    program that reserves a completed calibration before its stitched playback, as the launcher does, writes
+    the game's settings again there: no setting differs then but the one its reservation binds, where the
+    game did not hold it yet. `changed` is the sentence that says the game is not as it was."""
     game = run.game
     config, mask = before
     now = settled(game)
     assert now[1] == mask, changed
     if now[0] != config:
+        assert run.answers["refused_first"]["reserved"], changed
         from AmdSavedRotationTest import leaves
         was, has = leaves(yaml.safe_load(config)), leaves(game.saved())
         differ = sorted(key for key in set(was) | set(has) if was.get(key) != has.get(key))
-        bound = {"stitching.auto_input_lens_frozen"} if run.answers["refused_first"]["reserved"] else set()
-        assert differ and set(differ) <= bound, (changed, differ)
+        assert set(differ) <= {"stitching.auto_input_lens_frozen"}, (changed, differ)
 
 
 def another_angle(game, *taken):
