@@ -19,9 +19,9 @@ and leaves the game as it was, to every path's kind, size, time and bytes. Three
                       and says one line
     forced_letter     `-f`, the forced calibration's letter, as a word of its own, on the panorama's line: both
                       programs make the alignment again and then play the panorama
-    show_scaled       `--show-scaled=R` with R above nought on the panorama's line with the render sink: each
-                      program shows the panorama in a window of its own rule's size, read here without a
-                      display, and half the ratio gives half the window
+    show_scaled       `--show --show-scaled=R` with R above nought on the panorama's line with the render
+                      sink, as the desktop writes it: each program shows the panorama in a window of its own
+                      rule's size, read here without a display, and half the ratio gives half the window
 
 What each program answers for itself is one table (FORMS, and ANSWERS for the three): those are the
 differences between the two, and nothing else is. A form whose answer by the launcher is its parser's, and
@@ -636,8 +636,9 @@ def forced_letter_case(context, name):
 
 
 def window(context, case, ratio):
-    """The size of the panorama's own window at one ratio, as the program of the role says it."""
-    line = case.line("RENDER", "--show-scaled=%g" % ratio, limit="-t=2", stage=True)
+    """The size of the panorama's own window at one ratio, as the program of the role says it. The line is the
+    desktop's for that window, which writes `--show` before the ratio."""
+    line = case.line("RENDER", "--show", "--show-scaled=%g" % ratio, limit="-t=2", stage=True)
     if context.answers["window"] == "record":
         run = case.launch(line, env=OFFSCREEN)
         sizes = STITCHED_WINDOW.findall(run.text)
