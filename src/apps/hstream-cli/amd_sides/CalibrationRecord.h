@@ -92,7 +92,10 @@ constexpr bool SaysTheEnd(Record record) {
 // A graph that calibrates and is kept has its outputs open: they open at its first picture, which comes
 // when its calibration is complete. But the graph is made before that calibration, so what a side would
 // read of the game's calibration where the graph is made is not there yet, or is of the calibration the
-// graph replaces: such a thing is read at its first use.
+// graph replaces: such a thing is read at its first use. No launch the start-up sees calibrate comes here
+// with an archive, a preview or the stitched monitor: the start-up refuses an output on a kept graph by
+// name, because the stitched ones end such a launch at their first picture (CalibrationLaunch.h,
+// OutputsOnAGraphTheCalibrationKeeps). What comes here so is a game that only the configurator finds stale.
 struct Outputs {
   // The outputs take pictures. False: every one is closed.
   bool open = true;

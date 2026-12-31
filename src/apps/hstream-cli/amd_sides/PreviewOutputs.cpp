@@ -169,16 +169,16 @@ struct Masks {
 
 void Read(Masks* masks) {
   PreviewRinkMaskSource& source = masks->source;
-  // A source that was built before its graph's calibration names its output now, and takes the size that
-  // name holds: a name that holds none leaves the canvas without a size, which is refused below.
-  if (source.generation_at_first_use) {
-    source.generation = source.generation_at_first_use();
+  // A source that names its output as the game saves it takes the size that name holds: a name that holds
+  // none leaves the canvas without a size, which is refused below.
+  if (source.generation_as_saved) {
     source.canvas_width = source.canvas_height = 0;
     if (const auto size = stitching::stitched_output_generation_dimensions(source.generation); size.ok()) {
       source.canvas_width = static_cast<int>(size->first);
       source.canvas_height = static_cast<int>(size->second);
     }
   }
+  masks->mask = PreviewRinkMask{};
   PreviewRinkMask& mask = masks->mask;
   mask.generation = source.generation;
   mask.authorization = source.authorization;
@@ -297,6 +297,19 @@ std::function<PreviewRinkMask()> ReadsPreviewRinkMask(PreviewRinkMaskSource sour
   masks->source = std::move(source);
   return [masks] {
     std::lock_guard<std::mutex> lock(masks->mutex);
+    if (masks->source.generation_as_saved) {
+      // The output the game names now. None: its calibration is still to come, there is no mask, and the
+      // next call looks again. One that is not the one read for: the mask of that output is read.
+      const std::string saved = masks->source.generation_as_saved();
+      if (saved.empty())
+        return PreviewRinkMask{};
+      if (!masks->read || saved != masks->source.generation) {
+        masks->read = true;
+        masks->source.generation = saved;
+        Read(masks.get());
+      }
+      return masks->mask;
+    }
     if (!masks->read) {
       masks->read = true;
       Read(masks.get());

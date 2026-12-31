@@ -1146,6 +1146,52 @@ std::optional<std::string> CalibrationOfALaterPart(
   return std::nullopt;
 }
 
+std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen,
+    bool writes_or_shows) {
+  if (!seen.in_its_own_graph || !writes_or_shows)
+    return std::nullopt;
+  // The pace: the line's own word, else the settings' as the application reads it. What does not read as a
+  // YAML boolean is no pace.
+  bool paced = line.paced;
+  if (!paced) {
+    try {
+      const auto realtime = get_node(launch.configuration.values, "playback.realtime");
+      paced = realtime && realtime->as<bool>();
+    } catch (const std::exception&) {
+    }
+  }
+  // The start: the line's, else the settings'. One that does not resolve is not known to be after the
+  // recording's beginning.
+  uint64_t start_ns = 0;
+  if (line.start_ns) {
+    start_ns = *line.start_ns;
+  } else if (const auto start = hm::program::ResolveProgramPlaybackStart(launch.configuration); start.ok()) {
+    start_ns = *start;
+  }
+  // The reference: the line's, else the settings' as the configurator resolves them.
+  int64_t reference_ns = 0;
+  try {
+    if (line.reference) {
+      reference_ns = hm::stitch_frame_time_to_nanoseconds(*line.reference);
+    } else if (const auto reference = calibration::ReferenceTime(launch.Restored().values); reference.ok()) {
+      reference_ns = *reference;
+    }
+  } catch (const std::exception&) {
+  }
+  // The application's own rule, asked as it asks it of a stage with one pipeline that calibrates and has not
+  // been made again (CalibrationRecord.cpp, RecordOf).
+  if (!hm::pipeline_internal::stitch_frame_rewind_candidates(start_ns, reference_ns, {{true, false, false}}, paced)
+           .empty())
+    return std::nullopt;
+  return "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: " +
+      launch.game.filename().string() + " would be calibrated in the launch's own graph (" + seen.why +
+      "), which the application keeps where the launch is not paced, plays from the recording's beginning and has "
+      "its calibration's reference there";
+}
+
 std::optional<std::string> CalibrationFrameOutsideRecording(
     const ProgramLaunch& launch,
     const CalibratingLine& line,

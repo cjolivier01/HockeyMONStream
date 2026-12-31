@@ -227,10 +227,13 @@
 //    application calibrates in the graph the launch asks for, it retires that graph for the calibration and
 //    makes it again, or keeps it (an unpaced launch from the recording's beginning whose reference is that
 //    beginning). The outputs of a retired graph are closed, which the sinks' and the preview's sides read
-//    from the run's record (CalibrationRecord.h, OutputsOf); those of the graph that replaces it, and of a
-//    kept one, are the launch's. What the outputs ask of a launch's settings is asked of every Program line
-//    before the claim, whatever the start-up sees of its calibration: the archives' and the preview's
-//    questions, and what the line asks of a recording. Two things of such a launch are refused by name. A
+//    from the run's record (CalibrationRecord.h, OutputsOf); those of the graph that replaces it are the
+//    launch's. What the outputs ask of a launch's settings is asked of every Program line before the claim,
+//    whatever the start-up sees of its calibration: the archives' and the preview's questions, and what the
+//    line asks of a recording. Three things of such a launch are refused by name. An output on a graph the
+//    application keeps: the stitched monitor and the stitched archive end such a launch at their first
+//    picture, and no launch has reached Program's own outputs there (CalibrationLaunch.h,
+//    OutputsOnAGraphTheCalibrationKeeps); the AMD launcher calibrates such a line in passes and plays it. A
 //    recording's replay on a launch of Program that calibrates, in the application's own sentence: the
 //    application ends that launch once it holds the game, and the AMD launcher before it reserves anything,
 //    so it is no part's to open. And a camera framed by the rink map on a launch that makes its alignment:
@@ -887,7 +890,8 @@ std::optional<std::string> Playback(
       launch.start,
       launch.expected_invalidation,
       benchmark,
-      read->benchmark_detection};
+      read->benchmark_detection,
+      launch.realtime};
   const auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
   if (!seen.ok())
     return std::string(launch.calibration_only ? "a stitched playback" : "a Program launch") +
@@ -1002,6 +1006,12 @@ std::optional<std::string> Playback(
   // and the game's own reference.
   if (const auto bound = hm::application::amd::SavedCalibrationBindsAnother(*resolved, calibrating, *seen))
     return *bound;
+  // An archive, a preview or the stitched monitor on a graph that calibrates and that the application keeps
+  // (unit 30b): refused by name. On a graph it makes again the outputs are the second graph's, and the line
+  // goes on.
+  if (const auto kept =
+          hm::application::amd::OutputsOnAGraphTheCalibrationKeeps(*resolved, calibrating, *seen, renders || archives))
+    return *kept;
   // Where the calibration's frames are in the recording, for a game whose cameras are saved: the one
   // question that opens the recording's chapters, so the last of them.
   if (const auto outside = hm::application::amd::CalibrationFrameOutsideRecording(*resolved, calibrating, *seen))

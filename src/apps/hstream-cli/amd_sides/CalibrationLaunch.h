@@ -153,6 +153,8 @@ struct CalibratingLine {
   // That benchmark is the detection benchmark, whose shaping is the stitching benchmark's with the detector
   // on every frame.
   bool detection = false;
+  // The line asks for the source's pace (`--render-realtime`).
+  bool paced = false;
 
   // A launch of Program makes the rink mask; one of the panorama alone where it is asked for it.
   bool MakesMask() const {
@@ -653,9 +655,10 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 // OPENED (unit 30b), and so asked nothing here: an archive or a preview on a launch that calibrates in the
 // graph it asks for, and a managed run of Program's line that calibrates. Where the application retires
 // that graph for the calibration and makes it again, the outputs of the first one are closed and those of
-// the second are the launch's (CalibrationRecord.h, OutputsOf); where it keeps the graph, its outputs open
-// behind the calibration. What a line's outputs ask of its settings is asked of every Program line, a
-// calibrating one included, by the questions of the outputs themselves (Startup.cpp).
+// the second are the launch's (CalibrationRecord.h, OutputsOf); where it keeps the graph, the launch is
+// refused by a question of its own (OutputsOnAGraphTheCalibrationKeeps). What a line's outputs ask of its
+// settings is asked of every Program line, a calibrating one included, by the questions of the outputs
+// themselves (Startup.cpp).
 // `writes_or_shows` says that the line has an archive or a render sink, and decides nothing here.
 // `managed` says that the launch is a managed run (HSTREAM_JOB_MANIFEST): refused of the panorama's line
 // alone, which writes no archive and records nothing, so that a run of it has nothing to publish; the
@@ -666,6 +669,46 @@ std::optional<std::string> CalibrationOfALaterPart(
     const SeenCalibration& seen,
     bool writes_or_shows,
     bool managed = false);
+
+// Why a launch that calibrates in the graph it asks for is not opened with an archive, a preview or the
+// stitched monitor on that graph, as the words of a refusal; nothing where it is opened (unit 30b).
+//
+// The application makes such a graph again once its calibration is complete, or keeps it and goes on
+// playing in it. It keeps it where the launch is not paced, plays from the recording's beginning and has
+// its calibration's reference there (hm::pipeline_internal::stitch_frame_rewind_candidates, which the
+// application asks with its start, its reference and its pace). A graph that is made again has its outputs
+// closed, and the graph that replaces it writes and shows (CalibrationRecord.h, OutputsOf): opened.
+//
+// A graph that is KEPT is made before its stitcher has its canvas. The stitcher says its caps twice, with
+// the cameras' size where it starts and with the canvas's once the calibration is complete, and the batch
+// demux behind it hands on the first alone: the application's own before an instance's sinks, and the one
+// of the panorama's copy. The stitched monitor and the stitched archive are then given a picture of
+// another size than their caps, which the launcher's output refuses (program/VaProgramBridge: `Program
+// surface disagrees with its negotiated caps`), and the launch ends there, behind the calibration it made.
+// Both were launched and ended so; Program's own outputs, whose caps are of Program's size from the start,
+// no launch has reached on such a graph. So an output on a kept graph is refused by name before the claim,
+// whichever it is, under a manifest as without one. The AMD launcher calibrates such a line in passes of
+// its own and plays it.
+//
+// The three facts are read as the application reads them (PipelineApp.cpp):
+//   - the pace: the line's `--render-realtime`, or `playback.realtime` of the launch's settings where it
+//     reads as a YAML boolean. An opened line is no exported job's, has no headless render and is no
+//     benchmark's, which is what else the application asks there;
+//   - the start: the line's `--start-time`, else `playback.start_seconds` of the launch's settings
+//     (hm::program::ResolveProgramPlaybackStart, whose arithmetic is the application's);
+//   - the reference: the line's `--stitch-frame-time`, else `stitching.stitch_frame_time` of the settings
+//     as the configurator resolves them (calibration::ReferenceTime).
+// A fact that does not read takes no graph out of the kept kind: only a pace, a start or a reference that
+// is read, and is one for which the application makes the graph again, opens the line.
+//
+// What the start-up does not see calibrate is not asked: a game only the configurator finds stale reaches
+// the sides on a kept graph with its outputs open (CalibrationRecord.h).
+// `writes_or_shows` says that the line has an archive or a render sink.
+std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    const SeenCalibration& seen,
+    bool writes_or_shows);
 
 // Why a launch the start-up sees calibrate is not opened for a frame its calibration is made from, as the
 // words of a refusal; nothing where the frames are in the recording, and nothing where that cannot be known

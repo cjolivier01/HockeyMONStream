@@ -218,6 +218,15 @@ std::optional<std::string> CalibrationOfALaterPart(
     return amd::CalibrationOfALaterPart(launch, line, seen, writes_or_shows, managed);
   });
 }
+std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
+    const amd::ProgramLaunch& launch,
+    const amd::CalibratingLine& line,
+    const amd::SeenCalibration& seen,
+    bool writes_or_shows) {
+  return OfALaunch(launch, "OutputsOnAGraphTheCalibrationKeeps", [&] {
+    return amd::OutputsOnAGraphTheCalibrationKeeps(launch, line, seen, writes_or_shows);
+  });
+}
 std::optional<std::string> FrameCountReadTwoWays(const amd::ProgramLaunch& launch) {
   return OfALaunch(launch, "FrameCountReadTwoWays", [&] { return amd::FrameCountReadTwoWays(launch); });
 }
@@ -2968,6 +2977,92 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(later({first_frame, "telemetry.reuse.mode=tracks"}, Program({"RENDER"}), true),
         replays + other_time + ")",
         "a replay on a launch that calibrates in its own graph under a preview");
+  }
+  // An output on a graph that calibrates and that the application keeps (unit 30b): refused by name where
+  // the launch is not paced, plays from the recording's beginning and has its calibration's reference there.
+  // Each of the three, read as the application reads it, takes the graph out of that kind, and nothing is
+  // said then; nothing is said of a line without an output, of one that calibrates nothing and of one that
+  // calibrates in passes.
+  {
+    const auto keeps = [&](const std::vector<std::string>& options,
+                           const amd::CalibratingLine& line,
+                           bool writes_or_shows,
+                           bool asked = false) -> std::string {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      if (!launch.ok())
+        return "unresolved: " + launch.status().ToString();
+      const auto seen = asking::SeeCalibration(*launch, line, asked);
+      if (!seen.ok())
+        return "unseen: " + std::string(seen.status().message());
+      return Said(asking::OutputsOnAGraphTheCalibrationKeeps(*launch, line, *seen, writes_or_shows));
+    };
+    const auto kept = [](const std::string& why) {
+      return "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: game "
+             "would be calibrated in the launch's own graph (" +
+          why +
+          "), which the application keeps where the launch is not paced, plays from the recording's beginning "
+          "and has its calibration's reference there";
+    };
+    const auto from = [](amd::CalibratingLine line, uint64_t start_ns) {
+      line.start_ns = start_ns;
+      return line;
+    };
+    const auto paced = [](amd::CalibratingLine line) {
+      line.paced = true;
+      return line;
+    };
+    const amd::CalibratingLine archive = Program({"ENCODE_FILE"});
+    row(keeps({first_frame}, archive, true), kept(other_time), "a mask of the first frame, into an archive");
+    row(keeps({first_frame}, Program({"RENDER"}), true), kept(other_time), "the same under a preview");
+    row(keeps({first_frame}, Program({"ENCODE_FILE", "RENDER"}), true), kept(other_time), "and with both");
+    row(keeps({first_frame}, Program(), false), "nothing", "the same into the sink that discards");
+    row(keeps({}, archive, true), "nothing", "a calibrated game into an archive");
+    row(keeps({"stitching.rink_mask_frame_time=-2"}, archive, true), "nothing", "a mask made again in passes");
+    row(keeps({undrawn}, forced(archive), true), "nothing", "a forced launch in passes");
+    row(keeps({undrawn, first_frame}, forced(archive), true),
+        kept("--force-reconfigure"),
+        "a forced launch with a mask of the first frame");
+    row(keeps({}, archive, true, true),
+        kept("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
+        "a completion asked of a calibrated game, into an archive");
+    // The start: the line's, else the settings'.
+    row(keeps({first_frame}, from(archive, 0), true), kept(other_time), "a start the line names, the beginning");
+    row(keeps({first_frame}, from(archive, 1), true), "nothing", "a start one nanosecond after the beginning");
+    row(keeps({first_frame, "playback.start_seconds=2"}, archive, true), "nothing", "a start the settings name");
+    row(keeps({first_frame, "playback.start_seconds=2"}, from(archive, 0), true),
+        kept(other_time),
+        "the line's start, the beginning, over the settings'");
+    // The pace: the line's word, else the settings' where it reads as a YAML boolean.
+    row(keeps({first_frame}, paced(Program({"RENDER"})), true), "nothing", "a paced launch under a preview");
+    row(keeps({first_frame, "playback.realtime=true"}, archive, true), "nothing", "a pace the settings name");
+    row(keeps({first_frame, "playback.realtime=false"}, archive, true), kept(other_time), "no pace by the settings");
+    row(keeps({first_frame, "playback.realtime=1"}, archive, true),
+        kept(other_time),
+        "a pace the application does not read as one");
+    // The reference: the line's, else the settings'. A reference the line names that is another time than
+    // the game's makes the alignment again, in the launch's own graph.
+    row(keeps({undrawn, first_frame}, named(archive, "00:00:05"), true), "nothing", "a reference after the beginning");
+    row(keeps({undrawn, first_frame}, named(archive, "-00:00:05"), true), "nothing", "a reference from the end");
+    row(keeps({first_frame}, named(archive, "00:00:00"), true),
+        kept(other_time),
+        "the line's reference, the beginning");
+    row(keeps({first_frame, "stitching.stitch_frame_time=00:00:05"}, archive, true),
+        "nothing",
+        "a reference the settings name");
+    row(keeps({first_frame, "stitching.stitch_frame_time=00:00:05"}, named(archive, "00:00:00"), true),
+        kept(other_time),
+        "the line's reference, the beginning, over the settings'");
+    row(keeps({first_frame}, named(Program(), "00:00:00"), false), "nothing", "and nothing without an output");
+    // The panorama's line under its monitor.
+    {
+      amd::CalibratingLine monitor = forced(Panorama());
+      monitor.sinks = {"RENDER"};
+      row(keeps({undrawn}, monitor, true), kept("--force-reconfigure"), "a forced panorama under the monitor");
+      row(keeps({undrawn}, paced(monitor), true), "nothing", "the same at the source's pace");
+      row(keeps({undrawn}, from(monitor, 1000000000), true), "nothing", "the same from a second in");
+      monitor.sinks = {"FAKE"};
+      row(keeps({undrawn}, monitor, false), "nothing", "a forced panorama into the sink that discards");
+    }
   }
   // A view edit: the saved request, and a calibration pending from the stage that frames.
   const std::string edit =

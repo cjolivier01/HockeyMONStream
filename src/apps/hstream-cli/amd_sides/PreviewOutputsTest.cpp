@@ -370,46 +370,73 @@ void TestTheRinkMask(const std::filesystem::path& directory) {
   said.lines.clear();
   Expect(mismatched().image == nullptr && visits == 1 && said.lines.empty(), "and it is read and said once");
 
-  // A source that was built before its graph's calibration (unit 30b) names its output at the first call,
-  // and the panorama's size is the size that name holds: nothing is asked before, and once.
+  // A source that names its output as the game saves it (unit 30b): the graph was built before its
+  // calibration, or with the settings the launch resolved before it. Nothing is asked while it is made.
+  // Each call asks for the name: none is no mask and no word, the first name reads the mask at that name's
+  // size, the same name reads nothing again, and another name reads again.
   {
     const auto named =
         hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", 0, 128, 64);
-    Expect(named.ok(), "a stitched output of the mask's size has a name: " + named.status().ToString());
+    const auto renamed =
+        hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=5a\n", 0, 128, 64);
+    Expect(named.ok() && renamed.ok(), "a stitched output of the mask's size has a name: " + named.status().ToString());
     int asked = 0;
+    std::string saved;
     visits = 0;
     PreviewRinkMaskSource late = source(mask);
     late.generation = "the output the graph replaces";
     late.canvas_width = 64;
     late.canvas_height = 64;
-    late.generation_at_first_use = [&asked, &named] {
+    late.generation_as_saved = [&asked, &saved] {
       ++asked;
-      return named.ok() ? *named : std::string();
+      return saved;
     };
     auto later = ReadsPreviewRinkMask(late);
-    Expect(asked == 0 && visits == 0, "a source that names its output late is asked nothing while it is made");
-    const PreviewRinkMask taken = later();
-    Expect(asked == 1 && visits == 1, "the first call asks for the output's name, once, and reads the mask");
+    Expect(asked == 0 && visits == 0, "a source that names its output as saved is asked nothing while it is made");
+    // The game names no output yet: its calibration is still to come.
+    const PreviewRinkMask before = later();
     Expect(
-        taken.image != nullptr && named.ok() && taken.generation == *named,
+        asked == 1 && visits == 0 && before.image == nullptr && before.generation.empty(),
+        "while the game names no output there is no mask, and the build's own name and size do not stand in");
+    Expect(said.lines.empty(), "and nothing is said: no mask was refused");
+    Expect(later().image == nullptr && asked == 2 && visits == 0, "the next call asks again");
+    // The calibration is made: the game names its output.
+    saved = named.ok() ? *named : std::string();
+    const PreviewRinkMask taken = later();
+    Expect(asked == 3 && visits == 1, "once the game names an output the mask is read, once");
+    Expect(
+        taken.image != nullptr && taken.generation == saved,
         "the mask is taken for the output named then, at that name's size, and not for the build's: " +
             taken.generation);
-    Expect(later().image == taken.image && asked == 1 && visits == 1, "a second call asks and reads nothing");
+    Expect(later().image == taken.image && asked == 4 && visits == 1, "the same name asks and reads no mask again");
+    // Another output: the mask of that one is read.
+    saved = renamed.ok() ? *renamed : std::string();
+    const PreviewRinkMask again = later();
+    Expect(
+        asked == 5 && visits == 2 && again.image != nullptr && again.generation == saved,
+        "a name that is another output's reads the mask again, for that output: " + again.generation);
     Expect(said.lines.empty(), "and nothing is said of a mask that is read");
-    // A name that holds no size, as a game that names no output gives: the canvas has no size, and each
-    // channel says so once.
+    // A name that holds no size: the canvas has no size, and each channel says so once.
     visits = 0;
-    PreviewRinkMaskSource unnamed = source(mask);
-    unnamed.generation_at_first_use = [] { return std::string(); };
-    auto never = ReadsPreviewRinkMask(unnamed);
+    PreviewRinkMaskSource sizeless = source(mask);
+    sizeless.generation_as_saved = [] { return std::string("an output's name that holds no size"); };
+    auto never = ReadsPreviewRinkMask(sizeless);
     const PreviewRinkMask nothing = never();
     Expect(
-        nothing.image == nullptr && nothing.generation.empty() && visits == 0,
-        "an output without a name has no mask, and the build's own name and size do not stand in");
+        nothing.image == nullptr && visits == 0,
+        "a name that holds no size has no mask, and the build's own size does not stand in");
     Expect(
         said.lines.size() == 2 && said.lines.front().find("the stitched canvas has no size") != std::string::npos,
         "each channel says the canvas has no size: " + (said.lines.empty() ? std::string() : said.lines.front()));
     said.lines.clear();
+    Expect(never().image == nullptr && said.lines.empty(), "said once: the same name is not read again");
+    // No name at all, ever: nothing is read and nothing said.
+    PreviewRinkMaskSource unnamed = source(mask);
+    unnamed.generation_as_saved = [] { return std::string(); };
+    auto silent = ReadsPreviewRinkMask(unnamed);
+    Expect(
+        silent().image == nullptr && silent().image == nullptr && visits == 0 && said.lines.empty(),
+        "an output that is never named has no mask and no word");
   }
 
   // A file that is not there: the loader's own word.

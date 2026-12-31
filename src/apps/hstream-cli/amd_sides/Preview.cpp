@@ -220,7 +220,12 @@ class AmdPreview final : public hm::application::Preview {
           retiring ? "the desktop's preview on a graph the application retires and the run's record plays"
                    : "the desktop's preview on a graph the run's record retires and the application keeps");
     const bool closed = !outputs.open;
+    // An open build that follows a closed one is of the graph that replaces a retired one: the application
+    // makes it on the retired graph's context, with the settings the launch resolved before the calibration
+    // and the selection it armed while the closed channels stood.
+    const bool replaces = !closed && !sources_only && retired_;
     if (!sources_only) {
+      retired_ = closed;
       application_.preview_routes.forget_routes();
       application_.ui_preview_channels.clear();
       ForgetChannels();
@@ -229,7 +234,7 @@ class AmdPreview final : public hm::application::Preview {
     NvDsPipeline& pipeline = context.pipeline;
     const YAML::Node document = context.configurator().config();
     if (!sources_only) {
-      const absl::Status begun = Begin(context, document, outputs);
+      const absl::Status begun = Begin(context, document, outputs, replaces);
       if (!begun.ok())
         return begun;
       // Program's channel is the render sink's branch of the instance's sinks. On a stage whose stream is
@@ -281,12 +286,19 @@ class AmdPreview final : public hm::application::Preview {
       }
     application_.preview_routes.reconcile_selection();
     // The launch's own channel is shown from its first picture, with no answer owed until the application
-    // arms it. A closed build shows none: the graph that replaces it does.
+    // arms it. A closed build shows none: the graph that replaces it does. There the application has armed
+    // the selection already, at the closed channel, which answered nothing and never will: the channel that
+    // takes its place owes that answer, under the request the selection stands at.
     if (!sources_only && !closed) {
       const std::string selected = application_.preview_routes.selected_channel();
       const auto shown = application_.ui_preview_channels.find(selected);
-      if (shown != application_.ui_preview_channels.end())
-        ShowPreviewChannelFromTheStart(shown->second.sink, application_.preview_routes.operation_generation());
+      if (shown != application_.ui_preview_channels.end()) {
+        const uint64_t request = application_.preview_routes.operation_generation();
+        ShowPreviewChannelFromTheStart(shown->second.sink, request);
+        if (replaces)
+          if (const auto route = PreviewChannelRoute(shown->second.sink); route.prepare)
+            route.prepare(request);
+      }
     }
     const bool layered = std::any_of(
         application_.ui_preview_channels.begin(), application_.ui_preview_channels.end(), [](const auto& channel) {
@@ -530,7 +542,7 @@ class AmdPreview final : public hm::application::Preview {
 
   // What a build reads once: the launch's settings, the environment, the rink map and the Rink layer's
   // mask. Refused in each reader's own words.
-  absl::Status Begin(HmApp& context, const YAML::Node& document, const calibration::Outputs& outputs) {
+  absl::Status Begin(HmApp& context, const YAML::Node& document, const calibration::Outputs& outputs, bool replaces) {
     using namespace hm::application::amd;
     auto built = std::make_shared<Built>();
     const auto environment = ReadPreviewEnvironment();
@@ -592,7 +604,7 @@ class AmdPreview final : public hm::application::Preview {
     // saved settings name with its size: read where the layer is first asked for.
     PreviewRinkMaskSource mask;
     mask.game = directory;
-    if (outputs.calibrated_when_made) {
+    if (outputs.calibrated_when_made && !replaces) {
       try {
         const YAML::Node rink = document["rink"];
         if (rink.IsMap() && rink["stitched_output_generation"].IsScalar())
@@ -605,11 +617,12 @@ class AmdPreview final : public hm::application::Preview {
         mask.canvas_height = static_cast<int>(size->second);
       }
     } else {
-      // A graph the application keeps makes its calibration itself, behind this build (unit 30b): the
-      // document's output is the one the graph replaces, or none. The output is named by the game's saved
-      // settings when the layer is first asked for, which is behind the graph's first picture and so behind
-      // its calibration.
-      mask.generation_at_first_use = [directory] { return SavedStitchedOutput(directory); };
+      // The document is not the game's any more, or not yet (unit 30b). A graph the application keeps makes
+      // its calibration itself, behind this build; a graph that replaces a retired one is made with the
+      // document the launch resolved before the calibration. In both the document's output is the one the
+      // calibration replaces, or none. The output is named by the game's saved settings where the layer is
+      // asked for: nothing while they name none, and the mask of the output they name from then on.
+      mask.generation_as_saved = [directory] { return SavedStitchedOutput(directory); };
     }
     if (const char* owner = std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID"))
       mask.invalidation = owner;
@@ -795,6 +808,9 @@ class AmdPreview final : public hm::application::Preview {
   std::shared_ptr<const Built> built_;
   std::shared_ptr<GstElement> program_;
   std::map<std::string, std::shared_ptr<GstElement>> channels_;
+  // The stage's last build was a closed one: the next open one is of the graph that replaces it. Read and
+  // written by Build alone, on the thread that builds.
+  bool retired_ = false;
   // The channels that have their places in the watch, the pause and the seek, by name, and those places.
   std::set<std::string> joined_;
   std::vector<uint64_t> parties_, seek_parties_;
