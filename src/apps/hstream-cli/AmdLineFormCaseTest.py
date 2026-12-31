@@ -85,6 +85,15 @@ FAULTS = [
     ("window_not_scaled", False, "show_scaled", "half the ratio gives half the window"),
     ("odd_window", False, "show_scaled", "an even size"),
     ("leaves_a_claim", False, "no_sources", "the game is still claimed"),
+    ("plays_a_named_form", True, "memory_profile_that_is_none", "the status of a refused launch"),
+    ("plays_a_named_form", True, "clip_before_its_start", "the status of a refused launch"),
+    ("other_words", True, "pace_as_a_number", "the one line of a form not taken, around another library's words"),
+    ("other_words", True, "stitching_benchmark_without_a_limit", "the one line of a form not taken"),
+    ("touches_the_game", True, "tiled_display_switched_on", "a refused launch changed the game"),
+    ("takes_any_clip", False, "clip_before_its_start", "the status of a line the parser turns down"),
+    ("takes_any_clip", False, "limit_shorter_than_the_clip", "the status of a line the parser turns down"),
+    ("benchmarks_without_a_duration", False, "detection_benchmark_without_a_limit",
+     "the status of a line the parser turns down"),
 ]
 
 # A program that answers as the other role's does: the role the cases are played in, the case, and for what
@@ -100,6 +109,10 @@ OTHER_ROLE = [
     (False, "a_word_of_its_own", "the status of a line the parser turns down"),
     (False, "question_help", "the parser's own answer"),
     (False, "runner_variable", "the launcher's record of its runner"),
+    (True, "clip_before_its_start", "the status of a refused launch"),
+    (True, "another_roots_link", "the status of a refused launch"),
+    (False, "tiled_display_switched_on", "the status of a launch that plays"),
+    (False, "stitching_benchmark_without_a_limit", "the status of a line the parser turns down"),
 ]
 
 
@@ -163,8 +176,8 @@ def main():
             names = module.CASES
             if len(set(names)) != len(names) or not {"runner_variable", "forced_letter", "show_scaled"} <= set(names):
                 failures.append("the cases' names: %s" % names)
-            if len(FAULTS) != 23:
-                failures.append("twenty-three faults: %d" % len(FAULTS))
+            if len(FAULTS) != 31:
+                failures.append("thirty-one faults: %d" % len(FAULTS))
     finally:
         os.environ.clear()
         os.environ.update(saved)

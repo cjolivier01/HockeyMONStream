@@ -27,6 +27,14 @@ What each program answers for itself is one table (FORMS, and ANSWERS for the th
 differences between the two, and nothing else is. A form whose answer by the launcher is its parser's, and
 is not held to one status here, says so (`either`).
 
+A second group is what the application would end a launch for itself, once it has started or holds the game:
+a benchmark without a time limit, a clip that ends at or before the launch's start or outlasts its time limit,
+a pace given as 1 or 0, the video converter by an option, a configuration that is not completed, a memory
+profile that is none, two tiles with another batch size, the sample application's tiled display, and a
+configuration root that links the program's own structural file from another directory. The launcher plays
+most of these too; it ends a benchmark of its own without a duration and a clip that does not fit before it
+claims the game, in the words both programs say of a clip.
+
 Three of the forms the start-up refuses in words that stood before this unit (a structural file of the
 launch's own; a preview and the sink that discards beside a named telemetry directory or a detector's
 interval): those are held to the words that stand, wherever they are in the line. The other three things
@@ -258,6 +266,8 @@ class Case:
 #   ("answers",)             the launcher's parser answers the word itself: its option table with status 0,
 #                            or that it knows no such option with status 1; it plays nothing
 #   ("named", WHAT, WRITE)   the one application's sentence, status 78, the game untouched
+#   ("like", WHAT, WRITE)    the same where WHAT ends in another library's words: the sentence begins with
+#                            WHAT and ends with WRITE
 #   ("stands", WORDS)        the same in words that stood before this unit, which hold WORDS
 Form = namedtuple("Form", "name make launcher one")
 
@@ -317,6 +327,10 @@ INTERVAL = ("a preview and the sink that discards beside a detector that passes 
             "(pipeline.primary-gie.interval with RENDER and FAKE)")
 RINK_MAP = ("the output's rink map by settings that do not resolve (Invalid output.rink-map size, position or "
             "pool-frames (2..32))")
+TIME_LIMIT = "write --time-limit=SECONDS"
+CLIP = "write a --clip-end-time behind the launch's start, and a --time-limit that covers the clip or none"
+ANOTHER_ROOT = ("named", "a configuration root whose ds_hockey_app_config.yaml is not this program's own "
+                         "(HM_CONFIG_ROOT)", "unset HM_CONFIG_ROOT, or name the root this program is installed with")
 
 
 def another_structural_file(case):
@@ -332,6 +346,23 @@ def another_root(case):
     root = case.root / "configs"
     if not root.exists():
         shutil.copytree(case.context.structural.parent, root)
+    return root
+
+
+def linked_root(case):
+    """A directory with a copy of the configuration's files and, for the structural file, a link to the
+    program's own: the same file, read from another directory."""
+    root = case.root / "linked-configs"
+    if not root.exists():
+        root.mkdir()
+        structural = case.context.structural
+        for path in sorted(structural.parent.iterdir()):
+            if path.name == structural.name:
+                (root / path.name).symlink_to(path.resolve(strict=True))
+            elif path.is_dir():
+                shutil.copytree(path, root / path.name)
+            else:
+                shutil.copyfile(path, root / path.name)
     return root
 
 
@@ -384,9 +415,56 @@ def forms():
               "take the key out of the settings: --stitching-calibration-only with --enable-sinks=RENDER shows the "
               "panorama")),
         Form("another_root", lambda case: made(case.line(), env={"HM_CONFIG_ROOT": str(another_root(case))}),
+             ("plays",), ANOTHER_ROOT),
+        Form("another_roots_link", lambda case: made(case.line(), env={"HM_CONFIG_ROOT": str(linked_root(case))}),
+             ("plays",), ANOTHER_ROOT),
+        # What the application ends a launch for itself. The launcher plays most of it, and ends a benchmark
+        # without a duration and a clip that does not fit before it claims the game.
+        Form("stitching_benchmark_without_a_limit",
+             lambda case: made(case.line("FAKE", "--benchmark-stitching-only", limit=None)), UNKNOWN,
+             ("named", "the stitching benchmark without a time limit (--benchmark-stitching-only)", TIME_LIMIT)),
+        Form("detection_benchmark_without_a_limit",
+             lambda case: made(case.line("FAKE", "--benchmark-detection", limit=None)),
+             ("parser", "A benchmark requires FAKE output and a finite video duration"),
+             ("named", "the detection benchmark without a time limit (--benchmark-detection)", TIME_LIMIT)),
+        Form("clip_before_its_start", lambda case: made(case.line("FAKE", clip_end(case.context.start, -1))),
+             ("parser", "--clip-end-time must be later than --start-time"),
+             ("named", "a clip both programs end a launch for (--clip-end-time must be later than --start-time)",
+              CLIP)),
+        Form("limit_shorter_than_the_clip",
+             lambda case: made(case.line("FAKE", clip_end(case.context.start, 2), limit="-t=1")),
+             ("parser", "--time-limit ends before --clip-end-time"),
+             ("named", "a clip both programs end a launch for (--time-limit ends before --clip-end-time)", CLIP)),
+        Form("pace_as_a_number", lambda case: made(case.line("FAKE", "--options=playback.realtime=0")), ("plays",),
+             ("like", "a pace the application does not read (playback.realtime: Invalid playback settings: ",
+              "): write playback.realtime as true or false")),
+        Form("converter_by_an_option",
+             lambda case: made(case.line("FAKE", "--options=runtime.video_converter=nvvideoconvert")), ("plays",),
+             ("named", "the video converter by an option of the line (--options=runtime.video_converter: Video "
+                       "converter selection must be set in YAML config files)",
+              "leave it out: this program has one converter, for both of the names a settings file can hold")),
+        Form("configuration_not_completed",
+             lambda case: made(case.line("FAKE", "--options=pipeline.application.complete-configuration=0")),
              ("plays",),
-             ("named", "a configuration root whose ds_hockey_app_config.yaml is not this program's own "
-                       "(HM_CONFIG_ROOT)", "unset HM_CONFIG_ROOT, or name the root this program is installed with")),
+             ("named", "a launch whose configuration is not completed (pipeline.application.complete-configuration "
+                       "is nought or not there)",
+              "leave the key as the bundled structural file has it, 1: without it the application reads no game, "
+              "neither its cameras nor its calibration")),
+        Form("memory_profile_that_is_none",
+             lambda case: made(case.line("FAKE", "--options=runtime.gpu_memory_profile=tiny")), ("plays",),
+             ("named", "a memory profile that is none (runtime.gpu_memory_profile must be auto, low, or standard "
+                       "(got 'tiny'))", "write auto, low or standard")),
+        Form("two_tiles_with_another_batch",
+             lambda case: made(case.line("FAKE", "--options=pipeline.primary-gie.tiled-inference.enable=1",
+                                         "--options=pipeline.primary-gie.batch-size=4", stage=True)), ("plays",),
+             ("named", "two tiles with a batch size that is not two (pipeline.primary-gie.batch-size=4: Two-tile "
+                       "inference requires primary-gie.batch-size=2)",
+              "write 2, or leave the batch size out: two tiles choose it")),
+        Form("tiled_display_switched_on",
+             lambda case: made(case.line("FAKE", "--options=pipeline.tiled-display.enable=1")), ("plays",),
+             ("named", "the sample application's tiled display (pipeline.tiled-display.enable=1)",
+              "leave it at 0, as the bundled structural file has it: this program plays one Program picture and has "
+              "no tiler")),
         Form("scaled_to_nought", lambda case: made(case.line("RENDER", "--show-scaled=0", stage=True), env=OFFSCREEN),
              ("plays",), ("named", "a window scaled to nought (--show-scaled=0)",
                           "write --enable-sinks=FAKE, which plays into no window")),
@@ -470,6 +548,11 @@ def form_case(context, form):
         assert not played, (form.name, "a refused launch played")
         if kind == "named":
             assert run.text == not_taken(answer[1], answer[2]), (form.name, "the one line of a form not taken", tail)
+        elif kind == "like":
+            begins = "The AMD application does not take " + answer[1]
+            ends = "%s (%s)\n" % (answer[2], START_UP)
+            assert run.text.startswith(begins) and run.text.endswith(ends) and run.text.count("\n") == 1, (
+                form.name, "the one line of a form not taken, around another library's words", tail)
         else:
             lines = run.text.splitlines()
             assert len(lines) == 1 and answer[1] in lines[0] and lines[0].endswith("(%s)" % START_UP), (

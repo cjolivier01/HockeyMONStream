@@ -20,8 +20,15 @@ launch's own, its own two benchmarks, the settings of any layer. Under its runne
 for `streaming` and refuses a word that names no runner. `-f` calibrates the game again. A scaled window is
 the panorama's line's alone, and its size is said in a record.
 
+The launcher ends two launches before it claims a game: a benchmark of its own without a duration, and a clip
+that ends at or before the launch's start or outlasts its time limit. The application's own stitching benchmark
+is no option of its table.
+
 The one application refuses each of those forms with one line and status 78, and reads nothing but the line,
-the environment and the settings for it. It plays under the runner's variable and says one line; it calibrates
+the environment and the settings for it. It also refuses what it would end a launch for itself: a benchmark
+without a time limit, a clip that does not fit, a pace given as 1 or 0, the video converter by an option, a
+configuration that is not completed, a memory profile that is none, two tiles with another batch size, and the
+sample application's tiled display on Program's line. It plays under the runner's variable and says one line; it calibrates
 for `-f`; and it shows the panorama's scaled window, whose size it says where the window is captured.
 
 A launch that plays says three pairs and its last record, and leaves the game as a playback leaves it.
@@ -172,8 +179,11 @@ def application_reads(words):
             held.setdefault("options", []).append(value)
         else:
             held[name] = value
-    if held.get("benchmark-detection") and "clip-end-time" in held and "time-limit" not in held:
-        raise Refused("a benchmark's duration by a clip's end (--clip-end-time)", "write --time-limit=SECONDS")
+    for flag, name in (("benchmark-detection", "detection"), ("benchmark-stitching-only", "stitching")):
+        if held.get(flag) and "time-limit" not in held:
+            if "clip-end-time" in held:
+                raise Refused("a benchmark's duration by a clip's end (--clip-end-time)", "write --time-limit=SECONDS")
+            raise Refused("the %s benchmark without a time limit (--%s)" % (name, flag), "write --time-limit=SECONDS")
     if "game-id" in held and "enable-sinks" in held and "enable-sources" not in held:
         raise Refused("a line that does not name its sources", "write --enable-sources=URI-MULTIPLE")
     return held
@@ -198,6 +208,8 @@ def launcher_reads(words):
         if word.startswith("--"):
             name, _, behind = word[2:].partition("=")
             given = "=" in word
+            if name == "benchmark-stitching-only":
+                turned_down("Unknown option --" + name)
             if name in FLAGS or LAUNCHERS.get(name) is False:
                 held[name] = True
                 continue
@@ -228,6 +240,31 @@ def launcher_reads(words):
     if "show-scaled" in held and not held.get("stitching-calibration-only"):
         turned_down("--show-scaled requires a nonnegative stitched-preview scale in calibration-only mode")
     return held
+
+
+def clip_refused(held):
+    """Why both programs end a launch for its clip, in the words both say, or nothing."""
+    if "clip-end-time" not in held:
+        return None
+    start, end = float(held.get("start-time", 0)), float(held["clip-end-time"])
+    if end <= start:
+        return "--clip-end-time must be later than --start-time"
+    if "time-limit" in held and float(held["time-limit"]) < end - start:
+        return "--time-limit ends before --clip-end-time"
+    return None
+
+
+def options_of(held):
+    """The line's options, key by key as the line writes them: of a key written twice, the first of a group
+    and the last group."""
+    named = {}
+    for group in held.get("options", []):
+        first = {}
+        for item in group.split(","):
+            key, _, value = item.partition("=")
+            first.setdefault(key, value)
+        named.update(first)
+    return named
 
 
 def settings():
@@ -278,6 +315,44 @@ def application_asks(held):
     if stage and rink_map.get("size", "compact") not in ("icon", "compact", "standard", "large"):
         raise Refused("the output's rink map by settings that do not resolve (Invalid output.rink-map size, position "
                       "or pool-frames (2..32))", "correct output.rink-map: the application resolves it for this line too")
+    clip = clip_refused(held)
+    if clip:
+        raise Refused("a clip both programs end a launch for (%s)" % clip,
+                      "write a --clip-end-time behind the launch's start, and a --time-limit that covers the clip or "
+                      "none")
+    named = options_of(held)
+    if named.get("playback.realtime") in ("0", "1"):
+        raise Refused("a pace the application does not read (playback.realtime: Invalid playback settings: bad "
+                      "conversion)", "write playback.realtime as true or false")
+    for key in named:
+        if key.replace("-", "_") in ("runtime.video_converter", "pipeline.application.video_converter"):
+            raise Refused("the video converter by an option of the line (--options=%s: Video converter selection "
+                          "must be set in YAML config files)" % key,
+                          "leave it out: this program has one converter, for both of the names a settings file can "
+                          "hold")
+    if named.get("pipeline.application.complete-configuration") == "0":
+        raise Refused("a launch whose configuration is not completed (pipeline.application.complete-configuration "
+                      "is nought or not there)",
+                      "leave the key as the bundled structural file has it, 1: without it the application reads no "
+                      "game, neither its cameras nor its calibration")
+    for key in ("runtime.gpu-memory-profile", "runtime.gpu_memory_profile"):
+        if key in named:
+            profile = named[key].lower().replace("_", "-")
+            profile = {"low-memory": "low", "full": "standard", "normal": "standard"}.get(profile, profile)
+            if profile not in ("auto", "low", "standard"):
+                raise Refused("a memory profile that is none (runtime.gpu_memory_profile must be auto, low, or "
+                              "standard (got '%s'))" % profile, "write auto, low or standard")
+            break
+    batch = named.get("pipeline.primary-gie.batch-size")
+    if named.get("pipeline.primary-gie.tiled-inference.enable") == "1" and batch is not None and batch != "2":
+        raise Refused("two tiles with a batch size that is not two (pipeline.primary-gie.batch-size=%s: Two-tile "
+                      "inference requires primary-gie.batch-size=2)" % batch,
+                      "write 2, or leave the batch size out: two tiles choose it")
+    display = named.get("pipeline.tiled-display.enable")
+    if not stage and display is not None and display != "0":
+        raise Refused("the sample application's tiled display (pipeline.tiled-display.enable=%s)" % display,
+                      "leave it at 0, as the bundled structural file has it: this program plays one Program picture "
+                      "and has no tiler")
     if not stage and sinks == {"RENDER", "FAKE"} and any(
             option.startswith("pipeline.primary-gie.interval=") and not option.endswith("=0")
             for option in held.get("options", [])):
@@ -319,7 +394,7 @@ def plays(held, game):
             size = (size[0] + 1, size[1])
         if not APPLICATION:
             say("HSTREAM_AMD_STITCHED_PREVIEW width=%d height=%d" % size)
-    if held.get("benchmark-stitching") or held.get("benchmark-detection"):
+    if held.get("benchmark-stitching") or held.get("benchmark-detection") or held.get("benchmark-stitching-only"):
         say("HSTREAM_BENCHMARK frames=3")
     else:
         for pair in range(3):
@@ -373,6 +448,14 @@ def main():
         return 1
     if FAULT == "refuses_its_letter" and "-o" in words:
         say("hstream-cli: INVALID_ARGUMENT: Unknown option -o")
+        return 1
+    if held.get("benchmark-detection") and "time-limit" not in held and "clip-end-time" not in held and (
+            FAULT != "benchmarks_without_a_duration"):
+        say("hstream-cli: INVALID_ARGUMENT: A benchmark requires FAKE output and a finite video duration")
+        return 1
+    clip = clip_refused(held)
+    if clip and FAULT != "takes_any_clip":
+        say("hstream-cli: INVALID_ARGUMENT: " + clip)
         return 1
     if runner not in ("", "default", "streaming") and FAULT != "takes_any_runner":
         say("hstream-cli: INVALID_ARGUMENT: %s is default or streaming" % RUNNER)
