@@ -25,7 +25,9 @@
 // The map is loaded once for a build of an instance's sinks, on the thread that builds the graph, where the
 // launcher loads its own: when the sinks are made, before anything flows. A map that cannot be loaded is no
 // error: the launch says so in one line and its archives are written without the map, as the launcher's and
-// NVIDIA's are.
+// NVIDIA's are. Where the same launch also draws the desktop's preview map, the preview's side takes this map
+// from the sinks' element and loads none of its own (ArchiveRinkMapOf, unit 31e), as the launcher hands its
+// archives' map to its preview: the launch loads the game's map once.
 //
 // The players on the map are the ones the play tracker freezes on each frame while its players bit is set.
 // The application's own second function, hm::InstallOutputRinkMap (OutputRinkMap.h), does what that takes:
@@ -86,9 +88,9 @@ using RinkMapInstall = std::function<absl::Status(const hm::rink_map::Configurat
 // of the stage holds the address.
 RinkMapInstall TheRinkMapInstall(const void* member);
 
-// Keeps the launch's map with the element of its sinks, for the install: with the element, and forgotten
-// with it. Nothing is kept for no element and for no map. `device` is the launch's. Says whether a map was
-// kept.
+// Keeps the launch's map with the element of its sinks, for the install and for whoever else draws the
+// game's map in the same launch: with the element, and forgotten with it. Nothing is kept for no element and
+// for no map. `device` is the launch's. Says whether a map was kept.
 bool KeepArchiveRinkMap(
     GstElement* sinks,
     const std::shared_ptr<const ArchiveRinkMap>& map,
@@ -99,5 +101,11 @@ bool KeepArchiveRinkMap(
 // a bin. True where there was nothing to install, where it was installed, and where it had been. False
 // where the install failed: the failure is an error of the element's, said here, and the bin does not go up.
 bool InstallArchiveRinkMap(GstElement* sinks);
+
+// The map that was kept with the element of an instance's sinks: for another drawer of the game's map in the
+// same launch, the desktop's preview map (Preview.cpp, unit 31e), which takes this one where there is one and
+// loads none of its own, as the AMD launcher hands its archives' map to its preview. Nothing for an element
+// that keeps none.
+std::shared_ptr<const hm::stitching::PlaybackRinkMap> ArchiveRinkMapOf(GstElement* sinks);
 
 } // namespace hm::application::amd

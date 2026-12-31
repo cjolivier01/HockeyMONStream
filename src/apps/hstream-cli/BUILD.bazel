@@ -633,6 +633,8 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/DetectorInterval.h",
     "amd_sides/ArchiveBitrate.h",
     "amd_sides/SettingsBesideAPreview.h",
+    "amd_sides/DetectionBenchmark.h",
+    "amd_sides/BenchmarkLaunch.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -1378,6 +1380,98 @@ cc_test(
     ] + HSTREAM_CLI_ONE_DEPS,
 )
 
+# The detection benchmark's answers (docs/gpu-backend-one-application-plan.md, unit 31c): the record's
+# words for each inference file the configuration's package exports, tiled and not, what the reading
+# refuses, the record's line, and the count for the benchmark's last record: once an element, the
+# detector's component alone. The detector is an element of GStreamer's own: no GPU.
+cc_test(
+    name = "amd_detection_benchmark_test",
+    size = "small",
+    srcs = ["amd_sides/DetectionBenchmarkTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:baseline.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8_hockey.yaml",
+        "//configs:config_infer_yolov8_hockey_bf16.yaml",
+        "//configs:config_infer_yolov8_hockey_fp16.yaml",
+        "//configs:config_infer_yolov8_hockey_int8.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles_bf16.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles_fp16.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles_int8.yaml",
+        "//configs:config_infer_yolov8s_hockey.yaml",
+        "//configs:config_infer_yolov8s_hockey_bf16.yaml",
+        "//configs:config_infer_yolov8s_hockey_fp16.yaml",
+        "//configs:config_infer_yolov8s_hockey_int8.yaml",
+        "//configs:config_infer_yolov8s_hockey_roles.yaml",
+        "//configs:config_infer_yolov8s_hockey_roles_bf16.yaml",
+        "//configs:config_infer_yolov8s_hockey_roles_fp16.yaml",
+        "//configs:config_infer_yolov8s_hockey_roles_int8.yaml",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The decode benchmark by the one application on AMD (unit 31c): the benchmark's own hardware test
+# (benchmark/DecodeBenchmarkTest.py, as //src/apps/hstream-cli/benchmark:decode_benchmark_test runs it for
+# the AMD launcher) against hstream-cli-one, whose start-up finishes the benchmark as the launcher's main
+# does. The launcher's stitching benchmark, whose bounds that test also holds for an AMD launcher, is no
+# option of the application's and is left out (`one`). Run it on AMD hardware.
+py_test(
+    name = "decode_benchmark_one_test",
+    timeout = "moderate",
+    srcs = ["//src/apps/hstream-cli/benchmark:DecodeBenchmarkTest.py"],
+    args = [
+        "$(location :hstream-cli-one)",
+        "$(location //configs:baseline.yaml)",
+        "one",
+    ],
+    data = [
+        ":hstream-cli-one",
+        "//configs:baseline.yaml",
+    ],
+    env_inherit = [
+        "HOME",
+        "PATH",
+    ],
+    main = "//src/apps/hstream-cli/benchmark:DecodeBenchmarkTest.py",
+    tags = [
+        "manual",
+        "gpu",
+        "local",
+        "amd-only",
+    ],
+    target_compatible_with = AMD_ONLY,
+)
+
+# What the start-up does and says for a benchmark in the AMD launcher's words, read from both sources
+# (unit 31c): the statements it finishes the decode benchmark with and its handler of GLib's log, token by
+# token against the launcher's main, the file of the VA plugin it hands that benchmark, and the three
+# sentences it refuses a detection benchmark with, each a string of the launcher's source. It reads four
+# files and runs nothing.
+py_test(
+    name = "amd_benchmark_text_test",
+    size = "small",
+    srcs = ["amd_sides/BenchmarkTextTest.py"],
+    args = [
+        "$(location AmdPipelineApp.cpp)",
+        "$(location amd_sides/BenchmarkLaunch.cpp)",
+        "$(location amd_sides/BenchmarkLaunch.h)",
+        "$(location amd_sides/Startup.cpp)",
+    ],
+    data = [
+        "AmdPipelineApp.cpp",
+        "amd_sides/BenchmarkLaunch.cpp",
+        "amd_sides/BenchmarkLaunch.h",
+        "amd_sides/Startup.cpp",
+    ],
+    main = "amd_sides/BenchmarkTextTest.py",
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
 # What the start-up reads of a launch that has to do with a recording, on a game of the test's own: the
 # structural file a line names, a replay and a planned camera, what the AMD launcher's resolver says a
 # launch records for each kind of launch, a managed run's manifest, each refusal by its words, and model
@@ -1473,9 +1567,11 @@ cc_test(
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
-# What a line with the render sink is refused of the unit's four settings (amd_sides/SettingsBesideAPreview.h),
-# on a game of the test's own: each of the four by its words, what is passed over, which of two is said, what
-# the launcher's resolvers refuse in their words, and that the reading makes nothing. No GPU is asked.
+# What a line with the render sink and the sink that discards is refused of unit 31b's settings
+# (amd_sides/SettingsBesideAPreview.h), on a game of the test's own: a framed camera and a detector's interval,
+# each by its words, whichever layer of settings names it; that a preview alone or beside archives is refused
+# none of the four; what is passed over, which of two is said, what the launcher's resolver refuses in its
+# words, and that the reading makes nothing. No GPU is asked.
 cc_test(
     name = "amd_settings_beside_a_preview_test",
     size = "small",
@@ -1631,6 +1727,142 @@ py_test(
     args = ["--settings"],
     data = ["//src/libs/recording:schema.sql"],
     main = "AmdRestCaseTest.py",
+)
+
+# The recording cases beside a preview (AmdRestPreviewCases.py): the same launches with the render sink on
+# their line, as the desktop's Play makes them: a recording the launch makes, a replay in either mode and at
+# the source's pace, a replay that is stopped and one that is paused, a planned camera, a replay of a
+# recording that ends before the cameras do, a desktop's launch whose recording is switched off, the managed
+# runs (for the telemetry alone, into the 4K copy, a recorded game played again), runs that are stopped at the
+# source's pace, a seek sent into a replay and into a run that records, and a recording beside a preview and
+# the sink that discards. They are built from the recording cases' helpers and the preview cases' words. By
+# the AMD launcher asked for the shared graph. Every preview draws into no window and plays to a device that
+# plays nothing; a case can be named as an argument of the test's own.
+HSTREAM_AMD_REST_PREVIEW_SRCS = HSTREAM_AMD_REST_SRCS + [
+    "AmdPreviewCases.py",
+    "AmdRestPreviewCases.py",
+]
+
+py_test(
+    name = "amd_rest_preview_lifecycle_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_REST_PREVIEW_SRCS,
+    args = [
+        "$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestPreviewCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role, with the launcher beside it:
+# both programs replay the launcher's recording beside their previews, and the two replays have to be the
+# same to the bit; under the finalizer the two published archives have to be the same as well, by the
+# archive comparer, for a recorded game played again and, under one compiled detector, for a run that detects.
+py_test(
+    name = "amd_rest_preview_one_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_REST_PREVIEW_SRCS,
+    args = [
+        "$(location :hstream-cli-one)",
+        "--one",
+        "--launcher=$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestPreviewCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves against the stand-in program, which shows a preview's records and takes what a run
+# is told from its input, and against the same program doing one thing wrong: no GPU, no game and no backend.
+# A paced launch of the stand-in takes its pairs' own time and every play starts programs, so the twin takes
+# several times as long on a host that is busy with other work as on one at rest: no limit of time ends it.
+py_test(
+    name = "amd_rest_preview_case_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_REST_PREVIEW_SRCS + [
+        "AmdRestCaseTest.py",
+        "AmdRestPreviewCaseTest.py",
+        "AmdRestStandIn.py",
+    ],
+    data = ["//src/libs/recording:schema.sql"],
+    main = "AmdRestPreviewCaseTest.py",
+)
+
+# The settings' cases beside a preview, which the same script plays with `--settings`: each of the settings'
+# seven with the render sink on every line of it (the rink map on the archives of a launch and of a managed
+# run, a game whose map is gone, a camera framed by the rink map, a detector that passes frames by, an archive
+# at the launcher's own bitrate key), a launch with the map on its archive and the desktop's map on its
+# preview, whose loads of the game's map are counted, a preview that stands alone beside a recording, framed
+# and with an interval, and the two beside a preview and the sink that discards. They have rules of their own,
+# by role, so that each set stands inside its own rule's time. Every case plays a private copy of the game,
+# which has to have a reviewed rink map, and the host has to have Hugin's `pano_trafo`. First by the AMD
+# launcher asked for the shared graph.
+py_test(
+    name = "amd_rest_preview_settings_lifecycle_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_REST_PREVIEW_SRCS,
+    args = [
+        "$(location :hstream-cli)",
+        "--settings",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestPreviewCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same by the one application (`hstream-cli-one`) with the launcher beside it: each launch is made by both
+# programs under one compiled detector and at the same bitrates, the application's archives are held to the
+# launcher's by the archive comparer and its recordings to the launcher's to the bit, and each program's loads
+# of the game's map are counted.
+py_test(
+    name = "amd_rest_preview_settings_one_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_REST_PREVIEW_SRCS,
+    args = [
+        "$(location :hstream-cli-one)",
+        "--one",
+        "--settings",
+        "--launcher=$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--plan=$(location //src/libs/recording:look_ahead_camera_plan)",
+        "--probe=$(location //src/libs/media:clip_probe)",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one"] + HSTREAM_AMD_REST_TOOLS,
+    env_inherit = HSTREAM_AMD_REST_ENV,
+    main = "AmdRestPreviewCases.py",
+    tags = ["manual", "local", "gpu", "amd-only"],
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases against the stand-in program, as amd_rest_preview_case_test holds the recordings' cases beside a
+# preview: no GPU, no game and no backend, and no limit of time either.
+py_test(
+    name = "amd_rest_preview_settings_case_test",
+    timeout = "eternal",
+    srcs = HSTREAM_AMD_REST_PREVIEW_SRCS + [
+        "AmdRestCaseTest.py",
+        "AmdRestPreviewCaseTest.py",
+        "AmdRestStandIn.py",
+    ],
+    args = ["--settings"],
+    data = ["//src/libs/recording:schema.sql"],
+    main = "AmdRestPreviewCaseTest.py",
 )
 
 cc_test(
@@ -3117,7 +3349,7 @@ py_test(
 
 # The same selections by the one application (`hstream-cli-one`), in its own role: what both programs are
 # held to alike, and for each answer that is the launcher's own, what the application says in its place
-# (the test's table). The run under a window's sink is the preview's unit's.
+# (the test's table). The run under a window's sink is played by both.
 py_test(
     name = "amd_managed_telemetry_one_test",
     srcs = ["AmdManagedTelemetryTest.py", "AmdProgramLifecycleTest.py"],
