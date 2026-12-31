@@ -2819,23 +2819,41 @@ cropper's (`stitching/ScoreboardSelector`), and its page is answered over
 HTTP on the loopback address. What the AMD sides add is two things: what the
 start-up asks before the game is claimed, and one refusal of a seek.
 
-**Before the claim** (`amd_sides/ScoreboardLaunch.h`). A launch whose board
-has corners, the game's saved ones or a layer's, asks nobody and is opened. A
-launch that draws or reads a board at corners nobody has chosen is opened
-where an operator can answer: the cropper asks at Program's first picture.
-With nobody to ask, the cropper saves the four zeros that switch the board off
-(`HM_NO_SCOREBOARD=1`) or asks nobody and saves nothing (a detached run,
-`HSTREAM_PROGRAM_BATCH=1`), and both are played. Two launches would end at
-that picture, behind the claim, and are refused by name instead: a reading
-layout in use with either variable, in the cropper's sentence, and a bind host
-the selector turns down (`HM_SCOREBOARD_BIND_HOST`, with
-`HM_SCOREBOARD_ALLOW_REMOTE` and `HM_SCOREBOARD_PUBLIC_HOST`), in the
+**Before the claim** (`amd_sides/ScoreboardLaunch.h`). What a launch does at
+its first picture is what its cropper finds. The configurator hands the
+cropper a launch's corners where they are four points that are not all
+nought, the game's saved ones or a layer's: such a launch asks nobody and is
+opened. For a null and for the four zeros, whichever layer they are of, it
+hands none, and the cropper reads the game's own file: four points there are
+drawn at, the zeros there switch the board off, and a file with neither is
+asked for. A launch that draws or reads a board whose cropper would find no
+corners is opened where an operator can answer: the cropper asks at Program's
+first picture. With nobody to ask, the cropper saves the four zeros that
+switch the board off (`HM_NO_SCOREBOARD=1`) or asks nobody and saves nothing
+(a detached run, `HSTREAM_PROGRAM_BATCH=1`), and both are played. Two
+launches would end at that picture, behind the claim, and are refused by name
+instead: a reading layout in use with either variable, in the cropper's
+sentence, and a bind host the selector turns down (`HM_SCOREBOARD_BIND_HOST`,
+with `HM_SCOREBOARD_ALLOW_REMOTE` and `HM_SCOREBOARD_PUBLIC_HOST`), in the
 selector's. A launch that makes the game's alignment is asked the same of the
 launch without the corners the game has saved: the configurator retires them
 with the stitched output they were chosen on, and Program then asks at its
 first picture. That page behind a calibration is played into the sink that
 discards; where the launch writes an archive or shows a preview it stays
-refused by name. The board's own camera stays refused on every line.
+refused by name. The start-up also reads what the application's configurator
+reads of the camera's settings on every line in no handler, the camera's
+switch (`rink.scoreboard.camera.enabled`) as a boolean and, with the layout's
+variable, the layout preview's size
+(`rink.scoreboard.camera.preview_max_dimension`) as a whole number, and
+refuses by name a value that does not read: behind the claim it would end the
+process with the game left claimed. What else the configurator's mapping
+refuses of a scoreboard's settings (a size that is no scalar, a scale that is
+not positive, a position it does not know, a flip that is no boolean, corners
+that are not four points of whole numbers) it refuses in order once the game
+is claimed; where the board is drawn or read the launcher's resolvers refuse
+such a setting first, before the claim. The board's own camera stays refused
+on every line of Program's; the panorama's line, which draws and reads no
+board, is opened with the camera's switch on.
 
 **The layout's frame.** With `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` the
 application pauses its pipeline at a pause of the process and keeps the board
@@ -2843,7 +2861,11 @@ of the picture its preview presents (`frame.json`, `frame.png`), and takes a
 layout the editor writes there at the resume. The start-up keeps the variable
 on a line it sees play, Program's or the panorama's, where its value is an
 absolute path of a directory. Any other value is refused by name, though the
-application would take one that does not begin with `/` for no request; a
+application would take one that does not begin with `/` for no request. The
+application's own test of the directory, where it publishes a frame, is the
+stricter one: it follows no link and wants the user's own directory with no
+bit for anybody else, so a launch whose variable names a link, another user's
+directory or one that others may enter is opened, pauses, and keeps no frame; a
 launch the start-up sees calibrate is refused too, and a benchmark's line, a
 player scan's and a materialization's with the variable are no line.
 
@@ -2862,7 +2884,14 @@ window, one picture's time and longer where the cropper saves a snapshot
 first, is taken and meets the page.
 
 **Where the two programs answer differently.** Each is a change of AMD
-behaviour at the cutover.
+behaviour at the cutover. Both programs' launches show the seek while a
+selection is pending, the setting while the page is open, the restart's
+record, the pause with the layout's variable, the overlay that names another
+output, the launch that would end at its first picture, the Stop with the page
+open into an archive, an overlay's zeros over a game with corners and the
+mapping's refusal of a scale; the other rows hold the application's answer by
+the code, and the launcher's refusal of the footer's commands is its default
+runner's, which the scoreboard's cases do not launch.
 
 | | The AMD launcher's shared graph | `hstream-cli-one` |
 | --- | --- | --- |
@@ -2875,14 +2904,19 @@ behaviour at the cutover.
 | Corners by an overlay that names another stitched output | refused: `belongs to another stitched output` | no such check: the game's saved name decides |
 | The footer's two commands in a run that needs no selector | the default runner refuses both | taken in every run |
 | A launch that would end at its first picture | plays to that picture and ends there, with status 1 | refused before the claim with status 78, in the same sentence |
-| A Stop with the page open in a run that writes | drains | the pairs behind the cropper have the application's five seconds |
+| The four zeros for the corners by an overlay or by the account's settings | handed to the cropper: the board is off and nobody is asked | the cropper is handed none and reads the game's own file: the game's board over a game with corners; a page at the first picture over a game without, or the refusal before the claim of a launch that page would end |
+| A setting the configurator's mapping refuses of every scoreboard, on a launch whose board is neither drawn nor read (a scale that is not positive; a size, a position, a flip or corners that do not read) | not asked: the launch plays | ends once the game is claimed, with the mapping's status and sentence and the claim given back; corners with a fraction or as one scalar in the canonical key differ so for a board in use too |
+| A first picture's page into archives alone, on a card that is no APU's graphics | reads its commands while the page is open | runs no main loop until the page is answered: no command is read; an interrupt ends the launch as cancelled where the picture reaches the archive's sink within five seconds, and otherwise ends the process with status 130 and the game left claimed |
+| A Stop with the page open in a run that writes | drains | the pairs behind the cropper have the application's five seconds: in the case's launches the archive was whole and the last record said 0.73 s behind the Stop on the Radeon RX 9060 XT and 0.79 s behind it on the Radeon 780M |
 
 `amd_scoreboard_cases_test` plays the cases on a Radeon with the launcher
 asked for its shared graph, and `amd_scoreboard_cases_one_test` with
 `hstream-cli-one` and the launcher beside it (both manual): the forms, the
 generated graphic at saved corners, the panorama's line with a layout in use,
-the selector at a first picture and on request, the unattended launches, the
-page behind a calibration, and the layout's frame on each set of sinks. The
+a setting the configurator refuses of a hidden board, the selector at a first
+picture and on request, a Stop with the page open into an archive, the
+unattended launches, the page behind a calibration, and the layout's frame on
+each set of sinks. The
 selector's page is answered over HTTP: no display and no browser. The
 proposal's model is named by `HM_SCOREBOARD_ONNX_MODEL`, so that a launch
 with a home of its own fetches none. `amd_scoreboard_case_test` holds the
