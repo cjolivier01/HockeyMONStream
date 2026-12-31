@@ -490,8 +490,9 @@ void TheSwitch(const Tree& tree) {
     }
     // By the account's settings, a layer under the launch's own too.
     Save(tree, "");
-    YAML::Node account;
+    YAML::Node account(YAML::NodeType::Map);
     Set(account, other, "0");
+    Expect(account["pipeline"].IsMap(), "the test's account names the key");
     Write(tree.home / ".hstream" / "hstream.yaml", account);
     Expect(asked(Program()) == words, std::string(other) + " in the account's settings: " + Text(asked(Program())));
     Write(tree.home / ".hstream" / "hstream.yaml", YAML::Load("rink: {camera: {zoom_in_aggressiveness: 37}}"));
