@@ -121,7 +121,9 @@ constexpr bool SaysTheEnd(Record record) {
 // graph replaces: such a thing is read at its first use. No launch the start-up sees calibrate comes here
 // with an archive, a preview or the stitched monitor: the start-up refuses an output on a kept graph by
 // name, because the stitched ones end such a launch at their first picture (CalibrationLaunch.h,
-// OutputsOnAGraphTheCalibrationKeeps). What comes here so is a game that only the configurator finds stale.
+// OutputsOnAGraphTheCalibrationKeeps). What comes here so is a game that only the configurator finds stale,
+// and a launch whose mask of a selected time a layer below the line switches off at the stitcher
+// (`calibrate-field-mask`): the start-up sees passes there, and the application calibrates in the line's graph.
 struct Outputs {
   // The outputs take pictures. False: every one is closed.
   bool open = true;

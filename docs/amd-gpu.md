@@ -2786,7 +2786,8 @@ all of this holds:
   line's `--stitch-frame-time`; else the launch's own option; else the one
   the saved calibration's claim is bound to, which the application's
   configurator writes over the settings when it loads the game; else the
-  settings'.
+  settings'. A calibration that is pending under its claim is resumed at
+  that reference too, whatever a layer below the game names.
 
 A kept graph is made before its stitcher has its canvas. The stitcher says
 its caps twice, with the cameras' size and then with the canvas's, and the
@@ -2802,7 +2803,12 @@ launch reached on such a graph. The same line at the source's pace, from a
 later start or with another reference is made again and plays. A game that
 only the configurator finds stale is not seen by the start-up: on a graph
 the application keeps its outputs open behind the calibration, and a
-stitched output ends the launch as told, with the game calibrated.
+stitched output ends the launch as told, with the game calibrated. One more
+launch comes there so: where a layer below the line sets the stitcher's own
+`calibrate-field-mask` to 0 and a mask of a selected time is owed, the
+start-up sees passes and the application calibrates in the line's graph,
+which it keeps where the launch is unpaced and from the recording's
+beginning.
 
 What differs from the launcher's calibration of the same line, and is kept:
 

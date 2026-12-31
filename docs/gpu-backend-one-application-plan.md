@@ -31020,9 +31020,13 @@ plays into its outputs. The launcher's output holds a surface to its caps
 (`program/VaProgramBridge.cpp`, 198 to 204: `Program surface disagrees with
 its negotiated caps`), so the stitched monitor and the stitched archive end
 such a launch at their first picture, with status 13, behind the
-calibration it made. Both were launched and ended so. Program's own
-outputs, whose caps are of Program's size from the start, no launch reached:
-the stitched archive ended that launch first.
+calibration it made. Both were launched on a new game, whose kept graph made
+the alignment, and ended so. Of a kept graph whose alignment stands (a mask
+of the first frame that is owed, a completion a desktop asks for) no launch
+shows the second caps: there the refusal goes by the application's own rule
+for the graph it keeps. Program's own outputs, whose caps are of Program's
+size from the start, no launch reached: the stitched archive ended that
+launch first.
 
 The demux is a plugin the AMD launcher loads too and no side of a seam, so
 it is not changed here. The start-up refuses the launch before the game is
@@ -31049,15 +31053,24 @@ these, all four together:
   configurator writes over the settings when it loads the game
   (`Configurator::load_config`, `checked_stitch_frame_reference`); else the
   settings'. `ReferenceAsConfigured` reads it in that order, for this
-  question and for unit 30a's question of where a calibration's frames are.
+  question and for two of unit 30a's: where a calibration's frames are, and
+  what the saved calibration binds a launch to
+  (`SavedCalibrationBindsAnother`), so that a calibration pending under its
+  claim is resumed at the claim's reference whatever a layer below the game
+  names. The library's checked reader refuses a game whose own reference is
+  another time than its claim's; the configurator then ends every launch of
+  the game where it loads it, and the start-up says the reader's sentence
+  first.
 
-So an unpaced Play or an exported job from time zero of a game that is still
+So an unpaced Play or a managed run from time zero of a game that is still
 to be calibrated in the launch's own graph, with an archive, a preview or
-the monitor. Paced, from a later start or with another reference the
-application makes the graph again, and the line goes on. The three facts are
-read as the application reads them, and one that does not read opens
-nothing. The AMD launcher calibrates such a line in passes of its own and
-plays it.
+the monitor. The managed run is Program's line under a manifest, as the clip
+test launches it: an exported job's own word, `--encode-job`, is none the
+start-up reads, and a line with it is refused as a launch. Paced, from a
+later start or with another reference the application makes the graph
+again, and the line goes on. The three facts are read as the application
+reads them, and one that does not read opens nothing. The AMD launcher
+calibrates such a line in passes of its own and plays it.
 
 **What the start-up opens, and what it refuses.** Each line is Program's or
 the panorama's with the outputs named; "30a" says what stood before.
@@ -31113,23 +31126,32 @@ restart was complete.
 **What NVIDIA shows that AMD does not.** On NVIDIA Program's and a camera's
 channel can show pictures of the graph that is retired. On AMD every channel
 of that graph is published and shows nothing; the first picture a channel
-says is the second graph's.
+says is the second graph's. A mute sent while the retired graph stands is
+answered by its closed channel and is not carried to the graph that replaces
+it, which has the mute the launch began with; by reading, the application
+keeps no mute across a graph it makes again on NVIDIA either.
 
 **How it was checked.**
 
 - *Without a device.* The package's device-free set, 90 rules, passes whole.
-  Of it `amd_calibration_record_test` holds the rule over the record;
-  `amd_archive_sinks_test`, `amd_archive_launch_test` and
-  `amd_panorama_copy_test` a closed bin, a closed launch and the copy
-  prepared once; `amd_preview_outputs_test` the mask read for the output the
-  game has saved; `amd_playing_sides_test` a closed build and the build that
-  replaces it on one context, and every line the start-up opens or refuses
-  under outputs, under the monitor and in a managed run;
-  `amd_calibration_launch_test` the table, the question of a kept graph (an
-  output or none, a calibration in its own graph, in passes or none, the
-  line's and the settings' pace, start and reference), the replay's sentence
-  and the statements; `amd_rink_framing_launch_test` framing over a new
-  alignment; `one_application_launch_test` the two built programs.
+  Of it `amd_calibration_record_test` holds the rule over the record, a
+  record without a line in it among them; `amd_archive_sinks_test`,
+  `amd_archive_launch_test` and `amd_panorama_copy_test` a closed bin, a
+  closed launch and the copy prepared once; `amd_preview_outputs_test` the
+  mask read for the output the game has saved, and none kept under the name
+  of an output whose mask does not validate; `amd_playing_sides_test` a
+  closed build, with a camera's channel in no graph and nothing put behind
+  the retired graph's cameras, the build that replaces it on one context, a
+  first open build whose selected channel owes nothing, and every line the
+  start-up opens or refuses under outputs, under the monitor and in a
+  managed run; `amd_calibration_launch_test` the table, the question of a
+  kept graph (an output or none, a calibration in its own graph, in passes
+  or none, the line's and the settings' pace, start and reference, and a
+  claim's reference against the layers' with the application's own
+  configurator loaded beside it), what a saved claim binds at that
+  reference, the replay's sentence and the statements;
+  `amd_rink_framing_launch_test` framing over a new alignment;
+  `one_application_launch_test` the two built programs.
 - *The twin.* `amd_calibration_case_test` plays the cases against a stand-in
   that answers as each program does, and against the same stand-in doing one
   thing wrong: a retired graph that writes or shows, an archive that is
@@ -31176,6 +31198,20 @@ says is the second graph's.
   made, and the stitched monitor or the stitched archive then ends the
   launch at its first picture. The game is left calibrated. Program's own
   outputs on such a graph no launch has reached.
+- One more game comes to the sides so, by unit 30a's sight, which this unit
+  does not change: the start-up takes Program's line to make its mask in
+  passes by the mask's time alone, and the application also reads the
+  stitcher's own `calibrate-field-mask` of any layer. Where a layer below
+  the line sets that property to 0 and a mask of a selected time is owed,
+  the start-up sees passes and the application calibrates in the line's
+  graph: unpaced and from the recording's beginning it keeps that graph,
+  with its outputs open, as above. Before this unit the sinks' side refused
+  an output on such a graph by name, behind the claim.
+- A managed run for the telemetry alone that calibrates is opened, whether
+  the application keeps its graph or makes it again, and no launch played
+  it. The nearest launches are the managed run with its recording on whose
+  graph is retired (above) and unit 30a's kept graph into the sink that
+  discards.
 - The cases were played on one Radeon, the RX 9060 XT. No launch of this
   unit ran on the Radeon 780M.
 - The channel's answer on the second graph is held at the launch by its one

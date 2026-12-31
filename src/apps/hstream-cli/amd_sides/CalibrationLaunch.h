@@ -740,7 +740,9 @@ std::optional<std::string> CalibrationOfALaterPart(
 // is read, and is one for which the application makes the graph again, opens the line.
 //
 // What the start-up does not see calibrate is not asked: a game only the configurator finds stale reaches
-// the sides on a kept graph with its outputs open (CalibrationRecord.h).
+// the sides on a kept graph with its outputs open (CalibrationRecord.h). So does a launch that the start-up
+// sees calibrate in passes and the application calibrates in the line's graph: a mask of a selected time
+// that is owed, where a layer below the line sets the stitcher's own `calibrate-field-mask` to 0.
 // `writes_or_shows` says that the line has an archive or a render sink.
 std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
     const ProgramLaunch& launch,
