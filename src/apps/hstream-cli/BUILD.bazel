@@ -1327,7 +1327,8 @@ cc_test(
 
 # The pause, property, tone and progress cases of the lifecycle list (AmdPauseCommandCases.py), by the AMD
 # launcher asked for the shared graph: a run paused as its desktop pauses it, before its first pair, for
-# longer than an operation's timeout, twice, and at its end; the desktop's property commands, its player
+# longer than an operation's timeout, twice, and at its end; the pause key in mid-run, and between the ends
+# of two branches of a run that plays to the recording's end; the desktop's property commands, its player
 # drawing and its Pipeline tab; an exposure sent to a running graph; the playback records and the terminal
 # screen. Every case plays a private copy of the game.
 py_test(
@@ -3796,9 +3797,10 @@ cc_test(
 # The preview cases of the lifecycle list (AmdPreviewCases.py), by the AMD launcher asked for the shared
 # graph: the desktop's protocol with its channels, layers, pause, seek and mute; a paced run with sound
 # through two pauses, and one held to the source's pace; the desktop's rink map; a run started with no
-# channel shown; a window without channels; and a paced preview's sound, picture by picture, with an
-# archive beside it. Every preview draws into no window and plays to a device that plays nothing; every
-# case plays a private copy of the game.
+# channel shown; a window without channels; a paced preview's sound, picture by picture, with an archive
+# beside it; and the pause key between the end of the sink that discards and the preview's own. Every
+# preview draws into no window and plays to a device that plays nothing; every case plays a private copy of
+# the game.
 py_test(
     name = "amd_preview_lifecycle_test",
     srcs = ["AmdPauseCommandCases.py", "AmdPreviewCases.py", "AmdProgramLifecycleTest.py"],
@@ -3872,9 +3874,10 @@ py_test(
 # launcher: `--stitching-calibration-only` with the render sink. A window of the launch's own; the desktop's
 # channels over the stitched monitor and the cameras, with the layers, the mute, a pause and four captures; a
 # run at normal speed with sound, refused where it plays ahead of its source; the process's pause; the keys
-# that pause a pipeline; the sink that discards beside the window; the desktop's seek check; and the
-# desktop's Rink checkbox, which brings no map. Every preview draws into no window and plays to a device
-# that plays nothing; every case plays a private copy of the game.
+# that pause a pipeline, in mid-run and between the end of the sink that discards and the monitor's own; the
+# sink that discards beside the window; the desktop's seek check; and the desktop's Rink checkbox, which
+# brings no map. Every preview draws into no window and plays to a device that plays nothing; every case
+# plays a private copy of the game.
 py_test(
     name = "amd_stitched_preview_lifecycle_test",
     srcs = [

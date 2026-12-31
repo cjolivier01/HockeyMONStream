@@ -8,7 +8,9 @@ CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build),
 HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it, or, with `--one`, the one application
 (`hstream-cli-one`), which plays that graph and is asked nothing. The cases are the lifecycle harness's
 (AmdProgramLifecycleTest.py: `paused_*`, `archive_controls`, `stitched_only`'s pause, `runtime_controls`,
-`progress_screen`), as functions of a program and its role.
+`progress_screen`), as functions of a program and its role, and one more: `key_pause_at_end`, the
+application's pause key between the ends of two branches of a run's sinks, in a run that plays to the
+recording's own end.
 
 What both programs are held to alike is written once. Where the answer is the launcher's own, the case names
 what each program says (ANSWERS): those are the differences between the two, and nothing else is.
@@ -58,15 +60,20 @@ def lifecycle():
 
 CASES = ["pause_quit", "pause_desktop_quit", "pause_sigint", "pause_long", "pause_four", "pause_twice",
          "pause_before_first",
-         "pause_at_end", "key_pause", "controls", "tone_typed", "tone_command", "drawing_command",
-         "progress_records", "progress_screen"]
+         "pause_at_end", "key_pause", "key_pause_at_end", "controls", "tone_typed", "tone_command",
+         "drawing_command", "progress_records", "progress_screen"]
 
 # How long a case waits where it waits: `quiet` is how long a paused run is watched for a pair it must not
 # report; `long_stop` how long the process stands still in `pause_long`, which is longer than the baseline's
 # operation timeout of 30 s; `settle` how long a pipeline that a key pauses is given to stand, and `key_quiet`
 # how long it is then watched; `acknowledge` how long a run may take to acknowledge a pause, which is how long
-# a desktop waits for it; `patience` how long a launch may take before it is killed and its case fails.
-Pace = namedtuple("Pace", "quiet long_stop settle key_quiet acknowledge patience")
+# a desktop waits for it; `patience` how long a launch may take before it is killed and its case fails;
+# `tail` how long before the recording's end a run starts that is to play to that end; `end_wait` how long
+# such a run may take to end by itself after its keys before it is told to end, which fails its case;
+# `tries` how many launches a line of `key_pause_at_end` is given for its keys to fall between two ends: a
+# key is taken up to 40 ms after it is sent, and two ends can lie closer than that.
+Pace = namedtuple("Pace", "quiet long_stop settle key_quiet acknowledge patience tail end_wait tries",
+                  defaults=(1.5, 20.0, 10))
 PACE = Pace(quiet=1.0, long_stop=32.0, settle=3.0, key_quiet=2.0, acknowledge=5.0, patience=600)
 
 # What each program says where the answer is the launcher's own.
@@ -307,9 +314,11 @@ class Case:
         self.kept = 0
 
     def line(self, sinks, *more, start=True):
+        """A launch's line: at the cases' start, at another one where `start` names it, or at none."""
         context = self.context
+        place = context.start if start is True else start
         return [context.cli, "-g", context.game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
-                *(["--start-time=" + context.start] if start else []), lifecycle().PROGRAM_FAKE_DETECTOR,
+                *(["--start-time=" + place] if place else []), lifecycle().PROGRAM_FAKE_DETECTOR,
                 "--options=runtime.amd.model_cache.directory=" + str(context.cache), *more]
 
     def environment(self, more=None):
@@ -323,6 +332,19 @@ class Case:
         env.update(more or {})
         return env
 
+    def recording_end(self):
+        """The recording's synchronized end, in seconds: the cases' start and the length a run with no bound
+        says in a playback record, after which the run is told to end. The application says its records as a
+        desktop's child alone, so it is launched as this process's child with the desktop's variable."""
+        context = self.context
+        known = lambda line: line.startswith("HSTREAM_PROGRESS processed_ns=") and " total_ns=unknown" not in line
+        child = {"HSTREAM_UI_PARENT_PID": str(os.getpid())} if context.answers["records"] == "interval" else None
+        run = self.launch(self.line("FAKE"), [(known, "q")], env=child)
+        self.held(run, None, 1)
+        record = next(line for _, line in run.log if known(line))
+        total = next(word[9:] for word in record.split() if word.startswith("total_ns="))
+        return Decimal(context.start) + Decimal(int(total)) / 10**9
+
     def launch(self, args, steps=(), first=None, env=None):
         run = play(args, self.environment(env), steps, self.context.pace.patience, first)
         self.keep(text_of(run))
@@ -335,9 +357,11 @@ class Case:
             self.kept += 1
             Path(logs, "%s-%s-%d.log" % (self.name, self.context.role, self.kept)).write_text(text)
 
-    def held(self, run, bounded=None, steps=None, status=0):
-        """What every launch is held to. Returns its pairs: each one's place and time."""
+    def held(self, run, bounded=None, steps=None, status=0, start=None):
+        """What every launch is held to. Returns its pairs: each one's place and time. `start` is the
+        launch's own start where it is not the cases'."""
         context, name = self.context, self.name
+        start = context.start if start is None else start
         text = text_of(run)
         tail = text[-3000:]
         # (1) The status, no error of the graph, and a kernel cache MIOpen could keep.
@@ -359,7 +383,7 @@ class Case:
         # (4) The first pair lies at or after the start and less than one period after it, and each pair one
         # period after the one before it: both programs play the same pairs.
         times = [moment for _, moment in frames]
-        assert 0 <= times[0] - Fraction(context.start) * 10**9 < context.period, (name, times[0], context.start)
+        assert 0 <= times[0] - Fraction(start) * 10**9 < context.period, (name, times[0], start)
         for index, moment in enumerate(times):
             assert abs(moment - (times[0] + index * context.period)) <= 1000, (name, index, moment, times[0])
         # (5) A bounded run holds the pairs whose time from the first is less than its length.
@@ -533,6 +557,135 @@ def key_pause_case(context, name):
               flush=True)
     except BaseException:
         print(text_of(run), file=sys.stderr)
+        raise
+
+
+# GStreamer's own log of its bins, asked for through a launch's environment, as it speaks of the sinks' bin:
+# the end the bin is given by a branch, the ends it forgets on its way to PAUSED, and its own end. The words
+# are the same in GStreamer 1.24 and 1.28.
+BIN_LOG = {"GST_DEBUG": "bin:5", "GST_DEBUG_NO_COLOR": "1"}
+BIN_LINE = re.compile(r"^\d+:\d\d:\d\d\.\d+\s+\d+\s+\S+\s+DEBUG\s+bin\s+gstbin\.c:\d+:\w+:<sink_bin>\s+(.*)$")
+BIN_END = re.compile(r"\[msg 0x[0-9a-f]+\] handling child (\S+) message of type eos")
+
+
+def bin_says(line):
+    """What a line of GStreamer's log says of the sinks' bin: ("end", the branch whose end it was given),
+    ("forgets",), ("own",) for its own end, or nothing."""
+    found = BIN_LINE.match(line)
+    if not found:
+        return None
+    given = BIN_END.search(found.group(1))
+    if given:
+        return ("end", given.group(1))
+    if found.group(1).startswith("clearing EOS elements"):
+        return ("forgets",)
+    if found.group(1).startswith("all sinks posted EOS"):
+        return ("own",)
+    return None
+
+
+def forgotten_between(run):
+    """The branches whose ends the sinks' bin had been given when it forgot them, before its own end: the
+    keys fell between two branches' ends. Nothing where they did not."""
+    given = []
+    for _, line in run.log:
+        said = bin_says(line)
+        if said == ("own",) or (said == ("forgets",) and given):
+            return given if said == ("forgets",) else []
+        if said and said[0] == "end":
+            given.append(said[1])
+    return []
+
+
+def last_pair(end, period):
+    """A step's time: the last pair of a run that plays to the recording's end."""
+    found = {}
+
+    def match(line):
+        if not line.startswith("HSTREAM_AMD_FRAME "):
+            return False
+        record = dict(word.split("=", 1) for word in line.split()[1:])
+        if not found:
+            found["pairs"] = round((Fraction(end) * 10**9 - int(record["time-ns"])) / period)
+        return int(record["sequence"]) == found["pairs"] - 1
+    return match
+
+
+def key_pause_at_end_case(context, name):
+    """The keys `p` and `r` between the ends of two branches of a run's sinks.
+
+    A run that plays to the recording's own end reads its keys until its pipeline's end has come; a bounded
+    run does not, the application ends it itself once its pairs are delivered. So a first launch asks the
+    recording's end, and each launch after it starts `tail` seconds before that end with no bound.
+
+    The application is given the key `p` when its sinks' bin is first given a branch's end, which GStreamer's
+    own log of the bin says, and `r` after `key_quiet`; a key is taken up to 40 ms after it is sent. Where it
+    is taken between two branches' ends, the bin forgets on its way to PAUSED the end it was given, and is
+    given it again when the pipeline plays: the run ends by the stream's end, with every pair to the
+    recording's end, its last record and every archive whole.
+
+    Two lines. The stitched archive alone has the sink that drops Program's pictures beside the archive in
+    its bin: that sink ends when the stream's end reaches it, and the archive only when its file is whole,
+    which its output finishes behind the stream's end, so a key can be taken between the two ends. A launch
+    whose keys came too late for the bin to forget an end between the two is played again, `tries` times in
+    all, and one of them has to have them there. Program into its four archives has no such sink: the four
+    files are finished alike, and all four can be whole before a key that was sent at the first is taken, so
+    the keys fall between two of their ends in some launches and not in others. That line is played three
+    times at most, each launch held to its end by the stream's end, its four whole archives and no key
+    refused, and the case says whether the keys fell between two ends: it does not ask that they did.
+
+    The launcher has no such keys: it is given them at its last pair, says of each one it still reads that it
+    has no such command, and ends as it does without them.
+    """
+    case, pace = Case(context, name), context.pace
+    application = context.answers["key"] is None
+    runs, told = [], {}
+    try:
+        end = case.recording_end()
+        start = str(end - Decimal(str(pace.tail)))
+        for label, sinks, kinds, between, most in (
+                ("archives", "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_STITCHED_FILE",
+                 ("program", "4k", "mobile", "stitched"), False, min(3, pace.tries)),
+                ("stitched", "ENCODE_STITCHED_FILE", ("stitched",), True, pace.tries)):
+            given, tries = [], most if application else 1
+            for attempt in range(1, tries + 1):
+                paths = {kind: context.directory / ("%s-%s-%s-%d-%s.mp4" % (name, context.role, label, attempt, kind))
+                         for kind in kinds}
+                option = {"program": "video_out.output_video_path", "4k": "pipeline.sink6.output-file",
+                          "mobile": "pipeline.sink7.output-file", "stitched": "pipeline.sink5.output-file"}
+                words = ["--options=%s=%s" % (option[kind], path) for kind, path in paths.items()]
+                if "stitched" in paths:
+                    words.append("--options=pipeline.sink5.interpolation-method=default")
+                if application:
+                    steps = [(lambda line: (bin_says(line) or ("",))[0] == "end", "p"), (After(pace.key_quiet), "r"),
+                             (After(pace.end_wait), "q")]
+                else:
+                    steps = [(last_pair(end, context.period), "p"), (After(pace.key_quiet), "r")]
+                run = case.launch(case.line(sinks, *words, start=start), steps, env=BIN_LOG if application else None)
+                runs.append(run)
+                text = text_of(run)
+                assert not application or len(run.taken) < 3, (
+                    name, label, "the run did not end by the stream's end: it was told to end", text[-3000:])
+                frames = case.held(run, None, None, start=start)
+                fit = (Fraction(end) * 10**9 - frames[0][1]) / context.period
+                assert abs(fit - len(frames)) <= Fraction(1, 1000), (
+                    name, label, "the pairs to the recording's end", len(frames), float(fit))
+                for path in paths.values():
+                    context.archive(path, len(frames))
+                refused = text.count(REFUSED_COMMAND)
+                assert refused <= (0 if application else len(run.taken)), (name, label, "the key was refused", refused)
+                given = forgotten_between(run)
+                if given or not application:
+                    break
+            assert given or not between or not application, (
+                name, label, "the keys did not fall between two ends in any of %d launches" % tries)
+            told[label] = dict(frames=len(frames), launches=attempt, keys=len(run.taken), refused=refused,
+                               between=bool(given), forgotten=given)
+        changed = case.close()
+        print(json.dumps(dict(case=name, role=context.role, end=str(end), lines=told, changed=changed)), flush=True)
+    except BaseException:
+        for run in runs[-2:]:
+            print(text_of(run), file=sys.stderr)
         raise
 
 
@@ -946,6 +1099,8 @@ def play_case(context, name):
         pause_case(context, name)
     elif name == "key_pause":
         key_pause_case(context, name)
+    elif name == "key_pause_at_end":
+        key_pause_at_end_case(context, name)
     elif name == "controls":
         controls_case(context, name)
     elif name == "tone_typed":

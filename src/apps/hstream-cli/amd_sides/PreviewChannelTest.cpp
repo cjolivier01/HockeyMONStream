@@ -3377,6 +3377,39 @@ void TestAPictureThatLacksOneThing() {
   Expect(!sample_of(lacking), "nor one without its height");
   gst_object_unref(handed);
 }
+
+// The stream's end across a wait of the pipeline (unit 26c). A pipeline on its way to PAUSED forgets every
+// end it was given, and a sink at its end says it again when the pipeline plays (GstBin and GstBaseSink, the
+// same in GStreamer 1.24 and 1.28). The channel hands that end on as it handed the first, so the pipeline's
+// end comes again; the output, which the first end lets finish when the element goes down, is finished once.
+void TestTheEndSaidAgainAfterAWait() {
+  Graph graph;
+  graph.Play();
+  graph.Push();
+  Expect(Until([&] { return graph.controls->pictures == 1; }), "the output stands and has a picture");
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end reaches the pipeline");
+  Expect(
+      gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE &&
+          gst_element_get_state(graph.pipeline, nullptr, nullptr, 10 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS,
+      "behind its end the pipeline is asked to wait, and waits");
+  Expect(graph.Message(GST_MESSAGE_EOS, 300).empty(), "a pipeline that waits says no end");
+  Expect(
+      gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE &&
+          gst_element_get_state(graph.pipeline, nullptr, nullptr, 10 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS,
+      "and plays again");
+  Expect(
+      graph.Message(GST_MESSAGE_EOS) == "eos",
+      "the end the channel's sink says again reaches the pipeline again: the channel drops none");
+  const auto finishes = [&] {
+    const auto calls = graph.controls->Calls();
+    return std::count(calls.begin(), calls.end(), std::string("finish"));
+  };
+  Expect(finishes() == 0, "the output is not finished by an end said again: " + Joined(graph.controls->Calls()));
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(finishes() == 1, "going down, the output is let finish, once: " + Joined(graph.controls->Calls()));
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3425,6 +3458,7 @@ int main(int argc, char** argv) {
   TestALookAfterTheElementWentDown();
   TestTheStitchedMonitorsChannel();
   TestAStandInThatCannotBeMade();
+  TestTheEndSaidAgainAfterAWait();
   Expect(refused == 0, "no call of GLib's or GStreamer's was refused: " + std::to_string(refused.load()));
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
