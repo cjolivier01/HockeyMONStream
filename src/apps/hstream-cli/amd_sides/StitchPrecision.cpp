@@ -118,8 +118,8 @@ std::optional<std::string> PrecisionNotPlayed(
       continue;
     if (const auto named = get_node(resolved.values, other); named && named->IsDefined())
       return std::string("a stitch precision under another name than the configurator's: the launch's settings name ") +
-          other + ", which the stitcher or its bin reads as the stitcher's precision, and the configurator decides " +
-          "the precision by " + kStitchPrecision + " alone";
+          other + ", which the stitcher or its bin reads as the stitcher's precision, and of the stitcher's " +
+          "settings the configurator decides the precision by " + kStitchPrecision + " alone";
   }
   // A benchmark's graph is shaped by a function of its own, plays a saved calibration and makes no mask.
   if (line.benchmark)

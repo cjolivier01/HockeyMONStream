@@ -8246,8 +8246,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
            "pipeline: {hmstitcher: {private-properties: {high_bit_depth: ' 1'}}}\n"}}) {
       const std::string words =
           std::string("a stitch precision under another name than the configurator's: the launch's settings name ") +
-          other + ", which the stitcher or its bin reads as the stitcher's precision, and the configurator decides " +
-          "the precision by pipeline.hmstitcher.properties.high-bit-depth alone";
+          other + ", which the stitcher or its bin reads as the stitcher's precision, and of the stitcher's " +
+          "settings the configurator decides the precision by pipeline.hmstitcher.properties.high-bit-depth alone";
       game_with(ten, "ten", settings);
       refused_for(program, words, std::string("Program of a game whose settings name ") + other);
       refused_for(with({}), words, std::string("the stitched playback of a game whose settings name ") + other);
@@ -8346,8 +8346,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       const std::string other =
           "a stitch precision under another name than the configurator's: the launch's settings name "
           "pipeline.hmstitcher.properties.high_bit_depth, which the stitcher or its bin reads as the stitcher's "
-          "precision, and the configurator decides the precision by pipeline.hmstitcher.properties.high-bit-depth "
-          "alone";
+          "precision, and of the stitcher's settings the configurator decides the precision by "
+          "pipeline.hmstitcher.properties.high-bit-depth alone";
       refused_for(copy, other, "a job of a game whose settings name the switch another way");
       refused_for(stitched_only, other, "the stitched-only job of such a game");
       unsetenv("HSTREAM_JOB_MANIFEST");

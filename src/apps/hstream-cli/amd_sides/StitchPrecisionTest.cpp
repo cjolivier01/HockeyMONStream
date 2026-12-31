@@ -512,8 +512,8 @@ void TheSwitch(const Tree& tree) {
   for (const char* other : amd::kOtherNamesOfTheStitchPrecision) {
     const std::string words =
         std::string("a stitch precision under another name than the configurator's: the launch's settings name ") +
-        other + ", which the stitcher or its bin reads as the stitcher's precision, and the configurator decides " +
-        "the precision by pipeline.hmstitcher.properties.high-bit-depth alone";
+        other + ", which the stitcher or its bin reads as the stitcher's precision, and of the stitcher's " +
+        "settings the configurator decides the precision by pipeline.hmstitcher.properties.high-bit-depth alone";
     for (const char* value : {"0", "1", " 1", "perhaps"}) {
       Save(tree, "", [&](YAML::Node& settings) { Set(settings, other, value); });
       Expect(asked(Program()) == words, std::string(other) + "=" + value + " in the game: " + Text(asked(Program())));
