@@ -831,10 +831,31 @@ void TheWholeQuestion() {
   Expect(!Whole({kShown}, written_solve), "a detached run: nobody is asked");
   ClearEnvironment();
   SaveCorners("~");
-  Expect(!Whole({kShown}, written), "no corners, into archives alone, on a line that plays: the page at the first picture");
+  Expect(
+      !Whole({kShown}, written),
+      "no corners, into archives alone, on a line that plays: the page at the first picture");
   Expect(Whole({kShown}, written_mask) == behind, "no corners, behind a mask alone, into archives alone");
   Expect(!Whole({kShown}, calibrates), "and into the sink that discards: the page behind the mask");
   SaveCorners(kCorners);
+  // Behind a turn of the saved output (unit 30c) no launch has played the page: where the launch writes an
+  // archive or shows a preview it is refused by name, in the turn's own sentence, whichever the sinks. Into
+  // the sink that discards a turn is the line `solves` above.
+  amd::ScoreboardLine turned = solves, turned_archives = solves;
+  turned.turns_under_outputs = true;
+  turned_archives.turns_under_outputs = turned_archives.archives_alone = true;
+  const std::string behind_turn =
+      "selecting the scoreboard's corners behind a turn of the saved output, with an archive or a preview on the "
+      "launch: the launch draws or reads a scoreboard, and Program of game would ask for its corners at its first "
+      "picture once the turned output's rink mask is made";
+  Expect(
+      Whole({kShown}, turned) == behind_turn,
+      "a turn retires them, under an archive or a preview: " + Text(Whole({kShown}, turned)));
+  Expect(Whole({kHidden, layout_option}, turned) == behind_turn, "the same for a board that is read");
+  Expect(Whole({kShown}, turned_archives) == behind_turn, "and into archives alone, in the turn's sentence");
+  Expect(!Whole({kHidden}, turned), "a turn under an output, of a launch without a board");
+  Set("HM_NO_SCOREBOARD", "1");
+  Expect(!Whole({kShown}, turned), "a turn under an output with nobody to ask: the zeros, and no page");
+  ClearEnvironment();
 
   // Whether an opened launch asks at its first picture: what the selection's watch is told.
   const auto asks = [](const std::vector<std::string>& options, amd::ScoreboardLine line = {}) {

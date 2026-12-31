@@ -23,9 +23,11 @@
 // nobody and saves nothing (a detached run). The page behind a calibration is played into the sink that
 // discards, under a preview and under a preview beside an archive: where the calibration is
 // made in passes of their own the page is the playing graph's, and where the line's own graph calibrates
-// the application makes that graph again and the page is the cropper's of the graph that replaces it. One
-// page stays refused by name: the page behind a calibration of a launch that writes archives alone, whose
-// sinks wait for a picture at a change of state until their mend (unit 26d).
+// the application makes that graph again and the page is the cropper's of the graph that replaces it. Two
+// pages stay refused by name: the page behind a calibration of a launch that writes archives alone, whose
+// sinks wait for a picture at a change of state until their mend (unit 26d); and, where the launch writes
+// an archive or shows a preview, the page behind a turn of the saved output (unit 30c), which no launch has
+// played.
 //
 // The cropper's and the selector's tests are written here a second time. The selector's stand, each once,
 // in ScoreboardSelector.cpp: kSelectorFirstPictureStatements names them, and amd_scoreboard_launch_test
@@ -220,6 +222,9 @@ struct ScoreboardLine {
   // The start-up sees the launch turn the saved output and calibrate nothing: the panorama's line alone at
   // another rotation (unit 30c).
   bool turns_alone = false;
+  // The start-up sees the launch turn the saved output (unit 30c), and the launch writes an archive or shows
+  // a preview.
+  bool turns_under_outputs = false;
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
@@ -227,6 +232,9 @@ struct ScoreboardLine {
 // application does not play yet: a scoreboard from its own camera (rink.scoreboard.camera.enabled)"); what
 // the launcher's resolvers refuse of the scoreboard's settings, in the launcher's words ("a Program launch
 // the AMD launcher refuses: ..."); a launch that would end at its first picture; the selector's page behind
+// a turn of the saved output where the launch writes an archive or shows a preview ("selecting the
+// scoreboard's corners behind a turn of the saved output, with an archive or a preview on the launch: ..."),
+// which no launch has played; the selector's page behind
 // a calibration where the launch writes archives alone ("selecting the scoreboard's corners behind a
 // calibration, into archives alone: ..."), which waits for the archives' sinks' mend: behind a calibration
 // the page is played into the sink that discards and under a preview; the layout's variable; and

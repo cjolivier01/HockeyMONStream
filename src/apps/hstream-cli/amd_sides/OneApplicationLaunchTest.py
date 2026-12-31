@@ -1619,13 +1619,16 @@ def main():
     # A rotation of the stitched output, for an archive's line as for Program's other one: a launch of
     # another rotation than the saved output's turns it, whichever sinks it names, and the board this game
     # switches off by its corners would be drawn once the turn has retired them, and its corners asked for
-    # behind the mask (unit 30d). Into archives alone that page is refused by name before the game is
-    # claimed, as behind any calibration.
+    # behind the mask (unit 30d). With an archive or a preview on the line that page is refused by name
+    # before the game is claimed, in the turn's own sentence: no launch has played the page behind a turn.
+    behind_turn = ("selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
+                   "preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask for "
+                   "its corners at its first picture once the turned output's rink mask is made")
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
         program_refused(["--enable-sinks=" + sinks, "--options=stitching.post_stitch_rotate_degrees=1.5"],
-                        behind, f"Program into {sinks} turned by an option", switched_off,
+                        behind_turn, f"Program into {sinks} turned by an option", switched_off,
                         line=PROGRAM_OF)
-        program_refused(["--enable-sinks=" + sinks], behind,
+        program_refused(["--enable-sinks=" + sinks], behind_turn,
                         f"Program into {sinks} of a game whose mask was made for a rotation",
                         program_game(PROGRAM_SETTINGS +
                                      "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +

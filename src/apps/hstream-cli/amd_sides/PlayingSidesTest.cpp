@@ -4707,6 +4707,29 @@ std::string KeptGraph(const std::string& why) {
       "has its calibration's reference there";
 }
 
+// What a launch with a preview that goes on is given for GStreamer's GL, and the variable that says a preview
+// draws into no window: kept as they stand, and put back when this goes. Rows that open a preview between
+// other rows leave the process's environment as the rows before them left it.
+struct PreviewEnvironmentKept {
+  static constexpr const char* kNames[] = {
+      "GST_GL_PLATFORM", "GST_GL_WINDOW", "GST_GL_API", "HSTREAM_AMD_PREVIEW_OFFSCREEN"};
+  std::vector<std::optional<std::string>> values;
+  PreviewEnvironmentKept() {
+    for (const char* name : kNames) {
+      const char* value = std::getenv(name);
+      values.push_back(value ? std::optional<std::string>(value) : std::nullopt);
+    }
+  }
+  ~PreviewEnvironmentKept() {
+    for (size_t index = 0; index < values.size(); ++index) {
+      if (values[index])
+        setenv(kNames[index], values[index]->c_str(), 1);
+      else
+        unsetenv(kNames[index]);
+    }
+  }
+};
+
 void TheLaunchTheStartUpOpens(const fs::path& games) {
   for (const char* name :
        {"HSTREAM_AMD_VA_RUNTIME",
@@ -5153,17 +5176,18 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     Expect(asks_at_first_picture(), "and the record keeps that the launch asks at its first picture");
     // The same launch by its sinks: under a preview the page behind the mask is played, alone,
     // beside the sink that discards and beside an archive; into archives alone it is refused by name.
-    setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
-    for (const char* sinks : {"RENDER", "RENDER,FAKE", "RENDER,ENCODE_FILE"}) {
-      std::vector<std::string> shown = unselected;
-      shown.back() = std::string("--enable-sinks=") + sinks;
-      opened(shown, std::string("the page behind the mask under a preview: ") + sinks);
-      Expect(asks_at_first_picture(), std::string("which asks at its first picture: ") + sinks);
-    }
-    // A mask of the first frame is made in the graph the line asks for. From the recording's beginning the
-    // application keeps that graph, and an output on it stays refused by unit 30b's name, whatever its board
-    // asks; from a second in the graph is made again, and the page is the second graph's.
     {
+      const PreviewEnvironmentKept kept;
+      setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+      for (const char* sinks : {"RENDER", "RENDER,FAKE", "RENDER,ENCODE_FILE"}) {
+        std::vector<std::string> shown = unselected;
+        shown.back() = std::string("--enable-sinks=") + sinks;
+        opened(shown, std::string("the page behind the mask under a preview: ") + sinks);
+        Expect(asks_at_first_picture(), std::string("which asks at its first picture: ") + sinks);
+      }
+      // A mask of the first frame is made in the graph the line asks for. From the recording's beginning the
+      // application keeps that graph, and an output on it stays refused by unit 30b's name, whatever its
+      // board asks; from a second in the graph is made again, and the page is the second graph's.
       std::vector<std::string> first = unselected;
       first.back() = "--enable-sinks=RENDER";
       first.push_back("--options=stitching.rink_mask_frame_time=auto");
@@ -5175,7 +5199,6 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(first, "the page behind a mask of the first frame under a preview, from a second in");
       Expect(asks_at_first_picture(), "which asks at its first picture, in the graph that is made again");
     }
-    unsetenv("HSTREAM_AMD_PREVIEW_OFFSCREEN");
     for (const char* sinks : {"ENCODE_FILE", "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE", "ENCODE_STITCHED_FILE"}) {
       std::vector<std::string> archived = unselected;
       archived.back() = std::string("--enable-sinks=") + sinks;
@@ -6531,9 +6554,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // Program at another rotation than the saved output's turns it, and makes the mask for its own output
     // (unit 30c). The turn retires the corners with the output they were chosen on, so a board that is drawn
     // or read is asked as one without corners (unit 30d): into the sink that discards the launch is opened
-    // and asks for them at its first picture, behind the mask; with an archive on the line that page is
-    // refused by name, as behind any calibration; and where it would end the launch, the launch is refused
-    // before the claim.
+    // and asks for them at its first picture, behind the mask; with an archive or a preview on the line
+    // that page is refused by name, in the turn's own sentence: no launch has played the page behind a
+    // turn; and where it would end the launch, the launch is refused before the claim.
     std::vector<std::string> turned = program;
     turned.push_back("--options=stitching.post_stitch_rotate_degrees=1.5");
     opened(turned, "Program at a rotation with its board drawn");
@@ -6543,12 +6566,20 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       for (std::string& word : written)
         if (word == "--enable-sinks=FAKE")
           word = "--enable-sinks=ENCODE_FILE";
-      refused_for(
-          written,
-          "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or reads "
-          "a scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
-          "calibrated",
-          "Program at a rotation with its board drawn, into an archive");
+      const std::string behind_turn =
+          "selecting the scoreboard's corners behind a turn of the saved output, with an archive or a preview on "
+          "the launch: the launch draws or reads a scoreboard, and Program of saved would ask for its corners at "
+          "its first picture once the turned output's rink mask is made";
+      refused_for(written, behind_turn, "Program at a rotation with its board drawn, into an archive");
+      std::vector<std::string> shown = turned;
+      for (std::string& word : shown)
+        if (word == "--enable-sinks=FAKE")
+          word = "--enable-sinks=RENDER";
+      {
+        const PreviewEnvironmentKept kept;
+        setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+        refused_for(shown, behind_turn, "Program at a rotation with its board drawn, under a preview");
+      }
       setenv("HM_SCOREBOARD_BIND_HOST", "192.0.2.1", 1);
       std::optional<int> finished;
       const std::string said = Says("a turn whose page cannot be served", [&] { finished = Start(turned); });
@@ -6712,7 +6743,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       again.push_back("--force-reconfigure");
       // A new alignment retires the corners the game has saved, the four at nought among them, and Program
       // would then ask for them under its archives: the page behind a calibration is played into the sink
-      // that discards alone.
+      // that discards and under a preview, and not into archives alone.
       refused_for(
           again, selecting, "a forced launch into archives, of a game whose board is switched off by its corners");
       again.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
@@ -6784,13 +6815,22 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,FAKE"},
       "an archive beside the sink that discards");
   // With a render sink among them the sinks are Program's line too (unit 28): the render sink alone, with
-  // the sink that discards, or with archives.
-  program_of("RENDER", "Program into a preview");
-  program_of("RENDER,FAKE", "Program into a preview and the sink that discards");
-  program_of("ENCODE_FILE,RENDER", "Program into its archive and a preview");
-  program_of(
-      "RENDER,ENCODE_STITCHED_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE",
-      "Program into the four archives and a preview");
+  // the sink that discards, or with archives. Under a preview the page behind the mask's calibration is
+  // played: each goes on, and the record keeps that it asks at its first picture, as Program's line does.
+  {
+    const PreviewEnvironmentKept kept;
+    setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+    for (const char* sinks :
+         {"RENDER",
+          "RENDER,FAKE",
+          "ENCODE_FILE,RENDER",
+          "RENDER,ENCODE_STITCHED_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE"}) {
+      opened(
+          {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", std::string("--enable-sinks=") + sinks},
+          std::string("Program without a rink mask and without corners, under a preview: ") + sinks);
+      Expect(asks_at_first_picture(), std::string("which is Program's line and asks at its first picture: ") + sinks);
+    }
+  }
   refused(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,RENDER,FAKE"},
       "an archive beside a preview and the sink that discards");

@@ -288,14 +288,22 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     const std::string game = launch.game.filename().string();
     if (const auto ends = FirstPictureEndsTheLaunch(*use, environment, game))
       return *ends;
-    // The selector's page behind a calibration, into archives alone: an archive's sink waits for a picture
-    // at a change of state, and the page would stand in the way of the graph's start (unit 26d mends the
-    // sinks). Into the sink that discards and under a preview the page is played.
-    if (line.calibrates && line.archives_alone && use->unselected &&
-        AtTheFirstPicture(use->read, environment).does == FirstPicture::kAsks)
-      return "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws "
-             "or reads a scoreboard, and Program of " +
-          game + " would ask for its corners at its first picture once the game is calibrated";
+    if (line.calibrates && use->unselected &&
+        AtTheFirstPicture(use->read, environment).does == FirstPicture::kAsks) {
+      // The selector's page behind a turn of the saved output (unit 30c), under an archive or a preview: no
+      // launch of the one application has played one. Into the sink that discards it is opened.
+      if (line.turns_under_outputs)
+        return "selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
+               "preview on the launch: the launch draws or reads a scoreboard, and Program of " +
+            game + " would ask for its corners at its first picture once the turned output's rink mask is made";
+      // The selector's page behind a calibration, into archives alone: an archive's sink waits for a
+      // picture at a change of state, and the page would stand in the way of the graph's start (unit 26d
+      // mends the sinks). Into the sink that discards and under a preview the page is played.
+      if (line.archives_alone)
+        return "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws "
+               "or reads a scoreboard, and Program of " +
+            game + " would ask for its corners at its first picture once the game is calibrated";
+    }
   } else if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
              !readings.ok()) {
     // A stitched playback reads no board, and the configurator resolves the reading settings of every line.

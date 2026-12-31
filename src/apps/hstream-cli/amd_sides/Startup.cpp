@@ -110,7 +110,9 @@
 //    they were chosen on. The page
 //    behind a calibration is played into the sink that discards, under a preview and under a preview
 //    beside an archive; where such a launch writes archives alone it is refused by name until
-//    the archives' sinks wait for no picture at a change of state (unit 26d). The picture
+//    the archives' sinks wait for no picture at a change of state (unit 26d), and behind a turn of the
+//    saved output (item 16) it is refused by name under an archive or a preview: no launch has played
+//    that page. The picture
 //    a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) is kept on a line
 //    the start-up sees play or calibrate, Program's or the panorama's, where the variable's value is an
 //    absolute path of a directory; any other value, and a launch that turns the saved output and
@@ -374,9 +376,10 @@
 //      of the one application has measured and the AMD launcher's benchmark does.
 //    A scoreboard that is drawn or read at corners of the stitched output is asked as item 7 asks one of a
 //    launch that makes its alignment (unit 30d): without the corners, which the turn retires with the
-//    output they were chosen on, so that the cropper asks for them at its first picture. And the picture a
-//    paused run keeps for the layout's editor is refused by name on a launch that turns and calibrates
-//    nothing, the panorama's line alone: no launch has played that with the layout's variable.
+//    output they were chosen on, so that the cropper asks for them at its first picture. Under an archive
+//    or a preview that page is refused by name: no launch has played the page behind a turn. And the
+//    picture a paused run keeps for the layout's editor is refused by name on a launch that turns and
+//    calibrates nothing, the panorama's line alone: no launch has played that with the layout's variable.
 //    A rotation that was authorized while the game played, and neither published nor taken back, is read
 //    as the configurator's settling reads the saved settings (SeeAuthorization). One nobody holds, its
 //    process gone, is settled by the configurator when it loads the game, which gives back the corners the
@@ -1223,9 +1226,9 @@ std::optional<std::string> Playback(
     if (const auto refused = hm::application::amd::StitchedPreviewNotShown(*resolved))
       return *refused;
   // A scoreboard (unit 30d, ScoreboardLaunch.h), on both lines: a launch that would end at its first
-  // picture behind the claim, the selector's page behind a calibration into archives alone, the picture a
-  // paused run keeps for the layout's editor on a launch that turns and calibrates nothing, and the
-  // directory of the readings' timeline. A
+  // picture behind the claim, the selector's page behind a calibration into archives alone and behind a
+  // turn of the saved output under an archive or a preview, the picture a paused run keeps for the layout's
+  // editor on a launch that turns and calibrates nothing, and the directory of the readings' timeline. A
   // launch the start-up sees make its alignment, or turn the saved output (unit 30c), is asked without the
   // corners the game has saved: the configurator retires them with the output they were chosen on, and
   // Program then asks for them at its first picture. A player scan's graph (unit 31f) has no cropper
@@ -1235,7 +1238,8 @@ std::optional<std::string> Playback(
       seen->Calibrates(),
       seen->solves || seen->turns,
       archives && !renders,
-      seen->turns && !seen->Calibrates()};
+      seen->turns && !seen->Calibrates(),
+      seen->turns && (archives || renders)};
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the
