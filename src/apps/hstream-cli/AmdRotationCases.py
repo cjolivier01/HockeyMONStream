@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The rotation's cases, for the AMD launcher and for the one application.
 
-    AmdRotationCases.py CLI SNAPSHOT DESK [--one] [CASE...]
+    AmdRotationCases.py CLI SNAPSHOT DESK [--one [--launcher=LAUNCHER]] [CASE...]
 
 CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build) or, with `--one`, the one
 application (`hstream-cli-one`). SNAPSHOT is the user configuration every launch is given
@@ -10,13 +10,22 @@ application (`hstream-cli-one`). SNAPSHOT is the user configuration every launch
 (authorize, commit, roll back), owns the authorizations it writes, and claims the game for as long as its
 runs play, as the desktop does.
 
-The cases are the launcher's own two tests of a turned output, as functions of a program and its role: the
-rotation during Play (AmdLiveRotationTest.py) and a game whose settings or whose line turn its stitched
-output (AmdSavedRotationTest.py). One game is made for an invocation, a private recording that holds the
-two cameras and a saved rotation and nothing else, made of links; it is calibrated by the program under
-test, which is the first thing held (a new game whose settings turn it calibrates and plays), and the
+The cases are the cases of the launcher's own two tests of a turned output, as functions of a program and
+its role: the rotation during Play (AmdLiveRotationTest.py) and a game whose settings or whose line turn its
+stitched output (AmdSavedRotationTest.py). One game is made for an invocation, a private recording that
+holds the two cameras and a saved rotation and nothing else, made of links; it is calibrated by the program
+under test, which is the first thing held (a new game whose settings turn it calibrates and plays), and the
 cases then play it in the order they are listed, each on the game the one before it left: every case
 launches at the rotation the saved mask is of, or says which other.
+
+A GAME WHOSE CALIBRATION IS SAVED UNDER AN OWNER. The launcher saves the state of a calibration it makes
+(`hstream_ui.stitching_calibration`: complete, under an owner), as the desktop does; the one application
+saves none for a solve of its own. So the game of an invocation in the application's role has no saved
+state, and what the application does with one is not shown there. With `--launcher=LAUNCHER` the
+application's invocation plays a game that LAUNCHER, the AMD launcher, calibrated: a game with a saved state
+under an owner, as every game the launcher or a desktop calibrated has. The cases that hold what a launch
+leaves of that state (`turned`, `saved_another`, `saved_stopped`) say the state they found in what they
+return, before and after.
 
 What both programs are held to alike is written once. Where the answer is the launcher's own, the case
 names what each program says (ANSWERS): those are the differences between the two, and nothing else is.
@@ -83,11 +92,8 @@ PREVIEW_READY = "HSTREAM_PREVIEW channel=program status=ready generation="
 # The run's record of the pairs its stitcher dropped under a superseded publication, said with its last one.
 DROPPED = re.compile(r"^HSTREAM_AMD_ROTATION status=dropped pairs=(\d+)$", re.M)
 COMPLETE = re.compile(r"^HSTREAM_AMD_COMPLETE frames=(\d+) ", re.M)
-# What the launcher says where a launch's rotation is not the saved mask's and it makes the mask again, and
-# what the application's configurator says where it drops a mask by the saved output's own name.
+# What the launcher says where a launch's rotation is not the saved mask's and it makes the mask again.
 LAUNCHER_TURNS = "rotated by %s degrees and the game's rink mask was made for"
-CONFIGURATOR_DROPS = ("Dropping the saved rink mask: it is of another rotation of the stitched output than this "
-                      "launch's")
 # The start-up's refusal of the one application: its status, and the words every refusal of it begins with.
 REFUSED_AT_START = 78
 NOT_YET = "The AMD application does not yet support "
@@ -272,8 +278,12 @@ class Run:
     environment its launches are given, the second a launch starts at, and how a run's files are read."""
 
     def __init__(self, cli, application, desk_tool, source, start, directory, snapshot, reads=None, patience=900,
-                 quiet=None):
+                 quiet=None, launcher=None):
         self.cli, self.application, self.desk_tool = cli, application, desk_tool
+        # The AMD launcher, where it calibrates the application's game in the place of the program under test.
+        self.launcher = launcher if application else None
+        # Whether the game's calibration is saved under an owner: known once the game is calibrated.
+        self.owned = None
         # How long a run that is talked to may let pass between two steps before it is ended, where a test of
         # the cases wants one that has stopped answering known in seconds; none: the dialogue's own limit.
         self.quiet = quiet
@@ -404,13 +414,25 @@ class Run:
     def calibrate(self):
         """The invocation's game: its own settings ask for the rotation before anything is calibrated, as a
         saved preset does, and the program under test calibrates it, makes the rink mask of the rotated output
-        and plays Program. Then the desk claims it, and every launch from here on is given that claim."""
+        and plays Program. Where the application's invocation is given the launcher, the launcher calibrates
+        the game with that line, and is held to its own answers for it. Then the desk claims the game, and
+        every launch from here on is given that claim."""
         self.game.state.mkdir(parents=True)
         self.game.config.write_text("stitching:\n  post_stitch_rotate_degrees: %s\n" % ROTATION)
-        log = self.launch(self.line())
-        assert records(log, self.answers["restart"]) > 0, "the calibrated game tracked nothing"
-        self.on_shared_graph(log, "the game's calibration")
+        line, answers = self.line(), self.answers
+        if self.launcher:
+            assert line[0] == self.cli, line
+            line, answers = [self.launcher] + line[1:], ANSWERS["launcher"]
+        log = self.launch(line)
+        assert records(log, answers["restart"]) > 0, "the calibrated game tracked nothing"
+        if answers["shared_graph"]:
+            assert answers["shared_graph"] in log, ("the game's calibration", "did not run the shared graph")
         saved = self.game.saved()
+        # The launcher saves its calibration's state under an owner; the application saves none for a solve
+        # of its own.
+        self.owned = bool(calibration_state(saved).get("invalidation_id"))
+        assert self.owned == (not self.application or bool(self.launcher)), (
+            "the calibrated game's saved state", calibration_state(saved))
         assert self.game.rotation() == ROTATION and not self.game.pending(), saved["rink"]
         # The mask is the rotated output's: its name holds the angle, and so does the record of the angle a
         # mask was made for, which is what keeps a launch from making it again.
@@ -465,6 +487,7 @@ def turned(run):
     game, answers = run.game, run.answers
     run.write_corners()
     before, own = game.picture(), game.saved()["stitching"]["post_stitch_rotate_degrees"]
+    saved_before = calibration_state(game.saved())
     desk, state = run.desk(), {}
     seek_pending, why = answers["seek_pending"]
     paused, words = answers["paused_epoch"]
@@ -546,7 +569,8 @@ def turned(run):
         # The run was playing: the mask's reader held the output's mask, and no frame had a mask to read.
         assert waited < 200, ("An epoch asked of a playing run waited", waited)
     return dict(frames=frames(log), checked_ms=checked, waited_ms=waited,
-                pause_s=round(state["prepared"] - state["asked"], 3))
+                pause_s=round(state["prepared"] - state["asked"], 3), owned=run.owned,
+                state=dict(before=saved_before, after=calibration_state(game.saved())))
 
 
 def refused(run):
@@ -1727,6 +1751,12 @@ def no_frames(log, what):
     assert "HSTREAM_AMD_FRAME " not in log and "HSTREAM_AMD_COMPLETE " not in log, (what, "played", log[-3000:])
 
 
+def calibration_state(saved):
+    """The state of the saved calibration in a game's settings (`hstream_ui.stitching_calibration`), or an
+    empty map where the game saves none."""
+    return dict((saved.get("hstream_ui") or {}).get("stitching_calibration") or {})
+
+
 def calibrated_nothing(run, log, what):
     assert "HSTREAM_CALIBRATION " not in log and len(re.findall(r"^HSTREAM_AMD_FRAME ", log, re.M)) > 0, (
         what, log[-4000:])
@@ -1756,6 +1786,7 @@ def turned_to(run, log, angle, what, alignment, was):
         kept, before = now["hstream_ui"]["stitching_calibration"], was["hstream_ui"]["stitching_calibration"]
         assert kept["invalidation_id"] == before["invalidation_id"], (what, kept)
         assert kept["status"] == kept["rink_mask_status"] == "complete", (what, kept)
+    return dict(before=calibration_state(was), after=calibration_state(now))
 
 
 def stitched_says(run, log, what):
@@ -1792,13 +1823,13 @@ def saved_another(run):
     angle = another_angle(game)
     alignment, was, picture = (game.state / "stitching_generation_id").read_bytes(), game.saved(), game.picture()
     log = run.launch(run.line("--stitch-rotate-degrees=%g" % angle))
-    turned_to(run, log, angle, "a launch at another rotation", alignment, was)
+    state = turned_to(run, log, angle, "a launch at another rotation", alignment, was)
     assert game.picture() != picture, "The mask of another rotation is the old one"
     before = settled(game)
     again = run.launch(run.line("--stitch-rotate-degrees=%g" % angle))
     calibrated_nothing(run, again, "a second launch at the other rotation")
     assert settled(game) == before, "A second launch at the other rotation changed the saved game"
-    return dict(angle=angle)
+    return dict(angle=angle, owned=run.owned, state=state)
 
 
 def refused_before_the_drop(run, extra, what, words, changed=(), reserved=False):
@@ -1875,20 +1906,20 @@ def saved_stopped(run):
     assert left["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] == angle, left["stitching"]
     assert left["stitching"].get("post_stitch_rotate_degrees") == was["stitching"].get("post_stitch_rotate_degrees"), (
         "A launch's angle was saved")
-    state = (left.get("hstream_ui") or {}).get("stitching_calibration") or {}
+    state, before = calibration_state(left), calibration_state(was)
     if answers["stopped_pass"] == "pending":
         assert state.get("rink_mask_status") == "pending", state
-    else:
-        # The application's configurator dropped the output and left the saved state as it found it.
-        before = (was.get("hstream_ui") or {}).get("stitching_calibration") or {}
-        assert state.get("status") == before.get("status"), (state, before)
+    elif not run.owned:
+        # A game the application calibrated itself saves no state, and the stopped launch wrote none.
+        assert not before and not state, (state, before)
     resumed = run.launch(run.line(turn))
     assert records(resumed, answers["restart"]) > 0, "The launch after a stopped one did not play"
     made = game.saved()
     assert game.rotation() == angle and game.mask.is_file(), made["rink"]
     assert made["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] == angle, made["stitching"]
     assert (game.state / "stitching_generation_id").read_bytes() == alignment, "The launch replaced the maps"
-    return dict(angle=angle, status=code)
+    return dict(angle=angle, status=code, owned=run.owned,
+                state=dict(before=before, stopped=state, after=calibration_state(made)))
 
 
 def saved_preset(run):
@@ -2098,13 +2129,18 @@ def play(run, names):
 def main():
     arguments = sys.argv[1:]
     application = "--one" in arguments
-    arguments = [argument for argument in arguments if argument != "--one"]
+    launchers = [argument[len("--launcher="):] for argument in arguments if argument.startswith("--launcher=")]
+    assert len(launchers) <= 1 and (application or not launchers), (
+        "--launcher=LAUNCHER is given once, and to the one application's invocation", launchers)
+    launcher = str(Path(launchers[0]).resolve()) if launchers else None
+    arguments = [argument for argument in arguments if argument != "--one" and not argument.startswith("--launcher=")]
     cli, snapshot, desk = (str(Path(argument).resolve()) for argument in arguments[:3])
     role = "one" if application else "launcher"
     names = arguments[3:] or [name for name in CASES if name not in NOT_PLAYED.get(role, {})]
     source = Path(os.environ["HM_GAME_DIR"]) / os.environ["HSTREAM_AMD_TEST_GAME_ID"]
     with tempfile.TemporaryDirectory(prefix="amd-rotation-cases-") as scratch:
-        run = Run(cli, application, desk, source, os.environ["HSTREAM_AMD_TEST_START_SECONDS"], scratch, snapshot)
+        run = Run(cli, application, desk, source, os.environ["HSTREAM_AMD_TEST_START_SECONDS"], scratch, snapshot,
+                  launcher=launcher)
         failures = play(run, names)
     print("%d cases played, %d failed: %s" % (len(names), len(failures), " ".join(failures) or "none"), flush=True)
     return 1 if failures else 0

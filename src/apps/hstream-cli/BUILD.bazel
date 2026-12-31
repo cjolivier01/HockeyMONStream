@@ -4204,10 +4204,10 @@ py_test(
 # epoch while its mask is made; what is refused; a superseding rotation; a Stop during the mask; the stitched
 # panorama; an abandoned rotation; the Rink layer; a recording; a seek's recorded camera; dropped pairs, and
 # a seek behind them; the angle the output has; a rotation as the run starts; the drain's deadline; both
-# archives; a capture of the preview; an automatic mask. And a launch at the saved rotation, at another, what
-# such a launch is refused for, one stopped in its mask's pass, a saved preset, the panorama, a forced
-# calibration, an angle of more than six digits, the stitcher's own keys, and a game without an owner.
-# About twenty minutes; a case can be named alone.
+# archives; a capture of the preview; an automatic mask; a rotation in a run that replays a recording. And
+# a launch at the saved rotation, at another, what such a launch is refused for, one stopped in its mask's
+# pass, a saved preset, the panorama, a forced calibration, an angle of more than six digits, the stitcher's
+# own keys, and a game without an owner. About twenty minutes; a case can be named alone.
 HSTREAM_AMD_ROTATION_SRCS = [
     "AmdRotationCases.py",
     "AmdLiveRotationTest.py",
@@ -4260,6 +4260,37 @@ py_test(
         "$(location //scripts:reference_run_user_config.yaml)",
         "$(location //src/libs/program:live_rotation_desk)",
         "--one",
+    ],
+    data = [
+        ":hstream-cli",
+        ":hstream-cli-one",
+        "//src/libs/program:live_rotation_desk",
+        "//scripts:reference_run_user_config.yaml",
+    ],
+    env_inherit = HSTREAM_AMD_ROTATION_ENV,
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "eternal",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application on a game the AMD launcher calibrated: a game whose calibration is
+# saved under an owner, as every game the launcher or a desktop calibrated has, where the application saves
+# no state for a solve of its own. The cases that hold what a launch leaves of that state (a rotation during
+# Play, a launch at another rotation, one stopped in its mask's pass) say what they found.
+py_test(
+    name = "amd_rotation_cases_saved_one_test",
+    srcs = HSTREAM_AMD_ROTATION_SRCS,
+    main = "AmdRotationCases.py",
+    imports = ["."],
+    args = [
+        "$(location :hstream-cli-one)",
+        "$(location //scripts:reference_run_user_config.yaml)",
+        "$(location //src/libs/program:live_rotation_desk)",
+        "--one",
+        "--launcher=$(location :hstream-cli)",
+        "turned",
+        "saved_another",
+        "saved_stopped",
     ],
     data = [
         ":hstream-cli",

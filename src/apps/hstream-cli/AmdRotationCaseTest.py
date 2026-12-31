@@ -101,7 +101,7 @@ FAULTS = (
      ("The panorama at another rotation changed the saved game",), None),
     ("panorama_other", "saved_panorama", "one", ("the panorama at another rotation left the saved output",), None),
     # The launcher's reservation writes a saved game's settings again before its stitched playback and binds
-    # one setting of them; the application's stitched playback writes nothing of the game.
+    # one setting of them; the application's stitched playback leaves the settings the bytes they were.
     ("panorama_binds", "saved_panorama", "one", ("The panorama at the saved rotation changed the saved game",), None),
     ("panorama_writes_more", "saved_panorama", "launcher",
      ("The panorama at the saved rotation changed the saved game", "stitching.blend_mode"), None),

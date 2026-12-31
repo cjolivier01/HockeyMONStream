@@ -354,7 +354,8 @@ class Launch:
         angle = self.prepare_game()
         # The launcher reserves the completed calibration of a saved game before its stitched playback: its
         # reservation writes the game's settings again, and binds one setting where the game does not hold
-        # it yet. The application writes nothing of such a game.
+        # it yet. The application leaves such a game's settings the bytes they were: its configurator writes
+        # them again with the document it read, as at every playback.
         if self.panorama and not self.restarted and self.application == (self.fault == "panorama_binds"):
             game = self.saved.read()
             game.setdefault("stitching", {}).setdefault("auto_input_lens_frozen", True)

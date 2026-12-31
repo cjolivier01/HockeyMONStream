@@ -39,8 +39,8 @@
 //
 // For a graph that prepares a calibration the source's count of the pairs that have come out is the
 // pictures at the sinks and the batches the stitcher took and does not hand on (CalibrationPairs.h). For
-// a graph that plays it is the pictures alone, as it was: a stitcher that loses a batch there still ends
-// the run by the source's name.
+// a graph that plays it is the pictures and, from the first epoch under an authorization on, the batches
+// a turn makes its stitcher pass over (unit 30c, TurnedOutput.h); any other lost batch ends the run.
 // docs/gpu-backend-one-application-plan.md, unit 30a.
 //
 // A FOURTH KIND calibrates nothing and is no playback either: the graph of Stitching Experiments' player
