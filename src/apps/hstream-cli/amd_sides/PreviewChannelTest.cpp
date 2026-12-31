@@ -5,6 +5,7 @@
 // capture, the hold, the mute and the window, the watch's life, and a whole channel in a pipeline: its
 // output opened at the first picture, held back by a paused process, an output that cannot be opened,
 // with the AMD launcher's own opener among those that fail and a branch of the stream beside the channel,
+// a branch that fails behind an output that had opened, what the entry answers whoever pushes a picture,
 // and the element going down with and without its stream's end; and an output that follows its pipeline to
 // PAUSED and back, a lent one as an owned one, beside the process's pause, and not for a seek; and a seek
 // across a channel: its output's beginning, the timeline counted from nought, the answer owed again, the
@@ -1466,6 +1467,9 @@ struct Graph {
   bool opens_none = false;
   // Called by the opener before it makes anything: a test holds an opening open with it.
   std::function<void()> opening;
+  // Called by the opener once it has made its output, before it answers: a test holds the opening open
+  // behind what the output's own thread does first.
+  std::function<void()> made;
   std::atomic<int> opened{0};
   std::string opened_caps;
   GstElement* pipeline = nullptr;
@@ -1501,7 +1505,10 @@ struct Graph {
         return cannot_open;
       if (opens_none)
         return std::unique_ptr<PreviewOutput>();
-      return std::unique_ptr<PreviewOutput>(std::make_unique<StandIn>(controls, handoff, std::move(taken)));
+      std::unique_ptr<PreviewOutput> output = std::make_unique<StandIn>(controls, handoff, std::move(taken));
+      if (made)
+        made();
+      return output;
     };
     pipeline = gst_pipeline_new("graph");
     source = gst_element_factory_make("appsrc", "pictures");
@@ -1521,19 +1528,22 @@ struct Graph {
   void Play() {
     gst_element_set_state(pipeline, GST_STATE_PLAYING);
   }
+  // The next picture of the test's, counted as pushed: for its caller to push.
+  GstBuffer* Picture() {
+    GstBuffer* buffer = gst_buffer_new_allocate(nullptr, 16, nullptr);
+    GST_BUFFER_PTS(buffer) = 1000 + pushed * 100;
+    GST_BUFFER_DURATION(buffer) = 100;
+    gst_mini_object_set_qdata(
+        GST_MINI_OBJECT_CAST(buffer),
+        g_quark_from_static_string("preview-channel-test-picture"),
+        &freed,
+        +[](gpointer count) { ++*static_cast<std::atomic<uint64_t>*>(count); });
+    ++pushed;
+    return buffer;
+  }
   void Push(int pictures = 1) {
-    for (int at = 0; at < pictures; ++at) {
-      GstBuffer* buffer = gst_buffer_new_allocate(nullptr, 16, nullptr);
-      GST_BUFFER_PTS(buffer) = 1000 + pushed * 100;
-      GST_BUFFER_DURATION(buffer) = 100;
-      gst_mini_object_set_qdata(
-          GST_MINI_OBJECT_CAST(buffer),
-          g_quark_from_static_string("preview-channel-test-picture"),
-          &freed,
-          +[](gpointer count) { ++*static_cast<std::atomic<uint64_t>*>(count); });
-      ++pushed;
-      gst_app_src_push_buffer(GST_APP_SRC(source), buffer);
-    }
+    for (int at = 0; at < pictures; ++at)
+      gst_app_src_push_buffer(GST_APP_SRC(source), Picture());
   }
   void End() {
     gst_app_src_end_of_stream(GST_APP_SRC(source));
@@ -3145,6 +3155,745 @@ void TestAnOpeningThatFailsBesideABranch() {
   }
 }
 
+// A tee before a test's channel, with a branch beside the channel that counts what it takes: the order the
+// application's route graph gives, the branch beside the channel first.
+struct Beside {
+  std::atomic<int> taken{0};
+  Beside(Graph* graph, const std::string& name, bool reads_the_answer) {
+    GstElement* tee = gst_element_factory_make("tee", nullptr);
+    GstElement* queue = gst_element_factory_make("queue", nullptr);
+    GstElement* sink = gst_element_factory_make("fakesink", nullptr);
+    g_object_set(sink, "signal-handoffs", TRUE, "sync", FALSE, "async", FALSE, nullptr);
+    g_signal_connect(
+        sink,
+        "handoff",
+        G_CALLBACK(+[](GstElement*, GstBuffer*, GstPad*, gpointer count) { ++*static_cast<std::atomic<int>*>(count); }),
+        &taken);
+    gst_element_unlink(graph->source, graph->channel);
+    gst_bin_add_many(GST_BIN(graph->pipeline), tee, queue, sink, nullptr);
+    Expect(
+        gst_element_link(graph->source, tee) && gst_element_link_many(tee, queue, sink, nullptr) &&
+            gst_element_link(tee, graph->channel),
+        name + ": a tee stands between the source and the channel, the branch beside the channel first");
+    if (!reads_the_answer) {
+      GstPad* in = gst_element_get_static_pad(tee, "sink");
+      the_chain_that_is_not_read = GST_PAD_CHAINFUNC(in);
+      gst_pad_set_chain_function(in, AnswersThatItWasTaken);
+      gst_object_unref(in);
+    }
+  }
+};
+
+// What a pipeline says within a time, up to its end: the end, and every error before it under the name it
+// is said by. (A wait for one kind of message lets go of the others.) `foreign` counts the errors under a
+// name the application does not take for a preview's own; `number` is the end's.
+std::string SaidWithin(Graph& graph, int milliseconds, int* foreign = nullptr, guint32* number = nullptr) {
+  std::string said;
+  const gint64 until = g_get_monotonic_time() + gint64{milliseconds} * 1000;
+  while (g_get_monotonic_time() < until) {
+    GstMessage* message = gst_bus_timed_pop_filtered(
+        graph.bus, 20 * GST_MSECOND, static_cast<GstMessageType>(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
+    if (!message)
+      continue;
+    if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS) {
+      if (number)
+        *number = gst_message_get_seqnum(message);
+      gst_message_unref(message);
+      return said + "[the end]";
+    }
+    GError* error = nullptr;
+    gst_message_parse_error(message, &error, nullptr);
+    said += std::string("[") + GST_OBJECT_NAME(GST_MESSAGE_SRC(message)) + ": " + (error ? error->message : "") + "]";
+    if (foreign && !IsAPreviewsOwn(GST_MESSAGE_SRC(message)))
+      ++*foreign;
+    g_clear_error(&error);
+    gst_message_unref(message);
+  }
+  return said;
+}
+
+// Whether the queue of Stitched's channel has stopped pushing: its task pauses once the queue has kept
+// what the element behind it answered, so that the queue answers the next picture the same way.
+bool TheChannelsQueueHasStopped(Graph& graph) {
+  GstElement* queue = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_queue");
+  GstPad* out = queue ? gst_element_get_static_pad(queue, "src") : nullptr;
+  const bool stopped = out && Until([&] { return gst_pad_get_task_state(out) == GST_TASK_PAUSED; }, 3000);
+  if (out)
+    gst_object_unref(out);
+  if (queue)
+    gst_object_unref(queue);
+  return stopped;
+}
+
+// A channel whose branch fails behind an output that had opened, beside another branch of its stream
+// (unit 28b). An output of the AMD launcher's ends the element it reads where its own thread cannot go on
+// (program/VaProgramBridge.cpp, Work): for caps it cannot take, which it can read within its opening or
+// after it, and for a picture that lacks what it needs. The element, ended so, answers the picture it was
+// being offered with an error, makes its own pad flushing, and only then says its error
+// (program/ProgramHandoffSink.cpp, Render and EndProgramHandoff). The stand-in does the same on a thread of
+// its own. Whatever is inside the channel then, a picture that waits at its queue or the stream's end, the
+// channel holds nobody up: the branch beside it takes every picture and the pipeline's end comes. The
+// channel says that it has failed, by itself and in the element's words, and its output is given up when
+// the element goes down, never asked to finish.
+void TestABranchThatFailsBehindAnOpenOutput() {
+  enum class Fails { kAtItsCaps, kAtItsCapsWithinTheOpening, kAtAPicture, kWithTheEndInside, kWithNoError };
+  struct Row {
+    const char* name;
+    Fails fails;
+    // Whether what pushes into the tee reads the answer of its push.
+    bool reads_the_answer;
+  };
+  GMainContext* context = g_main_context_new();
+  for (const Row& row : {
+           Row{"an output that cannot take its caps, once it has opened", Fails::kAtItsCaps, true},
+           Row{"an output that cannot take its caps, within its opening", Fails::kAtItsCapsWithinTheOpening, true},
+           Row{"an output that cannot take a picture, a pusher waiting at the channel", Fails::kAtAPicture, true},
+           Row{"an output that cannot take a picture, its pusher reading no answer", Fails::kAtAPicture, false},
+           Row{"an output that cannot take a picture, the stream's end inside the channel",
+               Fails::kWithTheEndInside,
+               true},
+           Row{"an output that ends the element it reads and says no error", Fails::kWithNoError, true},
+       }) {
+    const std::string name = row.name;
+    const bool at_caps = row.fails == Fails::kAtItsCaps || row.fails == Fails::kAtItsCapsWithinTheOpening;
+    // What the output's own thread cannot take, in the launcher's words for it.
+    const std::string cannot = at_caps ? "Program branch needs progressive packed RGB at the pair clock rate"
+                                       : "Program output needs one frame's metadata";
+    std::atomic<bool> let_go{false};
+    std::atomic<int> pictures_read{0};
+    Graph graph;
+    Beside beside(&graph, name, row.reads_the_answer);
+    RouteOwner owner;
+    owner.initialize_selection("stitched", 1);
+    owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+    ShowPreviewChannelFromTheStart(graph.channel, 1);
+    PreviewWatch watch(context, 5);
+    watch.Add(graph.channel);
+    graph.CountAtTheEnd();
+    graph.controls->when_read = [&](GstMiniObject* item) -> absl::Status {
+      if (at_caps) {
+        if (!GST_IS_EVENT(item) || GST_EVENT_TYPE(GST_EVENT_CAST(item)) != GST_EVENT_CAPS)
+          return absl::OkStatus();
+        // Once the opening is over: the channel has the size of the output it opened.
+        if (row.fails == Fails::kAtItsCaps)
+          Until([&] { return PreviewChannelSize(graph.channel).has_value(); }, 5000);
+        return absl::InvalidArgumentError(cannot);
+      }
+      if (!GST_IS_BUFFER(item) || pictures_read++ != 0)
+        return absl::OkStatus();
+      if (row.fails == Fails::kWithNoError)
+        return absl::CancelledError("as a cancelled output ends the element it reads");
+      Until([&] { return let_go.load(); }, 10000);
+      return absl::InvalidArgumentError(cannot);
+    };
+    // Within the opening: the opener answers once its output's thread has ended the element it reads.
+    if (row.fails == Fails::kAtItsCapsWithinTheOpening)
+      graph.made = [&] { Until([&] { return graph.controls->ended_its_sink.load(); }, 5000); };
+    // The number the stream's own end has when it leaves the source.
+    static std::atomic<guint32> ended_with{GST_SEQNUM_INVALID};
+    ended_with = GST_SEQNUM_INVALID;
+    GstPad* leaving = gst_element_get_static_pad(graph.source, "src");
+    gst_pad_add_probe(
+        leaving,
+        GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
+        +[](GstPad*, GstPadProbeInfo* info, gpointer) {
+          if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_EOS)
+            ended_with = gst_event_get_seqnum(GST_PAD_PROBE_INFO_EVENT(info));
+          return GST_PAD_PROBE_OK;
+        },
+        nullptr,
+        nullptr);
+    gst_object_unref(leaving);
+
+    graph.Play();
+    int pushed = 0;
+    int foreign = 0;
+    guint32 number = GST_SEQNUM_INVALID;
+    std::string said;
+    const std::string element_says = "[stitched_gpu_preview_handoff: Program output branch failed]";
+    switch (row.fails) {
+      case Fails::kAtItsCaps:
+      case Fails::kAtItsCapsWithinTheOpening:
+        graph.Push(pushed = 6);
+        break;
+      case Fails::kAtAPicture:
+        graph.Push(pushed = 6);
+        // The output holds the first, the element it reads offers it the second, the third waits in the
+        // channel's queue of one, and the fourth waits for that queue, with the source that pushed it: the
+        // branch beside the channel, which the tee serves first, has four.
+        Expect(Until([&] { return beside.taken == 4; }, 3000), name + ": the branch beside the channel takes four");
+        g_usleep(100 * G_TIME_SPAN_MILLISECOND);
+        Expect(
+            beside.taken == 4 && !graph.controls->ended_its_sink,
+            name + ": and no more while the channel's output holds its first picture: " +
+                std::to_string(beside.taken.load()));
+        Expect(!watch.Standing(), name + ": nothing is owed while the output reads");
+        let_go = true;
+        break;
+      case Fails::kWithTheEndInside:
+        graph.Push(pushed = 3);
+        graph.End();
+        Expect(Until([&] { return ended_with != GST_SEQNUM_INVALID; }), name + ": the stream's end leaves the source");
+        said = SaidWithin(graph, 300);
+        Expect(
+            said.empty() && !graph.controls->ended_its_sink,
+            name + ": the end is inside the channel, behind two pictures, and the pipeline's has not come: " + said);
+        let_go = true;
+        break;
+      case Fails::kWithNoError:
+        graph.Push(1);
+        Expect(
+            Until([&] { return graph.controls->ended_its_sink.load(); }),
+            name + ": the output's thread ends the element it reads");
+        // The next is taken by the channel's queue and refused by the ended element's pad, which answers
+        // as a flushing pad though no flush has passed the entry. Nobody has been told.
+        graph.Push(1);
+        Expect(TheChannelsQueueHasStopped(graph), name + ": the next picture is refused behind the channel's queue");
+        Expect(
+            PreviewChannelRoute(graph.channel).active() && !watch.Standing(),
+            name + ": and the channel has not failed yet: nothing has said so");
+        // The one after it is answered by the queue as the element answered: flushing, by the branch itself.
+        graph.Push(1);
+        pushed = 3;
+        break;
+    }
+    Expect(
+        Until([&] { return graph.controls->ended_its_sink.load(); }),
+        name + ": the output's thread has ended the element it reads");
+    if (row.fails == Fails::kWithTheEndInside) {
+      // The channel answers the end that had passed its entry, once an error of its branch has gone on to
+      // the pipeline. Two elements say one: the ended one, and the channel's queue, which has the stream's
+      // end and was refused a picture.
+      said = SaidWithin(graph, 3000, &foreign, &number);
+      Expect(
+          said.size() > 9 && said.compare(said.size() - 9, 9, "[the end]") == 0,
+          name + ": the pipeline's end comes, behind an error of the channel's branch: " + said);
+      Expect(
+          number != GST_SEQNUM_INVALID && number == ended_with,
+          name + ": under the number the stream's own end has: " + std::to_string(number) + " and " +
+              std::to_string(ended_with.load()));
+      said += SaidWithin(graph, 200, &foreign);
+      Expect(
+          said.find(element_says) != std::string::npos && foreign == 0,
+          name + ": the ended element says its error, and every error is a preview's own: " + said);
+    } else {
+      said = SaidWithin(graph, 300, &foreign);
+      Expect(
+          said == (row.fails == Fails::kWithNoError ? "" : element_says) && foreign == 0,
+          name + ": " +
+              (row.fails == Fails::kWithNoError ? "nothing is said on the bus"
+                                                : "the ended element says its error, under a preview's own name, and "
+                                                  "nothing else is said") +
+              ": " + said);
+    }
+    // The channel says that it has failed without being asked: its failure wakes the launch's watch.
+    const std::string failure = row.fails == Fails::kWithNoError
+        ? "The preview of stitched has failed: its branch refused a picture: flushing"
+        : "The preview of stitched has failed: Program output branch failed: INVALID_ARGUMENT: " + cannot;
+    Expect(
+        Until([&] { return !PreviewChannelRoute(graph.channel).active(); }, 3000), name + ": the channel has failed");
+    Expect(
+        Until(
+            [&] {
+              g_main_context_iteration(context, FALSE);
+              return !watch.Standing();
+            },
+            3000),
+        name + ": the watch looks, and has nothing left to look for");
+    const std::vector<std::string> records = graph.records.Take();
+    Expect(
+        records == std::vector<std::string>{Failed("stitched", 1, failure)},
+        name + ": its failure is said under the request it is shown under, in the element's words: " + Joined(records));
+    if (row.fails != Fails::kWithTheEndInside) {
+      // The stream goes on as if the channel were not there, whatever it carries.
+      graph.Play();
+      graph.Push(20);
+      bool sent = true;
+      for (int event = 0; event < 24; ++event)
+        sent =
+            gst_element_send_event(
+                graph.source,
+                gst_event_new_custom(GST_EVENT_CUSTOM_DOWNSTREAM, gst_structure_new_empty("preview-channel-test"))) &&
+            sent;
+      Expect(sent, name + ": the source takes two dozen events of the stream behind the pictures");
+      graph.Push(1);
+      pushed += 21;
+      Expect(
+          Until([&] { return beside.taken == pushed; }, 3000),
+          name + ": the branch beside the channel takes every picture: " + std::to_string(beside.taken.load()) +
+              " of " + std::to_string(pushed));
+      said = SaidWithin(graph, 200, &foreign);
+      Expect(said.empty(), name + ": no end and no error is said while the stream goes on: " + said);
+      graph.End();
+      said = SaidWithin(graph, 3000, &foreign, &number);
+      Expect(said == "[the end]", name + ": the pipeline's end comes, and no error before it: " + said);
+      Expect(
+          number != GST_SEQNUM_INVALID && number == ended_with,
+          name + ": under the number the stream's own end has: " + std::to_string(number));
+    } else {
+      Expect(
+          Until([&] { return beside.taken == pushed; }, 3000),
+          name + ": the branch beside the channel has taken every picture: " + std::to_string(beside.taken.load()));
+    }
+    said = SaidWithin(graph, 100, &foreign);
+    Expect(said.empty() && foreign == 0, name + ": and nothing more is said: " + said);
+    if (row.fails == Fails::kAtItsCapsWithinTheOpening)
+      Expect(
+          graph.at_the_end == 0,
+          name + ": no picture went further than the channel's entry, the one that asked for the output included: " +
+              std::to_string(graph.at_the_end.load()));
+    // It answers as a channel that has failed, and asks nothing more of the output it had opened.
+    Expect(!LookAtPreviewChannel(graph.channel), name + ": a failed channel owes nothing");
+    Expect(graph.records.Take().empty(), name + ": and says its failure once");
+    const auto captured = CapturePreviewChannel(graph.channel, 100);
+    Expect(
+        !captured.ok() && captured.status().message().find("The preview has failed") == 0,
+        name + ": a capture of it says that the preview has failed: " + captured.status().ToString());
+    Set(graph.channel, true, true, true);
+    Expect(Are(graph.channel, true, true, true), name + ": it keeps the layers it is asked for");
+    const auto paused = PausePreviewChannel(graph.channel, true);
+    Expect(paused.ok() && *paused, name + ": a pause of the process is made");
+    Expect(PausePreviewChannel(graph.channel, false).ok(), name + ": and a resume");
+    const std::string before = Joined(graph.controls->Calls());
+    Expect(
+        before == (row.fails == Fails::kAtItsCapsWithinTheOpening ? "" : "[visible 1 0]"),
+        name + ": the output it had opened was asked nothing since it opened: " + before);
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    // Its stream's end, which the channel answered, never came to that output: asked to finish, it would
+    // wait for it without end.
+    Expect(
+        Joined(graph.controls->Calls()) == before + "[cancel]" && graph.controls->cancelled &&
+            !graph.controls->finished,
+        name + ": going down, that output is given up and not asked to finish: " + Joined(graph.controls->Calls()));
+    Expect(Until([&] { return graph.freed == graph.pushed; }), name + ": every picture was let go of");
+    owner.forget_routes();
+  }
+  g_main_context_unref(context);
+}
+
+// What the entry of a channel answers whoever pushes a picture (unit 28b), read by a pusher of the test's
+// own. A flush of the stream's answers a picture that is inside when it begins, and every picture until it
+// ends, as a flush does, and so with the branch's failure taken in the middle of it. A branch past its
+// stream's end answers that the stream has ended, and an element that goes down answers with the
+// pipeline's stop. None is the channel's failure. What the branch refuses by itself is: an error, and the
+// flushing answer of a sink that was ended with no flush of the stream's; whoever pushed reads that the
+// picture was taken.
+void TestWhatTheEntryAnswers() {
+  // A picture pushed at the entry on a thread of its own, which waits where the channel's queue is full.
+  struct Pusher {
+    std::atomic<int> answer{GST_FLOW_CUSTOM_ERROR_2};
+    std::atomic<bool> answered{false};
+    std::thread thread;
+    Pusher(GstPad* entry, GstBuffer* picture) {
+      thread = std::thread([this, entry, picture] {
+        answer = gst_pad_chain(entry, picture);
+        answered = true;
+      });
+    }
+    // The answer, within the time; the graph is taken down for one that does not come.
+    std::string Answer(Graph& graph) {
+      if (!Until([this] { return answered.load(); }, 3000))
+        gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+      thread.join();
+      return gst_flow_get_name(static_cast<GstFlowReturn>(answer.load()));
+    }
+  };
+  enum class Does { kFlushes, kFlushesAndFails, kFails };
+  for (const Does does : {Does::kFlushes, Does::kFlushesAndFails, Does::kFails}) {
+    const std::string name = does == Does::kFlushes ? "a flush of the stream's"
+        : does == Does::kFlushesAndFails            ? "a flush of the stream's, the branch failing during it"
+                                                    : "a branch that fails with a picture waiting at it";
+    std::atomic<bool> let_go{false};
+    std::atomic<int> pictures_read{0};
+    Graph graph;
+    RouteOwner owner;
+    owner.initialize_selection("stitched", 1);
+    owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+    ShowPreviewChannelFromTheStart(graph.channel, 1);
+    graph.controls->when_read = [&](GstMiniObject* item) -> absl::Status {
+      if (!GST_IS_BUFFER(item) || pictures_read++ != 0)
+        return absl::OkStatus();
+      Until([&] { return let_go.load(); }, 10000);
+      return does == Does::kFlushes ? absl::OkStatus()
+                                    : absl::InvalidArgumentError("Program output needs one frame's metadata");
+    };
+    graph.Play();
+    // The first comes from the source, with the stream's start, its caps and its segment.
+    graph.Push();
+    Expect(Until([&] { return pictures_read == 1; }), name + ": the output has read the first picture and holds it");
+    GstPad* entry = gst_element_get_static_pad(graph.channel, "sink");
+    Expect(
+        gst_pad_chain(entry, graph.Picture()) == GST_FLOW_OK && gst_pad_chain(entry, graph.Picture()) == GST_FLOW_OK,
+        name + ": two more are taken: one is offered to the output, one waits in the channel's queue");
+    Pusher waiting(entry, graph.Picture());
+    g_usleep(100 * G_TIME_SPAN_MILLISECOND);
+    Expect(!waiting.answered, name + ": a fourth waits for the queue, and whoever pushed it with it");
+    const std::string failure =
+        "The preview of stitched has failed: Program output branch failed: INVALID_ARGUMENT: Program output needs "
+        "one frame's metadata";
+    if (does == Does::kFails) {
+      let_go = true;
+      const std::string answer = waiting.Answer(graph);
+      Expect(answer == "ok", name + ": whoever pushed the picture that waited reads that it was taken: " + answer);
+      Expect(
+          Until([&] { return graph.controls->ended_its_sink.load(); }),
+          name + ": the output's thread has ended the element it reads");
+      Expect(
+          gst_pad_chain(entry, graph.Picture()) == GST_FLOW_OK,
+          name + ": and so does whoever pushes the next, which goes no further than the entry");
+    } else {
+      Expect(
+          gst_pad_send_event(entry, gst_event_new_flush_start()),
+          name + ": a flush of the stream's begins at the entry");
+      const std::string answer = waiting.Answer(graph);
+      Expect(
+          answer == "flushing",
+          name +
+              ": the picture that was inside is answered as a flush answers it, and not taken for refused: " + answer);
+      if (does == Does::kFlushesAndFails) {
+        let_go = true;
+        Expect(
+            Until([&] { return graph.controls->ended_its_sink.load(); }),
+            name + ": the output's thread ends the element it reads while the flush lasts");
+        Expect(!PreviewChannelRoute(graph.channel).active(), name + ": the channel has failed");
+      }
+      Expect(
+          gst_pad_chain(entry, graph.Picture()) == GST_FLOW_FLUSHING,
+          name + ": a picture that comes while the flush lasts is answered so too");
+      GstSegment segment;
+      gst_segment_init(&segment, GST_FORMAT_TIME);
+      Expect(
+          gst_pad_send_event(entry, gst_event_new_flush_stop(TRUE)) &&
+              gst_pad_send_event(entry, gst_event_new_segment(&segment)),
+          name + ": the flush ends, and the stream's segment follows it");
+      let_go = true;
+      Expect(gst_pad_chain(entry, graph.Picture()) == GST_FLOW_OK, name + ": a picture behind the flush is taken");
+      if (does == Does::kFlushes)
+        Expect(
+            Until([&] { return graph.controls->pictures == 2; }, 3000),
+            name + ": by the channel's output, which reads again: the first picture and this one, " +
+                std::to_string(graph.controls->pictures.load()));
+    }
+    int foreign = 0;
+    const std::string said = SaidWithin(graph, 200, &foreign);
+    (void)LookAtPreviewChannel(graph.channel);
+    const std::vector<std::string> records = graph.records.Take();
+    if (does == Does::kFlushes) {
+      Expect(
+          PreviewChannelRoute(graph.channel).active() && records.empty() && said.empty(),
+          name + ": the channel has not failed, and nothing is said: " + said + Joined(records));
+    } else {
+      Expect(
+          !PreviewChannelRoute(graph.channel).active() &&
+              records == std::vector<std::string>{Failed("stitched", 1, failure)},
+          name + ": the channel has failed, in the ended element's words: " + Joined(records));
+      Expect(
+          said == "[stitched_gpu_preview_handoff: Program output branch failed]" && foreign == 0,
+          name + ": the ended element's error is all that is said on the bus: " + said);
+    }
+    gst_object_unref(entry);
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(Until([&] { return graph.freed == graph.pushed; }), name + ": every picture was let go of");
+    owner.forget_routes();
+  }
+  for (const bool ended_in_order : {true, false}) {
+    const std::string name = ended_in_order
+        ? "a branch past its stream's end"
+        : "a branch whose sink was ended with no error and no flush of the stream's";
+    std::atomic<int> pictures_read{0};
+    Graph graph;
+    RouteOwner owner;
+    owner.initialize_selection("stitched", 1);
+    owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+    ShowPreviewChannelFromTheStart(graph.channel, 1);
+    if (!ended_in_order)
+      graph.controls->when_read = [&](GstMiniObject* item) -> absl::Status {
+        return GST_IS_BUFFER(item) && pictures_read++ == 0
+            ? absl::CancelledError("as a cancelled output ends the element it reads")
+            : absl::OkStatus();
+      };
+    graph.Play();
+    graph.Push();
+    GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+    GstPad* entry = gst_element_get_static_pad(graph.channel, "sink");
+    GstPad* last = handoff ? gst_element_get_static_pad(handoff, "sink") : nullptr;
+    Expect(handoff && last, name + ": the element the output reads");
+    if (!handoff || !last)
+      continue;
+    if (ended_in_order) {
+      Expect(Until([&] { return graph.controls->pictures == 1; }), name + ": the output takes the first picture");
+      // What an output does once it has read its stream's end (the launcher's in Work, the stand-in at its own).
+      hm::program::EndProgramHandoff(handoff, GST_FLOW_EOS);
+    } else {
+      Expect(
+          Until([&] { return graph.controls->ended_its_sink.load(); }),
+          name + ": the output's thread ends the element it reads");
+    }
+    Expect(gst_pad_chain(entry, graph.Picture()) == GST_FLOW_OK, name + ": the next picture is taken by the queue");
+    Expect(Until([&] { return graph.freed == 2; }, 3000), name + ": and refused behind it");
+    Expect(
+        (GST_PAD_IS_FLUSHING(last) != 0) == !ended_in_order && !GST_PAD_IS_FLUSHING(entry),
+        name + ": the pad of the element the output read is " + (ended_in_order ? "not flushing" : "flushing") +
+            ", and the entry's is not: no flush of the stream's has passed");
+    // The queue answers a picture as the element behind it answered once it has kept that answer: a queue
+    // that was answered flushing stops pushing, and one that was answered that the stream has ended keeps
+    // pushing and refuses from the next picture or the one after.
+    std::string answer = "ok";
+    if (ended_in_order) {
+      for (int more = 0; more < 5 && answer == "ok"; ++more) {
+        answer = gst_flow_get_name(gst_pad_chain(entry, graph.Picture()));
+        if (answer == "ok")
+          g_usleep(20 * G_TIME_SPAN_MILLISECOND);
+      }
+    } else {
+      Expect(TheChannelsQueueHasStopped(graph), name + ": the channel's queue has kept that answer");
+      answer = gst_flow_get_name(gst_pad_chain(entry, graph.Picture()));
+    }
+    int foreign = 0;
+    const std::string said = SaidWithin(graph, 200, &foreign);
+    (void)LookAtPreviewChannel(graph.channel);
+    const std::vector<std::string> records = graph.records.Take();
+    if (ended_in_order) {
+      Expect(answer == "eos", name + ": whoever pushes behind it reads that the stream has ended: " + answer);
+      Expect(
+          PreviewChannelRoute(graph.channel).active() && records.empty() && said.empty(),
+          name + ": the channel has not failed, and nothing is said: " + said + Joined(records));
+    } else {
+      Expect(
+          answer == "ok",
+          name +
+              ": whoever pushes the one after it reads that it was taken: the flushing answer was the branch's "
+              "own: " +
+              answer);
+      Expect(
+          !PreviewChannelRoute(graph.channel).active() &&
+              records ==
+                  std::vector<std::string>{Failed(
+                      "stitched", 1, "The preview of stitched has failed: its branch refused a picture: flushing")} &&
+              said.empty(),
+          name + ": the channel has failed, in its own words, and nothing is said on the bus: " + said +
+              Joined(records));
+    }
+    gst_object_unref(last);
+    gst_object_unref(entry);
+    gst_object_unref(handoff);
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(Until([&] { return graph.freed == graph.pushed; }), name + ": every picture was let go of");
+    owner.forget_routes();
+  }
+  {
+    const std::string name = "an element that goes down with a picture waiting at it";
+    Graph graph;
+    RouteOwner owner;
+    owner.initialize_selection("stitched", 1);
+    owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+    ShowPreviewChannelFromTheStart(graph.channel, 1);
+    graph.Play();
+    graph.Push();
+    Expect(Until([&] { return graph.controls->pictures == 1; }), name + ": the output takes the first picture");
+    // A pipeline that waits in PAUSED: the sink the output reads holds the next picture it is given until
+    // the pipeline plays again, and the channel's queue fills behind it.
+    Expect(
+        gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE &&
+            gst_element_get_state(graph.pipeline, nullptr, nullptr, 5 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS,
+        name + ": the pipeline waits in PAUSED");
+    GstPad* entry = gst_element_get_static_pad(graph.channel, "sink");
+    Expect(
+        gst_pad_chain(entry, graph.Picture()) == GST_FLOW_OK && gst_pad_chain(entry, graph.Picture()) == GST_FLOW_OK,
+        name + ": two more are taken: the sink the output reads holds one, one waits in the channel's queue");
+    Pusher waiting(entry, graph.Picture());
+    g_usleep(100 * G_TIME_SPAN_MILLISECOND);
+    Expect(!waiting.answered, name + ": a fourth waits for the queue, and whoever pushed it with it");
+    std::thread down([&] { gst_element_set_state(graph.pipeline, GST_STATE_NULL); });
+    const std::string answer = waiting.Answer(graph);
+    down.join();
+    Expect(
+        answer == "flushing",
+        name + ": whoever pushed it reads the pipeline's stop, as the channel's queue says it: " + answer);
+    Expect(
+        PreviewChannelRoute(graph.channel).active() && !LookAtPreviewChannel(graph.channel) &&
+            graph.records.Take().empty(),
+        name + ": the channel has not failed, and says nothing");
+    gst_object_unref(entry);
+    Expect(Until([&] { return graph.freed == graph.pushed; }), name + ": every picture was let go of");
+    owner.forget_routes();
+  }
+}
+
+// Which error says why a channel has failed (unit 28b), with errors the test says by hand under the
+// children's names: the first error of the sink the output reads, which holds the output's own words. The
+// error of another child, and a picture's refusal, can come before it and leave the reason open to it; a
+// second error of the sink's does not take the first one's place; and an error with nothing added to it is
+// said by its words alone.
+void TestWhichErrorSaysWhy() {
+  enum class First { kAnotherChildsError, kARefusal, kTheSinksErrorBare };
+  for (const First first : {First::kAnotherChildsError, First::kARefusal, First::kTheSinksErrorBare}) {
+    const std::string name = first == First::kAnotherChildsError ? "an error of the channel's queue first"
+        : first == First::kARefusal                              ? "a picture's refusal first"
+                                                                 : "an error of the sink's with nothing added";
+    std::atomic<int> pictures_read{0};
+    Graph graph;
+    RouteOwner owner;
+    owner.initialize_selection("stitched", 1);
+    owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+    ShowPreviewChannelFromTheStart(graph.channel, 1);
+    if (first == First::kARefusal)
+      graph.controls->when_read = [&](GstMiniObject* item) -> absl::Status {
+        return GST_IS_BUFFER(item) && pictures_read++ == 0
+            ? absl::CancelledError("as a cancelled output ends the element it reads")
+            : absl::OkStatus();
+      };
+    graph.Play();
+    graph.Push();
+    GstElement* queue = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_queue");
+    GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+    GstPad* entry = gst_element_get_static_pad(graph.channel, "sink");
+    Expect(queue && handoff, name + ": the channel's queue and the element its output reads");
+    if (!queue || !handoff)
+      continue;
+    std::string expected = "the sink's own words: what the output could not take";
+    if (first == First::kARefusal) {
+      Expect(
+          Until([&] { return graph.controls->ended_its_sink.load(); }),
+          name + ": the output's thread ends the element it reads, with no error");
+      Expect(gst_pad_chain(entry, graph.Picture()) == GST_FLOW_OK, name + ": the next picture is taken by the queue");
+      Expect(TheChannelsQueueHasStopped(graph), name + ": and refused behind it");
+      Expect(gst_pad_chain(entry, graph.Picture()) == GST_FLOW_OK, name + ": the one after it is answered as taken");
+    } else {
+      Expect(Until([&] { return graph.controls->pictures == 1; }), name + ": the output takes the first picture");
+      if (first == First::kAnotherChildsError)
+        GST_ELEMENT_ERROR(queue, STREAM, FAILED, ("the queue's own words"), ("%s", "its reason"));
+    }
+    if (first != First::kTheSinksErrorBare) {
+      Expect(!PreviewChannelRoute(graph.channel).active(), name + ": the channel has failed by it");
+      GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's own words"), ("%s", "what the output could not take"));
+      GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's later words"), ("%s", "what followed"));
+    } else {
+      GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's own words"), (nullptr));
+      expected = "the sink's own words";
+      Expect(!PreviewChannelRoute(graph.channel).active(), name + ": the channel has failed by it");
+    }
+    Expect(!LookAtPreviewChannel(graph.channel), name + ": a failed channel owes nothing");
+    const std::vector<std::string> records = graph.records.Take();
+    Expect(
+        records == std::vector<std::string>{Failed("stitched", 1, "The preview of stitched has failed: " + expected)},
+        name + ": the sink's first error says why: " + Joined(records));
+    int foreign = 0;
+    const std::string said = SaidWithin(graph, 200, &foreign);
+    const std::string by_hand = first == First::kTheSinksErrorBare
+        ? "[stitched_gpu_preview_handoff: the sink's own words]"
+        : std::string(
+              first == First::kAnotherChildsError ? "[stitched_gpu_preview_queue: the queue's own words]" : "") +
+            "[stitched_gpu_preview_handoff: the sink's own words][stitched_gpu_preview_handoff: the sink's later "
+            "words]";
+    Expect(
+        said == by_hand && foreign == 0,
+        name + ": each error went on to the pipeline as it came, under a preview's own name: " + said);
+    gst_object_unref(entry);
+    gst_object_unref(handoff);
+    gst_object_unref(queue);
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(
+        graph.controls->cancelled && !graph.controls->finished,
+        name + ": going down, the output is given up and not asked to finish");
+    Expect(Until([&] { return graph.freed == graph.pushed; }), name + ": every picture was let go of");
+    owner.forget_routes();
+  }
+}
+
+// A channel whose branch fails before its output has opened (unit 28b), with its first picture waiting at
+// the entry for a paused process: when the process goes on, that picture opens nothing. The channel has
+// failed, its pictures go no further than its entry, and its stream's end still comes.
+void TestABranchThatFailsBeforeAnOutputOpens() {
+  Graph graph;
+  RouteOwner owner;
+  owner.initialize_selection("stitched", 1);
+  owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+  ShowPreviewChannelFromTheStart(graph.channel, 1);
+  graph.CountAtTheEnd();
+  graph.Play();
+  const auto paused = PausePreviewChannel(graph.channel, true);
+  Expect(paused.ok() && *paused, "a pause of the process before any picture");
+  graph.Push(2);
+  g_usleep(100 * G_TIME_SPAN_MILLISECOND);
+  Expect(graph.opened == 0 && graph.freed == 0, "the first picture waits at the entry and opens nothing");
+  GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+  Expect(handoff != nullptr, "the element an output would read");
+  if (!handoff)
+    return;
+  GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's own words"), ("%s", "before any output"));
+  gst_object_unref(handoff);
+  Expect(!PreviewChannelRoute(graph.channel).active(), "an error of its branch: the channel has failed");
+  Expect(PausePreviewChannel(graph.channel, false).ok(), "the process goes on");
+  Expect(
+      Until([&] { return graph.freed == graph.pushed; }, 3000),
+      "the pictures that waited are taken at the entry and let go of");
+  Expect(
+      graph.opened == 0 && graph.at_the_end == 0,
+      "no output is opened for a branch that has failed, and no picture goes further than the entry: " +
+          std::to_string(graph.opened.load()) + " and " + std::to_string(graph.at_the_end.load()));
+  Expect(!LookAtPreviewChannel(graph.channel), "a failed channel owes nothing");
+  Expect(
+      graph.records.Take() ==
+          std::vector<std::string>{
+              Failed("stitched", 1, "The preview of stitched has failed: the sink's own words: before any output")},
+      "its failure is said under the request it is shown under, in the error's words");
+  Expect(
+      graph.Message(GST_MESSAGE_ERROR, 1000) == "the sink's own words", "the error went on to the pipeline as it came");
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "and the stream's end reaches the pipeline");
+  owner.forget_routes();
+}
+
+// An error in the branch of Program's channel, the render sink's (unit 28b): none of it is the channel's.
+// The error reaches the pipeline as it came, under a name the application does not take for a preview's
+// own, so it ends the run by name as before; the channel has not failed, says nothing, and asks nothing of
+// the output that is lent to it.
+void TestAnErrorInProgramsBranch() {
+  Records records;
+  Lent program(kProgram, &records);
+  Expect(program.element != nullptr, "Program's channel");
+  if (!program.element)
+    return;
+  program.Open();
+  RouteOwner owner;
+  owner.initialize_selection("program", 1);
+  owner.register_route("program", PreviewChannelRoute(program.element));
+  ShowPreviewChannelFromTheStart(program.element, 1);
+  GstElement* pipeline = gst_pipeline_new("programs");
+  GstElement* inside = gst_element_factory_make("fakesink", "inside");
+  gst_bin_add(GST_BIN(program.element), inside);
+  gst_bin_add(GST_BIN(pipeline), program.element);
+  GstBus* bus = gst_element_get_bus(pipeline);
+  const std::string before = Joined(program.controls->Calls());
+  GST_ELEMENT_ERROR(inside, STREAM, FAILED, ("the render sink's branch failed"), ("%s", "why it did"));
+  GstMessage* message = gst_bus_timed_pop_filtered(bus, 5 * GST_SECOND, GST_MESSAGE_ERROR);
+  Expect(message != nullptr, "an error of a child of Program's channel reaches the pipeline");
+  if (message) {
+    GError* error = nullptr;
+    gchar* detail = nullptr;
+    gst_message_parse_error(message, &error, &detail);
+    Expect(
+        GST_MESSAGE_SRC(message) == GST_OBJECT_CAST(inside) && error &&
+            std::string(error->message) == "the render sink's branch failed" && detail &&
+            std::strstr(detail, "why it did"),
+        "as it came: under the child's name, with its words");
+    Expect(!IsAPreviewsOwn(GST_MESSAGE_SRC(message)), "under a name that is not a preview's own: it is the run's");
+    g_clear_error(&error);
+    g_free(detail);
+    gst_message_unref(message);
+  }
+  Expect(PreviewChannelRoute(program.element).active(), "Program's channel has not failed");
+  Expect(!LookAtPreviewChannel(program.element) && records.Take().empty(), "and says nothing");
+  Expect(
+      Joined(program.controls->Calls()) == before,
+      "nor is anything asked of the output that is lent to it: " + Joined(program.controls->Calls()));
+  gst_object_unref(bus);
+  gst_element_set_state(pipeline, GST_STATE_NULL);
+  gst_object_unref(pipeline);
+  owner.forget_routes();
+}
+
 // An output that cannot say what its window drew when its element goes down: the channel keeps nothing of it.
 void TestAnOutputThatCannotSayWhatItDrew() {
   Graph graph;
@@ -3924,6 +4673,11 @@ int main(int argc, char** argv) {
   TestALookAfterTheElementWentDown();
   TestTheStitchedMonitorsChannel();
   TestAnOpeningThatFailsBesideABranch();
+  TestABranchThatFailsBehindAnOpenOutput();
+  TestWhatTheEntryAnswers();
+  TestWhichErrorSaysWhy();
+  TestABranchThatFailsBeforeAnOutputOpens();
+  TestAnErrorInProgramsBranch();
   TestTheEndSaidAgainAfterAWait();
   TestAPauseBehindTheEnd();
   TestTheEndKeptOnceTheOutputHasFinished();

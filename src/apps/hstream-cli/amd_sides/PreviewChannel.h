@@ -68,6 +68,36 @@
 // element's name has `gpu_preview` in it: the application's bus handlers tell by that that an error is a
 // preview's own and leave the run alone.
 //
+// A channel whose output opened fails the same way where its branch fails later. The launcher's output ends
+// the element it reads where its own thread cannot go on (caps it cannot take, a frame without its
+// metadata), with an error of that element's, and that element fails by itself where it is given more
+// events than it keeps for a reader. An error of any child of the element is the channel's failure, said
+// under the request the channel is shown under with the error's own words, and the error goes on to the
+// pipeline as it came. A picture that is past the entry by then is refused by the branch: the entry turns
+// that answer (PreviewChannel.cpp, EntryChain), so that whoever pushed the picture reads that it was taken,
+// and the channel has failed there if the error has not come yet. An end that passed the entry while the
+// output read is the channel's to answer from then on. The output itself is given up when the element goes
+// down and is not asked to finish. Program's channel is not of this kind: an error of its branch is the
+// run's.
+//
+// What a branch past its stream's end answers a picture goes up as it is, and so does what a flush of the
+// stream's answers. But not every flushing answer is the stream's, and the entry tells the two apart. The
+// launcher's output ends the sink it reads where its thread cannot go on (program/VaProgramBridge.cpp,
+// Work). A sink that is ended so answers the picture it was being offered with an error
+// (program/ProgramHandoffSink.cpp, Render), then sends its own pad a flush-start, and only then posts its
+// error (EndProgramHandoff). From that flush-start on, its pad answers every picture as a flushing pad
+// does, though no flush of the stream's has passed the entry and no flush-stop will follow. A second
+// picture that reaches the branch before the error has reached the channel is answered so. Taken for a
+// flush of the stream's, that answer would stop the tee before the channel for every branch and leave the
+// source waiting for a flush's end that never comes, without a word on the bus. So a flushing answer is
+// the stream's in two cases: a flush is under way at the entry, its start having passed there and its stop
+// not; or the element is going down. Any other is the branch's own, and the entry turns it as it turns an
+// error. The first case is kept by the channel and is not the entry's pad's own flag: a flush's stop clears
+// that flag and then waits for the pad's stream lock (gst_pad_send_event_unchecked), which whoever pushed
+// the picture holds until the answer has gone up, so the flag can read clear while the answer of that very
+// flush is still on its way. By the same lock a flush that began while a picture was inside is still under
+// way when that picture's answer comes.
+//
 // Going down, the element lets its output finish only where the sink the output reads from has handed it
 // the stream's end, which the element learns from that sink's own end-of-stream message. The output then
 // has no more to do than show what it holds, each picture against its own deadline. Every other output is
