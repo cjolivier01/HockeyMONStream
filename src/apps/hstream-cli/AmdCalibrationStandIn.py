@@ -26,6 +26,18 @@ never from what a calibration generated into the game. A game without an owner t
 and has lost every mapping file is refused by the application before it takes the game, and calibrated
 again by the launcher, whose games have owners.
 
+A calibration also records the method its control points were selected with, which a launch asks for by its
+line, else as the game's own settings name it, else as the baseline does. A forced line makes the
+calibration again with its own choices and at its own canvas width, in both roles; the application refuses
+another choice on any other line, a line of another reference among them. On a line of another reference a
+width that is not the saved maps' is each program's own: the launcher takes the calibration's way in for
+the canvas and solves at the line's reference; the application refuses the line before it takes the game. A solve that starts from the control points, as the Stitching Experiments dialog asks for a
+candidate's, says neither of a solve's first two stages, and keeps the owner the candidate is pending under.
+A solve that is asked for its inspection keeps the snapshot of its matches, a set of the game's own; a game
+whose settings name an edited set as its manual control points is solved from that set, which the stitcher
+says and its maps' record then names, and is refused where the game does not hold the set. The dialog names
+its seam blend on every line of a candidate, the alpha blend with its width: both programs take it.
+
 Outputs. A line's archives are written and its preview is shown by the graph that plays: an archive is a text
 that says how many pictures it holds, under a name of the role's program; a preview under the desktop's
 channels says once that the channel shown first presented its first picture, and, where it is the
@@ -43,6 +55,7 @@ CALIBRATION_STAND_IN is JSON: `application` (true: the one application's role), 
 `pace` (seconds between two records), `answers` (the role's row of the cases' table).
 """
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -190,9 +203,38 @@ class Launch:
         took them for."""
         return [self.options.get(key, "false") == "true" for key in FILTERS]
 
+    def own(self, key, otherwise):
+        """A setting of the calibration as the launch asks for it: by its line, else as the game's own
+        settings name it, else as the layers below the game do."""
+        if "stitching." + key in self.options:
+            return self.options["stitching." + key]
+        return (self.saved().get("stitching") or {}).get(key, otherwise)
+
     def count(self):
         """The solve's number of frame pairs as the launch asks for it: the baseline has four."""
-        return int(self.options.get("stitching.calibration_frame_count", "4"))
+        return int(self.own("calibration_frame_count", 4))
+
+    def selection(self):
+        """The method the control points are selected with, as the launch asks for it."""
+        return self.own("control_point_selection", "quality-coverage")
+
+    def matcher(self):
+        """The matcher that finds the control points, as the launch asks for it."""
+        return self.own("control_point_matcher", "akaze-hamming")
+
+    def recorded(self, name):
+        """A line of the record of the game's maps, or nothing."""
+        record = self.state / "stitching_canvas_provenance"
+        for line in record.read_text().splitlines() if record.exists() else []:
+            if line.startswith(name + "="):
+                return line.partition("=")[2]
+        return None
+
+    def method_made_with(self, calibration):
+        """The method the saved calibration was made with: the claim's where the saved state has one, else
+        the maps' record's, else nothing."""
+        claimed = (calibration.get("backend_generation") or {}).get("control_point_selection")
+        return claimed if claimed is not None else self.recorded("control-point-selection")
 
     def made_with(self, calibration):
         """The filters the saved calibration was made with, and whether its claim says so: the claim's where
@@ -246,6 +288,10 @@ class Launch:
     # What a launch makes.
     def solve(self, saved, owner):
         stages = [stage for stage in SOLVE if not (self.fault == "missing_stage" and stage == "projection")]
+        # A solve that starts from the control points says neither that it takes its frames nor that it reads
+        # the cameras' orientation.
+        if os.environ.get("HSTREAM_CALIBRATION_START_STAGE") == "features" and self.fault != "candidate_from_input":
+            stages = stages[2:]
         for stage in stages:
             if stage == "features":
                 # The stitcher says each calibration pair it takes, in its own line: as many as the launch
@@ -259,7 +305,29 @@ class Launch:
             self.record(stage, "complete", "done")
             if self.fault == "stage_twice" and stage == "features":
                 self.record(stage, "complete", "done again")
-        width = self.options.get("stitching.max_output_width", "0")
+        # What the maps are made with: the launch's own choices and width. A faulty program makes a
+        # calibration again with what the saved one was made with, or passes over the line's method.
+        width, matcher = str(self.own("max_output_width", "0")), self.matcher()
+        filters, method = "%d,%d" % tuple(self.filtering()), self.selection()
+        if self.fault == "choice_again_kept" and self.had_maps:
+            matcher, filters, method = (self.recorded("control-point-" + name)
+                                        for name in ("matcher", "filtering", "selection"))
+        if self.fault == "width_kept" and self.had_maps:
+            width = self.recorded("max-output-width")
+        if self.fault == "method_ignored":
+            method = "quality-coverage"
+        if self.fault == "matcher_ignored":
+            matcher = "akaze-hamming"
+        # A game whose settings name an edited match set is solved from it: no control point is looked for,
+        # and the maps' record names the set. A faulty program matches by itself.
+        manual = (saved.get("stitching") or {}).get("manual_control_points")
+        if self.fault == "manual_ignored":
+            manual = None
+        # The stitcher says that it solves from the set. A faulty program does not say it, or says it of a
+        # solve that has no set.
+        if (manual and self.fault != "manual_unsaid") or (not manual and self.fault == "set_said_unasked"):
+            say("hmstitcher: reusing %d retained frame pairs with manual matches; automatic matching is bypassed"
+                % self.count())
         kept = self.fault == "maps_kept" and self.had_maps
         for name in ALIGNMENT:
             if self.fault == "seam_missing" and name == "seam_file.png" and self.had_maps:
@@ -268,8 +336,27 @@ class Launch:
                 continue
             (self.state / name).write_text("%s of %s\n" % (name, owner))
         (self.state / "stitching_canvas_provenance").write_text(
-            "version=2\nmax-output-width=%s\ncanvas-width=%s\ncontrol-point-filtering=%d,%d\n" % (
-                width, width, *self.filtering()))
+            "version=2\nmax-output-width=%s\ncanvas-width=%s\ncontrol-point-matcher=%s\n"
+            "control-point-filtering=%s\ncontrol-point-selection=%s\n"
+            "calibration-frame-diagnostics=representative=0;pooled=1;accepted=%s\n%s" % (
+                width, width, matcher, filters, method,
+                ",".join(["192"] * (1 if self.fault == "one_pair" else self.count())),
+                "manual-control-points=%s\n" % manual if manual else ""))
+        # The frames a desktop inspects, kept under the calibration's owner where its variable asks for them.
+        if (os.environ.get("HSTREAM_STITCH_CALIBRATION_INSPECTION") == "1" and owner is not None and
+                self.fault != "no_inspection"):
+            kept_frames = self.state / "calibration-frame-inspection" / owner
+            kept_frames.mkdir(parents=True, exist_ok=True)
+            (kept_frames / "frames.yaml").write_text("frames: %d\n" % self.count())
+            # And the snapshot of the solve's matches: the set the solve was made from, an edited one where
+            # the game names one, else a set of the solve's own.
+            snapshot = manual or hashlib.sha256(("matches of " + owner).encode()).hexdigest()
+            if not manual:
+                sets = self.state / "calibration-matches" / "sets"
+                sets.mkdir(parents=True, exist_ok=True)
+                (sets / snapshot).write_text(yaml.safe_dump(dict(manual=False, pairs=self.count())))
+            if self.fault != "no_snapshot":
+                saved.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})["match_snapshot"] = snapshot
         if not kept:
             (self.state / "stitching_generation_id").write_text(uuid.uuid4().hex)
         saved.setdefault("game", {})["videos"] = dict(left=["left.mp4"], right=["right.mp4"])
@@ -287,7 +374,8 @@ class Launch:
         calibration["invalidation_id"] = owner
         calibration["frame_count"] = self.count()
         calibration["backend_generation"] = dict(stitch_frame_time=self.solved_reference(),
-                                                 control_point_filtering=self.filtering())
+                                                 control_point_filtering=self.filtering(),
+                                                 control_point_selection=self.selection())
         saved.setdefault("stitching", {})["stitch_frame_time"] = self.solved_reference()
 
     def mask(self, saved):
@@ -341,7 +429,11 @@ class Launch:
             has = (calibration.get("backend_generation") or {}).get("stitch_frame_time", "00:00:00")
             edits = (status == "complete" and present and "force-reconfigure" not in self.flags and
                      self.named_reference() not in (None, has))
-            if edits and self.fault != "reference_edit_other":
+            # Saved maps of another canvas width than the launch asks for: the launcher calibrates again for
+            # the canvas, and takes the line's reference there. A faulty one refuses the reference all the same.
+            wide = (present and self.fault != "wide_refused" and
+                    self.recorded("max-output-width") not in (None, str(self.own("max_output_width", "0"))))
+            if edits and not wide and self.fault != "reference_edit_other":
                 # The launcher plays a complete calibration at its own reference and at no other.
                 return "refuse", (1, "hstream-cli: FAILED_PRECONDITION: AMD playback requires --stitch-frame-time "
                                      "to match the saved calibration reference")
@@ -357,7 +449,7 @@ class Launch:
                 else:
                     what, owner = "mask", str(uuid.uuid4()) if self.fault == "owner_replaced" else owner
             elif status == "pending":
-                kept = self.answers["pending_owner"] == "kept"
+                kept = self.answers["pending_owner"] == "kept" and self.fault != "pending_owner_replaced"
                 what, owner = "solve", owner if kept else str(uuid.uuid4())
             elif not present:
                 if self.fault == "maps_gone_refused" and not any((self.state / name).exists() for name in MAPS):
@@ -380,34 +472,58 @@ class Launch:
                                       "holds: the line names the owner %s and the saved calibration of %s has %s "
                                       "(Stitching invalidation was superseded) (hm::application::StartUp)" % (
                                           expected, self.game.name, owner or "none"))
-            # No solve is opened that a changed choice asks for: a filter that is not the saved
-            # calibration's own is refused before the game is taken, in the configurator's words where the
-            # saved state has a claim, and by name where the game has none.
-            made, claimed = self.made_with(calibration)
-            if (self.fault == "generated_kept" and made is not None and made == self.filtering() and
-                    made != self.asks_as_the_layers()):
-                # As before the generated choice was taken back: the launch is opened as a playback, the
-                # configurator resolves the layers' filters, makes the alignment again with nothing removed,
-                # and that alignment's rink mask cannot be published.
-                return "stuck", None
-            if made is not None and made != self.filtering() and self.fault != "choice_other":
-                words = ("a launch the application's configurator refuses: Stitching backend choices were "
-                         "superseded for this calibration generation" if claimed else
-                         "calibrating again for another choice of the calibration")
-                if self.fault == "choice_writes":
-                    saved.setdefault("stitching", {})["control_point_filtering"] = dict(
-                        zip(("epipolar_ransac", "homography_consistency"), self.filtering()))
-                    self.write(saved)
-                return "refuse", (78, "The AMD application does not yet support %s: the launch asks for the "
-                                      "control points' filtering %s and the saved calibration of %s has %s "
-                                      "(hm::application::StartUp)" % (
-                                          words, self.filtering(), self.game.name, made))
             # A reference by the line that is another time than the game's: the calibration is made again
             # under a new owner; one at or past the recording's end has no pair and is refused first.
             has = (calibration.get("backend_generation") or {}).get("stitch_frame_time") or (
                 saved.get("stitching") or {}).get("stitch_frame_time", "00:00:00")
             edits = (self.named_reference() not in (None, has) and present and
                      "force-reconfigure" not in self.flags)
+            # Another canvas width than the saved maps' on a line of another reference, asked before the
+            # choices: the configurator would publish a request to frame the saved alignment again beside the
+            # pending calibration. A faulty program goes on, and ends at its count of preparation passes.
+            if edits and self.recorded("max-output-width") not in (None, str(self.own("max_output_width", "0"))):
+                if self.fault == "width_again_opens":
+                    return "refuse", (10, "ABORTED: Rink mask preparation did not produce a reusable mask")
+                return "refuse", (78, "The AMD application does not yet support calibrating: the AMD launcher "
+                                      "would calibrate %s before it plays Program (the saved maps are of another "
+                                      "canvas width) (hm::application::StartUp)" % self.game.name)
+            # No solve is opened that a changed choice asks for on a line that is not forced: a matcher, a
+            # filter or a method that is not the saved calibration's own is refused before the game is
+            # taken, in the configurator's words where the saved state has a claim, and by name where the
+            # game has none or the line's reference is another time. A forced line makes the calibration
+            # again with its own choices; a faulty program refuses that too.
+            again = "force-reconfigure" in self.flags and self.fault != "choice_again_refused"
+            made, claimed = self.made_with(calibration)
+            method = self.method_made_with(calibration)
+            if (self.fault == "generated_kept" and made is not None and made == self.filtering() and
+                    made != self.asks_as_the_layers()):
+                # As before the generated choice was taken back: the launch is opened as a playback, the
+                # configurator resolves the layers' filters, makes the alignment again with nothing removed,
+                # and that alignment's rink mask cannot be published.
+                return "stuck", None
+            other_filter = made is not None and made != self.filtering()
+            other_method = method is not None and method != self.selection()
+            other_matcher = self.recorded("control-point-matcher") not in (None, self.matcher())
+            if (other_filter or other_method or other_matcher) and not again and self.fault != "choice_other":
+                words = ("calibrating again at another reference with another choice than the saved calibration's"
+                         if edits else
+                         "a launch the application's configurator refuses: Stitching backend choices were "
+                         "superseded for this calibration generation" if claimed else
+                         "calibrating again for another choice of the calibration")
+                if edits and self.fault == "reference_choice_opens":
+                    # As a launch that went on: it solves, frames the alignment again and ends without a mask.
+                    return "refuse", (10, "ABORTED: Rink mask preparation did not produce a reusable mask")
+                if self.fault == "choice_writes":
+                    saved.setdefault("stitching", {})["control_point_filtering"] = dict(
+                        zip(("epipolar_ransac", "homography_consistency"), self.filtering()))
+                    self.write(saved)
+                which, asked, had = (
+                    ("matcher", self.matcher(), self.recorded("control-point-matcher")) if other_matcher else
+                    ("control points' filtering", self.filtering(), made) if other_filter else
+                    ("control points' selection", self.selection(), method))
+                return "refuse", (78, "The AMD application does not yet support %s: the launch asks for the %s %s "
+                                      "and the saved calibration of %s has %s (hm::application::StartUp)" % (
+                                          words, which, asked, self.game.name, had))
             if edits:
                 hours, minutes, seconds = (float(part) for part in self.named_reference().split(":"))
                 if hours * 3600 + minutes * 60 + seconds >= LENGTH:
@@ -476,6 +592,8 @@ class Launch:
                 what = "mask"
             else:
                 what = "play"
+            if what == "solve" and status == "pending" and self.fault == "pending_owner_replaced":
+                owner = str(uuid.uuid4())
         # A calibration in the graph that goes on playing is played; the fault refuses it.
         if what != "play" and self.kept_graph() and self.fault == "kept_refused":
             return "refuse", (78, "The AMD application does not yet support calibrating in the graph that goes "
@@ -554,7 +672,53 @@ class Launch:
 
     def run(self):
         saved = self.saved()
+        place = os.environ.get("HSTREAM_CONFIGURATOR_GUARD_OUTPUT")
+        if place:
+            # As the program built to capture: the configurator's document of the launch and its status, and
+            # nothing played. The word that switches the render sink on changes nothing of a pipeline whose
+            # render sink the line's sinks name; a faulty program's document holds the word.
+            words = sorted(self.flags - (set() if self.fault == "show_changes_pipeline" else {"show"}))
+            Path(place, "stage-0-0.yaml").write_text(yaml.safe_dump(
+                dict(sinks=self.values.get("enable-sinks"), words=words, options=self.options)))
+            Path(place, "stage-0.status").write_text("OK\n")
+            return 0
         what, owner = self.plan(saved)
+        # The stitched panorama under a window, with the word that switches the render sink on: the
+        # desktop's preview of a calibration. It plays what the game has; a faulty program refuses the
+        # word, or makes the calibration again.
+        shows = "show" in self.flags and "RENDER" in self.values.get("enable-sinks", "").split(",")
+        # A game whose settings name manual control points: the set has to be the game's, and an edited one.
+        # The application asks before it takes the game, in the stitcher's words; the launcher's stitcher
+        # ends the launch. A faulty application refuses every such game, as before a solve from one was shown.
+        named = (saved.get("stitching") or {}).get("manual_control_points")
+        if named and what == "solve":
+            held = self.state / "calibration-matches" / "sets" / str(named)
+            edited_set = held.exists() and (yaml.safe_load(held.read_text()) or {}).get("manual")
+            if not edited_set or (self.application and self.fault == "manual_refused"):
+                words = ("The AMD application does not yet support a solve from manual control points that the "
+                         "stitcher refuses where it starts: %s (hm::application::StartUp)" % self.game.name)
+                what, owner = "refuse", ((78, words) if self.application else
+                                         (1, "hstream-cli: NOT_FOUND: Calibration match set is unavailable"))
+        if shows and self.application and self.fault == "show_refused" and what != "refuse":
+            what, owner = "refuse", (78, "The AMD application does not yet support a launch whose line says "
+                                         "--show (hm::application::StartUp)")
+        # The dialog names its blend on every line it makes: a faulty application refuses the mode, or the
+        # alpha blend's width, on a line that calibrates.
+        for fault, key in (("blend_refused", "stitching.blend_mode"),
+                           ("feather_refused", "stitching.blend_feather_fraction")):
+            if self.application and self.fault == fault and key in self.options and what == "solve":
+                what, owner = "refuse", (78, "The AMD application does not yet support calibrating: the launch's "
+                                             "options or overlay name %s (hm::application::StartUp)" % key)
+        if shows and self.fault == "preview_solves" and what == "play":
+            what = "solve"
+        # The stitched stage on a game whose calibration is complete and whose mask was left out: the
+        # launcher takes the calibration's way in, makes nothing, says the calibration complete and its
+        # playback restarted, and writes the game's settings; the application plays. A faulty program does
+        # what the other one does.
+        left_out = ((saved.get("hstream_ui") or {}).get("stitching_calibration") or {}).get("rink_mask_status") in (
+            "omitted", "pending")
+        restarts = (what == "play" and "stitching-calibration-only" in self.flags and left_out and
+                    (self.answers["shown"] == "restarts") != (self.fault == "shown_other"))
         if what not in ("refuse", "stuck"):
             refusal = self.refused_for_its_outputs(saved, what)
             if refusal:
@@ -583,12 +747,19 @@ class Launch:
                 self.solve(saved, owner)
             if what in ("solve", "mask") and (self.makes_mask() or what == "mask"):
                 self.mask(saved)
-            if what != "play" or os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1":
+            if what != "play" or os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1" or restarts:
+                if restarts:
+                    self.write(saved)
                 if what != "play":
                     if owner is not None:
                         calibration = saved.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})
                         calibration["status"] = "complete"
-                        calibration["rink_mask_status"] = "complete" if self.makes_mask() else "omitted"
+                        # A solve that makes no mask: the launcher says so, the application leaves the
+                        # mask's status as the game had it.
+                        if self.makes_mask():
+                            calibration["rink_mask_status"] = "complete"
+                        elif self.answers["unmasked"] == "omitted" or "rink_mask_status" not in calibration:
+                            calibration["rink_mask_status"] = "omitted"
                         calibration["invalidation_id"] = owner
                         for key in ("stale_from", "artifacts_invalidated"):
                             calibration.pop(key, None)
@@ -596,7 +767,7 @@ class Launch:
                             calibration["status"] = "pending"
                     self.write(saved)
                 mask = self.state / MASK
-                if what == "play":
+                if what == "play" and not restarts:
                     # A completion asked of a calibration that is complete: the role's stages, each said with
                     # its last status alone; a faulty program says the other role's, or makes the mask again.
                     said = self.answers["completed"]
@@ -678,6 +849,9 @@ class Launch:
             for _ in range(2 if self.fault == "last_twice" else 1):
                 say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (
                     said - 1 if self.fault == "fewer_pairs" else said, tracks))
+            if shows and self.fault == "preview_writes":
+                saved.setdefault("stitching", {})["control_point_selection"] = "quality-coverage"
+                self.write(saved)
             return 3 if self.fault == "status" else 0
         except Stopped as stopped:
             if self.fault == "failed_on_stop":
