@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -310,11 +311,12 @@ void StartupAndIdentity() {
   // A question word among other words asks nothing: an option takes it as its value, and the launch it
   // would be is refused like any launch, with every word of it in the line. Neither does a cleanup's word
   // that the launcher's parser reads as another option's value make a cleanup: the line is a launch too,
-  // and is not let through to a second reading even where a capture would be. The decode benchmark's
-  // line is read by nobody here, and is refused in the capture program as well. A cleanup's word is one of
+  // and is not let through to a second reading even where a capture would be. A cleanup's word is one of
   // the two, bare or given a value: a word that only begins as one, or that has its `=` where a cleanup's
   // would stand, names none. Neither does the capture program take a launch that asks for the game to be
   // configured anew, by the option's name or by its letter: the application would clean the game first.
+  // (The decode benchmark's line is finished by the start-up, in either program: unit 31c. It starts
+  // GStreamer, so the built program is asked: one_application_launch_test.)
   for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
            {"p", "--game-id", "g", "--version"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "-v"},
@@ -324,8 +326,6 @@ void StartupAndIdentity() {
            {"p", "--version", "--label"},
            {"p", "-v", "x"},
            {"p", "x", "-?"},
-           {"p", "--benchmark-decode", "-v"},
-           {"p", "--benchmark-decode", "--help"},
            {"p", "-g", "--clean", "--enable-sinks=FAKE"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--clean"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--clean-from-control-points=1"},
@@ -352,12 +352,12 @@ void StartupAndIdentity() {
     }
     for (const char* place : {"", "/somewhere"}) {
       setenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT", place, 1);
-      [[maybe_unused]] const bool stays = cleanup_word || anew || launch[1] == "--benchmark-decode";
+      [[maybe_unused]] const bool stays = cleanup_word || anew;
       finished.reset();
       said = Written(STDERR_FILENO, [&] { finished = Start(launch); });
 #ifdef HSTREAM_CONFIGURATOR_GUARD
-      // The capture program takes a launch that has the place, but not one that holds a cleanup's word,
-      // not one that asks for the game to be configured anew, and not the decode benchmark's.
+      // The capture program takes a launch that has the place, but not one that holds a cleanup's word
+      // and not one that asks for the game to be configured anew.
       if (*place && !stays) {
         Expect(!finished && said.empty(), "a capture with a question's word as a value goes on: " + asked);
         continue;
@@ -467,11 +467,49 @@ void ModelsPreviewAndGraph() {
           "The resolved document was asked for where no application holds one",
       "no application, no resolved document");
   Silent("ReleasePreparedModels", [] { ReleasePreparedModels(); });
-  Returns("hm::application::SelectedBenchmarkDetector", "the detection benchmark's detector", [&] {
-    return SelectedBenchmarkDetector(YAML::Node(), path).status();
+  // The detection benchmark's two questions are answered (unit 31c; amd_detection_benchmark_test holds the
+  // functions behind the two answers): asked of no section, each says what it could not read, on no
+  // stream, and the second says no record.
+  Silent("hm::application::SelectedBenchmarkDetector", [&] {
+    const absl::Status selected = SelectedBenchmarkDetector(YAML::Node(), path).status();
+    Expect(
+        selected.code() == absl::StatusCode::kInvalidArgument &&
+            selected.message() == "pipeline.primary-gie is not a map",
+        "the detection benchmark's detector of no section: " + selected.ToString());
   });
-  Returns("hm::application::ReportDetectionBenchmark", "the detection benchmark's record", [&] {
-    return ReportDetectionBenchmark(YAML::Node(), path, "x");
+  Silent("hm::application::ReportDetectionBenchmark", [&] {
+    const absl::Status reported = ReportDetectionBenchmark(YAML::Node(), path, "x");
+    Expect(
+        reported.code() == absl::StatusCode::kInvalidArgument &&
+            reported.message() == "pipeline.primary-gie is not a map",
+        "the detection benchmark's record of no section: " + reported.ToString());
+  });
+  // Asked of a section whose inference file is named from the configuration's directory, each reads the
+  // file in that directory: the first answers the record's words, and the second, while no detector is
+  // kept, refuses with the file's own name. What the second hands on of the words that were selected
+  // stands in the record alone, which a kept detector says: amd_model_preparation_graph_test asks that on
+  // a device.
+  const std::filesystem::path models =
+      std::filesystem::path(std::getenv("TEST_TMPDIR") ? std::getenv("TEST_TMPDIR") : "/tmp") /
+      ("amd-sides-detector-" + std::to_string(getpid()));
+  std::filesystem::create_directories(models);
+  std::ofstream(models / "half.yaml") << "property:\n  network-mode: 2\n";
+  const YAML::Node named = YAML::Load("config-file: half.yaml\n");
+  Silent("hm::application::SelectedBenchmarkDetector", [&] {
+    const auto selected = SelectedBenchmarkDetector(named, models);
+    Expect(
+        selected.ok() && *selected == "config=half.yaml precision=fp16 tiled=0",
+        "the detection benchmark's detector of a file named from the directory: " + selected.status().ToString());
+  });
+  Silent("hm::application::ReportDetectionBenchmark", [&] {
+    const absl::Status reported = ReportDetectionBenchmark(named, models, "x");
+    Expect(
+        reported.code() == absl::StatusCode::kFailedPrecondition &&
+            reported.message() ==
+                "The detection benchmark's record: no detector is kept for " +
+                    std::filesystem::canonical(models / "half.yaml").string(),
+        "the detection benchmark's record of a file named from the directory, with nothing kept: " +
+            reported.ToString());
   });
   // The sides read nothing of the application they are handed but its stitcher bin, which is none here:
   // room for one is enough.

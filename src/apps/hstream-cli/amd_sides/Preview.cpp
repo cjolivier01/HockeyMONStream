@@ -67,6 +67,7 @@
 #include "src/apps/hstream-cli/BrowserSession.h"
 #include "src/apps/hstream-cli/PreviewOverlayRuntime.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewChannel.h"
@@ -501,16 +502,22 @@ class AmdPreview final : public hm::application::Preview {
     application_.rink_map_preview_active = false;
     // A stage whose stream is the panorama reads nothing of the desktop's rink map (unit 29b): its render
     // sink is the stitched monitor, which draws no map, and it has no Program and no tracked Stitched to draw
-    // one. The checkbox's variables are not resolved for it, whatever they hold: the launch plays as without
-    // them, as the AMD launcher's stitched playback does, which never reads them.
+    // one. The checkbox's variables are not resolved for it, whatever they hold, and no map is taken for it,
+    // the sinks' or a load: the launch plays as without them, as the AMD launcher's stitched playback does,
+    // which never reads them.
     if (!InstanceStreamIsThePanorama(context.config)) {
       const auto choice = ResolvePreviewRinkMap(
           document, built->environment, context.config.player_analytics_config.analytics.home_is_dark);
       if (!choice.ok())
         return choice.status();
       if (application_.rink_map_preview_requested && *choice) {
-        auto prepared = hm::stitching::LoadPlaybackRinkMap(
-            directory, [this] { return g_atomic_int_get(&application_.cintr) != 0; });
+        // The game's map is the one the instance's sinks loaded for their archives, where they keep one, as
+        // the AMD launcher's preview takes its archives' map (ArchiveRinkMap.h, unit 31e); else a load of its
+        // own.
+        const auto archives = ArchiveRinkMapOf(context.pipeline.instance_bins[0].sink_bin.bin);
+        auto prepared = archives ? absl::StatusOr<std::shared_ptr<const hm::stitching::PlaybackRinkMap>>(archives)
+                                 : hm::stitching::LoadPlaybackRinkMap(
+                                       directory, [this] { return g_atomic_int_get(&application_.cintr) != 0; });
         if (prepared.ok()) {
           built->rink_map = PreviewRinkMap{std::move(*prepared), **choice};
           application_.rink_map_preview_active = true;

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """A program that records and replays as Program does, without a device, a finalizer and a plan's tool beside it.
 
-    AmdRestStandIn.py -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE|ARCHIVE[,ARCHIVE...]
+    AmdRestStandIn.py -g GAME --enable-sources=URI-MULTIPLE
+        --enable-sinks=FAKE|ARCHIVE[,ARCHIVE...]|RENDER|RENDER,FAKE|RENDER,ARCHIVE[,ARCHIVE...]
         --start-time=S [-t=L] [-c FILE] [--require-telemetry-replay] [--options=KEY=VALUE]...
+        [--settings-overlay FILE] [--ui-preview-windows=CHANNEL:NUMBER,... --ui-preview-active=CHANNEL]
+        [--render-realtime]
     AmdRestStandIn.py --finalize --game-dir GAME --work-root ROOT --run-id ID [--telemetry-only] -- PROGRAM ...
     AmdRestStandIn.py --plan DATABASE GAME RUN
 
@@ -29,10 +32,20 @@ directory and replays it, says which run it replays and asks the model cache for
 the recording is the launcher's admission's to refuse; the application plans it, says so, and records the
 plan's frame as `program` and the follower's as `program-native`.
 
-A seek (`@seek PLACE GENERATION` as a line of its input) in a run that replays is carried out by neither
-program: the launcher refuses it with its reason for a run that records where the run records too, and with
-its reason for a run that replays otherwise; the application answers as for every run a seek is not local to.
+A seek (`@seek PLACE GENERATION` as a line of its input) in a run that replays or records is carried out by
+neither program: the launcher refuses it with its reason for a run that records where the run records, and
+with its reason for a run that replays otherwise; the application answers as for every run a seek is not
+local to where the run replays or writes an archive, and with its reason for a run that records otherwise.
 The run plays on. A replay that records nothing counts the recording's tracks in its last record all the same.
+
+A replay with no limit ends where the game does, and a recording that does not reach that far is refused once
+the graph stands: the preview armed, the program's own recording begun and then marked failed, the reader's
+words in the program's own line, the program's own status, no pair, and the claim released.
+
+A desktop's launch (its parent's number and its selection of layers in the environment, and no manifest) whose
+own settings switch its recording off records nothing, whatever directory its line or a layer of settings it
+names (`--settings-overlay`, a document the stand-in reads as JSON) holds: no database and no directory. The
+application says so in one line, with the key and the directory; the launcher says nothing of it.
 
 A termination. The launcher cancels: status 143, nothing under an archive's name, the game unclaimed, the
 database marked failed. The application dies by the signal: its claim, what it wrote of its archive and its
@@ -59,11 +72,28 @@ the launcher's key beside an H.264 archive are refused. Each refusal is each pro
 has started, with status 1 and its words; the application's at its start-up, one line around the same words and
 status 78, with the game untouched.
 
-The finalizer runs a program under a manifest, for the telemetry alone or for archives, keeps what the program
-prints in the run's working directory (`pipeline.log`) and publishes what the program registered into the
-game with a receipt: each output under the game's name, its kind's, the word a planned run has and the game's
-next number, a video with a sidecar. The plan's tool prints, for each frame of a recording, the frame the
-stand-in plans.
+A render sink is Program's preview, which draws into no window (HSTREAM_AMD_PREVIEW_OFFSCREEN=1). With the
+desktop's windows the program says which channel the launch selects and that it is armed, under the request
+each program answers its launch's own selection by (1 the launcher, 2 the application), says once that the
+channel's window drew its first picture, at the first pair after the channel was selected, and at its end what
+each channel's draws did. It takes the desktop's commands from its input as it plays: a selection of another
+channel, a selection of layers, the keys `p` and `r`, which pause and resume the application's run and which
+the launcher refuses, and `q`, at which the run stops behind the pair it has and ends as a run that reached
+its limit does. At the source's pace (`--render-realtime`) a pair takes the time of one. Beside the sink that
+discards (`RENDER,FAKE`) the launcher plays what a launch asks of a recording; the application refuses such a
+line by name before it claims the game, where the launch names a telemetry directory, replays or is managed,
+and where its camera is framed by the rink map or its detector passes frames by. Unit 31b's launches are
+played beside a preview that stands alone or beside archives as without one. With the desktop's preview map
+(HSTREAM_UI_PREVIEW_RINK_MAP=1) the run says once that the map is ready for the run the desktop named, and
+Program's channel says of the first picture it converts that its map is drawn. A load of the game's map runs
+Hugin's tool, which a launch may name (HM_PANO_TRAFO), twice: once a launch for the archives' map, and for the
+preview's map only where the launch loaded none for its archives.
+
+The finalizer runs a program under a manifest, for the telemetry alone or for archives, hands it its own
+input, keeps what the program prints in the run's working directory (`pipeline.log`) and publishes what the
+program registered into the game with a receipt: each output under the game's name, its kind's, the word a
+planned run has and the game's next number, a video with a sidecar. The plan's tool prints, for each frame of
+a recording, the frame the stand-in plans.
 """
 from decimal import Decimal
 from fractions import Fraction
@@ -82,6 +112,34 @@ import time
 import uuid
 
 LOOK_AHEAD_REFUSED = "AMD Program does not yet support the look-ahead camera; disable rink.camera.look_ahead.enabled"
+# The shared reader's words for a recording that ends before the replay does.
+ENDS_EARLY = "Telemetry replay: recording does not cover the requested end"
+# What the application says of a desktop's launch whose own settings switch its recording off.
+SWITCHED_OFF = ("AMD session: this launch records no telemetry, as its own settings say "
+                "(hstream_ui.job.capture_telemetry): the directory %s is not written.")
+# The application's refusal of a recording beside a preview and the sink that discards, by what the launch asks.
+REFUSED_AT_THE_START = "The AMD application does not yet support %s (hm::application::StartUp)"
+DISCARDED = dict(
+    recorded="a preview and the sink that discards beside a recording the launch names (a telemetry directory "
+             "with RENDER and FAKE)",
+    replayed="a preview and the sink that discards beside a recording's replay (telemetry.reuse.mode with RENDER "
+             "and FAKE)",
+    managed="a preview and the sink that discards in a managed run (HSTREAM_JOB_MANIFEST with RENDER and FAKE)",
+    framed="a preview and the sink that discards beside a camera framed by the rink map "
+           "(pipeline.ds-playtracker.private-properties.rink-camera-enable with RENDER and FAKE)",
+    interval="a preview and the sink that discards beside a detector that passes frames by "
+             "(pipeline.primary-gie.interval with RENDER and FAKE)")
+# The desktop's preview map (its Rink checkbox): what a run says once the map is prepared, and what Program's
+# channel says of the first picture it converts.
+MAP_READY = "HSTREAM_RINK_MAP status=ready teams=unknown run=%s"
+MAP_DRAWN = ("HSTREAM_RINK_MAP_FRAME channel=program run=%s status=ready "
+             "message=Mini-map drawing with matching playback geometry.")
+# How often one load of the game's rink map runs Hugin's tool.
+TOOL_RUNS_A_LOAD = 2
+# What the launcher says of a key it does not have.
+REFUSED_COMMAND = "runtime command failed: unsupported or malformed AMD Program command"
+# The request each program answers its launch's own selection of a channel by, and its words for that answer.
+FIRST_REQUEST = {True: (2, "GPU preview branch re-armed"), False: (1, "GPU preview branch activated")}
 # The launcher's own key for an archive's bitrate.
 LAUNCHERS_BITRATE = "runtime.amd.output.bitrate_kbps"
 # Unit 31b. The archives a line may name: the sink, the option that names its file, its section, and what
@@ -186,7 +244,7 @@ def finalize(words):
     print("Encoding job; log: " + str(work / "pipeline.log"), flush=True)
     with open(work / "pipeline.log", "w") as log:
         done = subprocess.run(command, env=dict(os.environ, HSTREAM_JOB_MANIFEST=str(manifest)),
-                              stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
+                              stdout=log, stderr=subprocess.STDOUT)
     if done.returncode != 0:
         return done.returncode
     run = json.loads(manifest.read_text())
@@ -227,10 +285,23 @@ def finalize(words):
     return 0
 
 
+def flattened(document, path=""):
+    """A document's leaves by their dotted paths, each as an option's text would give it."""
+    leaves = {}
+    for key, value in document.items():
+        name = path + "." + key if path else key
+        if isinstance(value, dict):
+            leaves.update(flattened(value, name))
+        else:
+            leaves[name] = {True: "true", False: "false"}.get(value, value) if isinstance(value, bool) else str(value)
+    return leaves
+
+
 def program(words):
     told = json.loads(os.environ["REST_STAND_IN"])
     fault, application = told.get("fault"), told["application"]
     game, start, limit, sinks, options, files, required = None, None, None, None, {}, [], False
+    windows, active, paced, overlay = [], None, False, {}
     while words:
         word = words.pop(0)
         if word == "-g":
@@ -250,16 +321,41 @@ def program(words):
             sinks = word.split("=", 1)[1]
         elif word == "--require-telemetry-replay":
             required = True
+        elif word == "--settings-overlay":
+            overlay = flattened(json.loads(Path(words.pop(0)).read_text()))
+        elif word.startswith("--ui-preview-windows="):
+            windows = [entry.split(":", 1)[0] for entry in word.split("=", 1)[1].split(",")]
+        elif word.startswith("--ui-preview-active="):
+            active = word.split("=", 1)[1]
+        elif word == "--render-realtime":
+            paced = True
         elif word.startswith("--options="):
             key, value = word[len("--options="):].split("=", 1)
             options[key] = value
         elif word != "--enable-sources=URI-MULTIPLE":
             print("no Program the stand-in plays: " + word, file=sys.stderr)
             return 78
+    # The render sink is Program's preview; beside it stand the sink that discards, archives, or nothing.
+    parts = (sinks or "").split(",")
+    renders = "RENDER" in parts
+    beside = [part for part in parts if part != "RENDER"]
+    discards = renders and beside == ["FAKE"]
     by_sink = {sink: kind for kind, (sink, _, _, _) in ARCHIVES.items()}
-    kinds = [] if sinks == "FAKE" else [by_sink.get(sink) for sink in (sinks or "").split(",")]
-    if game is None or start is None or sinks is None or None in kinds:
+    kinds = [] if beside in ([], ["FAKE"]) else [by_sink.get(sink) for sink in beside]
+    if game is None or start is None or sinks is None or None in kinds or parts.count("RENDER") > 1 or (
+            not renders and not beside):
         print("no Program the stand-in plays", file=sys.stderr)
+        return 78
+    # A layer of settings the line names lies under the line's own options.
+    options = {**overlay, **options}
+    # A preview is the render sink's, with the desktop's window for Program and a channel that is shown, into
+    # no window; the words of one are no other line's.
+    if renders != bool(windows) or renders != (active is not None) or (paced and not renders) or (
+            renders and ("program" not in windows or active not in windows)):
+        print("no Program the stand-in plays: a preview's words", file=sys.stderr)
+        return 78
+    if renders and os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") != "1":
+        print("no Program the stand-in plays: a preview into a window", file=sys.stderr)
         return 78
     manifest = os.environ.get("HSTREAM_JOB_MANIFEST")
     # An archive's file is the one the line names; the 4K copy of a managed run that names none is the run's.
@@ -276,6 +372,24 @@ def program(words):
         return 78 if application else 1
     mode = options.get("telemetry.reuse.mode", "off")
     plans = options.get("rink.camera.look_ahead.enabled") == "true"
+    # A recording beside a preview and the sink that discards: the application's start-up refuses the line by
+    # name, a replay before a managed run and that before a directory, and nothing is claimed or made.
+    def discarded(kind):
+        """The application's refusal of a line with a preview and the sink that discards, by what it asks."""
+        print(REFUSED_AT_THE_START % DISCARDED["managed" if fault == "discard_other_words" else kind],
+              file=sys.stderr)
+        state = Path(os.environ["HM_GAME_DIR"]) / game / "_hockeymon"
+        if fault == "discard_claims":
+            (state / "game-operation.yaml").write_text("owner: x\n")
+        if fault == "discard_writes":
+            (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())
+        return 1 if fault == "discard_status" else 78
+
+    if application and discards and fault != "discard_plays":
+        kind = ("replayed" if mode != "off" else "managed" if manifest else
+                "recorded" if options.get("pipeline.ds-playtracker.private-properties.telemetry-db-dir") else None)
+        if kind:
+            return discarded(kind)
     if required and mode == "off":
         print("Historical telemetry was required but no reuse mode was selected", file=sys.stderr)
         return 78 if application else 1
@@ -381,8 +495,13 @@ def program(words):
             return refuse(NO_ADJUSTMENT)
         if not saved_map.exists():
             return refuse(CANNOT_START % NO_MAP)
-        if re.search(r"^calibration_revision: 0+$", saved_map.read_text(), re.M):
+        if re.search(r"^calibration_revision: 0+$", saved_map.read_text(), re.M) and not (application and discards):
             return refuse(CANNOT_START % OLDER_MAP, claimed=True)
+    # Beside a preview and the sink that discards the application's start-up refuses a framed camera and a
+    # detector's interval by name, behind what the launcher's readings refuse of them and before the game is
+    # claimed; the launcher plays both.
+    if application and discards and fault != "discard_plays" and (framed or interval):
+        return discarded("framed" if framed else "interval")
 
     rate = Fraction(*told["rate"])
     period = Fraction(10**9) / rate
@@ -408,10 +527,11 @@ def program(words):
     if mode != "off":
         replayed_run = options["telemetry.reuse.run_id"]
         source = recorded(root / options["telemetry.reuse.database"], replayed_run)
-        if count > len(source):
-            print("Telemetry replay: recording does not cover the requested end", file=sys.stderr)
-            claim.unlink()
-            return 1
+        if count > len(source) and fault == "early_plays":
+            count = len(source)
+        # A recording that ends before the launch's part does is refused by the reader both programs share,
+        # once the graph stands (below).
+        ends_early = count > len(source)
         if fault != "replay_no_record":
             say("HSTREAM_TELEMETRY_REPLAY mode=%s run=%s" % (
                 "detections" if fault == "replay_other_mode" else mode,
@@ -485,9 +605,31 @@ def program(words):
     for path in archives.values():
         write_archive(dict(frames=0, partial=True), path)
 
+    def load_the_map():
+        """One load of the game's rink map: Hugin's tool, which a launch may name (HM_PANO_TRAFO), is run for
+        it, and the stand-in asks the tool for nothing but to have been run."""
+        tool = os.environ.get("HM_PANO_TRAFO")
+        if tool and fault != "tool_not_run":
+            for _ in range(TOOL_RUNS_A_LOAD):
+                subprocess.run([tool], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     # The rink map on the archives: drawn where the launch asks for it and the game has its map's file; a game
     # without one gets one line and no map.
     mapped = options.get("output.rink-map.enable") == "true" and bool(kinds)
+    if mapped and saved_map.exists():
+        load_the_map()
+    # The desktop's preview map, where its checkbox asks for one of a launch with the desktop's windows: the
+    # map the launch loaded for its archives, where it loaded one, and else a load of its own; said once it is
+    # prepared.
+    previews_map = renders and os.environ.get("HSTREAM_UI_PREVIEW_RINK_MAP") == "1" and saved_map.exists()
+    map_run = os.environ.get("HSTREAM_UI_PREVIEW_RINK_MAP_RUN", "0")
+    if previews_map:
+        if not mapped or fault == "preview_loads_its_own":
+            load_the_map()
+        if fault != "map_never_ready":
+            say(MAP_READY % map_run)
+        if fault == "preview_map_on_archive":
+            mapped = bool(kinds)
     if mapped and not saved_map.exists():
         if fault != "unavailable_silent":
             words = "another reason" if fault == "unavailable_other_words" else "FAILED_PRECONDITION: " + NO_MAP
@@ -502,12 +644,28 @@ def program(words):
     if framed and fault != "framing_no_prepared":
         say("HSTREAM_RINK_CAMERA status=prepared")
 
-    # The recording, where the launch names a place for it: announced when it is begun.
+    # The recording, where the launch names a place for it: announced when it is begun. A desktop's launch
+    # whose own settings switch its recording off has none, whatever place is named.
+    desktops = os.environ.get("HSTREAM_UI_PARENT_PID")
+    if desktops and "HSTREAM_UI_PREVIEW_OVERLAYS" in os.environ and not manifest:
+        if int(desktops) != os.getppid():
+            print("hstream-cli refused a stale or invalid HSTREAM_UI_PARENT_PID", file=sys.stderr)
+            claim.unlink()
+            return 1
+        if place and options.get("hstream_ui.job.capture_telemetry") == "false" and fault != "off_records":
+            if application != (fault in ("off_silent", "off_says")):
+                print(SWITCHED_OFF % place, file=sys.stderr, flush=True)
+            if fault == "off_makes_directory":
+                Path(place).mkdir(parents=True, exist_ok=True)
+            place = None
     label = options.get("pipeline.ds-playtracker.private-properties.telemetry-game-id", game)
     database, run = None, "run-of-the-source" if fault == "same_run" and mode != "off" else str(uuid.uuid4())
     if fault == "same_run" and mode != "off":
         run = options["telemetry.reuse.run_id"]
-    if place and fault != "no_recording":
+    if fault == "replay_run_of_its_recording" and mode != "off":
+        # A replay whose run is named after the recording it replays: two replays of one recording are one run.
+        run = str(uuid.uuid5(uuid.NAMESPACE_OID, options["telemetry.reuse.run_id"]))
+    if place and fault != "no_recording" and not (fault == "early_no_recording" and mode != "off" and ends_early):
         directory = Path(place)
         directory.mkdir(parents=True, exist_ok=True)
         number = 1
@@ -525,6 +683,24 @@ def program(words):
         if fault == "announces_twice":
             say("HSTREAM_TELEMETRY manifest=" + str(database))
 
+    terminated = threading.Event()
+    if not application or fault == "application_cancels":
+        signal.signal(signal.SIGTERM, lambda *_: terminated.set())
+    elif fault == "abort_unclaims":
+        signal.signal(signal.SIGTERM, lambda *_: (claim.unlink(missing_ok=True), os.kill(os.getpid(), signal.SIGKILL)))
+
+    # The preview: the channel the launch selects is announced and armed under the program's first request,
+    # and what the run is told from its input is taken as it plays.
+    stopped, paused = threading.Event(), threading.Event()
+    shown = dict(channel=active, request=FIRST_REQUEST[application][0], fresh=True)
+    draws = {channel: [0, 0] for channel in windows}
+    if renders:
+        request, armed = FIRST_REQUEST[application]
+        if fault == "preview_other_request":
+            shown["request"] = request = request + 1
+        say("HSTREAM_PREVIEW_RUNTIME status=ready channel=%s generation=%d" % (active, request))
+        say("HSTREAM_PREVIEW channel=%s status=activated generation=%d message=%s" % (active, request, armed))
+
     def input_lines():
         # The input by its descriptor: a thread that waits in the interpreter's own reader holds that reader's
         # lock, which the interpreter wants when the program ends.
@@ -541,36 +717,92 @@ def program(words):
                 line, kept = kept.split(b"\n", 1)
                 yield line.decode("utf-8", "replace")
 
-    def answer_seeks():
-        # A seek in a run that replays: each program's own refusal, and nothing is carried out.
+    def told_by_its_input():
         for line in input_lines():
-            words = line.split()
-            if len(words) != 3 or words[0] != "@seek" or mode == "off" or fault == "seek_unanswered":
-                continue
-            launchers = (not application) != (fault == "seek_of_the_other_role")
-            if fault == "seek_answered_ok":
-                say("HSTREAM_SEEK status=ok generation=%s position_ns=%s" % (words[2], words[1]))
-            elif launchers:
-                say("HSTREAM_SEEK status=failed generation=%s reason=%s" % (
-                    words[2], "recording-telemetry" if place else "historical-telemetry"))
-            else:
-                say("HSTREAM_SEEK status=rejected generation=%s reason=nonlocal-output-active" % words[2])
-            if fault == "seek_says_more":
-                say("HSTREAM_SEEK_TRACKER source=last-position")
+            word = line.strip()
+            if word == "q":
+                if fault != "stop_ignored":
+                    stopped.set()
+            elif word in ("p", "r"):
+                # The application's keys: its run waits at `p` and goes on at `r`. The launcher has none.
+                if not application:
+                    if fault != "key_not_refused":
+                        say(REFUSED_COMMAND)
+                elif fault != "pause_ignored":
+                    paused.set() if word == "p" else paused.clear()
+            elif word.startswith("@set-preview-active ") and renders:
+                _, channel, request = word.split()
+                say("HSTREAM_PREVIEW channel=%s status=deactivated generation=%s " % (shown["channel"], request))
+                if channel in windows:
+                    say("HSTREAM_PREVIEW channel=%s status=activated generation=%s message=GPU preview branch "
+                        "activated" % (channel, request))
+                    shown.update(channel=channel, request=int(request), fresh=True)
+                else:
+                    say("HSTREAM_PREVIEW channel=%s status=unavailable generation=%s " % (channel, request))
+                    shown.update(channel=None)
+            elif word.startswith("@set-preview-overlays ") and renders:
+                _, generation, players, play, rink = word.split()
+                say("HSTREAM_PREVIEW_OVERLAYS status=applied generation=%s players=%s play=%s rink=%s" % (
+                    generation, players, play, rink))
+            elif word.startswith("@seek ") and len(word.split()) == 3 and (mode != "off" or place):
+                # A seek in a run that replays or records: each program's own refusal, and nothing is carried
+                # out. The application takes a seek as local where the run replays nothing and writes no
+                # archive, and then refuses it for the recording; the launcher looks at the recording first.
+                _, position, generation = word.split()
+                if fault == "seek_unanswered":
+                    continue
+                launchers = (not application) != (fault == "seek_of_the_other_role")
+                if fault == "seek_answered_ok":
+                    say("HSTREAM_SEEK status=ok generation=%s position_ns=%s" % (generation, position))
+                elif launchers:
+                    say("HSTREAM_SEEK status=failed generation=%s reason=%s" % (
+                        generation, "recording-telemetry" if place else "historical-telemetry"))
+                elif mode != "off" or kinds:
+                    say("HSTREAM_SEEK status=rejected generation=%s reason=nonlocal-output-active" % generation)
+                else:
+                    say("HSTREAM_SEEK status=rejected generation=%s reason=telemetry-capture-active" % generation)
+                if fault == "seek_says_more":
+                    say("HSTREAM_SEEK_TRACKER source=last-position")
 
-    threading.Thread(target=answer_seeks, daemon=True).start()
+    if mode != "off" and ends_early:
+        # The graph stands, the preview is armed and the program's own recording is begun when the replay's
+        # element takes its first format and the reader refuses the recording. The program plays no pair,
+        # marks the recording it began as failed, and leaves in the game what a playback writes there; each
+        # says the reader's words in its own line and ends with its own status.
+        written_by_a_playback()
+        if database is not None and fault != "early_recording_open":
+            connection.execute("UPDATE runs SET outcome='failed' WHERE run_id=?", (run,))
+            connection.commit()
+        if renders and application and fault != "early_draws":
+            say("HSTREAM_AMD_PREVIEW_DRAWN channel=program pictures=0 cleared=0")
+        if renders and fault == "early_draws":
+            say("HSTREAM_AMD_PREVIEW_DRAWN channel=program pictures=3 cleared=0")
+        launchers = (not application) != (fault == "early_other_words")
+        print(("hstream-cli: INTERNAL: " if launchers else "ERROR from ") +
+              "historical-detections: FAILED_PRECONDITION: " + ENDS_EARLY, file=sys.stderr)
+        if fault != "early_claim_left":
+            claim.unlink()
+        return 0 if fault == "early_status" else (13 if application else 1)
 
-    terminated = threading.Event()
-    if not application or fault == "application_cancels":
-        signal.signal(signal.SIGTERM, lambda *_: terminated.set())
-    elif fault == "abort_unclaims":
-        signal.signal(signal.SIGTERM, lambda *_: (claim.unlink(missing_ok=True), os.kill(os.getpid(), signal.SIGKILL)))
+    threading.Thread(target=told_by_its_input, daemon=True).start()
 
     times = []
+    skipped = 0
     for index in range(count):
-        if terminated.is_set():
+        waited = False
+        while paused.is_set() and not (terminated.is_set() or stopped.is_set()):
+            waited = True
+            if fault == "pause_leaks":
+                # A run that goes on while it should wait, a pair every half second.
+                time.sleep(0.5)
+                break
+            time.sleep(0.005)
+        if terminated.is_set() or stopped.is_set():
             break
-        moment = round(phase + (first + index) * period)
+        if waited:
+            # A run that waited goes on with the pair after the last it reported.
+            skipped += {"pause_drops_pair": 1, "pause_doubles_pair": -1}.get(fault, 0)
+        moment = round(phase + (first + index + skipped) * period)
         sequence = len(times) + (1 if fault == "gap" and len(times) >= 3 else 0)
         say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, moment))
         times.append(moment)
@@ -581,7 +813,25 @@ def program(words):
                 say("HSTREAM_RINK_CAMERA status=ready")
             if "stitched" in kinds:
                 say("HSTREAM_AMD_ARCHIVE sink=5 width=7680 height=2000 bitrate-kbps=%d" % bitrates["stitched"])
-        time.sleep(told["pace"])
+        if renders and previews_map and len(times) == 1 and fault != "map_frame_missing":
+            for _ in range(2 if fault == "map_frame_twice" else 1):
+                say(MAP_DRAWN % map_run)
+        if renders:
+            # Program's picture is drawn where its channel is shown, and cleared where it is not; a channel
+            # says once that its window drew, at the first pair after it was selected.
+            for channel in windows:
+                if channel == shown["channel"]:
+                    draws[channel][0] += 1
+                elif channel == "program":
+                    draws[channel][1] += 1
+            if shown["channel"] and shown["fresh"] and fault != "preview_never_ready":
+                shown["fresh"] = False
+                for _ in range(2 if fault == "preview_ready_twice" else 1):
+                    say("HSTREAM_PREVIEW channel=%s status=ready generation=%d message=First GPU frame presented "
+                        "resolution=1920x1080" % (shown["channel"], shown["request"]))
+        # At the source's pace a pair takes the time of one.
+        time.sleep(float(period) / 1e9 if paced and fault != "paced_takes_no_time" else told["pace"])
+    stopped_early = stopped.is_set() and len(times) < count
 
     if terminated.is_set():
         # The launcher's cancellation.
@@ -598,6 +848,10 @@ def program(words):
             say("HSTREAM_AMD_COMPLETE frames=%d track-observations=0" % len(times))
         return 0 if fault == "abort_status" else 143
 
+    # A run that was stopped ends as one that reached its limit: a sample for each pair it reported.
+    if stopped_early and fault == "stop_loses_pairs":
+        times += [round(times[-1] + (extra + 1) * period) for extra in range(2)]
+    reported = len(times) - (2 if stopped_early and fault == "stop_loses_pairs" else 0)
     samples = len(times) - (1 if fault == "fewer_samples" else 0)
     tracks = 0
     pictures = []
@@ -617,6 +871,10 @@ def program(words):
                 track = track_of(detections) if sample > 1 else None
             carried = track if track is not None else (track_of(detections) if detections else carried)
             if fault == "replay_other_detection" and source is not None and sample == 3:
+                detections = [(detections[0][0] + 1e-6, *detections[0][1:]), *detections[1:]]
+            if fault == "other_detection" and source is None and sample == 3 and detections:
+                # A run that detects, with one detection that is not the other program's; its track, its
+                # camera and its picture are as they were.
                 detections = [(detections[0][0] + 1e-6, *detections[0][1:]), *detections[1:]]
             if fault == "replay_other_track" and source is not None and sample == 4:
                 track = (track[0], track[1] + 1e-6, *track[2:])
@@ -686,8 +944,8 @@ def program(words):
         connection.execute("INSERT INTO config_events VALUES(?,1,0,'run-configuration','','','run.yaml',?)",
                            (run, json.dumps(configuration)))
         connection.execute("UPDATE runs SET completed=?, outcome=?, sample_count=? WHERE run_id=?",
-                           (0 if fault == "incomplete" else 1, "failed" if fault == "outcome" else "end-of-stream",
-                            samples, run))
+                           (0 if fault == "incomplete" or (fault == "stop_open" and stopped_early) else 1,
+                            "failed" if fault == "outcome" else "end-of-stream", samples, run))
         connection.commit()
         connection.close()
         # A managed run registers what it recorded with its supervisor.
@@ -705,7 +963,7 @@ def program(words):
     if fault == "other_picture" and pictures:
         pictures[-1] = pictures[-1] + [1]
     for kind, path in archives.items():
-        whole = dict(frames=len(times) - (1 if fault == "archive_short" else 0))
+        whole = dict(frames=reported - (1 if fault == "archive_short" else 0))
         if kinds == ["program-4k"]:
             whole.update(bitrate=bitrate, pictures=pictures)
         if kinds != ["program"] or mapped or LAUNCHERS_BITRATE in options or framed or interval:
@@ -736,8 +994,13 @@ def program(words):
         (state / "left-behind.txt").write_text("left\n")
     if fault != "claim_left":
         claim.unlink()
+    if renders and fault != "preview_no_draws":
+        for channel in windows:
+            pictures, cleared = draws[channel]
+            say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=%d" % (
+                channel, 0 if fault == "preview_draws_nothing" else pictures, cleared))
     if fault != "no_complete":
-        say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (len(times), tracks + (5 if fault == "track" else 0)))
+        say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (reported, tracks + (5 if fault == "track" else 0)))
     return 3 if fault == "status" else 0
 
 

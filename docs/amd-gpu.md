@@ -30,7 +30,10 @@ unpaced fakesink. `benchmark-detection` adds the MIGraphX detector to the paired
 readers and the saved stitcher and discards its detections, for each selected
 model at FP32 and FP16; BF16 and INT8 are TensorRT engines and are listed as
 not run. The three targets prefer NVIDIA on mixed hosts and detect AMD-only
-machines. See [stitching benchmark](stitching-benchmark.md),
+machines. With `BENCHMARK_ARGS=--shared-graph` each runs the shared
+application, `hstream-cli-one`, in the launcher's place
+([the one application's benchmarks](#the-one-applications-benchmarks)). See
+[stitching benchmark](stitching-benchmark.md),
 [decode benchmark](decode-benchmark.md) and
 [detection benchmark](detection-benchmark.md).
 
@@ -1489,7 +1492,10 @@ discards](#the-one-applications-stitched-playback), and from [unit
 25](gpu-backend-one-application-plan.md#unit-25-detector-mask-tracker)
 [Program into that sink](#the-one-applications-program). From [unit
 28](gpu-backend-one-application-plan.md#unit-28-preview) it shows [Program
-in a preview](#the-one-applications-preview).
+in a preview](#the-one-applications-preview). From [unit
+31c](gpu-backend-one-application-plan.md#unit-31c-the-benchmarks) it runs
+[the decode benchmark and the application's detection
+benchmark](#the-one-applications-benchmarks).
 
 ```sh
 bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-one
@@ -1506,9 +1512,10 @@ with the launcher's parser, runs a valid `--clean` or
 `--clean-from-control-points` with the launcher's cleaner, the text of
 `AmdCleanStitching.inc` that both programs include, without selecting a
 runtime, and selects the private runtimes for every other launch. A launch
-that is neither a question nor a cleanup, and neither of the two playbacks
-below, still ends there, before diagnostics, before GStreamer and before a game
-is claimed, with status 78 and one line:
+that is neither a question nor a cleanup, neither of the two playbacks below
+nor one of [the two benchmarks](#the-one-applications-benchmarks), still ends
+there, before diagnostics, before GStreamer and before a game is claimed, with
+status 78 and one line:
 `The AMD application does not yet support starting a launch: ARGUMENTS
 (hm::application::StartUp)`. Three one-question forms that `main` answers
 through a seam's function pass the start-up and are refused by that function.
@@ -1946,15 +1953,26 @@ archive is the players' one, and with the moving boxes' switch the plain
 one, as in the launcher: the play tracker's own drawing is shown by a
 preview's Play layer alone.
 
+A preview that stands alone or beside archives plays what a line without it
+plays of a recording
+([unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview)):
+a recording the launch makes, a replay of a recording's tracks or of its
+detections, a camera planned over the replayed tracks, a managed run for the
+telemetry alone or into archives, and a recorded game played again under the
+finalizer. A seek sent into a run that records or replays is carried out by
+neither program: each refuses it in its own words. A desktop's launch whose
+own layer switches its recording off records nothing there either. Such a
+preview also plays the rink map on the archives, a camera framed by the rink
+map, a detector that passes frames by and an archive at the launcher's
+bitrate key
+([below](#the-rink-map-rink-framing-an-interval-and-the-launchers-bitrate-in-the-one-application)).
+
 Refused by name at the start-up, before the game is claimed: beside a
-preview, a recording's replay and a camera planned over it,
-a managed run (for the telemetry alone or into archives) and a recording the
-launch makes itself, each of which the launcher plays and
-[unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview)
-opens, as it opens a camera framed by the rink map, a detector that passes
-frames by, the rink map on an archive and an archive at the launcher's
-bitrate key beside a preview
-([below](#the-rink-map-rink-framing-an-interval-and-the-launchers-bitrate-in-the-one-application));
+preview and the sink that discards (`RENDER,FAKE`), a recording's replay, a
+managed run, a telemetry directory the launch names, a camera framed by the
+rink map and a detector that passes frames by, each of which the launcher
+plays and the desktop does not send
+([unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview));
 an `HSTREAM_AMD_PREVIEW_OFFSCREEN` that is neither 0 nor 1, a GL
 platform that is not EGL and, for a window the launch names, a window system
 that is not X11, each in the launcher's words. Refused as a launch: `--show`,
@@ -2290,16 +2308,22 @@ are made, in the launcher's sentence. An archive whose bitrate the key does
 not decide keeps the application's own rule: its sink's bitrate, or the
 cameras' bits a pixel, held at the encoder's highest.
 
-On a line with the render sink each of the four is refused by its name,
-before the game is claimed, until
-[unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview):
-`a preview beside a camera framed by the rink map`, `a preview beside a
-detector that passes frames by`, `a preview beside the rink map on an
-archive` and `a preview beside an archive at the launcher's bitrate key`,
-each with its key and `with the render sink` in parentheses. A preview that
-has no archive to draw the map on, alone or beside the sink that discards,
-is opened with `output.rink-map` on, and so is a line whose key decides no
-archive's bitrate.
+On a line with the render sink each of the four is played as without it
+where the preview stands alone or beside archives
+([unit 31e](gpu-backend-one-application-plan.md#unit-31e-managed-runs-and-recordings-under-a-preview)).
+Beside a preview and the sink that discards a framed camera and an interval
+are refused by name, before the game is claimed: `a preview and the sink
+that discards beside a camera framed by the rink map` and `a preview and the
+sink that discards beside a detector that passes frames by`, each with its
+key and `with RENDER and FAKE` in parentheses; the rink map and the key need
+an archive, which that line has not. A launch that draws the game's rink map
+on its archives and on its preview (the desktop's Rink checkbox) loads the
+map once: the preview's side takes the map the sinks' side loaded. What the
+launcher's resolver refuses of the rink map's settings (`output.rink-map`: a
+size, a position or a count of pool frames it does not take, a value that
+does not convert) is refused of every Program line before the game is
+claimed, in the launcher's words, whatever the line's sinks and with the map
+off too, as the launcher refuses it of every Program launch.
 
 The cases for these are seven more of `AmdRestCases.py`, played where a
 start gives it `--settings` and names none (`rink_map`,
@@ -2311,6 +2335,91 @@ Radeon against `hstream-cli-one` with the launcher beside it, and
 (both manual). Under one compiled detector and one bitrate the two programs'
 archives with the map, of a framed run and with an interval are equal by
 `amd_sides/ArchivePairs.py`, and their recordings are the same to the bit.
+
+The cases for the four beside a preview are ten of `AmdRestPreviewCases.py`,
+played where a start gives it `--settings` and names none: the seven above
+with a preview on every line, a launch with the map on its archive and on its
+preview whose loads of the map are counted, a preview alone beside a
+recording, and the two lines beside the sink that discards.
+`amd_rest_preview_settings_one_test` plays them on a Radeon against
+`hstream-cli-one` with the launcher beside it and
+`amd_rest_preview_settings_lifecycle_test` against the launcher (both manual);
+`amd_rest_preview_settings_case_test` holds them to a stand-in.
+
+#### The one application's benchmarks
+
+`hstream-cli-one` runs two benchmarks, and the benchmark drivers can measure
+it in the launcher's place.
+
+```sh
+hstream-cli-one --benchmark-decode GAME --seconds=20
+hstream-cli-one --benchmark-detection -g GAME --enable-sources=URI-MULTIPLE \
+  --enable-sinks=FAKE --time-limit=86400 \
+  --options=pipeline.primary-gie.config-file=CONFIGS/config_infer_yolov8m_hockey_roles_fp16.yaml
+make benchmark-detection GAME_ID=GAME GPU_TYPE=amd BENCHMARK_ARGS=--shared-graph
+```
+
+The decode benchmark is the one the launcher runs: the start-up selects the
+runtime, starts diagnostics, GStreamer and the selected runtime's VA plugin,
+and hands the command line to the shared benchmark
+([decode benchmark](decode-benchmark.md)). It claims no game and writes
+nothing into one.
+
+The detection benchmark is the application's, as on NVIDIA: the stitched
+playback with the MIGraphX detector on every stitched frame, into the sink
+that discards, and no stage that consumes a detection. The launch says what
+it measures in the launcher's record, the card it runs on, and at its end the
+frames that reached the sink and the objects the detector's component put on
+the frames that left the detector, a seek's runs together:
+
+```text
+HSTREAM_PIPELINE_MODE mode=detection-benchmark downstream-video-stages=disabled
+HSTREAM_DETECTION_BENCHMARK backend=amd source=va-stereo config=FILE precision=fp16 tiled=0 sink=discard model=ONNX
+HSTREAM_BENCHMARK_DEVICE name=NAME node=NODE
+HSTREAM_AMD_COMPLETE frames=N track-observations=0
+HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=N detections=M
+```
+
+It is another graph than the launcher's `--benchmark-detection`, which is a
+loop of the launcher's own over raw pairs: the two programs' numbers are not
+comparable.
+
+Where the two programs differ:
+
+- The line. The application's is a stitched playback's line with the
+  benchmark's flag in the stage's place: the cameras named
+  (`--enable-sources=URI-MULTIPLE`), the sink that discards alone, and a time
+  limit. The launcher's names no sources and takes a clip's end for a limit.
+- What is refused, and when. Before the game is claimed the application
+  refuses what the launcher's benchmark ends a launch for, in the launcher's
+  words (a rotated stitched output, stitching that is off, a replay of a
+  recording), and everything a stitched playback's line is refused for. A
+  detector AMD does not prepare ends the launch at model preparation, with
+  status 3 where the launcher's is 1, behind the claim: the game is left as
+  a playback leaves it, six paths of its state changed, with no claim.
+- The record's inference file. Named through a link of another name, it is
+  said by the name the launch's settings give it in the application's record
+  and by the link's target in the launcher's. For a file named by its own
+  name the two records are the same line.
+- The progress screen's option. The launcher's parser takes `--progress-ui`
+  on a benchmark's line and its benchmark draws no screen; the application's
+  line admits the option, and the application is handed it.
+- `--benchmark-stitching` is the launcher's. The application's stitching
+  benchmarks are its stitched playback, which the stitching driver's
+  streaming suite measures with `--shared-graph`, and the repeated pair
+  (`--benchmark-stitching-only`).
+- A plain stitched playback says no device record, and a benchmark's launch
+  does. The drivers read a run without the record by the host's one AMD
+  display device.
+
+`amd_detection_benchmark_test` holds the functions behind the two answers
+and the count without a device, `amd_sides_test` asks the two answers
+themselves of a file named from a directory, `amd_benchmark_text_test` holds
+the statements the start-up finishes the decode benchmark with, its handler
+of GLib's log, the VA plugin's file it hands that benchmark and the three
+refusals to the launcher's text, and the manual
+`decode_benchmark_one_test` runs the decode benchmark's hardware test against
+`hstream-cli-one` on a Radeon.
 
 ## Hardware evidence
 
