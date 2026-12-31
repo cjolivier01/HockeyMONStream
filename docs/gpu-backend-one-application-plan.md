@@ -111,7 +111,8 @@ into the repository.
 
 One entry for each of the 34 units, one for unit 21b, a cut that was
 added after unit 21, one for unit 24b, which was added after unit 24 on
-December 30, 2026, one for unit 25c, which was added after unit 25 on
+December 30, 2026, one for unit 24d, which was added behind it on December 31, 2026,
+one for unit 25c, which was added after unit 25 on
 December 29, 2026, one for unit 26c, which was added after unit 26 on
 December 30, 2026, one for unit 29b, a unit that was added after unit 29,
 and one each for units 25b and 29c, which were planned beside units 25 and
@@ -389,6 +390,18 @@ hand.
   a run of `hstream-cli-one` stood for a third to two thirds of a second
   between two pairs, once a launch; where a seek came first, that seek
   waited. It is no cut and has no seam.
+
+- **Unit 24d** ([a kept graph's count; a stop behind the pause
+  key](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key)) is built.
+  Two things of the sources' side on AMD, from a review of the merged code.
+  The side's graceful stop ends the pipeline's reason: the application plays
+  a paused pipeline again where it stops it and says nothing of that at the
+  seam, so behind the keys `p` and `q` the source's wait for its last pairs
+  was measured on a clock that stood. And a graph that calibrates and is
+  kept has its count held by a row and played with the baseline's four
+  calibration pairs by both programs: the application's records begin with
+  the last pair its stitcher took, the launcher's with the recording's
+  first. It is no cut and has no seam.
 
 - **Unit 25** ([detector, mask, tracker](#unit-25-detector-mask-tracker))
   is built. `hstream-cli-one` plays Program of a saved game on AMD into the
@@ -1635,6 +1648,10 @@ again, which GStreamer's bin needs after a pause.
 Row 24b is of December 30, 2026, the day its unit was added:
 [unit 24](#unit-24-sources)'s sources left the first ask of the chapters'
 lengths to the application, which makes it on its main loop.
+Row 24d is of December 31, 2026, the day its unit was added: a review of
+the merged sources' side found a kept graph's count played with one
+calibration pair alone, and a stop behind the pause key that left the
+pipeline's reason standing.
 
 Rows 30a to 30d are of December 28, 2026: unit 30 became four units that
 day, each a pull request of its own, and its row of December 25 ("30.
@@ -1687,6 +1704,7 @@ drivers' tables | 31d") is those two.
 | 23. Configuration | The configurator runs on AMD to its resolved document. The cleans stay the launcher's `CleanStitching`, behind the start-up call | The same | The configurator comparison against NVIDIA's document for the reference game, every difference named; the launcher's clean cases | 24 |
 | 24. Sources | The self-driving stereo source behind the source functions; a sink side for `FAKE`, because every processing instance adds a sink bin; the launcher's two records; the AMD test scripts send `q` where they sent `@quit` | The same | Stitched playback of a saved game into `FAKE` on both Radeons; bounded runs hold `ceil(length × rate)` pairs | 25 |
 | 24b. The chapters' lengths read ahead | The sources' side reads every chapter's length beside the launch's first sources, so that the progress callback's first line and a launch's first seek find them remembered | The same | The wait at the first progress line gone, by stamped launches on a Radeon; the cases by role | 32 |
+| 24d. A kept graph's count; a stop behind the pause key | A graph that calibrates and is kept, with the baseline's four calibration pairs, held by a row and played by both programs; the pipeline's reason cleared at a stop | The same | The case `kept` with the baseline's count by role on a Radeon | 32 |
 | 25. Detector, mask, tracker | The three bin builders and model preparation on AMD | The same | Program into `FAKE`; the 3,596 camera rectangles of the reference recording equal the launcher's | 26 |
 | 25b. The launcher's settings in model preparation | The one application asks the model cache as the launcher does, with the launch's VA display open, and takes the launcher's stitcher pool and workspace where no layer names them | The same | On both Radeons: a plain launch and a launch that calibrated both find the launcher's compiled detector; the reference minute's camera rectangles equal the launcher's to the bit with no entry copied; Program's rate no slower than the launcher's and its memory no more | 32 |
 | 25c. The converter's pass-through, completed | The HIP `dsxvideoconvert` takes caps that differ only in the fields it adds itself as no conversion | The same | A converter given such caps after a first negotiation passes pictures through, on both Radeons; the launcher's reference pair holds on both | 30 |
@@ -20434,6 +20452,227 @@ their results `results.tsv`, the edit by hand `hand.tsv` with
 `probe-opens-rocky.txt`, `probe-opens-ripper.txt`, `probe-exit-rocky.txt`,
 `probe-exit-widen-rocky.txt`, `probe-exit-widen-ripper.txt`,
 `probe-fifo-rocky.txt` and `probe-fifo-ripper.txt`.
+
+### Unit 24d: a kept graph's count; a stop behind the pause key
+
+Built. It is not one of the plan's 34 units: it was added on December 31,
+2026, behind [unit 24b](#unit-24b-the-chapters-lengths-read-ahead), on
+whose branch it is built, and its row in [the order](#the-order) is of that
+day. It answers a review of the merged sources' side: a graph that
+calibrates and is kept had been played with one calibration pair only, with
+which nothing of its source's count is at work; and behind the key `p` and
+then `q` the pipeline's reason stood to the run's end. It is no cut and has
+no seam. Files, all of `src/apps/hstream-cli`: two places of
+`amd_sides/Sources.cpp`; rows of `amd_sides/PlayingSidesTest.cpp`; a case
+in `AmdCalibrationCases.py` and one in `AmdPauseCommandCases.py`, each with
+its stand-in (`AmdCalibrationStandIn.py`, `AmdPauseCommandsStandIn.py`) and
+the test that holds the cases to it (`AmdCalibrationCaseTest.py`,
+`AmdPauseCommandsCaseTest.py`).
+
+**For NVIDIA nothing changes.** The unit changes no line of the
+application's four shared files, of a seam's header or of a source only
+NVIDIA's build compiles. x86-64 was read once by a CUDA build and compared
+by hash, because the unit changes scripts that portable tests run (the two
+cases' files, their stand-ins and the two tests that hold the cases to them,
+each a `py_test` of every configuration): on the x86-64 host, unit 24b's
+head from nothing and then this unit's, in one output root with no cache,
+`//...` with the manual rules of the package that are not AMD-only: 9,934
+outputs at each, every one the same bytes, the 2,104 compile command lines
+identical, and the kinds of the CUDA configuration without a problem (of
+1,562 rules a CUDA build has 1,308 and leaves out 253 as AMD-only and one by
+a constraint of its own). Both builds end with one manual rule that does not
+link at either commit, `configurator_scoreboard_uri_test`. The two C++ files
+the unit changes, `amd_sides/Sources.cpp` and
+`amd_sides/PlayingSidesTest.cpp`, are named by AMD-only rules alone; no
+build file changes. The Jetson: no build; the two tests that hold the cases
+to their stand-ins were run there once by `python3`, in the container that
+has no GPU, at the head's files: the calibration's, 137 cases played and no
+failed expectation; the pause's, 117 and none.
+
+**For AMD the launcher keeps its bytes.** Under ROCm, in the output root
+unit 24b's pair was made in (master `576b9d4c3` from nothing, no cache),
+`//...`, the launcher's streaming program and the manual rules that link the
+sides, at this unit's last commit of sources: the AMD launcher's two
+programs, `hstream-cli` and `hstream-cli-streaming`, and the eight objects
+of their own sources are the same bytes as at master. Against unit 24b's
+last commit of sources, of 10,825 outputs 10,807 are the same bytes and 18
+differ, none new and none gone: the sides' library (4 files), the objects of
+`Sources.cpp` in the four builds of the sides and of `PlayingSidesTest.cpp`
+(5), four programs, `hstream-cli-one`, `configurator_guard_one`,
+`amd_sides_capture_test` and `amd_playing_sides_test`, and five records of
+test runs. What changes is the one application, `hstream-cli-one`, which no
+package ships.
+
+**A stop behind a pause of the pipeline.** The application tells the
+sources' seam that its pipeline is paused (`set_uri_playlist_waits_paused`)
+from the keys `p` and `r`, from a pause of the process in a paced run, from
+the wait for the models and where a stage is played. A stop says nothing:
+`stop_pipeline_gracefully` plays a paused pipeline again and goes on to the
+sources' graceful stop. [Unit 27](#unit-27-pause-and-commands)'s paragraph
+"Why a wait stands still" names a stop among those who say it; no stop
+does. So behind `p` and then `q` the pipeline's reason stood to the run's
+end, the source's wait for its last pairs was measured on a clock that
+stood, with no deadline of its own, and what bounded the stop was the
+application's own five seconds. The side's graceful stop
+(`stop_uri_playlist_sources_gracefully`) now ends the pipeline's reason
+itself, behind the end of the process's pause that it already made: one
+line. A stage's phase and an operator's selection are not the stop's to
+end, and stand.
+
+**A graph that calibrates and is kept.** [Unit
+30a](#unit-30a-calibration-the-stages) gave the source of a graph that
+prepares a calibration, kept or retired, the count with the batches its
+stitcher takes and does not hand on. For a graph that is retired the
+application waits for no end of the source, so the count decides nothing
+there; it decides in the kept graph, at the run's end. No row held the kept
+graph's line, and every case of a calibration names one calibration pair,
+with which the stitcher hands every batch on: a kept graph that counted its
+pictures alone passed every test and the one case. The lines are as they
+were; what is new is what holds them.
+
+- *The row.* The stand-in stitcher's row of `amd_playing_sides_test` runs
+  for a graph that is made again and for one that is kept. Besides a
+  flush's end, it now has an output: three batches go in, the stand-in
+  hands on the last, and the two before it count as out while the output's
+  own does not. A kept graph that counts its pictures alone fails it.
+- *The case.* `kept_four` is `kept` with the baseline's four calibration
+  pairs. It holds that the launch ends well with its last record, said
+  once, that its records count from nought with no number left out, a
+  period apart, and which pair they begin with, by program.
+
+**What the launch showed, by both programs.** On the Radeon RX 9060 XT, the
+case by the build tool as each rule is written.
+
+| | The launcher | The application |
+| --- | --- | --- |
+| How the calibration is made | In passes, then the playback | In the graph the launch asks for, which is kept |
+| The stitcher | "captured stitching calibration frame pair 1/4" to "4/4" | The same four lines |
+| The first frame record | `sequence=0 time-ns=15637505`: the recording's first pair | `sequence=0 time-ns=65687505`: the fourth pair, the last its stitcher took |
+| The last frame record | `sequence=14 time-ns=249204171` | `sequence=21 time-ns=416037505`: pair 24 |
+| The last record | `HSTREAM_AMD_COMPLETE frames=15` | `HSTREAM_AMD_COMPLETE frames=22` |
+| The launch | Status 0 | Status 0: the source's wait closed, no pair is named that did not come |
+
+Two differences, each the shared application's own and neither a fault of
+this side:
+
+- *Where the records begin.* The application keeps the graph that
+  calibrated, as NVIDIA's does, and that graph goes on playing behind the
+  pairs its stitcher took: the stitcher's first output is the last of its
+  calibration pairs. With the shipped count of four the recording's first
+  three pairs are not in the application's playback; the launcher, which
+  calibrates in passes and then plays, begins with the first. With one
+  calibration pair, which is what
+  [unit 30a](#unit-30a-calibration-the-stages)'s row "from the stitcher's
+  first output on" had its numbers from, the two begin alike. That row
+  reads, for the shipped count: from the last calibration pair on.
+- *How many.* The line's limit is a quarter of a second, 15 pairs, and the
+  launcher, which counts the pairs it reads, says 15. The application says
+  22: a graph that still calibrates is not bounded by a count of pairs
+  (`PipelineApplication::bound_playback_frames` in `PipelineApp.cpp`: "One
+  that still calibrates or prepares its mask plays pairs the run does not
+  count"), so it keeps the completed-output observer's stop, and the pairs
+  in the graph follow the one that reached the limit. The case `kept`, with
+  one pair, has the same 22.
+
+What reaches a reader of such a launch is its frame records and, in a run
+that records it, the telemetry: a launch that calibrates in the graph that
+plays with an archive or a preview on it is refused before the game is
+claimed (`amd_sides/CalibrationLaunch.cpp`), so a kept graph's playback
+goes into the sink that discards. The cases' table has both answers
+(`kept_from` in `AmdCalibrationCases.py`), the stand-in begins its records
+as each role does, and the cases' test holds the case to refusing either
+program beginning as the other.
+
+**The stitcher's ten-bit switch.** `TenBitStitch` read the switch's value
+as it stood, where the application's parser drops the blanks at a value's
+two ends (`parse_strict_bool` in `apps-common/gst_plugin_properties.cpp`):
+a quoted " true" was set by the parser and refused by the side by name. It
+is read as the parser reads it now; a blank inside the word and a value of
+blanks alone are refused as before.
+
+**The rows.** Without a device.
+
+| What | What it holds | Its test |
+| --- | --- | --- |
+| A kept graph's count | With a stand-in stitcher, for a graph made again and for a kept one: before the source's first event the stitcher is not watched; two batches inside are not out; a flush's end makes them count as out; of three more, the one handed on says of the two before it that they will not come, and is itself no picture | `amd_playing_sides_test` |
+| A stop behind a pause of the pipeline | The bin's clock runs; it stands while the pipeline is paused; behind the side's graceful stop it runs again, and a resume behind that is nothing; in a calibration phase it stands, stopped or not | `amd_playing_sides_test` |
+| The switch's blanks | " true", "1" with a line's end and "FALSE" between blanks are the switch; "tr ue" and a blank alone are refused by name | `amd_playing_sides_test` |
+| The case of a kept graph with four pairs | Accepted of a program that plays as each role does; refused of one that refuses the kept graph, leaves a number out of its records, says its last record twice, or begins its records as the other program does | `amd_calibration_case_test` |
+| The case of a stop behind the pause key | Accepted in both roles; refused of an application whose key plays on, whose key is refused, or that ends badly at the stop | `amd_pause_commands_case_test` |
+
+**The check, once.**
+
+- *Without a device*, under ROCm on the Radeon 780M's host, by the build
+  tool, at the unit's last commit of sources: the package's test rules that
+  are not manual: 91 run and every one passes, 46 are NVIDIA's and are left
+  out; `amd_playing_sides_test` has 4,715 checks. The kinds of the ROCm
+  configuration: no problem. The two tests that hold the cases to their
+  stand-ins, run by `python3`: the calibration's, 137 cases played and no
+  failed expectation; the pause's, 117 and none.
+- *On the Radeon RX 9060 XT*, each rule by the build tool with the case as
+  its argument, once by each program: `kept_four`, at the commit that first
+  held the case and again at the last, where the case holds each program to
+  its own first pair: both programs pass each time, with the numbers of the
+  table above. And `key_pause_quit`: the application's run ends by 0, with
+  its last record said once, 29 pairs said and none while it is paused; the
+  launcher refuses the key, plays on, 36 pairs, and ends by 0 at its `q`. In
+  every launch no claim is left, no `MIOpen Error` line is printed, and the
+  saved state of the game the rule plays from is the same 26 files by hash
+  before and after.
+
+**Single edits.** Four, by hand, each one change of one place in
+`amd_sides/Sources.cpp`, run against `amd_playing_sides_test`,
+`amd_sides_test` and `amd_chapter_lengths_ahead_test` in a container that
+reaches no GPU, where the tree without an edit passes all three in four
+workers. Each fails a new row: a kept graph that counts its pictures alone
+(the review's edit: the count is chosen for a graph that plays, and for no
+other) fails "a graph that calibrates and is kept, with a stand-in stitcher:
+the two batches the stitcher took and will not hand on count as out"; the
+stop's new line removed fails "the source's clock runs behind a stop of the
+paused pipeline"; and each of the two statements that drop a value's blanks,
+removed, fails the switch's rows.
+
+**What no check holds.**
+
+- *The stop's line on a device.* The case `key_pause_quit` plays `p` and
+  then `q` and holds that the run ends well. It ended well before the line
+  too wherever the pairs came out once the stop played the pipeline again:
+  the line matters where they do not, and then the source's own deadline
+  ends the wait in place of the application's five seconds. Only the row
+  holds the line.
+- *A kept graph that writes or shows.* The start-up refuses it, so no launch
+  plays a kept graph into an archive or under a preview, and none was
+  played.
+- *More than one output behind a kept graph's stitcher*, and a kept graph
+  whose stitcher hands on a picture of its own between two batches: the
+  count's rules for them are unit 30a's rows, with a stand-in.
+- *NVIDIA.* No test was run under a CUDA build; the comparison by hash and
+  the kinds are above.
+
+**What of the review's list this unit leaves.** Its three sentences of the
+plan (the stop in "Why a wait stands still", which this section answers
+above for its own change; the last step's answer where a seek's source does
+not stand; a graph made between a pause and its resume) and its minor
+points but one are the documents' own mend. Of the cases' weak places it
+takes two: the last record is held to be said once where a calibration's
+case reads one, and a case now reads the records' numbers and times. The
+pause's cases that cannot fail in three places, and the step that stops a
+process which may have ended, are in cases this unit does not touch.
+
+**The logs.** **The logs.** The kept graph and the stop behind the pause key
+on the card, `card-ripper.txt` with each rule's `rule-ripper-NAME.log`, its
+own `rule-ripper-NAME.test.log` and each launch's log beside them
+(`kept4-one-t1`, `kept4-launcher-t1`, `kept4-one-t2`, `kept4-launcher-t2`,
+`keyq-one-t1`, `keyq-launcher-t1`); the builds for them,
+`build-ripper-b1.txt` and `build-ripper-b3.txt`; the hand edits,
+`sweep/hand.tsv` with `sweep/results-hand.tsv` and `tests-ripper.log`; the
+pair and the tests without a device, under `rocky/`, `check-rocky-d24.txt`
+and `final-rocky-d24.txt` with `shacmp-rocky-rocm-base-d24.txt`,
+`shacmp-rocky-rocm-final-d24.txt`, `launcher-rocky-base-d24.txt`,
+`dev-rocky-set-d24.log` and `kinds-rocky-rocm-d24.log`; x86-64,
+`monster-chain.txt` with `shacmp-monster-x86-base-head.txt`,
+`cmdcmp-monster-x86-base-head.txt` and `kinds-monster-cuda-head.log`; the
+Jetson, `jetson-twins.txt` with a log a test.
 
 ### Unit 25: detector, mask, tracker
 
