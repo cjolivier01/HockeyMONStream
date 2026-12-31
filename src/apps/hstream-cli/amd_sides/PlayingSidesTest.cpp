@@ -43,6 +43,7 @@
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 #include "hstream/src/libs/program/VideoConverter.h"
 #include "hstream/src/libs/recording/TelemetryReplayFixture.h"
+#include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
@@ -6763,6 +6764,150 @@ void ThePlayerScansLines(const fs::path& games) {
   }
   WriteMaskedGame(game);
   opened(with(scan, starts), "the scan of the game as it was");
+
+  // THE MATERIALIZATION'S LINE (ScanLaunch.h): the panorama's line of a calibration under its owner, with
+  // `--stitching-materialize-selected-frames`. Its game is a candidate as a batch of Stitching Experiments
+  // stages one: pending under its owner, with the frame plan a scan selected and no frames retained yet.
+  // The line retains them and solves nothing, and for it alone a game that saves such a plan is opened.
+  const std::string owner = "8829c680-ca2d-4a48-90ac-4c39669a597e";
+  const auto candidate = [&](const std::function<void(YAML::Node)>& change = {}) {
+    WriteGame(game, "");
+    // The two files the plan binds its pairs to: files that hold a word, outside the game, whose own
+    // chapters are not there, as in every game of these rows (a chapter that is not there says nothing
+    // where the start-up asks for its header).
+    const fs::path bound = games.parent_path() / "bound";
+    fs::create_directories(bound);
+    for (const char* chapter : {"left.mp4", "right.mp4"})
+      std::ofstream(bound / chapter) << "camera";
+    YAML::Node saved = YAML::Load(kCompleteSettings);
+    YAML::Node state = saved["hstream_ui"]["stitching_calibration"];
+    state["status"] = "pending";
+    state["stale_from"] = "features";
+    state["frame_count"] = 1;
+    hm::stitching::PlayerFrameSelectionPlan plan;
+    plan.settings.frame_count = 1;
+    for (const char* key :
+         {"source_context",
+          "baseline_generation",
+          "output_generation",
+          "detector_identity",
+          "rink_mask_sha256",
+          "rink_mask_revision",
+          "fieldmask_settings",
+          "output_rotation_degrees"})
+      plan.context[key] = "fixture";
+    plan.context["decode_anchor_ns"] = "5000000000";
+    hm::stitching::PlayerFrameObservation pair;
+    for (size_t camera = 0; camera < 2; ++camera) {
+      const fs::path chapter = bound / (camera ? "right.mp4" : "left.mp4");
+      plan.sources.push_back(hm::stitching::BindPlayerFrameSource(chapter).value());
+      pair.pair.cameras[camera] = {chapter.string(), 0};
+    }
+    plan.selected.push_back(pair);
+    plan.fingerprint = hm::stitching::PlayerFrameSelectionFingerprint(plan).value();
+    saved["stitching"]["calibration_frame_selection"] = hm::stitching::PlayerFrameSelectionPlanYaml(plan);
+    // The candidate's own reference, which is the plan's anchor and the one its line names.
+    saved["stitching"]["stitch_frame_time"] = "00:00:05";
+    if (change)
+      change(saved);
+    std::ofstream(game / "_hockeymon" / "config.yaml") << saved << '\n';
+  };
+  const std::vector<std::string> materializes{
+      "p",
+      "-g",
+      "saved",
+      "--enable-sources=URI-MULTIPLE",
+      "--enable-sinks=FAKE",
+      "--stitching-materialize-selected-frames",
+      "--clean-expected-invalidation-id=" + owner,
+      "--options=pipeline.hmstitcher.calibration-frame-count=1",
+      "--stitch-frame-time=00:00:05",
+      "-t=1"};
+  // The environment of a calibration's run under that owner, as the workflow's task sets it for the line.
+  const auto under = [&](const char* environment_owner) {
+    setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
+    setenv("HSTREAM_CALIBRATION_START_STAGE", "input", 1);
+    setenv("HM_STITCH_CALIBRATION_FRAME_COUNT", "1", 1);
+    if (environment_owner)
+      setenv("HSTREAM_CALIBRATION_INVALIDATION_ID", environment_owner, 1);
+    else
+      unsetenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
+  };
+  candidate();
+  under(owner.c_str());
+  opened(materializes, "the materialization of a candidate that is pending under the line's owner");
+  // The same game on the panorama's line, which would solve from the plan: no launch of the one
+  // application has, and the line stays refused by name.
+  {
+    std::vector<std::string> solves = without(materializes, "--stitching-materialize-selected-frames");
+    solves.push_back("--stitching-calibration-only");
+    std::optional<int> finished;
+    const std::string said = Says("the solve from a plan", [&] { finished = Start(solves); });
+    Expect(
+        finished && *finished == 78 &&
+            said.find(
+                "calibrating a game that saves a frame plan: saved saves the frame pairs its calibration is "
+                "solved from (stitching.calibration_frame_selection), and the launch makes the alignment") !=
+                std::string::npos,
+        "the panorama's line of the same candidate, which would solve from the plan, stays refused: " + said);
+  }
+  // The stitcher takes the calibration's owner from the environment and the application from the line.
+  under(nullptr);
+  refused_for(
+      materializes,
+      "a materialization whose owner the stitcher and the application read differently: the stitcher takes "
+      "HSTREAM_CALIBRATION_INVALIDATION_ID of the environment, which is not set, and the application the line's "
+      "--clean-expected-invalidation-id, which is " +
+          owner,
+      "a materialization with no owner in the environment");
+  under("another-calibration-run");
+  no_line(materializes, "a materialization under another owner's environment");
+  under(owner.c_str());
+  // The stitcher's own preconditions, each in its sentence, before the game is claimed.
+  const std::string stitcher = "a materialization the stitcher refuses: ";
+  candidate([](YAML::Node saved) { saved["stitching"].remove("calibration_frame_selection"); });
+  refused_for(
+      materializes,
+      stitcher + "Selected-frame materialization requires a frozen frame plan",
+      "a materialization of a game that saves no frame plan");
+  candidate([](YAML::Node saved) { saved["hstream_ui"]["stitching_calibration"]["status"] = "complete"; });
+  refused_for(
+      materializes,
+      stitcher + "Stitching invalidation was superseded",
+      "a materialization of a game whose calibration is complete");
+  candidate([](YAML::Node saved) { saved["hstream_ui"]["stitching_calibration"]["reframe"]["status"] = "pending"; });
+  refused_for(
+      materializes,
+      stitcher + "Selected-frame materialization requires a pending one-pass selection",
+      "a materialization of a game whose view edit is pending");
+  // The plan's count, as the line names it, and its reference.
+  candidate();
+  {
+    std::vector<std::string> counted = without(materializes, "--options=pipeline.hmstitcher.calibration-frame-count");
+    refused_for(
+        counted,
+        "a materialization whose frame count the line does not name: it names the number of pairs of the frame plan "
+        "saved saves (pipeline.hmstitcher.calibration-frame-count)",
+        "a materialization that names no count");
+    counted.push_back("--options=pipeline.hmstitcher.calibration-frame-count=2");
+    refused_for(
+        counted,
+        "calibrating: the line's frame count is 2 (pipeline.hmstitcher.calibration-frame-count) and the frame plan "
+        "saved saves has 1 pairs: the application's configurator would replace the plan and delete the "
+        "calibration's files",
+        "a materialization with another count than the plan's");
+  }
+  // And what no materialization's line holds.
+  no_line(with(materializes, {"--label=x"}), "a materialization with a label");
+  no_line(with(materializes, {"--progress-ui"}), "a materialization with the progress screen");
+  for (const char* variable :
+       {"HSTREAM_CALIBRATION_PENDING",
+        "HSTREAM_CALIBRATION_START_STAGE",
+        "HSTREAM_CALIBRATION_INVALIDATION_ID",
+        "HM_STITCH_CALIBRATION_FRAME_COUNT"})
+    unsetenv(variable);
+  WriteMaskedGame(game);
+  opened(program, "Program of the game as it was");
 }
 
 // The arithmetic the offsets are read back by is the configurator's own: the statement stands in its

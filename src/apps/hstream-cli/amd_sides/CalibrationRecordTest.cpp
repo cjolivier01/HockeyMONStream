@@ -404,6 +404,48 @@ void TestAScansGraph() {
     YAML::Node materializes = Pipeline();
     hm::pipeline_internal::configure_selected_frame_materialization_pipeline(materializes);
     Expect(!scan::IsAScansPipeline(materializes), "the frames' materialization is no scan's pipeline");
+    // A graph that prepares a calibration and only retains a plan's frames is retired, whatever its times:
+    // where a calibrating graph that is no pass would be kept (not paced, from the recording's beginning,
+    // with the reference there), a materialization's says nothing.
+    is("a graph that calibrates from the beginning, not paced: kept", false, true, Pipeline(), 0, Record::kKept);
+    is("a materialization's graph, with the same times", false, true, materializes, 0, Record::kPrepares);
+    is("a materialization's graph, paced", true, true, materializes, 0, Record::kPrepares);
+    is("a materialization's graph from a place", false, true, materializes, 60 * kSecond, Record::kPrepares);
+    const auto retains = [](const YAML::Node& pipeline) {
+      YAML::Node document;
+      document["pipeline"] = pipeline;
+      return calibration::RetainsFrames(document);
+    };
+    auto read = retains(materializes);
+    Expect(read.ok() && *read, "the application's shaping of a materialization retains frames");
+    read = retains(Pipeline());
+    Expect(read.ok() && !*read, "a pipeline as it is configured retains none");
+    read = retains(pass);
+    Expect(read.ok() && !*read, "nor does a pass of a mask's preparation");
+    read = calibration::PreparationPass(YAML::Load("{}"));
+    const auto none = calibration::RetainsFrames(YAML::Load("{}"));
+    Expect(read.ok() && !*read && none.ok() && !*none, "a document without a pipeline is neither");
+    // The key's own values, read as the pass's mark is; one that does not read is refused where a
+    // calibration is prepared, and is not read where none is.
+    for (const auto& [text, expected] : std::vector<std::pair<std::string, int>>{
+             {"1", 1}, {"0", 0}, {"true", 1}, {"false", 0}, {"~", 0}, {"[1]", -1}}) {
+      YAML::Node pipeline = Pipeline();
+      pipeline["hmstitcher"]["private-properties"]["materialize-selected-frames-only"] = YAML::Load(text);
+      read = retains(pipeline);
+      Expect(
+          expected < 0 ? !read.ok() : read.ok() && *read == (expected == 1),
+          "materialize-selected-frames-only: " + text +
+              (read.ok() ? std::string(*read ? " retains" : " does not") : " is refused"));
+      if (expected < 0) {
+        Expect(
+            read.status().message() ==
+                "pipeline.hmstitcher.private-properties.materialize-selected-frames-only must be a number or a truth "
+                "value",
+            "it is refused by the key's name: " + std::string(read.status().message()));
+        Expect(!record(false, true, pipeline, 0).ok(), "and so is the graph that prepares a calibration with it");
+        is("and is not read where nothing is prepared", false, false, pipeline, 0, Record::kPlays);
+      }
+    }
     is("the materialization's pipeline in a graph that prepares nothing plays",
        false,
        false,

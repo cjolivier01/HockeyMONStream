@@ -59,6 +59,13 @@
 // behind the claim: a frame count of the line's own rank that is not the plan's number of pairs replaces
 // the plan and deletes the calibration's files, and another reference than the plan's fails once the game
 // is written. So the line names the plan's count, by one key, and where it names a reference, the plan's.
+// The line is read from there on as the panorama's line of a calibration under its owner is, with every
+// question such a line is asked (CalibrationLaunch.h), and with one opening: a game that saves a frame plan
+// without its retained frames, which no other launch that solves is opened for, is what this line is for
+// (CalibratingLine::materializes). It solves nothing; the solve from the frames it retained is another
+// launch's. The stitcher's two sentences (kMaterializationNeedsASelection, kMaterializationNeedsAPlan) are
+// held to the stitcher's source by no test of this package: the stitcher's package gives its source to no
+// other; the materialization's launch on a Radeon holds what the stitcher says of a game it takes.
 // docs/gpu-backend-one-application-plan.md, unit 31f.
 namespace hm::application::amd::scan {
 
@@ -95,8 +102,8 @@ inline constexpr const char* kCalibrationVariables[] = {
 // (PipelineApp.cpp), and the AMD launcher's scan too; amd_scan_text_test holds it to both sources.
 inline constexpr char kScanNeedsACalibration[] = "Player frame scanning requires a completed baseline calibration";
 
-// The two sentences the stitcher ends a materialization with that it is not prepared for (stitcher.cpp);
-// amd_scan_text_test holds each to the stitcher's source.
+// The two sentences the stitcher ends a materialization with that it is not prepared for (stitcher.cpp),
+// written here a second time.
 inline constexpr char kMaterializationNeedsASelection[] =
     "Selected-frame materialization requires a pending one-pass selection";
 inline constexpr char kMaterializationNeedsAPlan[] = "Selected-frame materialization requires a frozen frame plan";
@@ -127,6 +134,12 @@ YAML::Node ShapedForAScan(const YAML::Node& pipeline);
 // output a scan does not have; not the progress screen's, a window's or a clip's end: no launch of a scan
 // has shown one. `launch` is the launcher's reading of the same words.
 bool IsAScansLine(int argc, char* argv[], const hm::program::AmdPipelineOptions& launch);
+
+// The same for a materialization's line: the game, the sources, the sinks, where the launch starts, a time
+// limit, the launch's options and overlay, the structural file, the materialization's flag and the two
+// options of a calibration's run its line holds (kMaterializationValues). `launch` is the launcher's reading
+// of the same words, which has the flag, the panorama's stage and the calibration's owner.
+bool IsAMaterializationsLine(int argc, char* argv[], const hm::program::AmdPipelineOptions& launch);
 
 // Whether a scan's line's options and overlay may name the setting at `path`, a dotted path as the ranks
 // hold it: what a line that plays may, and the stitcher's `show` and the control points' selection.

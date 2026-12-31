@@ -52,6 +52,7 @@ FAULTS = [
     ("refusal_touches_the_game", "needs_calibration", (True,), "a launch the start-up refused touched the game"),
     ("another_mask_setting_by_the_application", "plain", (True,), "the two programs' reports differ"),
     ("another_mask_setting_by_the_application", "wrapped", (True,), "the two programs' reports differ"),
+    ("freezes_the_optics", "plain", (True,), "a scan changed the game it read"),
 ]
 
 # A program that answers as the other role's does: the case that tells the two apart, and by what. The first
@@ -156,7 +157,7 @@ def main():
         for fault, case, roles, named in FAULTS:
             for application in roles:
                 refused("the fault " + fault, case, application, named, fault=fault)
-        expect(len({fault for fault, _, _, _ in FAULTS}) == 23, "twenty-three faults: %d" % len(
+        expect(len({fault for fault, _, _, _ in FAULTS}) == 24, "twenty-four faults: %d" % len(
             {fault for fault, _, _, _ in FAULTS}))
         # The other role's answers.
         for held_to, plays_as, case, named in OTHER_ROLE:

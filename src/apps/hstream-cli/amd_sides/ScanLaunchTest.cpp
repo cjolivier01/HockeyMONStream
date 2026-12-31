@@ -192,6 +192,37 @@ void TestTheMaterializationsLine() {
         "with its owner and its reference");
     Expect(!scan::IsOneScan(*line), "and no scan");
   }
+  // The words of a materialization's line: the panorama's line's own, the flag, the owner and the
+  // reference; nothing else.
+  const auto a_materializations = [](const Words& words) {
+    Words arguments{"hstream-cli-one", "-g", "game", "--enable-sources=URI-MULTIPLE"};
+    arguments.insert(arguments.end(), words.begin(), words.end());
+    const auto read = hm::program::ParseAmdPipelineOptions(arguments, /*help=*/false, /*shared_application=*/true);
+    if (!read.ok())
+      return false;
+    std::vector<char*> pointers;
+    for (std::string& argument : arguments)
+      pointers.push_back(argument.data());
+    return scan::IsAMaterializationsLine(static_cast<int>(pointers.size()), pointers.data(), *read);
+  };
+  Expect(a_materializations(materializes), "the workflow task's line is a materialization's line");
+  Expect(
+      a_materializations(With(materializes, {"--start-time=60", "-c", "file.yaml", "--settings-overlay=o.yaml"})),
+      "and with where the launch starts, the structural file and an overlay");
+  Expect(
+      a_materializations(
+          {"--enable-sinks=FAKE",
+           "--stitching-materialize-selected-frames",
+           "--clean-expected-invalidation-id=capture"}),
+      "and without a reference, a count and a limit: the line's words are a materialization's");
+  for (const char* more : {"--label=x", "--progress-ui", "--clip-end-time=70"})
+    Expect(
+        !a_materializations(With(materializes, {more})),
+        std::string("a materialization's line with ") + more + " is none");
+  Expect(
+      !a_materializations(With(With(kDiscards, kReport), With(kNumbers, {"--start-time=60"}))),
+      "a scan's line is no materialization's");
+  Expect(!a_materializations({"--enable-sinks=FAKE", "--stitching-calibration-only"}), "nor is the panorama's line");
   struct Row {
     const char* what;
     Words words;

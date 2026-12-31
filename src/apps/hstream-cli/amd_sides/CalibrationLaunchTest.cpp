@@ -4734,6 +4734,111 @@ void TheScansLine(const fs::path& configs) {
   }
 }
 
+// A materialization's line (CalibratingLine::materializes): the panorama's line of a calibration under its
+// owner whose stitcher only retains the frames of the game's saved plan. One pipeline, shaped by the
+// application's function for a materialization; its sinks and its timer what the scan's shaping leaves; and a
+// game that saves a frame plan opened for it where the start-up sees the launch solve, and for no other line.
+void TheMaterializationsLine(const fs::path& configs) {
+  amd::CalibratingLine materializes = Panorama();
+  materializes.materializes = true;
+  materializes.owner = "solve";
+  const auto launch = amd::ResolveProgramLaunch(Launch("game"));
+  Expect(launch.ok(), "the game resolves: " + launch.status().ToString());
+  if (!launch.ok())
+    return;
+  const auto panoramas = asking::PipelinesOf(launch->configuration.values, Panorama());
+  const auto retained = asking::PipelinesOf(launch->configuration.values, materializes);
+  Expect(
+      retained.ok() && retained->size() == 1 && retained->front().what == "the launch's own graph",
+      "a materialization's line has one pipeline, the launch's own graph: " + retained.status().ToString());
+  if (panoramas.ok() && !panoramas->empty() && retained.ok() && !retained->empty()) {
+    const YAML::Node pipeline = retained->front().pipeline;
+    // The panorama's own graph with the application's function for a materialization applied.
+    YAML::Node shaped = YAML::Clone(panoramas->front().pipeline);
+    hm::pipeline_internal::configure_selected_frame_materialization_pipeline(shaped);
+    Expect(YAML::Dump(shaped) == YAML::Dump(pipeline), "it is the panorama's graph as the application shapes it");
+    YAML::Node document;
+    document["pipeline"] = pipeline;
+    const auto retains = amd::calibration::RetainsFrames(document);
+    Expect(retains.ok() && *retains, "its stitcher only retains the plan's frames");
+    Expect(
+        Switch(pipeline, "primary-gie") == "0" && Switch(pipeline, "ds-fieldmask") == "0" &&
+            Switch(pipeline, "tracker") == "0" && Switch(pipeline, "hmplaycropper") == "0" &&
+            !hm::application::amd::scan::IsAScansPipeline(pipeline),
+        "no stage behind the stitcher is on, and it is no scan's pipeline");
+    // Its sinks and its timer are what the scan's shaping leaves: the two questions that are asked with the
+    // scan's function stand for a materialization's line too.
+    YAML::Node scanned = YAML::Clone(panoramas->front().pipeline);
+    hm::pipeline_internal::configure_stitching_player_scan_pipeline(scanned);
+    bool same = true;
+    for (const auto& entry : pipeline) {
+      const std::string name = entry.first.Scalar();
+      if (name.rfind("sink", 0) == 0 || name.rfind("hmaudio", 0) == 0 || name == "tests")
+        same = same && YAML::Dump(entry.second) == YAML::Dump(scanned[name]);
+    }
+    Expect(same, "the materialization's function leaves of the sinks and the timer what the scan's leaves");
+    Expect(
+        Said(asking::SidesRefuse(launch->configuration.values, pipeline, configs)) == "nothing",
+        "no side refuses a materialization's pipeline: " +
+            Said(asking::SidesRefuse(launch->configuration.values, pipeline, configs)));
+  }
+
+  // A SAVED FRAME PLAN on a launch the start-up sees solve: refused for every line but a materialization's,
+  // which is what retains the plan's frames. The plan's count and reference stay asked of it.
+  amd::SeenCalibration solves, renamed;
+  solves.solves = true;
+  solves.why = "the calibration is pending under its owner and its files are not yet removed (stage input)";
+  renamed.another_reference = true;
+  const auto later =
+      [&](std::vector<std::string> options, const amd::CalibratingLine& line, const amd::SeenCalibration& seen) {
+        auto planned = amd::ResolveProgramLaunch(Launch("game", options));
+        if (!planned.ok())
+          return "unresolved: " + planned.status().ToString();
+        YAML::Node plan = planned->saved["stitching"]["calibration_frame_selection"];
+        plan["selected"] = YAML::Node(YAML::NodeType::Sequence);
+        for (int pair = 0; pair < 2; ++pair)
+          plan["selected"].push_back("a pair");
+        return Said(amd::CalibrationOfALaterPart(*planned, line, seen, false, false));
+      };
+  const std::string plans =
+      "calibrating a game that saves a frame plan: game saves the frame pairs its calibration is solved from "
+      "(stitching.calibration_frame_selection), and ";
+  const std::string none = "; no launch of the one application has solved from a plan";
+  const std::string own_two = "pipeline.hmstitcher.calibration-frame-count=2";
+  Expect(
+      later({own_two}, Panorama(), solves) == plans + "the launch makes the alignment (" + solves.why + ")" + none,
+      "the panorama's line that solves, on a game with a plan: " + later({own_two}, Panorama(), solves));
+  Expect(
+      later({own_two}, materializes, solves) == "nothing",
+      "a materialization's line of the same game, with the plan's count: " + later({own_two}, materializes, solves));
+  Expect(
+      later({}, materializes, solves) == "nothing",
+      "and with no count of the line's: " + later({}, materializes, solves));
+  Expect(
+      later({"pipeline.hmstitcher.calibration-frame-count=3"}, materializes, solves) ==
+          plans + "the line names 3 frame pairs (pipeline.hmstitcher.calibration-frame-count) and the plan holds 2" +
+              none,
+      "a materialization's line with another count than the plan's stays refused: " +
+          later({"pipeline.hmstitcher.calibration-frame-count=3"}, materializes, solves));
+  Expect(
+      later({own_two}, materializes, renamed) ==
+          plans + "the line's reference is another time than the game's (--stitch-frame-time)" + none,
+      "and so does one whose reference is another time: " + later({own_two}, materializes, renamed));
+  // What the game saves beside a plan for a solve stays refused for a materialization too: its frames are
+  // retained already.
+  {
+    auto kept = amd::ResolveProgramLaunch(Launch("game", {own_two}));
+    Expect(kept.ok(), "the game resolves: " + kept.status().ToString());
+    if (kept.ok()) {
+      kept->saved["stitching"]["calibration_frame_inputs_fingerprint"] = std::string(64, 'a');
+      const std::string said = Said(amd::CalibrationOfALaterPart(*kept, materializes, solves, false, false));
+      Expect(
+          said.rfind("calibrating a game that saves the fingerprint of its frame inputs: ", 0) == 0,
+          "a materialization of a game whose frames are retained already: " + said);
+    }
+  }
+}
+
 int main(int argc, char** argv) {
   if (argc != 7) {
     std::cout << "expected the baseline, the application's file, the camera's, two inference files and the "
@@ -4805,6 +4910,7 @@ int main(int argc, char** argv) {
   TheSides(configs, root);
   TheShapes(configs);
   TheScansLine(configs);
+  TheMaterializationsLine(configs);
   // Last: a context's configurator is loaded here, which the readings above do without.
   TheShaping(configs);
 

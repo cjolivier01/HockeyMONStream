@@ -22,7 +22,8 @@ claim, each in its sentence, with status 1; a cancelled scan ends with the signa
 The application's role: its start-up refuses, before the game is claimed and with nothing written, a line
 that leaves out one of the scan's two numbers (no line: `starting a launch: ...`), a launch of another
 canvas and one without the model cache, each in one line of the start-up's with status 78. A scan saves the
-game's settings again as the document it read, in a spelling of its own. A cancelled scan ends with status 1.
+game's settings again as the document it read, in a spelling of its own, and with them, where the game has
+none, that its cameras' optics are not frozen. A cancelled scan ends with status 1.
 It calibrates nothing: Play of a game without a calibration is refused.
 
 A fault makes it do one thing wrong: amd_player_scan_case_test names, beside each, the case that has to
@@ -229,9 +230,15 @@ def main():
             if fault == "wraps_twice":
                 say("HSTREAM_PLAYER_SCAN status=wrapping playback_start_ns=0")
 
-    # The application's configurator saves the document it read, in its own spelling.
+    # The application's configurator saves the document it read, in its own spelling, and whether the
+    # cameras' optics are frozen, where the game does not say.
     if application:
-        config.write_text(yaml.safe_dump(saved, default_flow_style=True))
+        written = dict(saved)
+        written["stitching"] = dict(saved.get("stitching") or {})
+        written["stitching"].setdefault("auto_input_lens_frozen", False)
+        if fault == "freezes_the_optics":
+            written["stitching"]["auto_input_lens_frozen"] = True
+        config.write_text(yaml.safe_dump(written, default_flow_style=True))
     if fault == "changes_the_settings":
         changed = dict(saved)
         changed["rink"] = dict(saved.get("rink") or {}, scanned=True)

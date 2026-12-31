@@ -400,6 +400,10 @@ absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const YAML::Node& docume
         hm::pipeline_internal::configure_stitching_benchmark_pipeline(own);
       else
         hm::pipeline_internal::configure_stitching_calibration_pipeline(own, line.with_mask);
+      // A materialization's line (unit 31f): the application shapes the panorama's stage further, with its
+      // own function for a materialization, after everything of the launch.
+      if (line.materializes)
+        hm::pipeline_internal::configure_selected_frame_materialization_pipeline(own);
     }
     // A player scan's line (unit 31f): the panorama's stage with the detector on every picture and the saved
     // mask required, by the application's own function for a scan.
@@ -1045,7 +1049,10 @@ std::optional<std::string> CalibrationOfALaterPart(
     // of the command line's rank that is not the plan's number of pairs.
     if (const auto plan = get_node(launch.saved, "stitching.calibration_frame_selection"); plan && !plan->IsNull()) {
       std::string what;
-      if (seen.solves) {
+      // A materialization's line retains the plan's frames and solves nothing: for it a launch that the
+      // start-up sees solve is what the line is for (unit 31f), and the plan's reference and count are
+      // asked below as of any line.
+      if (seen.solves && !line.materializes) {
         what = "the launch makes the alignment (" + seen.why + ")";
       } else if (seen.another_reference) {
         what = "the line's reference is another time than the game's (--stitch-frame-time)";
@@ -1553,7 +1560,7 @@ std::optional<std::string> CalibratingLaunchNotOpened(
   if (calibrates)
     if (const auto unread = CalibrationValueDoesNotRead(launch, line))
       return unread;
-  if (const auto switched = LineNamesItsSinksOrSources(launch, line.benchmark, line.scan))
+  if (const auto switched = LineNamesItsSinksOrSources(launch, line.benchmark, line.scan || line.materializes))
     return switched;
   if (const auto turned_down = LauncherTurnsDown(launch, line))
     return turned_down;

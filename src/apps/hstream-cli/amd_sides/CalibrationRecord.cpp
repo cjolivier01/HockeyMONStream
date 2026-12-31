@@ -70,10 +70,14 @@ absl::StatusOr<Record> RecordOfTheGraphBeingMade(const YAML::Node& document, uin
   const auto pass = PreparationPass(document);
   if (!pass.ok())
     return pass.status();
+  // A graph that only retains a plan's frames is retired for its calibration as a pass is.
+  const auto retains = RetainsFrames(document);
+  if (!retains.ok())
+    return retains.status();
   const auto reference = ReferenceTime(document);
   if (!reference.ok())
     return reference.status();
-  graph.pass = *pass;
+  graph.pass = *pass || *retains;
   graph.start_ns = start_ns;
   graph.reference_ns = *reference;
   return RecordOf(graph);
@@ -87,10 +91,12 @@ Record RecordOfTheGraph() {
   return begun.load();
 }
 
-absl::StatusOr<bool> PreparationPass(const YAML::Node& document) {
-  const char* const kKey = "pipeline.hmstitcher.private-properties.mask-preparation";
+namespace {
+// A flag of the stitcher's private settings as the application writes one into a pipeline's document: on,
+// off, or not there.
+absl::StatusOr<bool> StitchersFlag(const YAML::Node& document, const char* key) {
   try {
-    const auto value = hm::get_node(document, kKey);
+    const auto value = hm::get_node(document, key);
     if (!value || value->IsNull())
       return false;
     // The application writes 1. A layer's own spelling is read as the stitcher's settings read a flag, and
@@ -101,8 +107,17 @@ absl::StatusOr<bool> PreparationPass(const YAML::Node& document) {
       return value->as<bool>();
     }
   } catch (const std::exception&) {
-    return absl::InvalidArgumentError(std::string(kKey) + " must be a number or a truth value");
+    return absl::InvalidArgumentError(std::string(key) + " must be a number or a truth value");
   }
+}
+} // namespace
+
+absl::StatusOr<bool> PreparationPass(const YAML::Node& document) {
+  return StitchersFlag(document, "pipeline.hmstitcher.private-properties.mask-preparation");
+}
+
+absl::StatusOr<bool> RetainsFrames(const YAML::Node& document) {
+  return StitchersFlag(document, "pipeline.hmstitcher.private-properties.materialize-selected-frames-only");
 }
 
 absl::StatusOr<int64_t> ReferenceTime(const YAML::Node& document) {

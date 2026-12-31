@@ -125,6 +125,35 @@ bool IsAScansLine(int argc, char* argv[], const hm::program::AmdPipelineOptions&
       launch.player_scan_reference.has_value() == launch.player_scan_playback_start.has_value();
 }
 
+bool IsAMaterializationsLine(int argc, char* argv[], const hm::program::AmdPipelineOptions& launch) {
+  static constexpr const char* kWords[] = {
+      "game-id",
+      "enable-sources",
+      "enable-sinks",
+      "start-time",
+      "time-limit",
+      "options",
+      "settings-overlay",
+      "cfg-file"};
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view word = argv[index];
+    if (word.substr(0, 2) != "--")
+      continue;
+    const std::string_view name = word.substr(2, word.find('=') == word.npos ? word.npos : word.find('=') - 2);
+    bool known = name == kMaterializationFlag;
+    for (const char* option : kWords)
+      known = known || name == option;
+    for (const char* option : kMaterializationValues)
+      known = known || name == option;
+    if (!known)
+      return false;
+  }
+  // The launcher's parser has turned down a materialization without its owner, into another sink than the
+  // one that discards, and with a scan, a mask, a forced calibration, a cleanup or a preview.
+  return launch.materialize_selected_frames && launch.calibration_only && launch.expected_invalidation &&
+      launch.sinks == std::set<std::string>{"FAKE"} && !launch.player_scan_output;
+}
+
 bool ScanLineMayName(const std::string& path) {
   return CalibratingLineMayName(path) || IsOrBelow(path, kStitchersShow) || path == kSelection;
 }

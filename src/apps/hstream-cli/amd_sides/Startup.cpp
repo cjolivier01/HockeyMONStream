@@ -225,14 +225,34 @@
 //    four options that line is refused by the option's name, so a calibration the start-up sees on it is
 //    made in the launch's own graph, and is refused as a preview on such a graph is; the desktop's own line
 //    of a calibration is a later part's of the unit (30b).
-// 13. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
+// 13. The player scan's two lines go on (unit 31f, ScanLaunch.h). A scan's line is item 7's line into the
+//    sink that discards with the report, both numbers, the search's seconds and where the scan starts,
+//    which is said once: by `--start-time`, or by the desktop's pair of a calibration reference and
+//    Playback start. It is read as item 7's line is, with what is a scan's own. The calibration's three
+//    variables are not asked of it: the application takes them out of its environment before anything
+//    reads them. A game the application would calibrate first is refused by the game's name and in the
+//    application's own sentence, for what the start-up sees of Program's line of the same game and for
+//    saved maps of another canvas; the application says that sentence only once its configurator has had
+//    the game. Its options may name what a line that plays may, and the two keys the desktop puts there:
+//    the stitcher's show, and the control points' selection where it is the saved calibration's. A
+//    recording's selection is read and not replayed, and a launch without the model cache is refused in
+//    the launcher's sentence. The pipeline every side's question is asked of is the launch's own graph as
+//    the application's function for a scan leaves it. A line that leaves out the interval or the count is
+//    no line: the two programs would read it as two scans.
+//    The line that only retains the frames a scan selected, `--stitching-materialize-selected-frames`
+//    under a calibration's owner, is item 12's line of the panorama alone, with the stitcher's own
+//    preconditions asked first: the owner the stitcher reads from the environment is the line's, the
+//    calibration is pending under it, the game saves a frozen frame plan, and the line names the plan's
+//    count by one key and, where it names a reference, the plan's. For it alone a game that saves a frame
+//    plan is opened where the start-up sees the launch solve; it solves nothing.
+// 14. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
 //    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
 //    changed for nothing. A refused launch writes nothing of a game. It is not that it writes nothing at
 //    all: the runtime's selection, which every launch but a cleanup makes first, creates the directory of
 //    GStreamer's registry under the account's cache where it is not there yet.
 //    Nothing thrown leaves the start-up's reading of a playback: whatever a reader throws before the game
 //    is claimed is a refusal by name with the refusal's status (PlaybackRead).
-// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 31b, 31c and 31e.
+// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 31b, 31c, 31e and 31f.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -564,6 +584,8 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
         flag = flag || name == recording;
       // The detection benchmark's flag, which both tables take bare (BenchmarkLaunch.h, unit 31c).
       flag = flag || name == hm::application::amd::kDetectionBenchmarkFlag;
+      // The materialization's flag, which both tables take bare (ScanLaunch.h, unit 31f).
+      flag = flag || name == hm::application::amd::scan::kMaterializationFlag;
       if (flag) {
         if (has_value)
           return false;
@@ -778,10 +800,13 @@ std::optional<std::string> Playback(
   const bool scans = hm::application::amd::scan::IsAScansLine(argc, argv, launch);
   const bool of_a_scan = launch.player_scan_output || launch.player_scan_reference ||
       launch.player_scan_playback_start || launch.player_scan_interval_ms || launch.player_scan_frame_count;
+  // And the line that only retains the frames a scan selected (unit 31f, ScanLaunch.h): the panorama's line
+  // of a calibration under its owner, with the materialization's flag, in that line's own words.
+  const bool materializes = hm::application::amd::scan::IsAMaterializationsLine(argc, argv, launch);
   // A window, the desktop's channels and the pace are a preview's: the launcher's parser takes none of them
   // without the render sink. The four options of a line that calibrates are read below (unit 30a).
-  if ((!discards && !archives && !alone) || launch.materialize_selected_frames || (of_a_scan && !scans) ||
-      launch.benchmark_stitching || launch.benchmark_detection || launch.show_scale)
+  if ((!discards && !archives && !alone) || (launch.materialize_selected_frames && !materializes) ||
+      (of_a_scan && !scans) || launch.benchmark_stitching || launch.benchmark_detection || launch.show_scale)
     return std::nullopt;
   // A stitched playback under a window (unit 29b) plays a saved calibration: no launch has played that line
   // with one of the four options of a line that calibrates, and with one it is refused by the option's name.
@@ -849,6 +874,7 @@ std::optional<std::string> Playback(
   const auto resolved = hm::application::amd::ResolveProgramLaunch(launch);
   // In the name of the line it is.
   const char* const line_is = scans ? "a player scan"
+      : materializes                ? "a materialization"
       : launch.calibration_only     ? "a stitched playback"
                                     : "a Program launch";
   if (!resolved.ok())
@@ -871,12 +897,14 @@ std::optional<std::string> Playback(
   // pipeline with a function of its own after everything of the launch, and a benchmark makes no calibration.
   const bool benchmark = AsksForTheStitchingBenchmark(argc, argv) || read->benchmark_detection;
   // A player scan's line is shaped the same way, by the application's function for a scan (unit 31f).
-  if (const auto switched = hm::application::amd::LineNamesItsSinksOrSources(*resolved, benchmark, scans))
+  // And so is a materialization's, whose function goes through the scan's whole.
+  if (const auto switched =
+          hm::application::amd::LineNamesItsSinksOrSources(*resolved, benchmark, scans || materializes))
     return *switched;
   // The sample application's timed remake of its pipeline: refused on every line, whichever layer names it.
   // A benchmark's line is asked of its pipeline as the application's own shaping leaves it, which sets the
   // timer to nought.
-  if (const auto remade = hm::application::amd::PipelineMadeAgainOnATimer(*resolved, benchmark, scans))
+  if (const auto remade = hm::application::amd::PipelineMadeAgainOnATimer(*resolved, benchmark, scans || materializes))
     return *remade;
   // What the line names of the calibration's own (unit 30a). A reference that is no time is the
   // application's own parser's to refuse, after it has started its diagnostics: refused here first. An
@@ -915,7 +943,8 @@ std::optional<std::string> Playback(
       launch.expected_invalidation,
       benchmark,
       read->benchmark_detection,
-      scans};
+      scans,
+      materializes};
   const auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
   if (!seen.ok())
     return std::string(line_is) + " whose settings do not resolve: " + std::string(seen.status().message());
@@ -938,6 +967,14 @@ std::optional<std::string> Playback(
   if (scans)
     if (const auto first = hm::application::amd::scan::ScanNeedsACalibration(*resolved, seen->Calibrates(), seen->why))
       return *first;
+  // A materialization (unit 31f): the stitcher's own preconditions, asked of the saved game before the claim
+  // (the stitcher's owner is the line's, the calibration is pending under it, the game saves a frozen frame
+  // plan), and the plan's count and reference as the line names them (ScanLaunch.h). Behind them the line
+  // is the panorama's line of a calibration under its owner, and is asked what such a line is.
+  if (materializes)
+    if (const auto refused = hm::application::amd::scan::MaterializationNotRun(
+            *resolved, launch, std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID")))
+      return *refused;
   // A managed run is one whose manifest is named: a name that is empty is none, as the launcher and the
   // publication read it (RecordingLaunch.h).
   const char* manifest = std::getenv("HSTREAM_JOB_MANIFEST");

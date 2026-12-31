@@ -52,6 +52,11 @@
 // the pipeline of the graph's resolved document as the application's own shaping of a scan's line leaves it
 // (scan::IsAScansPipeline), of a graph that prepares no calibration, which a scan's never does: the
 // application ends a scan of a game it would have to calibrate before it makes a graph.
+//
+// And one more graph is retired for its calibration, whatever its times: the graph of a launch that only
+// retains the frames of a saved frame plan (`--stitching-materialize-selected-frames`, RetainsFrames). Its
+// stitcher captures the plan's pairs, hands no picture on and ends the pipeline, and the launch ends with
+// it: nothing of it is said, as the AMD launcher's materialization says neither record.
 // docs/gpu-backend-one-application-plan.md, unit 31f.
 namespace hm::application::amd::calibration {
 
@@ -117,7 +122,8 @@ void SinksWereTold(bool paced, bool preparing);
 // by where the launch plays from, `start_ns`, which the application writes for the stitcher of every graph
 // it makes (`calibration-playback-start-ns`). An error where the document's mark or its reference does
 // not read. A graph that prepares nothing is a scan's where the document's pipeline is one as the
-// application's shaping of a scan's line leaves it, and plays where it is any other.
+// application's shaping of a scan's line leaves it, and plays where it is any other. A graph that prepares
+// a calibration and only retains a plan's frames (RetainsFrames) is retired as a pass is.
 absl::StatusOr<Record> RecordOfTheGraphBeingMade(const YAML::Node& document, uint64_t start_ns);
 
 // The record of the graph the application is making or running, as the sources' side said it when it began
@@ -132,6 +138,12 @@ Record RecordOfTheGraph();
 // the document has no such key. An error where the key is no scalar or reads as neither a number nor a
 // truth value.
 absl::StatusOr<bool> PreparationPass(const YAML::Node& document);
+
+// Whether the pipeline of a resolved document only retains the frames of a saved frame plan (unit 31f): the
+// stitcher's private `materialize-selected-frames-only`, which the application writes into the pipeline of
+// a materialization's launch (configure_selected_frame_materialization_pipeline). False where the document
+// has no such key. An error where the key is no scalar or reads as neither a number nor a truth value.
+absl::StatusOr<bool> RetainsFrames(const YAML::Node& document);
 
 // The calibration's reference time of a resolved document, as the application reads it for a launch whose
 // command line names none: `stitching.stitch_frame_time`, nought where the document has none. An error

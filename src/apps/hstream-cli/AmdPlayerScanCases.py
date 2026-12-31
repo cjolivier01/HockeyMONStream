@@ -108,7 +108,11 @@ REFUSED_LAUNCH = 78
 #                 application's is its cancelled run's, as on NVIDIA
 #   settings      what of the game's saved settings a scan leaves: the launcher writes none (`bytes`); the
 #                 application's configurator saves the document it read, so the document is the same and its
-#                 spelling may not be (`document`)
+#                 spelling may not be (`document`). And it saves one key of its own making where the game
+#                 has none: it resolves the cameras' optics at every launch and saves whether they are frozen
+#                 (`stitching.auto_input_lens_frozen`), which the launcher's calibration leaves out. A game
+#                 without the key is read here as one that says false, which is what the configurator
+#                 writes: a scan that froze them has changed the game
 ANSWERS = {
     "launcher": dict(refused=1, untouched=False, no_interval="scans", no_count="arguments",
                      cancelled=128 + signal.SIGINT, settings="bytes"),
@@ -272,6 +276,10 @@ class Context:
         if self.answers["settings"] == "document":
             settings = yaml.safe_load(settings)
             artifacts.pop("config.yaml")
+            if isinstance(settings, dict):
+                stitching = settings.setdefault("stitching", {})
+                if isinstance(stitching, dict):
+                    stitching.setdefault("auto_input_lens_frozen", False)
         return artifacts, settings, (self.state / "stitching_generation_id").read_bytes()
 
     def listing(self):
