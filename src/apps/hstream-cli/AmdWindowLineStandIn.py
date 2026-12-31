@@ -22,8 +22,9 @@ window writes it in; any other is no line it plays. The structural file is the o
 root is its directory. It claims the game while it plays, reports a pair every `pace` seconds from the
 launch's start, says once that the channel the launch shows drew its first picture, under the request each
 program answers a launch's own selection by, and stops at a `q` that ends a line of its input, with its last
-record. Under a manifest it registers what a managed run publishes: an archive for each archive of its line,
-and the play tracker's database where the line records one.
+record. It refuses a launch whose parent is not the process the desktop's variable names, as both programs do.
+Under a manifest it registers what a managed run publishes: an archive for each archive of its line, and the
+play tracker's database where the line records one.
 
 The one application's role. A line under a runner's name, with the scoreboard layout's variable or with a word
 that is not yet a word of a line is refused as a launch. A line whose synchronization method is not the one
@@ -136,6 +137,10 @@ def program(words):
     told = json.loads(os.environ["WINDOW_LINE_STAND_IN"])
     fault, application = told.get("fault"), told["application"]
     line = " ".join(words)
+    # Either program refuses a launch whose parent is not the process the desktop's variable names.
+    if os.environ.get("HSTREAM_UI_PARENT_PID", str(os.getppid())) != str(os.getppid()):
+        print("hstream-cli refused a stale or invalid HSTREAM_UI_PARENT_PID", file=sys.stderr)
+        return 78
     game, start, sinks, files, options, stitched, paced = None, None, None, [], {}, False, False
     windows, active, reference, sources = [], None, None, False
     stems = [word.literal.split("%1")[0] for word in window.WORDS]

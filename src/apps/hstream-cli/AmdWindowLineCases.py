@@ -29,8 +29,10 @@ is not started. Every control is at the value the game resolves, as an untouched
                         application reads the kept frame before the game is claimed
 
 A launch has no limit of time, as the window's has none: a case stops it with the window's own `q` once its
-pairs have come. What both programs are held to alike is written once (`played`, `published`); where the
-answer is one program's own, the case names what each says (ANSWERS).
+pairs have come. The window's variable of its own process names the launch's parent, as either program requires:
+the case's process, or, for a managed run, the finalizer that supervises it. What both programs are held to
+alike is written once (`played`, `published`); where the answer is one program's own, the case names what each
+says (ANSWERS).
 
 What a line leaves out until its unit is on master is the list's (WindowLine.HELD_BACK): `--show`, the one key
 of the stitched preview's group that is a setting of the calibration's, and the variable of the scoreboard
@@ -250,7 +252,12 @@ def launched(line, play):
     run_id = "window-" + uuid.uuid4().hex
     work = line.work_root / context.game / "runs" / run_id
     alone = not play.archives
-    args = [context.finalizer, "--game-dir", str(case.game), "--work-root", str(line.work_root), "--run-id", run_id,
+    # The window's variable names its runner's parent, and either program refuses a launch whose parent is
+    # another process. A managed run's runner is its supervisor's child: the window's where the window
+    # supervises the run itself, and here the finalizer's, which a shell becomes once it has named its own
+    # process in the variable.
+    args = ["/bin/sh", "-c", 'HSTREAM_UI_PARENT_PID=$$ exec "$@"', "supervised",
+            context.finalizer, "--game-dir", str(case.game), "--work-root", str(line.work_root), "--run-id", run_id,
             *(["--telemetry-only"] if alone else []), "--", *args]
     with Followed(work / "pipeline.log", [(when, "q")]) as followed:
         run = started(line, play, args, [(launches().After(0), followed.hand)])
