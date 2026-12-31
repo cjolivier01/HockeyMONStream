@@ -1,0 +1,261 @@
+"""The prompts' cases on a stand-in program: no GPU, no recording and no tool.
+
+AmdPromptCases.py is what says, on real hardware, that a calibration under its operator's prompts asks each
+prompt, takes its answer and leaves the game as the answers say: for the AMD launcher, and for the one
+application in its own role. This holds the cases themselves: to a program that asks and answers as each of the
+two does (AmdPromptStandIn.py), which every case has to accept in the roles that play it, and to the same
+program doing one thing wrong, which the case named beside each fault has to refuse, for the reason named.
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+
+START = "60"
+# How long the cases' held prompts are held here: the stand-in has no deadline to outlast.
+HELD = 0.3
+
+
+def cases():
+    here = str(Path(__file__).parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    spec = importlib.util.spec_from_file_location("prompt_cases", Path(__file__).with_name("AmdPromptCases.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def program(directory, name, answers, application, fault=None):
+    """A launcher for the stand-in in one role, with one fault or none."""
+    told = dict(application=application, fault=fault, pace=0.01, answers=answers, restart_pause=0.3)
+    path = directory / name
+    path.write_text("#!/bin/sh\nPROMPT_STAND_IN={} exec {} -B {} \"$@\"\n".format(
+        shlex.quote(json.dumps(told)), shlex.quote(sys.executable),
+        shlex.quote(str(Path(__file__).with_name("AmdPromptStandIn.py")))))
+    path.chmod(0o755)
+    return str(path)
+
+
+def main():
+    module = cases()
+    calibration = module.calibration
+    failures = []
+
+    def expect(condition, what):
+        if not condition:
+            failures.append(what)
+            print("FAILED: " + what, flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="prompt-case-") as scratch:
+        scratch = Path(scratch)
+        # A game as far as the cases read it: the settings' list of the two cameras' recordings, and the
+        # recordings, which hold nothing.
+        source = scratch / "games" / "twin"
+        (source / "_hockeymon").mkdir(parents=True)
+        (source / "_hockeymon" / "config.yaml").write_text("game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n")
+        for name in ("a.mp4", "b.mp4"):
+            (source / name).write_bytes(b"")
+        snapshot = scratch / "user-config.yaml"
+        snapshot.write_text('schema: 1\nsource_path: ""\nvalues: {}\n')
+        # The tools the cases call beside the program: an `ffmpeg` that gives another mask, and an `ffprobe`
+        # that reads how many pictures the stand-in's archive says it holds.
+        tools = scratch / "tools"
+        tools.mkdir()
+        ffmpeg = tools / "ffmpeg"
+        ffmpeg.write_text('#!/bin/sh\nfor last; do :; done\ntr "a-z" "A-Z" < "$4" > "$last"\n')
+        ffmpeg.chmod(0o755)
+        ffprobe = tools / "ffprobe"
+        ffprobe.write_text('#!/bin/sh\nfor last; do :; done\nsed -n "s/ pictures$//p" "$last"\n')
+        ffprobe.chmod(0o755)
+        os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH", "")
+        for name in ("HSTREAM_AMD_TEST_MODEL_CACHE", "HSTREAM_AMD_TEST_LOGS", "HSTREAM_AMD_TEST_KEEP"):
+            os.environ.pop(name, None)
+        programs = scratch / "programs"
+        programs.mkdir()
+        count = [0]
+
+        # What the stand-in reads of a role's answers in the calibration's table.
+        read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "completed",
+                "reference_edit", "past_end", "choice_edit", "reference_count", "maps_gone")
+
+        def answers_of(role):
+            return {key: calibration.ANSWERS[role][key] for key in read}
+
+        def play(case, application, fault=None):
+            count[0] += 1
+            role = "one" if application else "launcher"
+            cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers_of(role), application,
+                          fault)
+            # The one application's cases that begin from a calibration saved under an owner are given the
+            # launcher for that: the stand-in in the launcher's role, which does nothing wrong.
+            launcher = (program(programs, "premise-%d" % count[0], answers_of("launcher"), False) if application
+                        else None)
+            context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
+                                     str(snapshot), patience=60, launcher=launcher, held=HELD)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return module.play_case(context, case)
+
+        def accepted(case, application, what, fault=None):
+            try:
+                return play(case, application, fault)
+            except AssertionError as refused:
+                expect(False, "%s: %s is accepted: %s" % (what, case, str(refused)[:1200]))
+            return None
+
+        def refused(fault, case, application, *named):
+            role = "the one application" if application else "the launcher"
+            try:
+                play(case, application, fault)
+            except AssertionError as error:
+                said = str(error)
+                expect(all(word in said for word in named),
+                       "%s in %s's role: %s refuses it for %s: %s" % (fault, role, case, named, said[:700]))
+            else:
+                expect(False, "%s in %s's role: %s refuses it" % (fault, role, case))
+
+        # A program that asks and answers as each of the two does is accepted by every case its role plays.
+        found = {}
+        for case in module.CASES:
+            for application in (False, True):
+                role = "one" if application else "launcher"
+                if case in module.NOT_PLAYED.get(role, {}):
+                    continue
+                found[case, role] = accepted(case, application, "the %s's role" % role)
+        expect(len(module.CASES) == 11, "eleven cases")
+        expect(module.NOT_PLAYED == {"launcher": module.NOT_PLAYED["launcher"]} and
+               list(module.NOT_PLAYED["launcher"]) == ["restart_edit"], "one case is not played by one role")
+        refused(None, "restart_edit", False, "not played by this program")
+        # What a case found is each program's own where the table says so.
+        for case, role, key, value in (
+                ("prompt_no_owner", "launcher", "answer", "plays"), ("prompt_no_owner", "one", "answer", "refuses"),
+                ("review", "launcher", "answer", "reviews"), ("review", "one", "answer", "remakes"),
+                ("other_reference", "launcher", "answer", "refuses"), ("other_reference", "one", "answer", "solves"),
+                ("prompt_stop", "launcher", "leveling", 130), ("prompt_stop", "one", "leveling", 1),
+                ("prompt_stop", "launcher", "paint", 130), ("prompt_stop", "one", "paint", 1),
+                ("prompt_terminate", "launcher", "crop", 143), ("prompt_terminate", "one", "crop", -15),
+                ("prompt_held", "launcher", "held", HELD), ("prompt_held", "one", "held", HELD)):
+            expect((found.get((case, role)) or {}).get(key) == value,
+                   "%s in the %s's role found %s=%s: %s" % (case, role, key, value, found.get((case, role))))
+        # The answers the cases give are the ones their records are read for.
+        expect(module.LEVEL == "use 0 0.5 -0.25\n" and module.LEVELED == [0.0, 0.5, -0.25], "the leveling's answer")
+        expect(module.CROP.split()[2:] == [str(edge) for edge in module.CROPPED], "the crop's answer")
+        expect(module.HELD > 30, "a held prompt outlasts the sources' one deadline")
+        expect(module.VARIABLES == dict(HSTREAM_RINK_LEVELING_FLOW="1", HSTREAM_PROJECTION_CROP_FLOW="1",
+                                        HSTREAM_RINK_MASK_PAINT_FLOW="1"), "the three variables, each at 1")
+
+        # A case that begins from a calibration saved under an owner needs the launcher in the application's
+        # role, and says so by name where it is not given it.
+        count[0] += 1
+        alone = module.Context(program(programs, "one-alone", answers_of("one"), True), True, source, START,
+                               scratch / "run-alone", str(snapshot), patience=60, held=HELD)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                module.play_case(alone, "desk_calibration")
+        except AssertionError as error:
+            expect("--launcher=PATH" in str(error), "a case without its launcher says what it needs: %s" % error)
+        else:
+            expect(False, "a case that needs the launcher fails without it")
+
+        for fault, case, application, named in (
+                # What every launch is held to.
+                ("claim_left", "desk_calibration", False, ("claimed",)),
+                ("claim_left", "prompt_no_owner", False, ("claimed",)),
+                ("leaves_a_process", "desk_calibration", True, ("a process is left",)),
+                ("miopen_error", "desk_one_pass", False, ("MIOpen could not keep its kernels",)),
+                ("status", "desk_calibration", True, ("the status", "3")),
+                ("fewer_pairs", "desk_kept", False, ("the pairs",)),
+                # Each prompt is asked, once, where its variable asks.
+                ("leveling_unasked", "desk_calibration", False, ("the stages",)),
+                ("leveling_unasked", "desk_one_pass", True, ("the stages",)),
+                ("leveling_stage_missing", "desk_calibration", True, ("the stages",)),
+                ("crop_unasked", "desk_calibration", False, ("the prompts' records",)),
+                ("crop_unasked", "desk_kept", True, ("the prompts' records",)),
+                ("paint_unasked", "desk_calibration", True, ("the prompts' records",)),
+                ("paint_unasked", "desk_outputs", False, ("the prompts' records",)),
+                ("asks_twice", "desk_calibration", False, ("asked beyond the case's answers",)),
+                ("asks_twice", "prompt_held", True, ("asked beyond the case's answers",)),
+                # The crop is not asked for a geometry the game holds as reviewed.
+                ("crop_always", "desk_outputs", False, ("the prompts' records",)),
+                ("crop_always", "desk_outputs", True, ("the prompts' records",)),
+                # What the operator finds where a prompt waits.
+                ("no_project", "desk_calibration", True, ("no autooptimiser_out.pto",)),
+                ("no_preview", "desk_calibration", False, ("no paint-preview.png",)),
+                ("no_preview", "review", True, ("no paint-preview.png",)),
+                ("claim_released_while_asked", "desk_calibration", True, ("the game is not claimed",)),
+                ("claim_released_while_asked", "review", False, ("the game is not claimed",)),
+                # What the answers leave in the game.
+                ("answer_ignored", "desk_calibration", False, ("the leveling's angles in the game",)),
+                ("answer_ignored", "prompt_held", True, ("the leveling's angles in the game",)),
+                ("crop_ignored", "desk_calibration", True, ("the crop in the game",)),
+                ("crop_ignored", "desk_one_pass", False, ("the crop in the game",)),
+                ("unmarked", "desk_calibration", False, ("the mask is not marked reviewed",)),
+                ("unmarked", "review", False, ("the mask is not marked reviewed",)),
+                ("unmarked", "review", True, ("the mask is not marked reviewed",)),
+                ("strokes_lost", "desk_one_pass", True, ("the mask's strokes",)),
+                ("strokes_lost", "desk_kept", False, ("the mask's strokes",)),
+                # Nothing of a prompt is left behind a launch that ended by itself.
+                ("directory_left", "desk_calibration", True, ("a prompt's directory is left",)),
+                ("link_left", "desk_calibration", False, ("the review's link is left",)),
+                ("link_left", "review", True, ("the review's link",)),
+                # A calibration with an archive and a preview on its line.
+                ("archive_missing", "desk_outputs", True, ("the archives written",)),
+                ("archive_short", "desk_outputs", False, ("the archive's pictures",)),
+                # A stop inside a prompt: the status is each program's own, and so is what a termination leaves.
+                ("interrupt_status", "prompt_stop", False, ("the status", "7")),
+                ("interrupt_status", "prompt_stop", True, ("the status", "7")),
+                ("failed_on_stop", "prompt_stop", True, ("a failed record",)),
+                ("failed_on_stop", "prompt_terminate", False, ("a failed record",)),
+                ("stop_leaves_directory", "prompt_stop", False, ("the prompt's directory",)),
+                ("stop_leaves_directory", "prompt_stop", True, ("the prompt's directory",)),
+                ("terminate_other", "prompt_terminate", False, ("the status", "-15")),
+                ("terminate_other", "prompt_terminate", True, ("the status", "143")),
+                ("half_written", "prompt_stop", True, ("the alignment's files",)),
+                ("half_written", "prompt_terminate", False, ("the alignment's files",)),
+                # A calibration under a prompt's variable that has no owner: each program's own answer.
+                ("no_owner_opens", "prompt_no_owner", True, ("the status", "13")),
+                ("no_owner_refused", "prompt_no_owner", False, ("the status", "78")),
+                # A saved mask that is not marked reviewed: each program's own answer, and a review that is
+                # stopped replaces nothing.
+                ("review_plays", "review", True, ("the prompts asked",)),
+                ("launcher_remakes", "review", False, ("the stages of a review",)),
+                ("review_replaces_mask", "review", False, ("the mask or the maps changed",)),
+                ("review_replaces_mask", "review", True, ("the mask or the maps changed",)),
+                ("review_writes", "review", False, ("the game's settings were written",)),
+                ("terminate_other", "review", True, ("the status",)),
+                # A prompt has no deadline.
+                ("prompt_deadline", "prompt_held", False, ("the launch ended while its prompt was held", "13")),
+                ("prompt_deadline", "prompt_held", True, ("the launch ended while its prompt was held", "13")),
+                # A line's reference that is another time: each program's own answer.
+                ("reference_edit_other", "other_reference", False, ("the status",)),
+                ("reference_edit_other", "other_reference", True, ("the status",)),
+                # A game edited while its playback restarts: the application's own answers, under the hold.
+                ("restart_checks", "restart_edit", True, ("the status",)),
+                ("restart_unread", "restart_edit", True, ("the playback read no settings",))):
+            refused(fault, case, application, *named)
+
+        # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
+        accepted("desk_calibration", False, "a termination that is another program's, in a launch that is not stopped",
+                 "terminate_other")
+        accepted("prompt_no_owner", True, "a crop that is always asked, in a launch that is refused", "crop_always")
+        # A case that is none.
+        for none in ("calibrated", "none"):
+            try:
+                play(none, False)
+            except AssertionError as error:
+                expect("no such case" in str(error), "%s: refused as no case: %s" % (none, error))
+            else:
+                expect(False, "%s: refused as no case" % none)
+
+    print("%d cases played, %d failed expectations" % (count[0], len(failures)))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

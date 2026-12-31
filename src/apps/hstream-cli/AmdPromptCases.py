@@ -1,0 +1,851 @@
+#!/usr/bin/env python3
+"""The prompts of a calibration, as cases for the AMD launcher and for the one application.
+
+    AmdPromptCases.py CLI SNAPSHOT [--one --launcher=LAUNCHER] [CASE...]
+
+CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build) or, with `--one`, the one
+application (`hstream-cli-one`). SNAPSHOT, LAUNCHER and the environment are the calibration's cases' own
+(AmdCalibrationCases.py), and so is each case's game: a private recording that holds the two cameras and
+nothing else, made of links.
+
+A calibration can stop for its operator three times: for the rink's leveling, for the crop, and for the review
+of the ice mask, which is painted. Each is asked where a variable of the launch's environment says 1
+(HSTREAM_RINK_LEVELING_FLOW, HSTREAM_PROJECTION_CROP_FLOW, HSTREAM_RINK_MASK_PAINT_FLOW), by a record that names
+a directory, and waits there with no deadline for an answer's file. A desktop shows a dialog for each record
+and writes the file. Here an operator of the case's own writes it, as a desktop does: whole, under the name the
+prompt waits for. No display, and no desktop.
+
+    HSTREAM_RINK_LEVELING status=ready directory-hex=HEX     .rink-leveling-response      skip | use YAW PITCH ROLL
+    HSTREAM_PROJECTION_CROP status=ready directory-hex=HEX   .projection-crop-response    use AUTO LEFT RIGHT TOP BOTTOM
+    HSTREAM_RINK_MASK_PAINT status=ready directory-hex=HEX   .rink-mask-paint-response    keep | strokes
+
+What both programs are held to alike is written once. Where the answer is each program's own, the case names
+what each says (ANSWERS): those are the differences between the two, and nothing else is.
+
+amd_prompt_case_test plays every case against a stand-in program (AmdPromptStandIn.py): no GPU.
+"""
+
+from collections import namedtuple
+import errno
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+
+import yaml
+
+import AmdCalibrationCases as calibration
+from AmdCalibrationCases import MASK, SOLVE, pictures, play, text_of, unplayed, with_sinks
+from AmdOnePassCalibrationTest import set_saved_scalar
+
+CASES = ["desk_calibration", "desk_outputs", "desk_one_pass", "desk_kept", "prompt_stop", "prompt_terminate",
+         "prompt_no_owner", "review", "prompt_held", "other_reference", "restart_edit"]
+
+# The three variables a desktop sets as its switches say, each at the one value that asks.
+VARIABLES = dict(HSTREAM_RINK_LEVELING_FLOW="1", HSTREAM_PROJECTION_CROP_FLOW="1", HSTREAM_RINK_MASK_PAINT_FLOW="1")
+PAINT = dict(HSTREAM_RINK_MASK_PAINT_FLOW="1")
+
+# A prompt's record, by its first word, and the file its answer is.
+RECORD = dict(HSTREAM_RINK_LEVELING="leveling", HSTREAM_PROJECTION_CROP="crop", HSTREAM_RINK_MASK_PAINT="paint")
+RESPONSE = dict(leveling=".rink-leveling-response", crop=".projection-crop-response",
+                paint=".rink-mask-paint-response")
+READY = re.compile(r"(HSTREAM_RINK_LEVELING|HSTREAM_PROJECTION_CROP|HSTREAM_RINK_MASK_PAINT) status=ready "
+                   r"directory-hex=([0-9a-f]+)\s*$")
+SAID = re.compile(r"^(HSTREAM_RINK_LEVELING|HSTREAM_PROJECTION_CROP|HSTREAM_RINK_MASK_PAINT) status=(\S+)(.*)$", re.M)
+
+# The answers the cases give. The angles and the crop are exact in binary, so that a program prints them
+# back digit for digit: a pitch and a roll of the rays, and a crop of a sixty-fourth and a thirty-second.
+LEVEL = "use 0 0.5 -0.25\n"
+LEVELED = [0.0, 0.5, -0.25]
+SKIP = "skip\n"
+CROP = "use 0 0.015625 0.984375 0.03125 0.96875\n"
+CROPPED = [0.015625, 0.984375, 0.03125, 0.96875]
+WHOLE = "use 0 0 1 0 1\n"
+KEEP = "keep\n"
+# One stroke of the ice brush, in the preview's pixels: a diameter and two points.
+STROKE = "24 200 150 260 150\n"
+
+# The link a mask's review binds its editor with, in the game's state directory.
+REVIEW = ".rink-mask-paint-current"
+
+# A lease's break, sent to one thread: the two numbers of fcntl(2), which Python's module names only in its
+# newer versions.
+F_SETOWN_EX = getattr(fcntl, "F_SETOWN_EX", 15)
+F_OWNER_TID = getattr(fcntl, "F_OWNER_TID", 0)
+
+# How long a held prompt is held, in seconds: longer than `runtime.amd.operation_timeout_ms` of the baseline
+# (30 s), which is the one deadline the sources' side has, for its last pairs to come out.
+HELD = 35.0
+
+# What each program says where the answer is its own.
+#   no_owner    a calibration under a prompt's variable that has no owner (a new game by a plain line): the
+#               launcher reserves an owner for every calibration and `plays` it, its prompts answered; the
+#               application `refuses` before it claims the game, with a status and words: its stitcher would
+#               be given no owner, and the stitching library answers a leveling and a crop only for one
+#   stopped     a launch stopped inside a prompt, by the signal: its status; whether the game is still claimed;
+#               whether the prompt's directory and the review's link are still there. The launcher handles both
+#               signals and cleans up. The application handles an interrupt; it has no handler for a
+#               termination in a playing stage, as on NVIDIA: the process dies by the signal with the game
+#               claimed and the prompt's directory where it stood
+#   review      a saved rink mask that is not marked reviewed, under the paint's variable: the launcher
+#               `reviews` the saved mask before it plays Program, with no stage of a calibration; the
+#               application's configurator finds that mask not configured, and the mask is made again under
+#               the review (`remakes`): the mask's stage, the review, the calibration's completion, the restart
+#   review_stop what a stop inside that review leaves of the game's saved state: the launcher writes nothing
+#               (`same`); the application's configurator has claimed the mask's stage by then (`claimed`: the
+#               mask is pending under the calibration's owner, its file as it was)
+#   reference   a line's reference that is another time than a complete calibration's, under the variables:
+#               the launcher `refuses` the line with a status and words; the application `solves` again at that
+#               reference under the owner its configurator publishes for it, its prompts answered
+#   restart_edit
+#               a game's mask edited between the calibration's completion and the playback's first read of it.
+#               The launcher's own check of that is the calibration's case of the same name
+#               (AmdCalibrationCases.py, `restart_edit`: its hold is the detector's file, which the launcher
+#               opens behind its calibration); it is not played here. The application's: what the playback
+#               does with a mask whose picture was replaced (`png`) and with a mask whose saved selection was
+#               (`selection`), each `plays` or (`refuses`, status, words)
+ANSWERS = {
+    "launcher": dict(
+        no_owner=("plays",),
+        stopped={signal.SIGINT: dict(code=128 + signal.SIGINT, claimed=False, directory=False, link=False),
+                 signal.SIGTERM: dict(code=128 + signal.SIGTERM, claimed=False, directory=False, link=False)},
+        review="reviews", review_stop="same",
+        reference=("refuses", 1, calibration.REFERENCE_FIXED),
+        restart_edit=None),
+    "one": dict(
+        no_owner=("refuses", 78, "calibrating with a prompt and no owner"),
+        stopped={signal.SIGINT: dict(code=1, claimed=False, directory=False, link=False),
+                 signal.SIGTERM: dict(code=-signal.SIGTERM, claimed=True, directory=True, link=True)},
+        review="remakes", review_stop="claimed",
+        reference=("solves",),
+        restart_edit=dict(png=("plays",), selection=("plays",))),
+}
+
+# The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
+NOT_PLAYED = {
+    "launcher": dict(restart_edit="the launcher's own check of a game edited while its playback restarts is the "
+                                  "calibration's case of the same name (amd_calibration_cases_test restart_edit), "
+                                  "whose hold is the detector's file"),
+}
+
+Asked = namedtuple("Asked", "prompt directory review")
+
+
+def answer(directory, prompt, text):
+    """Writes a prompt's answer as a desktop writes it: whole, under another name, and then by the name the
+    prompt waits for. A prompt that found half an answer would refuse it."""
+    directory = Path(directory)
+    pending = directory / (RESPONSE[prompt] + ".operator")
+    pending.write_text(text)
+    os.replace(pending, directory / RESPONSE[prompt])
+
+
+class Operator:
+    """Who answers a launch's prompts. `script` maps a prompt (`leveling`, `crop`, `paint`) to its answers, in
+    the order that prompt is asked: an answer is the text of its file, or a function of the process and the
+    asked prompt for an operator who does something else first or instead (waits, stops the launch). A prompt
+    that is asked beyond its answers ends the launch, and that fails the case. What the operator saw of each
+    prompt as it was asked is kept: `asked`, and what was wrong with one, `problems`."""
+
+    def __init__(self, case, script):
+        self.case = case
+        self.script = {prompt: list(answers) for prompt, answers in script.items()}
+        self.asked, self.problems, self.found = [], [], None
+
+    def sees(self, line):
+        match = READY.search(line)
+        if not match:
+            return False
+        self.found = (RECORD[match[1]], Path(os.fsdecode(bytes.fromhex(match[2]))))
+        return True
+
+    def acts(self, process):
+        prompt, directory = self.found
+        state = self.case.state
+        asked = Asked(prompt, directory, (state / REVIEW).exists() or (state / REVIEW).is_symlink())
+        self.asked.append(asked)
+        # What a desktop's dialog opens: the directory, with the project for a leveling and a crop and the two
+        # pictures for a paint; and the game is claimed for as long as the operator is asked.
+        needs = ["paint-source.png", "paint-preview.png"] if prompt == "paint" else ["autooptimiser_out.pto"]
+        for name in needs:
+            if not (directory / name).is_file():
+                self.problems.append("%s: no %s in %s" % (prompt, name, directory))
+        if not (state / "game-operation.yaml").is_file():
+            self.problems.append("%s: the game is not claimed while its operator is asked" % prompt)
+        answers = self.script.get(prompt) or []
+        if not answers:
+            self.problems.append("%s: asked beyond the case's answers" % prompt)
+            process.kill()
+            return
+        reply = answers.pop(0)
+        if callable(reply):
+            reply = reply(process, asked)
+        if reply is not None:
+            answer(directory, prompt, reply)
+
+    def steps(self):
+        """For AmdCalibrationCases.play: every prompt a launch asks, whichever and however many."""
+        return [(self.sees, self.acts)] * 16
+
+    def prompts(self):
+        return [asked.prompt for asked in self.asked]
+
+    def left(self):
+        """The prompts' directories that are still there."""
+        return [str(asked.directory) for asked in self.asked if asked.directory.exists()]
+
+
+def held(seconds, text):
+    """An answer that is given after `seconds`."""
+    def reply(process, asked):
+        time.sleep(seconds)
+        assert process.poll() is None, ("the launch ended while its prompt was held", asked.prompt, process.poll())
+        return text
+    return reply
+
+
+def stop(by):
+    """No answer: the launch is stopped by a signal where it waits."""
+    def reply(process, asked):
+        process.send_signal(by)
+        return None
+    return reply
+
+
+class Context(calibration.Context):
+    """The calibration's cases' context, with this file's row of each program's own answers."""
+
+    def __init__(self, *arguments, held=HELD, **named):
+        super().__init__(*arguments, **named)
+        self.prompts = ANSWERS[self.role]
+        self.held = held
+
+
+class Case(calibration.Case):
+    """One case's game, and the prompted launches made on it."""
+
+    def environment(self, more=None):
+        """The calibration's cases' environment, without a prompt's variable or a calibration's number that
+        the caller's own environment holds: a launch has the ones its case gives it."""
+        env = super().environment()
+        for name in list(VARIABLES) + ["HM_MAX_CONTROL_POINTS", "HM_STITCH_CALIBRATION_FRAME_COUNT"]:
+            env.pop(name, None)
+        env.update(more or {})
+        return env
+
+    def prompted(self, args, script, env=None):
+        """One launch under an operator who answers by `script`. Returns the run and the operator."""
+        operator = Operator(self, script)
+        run = self.launch(args, operator.steps(), env)
+        assert not operator.problems, (self.name, "what the operator found", operator.problems, text_of(run)[-3000:])
+        return run, operator
+
+    def desk(self, owner, **more):
+        """The environment a desktop gives the launch of a calibration it left pending: the three prompts'
+        variables, the completion it asks for, its stage, the owner, and the two numbers it holds the
+        calibration to, which are the saved calibration's own."""
+        env = dict(VARIABLES, HSTREAM_CALIBRATION_PENDING="1", HSTREAM_CALIBRATION_START_STAGE="input",
+                   HSTREAM_CALIBRATION_INVALIDATION_ID=owner)
+        saved = self.state_saved() or {}
+        if "control_points" in saved:
+            env["HM_MAX_CONTROL_POINTS"] = str(saved["control_points"])
+        if "frame_count" in saved:
+            env["HM_STITCH_CALIBRATION_FRAME_COUNT"] = str(saved["frame_count"])
+        env.update(more)
+        return env
+
+    def desk_game(self):
+        """A game as a desktop leaves one it has published for a calibration and not cleaned yet: calibrated
+        under an owner, then pending from its first stage. Returns the owner and the maps as they stand."""
+        self.calibrated(owned=True)
+        owner, maps = self.owner(), self.maps()
+        self.mark(status="pending", rink_mask_status="pending", stale_from="input", artifacts_invalidated="false")
+        return owner, maps
+
+    def said(self, run):
+        """The prompts' records a launch said, in their order: (prompt, status, the record's rest)."""
+        return [(RECORD[name], status, rest.strip()) for name, status, rest in SAID.findall(text_of(run))]
+
+    def framing(self):
+        return (self.saved().get("stitching") or {}).get("projection_framing") or {}
+
+    def frame(self):
+        return (self.saved().get("rink") or {}).get("mask_frame") or {}
+
+    def mask_hash(self):
+        return hashlib.sha256((self.state / "rink_mask_0.png").read_bytes()).hexdigest()
+
+    def nothing_left(self, operator, what):
+        """No prompt's directory and no review's link is left behind a launch that ended by itself."""
+        assert not operator.left(), (self.name, what, "a prompt's directory is left", operator.left())
+        assert not (self.state / REVIEW).exists(), (self.name, what, "the review's link is left")
+
+    def solved_under(self, run, what, leveling=True, mask=True):
+        """The launch made the alignment under its prompts: every stage of a solve, each ended complete and
+        once, the leveling's own stage among them where the leveling was asked; and the mask's after them."""
+        last = self.stages(run)
+        expected = list(SOLVE)
+        if leveling:
+            expected.insert(expected.index("projection") + 1, "leveling")
+        expected += [MASK] if mask else []
+        assert list(last) == expected and set(last.values()) == {"complete"}, (self.name, what, "the stages", last)
+        self.once(run, what)
+
+    def answered(self, run, operator, expected, what):
+        """The prompts a launch asked and what it said of each answer, in their order. `expected` is a list of
+        (prompt, answer): the records are each prompt's `ready` and then what the program says of the answer."""
+        records = self.said(run)
+        wanted = []
+        for prompt, reply in expected:
+            wanted.append((prompt, "ready"))
+            if prompt == "leveling" and reply == SKIP:
+                wanted.append((prompt, "skipped"))
+            else:
+                wanted.append((prompt, "selected"))
+        assert [(prompt, status) for prompt, status, _ in records] == wanted, (
+            self.name, what, "the prompts' records", records, wanted)
+        assert operator.prompts() == [prompt for prompt, _ in expected], (
+            self.name, what, "the prompts asked", operator.prompts())
+        for (prompt, reply), (_, status, rest) in zip(expected, records[1::2]):
+            if prompt == "leveling" and reply != SKIP:
+                yaw, pitch, roll = reply.split()[1:]
+                assert rest == "yaw=%s pitch=%s roll=%s" % (yaw, pitch, roll), (self.name, what, "the angles", rest)
+            if prompt == "crop":
+                assert rest == "auto=" + " ".join(reply.split()[1:]), (self.name, what, "the crop", rest)
+
+    def leveled(self, what, angles=LEVELED, crop=CROPPED):
+        """What the answers left in the game: the framing the operator chose."""
+        framing = self.framing()
+        if angles is not None:
+            assert [float(value) for value in framing.get("rotation_degrees") or []] == angles, (
+                self.name, what, "the leveling's angles in the game", framing)
+        if crop is not None:
+            assert [float(value) for value in framing.get("crop") or []] == crop and not framing.get("auto_crop"), (
+                self.name, what, "the crop in the game", framing)
+
+    def reviewed(self, what, strokes=False):
+        frame = self.frame()
+        assert frame.get("manually_reviewed") is True, (self.name, what, "the mask is not marked reviewed", frame)
+        assert bool(frame.get("painted_strokes")) == strokes, (self.name, what, "the mask's strokes", frame)
+
+
+def desk_calibration(case):
+    """The desktop's Play of a game it has still to calibrate, with its three switches on, into the sink that
+    discards: the leveling, the crop and the mask's review are each asked once and answered, the calibration
+    is made in passes of its own, and the game is played. What the operator chose is what the game holds."""
+    owner, maps = case.desk_game()
+    what = "the desktop's calibration under its prompts"
+    replies = [("leveling", LEVEL), ("crop", CROP), ("paint", KEEP)]
+    run, operator = case.prompted(case.line("--clean-expected-invalidation-id=" + owner),
+                                  dict(leveling=[LEVEL], crop=[CROP], paint=[KEEP]), case.desk(owner))
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved_under(run, what)
+    case.answered(run, operator, replies, what)
+    case.nothing_left(operator, what)
+    case.leveled(what)
+    case.reviewed(what)
+    # The mask's review is the last prompt, and it is the one that binds its editor to the game.
+    assert [asked.review for asked in operator.asked] == [False, False, True], (
+        case.name, "the review's link", operator.asked)
+    assert case.owner() == owner, (case.name, "the desktop's owner was replaced", owner, case.owner())
+    assert case.maps() != maps, (case.name, "the maps were not made again")
+    return dict(frames=frames, prompts=operator.prompts())
+
+
+def desk_outputs(case):
+    """The same Play with Program's archive and a preview on its line, the mask of a selected time: the passes
+    of the calibration discard whatever the line's sinks are, so its prompts are asked as into the sink that
+    discards, and the launch's own graph is then a calibrated game's playback, which writes the archive and
+    draws its preview into no window. The leveling is skipped, and the crop is then not asked: the solve is of
+    the frames and the framing the calibration before it had, and that calibration's geometry stands in the
+    game as reviewed."""
+    owner, maps = case.desk_game()
+    what = "the desktop's calibration under its prompts, with an archive and a preview on its line"
+    devices = case.root / "asound.conf"
+    devices.parent.mkdir(parents=True, exist_ok=True)
+    devices.write_text("</usr/share/alsa/alsa.conf>\n"
+                       "pcm.hstream_null { type linear slave { pcm null format S16_LE } }\n")
+    line = with_sinks(case.line("--clean-expected-invalidation-id=" + owner,
+                                "--options=pipeline.hmaudio.alsa-dest-device=hstream_null"), "RENDER,ENCODE_FILE")
+    run, operator = case.prompted(line, dict(leveling=[SKIP], crop=[WHOLE], paint=[KEEP]),
+                                  case.desk(owner, HSTREAM_AMD_PREVIEW_OFFSCREEN="1", ALSA_CONFIG_PATH=str(devices)))
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved_under(run, what)
+    case.answered(run, operator, [("leveling", SKIP), ("paint", KEEP)], what)
+    case.nothing_left(operator, what)
+    case.reviewed(what)
+    written = case.archives()
+    assert len(written) == 1, (case.name, "the archives written", [str(path) for path in written])
+    held_pictures = pictures(written[0])
+    assert held_pictures == frames, (case.name, "the archive's pictures", held_pictures, frames)
+    assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
+    return dict(frames=frames, archive=written[0].name)
+
+
+def one_pass(case, start, what):
+    """A desktop's calibration with a rink mask of the first frame: one pass in the graph the launch asks for,
+    with every prompt asked in that graph, the mask's among them, which is painted here with one stroke."""
+    owner, maps = case.desk_game()
+    replies = [("leveling", LEVEL), ("crop", CROP), ("paint", STROKE)]
+    run, operator = case.prompted(
+        case.line("--clean-expected-invalidation-id=" + owner, "--options=stitching.rink_mask_frame_time=auto",
+                  start=start),
+        dict(leveling=[LEVEL], crop=[CROP], paint=[STROKE]), case.desk(owner))
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved_under(run, what)
+    case.answered(run, operator, replies, what)
+    case.nothing_left(operator, what)
+    case.leveled(what)
+    case.reviewed(what, strokes=True)
+    assert case.frame().get("selection") == "auto", (case.name, "the mask's frame", case.frame())
+    assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
+    return dict(frames=frames, prompts=operator.prompts())
+
+
+def desk_one_pass(case):
+    """That calibration in the launch's own graph, which is made again where the launch begins after the
+    recording's start."""
+    return one_pass(case, None, "a calibration under its prompts in the launch's own graph")
+
+
+def desk_kept(case):
+    """That calibration where the launch begins at the recording's start: the launcher makes it in passes and
+    plays; the application keeps the graph that calibrated, which stood at each prompt, and plays on it."""
+    return one_pass(case, "0", "a calibration under its prompts in the graph that goes on playing")
+
+
+def stopped_in(case, by, script, args, env, prompt, what, published):
+    """One launch that is stopped by `by` inside `prompt`, the prompts before it answered by `script`: its
+    status is each program's own, and so is what a termination leaves; no failed record, no pair, no process.
+    `published` says whether the alignment's files are there afterwards. Returns what was left."""
+    answers = case.context.prompts["stopped"][by]
+    replies = {name: list(texts) for name, texts in script.items()}
+    replies.setdefault(prompt, []).append(stop(by))
+    operator = Operator(case, replies)
+    run = case.launch(args, operator.steps(), env)
+    text = text_of(run)
+    assert not operator.problems, (case.name, what, "what the operator found", operator.problems, text[-3000:])
+    assert operator.prompts() and operator.prompts()[-1] == prompt, (
+        case.name, what, "the launch was not stopped in its " + prompt, operator.prompts(), text[-3000:])
+    assert run.code == answers["code"], (case.name, what, "the status", run.code, text[-4000:])
+    assert not run.left, (case.name, what, "a process is left", run.left)
+    assert "MIOpen Error" not in text, (case.name, what, "MIOpen could not keep its kernels")
+    assert not re.search(r"^HSTREAM_CALIBRATION stage=\S+ status=failed", text, re.M), (
+        case.name, what, "a failed record", text[-4000:])
+    assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (
+        case.name, what, "a record of a run")
+    claim = case.state / "game-operation.yaml"
+    assert claim.exists() == answers["claimed"], (case.name, what, "the game's claim", claim.exists())
+    directory = operator.asked[-1].directory
+    assert directory.exists() == answers["directory"], (case.name, what, "the prompt's directory", str(directory))
+    link = case.state / REVIEW
+    bound = operator.asked[-1].review
+    assert (link.exists() or link.is_symlink()) == (answers["link"] and bound), (case.name, what, "the review's link")
+    # Nothing of a calibration is half written: the alignment's files are all there or none is, and no rink
+    # mask stands beside an alignment that was not made.
+    there = [(case.state / name).exists() for name in calibration.MAPS]
+    assert there == [published] * len(there), (case.name, what, "the alignment's files", there)
+    assert published or not (case.state / "rink_mask_0.png").exists(), (case.name, what, "a mask without its alignment")
+    left = dict(code=run.code, claimed=claim.exists(), directory=directory.exists())
+    # What a process that died by its signal left is taken away as its supervisor's recovery takes it: the
+    # claim, the prompt's directory and the review's link. The game is then the next launch's.
+    if answers["claimed"]:
+        claim.unlink()
+    if answers["directory"]:
+        for path in sorted(directory.rglob("*"), reverse=True):
+            path.unlink() if path.is_file() or path.is_symlink() else path.rmdir()
+        directory.rmdir()
+    if link.exists() or link.is_symlink():
+        link.unlink()
+    return left
+
+
+def stopped_in_each(case, by, args, env, first):
+    """A stop by `by` inside each prompt of one game's calibration, in three launches, and a launch after them
+    that finishes what they left. `first` is the first launch's line where it is another (a forced one). The
+    leveling is answered with angles: they turn the rays, so the crop behind it is asked whatever geometry
+    the game has reviewed before."""
+    found = {}
+    found["leveling"] = stopped_in(case, by, {}, first or args, env, "leveling",
+                                   "a stop in the leveling", published=False)
+    found["crop"] = stopped_in(case, by, dict(leveling=[LEVEL]), args, env, "crop", "a stop in the crop",
+                               published=False)
+    found["paint"] = stopped_in(case, by, dict(leveling=[LEVEL], crop=[CROP]), args, env, "paint",
+                                "a stop in the mask's review", published=True)
+    # The alignment is made by now, and the mask is what is left: the launch after the stops is asked the
+    # mask's review alone, makes the mask and plays.
+    what = "the launch after the stops"
+    run, operator = case.prompted(args, dict(leveling=[LEVEL], crop=[CROP], paint=[KEEP]), env)
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.masked(run, what)
+    case.answered(run, operator, [("paint", KEEP)], what)
+    case.nothing_left(operator, what)
+    case.leveled(what)
+    case.reviewed(what)
+    return dict(frames=frames, **{prompt: left["code"] for prompt, left in found.items()})
+
+
+def prompt_stop(case):
+    """The desktop's Stop inside each prompt, an interrupt. The game is a new one, solved at a reference that
+    is not the recording's beginning: the launcher reserves an owner for it as for every calibration, and the
+    application's configurator stages one for such a first capture. The launches after the first find the
+    calibration pending under that owner, and then complete and short of its mask."""
+    line = case.line("--options=stitching.stitch_frame_time=00:00:05")
+    return stopped_in_each(case, signal.SIGINT, line, dict(VARIABLES), None)
+
+
+def prompt_terminate(case):
+    """A termination inside each prompt. The first launch is a forced one of a game calibrated under an owner,
+    which is calibrated again under a new one; the launches after it find that calibration pending. What a
+    terminated program leaves is its own answer."""
+    case.calibrated(owned=True)
+    owner = case.owner()
+    found = stopped_in_each(case, signal.SIGTERM, case.line(), dict(VARIABLES), case.line("--force-reconfigure"))
+    assert case.owner() and case.owner() != owner, (case.name, "the forced calibration's owner", owner, case.owner())
+    return found
+
+
+def prompt_no_owner(case):
+    """A new game by a plain line, under the three variables: its calibration has no owner unless the program
+    gives it one. The launcher reserves one and plays it, its prompts answered. The application's stitcher
+    would be given none, and its solve would end at the leveling with the game written: it refuses the launch
+    before it claims the game, which is listed before and after and the same."""
+    before = case.listing()
+    script = dict(leveling=[SKIP], crop=[WHOLE], paint=[KEEP])
+    operator = Operator(case, script)
+    run = case.launch(case.line(), operator.steps(), dict(VARIABLES))
+    answer_ = case.context.prompts["no_owner"]
+    what = "a new game under the prompts' variables"
+    if answer_[0] == "refuses":
+        unplayed(case, run, answer_[1], answer_[2], before, what)
+        assert not operator.asked, (case.name, what, "a prompt was asked", operator.prompts())
+        return dict(frames=0, answer=answer_[0])
+    assert not operator.problems, (case.name, what, "what the operator found", operator.problems)
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved_under(run, what)
+    case.answered(run, operator, [("leveling", SKIP), ("crop", WHOLE), ("paint", KEEP)], what)
+    case.nothing_left(operator, what)
+    case.reviewed(what)
+    assert case.owner(), (case.name, what, "the calibration has no owner", case.state_saved())
+    return dict(frames=frames, answer=answer_[0])
+
+
+def review(case):
+    """A saved rink mask that is not marked reviewed, under the paint's variable: a stop inside its review by
+    an interrupt and by a termination, and then the review answered. The launcher reviews the saved mask
+    before it plays Program; the application makes the mask again under the review. Either way the mask the
+    game holds is not replaced by a review that was stopped, and is marked reviewed by one that was answered."""
+    case.calibrated(owned=True)
+    owner, maps = case.owner(), case.maps()
+    assert not case.frame().get("manually_reviewed"), (case.name, "the premise's mask is marked", case.frame())
+    remakes = case.context.prompts["review"] == "remakes"
+    seconds = {}
+    for by in (signal.SIGINT, signal.SIGTERM):
+        what = "a review stopped by signal %d" % by
+        answers = case.context.prompts["stopped"][by]
+        mask, text = case.mask_hash(), case.config.read_text()
+        operator = Operator(case, dict(paint=[stop(by)]))
+        run = case.launch(case.line(), operator.steps(), dict(PAINT))
+        log = text_of(run)
+        assert not operator.problems, (case.name, what, "what the operator found", operator.problems, log[-3000:])
+        assert operator.prompts() == ["paint"], (case.name, what, "the prompts asked", operator.prompts(), log[-3000:])
+        assert run.code == answers["code"], (case.name, what, "the status", run.code, log[-4000:])
+        assert not run.left, (case.name, what, "a process is left", run.left)
+        assert "HSTREAM_AMD_FRAME " not in log and "HSTREAM_AMD_COMPLETE " not in log, (case.name, what, "a pair")
+        assert not re.search(r"^HSTREAM_CALIBRATION stage=\S+ status=failed", log, re.M), (case.name, what, "failed")
+        # The launcher's review is of the saved mask and no stage of a calibration; the application's is the
+        # mask's stage.
+        stages = re.findall(r"^HSTREAM_CALIBRATION stage=(\S+) status=(\S+)", log, re.M)
+        assert bool(stages) == remakes, (case.name, what, "the stages of a review", stages)
+        claim, directory, link = case.state / "game-operation.yaml", operator.asked[0].directory, case.state / REVIEW
+        assert claim.exists() == answers["claimed"], (case.name, what, "the game's claim", claim.exists())
+        assert directory.exists() == answers["directory"], (case.name, what, "the review's directory")
+        assert (link.exists() or link.is_symlink()) == answers["link"], (case.name, what, "the review's link")
+        assert case.mask_hash() == mask and case.maps() == maps, (case.name, what, "the mask or the maps changed")
+        if case.context.prompts["review_stop"] == "same":
+            assert case.config.read_text() == text, (case.name, what, "the game's settings were written")
+        else:
+            # The application's configurator claimed the mask's stage before the review: the mask is pending
+            # under the calibration's own owner, and nothing else of the saved state moved.
+            now = case.state_saved()
+            assert now["invalidation_id"] == owner and now["rink_mask_status"] == "pending", (case.name, what, now)
+            assert not case.frame().get("manually_reviewed"), (case.name, what, "the mask was marked", case.frame())
+        if answers["claimed"]:
+            claim.unlink()
+        if answers["directory"]:
+            for path in sorted(directory.rglob("*"), reverse=True):
+                path.unlink() if path.is_file() or path.is_symlink() else path.rmdir()
+            directory.rmdir()
+        if link.exists() or link.is_symlink():
+            link.unlink()
+    what = "a review that is answered"
+    began = time.monotonic()
+    run, operator = case.prompted(case.line(), dict(paint=[KEEP]), dict(PAINT))
+    seconds["answered"] = round(time.monotonic() - began, 1)
+    case.ended_well(run, what)
+    log = text_of(run)
+    case.answered(run, operator, [("paint", KEEP)], what)
+    case.nothing_left(operator, what)
+    case.reviewed(what)
+    assert case.maps() == maps and case.owner() == owner, (case.name, what, "the maps or the owner changed")
+    if remakes:
+        frames = case.played(run, what)
+        case.masked(run, what)
+    else:
+        # The launcher: no stage of a calibration and no restart; Program is played behind the review.
+        assert not re.search(r"^HSTREAM_CALIBRATION stage=", log, re.M), (case.name, what, "a record", log[-3000:])
+        summary = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=(\d+)$", log, re.M)
+        assert summary and int(summary[1]) > 0, (case.name, what, "the game was not played", log[-3000:])
+        frames = int(summary[1])
+    return dict(frames=frames, answer=case.context.prompts["review"], seconds=seconds["answered"])
+
+
+def prompt_held(case):
+    """A prompt that is held for longer than the one deadline the sources' side has, the wait for its last
+    pairs (`runtime.amd.operation_timeout_ms`), and then answered: first the leveling, in the alignment's pass,
+    and then the mask's review, in the mask's pass, where the cameras stand at the recording's last second with
+    their pairs inside the stitcher. The launch says nothing meanwhile, fails nothing, and goes on to its end."""
+    owner, maps = case.desk_game()
+    what = "a calibration whose prompts are held"
+    wait = case.context.held
+    began = time.monotonic()
+    run, operator = case.prompted(
+        case.line("--clean-expected-invalidation-id=" + owner),
+        dict(leveling=[held(wait, LEVEL)], crop=[CROP], paint=[held(wait, KEEP)]), case.desk(owner))
+    took = time.monotonic() - began
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved_under(run, what)
+    case.answered(run, operator, [("leveling", LEVEL), ("crop", CROP), ("paint", KEEP)], what)
+    case.nothing_left(operator, what)
+    case.leveled(what)
+    case.reviewed(what)
+    assert took >= 2 * wait, (case.name, what, "the launch did not wait for its operator", took, wait)
+    assert "Timed out waiting for final stereo pair" not in text_of(run), (case.name, what, "the source's wait ran out")
+    assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
+    return dict(frames=frames, held=wait, seconds=round(took, 1))
+
+
+def other_reference(case):
+    """A line's reference that is another time than a complete calibration's, under the three variables. The
+    launcher refuses the line and leaves the game as it was. The application's configurator publishes the
+    calibration as pending under a new owner and solves again at that reference: its prompts are asked under
+    that owner and answered."""
+    case.calibrated(owned=True)
+    owner, maps, before = case.owner(), case.maps(), case.listing()
+    answer_ = case.context.prompts["reference"]
+    what = "another reference by the line, under the prompts' variables"
+    operator = Operator(case, dict(leveling=[SKIP], crop=[WHOLE], paint=[KEEP]))
+    run = case.launch(case.line("--stitch-frame-time=00:00:05"), operator.steps(), dict(VARIABLES))
+    if answer_[0] == "refuses":
+        unplayed(case, run, answer_[1], answer_[2], before, what)
+        assert not operator.asked, (case.name, what, "a prompt was asked", operator.prompts())
+        return dict(frames=0, answer=answer_[0])
+    assert not operator.problems, (case.name, what, "what the operator found", operator.problems)
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved_under(run, what)
+    case.answered(run, operator, [("leveling", SKIP), ("crop", WHOLE), ("paint", KEEP)], what)
+    case.nothing_left(operator, what)
+    case.reviewed(what)
+    state = case.state_saved()
+    assert state and state["invalidation_id"] and state["invalidation_id"] != owner, (
+        case.name, what, "the owner", state)
+    assert case.maps() != maps, (case.name, what, "the maps were not made again")
+    return dict(frames=frames, answer=answer_[0])
+
+
+class Hold:
+    """A hold of a case's own on a game's settings file: a write lease, which makes the kernel stop the next
+    open of the file by anybody else and tell the holder. The holder then makes its edit and gives the lease
+    back, and the stopped open goes on. So the edit is made exactly at a program's first read of the game's
+    settings behind the moment the hold was taken, wherever in the program that read is; and a game's mask is
+    read behind its settings by every reader. The settings are edited in place, through the holder's own
+    descriptor: a file put in their place under another name would leave the stopped open with the old one.
+
+    The kernel's word is a signal. It is sent to the one thread that holds, which is the only thread that
+    blocks it and reads it: the case's other threads and the launch it starts have their signals as they were.
+    A lease is the local file systems' (a network one gives none): the cases' games are on local disk."""
+
+    def __init__(self, path, edit, patience=120):
+        self.path, self.edit, self.patience = Path(path), edit, patience
+        self.taken = self.broken = self.abandoned = False
+        self.error, self.file, self.thread, self.inode = None, None, None, None
+        self.settled = threading.Event()
+
+    def take(self, *_):
+        """Takes the lease, on a thread of its own that then waits for its break. Returns when the lease is
+        held or could not be taken."""
+        self.thread = threading.Thread(target=self.hold, daemon=True)
+        self.thread.start()
+        self.settled.wait(timeout=30)
+
+    def hold(self):
+        signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGIO})
+        try:
+            self.file = open(self.path, "r+b")
+            self.inode = os.fstat(self.file.fileno()).st_ino
+            # The break's signal to this thread alone: an owner that is set before the lease is the lease's.
+            fcntl.fcntl(self.file, F_SETOWN_EX, struct.pack("ii", F_OWNER_TID, threading.get_native_id()))
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    fcntl.fcntl(self.file, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+                    break
+                except OSError as error:
+                    # Somebody still has the file open: a moment later nobody has.
+                    if error.errno != errno.EAGAIN or time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.01)
+            self.taken = True
+        except OSError as error:
+            self.error = "the hold could not be taken on %s: %s" % (self.path.name, error)
+            return
+        finally:
+            self.settled.set()
+        try:
+            if signal.sigtimedwait({signal.SIGIO}, self.patience) and not self.abandoned:
+                self.edit(self.file)
+                self.file.flush()
+                self.broken = True
+        except Exception as error:  # Whatever the edit raised is the case's to say.
+            self.error = "the edit under the hold failed: %s" % error
+        finally:
+            try:
+                fcntl.fcntl(self.file, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+            except OSError:
+                pass
+
+    def release(self):
+        """After the launch: the lease given back where no open broke it; and whether the file the hold was on
+        is still the game's file."""
+        if self.thread:
+            if self.thread.is_alive():
+                self.abandoned = True
+                signal.pthread_kill(self.thread.ident, signal.SIGIO)
+            self.thread.join(timeout=10)
+        same = self.file is not None and self.path.exists() and os.stat(self.path).st_ino == self.inode
+        if self.file:
+            self.file.close()
+        return same
+
+
+def restart_edit(case):
+    """A game's mask edited while its playback restarts: between the calibration's completion and the
+    playback's first read of the game. The launch is a completion a desktop asks for of a calibration that is
+    complete, with the paint's variable and the mask marked reviewed, as the launcher's own check of a restart
+    has it. First the mask's picture is replaced by another picture of its size, then the mask's saved
+    selection by another that agrees with the game's own setting for it; each under a hold of the case's own
+    on the game's settings, and put back. What the playback does with each is the program's own answer."""
+    answers = case.context.prompts["restart_edit"]
+    assert answers, (case.name, "not played by this program: " + NOT_PLAYED[case.context.role]["restart_edit"])
+    case.calibrated(owned=True)
+    owner = case.owner()
+    mask = case.state / "rink_mask_0.png"
+    case.config.write_text(set_saved_scalar(case.config.read_text(), ("rink", "mask_frame", "manually_reviewed"),
+                                            "true"))
+    settings, picture = case.config.read_bytes(), mask.read_bytes()
+    other = case.root / "another-mask.png"
+    made = subprocess.run(["ffmpeg", "-v", "error", "-i", str(mask), "-vf", "negate", "-pix_fmt", "gray",
+                           "-frames:v", "1", str(other)], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert made.returncode == 0 and other.read_bytes() != picture, (case.name, "another mask", made.stderr[-500:])
+
+    def replace_picture(_):
+        # Put in the mask's place under its name: nobody has the mask open while the settings are held.
+        pending = mask.with_name("edited-mask.png")
+        pending.write_bytes(other.read_bytes())
+        pending.replace(mask)
+
+    def replace_selection(held_file):
+        text = settings.decode()
+        text = set_saved_scalar(text, ("stitching", "rink_mask_frame_time"), "auto")
+        text = set_saved_scalar(text, ("rink", "mask_frame", "selection"), "auto")
+        held_file.seek(0)
+        held_file.write(text.encode())
+        held_file.truncate()
+
+    found = {}
+    env = dict(PAINT, HSTREAM_CALIBRATION_PENDING="1", HSTREAM_CALIBRATION_INVALIDATION_ID=owner)
+    for edit, change in (("png", replace_picture), ("selection", replace_selection)):
+        what = "the mask's %s edited while the playback restarts" % edit
+        hold = Hold(case.config, change)
+        run = case.launch(case.line("--clean-expected-invalidation-id=" + owner),
+                          [("HSTREAM_CALIBRATION stage=calibration status=complete", hold.take)], env)
+        same = hold.release()
+        text = text_of(run)
+        assert not hold.error, (case.name, what, hold.error, text[-3000:])
+        assert hold.taken, (case.name, what, "the launch said no completion to hold behind", text[-3000:])
+        assert hold.broken, (case.name, what, "the playback read no settings behind its calibration's "
+                             "completion", text[-3000:])
+        assert same, (case.name, what, "the settings were replaced under the hold: the edit was not the game's")
+        answer_ = answers[edit]
+        if answer_[0] == "plays":
+            case.ended_well(run, what)
+            found[edit] = case.played(run, what)
+        else:
+            case.ended(run, answer_[1], what)
+            assert answer_[2] in text, (case.name, what, "the refusal's words", text[-3000:])
+            assert "HSTREAM_AMD_FRAME " not in text, (case.name, what, "a pair")
+            found[edit] = 0
+        # Put back, for the edit after it.
+        case.config.write_bytes(settings)
+        mask.write_bytes(picture)
+    return dict(png=found["png"], selection=found["selection"],
+                answers={edit: answer_[0] for edit, answer_ in answers.items()})
+
+
+def play_case(context, name):
+    """One case, on a game of its own. Returns what it found."""
+    assert name in CASES, ("no such case", name)
+    case = Case(context, name)
+    began = time.monotonic()
+    try:
+        found = globals()[name](case)
+    finally:
+        calibration.keep_game(case)
+    found.update(case=name, role=context.role, seconds_in_all=round(time.monotonic() - began, 1))
+    print(json.dumps(found), flush=True)
+    return found
+
+
+def main():
+    arguments = sys.argv[1:]
+    application = "--one" in arguments
+    launcher = next((a.split("=", 1)[1] for a in arguments if a.startswith("--launcher=")), None)
+    arguments = [a for a in arguments if a != "--one" and not a.startswith("--launcher=")]
+    cli, snapshot = (str(Path(argument).resolve()) for argument in arguments[:2])
+    role = "one" if application else "launcher"
+    names = arguments[2:] or [name for name in CASES if name not in NOT_PLAYED.get(role, {})]
+    source = Path(os.environ["HM_GAME_DIR"]) / os.environ["HSTREAM_AMD_TEST_GAME_ID"]
+    failures = []
+    with tempfile.TemporaryDirectory(prefix="amd-prompt-cases-") as scratch:
+        context = Context(cli, application, source, os.environ["HSTREAM_AMD_TEST_START_SECONDS"], scratch, snapshot,
+                          launcher=str(Path(launcher).resolve()) if launcher else None)
+        for name in names:
+            try:
+                play_case(context, name)
+            except Exception as error:  # A case that fails does not stop the others; an interrupt does.
+                failures.append(name)
+                print("=== %s FAILED: %s" % (name, str(error)[:6000]), file=sys.stderr, flush=True)
+                traceback.print_exc()
+    print("%d cases played, %d failed: %s" % (len(names), len(failures), " ".join(failures) or "none"), flush=True)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
