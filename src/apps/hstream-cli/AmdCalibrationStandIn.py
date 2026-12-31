@@ -647,10 +647,12 @@ class Launch:
                 layers = os.environ.get("HSTREAM_UI_PREVIEW_OVERLAYS", "").split(",")
                 if "rink" in layers and channel == "program" and self.fault != "layer_unloaded":
                     say("HSTREAM_PREVIEW_OVERLAY channel=program rink-mask=%s status=loaded" % (self.state / MASK))
-            # A calibration with several pairs in the graph that goes on playing: the application's records
-            # begin with the last pair its stitcher took, the launcher's, which calibrates in passes, with
-            # the first. A faulty program begins as the other does.
-            kept = what == "solve" and self.kept_graph()
+            # A calibration with several pairs in the graph that goes on playing (one the application makes
+            # in the launch's own graph and keeps: own_graph): the application's records begin with the last
+            # pair its stitcher took, the launcher's, which calibrates in passes, with the first. A faulty
+            # program begins as the other does.
+            own, stays = self.own_graph(what)
+            kept = what == "solve" and own and stays
             taken = self.count() - 1 if kept else 0
             first = taken if self.application != (self.fault in ("kept_from_first", "kept_from_last")) else 0
             # How many pairs such a launch says: the launcher the pairs of the line's limit; the application,
