@@ -26,11 +26,12 @@
 //    application has a graph for on AMD. The start-up opens a line only where its reading and the
 //    application's are shown to agree on the game, the sources, the sinks and the stage, and where it cannot
 //    show that it refuses:
-//    - every word of the line is one of eleven options a playback may be given, written in a form both
+//    - every word of the line is one of twelve options a playback may be given, written in a form both
 //      option tables read alike, or such an option's value, which begins with no dash where it is a word
 //      of its own; the game, the sinks and the sources are each named, once: the application's table
 //      takes each as a list and the launcher's as one, and where a line names no sources the launcher
-//      reads the saved cameras and the application enables none; a rotation is none of the eleven;
+//      reads the saved cameras and the application enables none; the rotation of the stitched output is
+//      one of the twelve (unit 30c), once, its value a plain decimal (TurnedLaunch.h, ReadRotationOption);
 //    - what a line may leave out both readers take from the same place: the structural file (the bundled
 //      one of the configuration's directory), the start (`playback.start_seconds` of the launch's
 //      configuration) and a limit (none);
@@ -40,17 +41,17 @@
 //    - the game is a directory under the games' root whose settings, where it has any, read as a map,
 //      looked at without a lock and without creating anything. A saved calibration that says `complete`
 //      names its owner. A game the application calibrates first is calibrated (item 12).
-//    - the launch's rotation of the stitched output is the one the game's saved output is of (unit 25).
-//      The launch is resolved as the AMD launcher would resolve it, without writing anything
+//    - the launch's rotation of the stitched output is read against the game's saved output (units 25
+//      and 30c). The launch is resolved as the AMD launcher would resolve it, without writing anything
 //      (ProgramLaunch.h), so the rotation is seen whichever layer names it: an option, an overlay, the
-//      account's settings or the game's own (the line names none). The application's configurator, as NVIDIA's,
-//      drops a game's rink mask, stitched still and scoreboard corners at a launch of another rotation,
-//      by the saved output's name or by its own record, with the settings still saying complete; the
-//      launcher plays such a line and leaves the game as a playback leaves it. A turned output is a later
-//      part's of unit 30 (30c), refused by name. So is a launch whose settings do not resolve.
-//    - the game's saved settings hold no rotation that was authorized while the game played and neither
-//      published nor taken back (unit 25): the configurator settles one when it loads the game, which
-//      publishes into it (SavedRotationLeftAuthorized).
+//      account's settings or the game's own. The application's configurator, as NVIDIA's, drops a game's
+//      rink mask, stitched still and scoreboard corners at a launch of another rotation, by its own record
+//      or by the saved output's name, with the settings still saying complete; the launcher's stitched
+//      playback plays such a line and leaves the game as a playback leaves it. Such a launch TURNS the
+//      saved output, and is opened (item 14). A launch whose settings do not resolve is refused, and one
+//      whose angle six digits do not hold.
+//    - a rotation the game's saved settings hold as authorized while the game played (unit 25) is read
+//      as the configurator's settling reads it (item 14).
 //    - of the settings the stitching's calibration is made from, the line's options and overlay name only
 //      what a playback reads and what a line that may calibrate may name (units 25 and 30a:
 //      CalibrationLaunch.h, kOpenCalibrationSettings). For such a setting the application's configurator
@@ -91,9 +92,10 @@
 //    launcher would resolve it, read here without writing anything (ProgramLaunch.h), replays no
 //    recording, passes the launcher's admission, has no scoreboard in use (its own camera, a reading
 //    layout, saved corners at which it is drawn: no launch of the application has played one) and needs
-//    no selector, is sized by its settings as the launcher sizes it, is of the saved output's rotation,
-//    finds no rotation left authorized and names no setting of the calibration that its table does not
-//    open, as for the stitched playback. Each of those is refused by name. What the start-up cannot see
+//    no selector, is sized by its settings as the launcher sizes it and names no setting of the
+//    calibration that its table does not open, as for the stitched playback. Each of those is refused by
+//    name. A launch of another rotation than the saved output's makes the rink mask again (item 14), and
+//    a rotation left authorized is read as that item says. What the start-up cannot see
 //    meets model preparation and the builders: what the application's own configurator makes of the
 //    options (a section that runs a model AMD prepares none for), and a game that changes before it is
 //    claimed.
@@ -225,14 +227,39 @@
 //    four options that line is refused by the option's name, so a calibration the start-up sees on it is
 //    made in the launch's own graph, and is refused as a preview on such a graph is; the desktop's own line
 //    of a calibration is a later part's of the unit (30b).
-// 13. Every other launch is refused by name, before diagnostics, before GStreamer and before a game is
-//    claimed: a launch that wrote a game's configuration and then ended at a refusal would leave the game
+// 13. Every other launch, one that items 6 to 12 and 14 do not open, is refused by name, before
+//    diagnostics, before GStreamer and before a game is claimed: a launch that wrote a game's
+//    configuration and then ended at a refusal would leave the game
 //    changed for nothing. A refused launch writes nothing of a game. It is not that it writes nothing at
 //    all: the runtime's selection, which every launch but a cleanup makes first, creates the directory of
 //    GStreamer's registry under the account's cache where it is not there yet.
 //    Nothing thrown leaves the start-up's reading of a playback: whatever a reader throws before the game
 //    is claimed is a refusal by name with the refusal's status (PlaybackRead).
-// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 31b, 31c and 31e.
+// 14. A launch that turns the saved output goes on (unit 30c, TurnedLaunch.h): one whose rotation of the
+//    stitched output is not the one the game's saved rink mask, stitched still and scoreboard corners are
+//    of. The application's configurator drops them once the game is claimed, as on NVIDIA, by its record
+//    of the rotation the last mask was made for and then by the saved output's own name; the start-up
+//    reads the turn before that, by the configurator's rule (SeeTurn), as a member of what it sees of the
+//    calibration (SeeCalibration). Program's line, and the panorama's with its mask, then make the mask
+//    for the launch's output as item 12 makes a mask alone: in passes of its own where the mask is of a
+//    selected time. The panorama's line without its mask calibrates nothing: it plays the turned panorama,
+//    and the game is left without its mask, still and corners for the next Program launch to make the mask,
+//    where the AMD launcher's stitched playback leaves the game as it was. Either way the launch writes
+//    its game, so it is asked everything item 12 asks of a launch that calibrates, the closed table with
+//    the option's two settings among its keys included. And by the turn's own name:
+//    - an angle that six digits do not hold is refused on every line: the application's stitcher is given
+//      six significant digits, as NVIDIA's is, and the AMD launcher's the angle itself (AngleNotNamed);
+//    - a recording's replay on a launch that turns, whose recording is of the output the launch leaves;
+//    - a scoreboard that is drawn or read at corners of the stitched output, which the turn retires: the
+//      cropper would ask for them at its first picture, and the selector is a later part's (30d);
+//    - a benchmark, which plays a saved calibration and leaves its game as it is.
+//    A rotation that was authorized while the game played, and neither published nor taken back, is read
+//    as the configurator's settling reads the saved settings (SeeAuthorization). One nobody holds, its
+//    process gone, is settled by the configurator when it loads the game, which gives back the corners the
+//    authorization retired and takes the authorization out: such a game is opened. One whose process runs
+//    is a desktop's that is turning the game now: a launch that would write that game is refused by name
+//    (RotationInProgress). Settings the settling would end the launch for are refused in its words.
+// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 30c, 31b, 31c and 31e.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -292,6 +319,7 @@
 #include "src/apps/hstream-cli/amd_sides/SettingsBesideAPreview.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/TurnedLaunch.h"
 
 // Xlib's call that says threads use it (X11/Xlib.h), declared here without the header: the header's macros
 // take names this file has of its own.
@@ -467,11 +495,10 @@ int CleanUp(char* argv[], absl::StatusOr<hm::program::AmdPipelineOptions> option
 // The options a stitched playback may be given, by their long names: the ten that take a value, which
 // both option tables take one for, and the stage's flag. `--options` and `--cfg-file` aside, the two tables
 // give no option of these a different kind; the three the application takes as a list are counted below.
-// `--stitch-rotate-degrees` is not among them, though both tables take it alike. Where the rotation is not
-// the saved output's, the application's configurator drops the game's saved rink mask, its stitched still
-// and the scoreboard's corners, as on NVIDIA, and the launcher's stitched playback leaves them: a playback
-// that plays does not take from a game what the launcher's did not. A line that names a rotation is
-// refused until the unit that gives the application a turned output on AMD (unit 30c).
+// The rotation of the stitched output, `--stitch-rotate-degrees`, is one more (unit 30c): both tables read
+// its number with the C library and write it, at six decimals, into the same two settings, behind every
+// `--options` group. A line is one both read alike where the value is a plain decimal
+// (turned::ReadRotationOption) and the option stands once.
 constexpr const char* kPlaybackValues[] = {
     "game-id",
     "enable-sources",
@@ -484,6 +511,7 @@ constexpr const char* kPlaybackValues[] = {
     "output-label",
     "label"};
 constexpr char kPlaybackStage[] = "stitching-calibration-only";
+constexpr char kPlaybackRotation[] = "stitch-rotate-degrees";
 // What a line that calibrates may hold beside those (unit 30a): two flags, which both tables take bare, and
 // two values, which both take as text. `--stitching-calibration-with-ice-mask` makes the rink mask of the
 // panorama alone, and the launcher's parser takes it only with the stage's flag; `--force-reconfigure`
@@ -545,7 +573,7 @@ bool PlainNumber(std::string_view text) {
 // its type, and the structural file's sources are off: the two would differ on the sources, so the line
 // names them.
 bool IsAPlaybackLine(int argc, char* argv[]) {
-  int games = 0, sinks = 0, sources = 0;
+  int games = 0, sinks = 0, sources = 0, rotations = 0;
   for (int index = 1; index < argc; ++index) {
     const std::string_view word = argv[index];
     std::string_view name;
@@ -571,7 +599,8 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
       bool number = name == kPreviewWindow;
       for (const char* progress : kProgressNumbers)
         number = number || name == progress;
-      bool known = number;
+      const bool rotation = name == kPlaybackRotation;
+      bool known = number || rotation;
       for (const char* value : kPlaybackValues)
         known = known || name == value;
       for (const char* value : kPreviewValues)
@@ -588,6 +617,14 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
         const std::string_view text =
             has_value ? word.substr(word.find('=') + 1) : std::string_view(index + 1 < argc ? argv[index + 1] : "");
         if (!PlainNumber(text))
+          return false;
+      }
+      if (rotation) {
+        // The angle where it stands, as a plain decimal; a negative one is written behind the `=`, as every
+        // value that begins with a dash is.
+        const std::string_view text =
+            has_value ? word.substr(word.find('=') + 1) : std::string_view(index + 1 < argc ? argv[index + 1] : "");
+        if (!hm::application::amd::turned::ReadRotationOption(text) || ++rotations > 1)
           return false;
       }
     } else if (word == "-g") {
@@ -838,6 +875,17 @@ std::optional<std::string> Playback(
       return *refused;
   if (const auto unowned = CompleteWithoutOwner(*resolved))
     return *unowned;
+  // The launch's rotation of the stitched output (unit 30c). One that the launcher's resolver refuses ends
+  // the launch in the launcher's words: a value that is no number, a key of the stitcher's own that names
+  // another angle. And an angle that six digits do not hold is refused on every line, with the angle the
+  // application's stitcher would be given for it.
+  {
+    const auto angle = hm::application::amd::turned::AngleOf(*resolved);
+    if (!angle.ok())
+      return "a launch the AMD launcher refuses: " + std::string(angle.status().message());
+    if (const auto unnamed = hm::application::amd::turned::AngleNotNamed(*angle))
+      return *unnamed;
+  }
   // Two options of the line that name one setting, or of which one names a setting below the other's: the
   // launcher's resolver, which every reading here is made with, and the application apply a line's options
   // in two orders, and such a pair can make two documents of one line.
@@ -882,7 +930,8 @@ std::optional<std::string> Playback(
   // What the start-up sees of the calibration the launch makes (unit 30a): the application calibrates a
   // game that is new, pending, short of a file or of its mask, and one the line asks it to. What is a later
   // part's of that unit is refused by name: a view edit, another canvas, an archive or a preview on a graph
-  // that itself calibrates, a scoreboard that a calibration would leave without its corners.
+  // that itself calibrates, a scoreboard that a calibration would leave without its corners. And of the
+  // turn (unit 30c): whether the launch's rotation is another than the one the game's saved output is of.
   const hm::application::amd::CalibratingLine calibrating{
       launch.calibration_only,
       launch.calibration_with_mask,
@@ -908,6 +957,12 @@ std::optional<std::string> Playback(
     return std::string(read->benchmark_detection ? "the detection benchmark" : "the stitching benchmark") +
         " of a game that would be calibrated first: " + launch.game + " (" + seen->why +
         "): the benchmark plays a saved calibration";
+  // Nor does a benchmark turn a game's saved output: the configurator would drop the saved rink mask, the
+  // stitched still and the corners for a measurement (unit 30c).
+  if (seen->turns && benchmark)
+    return std::string(read->benchmark_detection ? "the detection benchmark" : "the stitching benchmark") +
+        " of a game whose saved output it would turn: " + launch.game + " (" + seen->why +
+        "): the benchmark plays a saved calibration and leaves its game as it is";
   // A managed run is one whose manifest is named: a name that is empty is none, as the launcher and the
   // publication read it (RecordingLaunch.h).
   const char* manifest = std::getenv("HSTREAM_JOB_MANIFEST");
@@ -953,15 +1008,20 @@ std::optional<std::string> Playback(
   if (renders && launch.calibration_only)
     if (const auto refused = hm::application::amd::StitchedPreviewNotShown(*resolved))
       return *refused;
-  // The launch's rotation against the game's saved output, for both lines: the application's configurator
-  // would drop the saved output of another rotation after the game is claimed. A turned output is a later
-  // part's of the unit (30c), on a new game too, which has no record of a rotation.
-  if (const auto turned = hm::application::amd::LaunchTurnsTheSavedOutput(*resolved))
-    return *turned;
-  // A rotation the game's settings hold as authorized and unfinished: the configurator settles it when it
-  // loads the game, which publishes into it.
-  if (const auto authorized = hm::application::amd::SavedRotationLeftAuthorized(*resolved))
-    return *authorized;
+  // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the
+  // configurator's settling reads the saved settings. One nobody holds is settled when the configurator
+  // loads the game, which only gives back: such a game is opened. One whose process runs is a desktop's
+  // that is turning the game now, and a launch that would write that game is refused. Settings the
+  // settling would end the launch for are refused in its words.
+  {
+    const auto authorization = hm::application::amd::turned::SeeAuthorization(*resolved);
+    if (!authorization.ok())
+      return "a rotation of the stitched output whose authorization does not read: " +
+          std::string(authorization.status().message());
+    if (const auto progress =
+            hm::application::amd::turned::RotationInProgress(*resolved, *authorization, seen->Writes()))
+      return *progress;
+  }
   // A solve runs Hugin's tools: one that is not found would end the launch behind the claim. And it is
   // solved from a number of frame pairs that both programs have to read as one number.
   if (seen->solves) {
@@ -983,8 +1043,8 @@ std::optional<std::string> Playback(
   if (!configs.ok())
     return std::string("a launch whose configuration's directory is not found: ") +
         std::string(configs.status().message());
-  if (const auto refused =
-          hm::application::amd::CalibratingLaunchNotOpened(*resolved, calibrating, *configs, seen->Calibrates()))
+  if (const auto refused = hm::application::amd::CalibratingLaunchNotOpened(
+          *resolved, calibrating, *configs, seen->Calibrates(), seen->turns && !seen->Calibrates()))
     return *refused;
   // Behind what the line may name: this unit opens no solve that a changed choice asks for, a matcher or a
   // filter of the control points that is not the saved calibration's own, and a count that is not the one

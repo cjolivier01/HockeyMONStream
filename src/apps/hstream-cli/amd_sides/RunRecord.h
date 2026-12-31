@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -121,7 +122,8 @@ bool DetectionsReported();
 // did not end in order says nothing, and neither does one that failed, whose end can reach the sinks all the
 // same: the application ends the sources of a failed run too. Nor does a run whose records are not said:
 // neither record is said of it. `ended_well` is the caller's word for the run. Called when the pipeline has
-// stopped.
-void SayComplete(bool ended_well);
+// stopped. `before` is a record the run says with its last one, ahead of it, or nothing: the pairs its
+// stitcher dropped under a turn (TurnedOutput.h), which is said where the last record is and nowhere else.
+void SayComplete(bool ended_well, const std::string& before = std::string());
 
 } // namespace hm::application::amd::run

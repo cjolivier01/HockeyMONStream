@@ -11,6 +11,7 @@
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/apps/apps-common/deepstream_tracker.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/TurnedLaunch.h"
 #include "yaml-cpp/yaml.h"
 
 // What the AMD start-up reads of a launch that may calibrate, before the application claims its game.
@@ -50,12 +51,18 @@
 // calibrated and nothing written before the sources' side refuses); a camera's correction, from the
 // cameras' saved flips (which give one the AMD source takes); the cameras' playlists (whose rule stays the
 // builder's own). No option of a line the start-up opens overrides a section's device.
-// docs/gpu-backend-one-application-plan.md, unit 30a.
+//
+// A launch that TURNS the saved output writes its game too (unit 30c, TurnedLaunch.h): the configurator
+// drops the saved rink mask, the stitched still and the scoreboard's corners of another rotation, whether
+// the launch then makes a mask or not. What the start-up sees of the turn is a member of what it sees of
+// the calibration (SeenCalibration), and such a launch is asked everything a launch that calibrates is.
+// docs/gpu-backend-one-application-plan.md, units 30a and 30c.
 namespace hm::application::amd {
 
 // The settings a launch that calibrates may name: one line a key, with why.
 //
-// THE TABLE IS CLOSED for a launch the start-up sees calibrate (SeeCalibration), a forced one included:
+// THE TABLE IS CLOSED for a launch the start-up sees calibrate (SeeCalibration), a forced one included, and
+// for one it sees turn the saved output, which writes its game as a calibration does (unit 30c):
 // every leaf of the launch's own rank, its options and its overlay, is one of these keys, or the launch is
 // refused by name before its game is claimed (CalibrationNamesOutsideItsTable). A launch that calibrates
 // writes its game before the application's parsers and the first AMD side read what its line named, and
@@ -82,7 +89,10 @@ namespace hm::application::amd {
 // with one number (FrameCountReadTwoWays refuses the line they would read as two). The last five are
 // what the calibration's cases name beside those on a line that calibrates (AmdCalibrationCases.py): three
 // more of the launcher's test line, the test rule's own model cache, and the sound device of the case
-// that calibrates under a preview.
+// that calibrates under a preview. The two after those are the two settings `--stitch-rotate-degrees` writes
+// in both programs' option tables (unit 30c, turned::kRotationOptionSettings): a line that turns the saved
+// output, or calibrates at a rotation, names the rotation by that option or by these two keys and by no
+// other spelling; a line that plays keeps every spelling the playback's table opens.
 inline constexpr OpenSetting kOpenCalibrationSettings[] = {
     {"stitching.control_point_matcher", "which matcher finds the control points of the solve this launch makes"},
     {"stitching.control_point_filtering.epipolar_ransac", "a filter of the control points of that solve"},
@@ -103,6 +113,11 @@ inline constexpr OpenSetting kOpenCalibrationSettings[] = {
      "where the compiled detector is kept: the calibration's test rule names a cache of its own"},
     {"pipeline.hmaudio.alsa-dest-device",
      "the sound device of a preview: the case that calibrates under one plays to a device that plays nothing"},
+    {"stitching.post_stitch_rotate_degrees",
+     "the rotation of the stitched output the launch makes its rink mask for, or drops the saved one for: the "
+     "first setting `--stitch-rotate-degrees` writes"},
+    {"pipeline.hmstitcher.post-stitch-rotate-degrees",
+     "that rotation by the stitcher's own key: the second setting `--stitch-rotate-degrees` writes"},
 };
 
 // Whether a line the start-up sees play may name the setting at `path`, a dotted path as the
@@ -122,8 +137,9 @@ bool CalibrationMayName(const std::string& path);
 
 // Why a resolved launch the start-up sees calibrate is not opened for a setting its options or its overlay
 // name; nothing where every leaf of the launch's own rank is in the table. "calibrating: the launch's
-// options or overlay name KEY, ..." with the first key that is not.
-std::optional<std::string> CalibrationNamesOutsideItsTable(const ProgramLaunch& launch);
+// options or overlay name KEY, ..." with the first key that is not. `turns_alone` says that the launch
+// calibrates nothing and turns the saved output (unit 30c): "turning the stitched output: ..." then.
+std::optional<std::string> CalibrationNamesOutsideItsTable(const ProgramLaunch& launch, bool turns_alone = false);
 
 // What a line that may calibrate asks for, of what the AMD launcher's parser read of it.
 struct CalibratingLine {
@@ -188,7 +204,12 @@ struct CalibratingLine {
 //   - the mask's time: hm::stitching::read_rink_mask_frame_time;
 //   - the two switches (`telemetry.enabled`, the cropper's `show-scoreboard`): 0, 1 or a YAML boolean, as
 //     the configurator and the launcher's resolvers read a switch;
-//   - the detector's file, the model cache's directory and the sound device are texts: any one value.
+//   - the detector's file, the model cache's directory and the sound device are texts: any one value;
+//   - the rotation's two keys: hm::program::ResolveCalibrationRotation, which reads each value as the
+//     configurator's own reader does (Configurator's effective_stitch_output_rotation: one finite number,
+//     nothing for a null) and takes the stitcher's key before the canonical one in a layer, as the
+//     configurator's mapping does; amd_turned_launch_test holds the angle to the configurator's own on the
+//     same game.
 std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& launch, const CalibratingLine& line);
 
 // One pipeline the application makes for a launch: what it is, and the `pipeline` of the launch's document
@@ -383,7 +404,9 @@ std::optional<std::string> SidesRefuse(
 //   - The rotation resolves (hm::program::ResolveCalibrationRotation), for every line.
 //   - The angle: a mask is made only for a rotation NVIDIA names (hm::program::ValidateMaskRotation),
 //     asked where the line makes a mask and the saved output is not of the launch's rotation already, or
-//     the launch is forced.
+//     the launch is forced. From unit 30c the start-up refuses an angle that six digits do not hold on
+//     every line, in the application's own words and before this is asked (turned::AngleNotNamed): the
+//     launcher plays its panorama at such an angle, and the application's stitcher is given six digits.
 //   - The mask's limits: a mask of a selected time keeps the frame it is made from, within byte limits
 //     that are the launch's own settings (hm::stitching::ReadRinkMaskInputLimits).
 // The places of the reference pair and of the mask's frame in the recording are not asked here, where no
@@ -449,15 +472,26 @@ struct SeenCalibration {
   // The line names a reference that is another time than the game's: the application's configurator then
   // saves a pending calibration under a new owner, whatever else the launch is (CountIsNotTheSavedGames).
   bool another_reference = false;
+  // The launch turns the saved output (unit 30c): its rotation is not the one the game's saved rink mask,
+  // stitched still and scoreboard corners are of, by the configurator's own rule, which drops them once the
+  // game is claimed (turned::SeeTurn). A line that makes a mask then makes it (`masks`); the panorama's line
+  // without one makes nothing and has written its game all the same.
+  bool turns = false;
+  // What the reading of the turn saw: the launch's angle, the game's record and its saved output's rotation.
+  turned::Seen turn;
 
   bool Calibrates() const {
     return solves || masks || in_its_own_graph;
+  }
+  // The launch writes its game before the first AMD side is asked: it calibrates, or it turns.
+  bool Writes() const {
+    return Calibrates() || turns;
   }
 };
 
 // Reads it. `completion_asked` is the desktop's word for a calibration it left pending
 // (HSTREAM_CALIBRATION_PENDING=1), under which the application calibrates in its own graph whatever the
-// game holds. An error where the saved state or the mask's time does not read.
+// game holds. An error where the saved state, the mask's time or the turn does not read.
 //
 // A game's calibration is its files first: the saved cameras with their offsets and the alignment's files
 // (hm::program::InspectSavedProgramCalibrationInputs). The state a desktop or the AMD launcher saves beside
@@ -531,6 +565,14 @@ struct SeenCalibration {
 // time the game has is read with the stitching library's readers, as the configurator reads it: the
 // reference a saved calibration is bound to (checked_stitch_frame_reference), else the game's own
 // `stitching.stitch_frame_time`, else the one of the layers below the game (private_stitch_frame_time).
+//
+// THE TURN (unit 30c). The launch's rotation of the stitched output is read against the game's record of
+// the rotation its mask was made for and against its saved output's own name, by the configurator's rule
+// (turned::SeeTurn, which amd_turned_launch_test holds to the configurator's own function row by row). A
+// launch that turns has its saved mask dropped once the game is claimed: where the line makes a mask and
+// nothing above made one, the mask alone is made, as for a game that has none, in passes of its own where
+// it is of a selected time; where the line makes none (the panorama alone), nothing is calibrated, and
+// `turns` says that the game is written all the same. `why` then says why it turns.
 absl::StatusOr<SeenCalibration> SeeCalibration(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
@@ -634,7 +676,13 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     variable a saved mask that is not marked reviewed is one the launch makes again (SeeCalibration, the
 //     mask), so Program's line and the panorama's line with its mask are refused here, whatever else the
 //     game holds; the AMD launcher opens the review of the saved mask there.
-// A rotation is LaunchTurnsTheSavedOutput's to refuse (30c).
+// And of a launch that turns the saved output (`seen.turns`, unit 30c), on Program's line, two things in
+// the turn's own name, each asked with the turn's reading (TurnedLaunch.h):
+//   - a recording's replay: a recording's detections and tracks are of the output the launch leaves. This
+//     stays refused whatever a later part opens of a calibration before a replay, so it is asked first;
+//   - a scoreboard that is drawn or read at corners of the stitched output (30d): the configurator retires
+//     the corners with the output they were chosen on, and the launch's cropper would ask for them at its
+//     first picture. A launch that also makes its alignment is asked by the solve's question above.
 // `writes_or_shows` says that the line has an archive or a render sink, `managed` that the launch is a
 // managed run (HSTREAM_JOB_MANIFEST).
 std::optional<std::string> CalibrationOfALaterPart(
@@ -874,8 +922,9 @@ std::optional<std::string> SavedCalibrationBindsAnother(
 
 // Why a resolved launch that may calibrate is not opened, of everything above that every such line is asked;
 // nothing where it is: what its options and overlay name (the closed table where the start-up sees the launch
-// calibrate, `calibrates`: CalibrationNamesOutsideItsTable, and the values of its keys:
-// CalibrationValueDoesNotRead; the wider rule of a line that plays where it does not:
+// calibrate, `calibrates`, or turn the saved output with nothing calibrated, `turns_alone`:
+// CalibrationNamesOutsideItsTable, and the values of its keys:
+// CalibrationValueDoesNotRead; the wider rule of a line that plays where it does neither:
 // CalibratingLineNamesMore; and no sink and no source, whatever the line: LineNamesItsSinksOrSources), the
 // launcher's checks before its drop (LauncherTurnsDown), and what an AMD side would refuse of each pipeline
 // the launch can make, as the application shapes it (PipelinesOf of the launch, SidesRefuse), under "what an
@@ -884,6 +933,7 @@ std::optional<std::string> CalibratingLaunchNotOpened(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
     const std::filesystem::path& config_directory,
-    bool calibrates = false);
+    bool calibrates = false,
+    bool turns_alone = false);
 
 } // namespace hm::application::amd

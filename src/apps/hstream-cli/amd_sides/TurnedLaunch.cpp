@@ -232,8 +232,8 @@ absl::StatusOr<SeenAuthorization> SeeAuthorization(const ProgramLaunch& launch) 
 std::optional<std::string> RotationInProgress(
     const ProgramLaunch& launch,
     const SeenAuthorization& authorization,
-    bool turns_or_solves) {
-  if (authorization.state != Authorization::kLive || !turns_or_solves)
+    bool writes) {
+  if (authorization.state != Authorization::kLive || !writes)
     return std::nullopt;
   return "a rotation of the stitched output that is in progress: the saved settings of " + Game(launch) + " hold " +
       authorization.key + ", an authorization whose process runs, and this launch would replace the output it is of";
@@ -262,9 +262,11 @@ absl::StatusOr<std::optional<std::string>> TurnBeforeAReplay(const ProgramLaunch
 absl::StatusOr<bool> BoardNeedsCorners(const ProgramLaunch& launch) {
   try {
     // The launch with its corners taken out: the canonical polygon null, and none under the cropper's own
-    // keys, in either spelling and in either of its maps.
+    // keys, in either spelling and in either of its maps. On a copy of the document of its own: an assignment
+    // to the copied handle would give the launch's own document the copy's content, and the corners taken
+    // out below would be gone from the launch.
     hm::config::ProgramConfiguration retired = launch.configuration;
-    retired.values = YAML::Clone(launch.configuration.values);
+    retired.values.reset(YAML::Clone(launch.configuration.values));
     retired.values["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node(YAML::NodeType::Null);
     if (YAML::Node cropper = retired.values["pipeline"]["hmplaycropper"]; cropper.IsMap()) {
       for (const char* spelling : {"scoreboard-perspective-polygon", "scoreboard_perspective_polygon"}) {

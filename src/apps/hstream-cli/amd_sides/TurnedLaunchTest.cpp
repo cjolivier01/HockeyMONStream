@@ -711,13 +711,19 @@ void TestWhatATurnMeets(const Tree& tree) {
     Write(state / "config.yaml", cornered);
     const std::string written = Listing(tree.games / game);
     const auto launch = resolved({turns});
+    const std::string document = YAML::Dump(launch.configuration.values);
     const auto board = turned::BoardNeedsCorners(launch);
     Expect(Listing(tree.games / game) == written, std::string("the question leaves the game as it was: ") + corners);
     Expect(board.ok() && *board, std::string("a board with saved corners needs them again behind a turn: ") + corners);
-    // The launch's own reading is as it was: the question is asked of a copy.
+    // The launch's own document is as it was, to the byte: the question is asked of a copy of its own.
     Expect(
-        hm::get_node(launch.configuration.values, "rink.scoreboard.perspective_polygon").has_value(),
-        std::string("the launch's own settings are not written: ") + corners);
+        YAML::Dump(launch.configuration.values) == document,
+        std::string("the launch's own settings are as they were: ") + corners);
+    const auto turn = turned::SeeTurn(launch);
+    const auto refused = turn.ok() ? turned::TurnRetiresCornersInUse(launch, *turn) : turn.status();
+    Expect(
+        refused.ok() && *refused && YAML::Dump(launch.configuration.values) == document,
+        std::string("and behind the refusal that asks it: ") + corners);
   }
   Write(state / "config.yaml", saved);
   // A replay's selection that does not read is the reading's error, in the reader's words.

@@ -157,13 +157,15 @@ absl::StatusOr<SeenAuthorization> SeeAuthorization(const ProgramLaunch& launch);
 
 // Why a launch is not opened for an authorization whose process runs, as the words of a refusal; nothing
 // for any other state. A desktop that is turning the game owns its stitched output until the turned
-// output's mask is published or the authorization is taken back; a launch that would drop that output or
-// make its alignment again (`turns_or_solves`) is refused: "a rotation of the stitched output that is in
-// progress: ..." with the game's name and the key the settings hold.
+// output's mask is published or the authorization is taken back; a launch that would write the game
+// (`writes`: it turns the saved output, makes the alignment again or makes a rink mask) is refused: "a
+// rotation of the stitched output that is in progress: ..." with the game's name and the key the settings
+// hold. A launch that writes nothing of the game is opened: the configurator leaves such an authorization
+// alone.
 std::optional<std::string> RotationInProgress(
     const ProgramLaunch& launch,
     const SeenAuthorization& authorization,
-    bool turns_or_solves);
+    bool writes);
 
 // Why a launch that turns the saved output is not opened for a recording it replays, as the words of a
 // refusal; nothing where it turns nothing or replays nothing. A recording's detections and tracks are of
