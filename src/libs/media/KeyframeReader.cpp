@@ -312,9 +312,9 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
     return absl::DataLossError(name + " ends before the bytes its index names");
 
   // What this call takes of libavcodec and of libswscale is its own and goes back before the call returns: the
-  // converter first, then the decoder's picture, the sample's bytes and the decoder. At a refusal that is as
-  // the call returns; where the sample gives a picture, as soon as that picture is converted (below). The
-  // memory the decoder's pictures lay in goes back to the reader's pools.
+  // decoder's picture, the sample's bytes, the decoder and the converter. At a refusal that is as the call
+  // returns; where the sample gives a picture, as soon as that picture is converted (below). The memory the
+  // decoder's pictures lay in goes back to the reader's pools.
   Decoder decoder;
   std::unique_ptr<AVPacket, FreePacket> packet(av_packet_alloc());
   std::unique_ptr<AVFrame, FreeFrame> decoded(av_frame_alloc());
@@ -421,15 +421,17 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
       frame.height)
     return absl::DataLossError(which + " does not convert to RGB");
 
-  // The decoder has done its part and goes now, with the converter, its picture and the sample's bytes, before
-  // the picture that is returned is laid out: a read then holds a decoder's own memory and the returned
-  // picture one after the other and not side by side. Side by side, glibc's allocator gave memory back to the
-  // system and took it anew at every read, for some orders of reads and not for others: 6,000 page faults a
-  // read of a 3840x2160 HEVC picture, and a quarter more time.
-  converter.reset();
+  // The decoder has done its part and goes now, with its picture and the sample's bytes, and the converter
+  // after it, before the picture that is returned is laid out: a read then holds a decoder's own memory and
+  // the returned picture one after the other and not side by side. Side by side, glibc's allocator gave
+  // memory back to the system and took it anew at every read, for some orders of reads and not for others:
+  // 6,000 page faults a read of a 3840x2160 HEVC picture, and a quarter more time. The converter goes after
+  // the decoder for the same allocator: let go before it, a read of a 7680x4320 HEVC picture took 840 page
+  // faults more than with a converter the reader kept, and 1% to 4% more time; let go after it, 130 more.
   decoded.reset();
   packet.reset();
   decoder.reset();
+  converter.reset();
   RgbPicture picture;
   picture.width = state.width;
   picture.height = state.height;
