@@ -2446,17 +2446,19 @@ refusals to the launcher's text, and the manual
 
 #### A stop, a termination and what a run writes in the one application
 
-[Unit 31d](gpu-backend-one-application-plan.md#unit-31d-both-lifecycle-lists)
-plays by both programs what was left of the lifecycle harness's two lists:
-the stops of an archive's run, the clips, the archives a run writes, and a
-managed run that an interrupt stops. Most of it the two programs answer
-alike: a stop in order (`q`, the desktop's `q` with its line's end, an
-interrupt) ends an archive's run with status 0, a last record and an archive
-that is whole, with a picture for each pair the run reported; a clip says how
-it ended (`HSTREAM_CLIP_RESULT reason=end-boundary`, `interrupted` or
-`source-eos`); three archives of one run have the sizes and codecs the launch
-names; and the stitched archive is the panorama in its own shape, in ten-bit
-HEVC, toned once.
+[Unit
+31d](gpu-backend-one-application-plan.md#unit-31d-both-lifecycle-lists)
+plays by both programs the cases of the lifecycle harness's two lists that
+no file played by a program's role and that wait for no unit still open: the
+stops of an archive's run, the clips and the archives a run writes; and one
+the lists have not, a managed run that an interrupt stops. Most of it the
+two programs answer alike: a stop in order (`q` at its first pair or at its
+twentieth, an interrupt) ends an archive's run with status 0, a last record
+and an archive that is whole, with a picture for each pair the run reported;
+a clip says how it ended (`HSTREAM_CLIP_RESULT reason=end-boundary`,
+`interrupted` or `source-eos`); three archives of one run have the sizes and
+codecs the launch names; and the stitched archive is the panorama in its own
+shape, in ten-bit HEVC, toned once.
 
 What follows is where `hstream-cli-one` answers as the NVIDIA application
 does and the launcher otherwise. Each is the application's answer and is
@@ -2482,11 +2484,15 @@ kept.
 - **The input's end in a pause.** The launcher cancels a paused run whose
   input closes (`hstream-cli: CANCELLED: Runtime input closed while Program
   was paused`, status 1, nothing under the archive's name). To the
-  application the input's end is nothing: the run stays paused until it is
-  resumed or told to end, and an interrupt then ends it in order.
-- **A stop that is in the input at the launch.** The launcher reads its input
-  before it plays a pair and cancels an archive's run (`Program stopped
-  before its first completed frame`, status 130, no archive). The
+  application the input's end is nothing: in the two seconds the case
+  watched it, the run reported no pair and did not end, and an interrupt
+  then ended it in order. A run with a time limit or a clip's end, as the
+  case's is, is the watchdog's after sixty seconds with no picture out
+  ([above](#a-pause-and-the-desktops-commands-in-the-one-application)): the
+  case did not wait for that.
+- **A stop that is in the input at the launch.** The launcher reads its
+  input before it plays a pair and cancels an archive's run (`Program
+  stopped before its first completed frame`, status 130, no archive). The
   application reads its input once its graph plays: it ends in order behind
   the pairs it has played, with status 0 and an archive of them.
 - **A seek in a run that writes an archive** is refused by both:
@@ -2505,8 +2511,8 @@ kept.
   application takes the sink with the default filter.
 - **Records.** `HSTREAM_AMD_PANORAMA` and a playback record a pair are the
   launcher's; the application says the stitched archive's size in the
-  archive's own record and prints playback records an interval, as a
-  desktop's child.
+  archive's own record and prints playback records an interval, and only as
+  a desktop's child or under a browser.
 - **A managed run whose program is interrupted.** The launcher completes the
   run and the finalizer publishes its archive. The application ends in order
   too, with its archive whole in the working directory, and completes the
@@ -2521,7 +2527,9 @@ Radeon against `hstream-cli-one`, and `amd_list_lifecycle_test` and
 all four are manual and need a saved game as the lifecycle tests do, and the
 outputs' two need `hstream-finalize`. Each case holds a program to its own
 answer where the two differ (`ANSWERS` in `AmdListCases.py`), and
-`amd_list_case_test` holds the cases to a stand-in on any host.
+`amd_list_case_test` holds the cases to a stand-in with no device: of its
+host it needs Python with PyYAML and the kernel's process table, and it was
+run so on x86-64 under both builds and once on the Jetson.
 
 #### A calibration in the one application
 

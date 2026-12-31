@@ -1666,16 +1666,20 @@ As it was added it read "31f. The player scan | The scan's graph; then the
 wrapped scan and the frames' materialization | The same | The scan's report
 equal to the launcher's under one compiled detector | 31d".
 
-Row 31d was rewritten on December 30, 2026: the row of December 28 ("31d.
-Both lifecycle lists | Every case of the launcher's two lists by its role;
-the scoreboard's own camera; a termination and the record a pair as listed
-answers | The same | Both lifecycle lists whole against the one application,
-on both Radeons | 32") was cut to the cases of the two lists that no file
-played by a program's role and that wait for no unit still open. The
-scoreboard's cases are [unit 30d](#unit-30d-the-scoreboards-selection)'s, the
-scoreboard's own camera is a unit of its own behind that one, the rotation's
-cases are [unit 30c](#unit-30c-a-turned-output)'s, and the lists whole on
-both Radeons are [unit 32](#unit-32-cutover)'s gate.
+Row 31d was rewritten on December 31, 2026, as it was cut on December 30:
+the row of December 28 ("31d. Both lifecycle lists | Every case of the
+launcher's two lists by its role; the scoreboard's own camera; a termination
+and the record a pair as listed answers | The same | Both lifecycle lists
+whole against the one application, on both Radeons | 32") was cut to the
+cases of the two lists that no file played by a program's role and that wait
+for no unit still open. Of the scoreboard's cases [unit
+30d](#unit-30d-the-scoreboards-selection) takes `scoreboard_saved`,
+`scoreboard_select`, `scoreboard_reselect` and `scoreboard_faults` by role
+and, of `scoreboard_readings`, the reading at saved corners in cases of its
+own; `scoreboard_camera`, and `scoreboard_readings` as the lists play it, by
+the board's own camera, are a unit's of its own behind that one (31i); the
+rotation's cases are [unit 30c](#unit-30c-a-turned-output)'s, and the lists
+whole on both Radeons are [unit 32](#unit-32-cutover)'s gate.
 
 | Unit | What it changes | Measure that NVIDIA is unchanged | AMD gate | Unblocks |
 | --- | --- | --- | --- | --- |
@@ -30863,9 +30867,12 @@ player scan, which the list of December 28 had with the benchmarks, is
 [31f](#unit-31f-the-player-scan) since December 30, 2026.
 Row 31d was cut on December 30, 2026 to the lists' cases that no file played
 by a program's role: the lists whole on both Radeons are
-[unit 32](#unit-32-cutover)'s gate, the scoreboard's cases
-[unit 30d](#unit-30d-the-scoreboards-selection)'s, and the scoreboard's own
-camera a unit of its own behind that one.
+[unit 32](#unit-32-cutover)'s gate; of the scoreboard's cases
+[unit 30d](#unit-30d-the-scoreboards-selection) takes `scoreboard_saved`,
+`scoreboard_select`, `scoreboard_reselect` and `scoreboard_faults` by role
+and, of `scoreboard_readings`, the reading at saved corners in cases of its
+own; and `scoreboard_camera`, and `scoreboard_readings` as the lists play it,
+by the board's own camera, are a unit's of its own behind that one (31i).
 
 ### Unit 31a: recordings
 
@@ -31487,10 +31494,11 @@ and `results.tsv`, and for the last commit of code `mutants2.tsv` and
 map, a detector that passes frames by and the launcher's bitrate key are
 [unit 31b](#unit-31b-the-rink-map-rink-framing-the-detectors-interval); the
 player scan and the benchmarks
-[unit 31c](#unit-31c-the-player-scan-and-the-benchmarks); both lifecycle
-lists whole, the scoreboard's own camera, and a termination and the
-launcher's record for each pair as listed answers
-[unit 31d](#unit-31d-both-lifecycle-lists). One thing is said here and not
+[unit 31c](#unit-31c-the-player-scan-and-the-benchmarks); the lifecycle
+lists' cases that no file played by a program's role, with a termination
+and the launcher's record for each pair as listed answers,
+[unit 31d](#unit-31d-both-lifecycle-lists), whose section says where the
+lists whole and the scoreboard's own camera went. One thing is said here and not
 proved: Camera Experiments refuses to replay an AMD launcher's recording
 from the original cameras, by the launcher's launch envelope. A recording
 the one application makes carries the application's envelope, the
@@ -32513,10 +32521,11 @@ counts and `compare` of the counted runs, `rxruns-m5.txt` and
   builds them, with its master's read-ahead and archive queue.
 
 **Not done here.** The player scan and the benchmarks are [unit
-31c](#unit-31c-the-player-scan-and-the-benchmarks); both lifecycle lists
-whole, the scoreboard's own camera, and a termination and the launcher's
-record for each pair as listed answers [unit
-31d](#unit-31d-both-lifecycle-lists). Each of the four on a line with the
+31c](#unit-31c-the-player-scan-and-the-benchmarks); the lifecycle lists'
+cases that no file played by a program's role, with a termination and the
+launcher's record for each pair as listed answers, [unit
+31d](#unit-31d-both-lifecycle-lists), whose section says where the lists
+whole and the scoreboard's own camera went. Each of the four on a line with the
 render sink is [unit
 31e](#unit-31e-managed-runs-and-recordings-under-a-preview)'s. A turned
 stitched output stays refused by the start-up, as [unit
@@ -33478,46 +33487,59 @@ seek's steps and the stitched source. And the drivers' tables. Both are made
 once, at the head the review leaves, before the merge.
 
 **Not done here.** The player scan is
-[unit 31f](#unit-31f-the-player-scan); both lifecycle lists whole
-[unit 31d](#unit-31d-both-lifecycle-lists). At the cutover,
+[unit 31f](#unit-31f-the-player-scan); the lifecycle lists' cases that no
+file played by a program's role are
+[unit 31d](#unit-31d-both-lifecycle-lists)'s, and both lists whole the
+cutover's gate. At the cutover,
 [unit 32](#unit-32-cutover), `cli_name` names the installed program on both
 backends and `--shared-graph` goes with the launcher's own benchmarks.
 
 ### Unit 31d: both lifecycle lists
 
 Built. It is a unit of tests and documents: the cases of the AMD launcher's
-two lifecycle lists that no file played by a program's role, each by the
-launcher in its role and by `hstream-cli-one` in the application's, with a
-table of what each program answers, a stand-in and a twin. It changes no
-source of a program: no side, no shared file, no seam's header, no source
-that an NVIDIA build compiles and no owner the launcher links. Files, all of
-`src/apps/hstream-cli`: `AmdListCases.py`, `AmdListStandIn.py` and
-`AmdListCaseTest.py`, new, and five rules at the end of `BUILD.bazel`.
+two lifecycle lists that no file played by a program's role and that wait
+for no unit still open, and one the lists have not, a managed run that an
+interrupt stops; each by the launcher in its role and by `hstream-cli-one`
+in the application's, with a table of what each program answers, a stand-in
+and a twin. It changes no source of a program: no side, no shared file, no
+seam's header, no source that an NVIDIA build compiles and no owner the
+launcher links. Files, all of `src/apps/hstream-cli`: `AmdListCases.py`,
+`AmdListStandIn.py` and `AmdListCaseTest.py`, new, and five rules at the end
+of `BUILD.bazel`.
 
 **The row was cut** on December 30, 2026, and [the order](#the-order) says
 how. The row of December 28 had every case of the two lists, the
 scoreboard's own camera, a termination and the launcher's record a pair, and
 for its gate both lists whole against the one application on both Radeons.
 What is built here is the cases that had no twin by a program's role and
-that need no unit that is still open. Not here: the scoreboard's cases
-(`scoreboard_readings`, `scoreboard_saved`, `scoreboard_select`,
-`scoreboard_reselect`, `scoreboard_faults`), which are [unit
-30d](#unit-30d-the-scoreboards-selection)'s and wait for a scoreboard in use
-beside a preview; the scoreboard's own camera (`scoreboard_camera`), a unit
-of its own behind that one; `review_sigint` and `review_sigterm`, where [the
-open list](#what-it-changes-for-the-open-list) has them; the rotation's
-cases, [unit 30c](#unit-30c-a-turned-output)'s; `runner_variable`, which
-holds a variable of the launcher's own and goes with the launcher; and the
-lists whole on both Radeons, which are [unit 32](#unit-32-cutover)'s gate.
+that need no unit that is still open. Not here: of the scoreboard's cases,
+`scoreboard_saved`, `scoreboard_select`, `scoreboard_reselect` and
+`scoreboard_faults` by role and, of `scoreboard_readings`, the reading at
+saved corners in cases of its own, which are [unit
+30d](#unit-30d-the-scoreboards-selection)'s; `scoreboard_camera`, and
+`scoreboard_readings` as the lists play it, by the board's own camera, which
+are a unit's of its own behind that one (31i); `review_sigint` and
+`review_sigterm`, where [the open list](#what-it-changes-for-the-open-list)
+has them; the rotation's cases, [unit 30c](#unit-30c-a-turned-output)'s;
+`runner_variable`, which holds a variable of the launcher's own and goes
+with the launcher; and the lists whole on both Radeons, which are [unit
+32](#unit-32-cutover)'s gate.
 
 **For NVIDIA nothing changes.** The unit changes no line of a shared file,
 of a seam's header or of a source that an NVIDIA build compiles. An NVIDIA
-build has one rule that takes a file the unit adds: `amd_list_case_test`, a
-Python test of the cases against their stand-in, which runs on either
-backend and whose sources are in no output a build hashes. The four rules
-that play a program are of the kind `amd-only`. x86-64 and the Jetson count
-by that sentence (`logs/kfiles-rocky-f2.txt`, each file with the rules that
-name it).
+build reads the package's build file, which gains two lists and five rules
+at its end and changes in no line before them, and it has one rule that
+takes a file the unit adds: `amd_list_case_test`, a Python test of the cases
+against their stand-in, which is in every configuration's test set and whose
+sources are in no output a build hashes. Of a host it needs Python with
+PyYAML and the kernel's process table, and no device. The four rules that
+play a program are of the kind `amd-only` (`logs/kfiles-rocky-f3.txt`, each
+file with the rules that name it). So a CUDA build read the build file on
+`monster`, at the unit's code and again at its merge of master: the kinds of
+the CUDA configuration, and the twin by the build tool under it. No pair by
+hash was made: no rule that existed before changes, and no source or script
+that a CUDA rule compiled or ran before. On the Jetson the twin was run once
+from the commit's files, with no build. The check, below, has the three.
 
 **The launcher keeps its bytes**, and so does `hstream-cli-one`: no source
 either program is built from changes.
@@ -33527,11 +33549,13 @@ that program's role. The launcher is asked for its shared graph
 (`HSTREAM_AMD_PROGRAM_RUNNER=streaming`), which is the graph the one
 application plays. Each case has a private copy of the game, a directory of
 its own for what its launches write and a working output root of its own
-(`HM_OUTPUT_WORK_DIR`), and says how its launch ended in one line: the
-status, the pairs, the last records and the program's own words, each file
-at the destination and under the working output root with its size, whether
-the game is claimed, and the paths of the game's saved state that changed. A
-start plays every case it was asked for, whatever the one before it came to.
+(`HM_OUTPUT_WORK_DIR`; `managed_sigint` gives its finalizer a working root
+of its own in that variable's place, `--work-root`), and says how its launch
+ended in one line: the status, the pairs, the last records and the program's
+own words, each file at the destination and under the working output root
+with its size, whether the game is claimed, and the paths of the game's
+saved state that changed. A start plays every case it was asked for,
+whatever the one before it came to.
 
 | Case | The launch | Held of both programs alike |
 | --- | --- | --- |
@@ -33548,11 +33572,11 @@ start plays every case it was asked for, whatever the one before it came to.
 | `archive_codecs` | Program in HEVC at 4096x2304, the 4K copy in HEVC and the mobile copy in H.264 at 3840x2160, 0.251 s | Each announced once with its kind, file, codec and size; as many pictures as pairs, with sound; each copy shows Program's picture |
 | `archives_abort` | The same three, twenty seconds, terminated at the twentieth pair | The three announced. What it leaves is each program's own |
 | `archive_controls` | Program's archive, 0.6 s, sent a seek, a reset of the rates, a selection of Program's channel and of a preview's layers, a pause and its resume, each behind the answer before it | The reset, the pause and the resume acknowledged; the layers refused in one line, `HSTREAM_PREVIEW_OVERLAYS status=failed generation=4 players=1 play=0 rink=0 reason=preview-unavailable`; every pair of the limit; the archive as long as the limit |
-| `source_eos` | No bound, started 0.4 s before the recording's end, into the sink that discards | It ends by itself, in order; the pairs fill the time to the end |
+| `source_eos` | The list's own launch: Program's archive with no bound, started 0.4 s before the recording's end | It ends by itself, in order; the pairs fill the time to the end; the archive whole, a picture for each pair and the cameras' sound |
 | `video_only` | Program's archive of a game played without its recorded sound | The archive holds the video alone |
 | `stitched`, `stitched_only` | The stitched archive beside Program's and alone, 0.251 s; the same launch with an exposure | Ten-bit HEVC at the announced size, the panorama's shape and no larger, a picture with detail; each archive as much brighter, once |
 | `stitched_abort` | The stitched archive beside Program's, terminated at the twentieth pair | The two announced. What it leaves is each program's own |
-| `managed_sigint` | A managed run into the 4K copy under `hstream-finalize`, twenty seconds, interrupted at its twentieth pair: its program in a first run, the finalizer in a second | The finalizer's own answer to its own interrupt. The first run is each program's own |
+| `managed_sigint` | A managed run into the 4K copy under `hstream-finalize`, twenty seconds, interrupted at its twentieth pair: its program in a first run, the finalizer in a second | In each run the interrupt ends the program in order, behind fewer pairs than the twenty seconds hold, with one last record of their number, and the run's archive has a picture for each of them, published or kept in the working directory. The finalizer's own answer to its own interrupt. What becomes of the first run is each program's own |
 
 `managed_sigint` is in neither list: it is the run that [unit
 31e](#unit-31e-managed-runs-and-recordings-under-a-preview)'s table read
@@ -33563,26 +33587,23 @@ the cutover, listed here with both answers and not changed: the
 application's answer is its own, the one NVIDIA gets from the same lines,
 and it is kept. The cases hold each program to its own (`ANSWERS` in
 `AmdListCases.py`), and each answer below is a line of a case's own log on
-the Radeon 780M. The table of answers was written from the code before
-either program was played. The two programs' own lines took one entry out of
-it and added none: a selection of a preview's layers in a launch with no
-preview, which the table had as each program's own, is refused by both in
-the same line, and the case now holds both to it.
+the Radeon 780M.
 
 | What | The launcher today | The application, and AMD from the cutover | Played by |
 | --- | --- | --- | --- |
 | A termination while a run writes | Takes the signal: `hstream-cli: CANCELLED: ...`, status 143, nothing under an archive's name, the game given back | No handler while a stage plays: the signal ends the process, with no line of its own; each archive's file stands as far as it was written, and the claim stays in the game | `sigterm`, `abort_then_stop`, `clip_drain_abort`, `archives_abort`, `stitched_abort` |
 | The next launch of the terminated game | Plays | Refused before anything plays: `FAILED_PRECONDITION: Game is owned by pipeline ID; wait for confirmed completion or cancellation cleanup`, status 9, the claim as it was | `sigterm` |
-| The input ends while the run is paused | `hstream-cli: CANCELLED: Runtime input closed while Program was paused`, status 1, no archive | Nothing: the run stays paused. Interrupted, it ends in order with its archive | `paused_eof` |
+| The input ends while the run is paused | `hstream-cli: CANCELLED: Runtime input closed while Program was paused`, status 1, no archive | Nothing in the two seconds it was watched: no pair and no end. Interrupted then, it ends in order with its archive | `paused_eof` |
 | A stop in the input when an archive's run is launched | Read before the first pair: `hstream-cli: CANCELLED: Program stopped before its first completed frame`, status 130, no pair and no archive | Read once the graph plays: the run ends in order behind the pairs it has played, status 0, with an archive of them | `clip_queued_quit` |
 | A seek in a run that writes an archive | `HSTREAM_SEEK status=failed generation=N reason=local-render-required` | `HSTREAM_SEEK status=rejected generation=N reason=nonlocal-output-active` | `clip_queued_quit`, `archive_controls` |
 | Program's channel selected where the launch has no preview | A record: `HSTREAM_PREVIEW channel=program status=unavailable generation=N message=Desktop preview windows were not configured` | A line of its log: `runtime preview activation failed: GPU-native UI previews are not configured` | `archive_controls` |
 | A jump past the recording's end in the input when a clip's run is launched | Carried out before a pair: `HSTREAM_SEEK status=ok`, no pair, `HSTREAM_AMD_COMPLETE frames=0`, `reason=source-eos`, status 0 | Not asked here: [unit 29](#unit-29-seek) has what the application answers a seek in its launch's input and a seek to the recording's end | `clip_source_eos`, the launcher alone |
 | A stitched sink that names no scaling filter | Refused before anything is written: `hstream-cli: INVALID_ARGUMENT: The stitched archive needs a scaling filter: pipeline.sink5.interpolation-method`, status 1 | Played, with the default filter: its two archives are as long, to the byte, as those of the launch that names the filter | `stitched` |
 | The panorama's own record | `HSTREAM_AMD_PANORAMA width=12348 height=3258 encoded-width=8192 encoded-height=2160` | None: the stitched archive's `HSTREAM_AMD_ARCHIVE` record says the encoded size | `stitched`, `stitched_only` |
-| A playback record a pair | One a pair | None in a launch that is nobody's child | Every case |
-| Beside an archive's file | Nothing | The configurator's lock file, `NAME.hstream-lock`, of no bytes, after a run that ended in order as after one that was terminated | Every case with an archive |
-| The word of a run that ended in order | None | `App run successful`, before its last record | In every such launch's log; held by `clip_queued_quit` |
+| A playback record a pair | One a pair | None: the application prints its records an interval, and only as a desktop's child or under a browser | Every launch that a case holds as ended in order, and the launcher's runs that are terminated or that its input's end cancels. Not `managed_sigint`, not the launcher's two runs with no pair (`clip_queued_quit`, the jump of `clip_source_eos`), and not the application's terminated runs |
+| Beside an archive's file | Nothing | The configurator's lock file, `NAME.hstream-lock`, of no bytes, after a run that ended in order as after one that was terminated | Every case that names an archive's file. Not `managed_sigint`, whose archive is in the finalizer's working directory |
+| The word of a run that ended in order | None | `App run successful`, once, before its last record | Every launch that ends in order, `managed_sigint`'s programs among them |
+| A line of its own at an interrupt | None | `** ERROR: <handle_intr:3893>: User Interrupted..`, a line of its log (the number is its source's line) | In the log of each of its interrupted launches (`sigint`, `paused_eof`, `managed_sigint`); no case holds it |
 | A managed run whose program is interrupted | Completes the run: the finalizer publishes the archive, status 0 | Ends in order and completes the run as failed: the finalizer publishes nothing, `hstream-finalize: Encoding did not complete; working data retained at DIRECTORY`, status 1, the archive whole in the working directory | `managed_sigint` |
 
 **A termination and an interrupt, from the cases' own lines.** What each
@@ -33590,43 +33611,65 @@ program's launch came to: its status, its last lines, every file at the
 destination with its size, what stood under the working output root, and the
 game's claim. A case names its archives into a directory of its own, which
 is the destination here, and is given a working output root of its own
-(`HM_OUTPUT_WORK_DIR`). On the Radeon 780M, each case once by each program:
+(`HM_OUTPUT_WORK_DIR`, or the finalizer's `--work-root` in
+`managed_sigint`). On the Radeon 780M, by each program at the unit's code:
 
 | The case | The launcher | The one application |
 | --- | --- | --- |
-| `sigint`: an interrupt at the twentieth pair | Status 0, 26 pairs, `HSTREAM_AMD_COMPLETE frames=26`. The archive whole (1,521,928 bytes). No claim | Status 0, 27 pairs, `App run successful`, `HSTREAM_AMD_COMPLETE frames=27`. The archive whole (1,582,590 bytes), its lock file beside it. No claim |
-| `sigterm`: a termination at the twentieth pair | Status 143. `hstream-cli: CANCELLED: Program aborted`, no last record. Nothing at the destination. No claim | The signal ends the process. No line of its own, no last record. The archive as far as it was written (884,958 bytes) and its lock file. The claim left |
-| `abort_then_stop`: stopped, terminated and interrupted while it stands, continued | Status 143. `hstream-cli: CANCELLED: Program runtime cancelled`. Nothing at the destination. No claim | The signal ends the process. No line. The archive as far as it was written (884,958 bytes) and its lock file. The claim left |
-| `clip_drain_abort`: a termination when a clip's last pair is reported, the sixteenth | Status 143. `HSTREAM_CLIP_RESULT reason=interrupted`, `hstream-cli: CANCELLED: Program output cancelled`, no last record. Nothing at the destination. No claim | The signal ends the process, with neither the clip's reason nor a last record said. The archive as far as it was written (661,334 bytes) and its lock file. The claim left |
-| `archives_abort`: three archives, a termination at the twentieth pair | Status 143. `hstream-cli: CANCELLED: Program runtime cancelled`. Nothing under any of the three names. No claim | The signal ends the process. No line. The three files as far as they were written (1,081,514, 864,791 and 735,937 bytes), a lock file beside each. The claim left |
+| `sigint`: an interrupt at the twentieth pair | Status 0, 25 pairs, `HSTREAM_AMD_COMPLETE frames=25`. The archive whole (1,462,943 bytes). No claim | Status 0, 27 pairs, `App run successful`, `HSTREAM_AMD_COMPLETE frames=27`. The archive whole (1,582,590 bytes), its lock file beside it. No claim |
+| `sigterm`: a termination at the twentieth pair | Status 143. `hstream-cli: CANCELLED: Program runtime cancelled`, no last record. Nothing at the destination. No claim | The signal ends the process. No line of its own, no last record. The archive as far as it was written (884,958 bytes) and its lock file. The claim left |
+| `abort_then_stop`: stopped, terminated and interrupted while it stands, continued | Status 143. `hstream-cli: CANCELLED: Program aborted`. Nothing at the destination. No claim | The signal ends the process. No line. The archive as far as it was written (884,958 bytes) and its lock file. The claim left |
+| `clip_drain_abort`: a termination when a clip's last pair is reported, the sixteenth | Status 143. `HSTREAM_CLIP_RESULT reason=interrupted`, `hstream-cli: CANCELLED: Program aborted`, no last record. Nothing at the destination. No claim | The signal ends the process behind its clip's reason, `HSTREAM_CLIP_RESULT reason=end-boundary`, with no last record said. The archive as far as it was written (661,334 bytes) and its lock file. The claim left |
+| `archives_abort`: three archives, a termination at the twentieth pair | Status 143. `hstream-cli: CANCELLED: Program aborted`. Nothing under any of the three names. No claim | The signal ends the process. No line. The three files as far as they were written (1,015,835, 864,791 and 735,937 bytes), a lock file beside each. The claim left |
 | `stitched_abort`: Program's archive and the stitched one, a termination at the twentieth pair | Status 143. `hstream-cli: CANCELLED: Program runtime cancelled`. Nothing under either name. No claim | The signal ends the process. No line. Both files as far as they were written (887,880 and 2,439,382 bytes), a lock file beside each. The claim left |
 | `paused_eof`: the input closed in a pause | Status 1, 25 pairs. `hstream-cli: CANCELLED: Runtime input closed while Program was paused`, no last record. Nothing at the destination. No claim | Nothing: no pair and no end in the two seconds it was watched. Interrupted then: status 0, 26 pairs, `App run successful`, `HSTREAM_AMD_COMPLETE frames=26`, the archive whole (1,526,041 bytes) and its lock file. No claim |
 | `clip_queued_quit`: a seek and a stop in the input at the launch | Status 130, no pair. `HSTREAM_SEEK status=failed generation=1 reason=local-render-required`, `HSTREAM_CLIP_RESULT reason=interrupted`, `hstream-cli: CANCELLED: Program stopped before its first completed frame`. Nothing at the destination. No claim | Status 0, one pair. `HSTREAM_SEEK status=rejected generation=1 reason=nonlocal-output-active`, `HSTREAM_CLIP_RESULT reason=interrupted`, `App run successful`, `HSTREAM_AMD_COMPLETE frames=1`. An archive of the one pair (153,351 bytes) and its lock file. No claim |
-| `managed_sigint`, the interrupt to the program | The launcher completes its run: the finalizer ends with status 0 and publishes the 4K copy and its sidecar, whole, 25 pictures. No working directory left. No claim | The program ends in order (`App run successful`, `HSTREAM_AMD_COMPLETE frames=27`) and completes its run as failed. The finalizer says `hstream-finalize: Encoding did not complete; working data retained at DIRECTORY`, ends with status 1 and publishes nothing. The working directory kept, the archive whole in it (27 pictures). No claim |
+| `managed_sigint`, the interrupt to the program | The launcher completes its run: the finalizer ends with status 0 and publishes the 4K copy and its sidecar, whole, 26 pictures. No working directory left. No claim | The program ends in order (`App run successful`, `HSTREAM_AMD_COMPLETE frames=28`) and completes its run as failed. The finalizer says `hstream-finalize: Encoding did not complete; working data retained at DIRECTORY`, ends with status 1 and publishes nothing. The working directory kept, the archive whole in it (28 pictures). No claim |
 | `managed_sigint`, the interrupt to the finalizer | The finalizer hands it on, marks the run failed and ends with status 130. Nothing published. The working directory kept, the archive whole in it (25 pictures). No claim | The same: status 130, nothing published, the working directory kept, the archive whole in it (28 pictures). No claim |
 
 Under the working output root nothing stood in any case, by either program:
 a run that names its archives writes nothing there, and a managed run's
 working directory is the finalizer's.
 
-The launcher's words behind `hstream-cli: CANCELLED: ` are the moment's.
-Three were seen: `Program aborted` (`sigterm`), `Program runtime cancelled`
-(`abort_then_stop`, `archives_abort`, `stitched_abort`) and `Program output
-cancelled` (`clip_drain_abort`, whose outputs were being finished). The
-cases hold that the line is there. The application has no handler for a
-termination while a stage plays: its sources, which both backends compile,
-install one around the players' model preparation alone, and the diagnostics
-put the signal's disposition back as they found it (`PipelineApp.cpp`,
-`ProcessDiagnostics.cpp`, read). So the signal ends the process, with no
-line of its own: each archive's file stands as far as it was written, the
-configurator's lock file stands beside it, and the claim stays in the game.
-A terminated application's file is a file of some bytes to the cases: they
-do not read it.
+The launcher's words behind `hstream-cli: CANCELLED: ` are the moment's. At
+the unit's code two were seen at a termination: `Program aborted`
+(`abort_then_stop`, `clip_drain_abort`, `archives_abort`) and `Program
+runtime cancelled` (`sigterm`, `stitched_abort`). At the plays before,
+`sigterm` said the first, `abort_then_stop` and `archives_abort` the second,
+and `clip_drain_abort` a third, `Program output cancelled`. The cases hold
+that the line is there. Whether the application had said its clip's reason
+when the signal came at a clip's last pair is the moment's too: at the
+unit's code it had (`HSTREAM_CLIP_RESULT reason=end-boundary`, a line before
+its sixteenth pair's record), at the play before it had not, and
+`clip_drain_abort` says it and does not hold it. The application has no
+handler for a termination while a stage plays: its sources, which both
+backends compile, install one around the players' model preparation alone,
+and the diagnostics put the signal's disposition back as they found it
+(`PipelineApp.cpp`, `ProcessDiagnostics.cpp`, read). So the signal ends the
+process, with no line of its own: each archive's file stands as far as it
+was written, the configurator's lock file stands beside it, and the claim
+stays in the game. A terminated application's file is a file of some bytes
+to the cases: they do not read it.
+
+A run that is terminated or cancelled is held to less than one that ends in
+order. It is held to its status, to what it says of the signal, to no last
+record (but the application's clip that is terminated at its last pair,
+where the moment decides), to pairs that count from nought, to no process
+left, to each archive's file, gone or standing with bytes, to what stands at
+the destination and under the working output root, to the claim, and, by the
+launcher, to a playback record a pair. It is not held to its pairs' times or
+to recording nothing, and the application's terminated runs are not held to
+printing no playback record: a run that ends in order is held to all three.
 
 A managed run is started by its finalizer, so its program is not the case's
 own child. The case interrupts the one process the finalizer started: the
-kernel's list of the finalizer's children names one process and the game's
-claim names the same one, or nothing is signalled.
+kernel's process table names one process whose parent the finalizer is, and
+the game's claim names the same one, or nothing is signalled. The table is
+read, each process's parent in its `stat`, and not the list of a process's
+children, which is an option of a kernel's build and which the Jetson's
+kernel has not. The case reads the program's log through one descriptor, so
+that it has the log to its last line where a publication has taken the
+working directory away: a published run's pairs are known as any run's are.
 
 **The game's next launch.** `sigterm` launches the terminated game once
 more, Program into the sink that discards for a quarter of a second. The
@@ -33649,97 +33692,137 @@ two journals, `manifest.json` and `stitching_generation_id`; by the one
 application its settings as well, and, in a run that is no managed run, the
 play tracker's file under `hstream-runtime`. A terminated application leaves
 `game-operation.yaml` beside them, and nothing else. The managed runs leave
-the publication's lock and each run's receipt. No artifact of the
-calibration changed in any case.
+the publication's lock, which the cases' lines name, and the runs' receipts:
+the finalizer writes one into the game for each run it admits
+(`Publication.cpp`, read). The case reads the receipt of the launcher's
+published run, and leaves the four, by their names, out of the paths it
+lists. No artifact of the calibration changed in any case.
 
-**The rest of the launcher's hardware rules.** Two things of the launcher's
-other rules had no twin and no owner, and need none. The picture test beside
-the harness (`amd_program_lifecycle_picture_test`) holds the harness's own
-readers of a picture to clips it makes with ffmpeg: it starts neither
-program, so it has no role to play. And four rules run the launcher's
-shared-graph runner over scripts whose cases are played by role elsewhere:
+**The rest of the launcher's rules.** Two things of the launcher's other
+rules had no twin and no owner, and need none. The picture test beside the
+harness (`amd_program_lifecycle_picture_test`), which is no hardware rule,
+holds the harness's own readers of a picture to clips it makes with ffmpeg:
+it starts neither program, so it has no role to play. And four hardware
+rules run the launcher's shared-graph runner:
 `amd_program_lifecycle_streaming_test` and `streaming_program_archive_test`
-over the harness's streaming list, `streaming_preview_capture_test` over the
-preview's capture ([unit 28](#unit-28-preview)'s
-`amd_preview_capture_one_test`) and `clip_length_streaming_test` over the
-clips' lengths (`clip_length_one_test`). They are the launcher's and go with
-it.
+over the harness's streaming list, whose cases are played by role here and
+in the units before this one, but for the scoreboard's six and
+`runner_variable`, which no file plays by role (above);
+`streaming_preview_capture_test` over the preview's capture ([unit
+28](#unit-28-preview)'s `amd_preview_capture_one_test`); and
+`clip_length_streaming_test` over the clips' lengths
+(`clip_length_one_test`). They are the launcher's and go with it.
 
-**The tests.** The four rules that play a program are manual and AMD-only;
-the twin runs on either backend.
+**The tests.** The four rules that play a program are manual and AMD-only.
+The twin is in every configuration's test set: of a host it needs Python
+with PyYAML and the kernel's process table (`/proc`), and no device, no game
+and no backend.
 
 | Test | What it holds | Where it runs |
 | --- | --- | --- |
 | `amd_list_lifecycle_test`, `amd_list_one_test` | The thirteen stops and clips, by the launcher asked for its shared graph and by `hstream-cli-one` | Manual, on a Radeon |
 | `amd_list_outputs_lifecycle_test`, `amd_list_outputs_one_test` | The nine cases of what a run writes, `managed_sigint` among them, with `hstream-finalize`; rules of their own so that each set stands inside its rule's time | Manual, on a Radeon |
-| `amd_list_case_test` | The 22 cases against a stand-in (`AmdListStandIn.py`), a program that plays, stops, is terminated and writes as each of the two does by the role it is given, with a finalizer beside it: every case accepted in both roles, and then the stand-in doing one thing wrong at a time, each refused by the case named beside it for the reason named: 183 faults of the program, ten of the finalizer and a game whose stitched canvas has Program's shape, and six plays that hold a fault to the cases it has a part in. 246 plays, and one row for the reader of a managed run's log. Of the cases' 105 assertions every one's reason is named by a row but one of usage, a start of `managed_sigint` that names no finalizer | Any host, no device |
+| `amd_list_case_test` | The 22 cases against a stand-in (`AmdListStandIn.py`), a program that plays, stops, is terminated and writes as each of the two does by the role it is given, with a finalizer beside it. 263 plays: every case accepted in both roles (44), and an application that reads its input before its first pair (1); then the stand-in doing one thing wrong at a time, each refused by the case named beside it for the reason named: 198 faults of the program, 12 of the finalizer and a game whose stitched canvas has Program's shape (1); six plays that hold a fault to the cases it has a part in; and a case that is none (1). Five more expectations start no stand-in: the two sets are thirteen cases and nine; the reader of a managed run's log reads it to its end, and where its name is gone too; and a process is found among its parent's children in the kernel's process table, and one that has ended is not. Of the cases' 108 assertions every one's reason is named by a row but one of usage, a start of `managed_sigint` that names no finalizer | Every configuration, no device. Run on x86-64 under ROCm and under CUDA, and once on the Jetson |
 
-The twin met one defect of the cases themselves, once in four runs: the
-reader of a managed run's log looked every 20 ms and not again when the run
-had ended, so a last record written just before the finalizer's end was not
-read, and `managed_sigint` refused a run that had said it. The stand-in ends
-faster than a program does, and no run on the Radeon met it. The reader
-looks once more when the run has ended, and the twin holds that with its
-row.
+**The check.** The unit's code is eight commits on master `576b9d4c3`, the
+commit the unit was written on: the cases, their stand-in, their twin and
+the rules (`d827f6699`); a start of the cases that plays every case it was
+asked for (`78f047e2a`); the reader's last look (`beb9063ac`); four rows of
+the twin and a long limit for its rule (`67f81f36d`); the layers' refusal
+held of both programs alike (`37b023f93`); a managed run's program found in
+the process table, its log read through one descriptor, each of its programs
+held to ending at its interrupt and its archive to a picture for each pair,
+and `source_eos` writing Program's archive (`1f5ca367e`); the application's
+word held before its last record (`2a811498f`); and every entry of the table
+of answers read by a case (`037edc79b`). One Radeon, the 780M; every launch
+on a private copy of the reference game with settings, state, caches, a
+model store and a kernel cache of its own.
 
-**The check.** The branch holds master `576b9d4c3`, the commit the unit was
-written on. The unit's code is five commits: the cases, their stand-in,
-their twin and the rules (`d827f6699`); a start of the cases that plays
-every case it was asked for (`78f047e2a`); the reader's last look
-(`beb9063ac`); four rows of the twin and a long limit for its rule
-(`67f81f36d`); and the layers' refusal held of both programs alike
-(`37b023f93`). One Radeon, the 780M; every launch on a private copy of the
-reference game with settings, state, caches, a model store and a kernel
-cache of its own.
+The branch holds master `56c6faf8f`, which has [unit
+31f](#unit-31f-the-player-scan), by one merge (`b96653dd7`), made by hand
+where three files met. The package's build file, where both units add rules
+at the file's end: master's file as it is, and this unit's block behind it.
+`AGENTS.md`, where both change the one line of the one application's
+paragraph: master's line, with this unit's sentences where they stood. And
+this document, in the order's table, where master rewrote row 31f and this
+unit row 31d, next to each other: each unit's own row. `docs/amd-gpu.md`
+merged by itself. Against master the merged tree differs in the unit's seven
+files, by the lines it differed in before, and the three files of the list
+cases and the two modules they load (`AmdProgramLifecycleTest.py`,
+`AmdPauseCommandCases.py`) are byte for byte what they were at the unit's
+code.
 
-- *The launcher's control, once*, both rules by the build tool at
-  `78f047e2a`: `amd_list_lifecycle_test` passed in 249.7 s, thirteen cases,
-  and `amd_list_outputs_lifecycle_test` in 199.2 s, nine. Every case was
-  accepted at its first play.
-- *The application's cases, once*, at the same commit: `amd_list_one_test`
-  passed in 234.6 s, thirteen cases, and `amd_list_outputs_one_test` in
-  246.4 s, nine. Every case was accepted at its first play, and no line of a
-  case is refused by the start-up.
-- *The two cases whose lines changed after those plays*, `archive_controls`
-  (`37b023f93`) and `managed_sigint` (`beb9063ac`), once more by each
-  program at `37b023f93`, each rule playing the two alone:
-  `amd_list_outputs_lifecycle_test` passed in 58.9 s and
-  `amd_list_outputs_one_test` in 57.3 s, both cases accepted by both
-  programs.
-- *The twin* at `37b023f93`: 246 plays, no failed expectation, from the
-  commit's files in 101 s and as the built rule, run by hand in a container
-  that reaches no GPU, in 104 s.
-- *The kinds* of the ROCm configuration at `37b023f93`
+- *Both programs' cases at the unit's code*, `037edc79b`, each rule once by
+  the build tool, the launcher's two first: `amd_list_lifecycle_test` passed
+  in 196.9 s, thirteen cases, and `amd_list_outputs_lifecycle_test` in 208.5
+  s, nine; `amd_list_one_test` in 207.8 s, thirteen, and
+  `amd_list_outputs_one_test` in 229.8 s, nine. Every case was accepted at
+  its play, and no line of a case is refused by the start-up.
+- *The same cases before*, each once by each program at `78f047e2a` (249.7 s
+  and 199.2 s by the launcher, 234.6 s and 246.4 s by the application), and
+  `archive_controls` and `managed_sigint` once more by each at `37b023f93`
+  (58.9 s and 57.3 s). Against `78f047e2a` the unit's code launches one case
+  otherwise, `source_eos`, which now writes Program's archive. Each case
+  said of its launch what it said there (its status, its last lines, the
+  files at the destination by name, the claim and the paths that changed in
+  the game), but for `source_eos`'s archive and for what the moment decides
+  at a termination: the launcher's words behind `hstream-cli: CANCELLED: `
+  in four cases, and whether the application had said its clip's reason in
+  `clip_drain_abort`.
+- *The twin* at `037edc79b`, 263 plays and no failed expectation each time:
+  on `rocky` from the commit's files in 118 s and as the built rule, run by
+  hand, in 119 s; on the Jetson by `python3` from the commit's files, with
+  no build; and by the build tool under the CUDA build on `monster`, in
+  124.6 s. The first three ran inside a container with no GPU's device
+  files, the fourth in the build tool's own sandbox, as the rule runs.
+- *The kinds* at `037edc79b`. Of the ROCm configuration
   (`scripts/check_target_kinds.py rocm`): 1,566 rules, of which a ROCm build
   has 1,205 and leaves out 361 as NVIDIA-only and none by a constraint of
-  its own; no problem.
-- None of the 73 logs of a launch has a `MIOpen Error` line, no rule left a
-  claim on its game, and no test process was left behind a rule. The account
-  of the launcher's first rule names one process that was ended after it: a
-  shell of the check's own that was watching the test's log.
-
-The 44 plays of the two programs were made at `78f047e2a`. Against it the
-head's cases differ in two places: the reader of a managed run's log looks
-once more at the run's end, and `archive_controls` holds the launcher's
-channel record whole and both programs' refusal of the layers in one line.
-Those two cases are the ones played again; the other twenty read no line
-that changed.
+  its own. Of the CUDA configuration, on `monster`: 1,566 rules, of which a
+  CUDA build has 1,309 and leaves out 256 as AMD-only and one by a
+  constraint of its own. No problem in either.
+- *At the merge*, `b96653dd7`, no launch. The two programs, the finalizer
+  and the unit's five rules build under ROCm. The kinds hold: of the ROCm
+  configuration 1,574 rules, of which a ROCm build has 1,213 and leaves out
+  361 as NVIDIA-only and none by a constraint of its own; of the CUDA
+  configuration, on `monster`, 1,574 rules, of which a CUDA build has 1,310
+  and leaves out 263 as AMD-only and one by a constraint of its own; no
+  problem in either. The twin, 263 plays and no failed expectation each
+  time: on `rocky` from the merged tree's files in 120 s and as the built
+  rule, run by hand, in 121 s, both inside a container with no GPU's device
+  files; and by the build tool under the CUDA build on `monster`, in 124.6
+  s.
+- None of the 136 logs of a launch, 63 of them at the unit's code, has a
+  `MIOpen Error` line. Every case holds that no process of its launch is
+  left. The claims that the application's terminated runs leave are on the
+  cases' own copies of the game, which the cases remove with them.
 
 **The logs.** Each count above is a line of a log of the unit's evidence,
-which is not in the repository: `logs/rule-rocky-c1-1.log` and
-`logs/rule-rocky-c1-2.log` (the launcher's two rules, each with its test's
-own log, `.test.log`, and every launch's, `-launch-CASE-launcher-N.log`),
-`logs/rule-rocky-o1-1.log` and `logs/rule-rocky-o1-2.log` (the
-application's), `logs/rule-rocky-f2-amd_list_outputs_lifecycle_test.log` and
-`logs/rule-rocky-f2-amd_list_outputs_one_test.log` (the two cases again),
-`logs/twin-rocky-f2.log` and `logs/tests-rocky-f2.log` (the twin from the
-commit's files and as the built rule), `logs/kinds-rocky-rocm-f2.log` and
-`logs/kfiles-rocky-f2.txt`.
+which is not in the repository. The four rules at the unit's code:
+`logs/rule-rocky-f3-amd_list_lifecycle_test.log`,
+`logs/rule-rocky-f3-amd_list_outputs_lifecycle_test.log`,
+`logs/rule-rocky-f3-amd_list_one_test.log` and
+`logs/rule-rocky-f3-amd_list_outputs_one_test.log`, each with its test's own
+log, `.test.log`, and every launch's, `-launch-CASE-ROLE-N.log`. The plays
+before: `logs/rule-rocky-c1-1.log` and `logs/rule-rocky-c1-2.log` (the
+launcher's two rules), `logs/rule-rocky-o1-1.log` and
+`logs/rule-rocky-o1-2.log` (the application's),
+`logs/rule-rocky-f2-amd_list_outputs_lifecycle_test.log` and
+`logs/rule-rocky-f2-amd_list_outputs_one_test.log` (the two cases again).
+The twin: `logs/twin-rocky-f3.log` and `logs/tests-rocky-f3.log` (from the
+commit's files and as the built rule), `logs/twin-stubby-j2.log` (the
+Jetson) and `logs/twin-monster-cuda-c1.log` (under CUDA). The kinds:
+`logs/kinds-rocky-rocm-f3.log` and `logs/kinds-monster-cuda-c1.log`; and
+`logs/kfiles-rocky-f3.txt`, each of the unit's files with the rules that
+name it. At the merge: `logs/dev-rocky-g1-build.log` (the build),
+`logs/kinds-rocky-rocm-g1.log` and `logs/kinds-monster-cuda-c2.log`,
+`logs/kfiles-rocky-g1.txt`, `logs/twin-rocky-g1.log`,
+`logs/tests-rocky-g1.log` and `logs/twin-monster-cuda-c2.log`.
 
 **What no check holds.**
 
-- The other Radeon. Each case was played once by each program, on the Radeon
-  780M. The RX 9060 XT played none: the lists whole on both Radeons are
+- The other Radeon. Each case was played by each program on the Radeon 780M
+  alone. The RX 9060 XT played none: the lists whole on both Radeons are
   [unit 32](#unit-32-cutover)'s gate.
 - A termination at another moment. The cases terminate an archive's run at
   its twentieth pair and a clip at its last. None terminates a launch while
@@ -33757,32 +33840,59 @@ commit's files and as the built rule), `logs/kinds-rocky-rocm-f2.log` and
   file stands and has bytes. They do not read it.
 - The launcher's words behind `hstream-cli: CANCELLED: `. They are the
   moment's, and three were seen; the cases hold that the line is there.
+- What a terminated application says. The cases hold that it says no line of
+  the launcher's form, `hstream-cli: CANCELLED: `, and not that it says
+  nothing; its status carries the rest.
+- The application's paused run beyond two seconds. `paused_eof` watches the
+  run for two seconds behind its input's end and then interrupts it. A run
+  with a time limit or a clip's end, as the case's is, is the watchdog's
+  after sixty seconds with no picture out ([unit
+  27](#unit-27-pause-and-commands)); no case of this unit waits for that.
+- `stitched_abort` holds less than the list's own case: the two archives
+  announced and what a termination leaves, and not the panorama's record or
+  the fit of the encoded size before the termination, which `stitched` and
+  `stitched_only` hold of a run that ends in order.
 - An interrupt in a managed run that records, or under a preview.
   `managed_sigint` is one managed run into the 4K copy, with no recording
   and no preview.
-- The commands on a faster card. `archive_controls` sends five commands,
-  each behind the answer before it, into a run of 36 pairs; the application
-  reads a command within the period of its input poll. On the Radeon 780M
-  every answer came. A card that plays the 36 pairs before the pause is
-  taken would leave the later commands unanswered, and the case would say
-  so.
+- A managed run's pairs beyond their number. Of a managed run's log
+  `managed_sigint` reads the pairs' number, the last record and the
+  application's word. It does not hold the pairs' times, and that the run
+  records nothing is held of the launcher's published run alone.
+- The recording's end. `source_eos` and `clip_source_eos` ask the program
+  under test where the recording ends, as the list's harness does: each
+  program is held to its own end, and both said the same one.
+- The commands on a faster card. `archive_controls` sends six commands into
+  a run of 36 pairs (a seek, a reset of the rates, the channel, the layers,
+  a pause and its resume): the seek behind the first pair, each of the
+  others behind the answer before it. The application reads a command within
+  the period of its input poll. On the Radeon 780M every answer came. A card
+  that plays the 36 pairs before the pause is taken would leave the later
+  commands unanswered, and the case would say so.
 - The desktop. The lines are the lifecycle lists', and no case starts the
   desktop.
 
 **Not run, and why.**
 
-- The Radeon RX 9060 XT: the unit's check is one Radeon, each case once by
-  each program.
-- An NVIDIA build, x86-64 or the Jetson's: no source of a program changes,
-  and the one rule such a build takes of the unit's is a Python test. The
-  twin was not run in a CUDA build.
+- The Radeon RX 9060 XT: the unit's check is one Radeon.
+- The cases by the programs as the merged master builds them. Each program
+  played them as master `576b9d4c3` builds it. The merge brings [unit
+  31f](#unit-31f-the-player-scan)'s changes of the sides into the one
+  application, the sinks' side's choice of an instance's sinks among them,
+  which every case with an archive crosses. This unit changes no source of a
+  program, and at the merge its twin, its rules' build and the kinds ran: no
+  case was played against the merged program. The twin on the Jetson was not
+  run again either: its files are the same.
+- A pair by hash of an NVIDIA build, and any build on the Jetson: no source
+  of a program changes, no rule that existed before changes, and no source
+  or script that an earlier rule compiled or ran. What a CUDA build reads of
+  the unit, the build file and the twin, was read on `monster`, and the twin
+  was run on the Jetson by `python3`.
 - The ROCm test set, the package's device-free tests that link the sides,
   the earlier units' case sets by the one application and the package's
   manual hardware tests: the unit changes no file that any of them compiles,
   links, loads or reads. It adds three Python files that no earlier rule
   names, and five rules at the end of the package's build file.
-- The twenty cases that read no changed line were not played again at the
-  head, by either program.
 - Single edits of a program's source: the unit has none. The twin's rows are
   its single edits of the stand-in.
 - The harness's two lists whole, by either program: [unit
@@ -34856,7 +34966,8 @@ out is named by the line it stands after:
 
 **Not done here.** A stitched playback under a window is
 [unit 29b](#unit-29b-stitched-playback-under-a-window)'s; a real window, the
-desktop itself and both lifecycle lists whole are the cutover's and
+desktop itself and both lifecycle lists whole are the cutover's, and the
+lists' cases that no file played by a program's role
 [unit 31d](#unit-31d-both-lifecycle-lists)'s. A turned stitched output and a
 scoreboard in use beside a preview stay refused by the start-up, as
 [unit 25](#unit-25-detector-mask-tracker) and [unit 28](#unit-28-preview)
@@ -35482,7 +35593,8 @@ them the control points' selection on a line that calibrates. The desktop's
 Stitching Experiments with the one application as its runner, which needs
 that solve, is the cutover's, and so is the desktop's check of a cancelled
 scan. The experiment task's GPU stages on a ROCm profile stay refused by the
-task. Both lifecycle lists whole are [unit
+task. Both lifecycle lists whole are the cutover's gate, and the lists'
+cases that no file played by a program's role [unit
 31d](#unit-31d-both-lifecycle-lists)'s.
 
 ### Unit 32: cutover
@@ -35571,7 +35683,7 @@ in the plan needs one.
 At unit 34 the launcher's tests go with it, with one exception. The Python
 lifecycle harness, 4,071 lines, drives a CLI by its records, so it stays.
 Its cases run against the one application from unit 24, each as the gate of
-the unit that delivers it, and both lists run whole at unit 31. A case that
+the unit that delivers it, and both lists run whole at unit 32. A case that
 holds a launcher-only answer is deleted. `docs/amd-gpu.md` loses its sections on the
 two runners and keeps their hardware results. `AGENTS.md` loses its two
 paragraphs on the AMD CLI.
