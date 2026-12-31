@@ -22,6 +22,11 @@
 // have come out are the pictures at the sinks and the batches the stitcher took and does not hand on
 // (CalibrationPairs.h), which a watch at the stitcher's two pads counts from the source's first event on.
 //
+// The graph of a player scan (unit 31f) gets its sources as any other too, and differs in the same two. It
+// says no picture and no end. And the pairs that have come out are the pictures at the sinks and the
+// pictures the scan's gate took out at the detector (GatedPairs.h), by the count the scan begins at the
+// detector's bin once the graph is built, which is found at the source's first event.
+//
 // What the application says that means "nothing can come out now, and that is no stall" (its pipeline is
 // paused, a stage is in a calibration phase or waits for its operator's selection, the process is about to
 // be stopped by its desktop) is kept for each bin as a set of reasons (WaitReasons.h): the source's one wait
@@ -69,6 +74,7 @@
 #include "src/apps/hstream-cli/amd_sides/CalibrationPairs.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ElementError.h"
+#include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
@@ -87,6 +93,7 @@ using hm::application::amd::SayUnsupported;
 using hm::application::amd::Unsupported;
 using hm::application::amd::calibration::Record;
 using hm::application::amd::calibration::StitcherPairs;
+using hm::application::amd::scan::GatedPairs;
 using hm::program::VaStereoSourceElement;
 
 struct Rate {
@@ -120,6 +127,11 @@ struct Kept {
   // event on.
   const HmStitcherBin* stitcher_bin = nullptr;
   std::shared_ptr<StitcherPairs> stitcher;
+  // For a player scan's graph (unit 31f): where its detector's bin is, the context's own, which holds the
+  // bin once the graph is built; and the count the scan began at that bin's two pads (GatedPairs.h), from
+  // the source's first event on.
+  const NvDsPrimaryGieBin* detector_bin = nullptr;
+  std::optional<GatedPairs> gate;
 };
 
 // Asked from the thread that builds or destroys the graph, from the thread that dispatches the bus, and,
@@ -151,20 +163,24 @@ GstClockTime WaitTime(const NvDsSrcParentBin* bin) {
 }
 
 // How many of the pairs the bin's source took have come out, for a graph that prepares a calibration: the
-// pictures at the sinks and the batches the stitcher took and does not hand on. Asked on the source's
-// thread.
+// pictures at the sinks and the batches the stitcher took and does not hand on. And for a player scan's
+// graph: the pictures at the sinks and the pictures the scan's gate took out at the detector. Asked on the
+// source's thread.
 uint64_t PairsOut(const NvDsSrcParentBin* bin) {
   Record record = Record::kPlays;
   std::shared_ptr<StitcherPairs> stitcher;
+  std::optional<GatedPairs> gate;
   {
     std::lock_guard lock(kept_mutex);
     const auto found = kept.find(bin);
     if (found != kept.end()) {
       record = found->second.record;
       stitcher = found->second.stitcher;
+      gate = found->second.gate;
     }
   }
-  return hm::application::amd::calibration::PairsOut(record, hm::application::amd::run::PicturesOut(), stitcher.get());
+  return hm::application::amd::calibration::PairsOut(
+      record, hm::application::amd::run::PicturesOut(), stitcher.get(), gate ? &*gate : nullptr);
 }
 
 // The first event a source sends down its pad, in a graph that prepares a calibration: the graph is built
@@ -188,6 +204,31 @@ GstPadProbeReturn WatchTheStitcher(GstPad*, GstPadProbeInfo*, gpointer data) {
       found->second.stitcher = std::move(watch);
   }
   // A watch that was not kept ends here, with no lock held.
+  return GST_PAD_PROBE_REMOVE;
+}
+
+// The first event a source sends down its pad, in a player scan's graph: the graph is built by then and
+// the scan has begun its count at the detector's bin, which it does where it asks for the graph's elements
+// (ScanGraph.h), before anything flows; and no pair has left the source. The count is kept from here on. A
+// graph whose detector's bin has no count has none to keep: its pictures at the sinks are all that comes
+// out of it. On the source's streaming thread, once.
+GstPadProbeReturn FindTheGate(GstPad*, GstPadProbeInfo*, gpointer data) {
+  const auto* bin = static_cast<const NvDsSrcParentBin*>(data);
+  const NvDsPrimaryGieBin* where = nullptr;
+  {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found != kept.end() && !found->second.gate)
+      where = found->second.detector_bin;
+  }
+  // Asked with no lock held.
+  std::optional<GatedPairs> gate = where ? GatedPairs::Of(where->bin) : std::nullopt;
+  if (gate) {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found != kept.end() && found->second.detector_bin == where && !found->second.gate)
+      found->second.gate = std::move(gate);
+  }
   return GST_PAD_PROBE_REMOVE;
 }
 
@@ -478,8 +519,9 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   settings.operation_timeout = amd->operation_timeout_ns;
   settings.cancellation_poll = amd->cancellation_poll_ns;
   // Which record the graph has (CalibrationRecord.h), by the application's two words at its sinks, the
-  // document's mark of a pass and its reference, and where the launch plays from. A seek's sources are
-  // made in a graph that plays: the application takes a seek in no other.
+  // document's mark of a pass and its reference, and where the launch plays from; and for a graph that
+  // prepares nothing, by whether its pipeline is a player scan's. A seek's sources are made in a graph that
+  // plays: the application takes a seek in no other.
   Record kind = Record::kPlays;
   if (!sought) {
     const auto resolved = hm::application::amd::calibration::RecordOfTheGraphBeingMade(
@@ -491,7 +533,7 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   // The cameras stay open until every pair has come out at the sinks (RunRecord.h), and that wait is
   // measured on the bin's own clock, which stands while the application says nothing can come out. In a
   // graph that prepares a calibration a pair has also come out where the stitcher took it and will not
-  // hand it on.
+  // hand it on, and in a player scan's graph where the scan's gate took it out at the detector.
   if (kind == Record::kPlays)
     settings.pairs_out = [] { return hm::application::amd::run::PicturesOut(); };
   else
@@ -514,8 +556,9 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     return hm::application::amd::run::FirstPair{first->time, first->cameras};
   };
   // At a seek the record's function was let go before the element it named went (ReleaseSources). A graph
-  // that prepares a calibration and is retired for it says neither a picture nor its end. Which record the
-  // graph has is also said for the sides the application asks next of this pipeline (its sinks).
+  // that prepares a calibration and is retired for it says neither a picture nor its end, and neither does
+  // a player scan's. Which record the graph has is also said for the sides the application asks next of
+  // this pipeline (its sinks).
   if (sought) {
     hm::application::amd::run::Sought(std::move(first_pair));
     // A graph that took a seek plays: one that calibrated and was kept has its calibration behind it.
@@ -551,16 +594,24 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     record.pair = pair;
     record.operation = settings.operation_timeout;
     record.record = kind;
-    if (kind != Record::kPlays)
+    if (kind == Record::kPrepares || kind == Record::kKept)
       record.stitcher_bin = &context->pipeline.hmstitcher_bin;
+    if (kind == Record::kScans)
+      record.detector_bin = &context->pipeline.common_elements.primary_gie_bin;
   }
   // The watch of a source this one replaces ends here, with no lock held: it removes its probes.
   unwatched.reset();
   // In a graph that prepares a calibration the stitcher is watched from this source's first event on: the
-  // application builds the stitcher after its sources, and before anything flows.
+  // application builds the stitcher after its sources, and before anything flows. In a player scan's graph
+  // the count at the detector's bin is found there, which the scan begins once the graph is built.
   if (kind != Record::kPlays) {
     if (GstPad* out = gst_element_get_static_pad(made, "src")) {
-      gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, WatchTheStitcher, bin, nullptr);
+      gst_pad_add_probe(
+          out,
+          GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
+          kind == Record::kScans ? FindTheGate : WatchTheStitcher,
+          bin,
+          nullptr);
       gst_object_unref(out);
     }
   }

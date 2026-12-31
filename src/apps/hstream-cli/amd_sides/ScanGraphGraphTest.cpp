@@ -3,10 +3,11 @@
 // stitcher bin (create_hmstitcher_bin), the detector's bin and the mask's bin as AMD's sides build them
 // (ProgramBins.h), the batch demux and a sink that discards, with the scan both applications share attached
 // through the AMD side's adapter (ScanGraph.h). The source is told how many of its pairs have left the graph
-// by the test itself: the pictures at the sink and the pairs the detector's bin took and did not hand on
-// (GatedPairs.h), which is the count a scan's graph needs of the sources' side. No application runs: the
-// test does with a scan what PipelineApp.cpp does, pass by pass, and stops a pass as the application's
-// graceful stop does.
+// by the rule the sources' side asks for a scan's graph (CalibrationRecord.h, PairsOut): the pictures at the
+// sink and the pairs the detector's bin took and did not hand on (GatedPairs.h). The sources' side itself
+// is no part of this graph: how it finds that count at its source's first event is amd_playing_sides_test's,
+// and a launch's. No application runs: the test does with a scan what PipelineApp.cpp does, pass by pass,
+// and stops a pass as the application's graceful stop does.
 //
 // In the same process the AMD launcher's own scan (AmdPlayerFrameScan.cpp, over
 // program/AmdPlayerScanGraph.h) scans the same seconds of the same game. The model cache is asked with the
@@ -89,6 +90,7 @@
 #include "src/apps/hstream-cli/AmdPlayerFrameScan.h"
 #include "src/apps/hstream-cli/PlayerFrameDetectorIdentity.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
 #include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
@@ -391,10 +393,13 @@ struct Stage {
   Stage(const Stage&) = delete;
   Stage& operator=(const Stage&) = delete;
 
-  // How many of the source's pairs have left the graph: the pictures at the sink, and the pairs the
-  // detector's bin took and did not hand on. Asked on the source's thread.
+  // How many of the source's pairs have left the graph, by the sources' side's rule: for a scan's graph the
+  // pictures at the sink and the pairs the detector's bin took and did not hand on, and for the control,
+  // which is asked as a graph that plays, the sink's pictures alone. Asked on the source's thread.
   uint64_t PairsOut() const {
-    return pictures.load() + (counts_the_gate && counted ? counted->NotHandedOn() : 0);
+    using hm::application::amd::calibration::Record;
+    return hm::application::amd::calibration::PairsOut(
+        counts_the_gate ? Record::kScans : Record::kPlays, pictures.load(), nullptr, counted ? &*counted : nullptr);
   }
 
   absl::Status Build(GstClockTime start) {

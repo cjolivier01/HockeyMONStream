@@ -9,6 +9,7 @@
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/utils.h"
 #include "src/apps/hstream-cli/StitchFrameTimePlan.h"
+#include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 
 namespace hm::application::amd::calibration {
 namespace {
@@ -32,8 +33,17 @@ Record RecordOf(const Graph& graph) {
   return made_again ? Record::kPrepares : Record::kKept;
 }
 
-uint64_t PairsOut(Record record, uint64_t pictures, const StitcherPairs* stitcher) {
-  return record == Record::kPlays || !stitcher ? pictures : pictures + stitcher->NotHandedOn();
+uint64_t PairsOut(Record record, uint64_t pictures, const StitcherPairs* stitcher, const scan::GatedPairs* gate) {
+  switch (record) {
+    case Record::kPlays:
+      return pictures;
+    case Record::kPrepares:
+    case Record::kKept:
+      return stitcher ? pictures + stitcher->NotHandedOn() : pictures;
+    case Record::kScans:
+      return gate ? pictures + gate->NotHandedOn() : pictures;
+  }
+  return pictures;
 }
 
 void SinksWereTold(bool paced, bool preparing) {
@@ -45,9 +55,18 @@ absl::StatusOr<Record> RecordOfTheGraphBeingMade(const YAML::Node& document, uin
   Graph graph;
   graph.paced = said_paced.load();
   graph.preparing = said_preparing.load();
-  // A graph that prepares nothing plays whatever its document holds: nothing of it is read.
-  if (!graph.preparing)
+  // A graph that prepares nothing plays whatever else its document holds, but for a player scan's graph,
+  // which is known by its pipeline as the application's shaping of a scan's line leaves it: nothing else of
+  // the document is read.
+  if (!graph.preparing) {
+    try {
+      if (scan::IsAScansPipeline(document["pipeline"]))
+        return Record::kScans;
+    } catch (const std::exception&) {
+      // A document whose pipeline does not read is no scan's.
+    }
     return RecordOf(graph);
+  }
   const auto pass = PreparationPass(document);
   if (!pass.ok())
     return pass.status();

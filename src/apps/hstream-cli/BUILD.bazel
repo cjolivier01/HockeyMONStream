@@ -835,6 +835,7 @@ cc_test(
     srcs = [
         "amd_sides/PlayingSidesTest.cpp",
         "amd_sides/PreviewTestOutput.h",
+        "amd_sides/ScanTestDetector.h",
         "configurator.cpp",
     ] + HSTREAM_AMD_SIDES_TEST_SRCS,
     args = ["$(location configurator.cpp)"],
@@ -4054,7 +4055,7 @@ cc_test(
 cc_test(
     name = "amd_calibration_record_test",
     size = "small",
-    srcs = ["amd_sides/CalibrationRecordTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    srcs = ["amd_sides/CalibrationRecordTest.cpp", "amd_sides/ScanTestDetector.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
     copts = HSTREAM_CLI_COPTS,
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
@@ -4226,19 +4227,17 @@ cc_test(
 )
 
 # What the scan's sides say in words that another file has too, read from both sources: what a launch adds to
-# the detector's own configuration, token by token against the AMD launcher's scan; the reading of one of the
-# mask's ratios, token by token against the builder of the mask's bin; the sentence for a detector that was
-# compiled without the model cache, a string of the launcher's source; and of the start-up's reading of a
-# scan's line, the eight options as entries of both option tables, the three variables both programs take out
-# of a scan's environment, and the sentence both end a scan with whose game needs a calibration. It reads
-# eight files and runs nothing.
+# the detector's own configuration, token by token against the AMD launcher's scan; the sentence for a
+# detector that was compiled without the model cache, a string of the launcher's source; and of the start-up's
+# reading of a scan's line, the eight options as entries of both option tables, the three variables both
+# programs take out of a scan's environment, and the sentence both end a scan with whose game needs a
+# calibration. It reads seven files and runs nothing.
 py_test(
     name = "amd_scan_text_test",
     size = "small",
     srcs = ["amd_sides/ScanTextTest.py"],
     args = [
         "$(location AmdPlayerFrameScan.cpp)",
-        "$(location amd_sides/ProgramBins.cpp)",
         "$(location amd_sides/ScanGraph.cpp)",
         "$(location amd_sides/ScanGraph.h)",
         "$(location amd_sides/ScanLaunch.h)",
@@ -4248,7 +4247,6 @@ py_test(
     ],
     data = [
         "AmdPlayerFrameScan.cpp",
-        "amd_sides/ProgramBins.cpp",
         "amd_sides/ScanGraph.cpp",
         "amd_sides/ScanGraph.h",
         "amd_sides/ScanLaunch.h",

@@ -29,8 +29,9 @@ typedef struct _AppCtx AppCtx;
 //   what was compiled        the compiled program's key in the model cache
 //   the component            the detector's own word
 //   the elements             the pipeline; the detector's ELEMENT, not its bin; the mask's bin; the
-//                            stitcher's canvas limit; the mask's two ratios as its bin's builder read them;
-//                            and that the mask is required, which AMD's reader of a saved mask always does
+//                            stitcher's canvas limit; the mask's two ratios, by the function its bin's
+//                            builder read them with (ProgramBins.h, MaskRatiosOf); and that the mask is
+//                            required, which AMD's reader of a saved mask always does
 //
 // The detector is described by its element because the scan puts its gate at that element's pad `sink`, and
 // the gate has to stand behind the bin's own pad: the pairs the gate drops are counted there (GatedPairs.h),
@@ -56,17 +57,6 @@ using ModelOf = std::function<absl::StatusOr<hm::program::PanoramaInferModel>(Gs
 // model identity (AmdPlayerFrameScan.cpp): two-tile inference's two numbers, or that it is off.
 // amd_scan_text_test holds the statements to the launcher's.
 std::string DetectorSettings(const std::optional<hm::detection::TileInferenceSettings>& tiling);
-
-// The two ratios a detection is tested against the mask with, as the builder of the mask's bin reads them
-// from its section's properties (ProgramBins.cpp, BuildFieldMaskBin): each one's text read as a double and
-// narrowed, the last one named where a name stands twice. The mask's element has no property to ask.
-// amd_scan_text_test holds the reading of one ratio to the builder's. An error where a ratio is not set
-// or is no finite number, in the builder's words.
-struct MaskRatios {
-  float raise_bbox_center_by_height_ratio;
-  float lower_bbox_bottom_by_height_ratio;
-};
-absl::StatusOr<MaskRatios> MaskRatiosOf(const NvDsDsFieldMaskConfig& config);
 
 // The sentence the AMD launcher's scan ends a launch with whose detector was compiled without the model
 // cache (AmdPlayerFrameScan.cpp); amd_scan_text_test holds it to the launcher's text.

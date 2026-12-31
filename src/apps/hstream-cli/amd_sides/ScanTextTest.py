@@ -2,8 +2,7 @@
 """What the one application's AMD sides say of a player scan in words that are written elsewhere too.
 
 The scan's graph (amd_sides/ScanGraph.cpp) gives the detector's model identity what a launch adds to the
-detector's own configuration in the words the AMD launcher's scan gives it (AmdPlayerFrameScan.cpp), reads
-each of the mask's two ratios as the builder of the mask's bin reads it (amd_sides/ProgramBins.cpp), and
+detector's own configuration in the words the AMD launcher's scan gives it (AmdPlayerFrameScan.cpp), and
 refuses a detector that was compiled without the model cache in the launcher's sentence
 (amd_sides/ScanGraph.h). The start-up's reading of a scan's line (amd_sides/ScanLaunch.h) names the options
 both option tables take for a scan and for a materialization (PipelineApp.cpp, AmdPipelineOptions.cpp), the
@@ -12,8 +11,8 @@ the sentence both end a scan with whose game needs a calibration first. None of 
 from the file that has it, so this test reads both and fails when they part: the statements token by token,
 each sentence as a string of the other source, each option's name as an entry of both tables.
 
-Arguments: AmdPlayerFrameScan.cpp, amd_sides/ProgramBins.cpp, amd_sides/ScanGraph.cpp, amd_sides/ScanGraph.h,
-amd_sides/ScanLaunch.h, PipelineApp.cpp, AmdPipelineApp.cpp, AmdPipelineOptions.cpp.
+Arguments: AmdPlayerFrameScan.cpp, amd_sides/ScanGraph.cpp, amd_sides/ScanGraph.h, amd_sides/ScanLaunch.h,
+PipelineApp.cpp, AmdPipelineApp.cpp, AmdPipelineOptions.cpp.
 """
 import re
 import sys
@@ -73,11 +72,10 @@ def constants(header, name):
     return re.findall(r'"((?:\\.|[^"\\\n])*)"', found[1]) if found else None
 
 
-def main(launcher_file, bins_file, graph_file, header_file, launch_file, application_file, launchers_main_file,
-         options_file):
-    launcher, bins, graph, header, launch, application, launchers_main, options = (
+def main(launcher_file, graph_file, header_file, launch_file, application_file, launchers_main_file, options_file):
+    launcher, graph, header, launch, application, launchers_main, options = (
         open(name, encoding="utf-8").read() for name in (
-            launcher_file, bins_file, graph_file, header_file, launch_file, application_file, launchers_main_file,
+            launcher_file, graph_file, header_file, launch_file, application_file, launchers_main_file,
             options_file))
 
     # What a launch adds to the detector's own configuration: the launcher's statements, which read its
@@ -100,20 +98,6 @@ def main(launcher_file, bins_file, graph_file, header_file, launch_file, applica
         expect(code(launcher).count("std::ostringstream detector_settings;") == 1 and
                code(launcher).count("detector_settings.str()") == 1,
                "the launcher writes those settings once, and gives them to its graph once")
-
-    # One of the mask's two ratios, as the builder of the mask's bin reads it.
-    opening = "absl::StatusOr<float> Ratio(const hm::gst::PluginProperty& property) {"
-    theirs, ours = block(code(bins), opening), block(code(graph), opening)
-    expect(theirs is not None and ours is not None, "the builder and the scan's graph each read a ratio")
-    if theirs is not None and ours is not None:
-        expect(" ".join(ours) == " ".join(theirs),
-               "the scan's graph reads a ratio as the builder does:\n  the graph: %s\n   builder: %s" % (
-                   " ".join(ours), " ".join(theirs)))
-        expect(len(theirs) > 60 and "strtod" in theirs and "isfinite" in theirs,
-               "the builder's reading is the one read: %s" % " ".join(theirs))
-    # And the two names it is asked for are the builder's.
-    for name in ("raise-bbox-center-by-height-ratio", "lower-bbox-bottom-by-height-ratio"):
-        expect(name in literals(bins) and name in literals(graph), "both name the ratio %s" % name)
 
     # A detector compiled without the model cache, in the launcher's sentence.
     said = dict(re.findall(r'inline constexpr char (kScan\w+)\[\] =\s*((?:"(?:\\.|[^"\\\n])*"\s*)+);', code(header)))
@@ -170,9 +154,8 @@ def main(launcher_file, bins_file, graph_file, header_file, launch_file, applica
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 9:
-        print("usage: ScanTextTest.py AmdPlayerFrameScan.cpp amd_sides/ProgramBins.cpp amd_sides/ScanGraph.cpp "
-              "amd_sides/ScanGraph.h amd_sides/ScanLaunch.h PipelineApp.cpp AmdPipelineApp.cpp "
-              "AmdPipelineOptions.cpp")
+    if len(sys.argv) != 8:
+        print("usage: ScanTextTest.py AmdPlayerFrameScan.cpp amd_sides/ScanGraph.cpp amd_sides/ScanGraph.h "
+              "amd_sides/ScanLaunch.h PipelineApp.cpp AmdPipelineApp.cpp AmdPipelineOptions.cpp")
         sys.exit(2)
     sys.exit(main(*sys.argv[1:]))

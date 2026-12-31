@@ -32,6 +32,7 @@
 #include "src/apps/hstream-cli/PlayerFrameDetectorIdentity.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
 #include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
+#include "src/apps/hstream-cli/amd_sides/ProgramBins.h"
 #include "src/apps/hstream-cli/amd_sides/ScanGraph.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -381,11 +382,13 @@ void TestTheSettingsWords() {
   }
 }
 
+// The mask's two ratios, by the one function the builder of the mask's bin reads them with and the scan's
+// graph says them by (ProgramBins.h).
 void TestTheMasksRatios() {
   const auto ratios = [](const hm::gst::PluginProperties& properties) {
     NvDsDsFieldMaskConfig config{};
     config.plugin_properties = properties;
-    return scan::MaskRatiosOf(config);
+    return hm::application::amd::MaskRatiosOf(config);
   };
   const char kRaise[] = "raise-bbox-center-by-height-ratio";
   const char kLower[] = "lower-bbox-bottom-by-height-ratio";
@@ -443,6 +446,20 @@ void TestTheMasksRatios() {
     Expect(
         Is(read.status(), absl::StatusCode::kInvalidArgument, row.refusal),
         std::string(row.what) + ": " + read.status().ToString());
+  }
+  // Any other property is the builder's to refuse by its name, where it stands among the others: a bin
+  // that was built has none, so the scan's graph of a built pipeline never says this.
+  for (const hm::gst::PluginProperties& properties : std::vector<hm::gst::PluginProperties>{
+           {{kRaise, "0.25"}, {kLower, "0.5"}, {"draw", "1"}},
+           {{"draw", "1"}, {kRaise, "x"}, {kLower, "0.5"}},
+           {{"draw", "1"}}}) {
+    const auto read = ratios(properties);
+    Expect(
+        Is(read.status(),
+           absl::StatusCode::kUnimplemented,
+           "The AMD application does not yet support the field mask's property draw "
+           "(create_dsfieldmask_bin)"),
+        "another property of the mask's section is refused by its name: " + read.status().ToString());
   }
 }
 

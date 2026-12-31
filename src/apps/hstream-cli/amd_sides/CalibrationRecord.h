@@ -4,6 +4,7 @@
 
 #include "absl/status/statusor.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationPairs.h"
+#include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
 #include "yaml-cpp/yaml.h"
 
 // What the run's record (RunRecord.h) says of a graph that prepares a stitching calibration.
@@ -39,6 +40,19 @@
 // a graph that calibrates nothing it is the pictures alone, as it was: a stitcher that loses a batch there
 // still ends the run by the source's name.
 // docs/gpu-backend-one-application-plan.md, unit 30a.
+//
+// A FOURTH KIND calibrates nothing and is no playback either: the graph of Stitching Experiments' player
+// scan (ScanLaunch.h), the stitched panorama with the detector on every picture and the game's saved rink
+// mask, into one sink that discards. The AMD launcher's scan says neither of its two records, and neither
+// does this: a scan's pictures are counted and none is said, and its end is not said. And the scan drops
+// every stitched picture that is no sample where the detector would take it (PlayerFrameScan.cpp), most of
+// its pairs and every pair behind its last sample: for a scan's graph the source's count of the pairs that
+// have come out is the pictures at the sinks and the pictures that gate took out, counted at the detector's
+// bin as each is given to it (GatedPairs.h). Which graph is a scan's no seam says either: it is read from
+// the pipeline of the graph's resolved document as the application's own shaping of a scan's line leaves it
+// (scan::IsAScansPipeline), of a graph that prepares no calibration, which a scan's never does: the
+// application ends a scan of a game it would have to calibrate before it makes a graph.
+// docs/gpu-backend-one-application-plan.md, unit 31f.
 namespace hm::application::amd::calibration {
 
 // What a graph's pictures are to the run's record.
@@ -50,6 +64,9 @@ enum class Record {
   kPrepares,
   // The graph calibrates and goes on playing: as kPlays, from the stitcher's first output on.
   kKept,
+  // The graph is a player scan's: its pictures are counted and none is said, its end is not said, and the
+  // pictures the scan's gate took out at the detector have come out too.
+  kScans,
 };
 
 // How the application made a graph, as far as its record goes.
@@ -71,16 +88,23 @@ Record RecordOf(const Graph& graph);
 
 // Whether a picture at the graph's sinks is said, and whether the graph's end is.
 constexpr bool SaysPictures(Record record) {
-  return record != Record::kPrepares;
+  return record != Record::kPrepares && record != Record::kScans;
 }
 constexpr bool SaysTheEnd(Record record) {
-  return record != Record::kPrepares;
+  return record != Record::kPrepares && record != Record::kScans;
 }
 
 // How many of the pairs a graph's source took have come out: the pictures at its sinks, and for a graph
 // that prepares a calibration, kept or not, the batches its stitcher will not hand on. `stitcher` may be
-// null: a graph whose stitcher is not watched has its pictures alone.
-uint64_t PairsOut(Record record, uint64_t pictures, const StitcherPairs* stitcher);
+// null: a graph whose stitcher is not watched has its pictures alone. For a scan's graph, the pictures at
+// its sinks and the pictures the scan's gate took out, by the count begun at its detector's bin; `gate`
+// may be null: a scan's graph whose count was not begun has its pictures alone. Each count is its own
+// kind's: a scan's stitcher hands on every batch and is not asked, and no other graph has a gate.
+uint64_t PairsOut(
+    Record record,
+    uint64_t pictures,
+    const StitcherPairs* stitcher,
+    const scan::GatedPairs* gate = nullptr);
 
 // The application's two words at the sinks of the graph it makes next (set_render_playback_realtime: its
 // playback is paced, and it prepares a calibration), as the sinks' side was last told them. The application
@@ -92,7 +116,8 @@ void SinksWereTold(bool paced, bool preparing);
 // words last said at the sinks, by the pass's mark and the reference of the graph's resolved document, and
 // by where the launch plays from, `start_ns`, which the application writes for the stitcher of every graph
 // it makes (`calibration-playback-start-ns`). An error where the document's mark or its reference does
-// not read.
+// not read. A graph that prepares nothing is a scan's where the document's pipeline is one as the
+// application's shaping of a scan's line leaves it, and plays where it is any other.
 absl::StatusOr<Record> RecordOfTheGraphBeingMade(const YAML::Node& document, uint64_t start_ns);
 
 // The record of the graph the application is making or running, as the sources' side said it when it began

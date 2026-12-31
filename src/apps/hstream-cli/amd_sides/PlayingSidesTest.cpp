@@ -48,11 +48,13 @@
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/StitchingCalibrationMode.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/BenchmarkLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
+#include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
 #include "src/apps/hstream-cli/amd_sides/LauncherStitcher.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
@@ -62,6 +64,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
+#include "src/apps/hstream-cli/amd_sides/ScanTestDetector.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -598,6 +601,177 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
         "The cameras' source could not be made: stitching.stitch_frame_time must be a scalar HH:MM:SS or "
         "HH:MM:SS.mmm value (create_multi_source_bin)\n");
     set_render_playback_realtime(FALSE, FALSE);
+  }
+  // A player scan's graph (unit 31f): the graph of a launch that prepares nothing and whose pipeline is a
+  // scan's, as the application's own shaping of a scan's line leaves the context's document. Its sources are
+  // made as any other's. Its pictures are counted and none is said. And the source's own count of the pairs
+  // that are out has the pictures the scan's gate took out at the detector, from the source's first event on.
+  {
+    using hm::application::amd::calibration::Record;
+    namespace scan = hm::application::amd::scan;
+    set_render_playback_realtime(FALSE, FALSE);
+    // The pipeline of a context's document as a structural file gives Program's: the stitcher and each of
+    // Program's stages on, a sink that writes an archive and one that discards.
+    const auto programs = [](HmApp& app) {
+      YAML::Node pipeline = YAML::Node(app.configurator().config())["pipeline"];
+      for (const char* stage :
+           {"hmstitcher", "primary-gie", "ds-fieldmask", "tracker", "ds-playtracker", "hmplaycropper"})
+        pipeline[stage]["enable"] = 1;
+      pipeline["sink0"] = YAML::Load("{enable: 1, type: 4}");
+      pipeline["sink1"] = YAML::Load("{enable: 1, type: 1}");
+      return pipeline;
+    };
+    // The application's own shaping of a scan's line, on the context's document.
+    const auto scans = [&](HmApp& app) {
+      YAML::Node pipeline = programs(app);
+      hm::pipeline_internal::configure_stitching_player_scan_pipeline(pipeline);
+      return pipeline;
+    };
+    const auto made = [&](const std::string& what, const std::function<void(HmApp&)>& shape, Record record) {
+      const auto context = Context(games, "refused", chapters);
+      application.stage_contexts[0] = {context};
+      shape(*context);
+      NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+      SilentButForTheMux(what, [&] {
+        Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
+      });
+      Expect(hm::application::amd::calibration::RecordOfTheGraph() == record, what + ": the record the sides are told");
+      const std::string said = Written(STDOUT_FILENO, [] { hm::application::amd::run::PictureOut(0); });
+      Expect(
+          said ==
+              (hm::application::amd::calibration::SaysPictures(record) ? "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n"
+                                                                       : ""),
+          what + ": a picture's record: " + said);
+      Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
+      application.stage_contexts[0].clear();
+    };
+    made("Program's pipeline", [&](HmApp& app) { programs(app); }, Record::kPlays);
+    made("a scan's pipeline, by the application's own shaping", [&](HmApp& app) { scans(app); }, Record::kScans);
+    // The mark is the document's, whoever wrote it: Program's stages with the tracker, the play tracker and
+    // the cropper off, the mask required and one sink that discards are a scan's to the sides. No line the
+    // start-up opens comes to that but a scan's: the AMD launcher's admission refuses Program without one of
+    // its stages, and the start-up asks it (TheLaunchTheStartUpOpens has the row).
+    made(
+        "the same marks, written by hand",
+        [&](HmApp& app) {
+          YAML::Node pipeline = programs(app);
+          for (const char* stage : {"tracker", "ds-playtracker", "hmplaycropper"})
+            pipeline[stage]["enable"] = 0;
+          pipeline["ds-fieldmask"]["require-existing-mask"] = 1;
+          pipeline["sink0"]["enable"] = 0;
+        },
+        Record::kScans);
+    made(
+        "a scan's pipeline with the tracker on again",
+        [&](HmApp& app) { scans(app)["tracker"]["enable"] = 1; },
+        Record::kPlays);
+    made(
+        "a scan's pipeline whose mask does not require the saved one",
+        [&](HmApp& app) { scans(app)["ds-fieldmask"]["require-existing-mask"] = 0; },
+        Record::kPlays);
+    // A graph that prepares a calibration is none of a scan's, whatever its pipeline: the application ends a
+    // scan of a game it would have to calibrate before it makes a graph.
+    set_render_playback_realtime(FALSE, TRUE);
+    made("a scan's pipeline in a graph that prepares a calibration", [&](HmApp& app) { scans(app); }, Record::kKept);
+    set_render_playback_realtime(FALSE, FALSE);
+
+    // The wiring of a scan's graph, with a stand-in for its detector's bin: the scan begins its count at the
+    // bin once the graph is built, the source's first event finds it there, and the source's own count of the
+    // pairs that are out then has the pictures the gate took out, each from the return of the push that gave
+    // the bin the picture. A sample, which the bin hands on, is out where it is a picture at the sinks.
+    {
+      const std::string what = "a scan's graph, with a stand-in detector";
+      const auto context = Context(games, "refused", chapters);
+      application.stage_contexts[0] = {context};
+      scans(*context);
+      scan::StandInDetector detector("stand-in-pictures");
+      context->pipeline.common_elements.primary_gie_bin.bin = detector.bin;
+      NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+      SilentButForTheMux(what, [&] {
+        Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
+      });
+      Expect(hm::application::amd::calibration::RecordOfTheGraph() == Record::kScans, what + ": the graph is a scan's");
+      GstElement* source = hm::sources::Element(&bin);
+      const auto* settings = source ? VaStereoSourceElement::Settings(source) : nullptr;
+      Expect(settings && settings->pairs_out, what + ": the source counts the pairs that are out");
+      if (settings && settings->pairs_out) {
+        const uint64_t before = settings->pairs_out();
+        // The scan's own step, where it asks for the graph's elements: the count begins at the bin.
+        const auto gate = scan::GatedPairs::Begin(detector.bin);
+        Expect(gate.ok(), what + ": the count begins at the detector's bin: " + gate.status().ToString());
+        detector.Begin();
+        // Before the source's first event the source has not found the count: a picture the gate takes out
+        // is counted at the bin, and is not out to the source yet.
+        detector.Give(0, false);
+        Expect(
+            gate.ok() && gate->NotHandedOn() == 1 && settings->pairs_out() == before,
+            what + ": before the source's first event the count is not the source's");
+        // The source's first event down its pad, as its own thread sends one: the count is found, with what
+        // it holds.
+        GstPad* pad = gst_element_get_static_pad(source, "src");
+        Expect(pad != nullptr, what + ": the source has its pad");
+        if (pad) {
+          gst_pad_set_active(pad, TRUE);
+          gst_pad_push_event(pad, gst_event_new_stream_start("stand-in"));
+          Expect(
+              settings->pairs_out() == before + 1,
+              what + ": the picture the gate took out is out: " + std::to_string(settings->pairs_out() - before));
+          detector.Give(1 * GST_SECOND, false);
+          detector.Give(2 * GST_SECOND, false);
+          Expect(
+              settings->pairs_out() == before + 3,
+              what + ": each picture the gate takes out is out when its push returns: " +
+                  std::to_string(settings->pairs_out() - before));
+          // A sample is handed on: it is not out at the detector.
+          detector.Give(3 * GST_SECOND, true);
+          Expect(
+              gate.ok() && gate->HandedOn() == 1 && settings->pairs_out() == before + 3,
+              what + ": a sample the bin hands on is not out there: " + std::to_string(settings->pairs_out() - before));
+          // It is out as a picture at the sinks, which is counted and not said.
+          const std::string said = Written(STDOUT_FILENO, [] { hm::application::amd::run::PictureOut(0); });
+          Expect(
+              said.empty() && settings->pairs_out() == before + 4,
+              what + ": and is out as a picture at the sinks, with nothing said: " + said);
+          gst_pad_set_active(pad, FALSE);
+          gst_object_unref(pad);
+        }
+      }
+      Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
+      context->pipeline.common_elements.primary_gie_bin.bin = nullptr;
+      application.stage_contexts[0].clear();
+    }
+    // A scan's graph whose detector's bin has no count: nothing is added to the pictures at its sinks,
+    // whatever the bin lets go. No scan leaves one so: it begins the count before anything flows.
+    {
+      const std::string what = "a scan's graph whose count was not begun";
+      const auto context = Context(games, "refused", chapters);
+      application.stage_contexts[0] = {context};
+      scans(*context);
+      scan::StandInDetector detector("stand-in-uncounted");
+      context->pipeline.common_elements.primary_gie_bin.bin = detector.bin;
+      NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+      SilentButForTheMux(what, [&] {
+        Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
+      });
+      GstElement* source = hm::sources::Element(&bin);
+      const auto* settings = source ? VaStereoSourceElement::Settings(source) : nullptr;
+      GstPad* pad = source ? gst_element_get_static_pad(source, "src") : nullptr;
+      Expect(settings && settings->pairs_out && pad, what + ": the source counts the pairs that are out");
+      if (settings && settings->pairs_out && pad) {
+        const uint64_t before = settings->pairs_out();
+        detector.Begin();
+        gst_pad_set_active(pad, TRUE);
+        gst_pad_push_event(pad, gst_event_new_stream_start("stand-in"));
+        detector.Give(0, false);
+        Expect(settings->pairs_out() == before, what + ": a picture its bin lets go is not out");
+        gst_pad_set_active(pad, FALSE);
+      }
+      if (pad)
+        gst_object_unref(pad);
+      Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
+      context->pipeline.common_elements.primary_gie_bin.bin = nullptr;
+      application.stage_contexts[0].clear();
+    }
   }
   const std::string could_not = "The cameras' source could not be made: ";
   refused(
@@ -1959,6 +2133,24 @@ void TheSinks() {
       if (discards.bin)
         gst_object_unref(gst_object_ref_sink(discards.bin));
     }
+    calibration::GraphBegan(calibration::Record::kPlays);
+  }
+  // A player scan's graph discards too (unit 31f): an archive or a render sink on it is refused in the
+  // scan's own words, and a sink that discards is made on it as on a graph that plays.
+  {
+    namespace calibration = hm::application::amd::calibration;
+    calibration::GraphBegan(calibration::Record::kScans);
+    for (const NvDsSinkType type : {NV_DS_SINK_ENCODE_FILE, NV_DS_SINK_RENDER_EGL}) {
+      auto file = sinks;
+      file[1].type = type;
+      refused(file, 0, "an archive or a preview on a player scan's graph");
+    }
+    NvDsSinkBin discards{};
+    Silent("a sink that discards on a player scan's graph", [&] {
+      Expect(create_sink_bin(sinks.size(), sinks.data(), &discards, 0), "the bin is made on a player scan's graph");
+    });
+    if (discards.bin)
+      gst_object_unref(gst_object_ref_sink(discards.bin));
     calibration::GraphBegan(calibration::Record::kPlays);
   }
   auto two = sinks;
@@ -6330,6 +6522,83 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   opened(playback, "the complete game once more");
 }
 
+// ---- The player scan's lines (unit 31f) ----
+
+// The saved game as Program plays it: its calibration complete under an owner, its rink mask with the frame
+// the mask was made from, a record of its maps that reads, and its scoreboard switched off; and `more`
+// settings of its own.
+void WriteMaskedGame(const fs::path& game, const std::string& more = "") {
+  WriteGame(
+      game,
+      std::string(kCompleteSettings) +
+          "    rink_mask_status: complete\n"
+          "rink:\n" +
+          std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" + more);
+  std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+  std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+      << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+         "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+         "max-canvas-dimension-applied=0\n";
+}
+
+// What the start-up makes of the lines of Stitching Experiments' player scan, and of the lines a side could
+// take for one. Asked after TheLaunchTheStartUpOpens, in the environment it leaves.
+void ThePlayerScansLines(const fs::path& games) {
+  const fs::path game = games / "saved";
+  const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+  const auto with = [](std::vector<std::string> line, const std::vector<std::string>& more) {
+    line.insert(line.end(), more.begin(), more.end());
+    return line;
+  };
+  const auto opened = [&](const std::vector<std::string>& line, const std::string& why) {
+    std::optional<int> finished = 1;
+    Silent(why, [&] { finished = Start(line); });
+    Expect(!finished, why + ": the launch goes on");
+  };
+  const auto refused_for = [&](const std::vector<std::string>& line, const std::string& words, const std::string& why) {
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(said == Refusal("hm::application::StartUp", words.c_str()), why + ": " + said);
+  };
+
+  // HOW A SIDE KNOWS A SCAN'S GRAPH, AND THAT NO OTHER LINE COMES TO ONE. The sides take a graph for a
+  // scan's by its pipeline (the detector and the mask on, the mask required, neither the tracker, the play
+  // tracker nor the cropper, one sink that discards: WhatTheBuilderRefuses has the rows), and such a graph
+  // says neither of the run's records. Program's line is the one line that has the detector and the mask
+  // on, and the start-up opens it only with each of Program's stages: the AMD launcher's admission, which
+  // it asks, wants every one of them, whichever layer switched one off. So no line of Program's comes to
+  // the mark, by its options or by the game's own settings; and the mask's own key by itself is no scan.
+  WriteMaskedGame(game);
+  opened(program, "Program of a game that has its mask");
+  const std::string admission = "what the AMD launcher's admission refuses: AMD Program currently requires ";
+  const std::vector<std::string> marks{
+      "--options=pipeline.tracker.enable=0",
+      "--options=pipeline.ds-playtracker.enable=0",
+      "--options=pipeline.hmplaycropper.enable=0",
+      "--options=pipeline.ds-fieldmask.require-existing-mask=1"};
+  refused_for(with(program, marks), admission + "pipeline.tracker.enable=1", "Program's line with a scan's marks");
+  for (const char* stage : {"tracker", "ds-playtracker", "hmplaycropper"})
+    refused_for(
+        with(program, {std::string("--options=pipeline.") + stage + ".enable=0"}),
+        admission + "pipeline." + stage + ".enable=1",
+        std::string("Program's line without its ") + stage);
+  opened(
+      with(program, {"--options=pipeline.ds-fieldmask.require-existing-mask=1"}),
+      "Program's line that requires the saved mask, with each of its stages");
+  WriteMaskedGame(
+      game,
+      "pipeline:\n"
+      "  tracker: {enable: 0}\n"
+      "  ds-playtracker: {enable: 0}\n"
+      "  hmplaycropper: {enable: 0}\n"
+      "  ds-fieldmask: {require-existing-mask: 1}\n");
+  refused_for(
+      program, admission + "pipeline.tracker.enable=1", "Program of a game whose own settings hold a scan's marks");
+  WriteMaskedGame(game);
+  opened(program, "and of the same game without them");
+}
+
 // The arithmetic the offsets are read back by is the configurator's own: the statement stands in its
 // source as media/CutFrameOffset.h writes it. A change of the one is then a change of the other.
 void TheConfiguratorsCut(const char* source) {
@@ -6516,6 +6785,8 @@ int main(int argc, char** argv) {
   TheCommandBytes();
   // Last: a launch that goes on changes what a converter's name answers for the rest of the process.
   TheLaunchTheStartUpOpens(games);
+  // The player scan's lines (unit 31f), in the environment those rows leave.
+  ThePlayerScansLines(games);
   // And after it: from here on the process is a detection benchmark's launch.
   TheDeviceRecordOfABenchmark(games, chapters);
   std::error_code ignored;
