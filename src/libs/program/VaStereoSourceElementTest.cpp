@@ -1,6 +1,7 @@
 // The stereo source element (VaStereoSourceElement.h), as far as it goes without a device: what it is
-// made from and refuses, what it answers before it starts, and that an element that never started is
-// finished, interrupted and dropped at once. What it plays is va_stereo_source_element_graph_test's.
+// made from and refuses, what it answers before it starts, that an element that never started is
+// finished, interrupted and dropped at once, and what an element that never ran leaves, takes and gives
+// back of a lent reader. What it plays, and a reader that is lent, is va_stereo_source_element_graph_test's.
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 
 #include <chrono>
@@ -10,6 +11,7 @@
 #include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
 
 namespace {
+using hm::program::VaStereoLentReader;
 using hm::program::VaStereoPairLimit;
 using hm::program::VaStereoSourceElement;
 using hm::program::VaStereoSourceSettings;
@@ -283,6 +285,53 @@ void TestOtherElements() {
       "and answers that nothing holds it");
   gst_object_unref(other);
 }
+
+// A lent reader without a device: no reader can be made here, so what is lent is told by what it was made
+// from. The reader's own way from one element to the next is the graph test's.
+void TestALentReader() {
+  auto made = VaStereoSourceElement::Create(Settings());
+  Expect(made.ok(), "a source to give a reader to: " + made.status().ToString());
+  if (!made.ok())
+    return;
+  GstElement* element = *made;
+  gst_object_ref_sink(element);
+  GstElement* other = gst_bin_new("multi_src_bin");
+  gst_object_ref_sink(other);
+  // Nothing is taken from an element that never ran, from another bin or from nothing.
+  Expect(!VaStereoSourceElement::TakeReader(element), "an element that never ran left no reader");
+  Expect(
+      !VaStereoSourceElement::TakeReader(other) && !VaStereoSourceElement::TakeReader(nullptr),
+      "another bin leaves no reader");
+  Expect(
+      !VaStereoSourceElement::UsedGivenReader(element) && !VaStereoSourceElement::UsedGivenReader(other) &&
+          !VaStereoSourceElement::UsedGivenReader(nullptr),
+      "nothing has used a reader it was given");
+  // What is given to another bin, or to nothing, comes back as it was.
+  VaStereoLentReader lent;
+  lent.config.frame_offsets = {1.5, 0};
+  auto back = VaStereoSourceElement::GiveReader(other, std::move(lent));
+  Expect(back && back->config.frame_offsets[0] == 1.5, "a reader given to another bin comes back");
+  if (back)
+    back = VaStereoSourceElement::GiveReader(nullptr, std::move(*back));
+  Expect(back && back->config.frame_offsets[0] == 1.5, "a reader given to nothing comes back");
+  // An element that has not started takes it: it is its thread's from then on, and is not what the
+  // thread leaves.
+  if (back)
+    Expect(
+        !VaStereoSourceElement::GiveReader(element, std::move(*back)),
+        "an element that has not started takes what it is given");
+  Expect(!VaStereoSourceElement::TakeReader(element), "what an element was given is not what its thread left");
+  Expect(!VaStereoSourceElement::UsedGivenReader(element), "and nothing has used it before a thread runs");
+  // A second one takes the first one's place.
+  VaStereoLentReader second;
+  second.config.frame_offsets = {2.5, 0};
+  Expect(!VaStereoSourceElement::GiveReader(element, std::move(second)), "a second reader in the first one's place");
+  // Dropped before it starts, the element lets go of what it was given, at once.
+  Expect(
+      Milliseconds([&] { gst_object_unref(element); }) < 2000,
+      "an element that was given a reader and never started is dropped at once");
+  gst_object_unref(other);
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -301,6 +350,7 @@ int main(int argc, char** argv) {
   TestMade();
   TestRefused();
   TestOtherElements();
+  TestALentReader();
   gst_object_unref(plugin);
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

@@ -3,9 +3,11 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
+#include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 #include "hstream/src/libs/program/VaStereoSourceBin.h"
 
 namespace hm::program {
@@ -66,15 +68,34 @@ enum class VaStereoPairLimit {
   kDelivered,
 };
 
+// A reader that goes from one stereo source to the source that follows it: both cameras as they were
+// opened (their chapters' headers read, their decoders made, a chapter open each), with what they were
+// opened from. A reader that is lent is placed anew before it is read.
+struct VaStereoLentReader {
+  std::unique_ptr<gpu::VaStereoVideo> reader;
+  // What the reader was made from; every value nought where there is no reader.
+  gpu::VaStereoVideoConfig config{};
+};
+
 // A stereo source for a pipeline that drives its elements: one element, a bin over VaStereoSourceBin,
 // that reads its two cameras on a thread of its own from the moment it is started. VaStereoGraphSource
 // is the same chain for an owner that reads the cameras itself.
 //
 // The element's pad `src` carries the lossless batch of two packed surfaces. A thread of the element owns
-// the reader, as VaStereoVideo asks: it makes the reader, positions it, hands the chain one pair after
-// another for as long as the chain has room, and destroys the reader before it ends. It starts when the
-// element goes from READY to PAUSED, where the chain's own elements start, and is interrupted and joined
-// when the element goes back to READY. An element plays once: the chain's inputs are fresh only once.
+// the reader while it is at work, as VaStereoVideo asks: it makes the reader, or takes the one the element
+// was given, positions it, and hands the chain one pair after another for as long as the chain has room.
+// It starts when the element goes from READY to PAUSED, where the chain's own elements start, and is
+// interrupted and joined when the element goes back to READY. An element plays once: the chain's inputs
+// are fresh only once.
+//
+// The reader outlives the element where it can. Opening the cameras is most of what a new source costs
+// (every chapter's header, two decoders), and a pipeline that replaces its source, at a seek or when it is
+// made again, opens the same cameras. So a thread that ends in order, or by its owner's interruption,
+// leaves its reader with the element, whole and at worst unplaced, for the owner to take (TakeReader) and
+// to give to the source that follows (GiveReader). A thread that failed, with its reader or with its
+// chain, destroys the reader before it ends: such a reader is retired or was never placed. A reader that
+// nobody takes ends with the element. One user at a time: the thread that left a reader has ended, and
+// the thread that is given one has not started.
 //
 // The stream ends in one of three ways. At the recording's end the source ends it. A source that was
 // given a number of pairs takes that many and then waits: it queues no end, and its owner finishes it.
@@ -158,6 +179,24 @@ class VaStereoSourceElement {
   static std::optional<GstClockTime> FirstPairTime(GstElement* element);
   // How many pairs have been taken.
   static uint64_t Pairs(GstElement* element);
+
+  // The reader the element's thread left when it ended in order or by an interruption, once. Nothing while
+  // the thread is at work; for an element whose thread made no reader, failed, or never ran; for one whose
+  // reader was taken; and for an element that is no stereo source. Any thread.
+  static std::optional<VaStereoLentReader> TakeReader(GstElement* element);
+  // Gives the element a reader to use in the place of one of its own, before it starts. Its thread uses
+  // the reader where the reader's cameras and settings are the element's own (the chapters, the frame
+  // offsets, each decoder's settings) and the reader takes the element's place, and then only places it.
+  // Otherwise (a reader of another source; one that cannot be placed, as where a chapter changed since
+  // the reader opened it) the thread destroys the given reader first and makes its own, so that the device
+  // never holds two readers' decoders, and the element says and does what it would have with no reader
+  // given. An element that is dropped before it starts destroys what it was given. Returns what was not
+  // taken: `lent` itself for an element that has started and for one that is no stereo source, nothing
+  // otherwise.
+  static std::optional<VaStereoLentReader> GiveReader(GstElement* element, VaStereoLentReader lent);
+  // Whether the element's thread plays from a reader it was given. False until the thread has placed that
+  // reader, and where it made its own.
+  static bool UsedGivenReader(GstElement* element);
 };
 
 } // namespace hm::program
