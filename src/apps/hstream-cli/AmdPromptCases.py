@@ -91,6 +91,9 @@ F_OWNER_TID = getattr(fcntl, "F_OWNER_TID", 0)
 # How long a held prompt is held, in seconds: longer than `runtime.amd.operation_timeout_ms` of the baseline
 # (30 s), which is the one deadline the sources' side has, for its last pairs to come out.
 HELD = 35.0
+# How long the operator waits for a launch to end whose prompt's directory was gone when it answered: a launch
+# that took its directory away is ending.
+GONE_WAIT = 30.0
 
 # What each program says where the answer is its own.
 #   no_owner    a calibration under a prompt's variable that has no owner (a new game by a plain line): the
@@ -227,9 +230,10 @@ class Operator:
                 # it ends, which the operator did not see yet. That is the launch's fault and an expectation
                 # of the case, said with the status the launch ends with.
                 try:
-                    status = process.wait(timeout=self.case.context.patience)
+                    status = process.wait(timeout=min(self.case.context.patience, GONE_WAIT))
                 except subprocess.TimeoutExpired:
-                    status = None
+                    raise AssertionError(("the prompt's directory was gone when its answer was written, and the "
+                                          "launch has not ended", prompt, str(directory))) from None
                 raise AssertionError(("the launch ended while its prompt was held", prompt, status,
                                       "the prompt's directory was gone when its answer was written",
                                       str(directory))) from None

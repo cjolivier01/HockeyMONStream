@@ -94,7 +94,8 @@ class Launch(base.Launch):
 
     def clear(self, path):
         """A prompt's directory goes when the work that asked is over, however it ended."""
-        if self.fault in ("directory_left", "stop_leaves_directory") or not path.exists():
+        if self.fault in ("directory_left", "stop_leaves_directory", "prompt_deadline_keeps_directory") or (
+                not path.exists()):
             return
         for entry in sorted(path.rglob("*"), reverse=True):
             entry.unlink() if entry.is_file() or entry.is_symlink() else entry.rmdir()
@@ -108,17 +109,26 @@ class Launch(base.Launch):
             self.claim.unlink(missing_ok=True)
         if self.fault == "prompt_directory_gone":
             # The directory goes before the record that names it: whenever the operator answers, its answer
-            # finds no directory. The launch then ends by itself, as one that gave its prompt up does.
+            # finds no directory. The launch then ends by itself, as one that gave its prompt up does, and
+            # late enough that the operator's hold has ended and its answer has been written by then.
             self.clear(directory)
         say("%s status=ready directory-hex=%s" % (RECORD[prompt], os.fsencode(str(directory)).hex()))
         began = time.monotonic()
-        while not response.exists():
-            self.wait()
-            if self.fault == "prompt_deadline" and time.monotonic() - began > 0.1:
+        if self.fault == "prompt_looks_late":
+            # It does not look for its answer at first, and gives its prompt up where it then finds none: an
+            # operator that held its answer for a moment only has answered by then, and is taken.
+            time.sleep(1.0)
+            if not response.exists():
                 say("HSTREAM_CALIBRATION stage=calibration status=failed message=Timed out waiting for final stereo "
                     "pair (0/60)")
                 raise Stopped(13)
-            if self.fault == "prompt_directory_gone" and time.monotonic() - began > 1.0:
+        while not response.exists():
+            self.wait()
+            if self.fault in ("prompt_deadline", "prompt_deadline_keeps_directory") and time.monotonic() - began > 0.1:
+                say("HSTREAM_CALIBRATION stage=calibration status=failed message=Timed out waiting for final stereo "
+                    "pair (0/60)")
+                raise Stopped(13)
+            if self.fault == "prompt_directory_gone" and time.monotonic() - began > 5.0:
                 raise Stopped(13)
         return response.read_text()
 
