@@ -8286,6 +8286,73 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(with({turn}), "eight-bit cameras: the panorama's line turned");
     }
 
+    // A JOB'S LINE AT EIGHT BITS (unit 31g, JobLaunch.h). The exported job is asked the precision as every
+    // line is: behind what the job's own words refuse of a line (JobLineRefused) and before every other
+    // question of a job. The stitched-only job, whose one sink is the stitched archive, is refused at eight
+    // bits in the stitched archive's sentence; a job whose game keeps the frame of its rink mask at another
+    // precision is a job that calibrates, refused by the job's name with why (JobNotPlayedYet); a job at
+    // eight bits over a frame kept at eight goes on; and the switch's other names refuse a job's line too.
+    {
+      const fs::path manifest = games.parent_path() / "precision-job-run.yaml";
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      const auto job = [&](const std::string& sinks, const std::vector<std::string>& more = {}) {
+        std::vector<std::string> line = into(sinks);
+        line.push_back("--encode-job");
+        line.insert(line.end(), more.begin(), more.end());
+        return line;
+      };
+      const std::vector<std::string> copy = job("ENCODE_PROGRAM_4K_FILE");
+      const std::vector<std::string> stitched_only = job(
+          "ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--options=hstream_ui.job.capture_telemetry=false"});
+      // Ten bits as it was.
+      game_with(ten, "ten");
+      opened(copy, "a job into the 4K copy at ten bits");
+      opened(stitched_only, "the stitched-only job at ten bits");
+      // Eight-bit cameras over the launcher's ten-bit frame.
+      game_with(ten, "eight");
+      refused_for(
+          stitched_only,
+          stitched + key + "=auto stitches at the cameras' eight bits)",
+          "the stitched-only job of a game of eight-bit cameras: the precision's question answers");
+      refused_for(
+          copy,
+          "an encode job of a game that would be calibrated first: saved (the saved rink mask keeps its frame at ten "
+          "bits (half4-bits) and the launch stitches at eight bits (" +
+              key + "=auto, the cameras' own precision)): a job plays a saved calibration",
+          "a job of a game of eight-bit cameras whose mask keeps a ten-bit frame: a job that calibrates");
+      // The box off.
+      game_with(ten, "ten", kBoxOff);
+      refused_for(
+          stitched_only,
+          stitched + key + "=false stitches at eight bits)",
+          "the stitched-only job of a game saved with the box off");
+      // Eight bits over a frame kept at eight: the job plays; the stitched-only job has the stitched archive.
+      game_with(eight, "eight");
+      opened(copy, "a job into the 4K copy at eight bits over a frame kept at eight");
+      opened(
+          job("ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE"),
+          "a job into the three Program archives at eight bits");
+      refused_for(
+          stitched_only,
+          stitched + key + "=auto stitches at the cameras' eight bits)",
+          "the stitched-only job at eight bits, whatever frame the game keeps");
+      refused_for(
+          job("ENCODE_FILE,ENCODE_STITCHED_FILE"),
+          stitched + key + "=auto stitches at the cameras' eight bits)",
+          "a job into the Program archive and the stitched one at eight bits");
+      // The switch under another name.
+      game_with(ten, "ten", "pipeline: {hmstitcher: {properties: {high_bit_depth: false}}}\n");
+      const std::string other =
+          "a stitch precision under another name than the configurator's: the launch's settings name "
+          "pipeline.hmstitcher.properties.high_bit_depth, which the stitcher or its bin reads as the stitcher's "
+          "precision, and the configurator decides the precision by pipeline.hmstitcher.properties.high-bit-depth "
+          "alone";
+      refused_for(copy, other, "a job of a game whose settings name the switch another way");
+      refused_for(stitched_only, other, "the stitched-only job of such a game");
+      unsetenv("HSTREAM_JOB_MANIFEST");
+    }
+
     // `auto` WITH A CAMERA WHOSE CHAPTER GIVES NO DEPTH, here one that is not there: refused by name where a
     // kept frame stands to be compared; opened where none does, and under a forced mode, which asks no chapter.
     game_with(ten, "ten");
