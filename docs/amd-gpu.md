@@ -2942,17 +2942,25 @@ application on a game of eight-bit cameras with such a mask makes the mask
 again. The start-up sees that launch make its mask, and it goes the way of a
 launch that does: into the sink that discards, into archives and under a
 preview it is played, and a line that names what a calibrating line may not
-is refused by name. The kept frame's format is read from its manifest, held
-to the name the game's record gives the frame, and no byte of the frame is
-read (`amd_sides/KeptFrameFormat.*`). The sources' side reads the stitcher's
-precision as well, from the switch the configurator writes over its own key
-as 1 or 0, under either spelling of the stitcher's typed property; so that
-the start-up and that side read one precision, a launch whose settings, in a
-layer under its own options and overlay, name the switch any other way
-(`pipeline.hmstitcher.properties.high_bit_depth`, or `high-bit-depth` or
-`high_bit_depth` among the stitcher's private properties) is refused by name
-before the game is claimed, on every line. The AMD launcher reads none of
-those names and plays such a game at its ten bits. `AmdEightBitCases.py`
+is refused by name. A player scan makes no mask and is not asked the kept
+frame. The kept frame's format is read from its manifest, held to the name
+the game's record gives the frame and to the limits the launch's settings
+give a kept frame (`stitching.rink_mask_input`), and no byte of the frame is
+read (`amd_sides/KeptFrameFormat.*`); a frame over those limits is refused
+by name, because the configurator would not load it and would make the mask
+again under the same limits. A mode of the precision that names no mode is
+refused in the configurator's sentence, which the configurator would say
+once the game is claimed. The sources' side reads the stitcher's precision
+as well, from the switch the configurator writes over its own key as 1 or 0,
+under each spelling of the stitcher's typed property, which has four: the
+stitcher's bin finds a property as GLib does, with `_` for `-` at each
+place. So that the start-up and that side read one precision, a launch whose
+settings, in a layer under its own options and overlay, name the switch any
+other way (another spelling of that property than the configurator's
+`high-bit-depth`, or `high-bit-depth` or `high_bit_depth` among the
+stitcher's private properties) is refused by name before the game is
+claimed, on every line. The AMD launcher reads none of those names and plays
+such a game at its ten bits. `AmdEightBitCases.py`
 plays a game that resolves to eight bits
 by either program in its role (`amd_eight_bit_lifecycle_test`,
 `amd_eight_bit_one_test`, and with `--cameras` for a game of eight-bit

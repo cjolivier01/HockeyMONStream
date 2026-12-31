@@ -659,10 +659,11 @@ hand.
   launcher's, which stitches at ten bits whatever a game says. The start-up
   (`ApplicationStartup.h`; `amd_sides/StitchPrecision.*`,
   `amd_sides/KeptFrameFormat.*`) asks the precision of every line before the
-  game is claimed: the stitched archive at eight bits is refused, a game
+  game is claimed: the stitched archive at eight bits, a mode that names no
+  mode, a kept frame over the launch's limits and the stitcher's precision
+  under another name than the configurator's key are refused, and a game
   whose rink mask of a selected time keeps a frame of another precision is
-  seen to make its mask, and the stitcher's precision under another name
-  than the configurator's key is refused. It is no cut and has no seam.
+  seen to make its mask. It is no cut and has no seam.
 
 - **Unit 31a** ([recordings](#unit-31a-recordings)) is built. On AMD
   `hstream-cli-one` replays a recording's detections or tracks, plans its
@@ -35889,8 +35890,8 @@ Built. It is not one of the plan's 34 units: its row in [the
 order](#the-order) was added on December 31, 2026, when a reading of the
 start-up found that it asked nothing of the precision a launch stitches at.
 The one application now plays a launch its configurator resolves to an
-eight-bit stitch, and its start-up sees, before the game is claimed, the two
-things of such a launch that would otherwise come out behind the claim. It
+eight-bit stitch, and its start-up sees or refuses, before the game is
+claimed, what of the precision would otherwise come out behind the claim. It
 is no cut and has no seam. Files, all of `src/apps/hstream-cli`:
 `amd_sides/StitchPrecision.h` and `.cpp` (the precision of a launch and what
 the start-up does with it) and `amd_sides/KeptFrameFormat.h` and `.cpp` (the
@@ -35898,7 +35899,9 @@ format of the frame a rink mask keeps), each with its test; one question in
 `amd_sides/Startup.cpp`; in `amd_sides/WindowLine.h` and `.cpp`, the second
 rule's reader of the kept frame, eight bits by the line's own word held to
 that frame as ten bits is, and the test of rule (i) as a function of its
-own; rows of `WindowLineTest.cpp` and `PlayingSidesTest.cpp`; one note of
+own; the reason of the precision's line in `amd_sides/ProgramLaunch.h`'s
+table of what a playback may name; rows of `WindowLineTest.cpp` and
+`PlayingSidesTest.cpp`; one note of
 `amd_sides/WindowLine.py`, one case's answer in `AmdWindowLineCases.py` and
 its stand-in, and one row of its twin; the cases, their stand-in and their
 twin (`AmdEightBitCases.py`, `AmdEightBitStandIn.py`,
@@ -35970,8 +35973,9 @@ application's first Program launch of a game of eight-bit cameras made that
 game's rink mask again, replaced the kept frame and the mask's files, and
 the start-up had opened it as a launch that plays.
 
-**Eight bits plays.** The launches that decided it, each once on the RX
-9060 XT, by hand, at the head the unit began on, on private copies; every
+**Eight bits plays.** The launches that decided it, on the RX 9060 XT, by
+hand, with the programs of the head the unit began on, on private copies:
+Program on a fresh copy four times, alike, and each other launch once; every
 launch's whole text is kept. On the reference game with the box off, a
 quarter of a second from the sixtieth: the stitched playback, sixteen pairs
 by each program at the same times (60008904171 to 60259154171 ns), the
@@ -36007,9 +36011,15 @@ words (`a stitched archive from a panorama that is not the stitcher's
 ten-bit one (RGBA, not BGR10A2_LE)`).
 
 **The start-up's question** (`PrecisionNotPlayed`, right behind the reading
-of what the launch calibrates, on every line but a benchmark's, whose graph
-makes no mask). It resolves the mode over all the launch's layers, which
-reads no file. Then, only where something hangs on the precision:
+of what the launch calibrates). It resolves the mode over all the launch's
+layers, which reads no file. A mode that names no mode is refused there, on
+every line and a benchmark's too, in the configurator's sentence (`a stitch
+precision that does not read: KEY must be auto, true, false, 1, or 0`): the
+configurator ends every launch on one, but behind its rule of the rotation,
+the mask's preflight and the claim's publication, so that a launch that
+turns the saved output or calibrates has written the game by then. Then, on
+every line but a benchmark's, whose graph makes no mask, and only where
+something hangs on the precision:
 
 - *The stitched archive.* At eight bits with `ENCODE_STITCHED_FILE` among
   the line's sinks the launch is refused, in the sinks' side's words with
@@ -36020,17 +36030,39 @@ reads no file. Then, only where something hangs on the precision:
   bits itself; a row holds the two functions to one text. Playing that
   archive needs the panorama's ten-bit copy from an eight-bit stitch, in an
   owner the launcher links: it is for after the cutover.
-- *The frame a rink mask keeps.* Where the line makes a mask, the mask is of
-  a selected time, the game names a kept frame and nothing shows yet that
-  the launch makes its alignment or its mask: the frame's format is read
-  (below) and held to the launch's precision. Of another precision, the
-  launch is one the start-up sees make its mask, in passes of their own,
-  with why (`the saved rink mask keeps its frame at ten bits (half4-bits)
-  and the launch stitches at eight bits (...)`), and what follows treats it
-  as any launch that makes its mask: into the sink that discards, into
-  archives and under a preview it goes on; a player scan of the game, a
-  line that names what a calibrating line may not, and what else a
-  calibration is refused for, are refused by their own words.
+- *The frame a rink mask keeps.* Where the line makes a mask and is no
+  player scan's, the mask is of a selected time, the game names a kept frame
+  and nothing shows yet that the launch makes its alignment or its mask: the
+  frame's format is read (below) and held to the launch's precision. Of
+  another precision, the launch is one the start-up sees make its mask, in
+  passes of their own, with why (`the saved rink mask keeps its frame at ten
+  bits (half4-bits) and the launch stitches at eight bits (...)`), and what
+  follows treats it as any launch that makes its mask: into the sink that
+  discards, into archives and under a preview it goes on; an exported job of
+  the game, a line that names what a calibrating line may not, and what else
+  a calibration is refused for, are refused by their own words.
+- *A player scan.* A scan's line is Program's and is not asked the kept
+  frame: the application shapes a scan's graph with the stitcher's mask off
+  before its configurator comes to the kept frame
+  (`configure_stitching_player_scan_pipeline`, ahead of the configuration's
+  completion), so the configurator reads no kept frame for a scan and makes
+  no mask. A scan of a game whose kept frame is of another precision is
+  opened as a scan, at the launch's precision, as it was before this unit.
+  Unit 30h's rule still holds a scan's own word of the precision to the kept
+  frame, as it holds Program's: a scan whose line gives another mode than
+  its game's is refused where Program's line would be.
+- *A kept frame over the launch's limits.* The frame is read under the two
+  limits the launch's settings give a kept frame (`stitching.rink_mask_input`:
+  its raw size, its payload's length). Over either, the configurator does
+  not load the frame and makes the mask again, once the game is claimed, and
+  the mask's pass keeps its frame under the same limits, where the store's
+  writer refuses a frame as large. So the launch is refused by name (`making
+  the rink mask again for a kept frame over the launch's limits: ...`, with
+  the library's sentence for the limit), on every line that is asked the
+  kept frame. Limits that do not read are unit 30a's refusal
+  (`LauncherTurnsDown`: `a launch the AMD launcher refuses: ...`), which
+  every line that makes a mask of a selected time is asked before its game
+  is claimed.
 - *`auto` and the cameras.* The chapters' headers are read only under
   `auto`, and only for the stitched archive or a kept frame that reads:
   with the configurator's own reader, which remembers a header for the
@@ -36040,11 +36072,12 @@ reads no file. Then, only where something hangs on the precision:
   precision: KEY=auto takes the cameras' own precision, and the header of
   FILE does not give it: ...`).
 
-What it leaves as it was: a saved mode that names no mode, which the
-configurator refuses before any mask is made; a kept frame whose manifest
-does not read, which has no precision to see (the start-up holds a kept
-frame by its files since unit 30a, and the configurator's load finds such a
-frame once the game is claimed and makes the mask again); cameras whose
+What it leaves as it was: a kept frame that does not read for another reason
+than the launch's limits (its manifest changed, another version or format, a
+payload of another length), which has no precision to see (the start-up
+holds a kept frame by its files since unit 30a, and the configurator's load
+finds such a frame once the game is claimed and makes the mask again);
+cameras whose
 depth is not known before the claim with the stitched archive on the line,
 where the sinks' side still answers behind the claim; and the line whose
 own word gives the precision another mode than the launch has without it,
@@ -36056,15 +36089,30 @@ mask's frame (`rink.mask_frame`) names the frame by `input_id` and holds no
 format. That name is the SHA-256 of the frame's `manifest.yaml`, 862 bytes
 for the reference game, and the manifest holds `format`: so the record
 checks the manifest, and the format is read from a file the game's own
-record vouches for. The payload's length is held to the manifest by one
-`lstat`; no byte of the payload, 105 MB for the reference game, is read.
-Each state the stitching library's reader names is said in the library's
-words, and the test holds the two readers to one answer for each. Unit
-30h's rule asks this reader too, in place of the library's, which hashes
-the payload. One refusal's reach moves with that: a kept frame whose
-payload lost its checksum under an unchanged length is no longer found
-before the claim on a line whose word moves the mode; the configurator's
-load finds it under the claim, as on every other line.
+record vouches for. The frame's raw size, by the manifest's width, height
+and format, and the payload's length are held to the launch's two limits of
+a kept frame, as the library's reader holds them and in its order; the
+payload's length is held to the manifest by one `lstat`; no byte of the
+payload, 105 MB for the reference game, is read. Each state the stitching
+library's reader names is said in the library's words, and the test holds
+the two readers to one answer for each, the two limits at the frame's own
+size and a byte under it.
+
+Unit 30h's rule asks this reader too, under the launch's limits as before,
+in place of the library's, which hashes the payload. What moves with that is
+what the library's reader finds in the payload's own bytes and in the
+manifest's record of where the frame came from. A kept frame whose payload
+lost its checksum under an unchanged length, one whose payload is no TIFF of
+its manifest's size and encoding, and one whose manifest records an origin
+the store's reader refuses (the alignment's identity, the selected position,
+the two cameras' samples, which a manifest has as the store published it)
+are no longer found before the claim on a line whose word moves the mode;
+the configurator's load finds each under the claim, as on every other line.
+The launch's limits did not move. A frame over them is refused by that rule
+as it was. Limits that do not read are refused of every line that makes a
+mask of a selected time by unit 30a's question, which is asked ahead of unit
+30h's rule: that rule's own sentence for them was not reached through the
+start-up before this unit and is not now.
 
 **The line's own word.** Eight bits by a line's own word is opened as ten
 bits is: on the panorama's line, over a mask of the first frame, on a game
@@ -36076,23 +36124,29 @@ unit 30h's cases answers in that sentence on the reference game.
 **One switch.** The sources' side reads the stitcher's precision too, once
 the game is claimed (`TenBitStitch` in `amd_sides/Sources.cpp`, as
 [unit 24d](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key) left
-it): the stitcher's typed property under both of its spellings, the last one
-said, as the plugin properties' parser reads a
-switch; and the stitcher takes the same two names among its private
-properties. The start-up's reading and the side's meet in one statement of
+it): the stitcher's typed property under each of its four spellings, the
+last one said, as the plugin properties' parser reads a switch. The
+stitcher's bin finds a key of the stitcher's `properties` as GLib finds a
+property, which takes `_` for `-` at each place, so `high-bit-depth`,
+`high_bit_depth`, `high-bit_depth` and `high_bit-depth` are one property;
+and the stitcher takes two names among its private properties
+(`high-bit-depth`, `high_bit_depth`). The start-up's reading and the side's meet in one statement of
 the configurator, which writes the precision it decided over the stitcher's
 `high-bit-depth` as 1 or 0: the start-up reads the mode that value comes
 from, the side the property that was written, and the statement is held to
 `configurator.cpp` by text. That is one rule only while the configurator's
 key is the only name of the switch in the stitcher's section. So a launch
-whose settings, in a layer under the launch's own, name the switch as
-`pipeline.hmstitcher.properties.high_bit_depth`, or as `high-bit-depth` or
+whose settings, in a layer under the launch's own, name the switch by a key
+of the stitcher's `properties` that is `high-bit-depth` once each `_` is a
+`-` and is not the configurator's own spelling, or as `high-bit-depth` or
 `high_bit_depth` among the stitcher's private properties, is refused by
 name before the game is claimed (`a stitch precision under another name
 than the configurator's: ...`), on every line the start-up reads, a
 benchmark's too; on a launch's own options and overlay the tables refuse
-those names already, key by key. No launch is opened whose start-up reads
-one precision and whose side would read another.
+those names already, key by key. The names are found by the rule the bin
+and the side read by (`OtherNamesOfTheStitchPrecision`), not from a list,
+and a key is named whatever it holds, nothing included. No launch is opened
+whose start-up reads one precision and whose side would read another.
 
 That refusal changes what the one application does with such a
 configuration on the lines of the units before this one as well: before,
@@ -36103,7 +36157,7 @@ configuration names the switch that way (`configs/` holds the baseline's
 `high-bit-depth: auto` alone), no line of any unit's cases does, and none of
 the games those plays were made on saves it (the reference game, the second
 recording, and this unit's eight-bit pair as each program calibrated it).
-The AMD launcher reads none of the three names: its graphs write the
+The AMD launcher reads none of those names: its graphs write the
 stitcher's precision themselves (`program/StreamingProgram.cpp`,
 `AmdCalibrationGraph.cpp` and `AmdPlayerScanGraph.cpp` put `high-bit-depth=1`
 into the private string each builds, with the typed property), and its
@@ -36152,8 +36206,9 @@ that calibrates, and unit 31g refuses such a job by the job's name, with why
 rink mask keeps its frame at ten bits (half4-bits) and the launch stitches
 at eight bits (...)): a job plays a saved calibration`); the same launch
 without the flag makes the mask and plays, and the game it leaves plays as a
-job. The switch's other names refuse a job's line as they refuse every line.
-Rows hold each; no job was played at eight bits on a device.
+job. The switch's other names and a mode that names no mode refuse a job's
+line as they refuse every line. Rows hold each; no job was played at eight
+bits on a device.
 
 **What each program answers.** Each is a difference at
 [unit 32](#unit-32-cutover)'s gate.
@@ -36164,7 +36219,10 @@ Rows hold each; no job was played at eight bits on a device.
 | Program on such a game whose rink mask keeps a ten-bit frame | Plays; reads no kept frame's format | Makes the mask again for eight bits before it plays, and replaces the kept frame and the mask's files: three contours for two on the reference game |
 | The stitched archive on such a launch | Writes it, from its ten-bit panorama | Refused before the claim, by name |
 | A stitched playback of a calibrated game | Writes the game's settings again, by content (an owner, the reference) | Writes the settings' file again with the same document, as at every playback ([unit 24](#unit-24-sources) lists it) |
-| Settings under the launch's own that name the stitcher's precision as `properties.high_bit_depth` or among the stitcher's private properties | Reads none of those names and plays, at its ten bits | Refused before the claim, by name |
+| Settings under the launch's own that name the stitcher's precision by another spelling of the stitcher's typed property or among the stitcher's private properties | Reads none of those names and plays, at its ten bits | Refused before the claim, by name |
+| Settings whose mode of the precision names no mode | Reads neither key of the precision, by its sources; no launch of it was made on such a game | Refused before the claim, in the configurator's sentence; before this unit its configurator said that sentence once the game was claimed |
+| A game whose rink mask keeps a frame over the limits the launch's settings give one, on a line that makes its mask | Reads no kept frame on a line that plays, by its sources; no launch of it was made on such a game | Refused before the claim, by name; before this unit its configurator made the mask again once the game was claimed |
+| A player scan of a game whose rink mask keeps a frame of another precision than the scan's | Scans at its ten bits | Scans at the launch's precision and makes no mask; no scan was launched at eight bits |
 | A stitched playback at another rotation than the saved output's, on such a game | Plays the turned panorama at ten bits and leaves the saved output | Plays it at eight bits; its configurator drops the saved rink mask for the output, as at ten bits ([unit 30c](#unit-30c-a-turned-output)) |
 | An exported job's line on such a game | Has no word for the job's flag; the script without the flag's line plays at ten bits | The stitched-only job is refused before the claim, by the stitched archive's sentence; a job into Program's archives plays over a frame kept at eight bits and is refused by the job's name, as a job that calibrates, over one kept at ten |
 
@@ -36198,10 +36256,8 @@ stitched playback, Program (the mask made again for `rgba8`, the game then
 keeping an `rgba8` frame; once more, no pass), the preview (the mask made
 again) and the turned playback, and refuses the stitched archive and
 Program on the line's own word before the claim, each in its sentence. Its
-`archive` failed in that run on the cases' own search, which knew the
-launcher's name alone; the launch itself had made the mask and played. With
-the search mended the case passes by itself at `f24db9622`: the mask made
-again, sixteen pictures of ten-bit HEVC in the application's file
+`archive` case is counted at `f24db9622`, where it ran by itself: the mask
+made again, sixteen pictures of ten-bit HEVC in the application's file
 (`logs/rule-ripper-c5.log`). With eight-bit cameras, the six cases without
 the line's own word (`logs/rule-ripper-c3.log`, `logs/rule-ripper-c4.log`,
 at `f24db9622`): the launcher plays all six as with the box off; the
@@ -36281,17 +36337,34 @@ game) and is not taken here.
 - *A job at eight bits.* No exported job was played at eight bits on a
   device: rows hold what the start-up answers a job's line.
 - *A benchmark and a player scan at eight bits.* Neither was launched. A
-  benchmark's line is not asked the precision; a scan of a game whose kept
-  frame is of another precision is refused as a scan of a game that would
-  be calibrated.
+  benchmark's line is asked the switch's other names and the mode alone. A
+  player scan makes no mask and is not asked the kept frame: rows hold that
+  the start-up opens a scan of a game whose kept frame is of another
+  precision, and no launch scanned at eight bits.
 - *HEVC Main.* The eight-bit pair as HEVC Main was played once by each
   program by hand, on the panorama's line; the cases' pair is H.264.
 - *The window's line on a game of eight-bit cameras that the launcher
   calibrated.* It is a launch seen to make its mask, and a line that
   calibrates names neither of the window's two keys: refused by name until
   the window's line of a calibration is opened (30i).
-- *A kept frame that does not read, and cameras of unknown depth with the
-  stitched archive.* Left as they were (above).
+- *A kept frame that does not read for another reason than its limits, and
+  cameras of unknown depth with the stitched archive.* Left as they were
+  (above).
+- *A player scan's own word of the precision.* Unit 30h's rule refuses a
+  scan whose line gives the precision another mode than its game's over a
+  kept frame of another precision, in the sentence of a mask that would be
+  made again, though a scan makes no mask: the start-up's own question
+  leaves a scan out, and that rule does not yet.
+- *What the kept frame's reader leaves to the configurator's load.* The
+  payload's checksum and that it is a TIFF of the manifest's shape, the
+  manifest's record of the frame's origin, and that the frame is of the
+  alignment the game holds now, which is
+  [unit 30a](#unit-30a-calibration-the-stages)'s listed limit: a
+  game with such a frame is opened as a launch that plays, and its mask is
+  made behind the claim.
+- *A frame over the launch's limits on a launch that is seen to calibrate.*
+  Such a launch is not asked the kept frame; whether the frame its own pass
+  would keep fits the limits is not asked before the claim.
 
 **Not done here.** The stitched archive from an eight-bit stitch. The
 window's two keys on a line that calibrates (30i).
@@ -36299,8 +36372,9 @@ window's two keys on a line that calibrates (30i).
 **Where the row was wrong.** [The row](#the-order) is this unit's own,
 written with it. "Played or refused by name before the game is claimed"
 holds for what the start-up can read before the claim: the two launches
-left as they were, a kept frame that does not read and cameras of unknown
-depth with the stitched archive, still come out behind it.
+left as they were, a kept frame that does not read for another reason than
+its limits and cameras of unknown depth with the stitched archive, still
+come out behind it.
 
 ### Unit 31: the rest of what the launcher has
 
