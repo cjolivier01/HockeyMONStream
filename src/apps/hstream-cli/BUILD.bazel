@@ -635,6 +635,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/SettingsBesideAPreview.h",
     "amd_sides/DetectionBenchmark.h",
     "amd_sides/BenchmarkLaunch.h",
+    "amd_sides/TurnedLaunch.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -4097,4 +4098,33 @@ py_test(
     main = "AmdRotationCaseTest.py",
     imports = ["."],
     timeout = "long",
+)
+
+# A turned output in the one application for AMD (docs/gpu-backend-one-application-plan.md, unit 30c). Its
+# sources are sides like the others, taken by the glob of HSTREAM_AMD_SIDES_SRCS; each has a test of its
+# own here.
+
+# What the start-up reads of a launch's rotation of the stitched output (amd_sides/TurnedLaunch.h), on games
+# of the test's own: the option's value against both option tables, the launch's angle and the turn against
+# the configurator's own function on the same game, a rotation left authorized against the configurator's
+# own load, a turn before a replay, and a board whose corners a turn retires. No GPU is asked.
+cc_test(
+    name = "amd_turned_launch_test",
+    size = "small",
+    srcs = ["amd_sides/TurnedLaunchTest.cpp", "amd_sides/LaunchTestGame.h", "configurator.cpp"] +
+           HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location %s)" % file for file in HSTREAM_AMD_LAUNCH_TEST_FILES] + [
+        "$(location PipelineApp.cpp)",
+        "$(location configurator.cpp)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    # The two sources are read as text: the statements the readings are written from.
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES + [
+        "PipelineApp.cpp",
+        "configurator.cpp",
+        "//configs:scoreboard_layouts",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
