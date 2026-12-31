@@ -17,23 +17,22 @@ panorama's line with a layout in use, corners that a forced calibration retires,
 run keeps for the layout's editor (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on each set of sinks.
 
 What both programs are held to alike is written once. Where the answer is the launcher's own, the case
-names what each program says (ANSWERS): those are the differences between the two, and nothing else is. An
-answer that is None is not held: the case says what the program did, and the answer is written here once a
-launch has shown it.
+names what each program says (ANSWERS): those are the differences between the two, and nothing else is.
 
-Written here and not by role, because they are the launcher's own: the default runner's refusal of the
-footer's two commands; every refusal "while the selector is open" but the one this file reads against the
-application (`reselect_setting`); the batch that asks for a selection and sets the cropper; the aborts; and
-what the standard CLI admits of a game without corners. The lifecycle harness keeps them. A request before
-a one-pair run's only picture is here the first picture's own page (`stop_at_first`): the application reads
+Not written here, because they are the launcher's own and the lifecycle harness keeps them: the default
+runner's refusal of the footer's two commands; every refusal "while the selector is open" but the one this
+file reads against the application (`reselect_setting`); the batch that asks for a selection and sets the
+cropper; the aborts; and what the standard CLI admits of a game without corners. A request before a
+one-pair run's only picture is here the first picture's own page (`stop_at_first`): the application reads
 its input once its pipeline plays, so no request can be put before that picture.
 
 The page is the selector's local page, which the desktop's dialog and a browser open. The run prints its
 address and the case answers it by HTTP as they do: no display and no browser.
 
-CAMERA_CASES are the board's own camera's two (`scoreboard_camera`, `scoreboard_readings`), by role: the
-launcher plays them; the one application refuses that camera on every line until the unit that plays it,
-and is not asked.
+CAMERA_CASES are the board's own camera's two (`scoreboard_camera`, `scoreboard_readings`), by role, for the
+unit that plays that camera: the one application refuses the camera on every line until then, and its role
+is not asked for them. `camera_read` holds the readings of the four displays, and not the archive's
+pictures, which the lifecycle harness's case holds too.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR that has its rink mask and its stitched snapshot, with two seconds and more of recording
@@ -75,8 +74,8 @@ CASES = [
     "saved_archive", "forms_discard", "forms_preview", "graphic_archive", "panorama_layout",
     # The selector, at the first picture and on request.
     "select_unattended", "select_request", "select_declined", "select_first", "reselect_capture", "reselect_open",
-    "reselect_setting", "reselect_replace", "second_request", "stop_at_first", "wait_at_end", "save_refused",
-    "detached", "request_at_launch", "refused_first_picture",
+    "reselect_setting", "reselect_replace", "second_request", "stop_at_first", "stop_page_archive", "wait_at_end",
+    "save_refused", "detached", "request_at_launch", "refused_first_picture",
     # The page behind a calibration.
     "after_calibration",
     # The picture a paused run keeps for the layout's editor.
@@ -138,6 +137,10 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  refuses the launch, with a status and words, and writes nothing (`refuses`). The
 #                  application's rule goes by the output the game has saved: it plays the launch and draws
 #                  the overlay's board (`plays`)
+#   zeros_overlay  the four zeros by an overlay over a game whose own file holds corners. The launcher's
+#                  resolver reads the launch's corners as the zeros and draws nothing (`off`). The
+#                  application's configurator hands its cropper no corners for the zeros, and a cropper
+#                  without corners reads the game's own file: the game's board is drawn (`game`)
 #   save_refused   the status of a run whose Save the selector refused, and how the run names the cropper
 #                  with the selector's sentence: the launcher's own line, the application's error of the
 #                  element
@@ -167,14 +170,15 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 ANSWERS = {
     "launcher": dict(
         first=1, seek="HSTREAM_SEEK status=failed generation=%d reason=scoreboard-selection\n", setting="refused",
-        stale_overlay=("refuses", 1, "belongs to another stitched output"),
+        stale_overlay=("refuses", 1, "belongs to another stitched output"), zeros_overlay="off",
         save_refused=(1, "hstream-cli:"), unattended=("first-picture", 1), at_launch=True, stop_counted=True,
         timeline=False,
         restart=[("calibration", "complete"), ("playback-restart", "started"), ("playback-restart", "complete")],
         pause_page=("HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n", "plays")),
     "one": dict(
         first=2, seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active\n",
-        setting="waits", stale_overlay=("plays",), save_refused=(13, "ERROR from playcropper0:"),
+        setting="waits", stale_overlay=("plays",), zeros_overlay="game",
+        save_refused=(13, "ERROR from playcropper0:"),
         unattended=("claim", 78), at_launch=False, stop_counted=False, timeline=True,
         restart=[("calibration", "complete"), ("playback-restart", "complete")],
         pause_page=("runtime process pause failed: paced pipeline did not quiesce", "stands")),
@@ -786,7 +790,9 @@ def saved_archive_case(context, name):
 
     Program into an archive, a tenth of a second, with corners the launch's overlay gives: every square of
     the board differs from the same run with the board switched off, and no other square does. An overlay
-    that names another stitched output beside its corners is each program's own answer.
+    that names another stitched output beside its corners is each program's own answer. So is an overlay's
+    four zeros over a game whose own file holds those corners: the launcher draws no board, and the
+    application the game's.
     """
     case, reads = Case(context, name), context.reads
     plain = case.reference("off", "0.1")
@@ -808,8 +814,18 @@ def saved_archive_case(context, name):
     else:
         case.held(run)
         assert reads.squares(path, plain)[0] > 16, (name, "the overlay's board is not drawn")
+    # The four zeros by an overlay, over a game whose own file holds the corners.
+    case.set_corners(corners)
+    zeros = case.overlay("zeros", {"rink": {"scoreboard": {"perspective_polygon": ZEROS}}})
+    under, _ = case.archive("zeros", "0.1", SHOWN, "--settings-overlay", str(zeros))
+    if context.answers["zeros_overlay"] == "off":
+        assert reads.same(under, plain) < 16, (name, "an overlay's zeros draw a board", reads.same(under, plain))
+    else:
+        drawn, beside = reads.squares(under, plain)
+        assert drawn > 16 and beside < 16, (name, "an overlay's zeros over the game's corners", drawn, beside)
+    assert case.corners() == corners, (name, case.corners())
     case.close()
-    return dict(frames=frames, inside=inside, outside=outside, stale=found)
+    return dict(frames=frames, inside=inside, outside=outside, stale=found, zeros=context.answers["zeros_overlay"])
 
 
 def forms_discard_case(context, name):
@@ -1082,7 +1098,7 @@ def reselect_capture_case(context, name):
     Under the desktop's channels, drawn into no window. The capture is asked for once every picture that
     left the cropper ahead of the one it holds has been drawn: it is answered while the page still stands,
     under the request the launch's channel was shown under, and no pair is completed from its answer until
-    the page is answered. Where the program says so, its time is the last completed pair's.
+    the page is answered. Its time is the last completed pair's.
     """
     case = Case(context, name)
     wall = case.wall()
@@ -1144,9 +1160,9 @@ def reselect_setting_case(context, name):
     """A setting of the cropper while the page is open, which the cropper takes under the lock its selector
     holds: each program's own answer.
 
-    The launcher refuses it by name at once. The application sets it without a question: nothing is answered
-    while the page stands, neither the setting nor a command behind it, and once the operator has answered
-    the setting is taken and the run plays on.
+    The launcher refuses it by name at once. The application sets it without a question: the setting is not
+    answered while the page stands, and once the operator has answered it is taken and the run plays on. No
+    command is sent behind the setting while the page stands.
     """
     case = Case(context, name)
     wall = case.wall()
@@ -1242,6 +1258,31 @@ def stop_at_first_case(context, name):
     assert not any(loaded(line) for _, line in run.log) and case.corners() is None, (name, case.corners())
     case.close()
     return dict(frames=finished)
+
+
+def stop_page_archive_case(context, name):
+    """A Stop with a page on request open, in a run that writes an archive. The selection ends with the
+    Stop and saves nothing; the pair that waited at the cropper for the operator comes out, and the pairs
+    behind it; the run ends in order, and its archive holds every pair it says, whole. The one application
+    gives the pairs behind its cropper and the archive's closing five seconds from the Stop: the case says
+    how long the run took from the page's look, behind which the Stop is sent, to its last line."""
+    case, reads = Case(context, name), context.reads
+    wall = case.wall()
+    case.set_corners(wall)
+    watcher = Operator(case, starts_from=wall, then="q", leave_open=True)
+    steps = [(10, ASKED), (TAKEN, None), (PAGE, watcher)]
+    path, run = case.archive("stopped", "20", steps=steps)
+    looked, _, before = run.taken[2]
+    played = len(pairs_of(run.log))
+    assert played > before, (name, "the pair that waited for the operator was not finished", played, before)
+    assert not any(loaded(line) for _, line in run.log), (name, "a stopped selection saved")
+    frames = reads.frames(path)
+    assert frames == played, (name, "the archive's pictures and the run's pairs", frames, played)
+    reads.whole(path, frames)
+    assert watcher.closed(), (name, "the page outlived its run")
+    assert case.corners() == wall, (name, case.corners())
+    case.close()
+    return dict(frames=frames, before=before, behind_the_look=round(run.log[-1][0] - looked, 1))
 
 
 def wait_at_end_case(context, name):

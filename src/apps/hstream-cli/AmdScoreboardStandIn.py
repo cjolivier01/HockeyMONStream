@@ -203,7 +203,10 @@ class Run:
 
     def corners(self):
         given = dig(self.overlay, "rink.scoreboard.perspective_polygon")
-        if given is not None:
+        # The four zeros by an overlay: the launcher reads them as the launch's corners, which switch the
+        # board off. The application's cropper is handed no corners for them and reads the game's own file.
+        own_file = given == ZEROS and self.application != (self.fault == "zeros_other_way")
+        if given is not None and not own_file:
             return given
         return harness.scoreboard_corners(self.config) if self.config.exists() else None
 
@@ -463,7 +466,8 @@ class Run:
                 self.capture(line.split(" ", 2)[2])
 
     def keeps_frame(self):
-        # Either program keeps the picture on either line: the panorama's stitcher is given the corners too.
+        # Either program keeps the picture on either line. Whether its board is toned is said where the
+        # picture is written.
         return self.frames is not None
 
     def pause(self, generation, open_page):

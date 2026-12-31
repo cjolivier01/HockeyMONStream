@@ -5,7 +5,7 @@ launcher, and for the one application in its own role. This holds the cases them
 plays and answers as each of the two does (AmdScoreboardStandIn.py), which every case of a role has to
 accept, and to the same program doing one thing wrong, which the case named beside each fault has to refuse,
 for the reason named. The board's own camera's two cases read a recording's colours, which no stand-in makes:
-they are played on a device alone, and held here to being the launcher's.
+they are written for a device, and held here to being the launcher's.
 """
 
 import contextlib
@@ -27,7 +27,9 @@ START = "3"
 CANVAS = (1200, 400)
 # The operator's long look is a third of a second here, and a run that has stopped answering is known in two.
 PACE = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=30)
-STALLED = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=2)
+# The patience of a play that is to run out of it: several times what a program without a fault takes of
+# the same case, so that a play is refused for its fault and not for a slow host.
+STALLED = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=8)
 
 GAME = """game:
   videos:
@@ -167,8 +169,8 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in cases.CASES:
             accepted(case, True, "the one application's role")
-        expect(len(cases.CASES) == 29 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
-               "twenty-nine cases, and the camera's two")
+        expect(len(cases.CASES) == 30 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
+               "thirty cases, and the camera's two")
         expect(cases.cases_of(True) == cases.CASES and cases.cases_of(False) == cases.CASES + cases.CAMERA_CASES,
                "the launcher plays the camera's two where no case is named, and the one application does not")
         # Beside the one application the launcher plays the same line, and the two are compared.
@@ -193,6 +195,8 @@ def main():
                 ("no_board", "saved_archive", True, ("the board's squares and the others",)),
                 ("board_elsewhere", "saved_archive", True, ("the board's squares and the others",)),
                 ("stale_played", "saved_archive", False, ("the status",)),
+                ("zeros_other_way", "saved_archive", False, ("an overlay's zeros draw a board",)),
+                ("zeros_other_way", "saved_archive", True, ("an overlay's zeros over the game's corners",)),
                 ("no_readings", "forms_discard", False, ("the readings of half a second",)),
                 ("no_readings", "forms_discard", True, ("the readings of half a second",)),
                 ("timeline_other_way", "forms_discard", True, ("the timeline's line",)),
@@ -234,6 +238,9 @@ def main():
                 ("request_twice_answered", "second_request", False, ("the two requests' answers",)),
                 ("request_twice_answered", "second_request", True, ("the two requests' answers",)),
                 ("stop_drops_pair", "stop_at_first", False, ("the pair that waited for the operator",)),
+                ("stop_drops_pair", "stop_page_archive", False, ("the pair that waited for the operator",)),
+                ("stop_drops_pair", "stop_page_archive", True, ("the pair that waited for the operator",)),
+                ("status", "stop_page_archive", True, ("the status",)),
                 ("end_runs_out", "wait_at_end", False, ("the status",)),
                 ("end_runs_out", "wait_at_end", True, ("the status",)),
                 ("save_taken_stale", "save_refused", False, ("the status",)),
@@ -277,16 +284,21 @@ def main():
                 ("pause_page_plays_on", "layout_pause_page", True, ("the run stopped answering at step",))):
             refused(fault, case, application, *named)
         # A program that has stopped answering, or that asks an operator nobody stands in for, does not end:
-        # the case gives it its patience, here two seconds, and refuses it.
-        for fault, case, application in (
-                ("unattended_asks", "select_unattended", False), ("unattended_asks", "select_unattended", True),
-                ("declined_asks_again", "select_declined", True), ("capture_late", "reselect_capture", False),
-                ("capture_late", "reselect_capture", True), ("seek_taken", "reselect_open", False),
-                ("seek_taken", "reselect_open", True), ("setting_other_way", "reselect_setting", False),
-                ("second_page", "second_request", False), ("second_page", "second_request", True),
-                ("stop_ignored_at_page", "stop_at_first", False), ("stop_ignored_at_page", "stop_at_first", True),
-                ("detached_asks", "detached", True), ("pause_page_wrong", "layout_pause_page", False),
-                ("pause_page_wrong", "layout_pause_page", True)):
+        # the case gives it its patience, here eight seconds, and refuses it.
+        stalled = (
+            ("unattended_asks", "select_unattended", False), ("unattended_asks", "select_unattended", True),
+            ("declined_asks_again", "select_declined", True), ("capture_late", "reselect_capture", False),
+            ("capture_late", "reselect_capture", True), ("seek_taken", "reselect_open", False),
+            ("seek_taken", "reselect_open", True), ("setting_other_way", "reselect_setting", False),
+            ("second_page", "second_request", False), ("second_page", "second_request", True),
+            ("stop_ignored_at_page", "stop_at_first", False), ("stop_ignored_at_page", "stop_at_first", True),
+            ("detached_asks", "detached", True), ("pause_page_wrong", "layout_pause_page", False),
+            ("pause_page_wrong", "layout_pause_page", True))
+        # A program without a fault ends well inside that patience, in each of those cases and roles.
+        for case, application in sorted({(case, application) for _, case, application in stalled}):
+            accepted(case, application, "a program without a fault, under the patience a stalled one runs out",
+                     pace=STALLED)
+        for fault, case, application in stalled:
             refused(fault, case, application, "no end", pace=STALLED)
         # Beside the one application: readings that are not the launcher's, and a picture that is not.
         refused("readings_differ", "forms_discard", True, "the two programs' readings", launcher=True)
