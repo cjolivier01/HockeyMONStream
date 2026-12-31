@@ -710,7 +710,8 @@ def program(words):
             document = json.loads(Path(managed).read_text())
             document["outputs"] = [dict(kind=kind, path=str(path)) for kind, path in files.items()]
             fails = run["interrupted"] and (application != (fault in ("interrupt_completes", "interrupt_fails_run")))
-            document["state"] = "failed" if fails else "encoded"
+            if fault != "manifest_untouched":
+                document["state"] = "failed" if fails else "encoded"
             Path(managed).write_text(json.dumps(document) + "\n")
             if fault == "archive_not_whole":
                 for path in files.values():

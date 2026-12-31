@@ -155,9 +155,10 @@ NAMED_SIZE_WORDS = ["--options=runtime.amd.output.width=%d,runtime.amd.output.he
 #                 encoded at in a record of their own (`HSTREAM_AMD_PANORAMA`): the launcher's; the
 #                 application's stitched archive says its size in its archive's record alone
 #   interrupted_run  a managed run whose program is interrupted: the launcher completes the run, and the
-#                 finalizer publishes its archive; the application completes it as failed, with its archive
-#                 whole in the working directory, and the finalizer publishes nothing and ends with these
-#                 words and this status
+#                 finalizer publishes its archive, with this state in the run's receipt; the application
+#                 completes it as failed, the state its manifest keeps, with its archive whole in the
+#                 working directory, and the finalizer publishes nothing and ends with these words and
+#                 this status
 CANCELLED = "hstream-cli: CANCELLED: "
 SUCCESSFUL = "App run successful"
 OWNED = "wait for confirmed completion or cancellation cleanup"
@@ -660,9 +661,9 @@ def sigterm_case(context, name):
         owner = claim.read_bytes() if claim.exists() else None
         runs.append(case.launch(case.line("FAKE", "-t=0.251")))
         text = text_of(runs[1])
+        assert runs[1].code == answers["code"], (
+            name, "the status of the next launch of a terminated game", runs[1].code, text[-3000:])
         if answers["words"]:
-            assert runs[1].code == answers["code"], (
-                name, "the status of a launch of a game that is claimed", runs[1].code, text[-3000:])
             assert any(answers["words"] in line for _, line in runs[1].log), (
                 name, "the words of a launch of a game that is claimed", text[-3000:])
             played = [line.strip() for _, line in runs[1].log
@@ -826,13 +827,13 @@ def clip_queued_quit_case(context, name):
             name, "the clip's reason", clip_reasons(run))
         assert answers["words"] in [line for _, line in run.log], (
             name, "the words of a run whose stop was in its input at the launch", text[-3000:])
+        assert run.code == answers["code"], (
+            name, "the status of a run whose stop was in its input at the launch", run.code, text[-3000:])
         if answers["plays"]:
             times = case.held(run)
             case.written(run, paths, len(times))
             case.stands(paths.values())
         else:
-            assert run.code == answers["code"], (
-                name, "the status of a run whose stop was in its input at the launch", run.code, text[-3000:])
             assert "MIOpen Error" not in text, (name, "MIOpen could not keep its kernels")
             played = [line.strip() for _, line in run.log
                       if line.startswith(("HSTREAM_AMD_FRAME ", "HSTREAM_AMD_COMPLETE "))]
@@ -1282,7 +1283,7 @@ def managed_sigint_case(context, name):
                 name, target, "the run did not end at its interrupt", pairs)
             if completes:
                 receipt = yaml.safe_load((state / receipt_name).read_text())
-                assert receipt["state"] == "complete" and not work.exists(), (
+                assert receipt["state"] == answers["state"] and not work.exists(), (
                     name, target, "the run's receipt", receipt["state"], str(work))
                 artifacts = {item["kind"]: Path(item["destination"]) for item in receipt["artifacts"]}
                 assert set(artifacts) == {kind, "sidecar"} and len(receipt["artifacts"]) == 2, (
@@ -1301,7 +1302,9 @@ def managed_sigint_case(context, name):
                 assert (work / "run.yaml").is_file(), (
                     name, target, "the working directory of a run that was not completed is gone", str(work))
                 manifest = yaml.safe_load((work / "run.yaml").read_text())
-                assert manifest["state"] == "failed", (name, target, "the run's state", manifest["state"])
+                # A finalizer that was interrupted marks its run failed, whichever program it runs.
+                expected = answers["state"] if target == "program" else "failed"
+                assert manifest["state"] == expected, (name, target, "the run's state", manifest["state"])
                 if target == "program":
                     kept_at = [line[len(answers["words"]):].strip() for _, line in run.log
                                if line.startswith(answers["words"])]
