@@ -3685,6 +3685,17 @@ void TheChoices(const fs::path& settings, const fs::path& state, const YAML::Nod
     line.reference = "00:00:05";
     return asks(options, line, renamed);
   };
+  // A forced line that names an owner: the saved calibration's, which is `solve` in every game of this
+  // function, or another.
+  const auto forced_owned_by = [&](const std::string& owner, const std::vector<std::string>& options) {
+    amd::CalibratingLine line = Program();
+    line.forced = true;
+    line.owner = owner;
+    amd::SeenCalibration solves;
+    solves.solves = true;
+    return asks(options, line, solves);
+  };
+  const auto forced_owned = [&](const std::vector<std::string>& options) { return forced_owned_by("solve", options); };
   const fs::path record = state / hm::stitching::kStitchCanvasProvenanceArtifact;
   std::string legacy;
   {
@@ -3779,50 +3790,174 @@ void TheChoices(const fs::path& settings, const fs::path& state, const YAML::Nod
     row(choice({}), "nothing", "a calibration from manual control points has no filtering to compare");
   }
 
-  // The selection's method (unit 30e), against a claim: the claim's own, or the method of then where the
-  // claim records none; the launch's is the one its layers resolve.
+  // The selection's method (unit 30e), and a forced line that names the saved owner, against a whole claim: one
+  // the library's own reservation makes for the game's choices
+  // (hm::stitching::reserve_stitching_backend_generation_in_config), with its method as the reservation
+  // records it, set to another, or taken out, as a claim from before the method was recorded has none. The
+  // launch's method is the one its layers resolve; the game names none of its own.
   {
     const std::string coverage = "stitching.control_point_selection=quality-coverage";
     const std::string then_method = "stitching.control_point_selection=legacy";
-    // The words name the remedy: the line that plays the saved calibration as it is.
+    // The launch's choices as the library's preparation gives them for a reservation, and the game's document
+    // as it leaves it.
+    const auto prepared_for = [&](const std::vector<std::string>& options,
+                                  YAML::Node* document) -> std::optional<hm::stitching::StitchingBackendChoices> {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      Expect(launch.ok(), "the game resolves for a reservation: " + launch.status().ToString());
+      if (!launch.ok())
+        return std::nullopt;
+      YAML::Node effective = YAML::Clone(launch->Restored().values), written = YAML::Clone(launch->saved);
+      const bool restored = hm::stitching::RestoreCalibrationBackendChoices(written);
+      const auto prepared = hm::stitching::PrepareCalibrationBackendChoices(
+          effective,
+          launch->lower,
+          written,
+          launch->saved,
+          launch->Restored().ranks,
+          restored,
+          /*reserve_generation=*/true);
+      Expect(prepared.ok() && *prepared, "the launch's choices are prepared: " + prepared.status().ToString());
+      *document = written;
+      return prepared.ok() ? *prepared : std::nullopt;
+    };
+    // The fixture's game, which names no method of its own, with a whole claim of its saved owner. The claim
+    // records `method`, or none where `method` is null.
+    const auto reserved_with = [&](const char* method) {
+      YAML::Node game = YAML::Clone(fixture);
+      game["hstream_ui"]["stitching_calibration"]["frame_count"] = 4;
+      game["hstream_ui"]["stitching_calibration"]["control_points"] = 1500;
+      write(game);
+      YAML::Node document;
+      const auto own = prepared_for({}, &document);
+      if (!own)
+        return game;
+      const absl::Status reserved =
+          hm::stitching::reserve_stitching_backend_generation_in_config(document, "solve", *own);
+      Expect(reserved.ok(), "a claim of the saved owner is reserved: " + reserved.ToString());
+      YAML::Node claim = document["hstream_ui"]["stitching_calibration"]["backend_generation"];
+      Expect(
+          claim["control_point_matcher"].IsDefined() && claim["control_point_selection"].IsDefined() &&
+              claim["mapping_backend"].IsDefined() && claim["projection_parameters"].IsDefined() &&
+              claim["projection_framing"].IsDefined(),
+          "the library's reservation records the matcher, the method and the rest of a whole claim");
+      if (method)
+        claim["control_point_selection"] = method;
+      else
+        claim.remove("control_point_selection");
+      document["stitching"].remove("control_point_selection");
+      document["hstream_ui"].remove("generated_control_point_selection");
+      return document;
+    };
+    // What the library's reservation answers the launch with these options, of the game as it stands, and the
+    // method the claim records behind it.
+    const auto reservation = [&](const std::vector<std::string>& options, std::string* recorded) {
+      YAML::Node document;
+      const auto asked = prepared_for(options, &document);
+      if (!asked)
+        return std::string("unprepared");
+      const absl::Status taken =
+          hm::stitching::reserve_stitching_backend_generation_in_config(document, "solve", *asked);
+      const YAML::Node method =
+          document["hstream_ui"]["stitching_calibration"]["backend_generation"]["control_point_selection"];
+      *recorded = method.IsDefined() && method.IsScalar() ? method.Scalar() : std::string("none");
+      return taken.ok() ? std::string("taken") : std::string(taken.message());
+    };
+    const std::string library = "Stitching backend choices were superseded for this calibration generation: ";
+    // The configurator's words with the remedy: the line that plays the saved calibration as it is.
     const auto methods = [&](const std::string& asked, const std::string& reserved) {
       return superseded(
           "the control points' selection " + asked,
           "the control points' selection " + reserved + "; a line that names stitching.control_point_selection=" +
               reserved + " plays the saved calibration as it is");
     };
-    write(claimed("solve", "solve", true, true));
-    row(choice({both_on}), "nothing", "a claim that records no method, on a game that names the method of then");
-    row(choice({both_on, coverage}), methods("quality-coverage", "legacy"), "another method by the line");
-    row(forced_choice({both_on, coverage}), "nothing", "which a forced line makes the calibration again with");
-    row(renamed_choice({both_on, coverage}),
+    // The words for a claim that records no method.
+    const auto unrecorded = [](bool pending) {
+      return std::string(
+                 "calibrating for a selection's method the saved calibration does not record: the launch asks for "
+                 "the control points' selection quality-coverage, and the saved calibration of game was reserved "
+                 "before the method was recorded, with the control points' selection legacy: the application's "
+                 "configurator would record the launch's method under that reservation, and ") +
+          (pending ? "the pending calibration would be made with it; a line that names "
+                     "stitching.control_point_selection=legacy makes the pending calibration with that method"
+                   : "the calibration would be made again with it; a line that names "
+                     "stitching.control_point_selection=legacy plays the saved calibration as it is");
+    };
+    std::string recorded;
+
+    // A CLAIM THAT RECORDS NO METHOD, from before the method was recorded. The library takes it for the
+    // method of then, and records a launch's own method in it: the configurator does not refuse that launch,
+    // the calibration is made again with the launch's method. Refused here in words of its own.
+    write(reserved_with(nullptr));
+    row(choice({}), unrecorded(false), "a claim that records no method, and a line that names none");
+    row(choice({coverage}), unrecorded(false), "the baseline's method by the line");
+    row(choice({then_method}), "nothing", "the method of then by the line, which plays the saved calibration");
+    row(reservation({}, &recorded), "taken", "the library's reservation takes the launch's method for such a claim");
+    row(recorded, "quality-coverage", "and records it there");
+    row(reservation({then_method}, &recorded), "taken", "as it takes the method of then");
+    row(forced_choice({}), "nothing", "a forced line that names no owner makes the calibration again with it");
+    row(forced_owned({}),
+        "nothing",
+        "a forced line that names the saved owner: its claim takes the launch's method, and nothing is refused");
+    row(renamed_choice({}),
         renamed_with(
             "the control points' selection quality-coverage",
             "was reserved with",
             "the control points' selection legacy"),
-        "and a line of another reference is refused for");
+        "and a line of another reference is refused for it by name");
     {
-      // A game that names no method asks for the baseline's: a calibration from before the method was
-      // recorded is made again by such a launch, and the launch is refused for it.
-      YAML::Node unnamed = claimed("solve", "solve", true, true);
-      unnamed["stitching"].remove("control_point_selection");
-      write(unnamed);
-      row(choice({both_on}),
-          methods("quality-coverage", "legacy"),
-          "the baseline's method and a claim of the one of then");
-      row(choice({both_on, then_method}), "nothing", "which the line names to play the game");
-      // A claim that records its method.
-      unnamed["hstream_ui"]["stitching_calibration"]["backend_generation"]["control_point_selection"] =
-          "quality-coverage";
-      write(unnamed);
-      row(choice({both_on}), "nothing", "a claim of the baseline's method, and a line that names none");
-      row(choice({both_on, then_method}), methods("legacy", "quality-coverage"), "the method of then by the line");
+      // The same claim of a calibration that is pending: its solve would go on with the launch's method.
+      YAML::Node pending = reserved_with(nullptr);
+      pending["hstream_ui"]["stitching_calibration"]["status"] = "pending";
+      write(pending);
+      row(choice({}), unrecorded(true), "a pending calibration whose claim records no method");
+      row(choice({then_method}), "nothing", "which the line that names the method of then makes with that method");
+      row(reservation({}, &recorded), "taken", "the library's reservation takes the launch's method for it too");
+      row(recorded, "quality-coverage", "and records it there");
+    }
+
+    // A CLAIM THAT RECORDS THE METHOD OF THEN: the library refuses a launch of another method, and the
+    // configurator's words are said.
+    write(reserved_with("legacy"));
+    row(choice({}), methods("quality-coverage", "legacy"), "a claim that records the method of then");
+    row(reservation({}, &recorded),
+        library + "selection expected quality-coverage, reserved legacy;",
+        "the library's reservation refuses the launch's method for such a claim");
+    row(recorded, "legacy", "and leaves the claim's own");
+    row(choice({then_method}), "nothing", "which the line names to play the game");
+    row(forced_choice({}), "nothing", "a forced line that names no owner");
+    // A forced line that names the saved owner: the configurator reserves the line's choices under that owner,
+    // and the library refuses them against its claim. A forced line never plays the saved calibration as it
+    // is, so its words name no line that does.
+    row(forced_owned({}),
+        superseded("the control points' selection quality-coverage", "the control points' selection legacy"),
+        "a forced line that names the saved owner, with another method than its claim records");
+    row(forced_owned({then_method}), "nothing", "and with the claim's own method");
+    row(forced_owned_by("another", {}),
+        "nothing",
+        "a forced line that names another owner than the saved one is another question's to refuse");
+
+    // A CLAIM THAT RECORDS THE BASELINE'S METHOD, and the other choices against a whole claim.
+    write(reserved_with("quality-coverage"));
+    row(choice({}), "nothing", "a claim of the baseline's method, and a line that names none");
+    row(choice({then_method}), methods("legacy", "quality-coverage"), "the method of then by the line");
+    row(forced_owned({}), "nothing", "a forced line that names the saved owner, with the claim's own choices");
+    row(forced_owned({loftr}),
+        superseded("the matcher loftr", "the matcher akaze-hamming"),
+        "a forced line that names the saved owner, with another matcher than its claim records");
+    row(reservation({loftr}, &recorded),
+        library + "matcher expected loftr, reserved akaze-hamming;",
+        "which the library's reservation refuses under that owner");
+    row(forced_owned({on}), superseded(filters(true, false), filters(false, false)), "and with another filtering");
+    row(forced_choice({loftr}), "nothing", "a forced line that names no owner, with another matcher");
+    row(forced_owned_by("another", {loftr}), "nothing", "and one that names another owner than the saved one");
+    {
       // Manual control points have no method to compare.
-      unnamed["stitching"]["manual_control_points"] = "sha256:points";
-      write(unnamed);
-      row(choice({both_on, then_method}),
-          "nothing",
-          "a calibration from manual control points has no method to compare");
+      YAML::Node manual = reserved_with("quality-coverage");
+      manual["stitching"]["manual_control_points"] = "sha256:points";
+      write(manual);
+      row(choice({then_method}), "nothing", "a calibration from manual control points has no method to compare");
+    }
+    {
       // A claim that names no matcher is no whole claim: it has no method either.
       YAML::Node partial = claimed("solve", "solve", true, true);
       partial["stitching"].remove("control_point_selection");
@@ -3893,6 +4028,9 @@ void TheChoices(const fs::path& settings, const fs::path& state, const YAML::Nod
   row(renamed_choice({as_then}), "nothing", "a line of another reference with the record's own choices");
   row(forced_choice({as_then, loftr}), "nothing", "and a forced line with another matcher");
   row(forced_choice({as_then}), "nothing", "a forced line with the record's own choices");
+  row(forced_owned({as_then, loftr}),
+      "nothing",
+      "a forced line that names the saved owner, which has no claim: there is none to reserve against");
   {
     // The game's saved output: complete, and the calibration not pending.
     YAML::Node output = YAML::Clone(saved);

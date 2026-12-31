@@ -909,7 +909,12 @@ inline constexpr const char* kCalibrationFrameStatements[] = {
 // does with another choice, each shown by a launch (the plan's section, unit 30a):
 //   - where the saved state holds a claim of its owner, it refuses the launch once the game is claimed and
 //     its settings are written: "Stitching backend choices were superseded for this calibration
-//     generation". Said here first, in those words, with both values;
+//     generation". Said here first, in those words, with both values. One claim it does not refuse: a
+//     claim from before the selection's method was recorded, where the launch resolves another method than
+//     the one of then. The library records the launch's method in such a claim
+//     (hm::stitching::reserve_stitching_backend_generation_in_config), and the calibration is made again
+//     with it, or its pending solve goes on with it. That launch is refused here by name, in words of its
+//     own that say so, with the line that plays the saved calibration as it is;
 //   - where the game has no such claim (a first solve of the application's own saves no state), it finds
 //     the saved maps in need of regeneration and makes the alignment again with nothing removed, and the
 //     rink mask of that alignment cannot be published: the stitching library replaces a saved output that
@@ -917,13 +922,22 @@ inline constexpr const char* kCalibrationFrameStatements[] = {
 //     completed stitched-output generation outside a pending calibration epoch"). The pass's source then
 //     waits out its time, and the game is left with the new alignment and the old mask. Refused here by
 //     name.
-// For a forced line, and for a line whose reference is another time than the game's, the configurator
-// reserves the launch's choices under a new owner and supersedes nothing, and a forced clean removes the
-// saved output first: neither sentence above is true there.
-//   - A FORCED LINE makes the calibration again with its own choices, and is opened (unit 30e, with a
-//     launch: another matcher, one filter off, the selection's other method, and another canvas width). A
-//     matcher other than the baseline's runs a model, which the solve reads from the account's model store:
-//     a model that is not there is asked for behind the claim, and the start-up does not look for it.
+// For a forced line that names no owner, and for a line whose reference is another time than the game's,
+// the configurator reserves the launch's choices under a new owner and supersedes nothing, and a forced
+// clean removes the saved output first: neither sentence above is true there.
+//   - A FORCED LINE THAT NAMES NO OWNER makes the calibration again with its own choices, and is opened
+//     (unit 30e, with a launch: another matcher, one filter off, the selection's other method, and another
+//     canvas width). A matcher other than the baseline's runs a model, which the solve reads from the
+//     account's model store: a model that is not there is asked for behind the claim, and the start-up does
+//     not look for it.
+//   - A FORCED LINE THAT NAMES THE SAVED CALIBRATION'S OWNER makes the calibration under that owner. The
+//     configurator stages a new owner only where the line names none (Configurator::complete_configuration),
+//     so it reserves the line's choices under the named owner, and wherever that owner's claim records
+//     another choice the library refuses them, once the game is claimed and before the forced clean, with
+//     nothing of the game removed. Said here first, in those words. Where the library does not refuse (a
+//     claim that records no method takes the launch's; a saved owner without a claim has none to reserve
+//     against), the forced clean runs under the named owner and the calibration is made with the launch's
+//     choices.
 //   - A LINE OF ANOTHER REFERENCE with another choice is refused by name. A launch of it by the one
 //     application, at the saved maps' canvas width, solved at the new reference, then ran a pass that framed
 //     the saved alignment again ("Reusing saved alignment to generate the edited view"), then the mask's,

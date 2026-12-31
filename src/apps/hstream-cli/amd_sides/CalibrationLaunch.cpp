@@ -1518,6 +1518,10 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
     std::optional<hm::stitching::ControlPointMatcher> saved_matcher;
     std::optional<hm::stitching::ControlPointFiltering> saved_filtering;
     std::optional<hm::stitching::ControlPointSelection> saved_selection;
+    // Whether the saved calibration's claim records the method itself. One from before the method was
+    // recorded was reserved with the method of then, and the library takes it so; but it does not hold a
+    // launch to that method: it records the launch's own in such a claim (the selection's rule below).
+    bool selection_recorded = true;
     bool claimed = false;
     const auto owner = get_node(launch.saved, "hstream_ui.stitching_calibration.invalidation_id");
     const auto claim = get_node(launch.saved, "hstream_ui.stitching_calibration.backend_generation");
@@ -1548,6 +1552,7 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
           saved_selection = *parsed;
       } else if (saved_matcher && !method.IsDefined()) {
         saved_selection = hm::stitching::ControlPointSelection::kLegacy;
+        selection_recorded = false;
       }
     } else {
       const auto record = hm::stitching::HuginProject::ReadCanvasProvenanceAtDirectory(
@@ -1565,9 +1570,13 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
       saved_filtering.reset();
       saved_selection.reset();
     }
-    // What a line names to play the saved calibration as it is, where one setting does that: the selection's
-    // method, which the library writes into the game's file for a launch whose layers resolve another.
+    // What a line names to play the saved calibration as it is, or to make a pending one with the method it
+    // was reserved or begun with, where one setting does that: the selection's method, which the library
+    // writes into the game's file for a launch whose layers resolve another.
+    const bool pending =
+        hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending";
     std::string asked, saved, remedy;
+    bool selection_differs = false;
     if (saved_matcher && *saved_matcher != *matcher) {
       asked = std::string("the matcher ") + hm::stitching::ControlPointMatcherName(*matcher);
       saved = std::string("the matcher ") + hm::stitching::ControlPointMatcherName(*saved_matcher);
@@ -1579,14 +1588,31 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
       saved =
           std::string("the control points' selection ") + hm::stitching::ControlPointSelectionName(*saved_selection);
       remedy = std::string("; a line that names stitching.control_point_selection=") +
-          hm::stitching::ControlPointSelectionName(*saved_selection) + " plays the saved calibration as it is";
+          hm::stitching::ControlPointSelectionName(*saved_selection) +
+          (pending ? " makes the pending calibration with that method" : " plays the saved calibration as it is");
+      selection_differs = true;
     } else {
       return std::nullopt;
     }
-    // A forced line: its clean removes the saved output first, and the configurator reserves the launch's
-    // choices under a new owner. The launch makes the calibration again with its own choices (unit 30e).
-    if (line.forced)
-      return std::nullopt;
+    // A forced line that names no owner: its clean removes the saved output first, and the configurator
+    // reserves the launch's choices under a new owner. The launch makes the calibration again with its own
+    // choices (unit 30e). A forced line that names the saved calibration's owner is not such a line: the
+    // configurator stages a new owner only where the line names none, so it reserves the line's choices
+    // under the named owner, and the library refuses them there wherever that owner's claim records another
+    // choice, once the game is claimed and before the forced clean: nothing of the game is removed. Said
+    // here first, in those words. Where the library does not refuse, the forced clean runs under the named
+    // owner and the calibration is made with the launch's choices: a claim that records no method takes
+    // the launch's, and where the saved owner has no claim there is none to reserve against. (An owner
+    // that is not the saved calibration's is SavedCalibrationBindsAnother's to refuse.)
+    if (line.forced) {
+      const bool reserved_against =
+          claimed && line.owner && *line.owner == owner->Scalar() && (selection_recorded || !selection_differs);
+      if (!reserved_against)
+        return std::nullopt;
+      return "a launch the application's configurator refuses: Stitching backend choices were superseded for "
+             "this calibration generation (the launch asks for " +
+          asked + " and the saved calibration of " + name + " was reserved with " + saved + ")";
+    }
     // A line whose reference is another time than the game's: the configurator reserves the launch's choices
     // under a new owner there too and supersedes nothing, but the launch does not end well. It solved at the
     // new reference, framed the alignment again in a pass of its own and ended without a rink mask it could
@@ -1598,6 +1624,17 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
           saved +
           ": on such a line the application solves, frames the alignment again in a pass of its own and ends "
           "without a rink mask it can use";
+    // A claim that records no method, and a launch that resolves another than the method of then. The
+    // configurator does not refuse that launch: the library records the launch's method in such a claim,
+    // and the calibration is made again with it, or its pending solve goes on with it. On a line that is
+    // not forced no launch of the one application has made a calibration again for another choice: refused
+    // in words of its own, which say what the configurator would do.
+    if (claimed && selection_differs && !selection_recorded)
+      return "calibrating for a selection's method the saved calibration does not record: the launch asks for " +
+          asked + ", and the saved calibration of " + name + " was reserved before the method was recorded, with " +
+          saved + ": the application's configurator would record the launch's method under that reservation, and " +
+          (pending ? "the pending calibration would be made with it" : "the calibration would be made again with it") +
+          remedy;
     if (claimed)
       return "a launch the application's configurator refuses: Stitching backend choices were superseded for "
              "this calibration generation (the launch asks for " +
@@ -1605,8 +1642,6 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
     // Without a claim the configurator makes the alignment again. Its rink mask is published only where
     // the game's saved output is not another complete one, or its calibration is pending.
     const auto output = get_node(launch.saved, "rink.stitched_output_generation");
-    const bool pending =
-        hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending";
     const std::string why = output && !output->IsNull() && !pending
         ? "the alignment made again could not publish its rink mask, because the game's saved output is "
           "complete and its calibration is not pending"
