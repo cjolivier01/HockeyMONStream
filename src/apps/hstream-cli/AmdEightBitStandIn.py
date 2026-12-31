@@ -45,7 +45,7 @@ ANOTHER_PRECISION = (
 MADE_AGAIN = "Preparing selected rink-mask input: resolved precision requires "
 BITS = {"half4-bits": "ten bits", "rgba8": "eight bits"}
 ARCHIVES = {"ENCODE_FILE": "program_8k_output", "ENCODE_STITCHED_FILE": "stitched_output"}
-# The file a program names itself for an archive its line does not name: each program's own container.
+# The file a program names itself for an archive its line does not name: each program's own name for it.
 NAMED = {False: "%s.mp4", True: "%s-with-audio.mkv"}
 
 

@@ -47,8 +47,10 @@ stitches at.
 
 Every launch is a quarter of a second from the cases' start. A line that the application sees calibrate names
 only what a calibrating line may, so no case names an archive's file: an archive is written where the
-program puts it, under the working output root the case gives the launch, in the container that is the
-program's own for a file it names itself (the launcher's is MP4, the application's Matroska with the sound).
+program puts it, under the working output root the case gives the launch, under the name that is the
+program's own for a file it names itself: the launcher's ends in `.mp4`, and the application's configurator
+names `...-with-audio.mkv` for a launch that is no managed run. What is in the file is MP4 by both
+(docs/gpu-backend-one-application-plan.md, unit 26, the files' names).
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR as the game above says, whose scoreboard is switched off, ffprobe and PyYAML. Every case
