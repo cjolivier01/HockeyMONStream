@@ -83,6 +83,11 @@ CASES = [
     "layout_panorama", "layout_panorama_preview", "layout_pause_page"]
 # The board's own camera: the cases of the unit that plays it by the one application.
 CAMERA_CASES = ["camera_drawn", "camera_read"]
+# What is played to be read, and holds a program to nothing but its end: the page in a graph the application
+# keeps; a first picture's page under a preview; the page behind a calibration under a preview, alone and
+# beside an archive; and a pause on a line that calibrates, with the layout's variable and without.
+READ_CASES = ["kept_graph", "select_first_preview", "calibration_preview", "calibration_preview_archive",
+              "layout_calibration"]
 
 # The desktop's channels of a Program launch and of a stitched playback, and a launch that plays no sound.
 WINDOWS = ["--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program"]
@@ -589,14 +594,17 @@ class Case:
         return [context.cli, "-g", context.game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
                 "--stitching-calibration-only", "--start-time=" + context.start, "-t=" + limit, *more]
 
-    def calibrating(self, *more, scoreboard="1"):
+    def calibrating(self, *more, scoreboard="1", sinks="FAKE", start=None, limit="0.25"):
         """The launcher's own calibration test's line with the board shown: Program into the sink that
         discards, a quarter of a second, a rink mask of a selected time, a solve from one frame pair by both
-        keys, a canvas 2048 wide."""
+        keys, a canvas 2048 wide. Or into other sinks, from another start, for another length."""
         context = self.context
-        return calibration_line(context.cli, self.game, context.start,
+        line = calibration_line(context.cli, self.game, start or context.start,
                                 "--options=runtime.amd.model_cache.directory=" + str(context.cache),
                                 "--options=stitching.calibration_frame_count=1", *more, scoreboard=scoreboard)
+        assert line.count("--enable-sinks=FAKE") == 1 and line.count("-t=0.25") == 1, line
+        return ["--enable-sinks=" + sinks if word == "--enable-sinks=FAKE" else
+                "-t=" + limit if word == "-t=0.25" else word for word in line]
 
     def environment(self, more=None, runner=True):
         env = harness.clean_environment()
@@ -1534,7 +1542,6 @@ def after_calibration_case(context, name):
     return dict(pages=3, frames=played)
 
 
-# The sinks of each case of the layout's picture, and whether its line is the panorama's.
 def own_graph_case(context, name):
     """The page where the line's own graph calibrates, into the sink that discards.
 
@@ -1611,6 +1618,259 @@ def own_graph_case(context, name):
     return dict(pages=2, frames=played)
 
 
+class Asked:
+    """The operator of a case that is played to be read: every page it is shown is answered with the corners
+    it was given, or with the ones it makes of the page's picture's size, and it notes what it saw."""
+
+    def __init__(self, case, chosen):
+        self.case, self.chosen, self.acknowledged, self.seen = case, chosen, [], []
+
+    def page(self, line):
+        if line.startswith(RESTARTED):
+            self.acknowledged.append(line)
+        return PAGE(line)
+
+    def __call__(self, process, found):
+        self.case.pages.append(found.group(0))
+        draft, body = ask(found, "/initial")
+        pictured, picture = ask(found, "/image")
+        size = list(struct.unpack(">II", picture[16:24])) if pictured == 200 and picture[:8] == PNG else None
+        points = self.chosen(size) if callable(self.chosen) else self.chosen
+        saved, _ = ask(found, "/save", points=points)
+        try:
+            proposed = len(json.loads(body)["points"]) if draft == 200 else None
+        except (ValueError, KeyError, TypeError):
+            proposed = "unread"
+        self.seen.append(dict(acknowledged=len(self.acknowledged), draft=draft, proposed=proposed, picture=size,
+                              save=saved, points=points))
+
+
+def observed(run, asked=None):
+    """What a launch showed, for a case that is played to be read. Seconds are from the launch's start."""
+    lines = [line for _, line in run.log]
+    text = "".join(lines)
+
+    def moments(test):
+        return [round(moment, 1) for moment, line in run.log if test(line)]
+
+    pages = [index for index, line in enumerate(lines) if PAGE(line)]
+    frames = [index for index, line in enumerate(lines) if line.startswith("HSTREAM_AMD_FRAME ")]
+    ready = [(re.match(r"HSTREAM_PREVIEW channel=(\S+) status=ready generation=(\d+) ", line), moment)
+             for moment, line in run.log]
+    seen = dict(
+        status=run.code, seconds=round(run.log[-1][0], 1) if run.log else 0.0, taken=len(run.taken), left=run.left,
+        sent=[round(moment, 1) for moment, _, _ in run.taken],
+        refused=[line.strip()[:400] for line in lines if "is not opened on AMD" in line],
+        records=re.findall(r"^HSTREAM_CALIBRATION stage=(calibration|playback-restart) status=(\S+)", text, re.M),
+        stages=stages_of(run),
+        failed=re.findall(r"^HSTREAM_CALIBRATION stage=(\S+) status=failed", text, re.M),
+        completed=moments(lambda line: line.startswith("HSTREAM_CALIBRATION stage=calibration status=complete")),
+        remade=[(line.strip(), round(moment, 1)) for moment, line in run.log
+                if line.strip() in ("Destroy pipeline", "Recreate pipeline")],
+        restarted=moments(lambda line: line.startswith(RESTARTED)),
+        finding=moments(lambda line: "Finding scoreboard corners" in line),
+        pages=[round(run.log[index][0], 1) for index in pages],
+        committed=moments(lambda line: line.startswith(COMMITTED)),
+        cancelled=moments(cancelled),
+        ready=[(match[1], int(match[2]), round(moment, 1)) for match, moment in ready if match],
+        channels_failed=[line.strip()[:200] for line in lines
+                         if re.match(r"HSTREAM_PREVIEW channel=\S+ status=failed ", line)],
+        drawn=re.findall(r"^HSTREAM_AMD_PREVIEW_DRAWN channel=(\S+) pictures=(\d+) ", text, re.M),
+        pairs=len(frames), first_pair=round(run.log[frames[0]][0], 1) if frames else None,
+        before_page=len([index for index in frames if pages and index < pages[0]]),
+        complete=[line.strip() for line in lines if line.startswith("HSTREAM_AMD_COMPLETE ")],
+        pauses=[(line.strip()[:160], round(moment, 1)) for moment, line in run.log
+                if "HSTREAM_PROCESS_PAUSE" in line or "runtime process" in line or "runtime command" in line],
+        layout_ready=moments(lambda line: line.startswith(LAYOUT_READY)),
+        errors=[line.strip()[:200] for line in lines if "ERROR from" in line or "Internal data stream" in line][:5])
+    # The run's events in the order of its lines: the calibration's records, where a graph is made again, the
+    # selection, the channels' first pictures, the first pair and the last record, and a pause's answers.
+    order, paired = [], False
+    for line in lines:
+        record = re.match(r"HSTREAM_CALIBRATION stage=(\S+) status=(\S+)", line)
+        shown = re.match(r"HSTREAM_PREVIEW channel=(\S+) status=(\S+) generation=(\d+)", line)
+        if record:
+            order.append("%s=%s" % (record[1], record[2]))
+        elif line.strip() in ("Destroy pipeline", "Recreate pipeline"):
+            order.append(line.split()[0].lower())
+        elif "Finding scoreboard corners" in line:
+            order.append("finding")
+        elif PAGE(line):
+            order.append("page")
+        elif line.startswith(COMMITTED):
+            order.append("committed")
+        elif cancelled(line):
+            order.append("cancelled")
+        elif shown:
+            order.append("%s:%s:%s" % (shown[1], shown[2], shown[3]))
+        elif line.startswith("HSTREAM_AMD_FRAME ") and not paired:
+            paired = True
+            order.append("first-pair")
+        elif line.startswith("HSTREAM_AMD_COMPLETE "):
+            order.append("last-record")
+        elif "HSTREAM_PROCESS_PAUSE status=" in line:
+            order.append("pause:" + line.split("status=")[1].split()[0])
+        elif "runtime process" in line:
+            order.append("pause:" + line.strip()[:80])
+        elif line.startswith(LAYOUT_READY):
+            order.append("layout-ready")
+    seen["order"] = order
+    if run.code:
+        seen["tail"] = text[-600:]
+    if asked is not None:
+        seen["asked"] = asked.seen
+    return seen
+
+
+def kept_graph_case(context, name):
+    """Played to be read: the page in a graph the application keeps, into the sink that discards.
+
+    A game of the two cameras alone whose board is drawn and has no corners, a rink mask of the first frame,
+    from the recording's beginning and not paced. The launcher calibrates in passes from any start and then
+    plays. The application calibrates in the graph the line asks for and, from the beginning, goes on playing
+    in it: the cropper that asks is the calibrating graph's own.
+    """
+    case = Case(context, name, bare=True)
+    asked = Asked(case, SMALL)
+    run = case.launch(case.calibrating("--options=stitching.rink_mask_frame_time=auto", start="0"),
+                      [(asked.page, asked)] * 2, runner=False)
+    case.ended(run, run.code)
+    found = dict(launch=observed(run, asked), corners=case.corners() if case.config.exists() else None)
+    case.close()
+    return found
+
+
+def select_first_preview_case(context, name):
+    """Played to be read: a first picture's page under a preview, on a line that plays.
+
+    A calibrated game with its corners taken away, under the desktop's channels, drawn into no window, with
+    no sound: the operator is asked at the first picture, saves, and the run is stopped a dozen pairs on.
+    """
+    case = Case(context, name)
+    wall = case.wall()
+    case.set_corners(None)
+    asked = Asked(case, wall)
+    run = case.launch(case.line("RENDER", "20", *WINDOWS, SILENT), [(asked.page, asked), (More(12), "q")],
+                      env=case.preview_environment())
+    case.ended(run, run.code)
+    found = dict(launch=observed(run, asked), saved=case.corners() == wall)
+    case.close()
+    return found
+
+
+# The sinks of each case of the page behind a calibration under outputs.
+UNDER = {"calibration_preview": "RENDER", "calibration_preview_archive": "RENDER,ENCODE_FILE"}
+
+
+def under_outputs_case(context, name):
+    """Played to be read: the page behind a calibration under a preview, alone or beside an archive.
+
+    Under the desktop's channels, drawn into no window, with no sound, on games of the two cameras alone
+    whose board is drawn. A new game with a rink mask of a selected time: passes of their own, and the
+    line's own graph then plays a calibrated game and asks at its first picture. With the corners taken away
+    again, a completion asked of that game: the line's own graph calibrates nothing new. And a second new
+    game with a rink mask of the first frame: the line's own graph solves. Beside an archive each launch
+    names a file of its own, whose pictures are counted, and the completion's is compared with the same line
+    played once more with its board switched off.
+    """
+    sinks, reads = UNDER[name], context.reads
+    archived = "ENCODE_FILE" in sinks
+    found = {}
+
+    def launch(case, tag, chosen, *more, env=None, scoreboard="1"):
+        path = case.directory / (tag + ".mp4")
+        asked = Asked(case, chosen)
+        line = case.calibrating(*WINDOWS, SILENT, *more, *([output(path)] if archived else []), sinks=sinks,
+                                scoreboard=scoreboard)
+        run = case.launch(line, [(asked.page, asked)] * 2, env=case.preview_environment(env), runner=False)
+        case.ended(run, run.code)
+        seen = observed(run, asked)
+        seen["corners"] = case.corners() if case.config.exists() else None
+        if archived:
+            seen["archive"] = reads.frames(path) if path.exists() else None
+        found[tag] = seen
+        return path
+
+    first = Case(context, name, bare=True)
+    launch(first, "passes", SMALL)
+    if first.config.exists():
+        first.set_corners(None)
+    marked = launch(first, "completion", lambda size: box(size, *ICE) if size else SMALLER,
+                    env={"HSTREAM_CALIBRATION_PENDING": "1"})
+    if archived and marked.exists():
+        plain = launch(first, "plain", SMALL, scoreboard="0")
+        if plain.exists():
+            try:
+                found["board"] = list(reads.squares(marked, plain))
+            except Exception as error:  # A reading that cannot be made is said, and the case goes on.
+                found["board"] = str(error)[:300]
+    first.close()
+    second = Case(context, name + "_own", bare=True)
+    launch(second, "own", SMALL, "--options=stitching.rink_mask_frame_time=auto")
+    second.close()
+    return found
+
+
+def layout_calibration_case(context, name):
+    """Played to be read: a pause of the process on a line that calibrates, with the layout's variable and
+    without, into the sink that discards.
+
+    With the variable a pause first pauses every pipeline of the stage that plays, and then keeps a picture
+    for the layout's editor. A new game whose board is switched off, paused when its solve says its features:
+    what the program answers, when, and what it keeps. With corners saved, a completion asked of that game
+    with its board drawn, paused eight pairs into the playback that follows: the picture that is kept. And a
+    forced calibration paused at the same place without the variable, which tells what the variable changes.
+    """
+    case = Case(context, name, bare=True)
+    kept = case.directory / "frame"
+    kept.mkdir(mode=0o700)
+    variable = {"HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": str(kept)}
+    found = {}
+
+    def files():
+        return sorted(path.name for path in kept.iterdir())
+
+    def paused(generation, when, tag, *more, env=None, scoreboard="0", limit="0.25", stop=False):
+        answers = []
+
+        def answered(line):
+            return line if ("HSTREAM_PROCESS_PAUSE status=prepared" in line or
+                            "runtime process pause failed" in line or
+                            ("runtime command" in line and "pause" in line)) else None
+
+        def act(process, line):
+            answers.append(dict(line=line.strip()[:160], files=files()))
+            return "@process-resume %d" % generation if line == prepared(generation) else None
+
+        steps = [(when, "@process-pause %d" % generation), (answered, act), (resumed(generation), None)]
+        if stop:
+            steps.append((More(5), "q"))
+        run = case.launch(case.calibrating(*more, scoreboard=scoreboard, limit=limit), steps, env=env, runner=False)
+        case.ended(run, run.code)
+        seen = observed(run)
+        described = None
+        if (kept / "frame.json").exists():
+            try:
+                described = json.loads((kept / "frame.json").read_text())
+            except ValueError:
+                described = "unread"
+        seen.update(answers=answers, kept=files(), described=described,
+                    corners=case.corners() if case.config.exists() else None)
+        for path in kept.iterdir():
+            path.unlink()
+        found[tag] = seen
+
+    solve = "HSTREAM_CALIBRATION stage=features status=started"
+    paused(1, solve, "solve", env=variable)
+    if case.config.exists():
+        case.set_corners(box(case.canvas(), *ICE))
+    paused(2, 8, "behind", env=dict(variable, HSTREAM_CALIBRATION_PENDING="1"), scoreboard="1", limit="20", stop=True)
+    paused(3, solve, "plain", "--force-reconfigure")
+    case.close()
+    return found
+
+
+# The sinks of each case of the layout's picture, and whether its line is the panorama's.
 LAYOUTS = {"layout_discard": ("FAKE", False), "layout_preview": ("RENDER", False),
            "layout_preview_discard": ("RENDER,FAKE", False), "layout_archive": ("ENCODE_FILE", False),
            "layout_preview_archive": ("RENDER,ENCODE_FILE", False), "layout_panorama": ("FAKE", True),
@@ -1780,12 +2040,13 @@ def camera_read_case(context, name):
 
 def play_case(context, name):
     """One case, on a game of its own. Returns what it found."""
-    assert name in CASES + CAMERA_CASES, ("no such case", name)
+    assert name in CASES + CAMERA_CASES + READ_CASES, ("no such case", name)
     assert not (context.application and name in CAMERA_CASES), (
         name, "the board's own camera is refused by the one application on every line: the case is the unit's "
               "that plays that camera")
     began = time.monotonic()
-    function = layout_case if name in LAYOUTS else globals()[name + "_case"]
+    function = (layout_case if name in LAYOUTS else under_outputs_case if name in UNDER
+                else globals()[name + "_case"])
     found = function(context, name)
     found.update(case=name, role=context.role, seconds=round(time.monotonic() - began, 1))
     print(json.dumps(found), flush=True)
