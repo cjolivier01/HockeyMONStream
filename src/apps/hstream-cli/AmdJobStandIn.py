@@ -575,6 +575,9 @@ def program(words):
             Page([]).announce()
         if (unasked and fault != "saves_nothing_unasked") or (detached and fault == "saves_when_detached"):
             save_corners(config, [[0, 0]] * 4)
+            # The cropper reads back what the selection saved, and says so.
+            if fault != "silent_reload":
+                print("Scoreboard overlay disabled by config reload", flush=True)
         if asks:
             page = Page([[1, 1], [2, 1], [2, 2], [1, 2]] if fault == "page_draft_not_empty" else [])
             page.announce()
@@ -587,6 +590,8 @@ def program(words):
             if fault == "page_saves_other_corners":
                 corners = [[point[0] + 1, point[1]] for point in corners]
             save_corners(config, corners)
+            if fault != "silent_reload":
+                print("Loaded scoreboard perspective polygon from config reload", flush=True)
             if fault == "asks_twice":
                 Page([]).announce()
     board = bool(corners) and any(any(point) for point in corners)

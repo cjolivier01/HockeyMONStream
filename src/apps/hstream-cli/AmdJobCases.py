@@ -266,6 +266,10 @@ SWITCHED_OFF = [[0, 0]] * 4
 # Before its page the selector proposes corners from a model. A launch with a proxy that is not there fetches
 # none, and the cases name one that is not there so that none is read either: the page's draft is empty.
 PROPOSAL_MODEL = "HM_SCOREBOARD_ONNX_MODEL"
+# What the shared cropper says when it reads back what a selection saved: corners that draw a board, and the
+# four zeros that switch it off. A detached run reads nothing back.
+CORNERS_LOADED = "Loaded scoreboard perspective polygon from config reload"
+OVERLAY_DISABLED = "Scoreboard overlay disabled by config reload"
 # A reading as a program prints it, and what a timeline's first line says of itself.
 READING = "HSTREAM_SCOREBOARD_READING "
 TIMELINE = "hstream-scoreboard-timeline-v1"
@@ -1421,7 +1425,9 @@ def corners_case(context, name):
     `corners_detached`: nobody is asked and nothing is saved. `corners_unasked`: the four zeros that switch the
     scoreboard off are saved. `corners_page`: the selector's page opens; the case's operator reads its address
     in the run's log and saves BOARD_CORNERS there, and the job draws the board at them and saves them. No run
-    opens a page but there, and there each run opens one, once, with an empty draft.
+    opens a page but there, and there each run opens one, once, with an empty draft. Each run's cropper says
+    what it read back: once that it loaded the corners, behind a page; once that the overlay is disabled, with
+    prompts disabled; nothing, detached.
 
     The control and the job each meet a game without corners: between the two the case takes out what the
     control's run saved. The job's archive is the launcher's control's in each: without a board in the first
@@ -1447,6 +1453,11 @@ def corners_case(context, name):
             assert not pages, (name + what, "the selector's page was opened", pages)
         assert case.corners() == saves, (
             name + what, "the corners the run left in the game", case.corners(), saves)
+        # The cropper's own word for what it read back: once that it loaded the corners its operator saved,
+        # once that the overlay is disabled by the zeros, and nothing of a detached run.
+        said = (ran.printed.count(CORNERS_LOADED), ran.printed.count(OVERLAY_DISABLED))
+        assert said == {"corners_detached": (0, 0), "corners_unasked": (0, 1), "corners_page": (1, 0)}[name], (
+            name + what, "what the cropper says of the corners it read back", said)
 
     told = played(case, frames=math.ceil(PLAYED * context.rate), env=env, beside=beside, after=after,
                   between=lambda: case.unselected(again=True))

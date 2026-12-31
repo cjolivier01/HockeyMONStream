@@ -272,6 +272,8 @@ def main(arguments):
                 ("page_saves_other_corners", "corners_page", both, ("the corners the run left in the game",)),
                 ("asks_twice", "corners_page", both, ("not announced once",)),
                 ("plays_without_asking", "corners_page", both, ("not announced once",)),
+                ("silent_reload", "corners_unasked", both, ("what the cropper says of the corners it read back",)),
+                ("silent_reload", "corners_page", both, ("what the cropper says of the corners it read back",)),
                 ("launcher_plays_the_job", "corners_detached", (False,), status),
                 ("refusal_other_words", "corners_unasked", (False,), ("the program's words",)),
                 ("refusal_claims", "corners_page", (False,), claim),
