@@ -27,6 +27,9 @@ RATE = Fraction(60000, 1001)
 RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pairs": 900, "pace": 0.002,
              "interval": 0.05}
 START = "3"
+# How late the operator of one row is with a launch's first command: several times what the stand-in's run of
+# half a second of video lasts (thirty pairs at RECORDING's pace, behind a tenth of a second).
+LATE = 0.5
 
 
 def cases():
@@ -68,6 +71,7 @@ def board(directory, start):
 
 def main():
     module = cases()
+    harness = module.lifecycle()
     failures = []
 
     def expect(condition, what):
@@ -311,13 +315,14 @@ def main():
         # its environment and in its input, kept by the stand-in: a launch made with a program's context is
         # sent no word of how far it is read; a stand-in's is, and its seek finds the run at its second pair;
         # and a stand-in's launch of a case that does not allow it is played as a program's. The case's
-        # verdict is not asked here: a run that is not read in step can be over before its seek is in.
+        # verdict is not asked here: a run that is not read in step can be over before its seek is in. A
+        # stand-in that kept nothing is a failed expectation of the row that reads it.
         def heard(case, in_step):
             kept = scratch / ("heard-%d" % count[0])
             with contextlib.suppress(AssertionError), contextlib.redirect_stderr(io.StringIO()), \
                     contextlib.redirect_stdout(io.StringIO()):
                 play(case, True, in_step=in_step, input=str(kept))
-            return kept.read_text().splitlines()
+            return kept.read_text().splitlines() if kept.exists() else []
 
         def marks(lines):
             return [line for line in lines if line.startswith("#")]
@@ -325,17 +330,34 @@ def main():
         plain = heard("seek_recording", False)
         expect(plain[:1] == [module.IN_STEP + "="] and not marks(plain),
                f"a launch made with a program's context is sent no word of how far it is read: {plain[:6]}")
-        marked = heard("seek_recording", True)
+        # The launch's own account says which of its lines asked for the seek (the second pair's): the seek
+        # stands in the launch's input behind the word that the line before that one is read, and before the
+        # word that the line itself is. A play that says a line is read before it sends what the line asked
+        # for fails here: its stand-in is let go before the command is in.
+        with harness.late_operator(module) as launches:
+            marked = heard("seek_recording", True)
         expect(marked[:1] == [module.IN_STEP + "=1"] and marks(marked) and all(
             line.startswith("#read ") for line in marks(marked)),
                f"a stand-in's launch that its case allows is read in step: {marked[:6]}")
-        at = marked.index("@seek 50000000 1") if "@seek 50000000 1" in marked else 0
-        expect(at > 1 and marked[at - 1].startswith("#read ") and marked[at + 1:at + 2] == [
-            "#read %d" % (int(marked[at - 1].split()[1]) + 1)],
-               f"the seek is in before the run is told that the line which asked for it is read: {marked[:8]}")
+        seek = "@seek 50000000 1"
+        asked = next((launch.run.taken[launch.command][1] for launch in launches
+                      if launch.command is not None and len(launch.run.taken) > launch.command), 0)
+        at = marked.index(seek) if seek in marked else 0
+        expect(asked > 1 and at > 1 and marked[at - 1:at + 2] == ["#read %d" % (asked - 1), seek, "#read %d" % asked],
+               f"the seek, which the launch's line {asked} asked for, stands behind the word that line "
+               f"{asked - 1} is read and before the word that line {asked} is: {marked[:asked + 4]}")
         other = heard("seek_stale", True)
         expect(other[:1] == [module.IN_STEP + "="] and not marks(other),
                f"a stand-in's launch of a case that does not allow it is not read in step: {other[:6]}")
+        # A stand-in stands. The seek is sent LATE seconds after the line that asked for it, which is longer
+        # than the stand-in's whole run lasts: the case accepts the run all the same, in both roles, because
+        # the run stood at its second pair until the seek was in. A stand-in that does not stand has played
+        # to its end by then, and its case refuses it.
+        with harness.late_operator(module, LATE):
+            for application in (False, True):
+                accepted("seek_recording", application,
+                         "a seek that comes later than the stand-in's run lasts finds the run at the line that "
+                         "asked for it")
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("seek_recording", False, "a clip's result, in a run with no clip", "no_clip_result")

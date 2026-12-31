@@ -14,6 +14,7 @@ solely an offline output verifier.
 from decimal import Decimal
 from fractions import Fraction
 import base64
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -250,6 +251,45 @@ def left_by_a_killed_test(cases, call, patience=60, stopped=False, group=False):
         while running() and time.monotonic() < until:
             time.sleep(0.05)
         return running()
+
+
+@contextlib.contextmanager
+def late_operator(owner, late=0.0):
+    """For a twin's row: the launches that cases make through `owner.play`, with an operator of the row's own
+    before them, which sends the first command of each launch `late` seconds after the line that asked for it
+    was read, and keeps each launch's account.
+
+    `owner` is the module whose `play` the cases call by that name (AmdSeekCases.py for its own cases,
+    AmdPauseCommandCases.py for the cases that play through it). Yields a list that gains, a launch, the
+    launch's account as `run` and the place among its steps of the first that sends a command as `command`
+    (nothing where no step does): `run.taken[command]` then says how many of the launch's lines were read
+    when that command was sent. Nothing of a cases' file changes: the name is given back when the row is
+    through. A command that comes later than a stand-in's run lasts finds the run where the line that asked
+    for it left it only where the stand-in stands behind that line until the command is in, which is what a
+    launch that is read in step is for.
+    """
+    real, launches = owner.play, []
+
+    def play(args, env, steps=(), *rest, **more):
+        steps = list(steps)
+        command = next((place for place, (_, act) in enumerate(steps) if act is not None), None)
+        if command is not None and late:
+            when, act = steps[command]
+
+            def later(process, found):
+                time.sleep(late)
+                return act(process, found) if callable(act) else act
+
+            steps[command] = (when, later)
+        run = real(args, env, steps, *rest, **more)
+        launches.append(types.SimpleNamespace(run=run, command=command))
+        return run
+
+    owner.play = play
+    try:
+        yield launches
+    finally:
+        owner.play = real
 
 
 # A playback record's fields, in the order both AMD runners print them.
