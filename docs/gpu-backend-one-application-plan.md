@@ -633,11 +633,11 @@ hand.
   configurator's and the stitching library's work. The start-up
   (`ApplicationStartup.h`) reads both before the claim
   (`amd_sides/ViewEditLaunch.*`): a request that is not the launch's to play,
-  a calibration that is no source of a view edit, a missing tool and a view
-  edit under outputs are refused by name, and so are a view edit on a launch
-  that turns the saved output, one before a scoreboard that would find no
-  corners behind it, and one of a game whose camera is framed by the rink
-  map.
+  a calibration that is no source of a view edit, a frame plan whose
+  retained pictures the game does not keep, a missing tool and a view edit
+  under outputs are refused by name, and so are a view edit on a launch that
+  turns the saved output, one before a scoreboard that would find no corners
+  behind it, and one of a game whose camera is framed by the rink map.
 
 - **Unit 30h** ([the desktop's line that
   plays](#unit-30h-the-desktops-line-that-plays)) is built. The desktop's
@@ -1817,6 +1817,10 @@ calibration under a manifest, which is the desktop's own Play of a game it has
 still to calibrate, and under a recording's replay; a game edited while its
 playback restarts, with the prompt's variable | The same | The saved-view
 edits; the desktop's calibration commands as a case | 30c") is those six.
+Row 30g's words gained what they had left out when the unit was built: as it
+was added it read "30g. The view edit | A saved request; a view's choice
+that a layer changed; a review that is left pending | The same | The
+saved-view edits | 30h".
 
 Rows 31a to 31d are of December 28, 2026: unit 31 became four units that
 day, each a pull request of its own, and its row of December 25 ("31. The
@@ -1907,7 +1911,7 @@ on that unit's files.
 | 30d. The scoreboard's selection | The selector at the first picture and on request; the layout's frame; a scoreboard in use on every line the application plays | The same | The lists' `scoreboard_saved`, `scoreboard_select`, `scoreboard_reselect` and `scoreboard_faults` by role, and of `scoreboard_readings`, at saved corners, that a board read with a layout says readings of the run's own pairs and the generated graphic beside the board; the forms, the panorama's line with a layout, the page behind a calibration and the layout's frame in cases of the unit's own. The board's own camera (`scoreboard_camera`, and `scoreboard_readings` as the lists play it, with what a reading says and the displays `generated` and `none`) is unit 31i's behind this one, its two cases written by role here. The rotation's seven that need the selector follow with unit 30c | 31 |
 | 30e. The solves Stitching Experiments asks for | The start-up alone: the dialog's solve and preview lines for a candidate (its keys; `--show` with the render sink); a solve from a saved frame plan with its retained frames and from manual control points; a calibration made again on a forced line with another choice and canvas width | The same | The calibration's cases by role on a Radeon: the dialog's two lines on a candidate, a forced line and a line of another reference with another choice and width, a solve from an edited match set; the dialog's own solves through a runner by line | 30f |
 | 30f. The prompts | Leveling, crop and the ice mask's paint on a calibration that has an owner; the review of an unmarked saved mask; a game edited while its playback restarts | The same | The prompts' cases by role | 30g |
-| 30g. The view edit | A saved request to frame the alignment again, played into the sink that discards; the view edit the configurator stages for a launch whose view is not its layers', the whole canvas among them; the review of a view; a stop and a failing tool in a reframe; a view edit under outputs is its second part | The same | The view edit's cases by role | 30h |
+| 30g. The view edit | A saved request to frame the alignment again, played into the sink that discards; the view edit the configurator stages for a launch whose view is not its layers' or whose saved maps' record names other limits (the whole canvas among them); the review of a view; a stop and a failing tool in a reframe; a view edit under outputs is its second part | The same | The view edit's cases by role | 30h |
 | 30h. The desktop's line that plays | The main window's keys on a line that plays | The same | The desktop's line as a case, by role | 30i |
 | 30i. The desktop's line that calibrates | The main window's keys on a line that calibrates; a solve from a saved frame plan without its retained frames, which is the Stitching Experiments dialog's own first solve of a Players candidate | The same | The desktop's calibration commands as a case | 31 |
 | 31a. Recordings | A recording's detections or tracks replayed; the look-ahead camera's plan; a managed run for the telemetry alone | The same | The telemetry, replay and look-ahead cases by role on both Radeons; the managed telemetry test by role | 31d |
@@ -35090,13 +35094,26 @@ calibrated game framed again (the projection, the maps, the seam and the
 panorama made again; the alignment and its control points kept). Until this
 unit the start-up refused every launch whose game saves a request to frame
 its alignment again (`hstream_ui.stitching_calibration.reframe`), and every
-launch whose saved maps are of another canvas width than the launch asks
-for. It now opens, into the sink that discards: a saved request played; a
-view edit the application's configurator stages itself for a launch on a
-calibrated game; the review of a view under its two prompts; and it holds
-what a stop and a failing tool in a reframe leave. A view edit under outputs
-(an archive, a preview) or in a managed run is the unit's second part, on
-unit 30b's outputs, and is refused by name.
+launch but a forced one whose saved maps are of another canvas width than
+the launch asks for. It now opens, into the sink that discards: a saved
+request played; a view edit the application's configurator stages itself for
+a launch on a calibrated game; the review of a view under its two prompts;
+and it holds what a stop and a failing tool in a reframe leave. A view edit
+under outputs (an archive, a preview) or in a managed run is the unit's
+second part, on unit 30b's outputs, and is refused by name.
+
+**What stays refused for a desktop.** By the one application a desktop's
+Play of Program behind an edit of the view is refused before the game is
+claimed wherever the launch draws or reads a scoreboard, which the
+baseline's settings do, the four zeros in the game's own file included: a
+view framed again retires the corners, and the selector's page behind a
+calibration is a later part of unit 30d's. And it is refused under every
+output and every manifest until this unit's second part: of the states of a
+main window's controls that the window's cases play
+(`AmdWindowLineCases.py`), one alone is under neither, the one with no
+embedded window, Render off and no export on. The cases of this unit play
+with the board switched off (`pipeline.hmplaycropper.show-scoreboard=0`)
+into the sink that discards, or on the panorama's line.
 
 **For NVIDIA nothing that is compiled changes.** No line of a shared file,
 of a seam's header or of an NVIDIA-only source. The files are of
@@ -35154,7 +35171,9 @@ calibration was made with):
   a limit that narrowed nothing are of that limit. The configurator then
   writes the view it frames into the game's settings and publishes the game
   pending from `canvas` under the line's owner or a new one, so the same
-  line plays from then on.
+  line plays from then on. A launch that is stopped inside that reframe
+  leaves the request: the same line then names the width the request asks
+  for, and is the request's own line.
 
 `amd_sides/ViewEditLaunch.h` is that decision before the claim
 (`CompareLaunchWithItsLayers`, `ViewTheConfiguratorMakes`), on what the
@@ -35165,13 +35184,13 @@ to the library's function under the game's two locks
 
 **What the earlier units' start-up read.** Units 30a to 30f asked the
 launcher's question of the saved maps (whether they fit the launch) and saw
-a playback wherever they did. Every line of their cases names the two
+a playback wherever they did. Every line of their cases that plays a game
+the launcher calibrated at a width its line names also names the two
 filters of the control points, which the layers below the line do not give,
 so the configurator staged nothing for any of them and no case met a view
 edit. A line without the filters at the maps' own width was read as a
 playback by that start-up and framed again by the configurator; it played
-all the same (the first launch of this unit, before the start-up read it:
-24.5 s where the launcher takes 9.3 s).
+all the same.
 
 **The fault model.** By the one application on AMD, a launch that plays a
 saved view edit frames the saved alignment again as the AMD launcher's Play
@@ -35188,9 +35207,13 @@ nothing of NVIDIA's.
 - a saved request that does not read (the library's sentence for what is
   wrong with it); whose owner is not the launch's (the line's, else the
   pending state's own); on a line of another reference; on a line that names
-  the canvas width (a saved request is played as it was saved); whose
-  settings the library would not frame (another mapping than Hugin's, no
-  optimizer, a fixed canvas without a review); whose alignment's files are
+  another canvas width than the one the request asks for (a saved request is
+  played as it was saved; a line that names the request's own width is the
+  request's line); whose settings the library would not frame (another
+  mapping than Hugin's, no optimizer, a fixed canvas, under a review too:
+  the configurator's call at a launch passes no review of an unchanged view,
+  so a review of a fixed canvas that the desktop's Save admits ends every
+  launch behind the claim, on both backends); whose alignment's files are
   not there; one of whose tools is missing (`pano_modify`; `pano_trafo` for
   the in-process renderer, `nona` and `enblend` for Hugin's renderer and for
   a crop by the content);
@@ -35200,9 +35223,21 @@ nothing of NVIDIA's.
   solve, neither of the solve's two numbers), with a file of its alignment
   missing, under settings the library does not frame, or with a tool
   missing;
+- a view edit of either kind of a game whose canvas record names a frame
+  plan that the game's settings do not hold as the record names it, or whose
+  retained pictures the game does not keep (`ViewEditInputsNotRetained`: the
+  plan's fingerprint, the marker of its retained inputs and the bundle
+  itself, each in the library's words, `Reframe requires the complete
+  retained selected PNG bundle` among them). The reference game is one: with
+  a width in the account's settings its launch is refused before the claim;
+- a view edit of either kind under a value the stitching library does not
+  know for one of its four switches (`HM_STITCH_ARTIFACT_FORMAT`,
+  `HM_STITCH_VALIDATE_STAGED_FILES`, `HM_STITCH_HANDOFF`,
+  `HM_STITCH_VERIFY_HANDOFF`): a reframe refuses it where it begins, as a
+  solve does, and by then the application has written the game;
 - saved maps that do not fit the launch where a choice of the solve is not
-  the layers' own: a solve from the input and no view edit, which stays a
-  later part's;
+  the layers' own: a solve from the input and no view edit. It stays
+  refused, and no unit of the plan owes it;
 - a view edit with an archive or a preview on the line, or in a managed run
   (the unit's second part, on unit 30b's outputs);
 - a view edit on a launch that turns the saved output (unit 30c): the
@@ -35220,7 +35255,8 @@ nothing of NVIDIA's.
   30d plays that behind a new alignment, into the sink that discards (the
   selector's page, the four zeros saved, the run that asks nobody); behind a
   view edit no launch has played it, and the page behind every kind of
-  calibration is unit 30d-b's. The start-up tells unit 30d's reading that a
+  calibration is a later part of unit 30d's. The start-up tells unit 30d's
+  reading that a
   view framed again retires the corners
   (`ScoreboardLine::retires_corners`), so the board's own camera, and
   settings a resolver refuses, are refused in that unit's words of the
@@ -35243,26 +35279,28 @@ that frames, the load of the rink map, which ends the launch with
 | Refused, in these words | What the launcher does | Owed by | Its row at unit 32's gate |
 | --- | --- | --- | --- |
 | `framing a saved alignment again on a launch that turns the saved output: ...` | plays it: its calibration leaves a pending view edit to its passes, whose commit drops the saved output, and the mask is made for the launch's rotation | the cutover's list; no unit yet | A view edit played at another rotation than its saved output's leaves the game as the launcher's Play of that line leaves it |
-| `selecting the scoreboard's corners behind a view framed again: ...` | plays it on its shared graph: the calibration retires the corners, and the cropper opens the selector at the first picture behind the passes | unit 30d-b, the corners' page behind a calibration | A view edit of a game whose board is in use comes to the selector's page behind its passes, as the launcher's does |
+| `selecting the scoreboard's corners behind a view framed again: ...` | plays it on its shared graph: the calibration retires the corners, and the cropper opens the selector at the first picture behind the passes | a later part of unit 30d's, the corners' page behind a calibration | A view edit of a game whose board is in use comes to the selector's page behind its passes, as the launcher's does |
 | `a camera framed by the rink map on a launch that frames its alignment again: ...` | frames the view again and then ends at its own load of the map | nobody: final | none: neither program plays it |
 
 The first two are rows of the cutover's gate ([unit 32](#unit-32-cutover)):
 each is a launch the launcher plays and the one application refuses.
 
-**A camera framed by the rink map behind a view edit: a launch master's
-start-up opens.** A reviewed rink map is the map of one alignment as it is
+**A camera framed by the rink map behind a view edit: a launch the start-up
+before this unit opened.** A reviewed rink map is the map of one alignment
+as it is
 framed: its load takes it only for a game of the generation, the project and
 the canvas record it was fitted on, whose saved state says complete
 (`stitching/PlaybackRinkMap.cpp`). Unit 30b's rule
 (`RinkFramingOverANewAlignment`) is asked of a launch the start-up sees make
-its alignment. Master's start-up sees a view edit only where a request is
-saved, and refuses it; the view edit the configurator stages itself it does
-not see, so a line that names the width the maps were made at, where no
-layer below it names one, is a playback to it (the first row of the table
-below). With a camera framed by the rink map on such a line it opens the
-launch; the configurator frames the view again, and the map's load refuses a
-game of another generation: the application ends behind the claim, with the
-view framed and nothing played. This unit's start-up sees that view edit,
+its alignment. The start-up before this unit saw a view edit only where a
+request is saved, and refused it; the view edit the configurator stages
+itself it did not see, so a line that names the width the maps were made
+at, where no layer below it names one, was a playback to it (the first row
+of the table below). With a camera framed by the rink map on such a line it
+opened the launch; by the code the configurator then frames the view again
+and the map's load refuses a game of another generation, so that the
+application ends behind the claim with the view framed and nothing played
+(read; no launch was made of it). This unit's start-up sees that view edit,
 and asks the framed camera's question of it too
 (`RinkFramingOverAViewFramedAgain`, in `CalibrationOfALaterPart`, with a
 sentence of its own). The row of `amd_calibration_launch_test` "a view edit
@@ -35292,8 +35330,9 @@ record and fit a launch that names none: the launcher would play such a
 launch and the configurator would frame the alignment again for the record's
 number alone. No game of the cases has such maps. The rows of
 `amd_calibration_launch_test` hold, on the test's own record, that the
-library's function stages the view edit and that the start-up opens the
-launch; no launch has played it.
+library's function does not answer that it stages nothing (a failure of the
+function counts as staging there, but for the two the row excludes by their
+words) and that the start-up opens the launch; no launch has played it.
 
 A view edit at the whole canvas is the desktop's ordinary case: a game saved
 with no width limit has maps of the whole canvas, and its view edits frame
@@ -35309,18 +35348,24 @@ a game the AMD launcher calibrated by a line WITHOUT the two filters of the
 control points: the reference game's saved state could not be staged,
 because its calibration is of a frame plan whose retained stills it does not
 hold ("Reframe requires the complete retained selected PNG bundle"). Five
-requests: the width (no limit to 2048), a projection the in-process renderer
-takes (cylindrical), one it declines (orthographic), a crop (four trims), a
-leveling (a pitch typed).
+requests on a base whose maps were made under a width limit of 2048: the
+width (2048 to 1536), and at the base's limit a projection the in-process
+renderer takes (cylindrical), one it declines (orthographic), a crop (four
+trims) and a leveling (a pitch typed); and a sixth on a base without a
+limit, a projection and no width. Each is one plan of that case, and the
+cases' head lists the plans' keys.
 
-**The cases** (`AmdViewEditCases.py`, sixteen, by role; `ANSWERS` says where
+**The cases** (`AmdViewEditCases.py`, seventeen, by role; `ANSWERS` says where
 the two programs differ): `view_saved`, `class_in_process`, `class_tools`,
 `class_crop`, `class_leveling` (the five requests played by the desktop's
 line into the sink that discards, the published files compared with the
 launcher's); `class_whole` (a request at the whole canvas, on a base of its
 own); `view_stop`, `view_tool_fails`, `view_review`, `view_forced`;
-`view_width`, `view_width_same`, `view_width_unnamed`, `view_width_kept`,
-`view_width_choice`, `view_width_own` (the application's alone).
+`view_width`, `view_width_same`, `view_width_unnamed`, `view_width_kept`
+(which holds the pairs said against the line's limit by role, and the
+application's own record that it kept the graph it framed in),
+`view_width_stop` (the width's line stopped inside what it makes, then the
+same line), `view_width_choice`, `view_width_own` (the application's alone).
 `AmdViewEditStandIn.py` answers as each program does and asks both questions
 of the saved maps; `amd_view_edit_case_test` holds the cases to it and to
 the same stand-in doing one thing wrong.
@@ -35338,7 +35383,9 @@ playback 4.1). One launch of each: no measure of a rate.
 
 **What a termination leaves, shown here for unit 30f.** `prompt_terminate`
 of unit 30f's cases, with the case's tidy taken out but for the claim, by
-the one application: after a termination inside the leveling the game holds
+the one application (one run, of this unit's files as they stood while its
+cases were written: a tree that is no commit): after a termination inside
+the leveling the game holds
 the claim, the prompt's directory and the solve's stills; with the claim
 alone removed the next launch removes the earlier prompt's directory itself,
 and the launches that follow end as in unit 30f's check (terminated inside
@@ -35426,11 +35473,14 @@ they link the sides' library, of which the unit changes the start-up's
 questions, asked before a game is claimed, which no graph test asks.
 
 **Not done here.** A view edit under outputs and in a managed run, and a
-reframe's prompts under outputs (the unit's second part, on unit 30b's
-outputs); a view edit on a launch that turns the saved output (a row of
+calibration's prompts under outputs or in a managed run, a solve's as a
+reframe's (the unit's second part, on unit 30b's outputs: it opens the
+prompts unit 30f left refused there); a view edit on a launch that turns
+the saved output (a row of
 unit 32's gate, above); a scoreboard without corners behind a view framed
-again (unit 30d-b); a solve at another canvas where a choice of the solve is
-not the layers' own; the desktop's own line that calibrates (30i).
+again (a later part of unit 30d's); a solve at another canvas where a choice
+of the solve is not the layers' own, which no unit owes; the desktop's own
+line that calibrates (30i).
 
 ### Unit 30h: the desktop's line that plays
 
