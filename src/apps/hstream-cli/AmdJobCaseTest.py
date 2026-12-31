@@ -133,6 +133,7 @@ def main(arguments):
             "  job:\n    arguments:\n      - --enable-sinks=RENDER,ENCODE_PROGRAM_4K_FILE\n      - --show\n"
             "      - --start-time=00:00:01\n    capture_telemetry: true\n"
             "  stitching_calibration:\n    status: complete\n    rink_mask_status: complete\n"
+            "    invalidation_id: the-twins-calibration\n"
             "rink:\n  mask_frame:\n    selection: -00:00:01\n"
             "  scoreboard:\n    perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]\n"
             "playback:\n  start_seconds: 1\n")
@@ -189,7 +190,7 @@ def main(arguments):
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
             accepted(case, True, "the one application held to the launcher", launcher=True)
-        expect(len(module.CASES) == 19, "nineteen cases")
+        expect(len(module.CASES) == 20, "twenty cases")
 
         both = (False, True)
         status, claim, process = ("the finalizer's status",), ("claimed",), ("a process is left",)
@@ -274,6 +275,20 @@ def main(arguments):
                 ("launcher_plays_the_job", "corners_detached", (False,), status),
                 ("refusal_other_words", "corners_unasked", (False,), ("the program's words",)),
                 ("refusal_claims", "corners_page", (False,), claim),
+                # A game short of its rink mask alone: the mask is made first, in passes of its own. A program
+                # that plays without making it, one that also says a solve's stage, one that says the mask
+                # complete twice, one that leaves the calibration pending or under another owner, one that
+                # replaces a map, and one whose archive holds a pass's picture; the launcher's answer to
+                # the flag; and an application that refuses the job as a game that would be calibrated first.
+                ("makes_no_mask", "mask_passes", both, ("the stages the run says of its calibration",)),
+                ("solves_too", "mask_passes", both, ("the stages the run says of its calibration",)),
+                ("mask_twice", "mask_passes", both, ("the mask's stage is complete once",)),
+                ("leaves_the_mask_pending", "mask_passes", both, ("the calibration the run left",)),
+                ("another_owner", "mask_passes", both, ("the calibration the run left",)),
+                ("replaces_the_maps", "mask_passes", both, ("the run replaced the alignment's files",)),
+                ("pass_in_the_archive", "mask_passes", both, ("the archive's pictures",)),
+                ("launcher_plays_the_job", "mask_passes", (False,), status),
+                ("refuses_the_mask_job", "mask_passes", (True,), status),
                 # A job that is stopped: each program's own answer.
                 ("launcher_completes", "terminated", (False,), ("the working archive",)),
                 ("cancel_keeps_claim", "terminated", (False,), ("the game's claim",)),
@@ -364,6 +379,16 @@ def main(arguments):
                 "the job, by the one application", launcher=True)
         refused("draws_no_board", "corners_page", True, controls, "board", launcher=True)
         refused(None, "corners_page", True, controls, "board", launcher=True, launcher_fault="draws_no_board")
+        # A game short of its rink mask, beside the launcher: the control's own mask is held as the job's
+        # is, whichever of the two programs does it wrong.
+        stages = "the stages the run says of its calibration"
+        refused(None, "mask_passes", True, stages, "the control, by the launcher", launcher=True,
+                launcher_fault="makes_no_mask")
+        refused("makes_no_mask", "mask_passes", True, stages, "the job, by the one application", launcher=True)
+        refused(None, "mask_passes", True, "the calibration the run left", "the control, by the launcher",
+                launcher=True, launcher_fault="another_owner")
+        refused("replaces_the_maps", "mask_passes", True, "the run replaced the alignment's files",
+                "the job, by the one application", launcher=True)
 
         try:
             module.play_case(module.Context("/no/such/program", False, "twin", START, scratch / "none", rate=RATE),
