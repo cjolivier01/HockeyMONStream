@@ -1,11 +1,12 @@
 // The format of the frame a game's rink mask keeps, from the frame's manifest (KeptFrameFormat.h): the
-// manifest's text held to the name the game gives the frame, the payload to the length the manifest says,
-// and no byte of the payload read. Nothing here takes a lock or writes.
+// manifest's text held to the name the game gives the frame, the frame's raw size and its payload's length
+// to the launch's limits, the payload to the length the manifest says, and no byte of the payload read.
+// Nothing here takes a lock or writes.
 // docs/gpu-backend-one-application-plan.md, unit 30k.
 #include "src/apps/hstream-cli/amd_sides/KeptFrameFormat.h"
 
 #include <fcntl.h>
-#include <openssl/evp.h>
+#include <glib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -13,7 +14,6 @@
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
-#include <memory>
 #include <optional>
 
 #include "hstream/src/libs/common/GameStorage.h"
@@ -22,8 +22,10 @@
 namespace hm::application::amd {
 namespace {
 
-// The store's own bound of a manifest (stitching/RinkMaskInputStore.cpp).
+// The store's own bounds of a manifest and of a frame (stitching/RinkMaskInputStore.cpp).
 constexpr size_t kMaximumManifestBytes = 64 * 1024;
+constexpr uint64_t kMaximumPixels = 256ULL * 1024 * 1024;
+constexpr uint32_t kMaximumDimension = 65536;
 
 // A reference is the hexadecimal SHA-256 of a manifest, in lower case: the store's own rule.
 bool IsReference(const std::string& id) {
@@ -70,28 +72,26 @@ absl::StatusOr<std::string> Text(const std::filesystem::path& path, size_t bound
   return text;
 }
 
-// The SHA-256 of `text`, as the store writes a reference: hexadecimal, in lower case.
+// The SHA-256 of `text`, as the store writes a reference: hexadecimal, in lower case. By GLib, which the
+// sides link themselves: no library is asked for that the sides' rule does not name.
 absl::StatusOr<std::string> Sha256(const std::string& text) {
-  const std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> context(EVP_MD_CTX_new(), EVP_MD_CTX_free);
-  unsigned char bytes[EVP_MAX_MD_SIZE];
-  unsigned int size = 0;
-  if (!context || EVP_DigestInit_ex(context.get(), EVP_sha256(), nullptr) != 1 ||
-      EVP_DigestUpdate(context.get(), text.data(), text.size()) != 1 ||
-      EVP_DigestFinal_ex(context.get(), bytes, &size) != 1 || size != 32)
+  gchar* digits =
+      g_compute_checksum_for_data(G_CHECKSUM_SHA256, reinterpret_cast<const guchar*>(text.data()), text.size());
+  if (!digits)
     return absl::InternalError("Cannot hash the retained rink-mask input's manifest");
-  static constexpr char kDigits[] = "0123456789abcdef";
-  std::string hex;
-  hex.reserve(64);
-  for (unsigned int index = 0; index < size; ++index) {
-    hex.push_back(kDigits[bytes[index] >> 4]);
-    hex.push_back(kDigits[bytes[index] & 15]);
-  }
+  std::string hex(digits);
+  g_free(digits);
+  if (hex.size() != 64)
+    return absl::InternalError("Cannot hash the retained rink-mask input's manifest");
   return hex;
 }
 
 } // namespace
 
-absl::StatusOr<std::string> KeptFrameFormat(const std::filesystem::path& game, const std::string& input_id) {
+absl::StatusOr<std::string> KeptFrameFormat(
+    const std::filesystem::path& game,
+    const std::string& input_id,
+    const hm::stitching::RinkMaskInputLimits& limits) {
   if (!IsReference(input_id))
     return absl::InvalidArgumentError("Invalid rink-mask input reference");
   const std::filesystem::path store = hm::game_storage::StateDirectory(game) / "rink-mask-input";
@@ -110,27 +110,46 @@ absl::StatusOr<std::string> KeptFrameFormat(const std::filesystem::path& game, c
     return name.status();
   if (*name != input_id)
     return absl::DataLossError("Rink-mask input manifest differs from its reference");
+  // The manifest's fields in the order the library's reader takes them, each answered in its sentence: the
+  // version; the frame's size and format, with the launch's raw limit asked before the format is; the
+  // payload's length and checksum, with the launch's limit of the file.
   std::string format;
   uint64_t length = 0;
   try {
     const YAML::Node manifest = YAML::Load(*text);
     if (manifest["version"].as<int>() != 1)
       return absl::InvalidArgumentError("Unsupported rink-mask input version");
+    const uint32_t width = manifest["width"].as<uint32_t>();
+    const uint32_t height = manifest["height"].as<uint32_t>();
     format = manifest["format"].as<std::string>();
+    if (!limits.max_raw_bytes || !limits.max_file_bytes)
+      return absl::InvalidArgumentError("Rink-mask input byte limits must be positive");
+    // A pixel of a ten-bit frame is four half floats, and of any other four bytes: the library's rule,
+    // asked of a format it has not held to its two yet.
+    const uint64_t pixel = format == kKeptAtTenBits ? 8 : 4;
+    if (!width || !height || width > kMaximumDimension || height > kMaximumDimension ||
+        uint64_t(width) * height > kMaximumPixels || uint64_t(width) * height * pixel > limits.max_raw_bytes)
+      return absl::ResourceExhaustedError(kKeptFrameOverItsRawLimit);
+    if (format != kKeptAtTenBits && format != kKeptAtEightBits)
+      return absl::InvalidArgumentError("Unsupported rink-mask input pixel format");
     length = manifest["payload"]["bytes"].as<uint64_t>();
+    const std::string checksum = manifest["payload"]["sha256"].as<std::string>();
+    if (!length || length > limits.max_file_bytes || !IsReference(checksum))
+      return absl::ResourceExhaustedError(kKeptFrameOverItsFileLimit);
   } catch (const YAML::Exception& error) {
     return absl::InvalidArgumentError("Invalid rink-mask input manifest: " + std::string(error.what()));
   }
-  if (format != kKeptAtTenBits && format != kKeptAtEightBits)
-    return absl::InvalidArgumentError("Unsupported rink-mask input pixel format");
-  if (!length)
-    return absl::ResourceExhaustedError("Rink-mask input payload identity exceeds its limits");
   const auto payload = What(bundle / "input.tiff");
   if (!payload)
     return absl::NotFoundError("Cannot open retained rink-mask input: no payload beside its manifest");
   if (!S_ISREG(payload->st_mode) || payload->st_size <= 0 || static_cast<uint64_t>(payload->st_size) != length)
     return absl::DataLossError("Retained rink-mask input size differs from its manifest");
   return format;
+}
+
+bool KeptFrameIsOverItsLimits(const absl::Status& refusal) {
+  return refusal.code() == absl::StatusCode::kResourceExhausted &&
+      (refusal.message() == kKeptFrameOverItsRawLimit || refusal.message() == kKeptFrameOverItsFileLimit);
 }
 
 } // namespace hm::application::amd

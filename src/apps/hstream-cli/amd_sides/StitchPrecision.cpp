@@ -1,8 +1,9 @@
 // The precision a launch stitches at and what the AMD start-up does with it before the game is claimed
 // (StitchPrecision.h): the mode over all the launch's layers, the cameras' own depth for `auto`, the
-// stitched archive at eight bits, and the frame a rink mask keeps. Nothing here writes anything. A mask of
-// a selected time has its kept frame's manifest read, and `auto` the saved chapters' headers where the
-// stitched archive or such a frame depends on them; nothing else opens a file.
+// stitched archive at eight bits, and the frame a rink mask keeps, under the launch's limits of one.
+// Nothing here writes anything. A mask of a selected time has its kept frame's manifest read, and `auto`
+// the saved chapters' headers where the stitched archive or such a frame depends on them; nothing else
+// opens a file.
 // docs/gpu-backend-one-application-plan.md, unit 30k.
 #include "src/apps/hstream-cli/amd_sides/StitchPrecision.h"
 
@@ -97,6 +98,35 @@ const char* Bits(bool ten) {
 
 } // namespace
 
+std::vector<std::string> OtherNamesOfTheStitchPrecision(const YAML::Node& document) {
+  std::vector<std::string> names;
+  const auto stitcher = get_node(document, "pipeline.hmstitcher");
+  if (!stitcher || !stitcher->IsMap())
+    return names;
+  // The typed property: as the bin finds a property and as the sources' side reads the switch, `_` is `-`
+  // at each place.
+  const YAML::Node typed = static_cast<const YAML::Node&>(*stitcher)["properties"];
+  if (typed.IsDefined() && typed.IsMap()) {
+    for (const auto& entry : typed) {
+      if (!entry.first.IsScalar())
+        continue;
+      const std::string name = entry.first.Scalar();
+      std::string as_read = name;
+      std::replace(as_read.begin(), as_read.end(), '_', '-');
+      if (as_read == "high-bit-depth" && name != "high-bit-depth")
+        names.push_back("pipeline.hmstitcher.properties." + name);
+    }
+  }
+  // The stitcher's own two names among its private properties.
+  const YAML::Node its_own = static_cast<const YAML::Node&>(*stitcher)["private-properties"];
+  if (its_own.IsDefined() && its_own.IsMap()) {
+    for (const char* name : {"high-bit-depth", "high_bit_depth"})
+      if (its_own[name].IsDefined())
+        names.push_back(std::string("pipeline.hmstitcher.private-properties.") + name);
+  }
+  return names;
+}
+
 absl::StatusOr<LaunchPrecision> PrecisionOfTheLaunch(const ProgramLaunch& launch) {
   auto precision = ModeOfTheLaunch(launch.Restored());
   if (precision.ok() && precision->mode == StitchPrecisionMode::kAuto)
@@ -111,38 +141,58 @@ std::optional<std::string> PrecisionNotPlayed(
   // One switch (StitchPrecision.h): the stitcher's precision under a name the configurator does not decide
   // by would set the stitcher, and what the sources' side reads of it, apart from the precision the
   // configurator decides everything else by. A launch's own options and overlay are its tables' to refuse.
-  for (const char* other : kOtherNamesOfTheStitchPrecision) {
-    const hm::config::ProgramConfiguration& resolved = launch.Restored();
-    const auto rank = resolved.ranks.find(other);
-    if (rank != resolved.ranks.end() && rank->second >= kLaunchRank)
-      continue;
-    if (const auto named = get_node(resolved.values, other); named && named->IsDefined())
+  const hm::config::ProgramConfiguration& of_the_launch = launch.Restored();
+  for (const std::string& other : OtherNamesOfTheStitchPrecision(of_the_launch.values)) {
+    const auto rank = of_the_launch.ranks.find(other);
+    if (rank == of_the_launch.ranks.end() || rank->second < kLaunchRank)
       return std::string("a stitch precision under another name than the configurator's: the launch's settings name ") +
           other + ", which the stitcher or its bin reads as the stitcher's precision, and of the stitcher's " +
           "settings the configurator decides the precision by " + kStitchPrecision + " alone";
   }
+  // The mode, which reads no file. A value that names no mode ends every launch in the configurator, a
+  // benchmark's too, in this sentence: behind its rule of the rotation, the mask's preflight and the claim's
+  // publication, so that a launch that turns the saved output or calibrates has written the game by then.
+  // No launch is opened on one.
+  auto precision = ModeOfTheLaunch(of_the_launch);
+  if (!precision.ok())
+    return "a stitch precision that does not read: " + std::string(precision.status().message());
   // A benchmark's graph is shaped by a function of its own, plays a saved calibration and makes no mask.
   if (line.benchmark)
-    return std::nullopt;
-  // The mode, which reads no file. A value that names no mode ends the launch in the configurator, before
-  // any mask is made; on a line that names it itself the window's rule says so before the claim
-  // (WindowLine.h).
-  auto precision = ModeOfTheLaunch(launch.Restored());
-  if (!precision.ok())
     return std::nullopt;
   // What depends on the precision: the stitched archive, and the frame a rink mask keeps. The frame is asked
   // for where the line makes a mask of a selected time, the game names the frame it kept, and nothing shows
   // yet that the launch makes its alignment or its mask (a launch that does makes the mask whatever is
-  // kept). Where the launch's own word gives the precision another mode than the launch has without it, the
-  // window's rule holds the word to the kept frame and refuses the launch by name (WindowLine.h): it is not
-  // seen here. A kept frame that does not read has no precision to see: the start-up holds it by its files
-  // (CalibrationLaunch.h), and the configurator's load finds it once the game is claimed, as before.
+  // kept). A player scan's line makes no mask (CalibrationLaunch.h: the application shapes its graph without
+  // one, and the configurator reads no kept frame for it): it is not asked the frame, and scans at the
+  // launch's precision. Where the launch's own word gives the precision another mode than the launch has
+  // without it, the window's rule holds the word to the kept frame and refuses the launch by name
+  // (WindowLine.h): it is not seen here.
   const bool archive = line.sinks.count(kStitchedArchive) != 0;
+  const std::string game = launch.game.filename().string();
   std::optional<std::string> kept;
-  if (seen && !seen->solves && !seen->masks && line.MakesMask() && !LaunchMovesTheStitchPrecision(launch))
-    if (const auto name = KeptFrameOf(launch))
-      if (auto format = KeptFrameFormat(launch.game, *name); format.ok())
-        kept = std::move(*format);
+  if (seen && !seen->solves && !seen->masks && line.MakesMask() && !line.scan && !LaunchMovesTheStitchPrecision(launch))
+    if (const auto name = KeptFrameOf(launch)) {
+      // The frame is read under the launch's limits of a kept frame. Limits that do not read are the
+      // launcher's own refusal, which every line that makes a mask of a selected time is asked before its
+      // game is claimed (CalibrationLaunch.h, LauncherTurnsDown): nothing is read for them here.
+      if (const auto limits = hm::stitching::ReadRinkMaskInputLimits(of_the_launch.values); limits.ok()) {
+        auto format = KeptFrameFormat(launch.game, *name, *limits);
+        if (format.ok())
+          kept = std::move(*format);
+        // A frame over the launch's limits: the configurator does not load it and makes the mask again, once
+        // the game is claimed, and the mask's pass keeps its frame under the same limits, where the store's
+        // writer refuses a frame as large. No launch is opened on one.
+        else if (KeptFrameIsOverItsLimits(format.status()))
+          return "making the rink mask again for a kept frame over the launch's limits: the frame the rink mask of " +
+              game + " keeps does not load under the limits the launch's settings give a kept frame (" +
+              std::string(format.status().message()) +
+              "; stitching.rink_mask_input): the application's configurator makes the mask again for a frame it "
+              "does not load, and the mask's pass keeps its frame under the same limits";
+        // Any other frame that does not read has no precision to see: the start-up holds a kept frame by its
+        // files (CalibrationLaunch.h), and the configurator's load finds it once the game is claimed, as
+        // before.
+      }
+    }
   if (!archive && !kept)
     return std::nullopt;
   // `auto` is the cameras' own precision: the saved chapters' headers.
@@ -161,7 +211,6 @@ std::optional<std::string> PrecisionNotPlayed(
         ")";
   if (!kept)
     return std::nullopt;
-  const std::string game = launch.game.filename().string();
   const bool kept_at_ten = *kept == kKeptAtTenBits;
   if (!precision->ten_bits)
     return "making the rink mask again at another precision: " +

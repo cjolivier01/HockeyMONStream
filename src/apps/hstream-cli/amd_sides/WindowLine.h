@@ -102,10 +102,12 @@ std::optional<StitchPrecisionMode> ResolveStitchPrecisionMode(
 //       The precision is held to the kept frame's, eight bits as ten, where `line` makes a rink mask, the
 //       launch's mask is of a selected time and the saved game names a kept frame
 //       (`rink.mask_frame.input_id`): the frame's format is read from its manifest, held to the name the game
-//       gives the frame and to its payload's length (KeptFrameFormat.h; `half4-bits` is ten bits and `rgba8`
-//       eight); no byte of the payload is read. Where nothing is compared (a mask of the first frame, the
-//       panorama's line without its mask, a game that names no kept frame), the launch plays at the
-//       precision named.
+//       gives the frame, to the launch's limits of a kept frame and to its payload's length
+//       (KeptFrameFormat.h; `half4-bits` is ten bits and `rgba8` eight); no byte of the payload is read.
+//       Where nothing is compared (a mask of the first frame, the panorama's line without its mask, a game
+//       that names no kept frame), the launch plays at the precision named. A player scan's line is held
+//       as Program's is, though a scan's graph makes no mask and its configurator reads no kept frame: the
+//       start-up's own question leaves a scan out (unit 30k, StitchPrecision.h), and this rule does not yet.
 // The start-up asks the precision of every line before this question (unit 30k, StitchPrecision.h): there a
 // kept frame of another precision than the launch's makes the launch one that is seen to make its mask. That
 // question is of the launch as rule (i) leaves it, the line without the key; a launch whose word moves the
@@ -113,7 +115,8 @@ std::optional<StitchPrecisionMode> ResolveStitchPrecisionMode(
 //   - "a stitch precision that does not read: ..." in the configurator's words, for a value that names no
 //     mode;
 //   - "making the rink mask again at another precision: ..." where the kept frame is of another precision
-//     than the line gives, and where the kept frame does not read;
+//     than the line gives, and where the kept frame does not read, a frame over the launch's limits among
+//     that;
 //   - "stitching at a precision the launch's own word gives: ..." (or, where a kept frame or the stitched
 //     archive is compared, the sentence above) where `auto` meets a game that saves no cameras or a chapter
 //     whose header gives no depth: the configurator asks a decoder then, once the game is claimed;

@@ -418,20 +418,28 @@
 //    managed run owes: the outputs' settings and the rink map's, which the sinks' side resolves behind the
 //    claim, what the outputs do not write of the archive's sink, and the manifest's kind. Where a question
 //    asks whether a line writes or shows, the stitched-only job writes.
-// 18. The stitch's precision, on every line (unit 30k, StitchPrecision.h). The configurator stitches at eight
-//    bits for eight-bit cameras under `auto`, for a game saved with the ten-bit box off and for a line that
-//    says so, and the application plays such a launch; the AMD launcher stitches at ten bits whatever a game
-//    says. The question is asked right behind what the launch calibrates, of every line but a benchmark's.
-//    At eight bits with the stitched archive on the line the launch is refused in the sinks' side's words:
-//    that archive is the stitcher's ten-bit panorama's, and the sinks' side would refuse the first panorama
-//    once the game is claimed. Where the line makes a rink mask of a selected time and the frame the game
-//    keeps of that mask is of another precision than the launch's (a game the launcher calibrated keeps a
-//    ten-bit frame whatever its cameras), the configurator makes the mask again and replaces the kept frame:
-//    the launch is one the start-up sees make its mask, and item 12 opens and refuses it as such. The kept
-//    frame's format is read from its manifest (KeptFrameFormat.h) and the cameras' depth under `auto` from
-//    the saved chapters' headers, only where the stitched archive or a kept frame that reads hangs on it.
-//    Left as they were: a saved mode that names no mode, a kept frame that does not read, and the line
-//    whose own word gives the precision another mode, which is item 15's.
+// 18. The stitch's precision, on every line (unit 30k, StitchPrecision.h). The configurator stitches at eight bits
+//    for eight-bit cameras under `auto`, for a game saved with the ten-bit box off and for a line that says so, and
+//    the application plays such a launch; the AMD launcher stitches at ten bits whatever a game says. The question is
+//    asked right behind what the launch calibrates. Two parts of it are asked of every line, a benchmark's too.
+//    Settings under the launch's own that name the stitcher's precision another way than the configurator's key
+//    (another spelling of the stitcher's typed property, which its bin and the sources' side read all the same, or
+//    one of the stitcher's two private names) are refused by name, so that the start-up and the sources' side read
+//    one precision of every launch that is opened. And a mode that names no mode is refused in the configurator's
+//    sentence: the configurator ends every launch on one, a launch that turns the saved output or calibrates with
+//    its game written by then. The rest is asked of every line but a benchmark's, which makes no mask. At eight
+//    bits with the stitched archive on the line the launch is refused in the sinks' side's words: that archive is
+//    the stitcher's ten-bit panorama's, and the sinks' side would refuse the first panorama once the game is
+//    claimed. Where the line makes a rink mask of a selected time (a player scan's makes none) the frame the game
+//    keeps of that mask is read from its manifest, under the launch's limits of a kept frame (KeptFrameFormat.h).
+//    A frame over those limits is refused by name: the configurator would not load it and would make the mask
+//    again under the same limits. A frame of another precision than the launch's (a game the launcher calibrated
+//    keeps a ten-bit frame whatever its cameras) is one the configurator makes the mask again for, replacing the
+//    kept frame: the launch is one the start-up sees make its mask, and item 12 opens and refuses it as such. The
+//    cameras' depth under `auto` is read from the saved chapters' headers, only where the stitched archive or a
+//    kept frame that reads hangs on it.
+//    Left as they were: a kept frame that does not read for another reason than its limits, and the line whose
+//    own word gives the precision another mode, which is item 15's.
 //    A job's line (item 17) is asked it as every line is, behind what the job's own words refuse
 //    (JobLineRefused) and before every other question of a job: the stitched-only job, whose one sink is the
 //    stitched archive, is refused at eight bits in the sentence above; and a job whose game keeps the frame
@@ -1189,18 +1197,22 @@ std::optional<std::string> Playback(
   auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
   if (!seen.ok())
     return std::string(line_is) + " whose settings do not resolve: " + std::string(seen.status().message());
-  // The stitch's precision (unit 30k), on every line: the configurator stitches at eight bits where the
-  // cameras are eight-bit under `auto`, where the game was saved with the ten-bit box off and where the line
-  // says so, and the application plays an eight-bit stitch. Two things of it are the start-up's to see
-  // (StitchPrecision.h). The stitched archive is the ten-bit panorama's: at eight bits the sinks' side would
-  // refuse the first panorama, once the game is claimed, and the launch is refused here in those words. And
-  // where the game's rink mask is of a selected time, the frame it keeps is of the precision of the stitch
-  // that made it: the configurator makes the mask again, in passes of their own, for a kept frame of another
-  // precision than the launch's (a game the AMD launcher calibrated keeps a ten-bit frame whatever its
-  // cameras), and that pass replaces the kept frame and the mask's files. Such a launch is one the start-up
-  // sees make its mask, from here on: what follows opens of it what a launch that makes its mask is opened
-  // for, and refuses the rest by its own words. The one launch left to a later question is the line whose
-  // own word gives the precision another mode than the launch has without it: the window's rule, below,
+  // The stitch's precision (unit 30k), on every line: the configurator stitches at eight bits where the cameras are
+  // eight-bit under `auto`, where the game was saved with the ten-bit box off and where the line says so, and the
+  // application plays an eight-bit stitch. What of it is the start-up's (StitchPrecision.h): the switch under
+  // another name than the configurator's key, in a layer under the launch's own, is refused by name on every line, a
+  // benchmark's too: the stitcher's bin and the sources' side would read it, and the configurator would not. A mode
+  // that names no mode is refused on every line in the configurator's sentence, which the configurator would say
+  // once the game is claimed. The stitched archive is the ten-bit panorama's: at eight bits the sinks' side would
+  // refuse the first panorama, once the game is claimed, and the launch is refused here in those words. And where
+  // the game's rink mask is of a selected time, the frame it keeps is of the precision of the stitch that made it:
+  // the configurator makes the mask again, in passes of their own, for a kept frame of another precision than the
+  // launch's (a game the AMD launcher calibrated keeps a ten-bit frame whatever its cameras), and that pass replaces
+  // the kept frame and the mask's files. Such a launch is one the start-up sees make its mask, from here on: what
+  // follows opens of it what a launch that makes its mask is opened for, and refuses the rest by its own words. A
+  // kept frame over the limits the launch's settings give one is refused by name: the configurator would make the
+  // mask again for a frame it does not load, under the same limits. The one launch left to a later question is the
+  // line whose own word gives the precision another mode than the launch has without it: the window's rule, below,
   // holds that word to the kept frame and refuses the launch by name.
   if (const auto precision = hm::application::amd::PrecisionNotPlayed(*resolved, calibrating, &*seen))
     return *precision;

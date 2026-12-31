@@ -339,6 +339,28 @@ void TheKeptFrame(const Tree& tree) {
   told = asked();
   Expect(!told.refused && !told.seen.Calibrates(), "a game that names no kept frame: nothing seen");
 
+  // A PLAYER SCAN'S LINE makes no mask, and the configurator reads no kept frame for it: it is not asked the
+  // frame here, and scans at the launch's precision. The window's rule holds a scan's own word of the
+  // precision to the kept frame as it holds Program's, as it did before this unit.
+  Save(tree, ten, Box(false));
+  amd::CalibratingLine scan = Program();
+  scan.scan = true;
+  Expect(scan.MakesMask(), "a scan's line is Program's, which makes a mask where it is no scan's");
+  told = asked();
+  Expect(told.seen.masks, "Program's line at eight bits over a ten-bit frame makes its mask again");
+  told = asked(scan);
+  Expect(
+      !told.refused && !told.seen.Calibrates(),
+      "a scan at eight bits over a ten-bit frame: opened, nothing seen: " + Text(told.refused) + " " + told.seen.why);
+  Save(tree, ten);
+  Expect(
+      Says(amd::StitchPrecisionIsNotTheKeptFrames(Resolved(off), Program()), "at ten bits (half4-bits)") &&
+          amd::StitchPrecisionIsNotTheKeptFrames(Resolved(off), scan) ==
+              amd::StitchPrecisionIsNotTheKeptFrames(Resolved(off), Program()),
+      "the line's 0 that moves the mode over a ten-bit frame: refused by the window's rule, of a scan's line as of "
+      "Program's: " +
+          Text(amd::StitchPrecisionIsNotTheKeptFrames(Resolved(off), scan)));
+
   // WHAT IS ALREADY SEEN stays as it was seen: a launch that solves, and one that makes its mask.
   Save(tree, ten, Box(false));
   amd::SeenCalibration solves;
@@ -354,6 +376,79 @@ void TheKeptFrame(const Tree& tree) {
   told = asked(Program(), {}, masks);
   Expect(!told.refused && told.seen.why == "the mask is not there", "a launch that makes its mask is left as seen");
 
+  // A KEPT FRAME OVER THE LAUNCH'S LIMITS (stitching.rink_mask_input): the configurator does not load it and
+  // makes the mask again, under the same limits. Refused by name on a line at the game's own mode, whatever
+  // the launch's precision; the window's rule refuses the line whose word moves the mode, in its own sentence;
+  // a line that is not asked the frame is not asked its limits.
+  const auto limit = [](const char* which, uint64_t bytes) {
+    return [which, bytes](YAML::Node& settings) { settings["stitching"]["rink_mask_input"][which] = bytes; };
+  };
+  const std::string over =
+      "making the rink mask again for a kept frame over the launch's limits: the frame the rink mask of game keeps "
+      "does not load under the limits the launch's settings give a kept frame (";
+  const std::string under_the_same =
+      "; stitching.rink_mask_input): the application's configurator makes the mask again for a frame it does not "
+      "load, and the mask's pass keeps its frame under the same limits";
+  // The test's ten-bit frame is four pixels by two of eight bytes: 64 raw bytes.
+  Save(tree, ten, limit("max_raw_bytes", 64));
+  told = asked();
+  Expect(
+      !told.refused && !told.seen.Calibrates(),
+      "a raw limit of the kept frame's own size: opened: " + Text(told.refused));
+  Save(tree, ten, limit("max_raw_bytes", 63));
+  told = asked();
+  Expect(
+      told.refused == over + "Rink-mask input dimensions exceed the supported limits" + under_the_same &&
+          !told.seen.Calibrates(),
+      "a raw limit one byte under the kept frame's size: refused by name, nothing seen: " + Text(told.refused));
+  const uint64_t file = fs::file_size(tree.state / "rink-mask-input" / ten / "input.tiff");
+  Save(tree, ten, limit("max_file_bytes", file));
+  told = asked();
+  Expect(!told.refused, "a file limit of the kept payload's own length: opened: " + Text(told.refused));
+  Save(tree, ten, limit("max_file_bytes", file - 1));
+  told = asked();
+  Expect(
+      told.refused == over + "Rink-mask input payload identity exceeds its limits" + under_the_same &&
+          !told.seen.Calibrates(),
+      "a file limit one byte under the kept payload's length: refused by name: " + Text(told.refused));
+  // A launch of another precision than the frame's is refused for the limit, not seen to make its mask.
+  Save(tree, ten, [&](YAML::Node& settings) {
+    Box(false)(settings);
+    limit("max_raw_bytes", 63)(settings);
+  });
+  told = asked();
+  Expect(
+      Says(told.refused, "over the launch's limits") && !told.seen.Calibrates(),
+      "eight bits over a ten-bit frame that is over the raw limit: refused for the limit: " + Text(told.refused));
+  // Not asked: the panorama's line without its mask, a scan's line, a launch already seen to make its mask.
+  Save(tree, ten, limit("max_raw_bytes", 63));
+  Expect(
+      !asked(Panorama()).refused && !asked(scan).refused && !asked(Program(), {}, masks).refused,
+      "a line that is not asked the kept frame is not asked its limits");
+  // The line whose word moves the mode is the window's rule's, which reads the frame under the same limits.
+  const std::vector<std::string> on{std::string(kPrecision) + "=1"};
+  Expect(amd::LaunchMovesTheStitchPrecision(Resolved(on)), "the line's 1 over a game saved `auto` moves the mode");
+  told = asked(Program(), on);
+  Expect(!told.refused && !told.seen.Calibrates(), "and is not asked here: " + Text(told.refused));
+  Expect(
+      amd::StitchPrecisionIsNotTheKeptFrames(Resolved(on), Program()) ==
+          std::string(kAgain) +
+              "the launch's options or overlay name pipeline.hmstitcher.properties.high-bit-depth=1, and the frame "
+              "the rink mask of game keeps does not read (Rink-mask input dimensions exceed the supported limits)",
+      "the window's rule refuses ten bits by the line's word over a ten-bit frame over the raw limit: " +
+          Text(amd::StitchPrecisionIsNotTheKeptFrames(Resolved(on), Program())));
+  Save(tree, ten, limit("max_raw_bytes", 64));
+  Expect(
+      !amd::StitchPrecisionIsNotTheKeptFrames(Resolved(on), Program()),
+      "and opens it at a raw limit of the frame's own size");
+  // Limits that do not read are the launcher's own refusal, asked of every line that makes a mask of a
+  // selected time before its game is claimed (CalibrationLaunch.h): nothing is said of them here.
+  Save(tree, ten, limit("max_raw_bytes", 0));
+  told = asked();
+  Expect(
+      !told.refused && !told.seen.Calibrates(),
+      "limits that do not read are not this question's: " + Text(told.refused));
+
   // A KEPT FRAME THAT DOES NOT READ has no precision to see: nothing is said and nothing seen, as before
   // this question was asked (the configurator's load finds it once the game is claimed).
   const fs::path manifest = tree.state / "rink-mask-input" / ten / "manifest.yaml";
@@ -365,7 +460,7 @@ void TheKeptFrame(const Tree& tree) {
   fs::permissions(manifest, fs::perms::owner_read | fs::perms::owner_write);
   std::ofstream(manifest, std::ios::binary | std::ios::trunc) << text << " ";
   Save(tree, ten, Box(false));
-  Expect(!amd::KeptFrameFormat(tree.game, ten).ok(), "the test's changed manifest does not read");
+  Expect(!amd::KeptFrameFormat(tree.game, ten, {1 << 20, 1 << 20}).ok(), "the test's changed manifest does not read");
   told = asked();
   Expect(
       !told.refused && !told.seen.Calibrates(),
@@ -378,7 +473,7 @@ void TheKeptFrame(const Tree& tree) {
       !told.refused && !told.seen.Calibrates(),
       "`auto` over a chapter without a depth and a frame that does not read: " + Text(told.refused));
   std::ofstream(manifest, std::ios::binary | std::ios::trunc) << text;
-  Expect(amd::KeptFrameFormat(tree.game, ten).ok(), "the manifest reads again");
+  Expect(amd::KeptFrameFormat(tree.game, ten, {1 << 20, 1 << 20}).ok(), "the manifest reads again");
 
   // `auto` WITH A HEADER THAT GIVES NO DEPTH: refused by name where a kept frame stands to be compared,
   // opened where none does.
@@ -456,28 +551,56 @@ void TheArchive(const Tree& tree) {
   Cameras(tree, false, false);
   // Program's archives are the Program picture at either precision: opened.
   Expect(!asked(Program({"ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE"})), "Program's archives at eight bits are opened");
-  // A benchmark's line is asked nothing.
+  // A benchmark's line is not asked of its sinks.
   amd::CalibratingLine benchmark = Panorama();
   benchmark.benchmark = true;
   benchmark.sinks = {"ENCODE_STITCHED_FILE"};
-  Expect(!asked(benchmark), "a benchmark's line is not asked");
-  // A saved mode that does not read is the configurator's to refuse, as before: nothing is said of it here.
+  Expect(!asked(benchmark), "a benchmark's line is not asked of the stitched archive");
+  // A SAVED MODE THAT NAMES NO MODE ends every launch in the configurator, once the game is claimed: refused
+  // by name on every line, a benchmark's too, in the configurator's sentence.
+  const std::string unread = "a stitch precision that does not read: ";
   Save(tree, "", [](YAML::Node& settings) {
     settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = "maybe";
   });
-  Expect(!asked(Program()) && !asked(archive), "a saved mode that does not read: " + Text(asked(archive)));
+  for (const amd::CalibratingLine& line : {Program(), archive, Panorama(), alone, benchmark})
+    Expect(
+        asked(line) == unread + kPrecision + " must be auto, true, false, 1, or 0",
+        "a saved mode that names no mode: " + Text(asked(line)));
+  Save(tree, "", [](YAML::Node& settings) {
+    settings["hstream_ui"]["camera_controls"]["Use_10_Bit_Grading"] = "perhaps";
+  });
+  Expect(
+      asked(Program()) == unread + amd::kStitchPrecisionOfTheControls + " must be auto, true, false, 1, or 0",
+      "a saved mode of the controls' key that names no mode, by its own name: " + Text(asked(Program())));
+  Save(tree, "", [](YAML::Node& settings) {
+    settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = YAML::Load("{a: 1}");
+  });
+  Expect(
+      asked(Program()) == unread + kPrecision + " must be auto or a boolean",
+      "a saved mode that is no scalar: " + Text(asked(Program())));
+  // The line's own word that names no mode: the same sentence, which the window's rule says of it too.
+  Save(tree, "");
+  const std::vector<std::string> maybe{std::string(kPrecision) + "=maybe"};
+  Expect(
+      asked(Program(), maybe) == unread + kPrecision + " must be auto, true, false, 1, or 0" &&
+          asked(Program(), maybe) == amd::StitchPrecisionIsNotTheKeptFrames(Resolved(maybe), Program()),
+      "the line's own word that names no mode, in the window's rule's sentence: " + Text(asked(Program(), maybe)));
   Cameras(tree, true, true);
 }
 
-// A value at a dotted path of the settings.
-void Set(const YAML::Node& settings, const std::string& path, const std::string& value) {
+// The node at a dotted path of `settings`, made where it is not there.
+YAML::Node At(const YAML::Node& settings, const std::string& path) {
   YAML::Node node = settings;
   size_t at = 0;
   for (size_t dot = path.find('.'); dot != std::string::npos; dot = path.find('.', at)) {
     node.reset(node[path.substr(at, dot - at)]);
     at = dot + 1;
   }
-  node[path.substr(at)] = value;
+  return node[path.substr(at)];
+}
+
+void Set(const YAML::Node& settings, const std::string& path, const std::string& value) {
+  At(settings, path) = value;
 }
 
 void TheSwitch(const Tree& tree) {
@@ -493,7 +616,8 @@ void TheSwitch(const Tree& tree) {
         precision.ok() && precision->ten_bits && *precision->ten_bits == ten && precision->chapters == 0,
         std::string("the game's switch at ") + value + " is " + (ten ? "ten" : "eight") + " bits");
   }
-  // A value with a blank is no mode to the configurator, which ends the launch for it: no side is asked.
+  // A value with a blank is no mode to the configurator, which ends the launch for it, and the start-up
+  // refuses it by name before that (TheArchive's rows): no side is asked.
   for (const char* blank : {" 1", "0 ", " true", "tr ue", " "}) {
     Save(tree, "", [&](YAML::Node& settings) { Set(settings, kPrecision, blank); });
     Expect(
@@ -509,7 +633,38 @@ void TheSwitch(const Tree& tree) {
   };
   amd::CalibratingLine benchmark = Panorama();
   benchmark.benchmark = true;
-  for (const char* other : amd::kOtherNamesOfTheStitchPrecision) {
+  // The other names, by the rule the stitcher's bin and the sources' side read by: every spelling of the
+  // typed property but the configurator's own (GLib takes `_` for `-` at each place, and so does the side),
+  // and the stitcher's two private names.
+  const char* const kOthers[] = {
+      "pipeline.hmstitcher.properties.high_bit_depth",
+      "pipeline.hmstitcher.properties.high-bit_depth",
+      "pipeline.hmstitcher.properties.high_bit-depth",
+      "pipeline.hmstitcher.private-properties.high-bit-depth",
+      "pipeline.hmstitcher.private-properties.high_bit_depth",
+  };
+  {
+    // What the reader of the names finds in a document, in the document's order, and what it leaves.
+    YAML::Node document = YAML::Load(
+        "pipeline: {hmstitcher: {properties: {high-bit-depth: auto, high_bit-depth: 1, blend-mode: alpha, "
+        "high-bit_depth: ~, highbitdepth: 1, high.bit.depth: 1}, private-properties: {high_bit_depth: 0, "
+        "high-bit_depth: 0, emit-frame-pair-meta: 1}}}");
+    const std::vector<std::string> found = amd::OtherNamesOfTheStitchPrecision(document);
+    Expect(
+        found ==
+            std::vector<std::string>{
+                "pipeline.hmstitcher.properties.high_bit-depth",
+                "pipeline.hmstitcher.properties.high-bit_depth",
+                "pipeline.hmstitcher.private-properties.high_bit_depth"},
+        "the other names of a document: the typed property's other spellings, a null among them, and the "
+        "stitcher's own private names; not the configurator's key, nor a name that is no spelling of it");
+    Expect(
+        amd::OtherNamesOfTheStitchPrecision(YAML::Load("pipeline: {hmstitcher: {properties: [1, 2]}}")).empty() &&
+            amd::OtherNamesOfTheStitchPrecision(YAML::Load("pipeline: {hmstitcher: 3}")).empty() &&
+            amd::OtherNamesOfTheStitchPrecision(YAML::Load("rink: {}")).empty(),
+        "a stitcher's section that is no map, or none, names nothing");
+  }
+  for (const char* other : kOthers) {
     const std::string words =
         std::string("a stitch precision under another name than the configurator's: the launch's settings name ") +
         other + ", which the stitcher or its bin reads as the stitcher's precision, and of the stitcher's " +
@@ -520,6 +675,9 @@ void TheSwitch(const Tree& tree) {
       Expect(asked(Panorama()) == words, std::string(other) + " on the panorama's line: " + Text(asked(Panorama())));
       Expect(asked(benchmark) == words, std::string(other) + " on a benchmark's line: " + Text(asked(benchmark)));
     }
+    // A name that holds nothing is named all the same: the bin's parser makes a text of it.
+    Save(tree, "", [&](YAML::Node& settings) { At(settings, other) = YAML::Node(YAML::NodeType::Null); });
+    Expect(asked(Program()) == words, std::string(other) + " at nothing in the game: " + Text(asked(Program())));
     // By the account's settings, a layer under the launch's own too.
     Save(tree, "");
     YAML::Node account(YAML::NodeType::Map);

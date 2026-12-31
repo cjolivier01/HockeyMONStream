@@ -2,9 +2,10 @@
 // the stitching library's own store publishes: both formats; the states this reader shares with the library's,
 // each in the library's own words and by both readers (a name that is no reference, no store, no bundle, a
 // manifest that is not its name's, another version, a format the store does not know, a length of nought, a
-// payload of another length); a manifest with no format and no payload beside the manifest, in this reader's
-// words; and what this reader does not see, a payload whose bytes changed under their length. No launch and
-// no GPU.
+// payload of another length); the launch's two limits of a kept frame, each at the frame's own size and a
+// byte under it, by both readers; a manifest with no format and no payload beside the manifest, in this
+// reader's words; and what this reader does not see, a payload whose bytes changed under their length. No
+// launch and no GPU.
 // docs/gpu-backend-one-application-plan.md, unit 30k.
 #include <sys/stat.h>
 #include <unistd.h>
@@ -118,9 +119,9 @@ struct Said {
   std::string mine;
   std::string library;
 };
-Said Both(const fs::path& game, const std::string& id) {
-  const auto mine = amd::KeptFrameFormat(game, id);
-  const auto library = hm::stitching::InspectRinkMaskInput(game, id, kLimits);
+Said Both(const fs::path& game, const std::string& id, const hm::stitching::RinkMaskInputLimits& limits = kLimits) {
+  const auto mine = amd::KeptFrameFormat(game, id, limits);
+  const auto library = hm::stitching::InspectRinkMaskInput(game, id, limits);
   return {
       mine.ok() ? "format " + *mine : std::string(mine.status().message()),
       library.ok() ? "format " + library->description.format : std::string(library.status().message())};
@@ -144,8 +145,8 @@ void TheTwoFormats(const fs::path& root) {
   // Read only: this reader's own passes leave every path as it was. (The library's lease touches nothing
   // either; a listing after this reader alone says it of this reader.)
   const auto alone = Listing(game);
-  (void)amd::KeptFrameFormat(game, eight);
-  (void)amd::KeptFrameFormat(game, ten);
+  (void)amd::KeptFrameFormat(game, eight, kLimits);
+  (void)amd::KeptFrameFormat(game, ten, kLimits);
   Expect(Listing(game) == alone && before.size() == alone.size(), "reading a kept frame's format changes no path");
 }
 
@@ -207,6 +208,71 @@ void TheStatesTheLibraryNames(const fs::path& root) {
   Expect(Both(game, id).mine == "format rgba8", "the payload put back reads again");
 }
 
+void TheLaunchsLimits(const fs::path& root) {
+  // The two limits a launch's settings give a kept frame (stitching.rink_mask_input): the frame's raw size,
+  // by the manifest's width, height and format, and its payload's length. Each is asked as the library's
+  // reader asks it, at the frame's own size and one byte under it.
+  const fs::path game = Game(root, "limits");
+  const std::string eight = Publish(game, "rgba8", "generation-limits-eight");
+  const std::string ten = Publish(game, "half4-bits", "generation-limits-ten");
+  const auto file_of = [&](const std::string& id) { return uint64_t(fs::file_size(Bundle(game, id) / "input.tiff")); };
+  // The test's frame is four pixels by two: four bytes a pixel at eight bits, eight at ten.
+  for (const auto& [id, format, raw] :
+       std::vector<std::tuple<std::string, std::string, uint64_t>>{{eight, "rgba8", 32}, {ten, "half4-bits", 64}}) {
+    Said said = Both(game, id, {raw, kLimits.max_file_bytes});
+    Expect(
+        said.mine == "format " + format, "a raw limit of the " + format + " frame's own size reads it: " + said.mine);
+    Expect(said.mine == said.library, "as the library's reader does: " + said.library);
+    said = Both(game, id, {raw - 1, kLimits.max_file_bytes});
+    Expect(
+        said.mine == amd::kKeptFrameOverItsRawLimit,
+        "a raw limit one byte under the " + format + " frame's size: " + said.mine);
+    Expect(said.mine == said.library, "in the library's words: " + said.library);
+    const uint64_t file = file_of(id);
+    said = Both(game, id, {kLimits.max_raw_bytes, file});
+    Expect(said.mine == "format " + format, "a file limit of the " + format + " payload's own length reads it");
+    Expect(said.mine == said.library, "as the library's reader does: " + said.library);
+    said = Both(game, id, {kLimits.max_raw_bytes, file - 1});
+    Expect(
+        said.mine == amd::kKeptFrameOverItsFileLimit,
+        "a file limit one byte under the " + format + " payload's length: " + said.mine);
+    Expect(said.mine == said.library, "in the library's words: " + said.library);
+    // Over both: the raw size is asked first.
+    said = Both(game, id, {raw - 1, file - 1});
+    Expect(said.mine == amd::kKeptFrameOverItsRawLimit && said.mine == said.library, "over both limits: " + said.mine);
+    // Limits that are not positive are no limits.
+    for (const hm::stitching::RinkMaskInputLimits& none :
+         {hm::stitching::RinkMaskInputLimits{0, file}, hm::stitching::RinkMaskInputLimits{raw, 0}}) {
+      said = Both(game, id, none);
+      Expect(said.mine == "Rink-mask input byte limits must be positive", "a limit of nought: " + said.mine);
+      Expect(said.mine == said.library, "in the library's words: " + said.library);
+    }
+  }
+  // One raw limit between the two sizes: the eight-bit frame reads and the ten-bit one is over it.
+  Expect(
+      Both(game, eight, {40, kLimits.max_file_bytes}).mine == "format rgba8",
+      "forty raw bytes hold the eight-bit frame");
+  Expect(
+      Both(game, ten, {40, kLimits.max_file_bytes}).mine == amd::kKeptFrameOverItsRawLimit,
+      "and not the ten-bit frame of the same picture");
+  // Which answers are a frame over its limits: the library's two sentences, and no other refusal.
+  Expect(
+      amd::KeptFrameIsOverItsLimits(amd::KeptFrameFormat(game, ten, {63, kLimits.max_file_bytes}).status()) &&
+          amd::KeptFrameIsOverItsLimits(amd::KeptFrameFormat(game, ten, {64, file_of(ten) - 1}).status()),
+      "a frame over either limit is told as one");
+  Expect(
+      !amd::KeptFrameIsOverItsLimits(amd::KeptFrameFormat(game, ten, kLimits).status()) &&
+          !amd::KeptFrameIsOverItsLimits(amd::KeptFrameFormat(game, std::string(64, 'c'), kLimits).status()) &&
+          !amd::KeptFrameIsOverItsLimits(amd::KeptFrameFormat(game, ten, {0, 0}).status()) &&
+          !amd::KeptFrameIsOverItsLimits(absl::ResourceExhaustedError("another bound")),
+      "a frame that reads, one that is not there, limits of nought and another bound are not");
+  // The library's two sentences, word for word: the constants are what a refusal is told by.
+  Expect(
+      std::string(amd::kKeptFrameOverItsRawLimit) == "Rink-mask input dimensions exceed the supported limits" &&
+          std::string(amd::kKeptFrameOverItsFileLimit) == "Rink-mask input payload identity exceeds its limits",
+      "the two sentences are the library's");
+}
+
 void WhatIsNotRead(const fs::path& root) {
   const fs::path game = Game(root, "payload");
   const std::string id = Publish(game, "half4-bits", "generation-payload");
@@ -224,7 +290,7 @@ void WhatIsNotRead(const fs::path& root) {
   Expect(said.mine == "format half4-bits", "this reader does not: it reads the manifest alone: " + said.mine);
   // No byte of the payload is read: a payload that cannot be opened is told by its length all the same.
   fs::permissions(payload, fs::perms::none);
-  const auto closed = amd::KeptFrameFormat(game, id);
+  const auto closed = amd::KeptFrameFormat(game, id, kLimits);
   Expect(::geteuid() == 0 || (closed.ok() && *closed == "half4-bits"), "a payload that cannot be opened is not opened");
   fs::permissions(payload, fs::perms::owner_read | fs::perms::owner_write);
   // No link is followed: a payload, a manifest or a bundle that is a link to the real one is not the frame.
@@ -232,7 +298,8 @@ void WhatIsNotRead(const fs::path& root) {
   fs::rename(payload, elsewhere);
   fs::create_symlink(elsewhere, payload);
   Expect(
-      amd::KeptFrameFormat(game, id).status().message() == "Retained rink-mask input size differs from its manifest",
+      amd::KeptFrameFormat(game, id, kLimits).status().message() ==
+          "Retained rink-mask input size differs from its manifest",
       "a payload that is a link is no payload of that length");
   fs::remove(payload);
   fs::rename(elsewhere, payload);
@@ -240,7 +307,7 @@ void WhatIsNotRead(const fs::path& root) {
   const fs::path moved = root / "elsewhere.yaml";
   fs::rename(manifest, moved);
   fs::create_symlink(moved, manifest);
-  Expect(!amd::KeptFrameFormat(game, id).ok(), "a manifest that is a link is not read");
+  Expect(!amd::KeptFrameFormat(game, id, kLimits).ok(), "a manifest that is a link is not read");
   fs::remove(manifest);
   fs::rename(moved, manifest);
   const fs::path bundle = Bundle(game, id);
@@ -248,11 +315,11 @@ void WhatIsNotRead(const fs::path& root) {
   fs::rename(bundle, away);
   fs::create_directory_symlink(away, bundle);
   Expect(
-      amd::KeptFrameFormat(game, id).status().message() == "Retained rink-mask input is missing",
+      amd::KeptFrameFormat(game, id, kLimits).status().message() == "Retained rink-mask input is missing",
       "a bundle that is a link is no bundle");
   fs::remove(bundle);
   fs::rename(away, bundle);
-  Expect(amd::KeptFrameFormat(game, id).ok(), "the bundle put back reads again");
+  Expect(amd::KeptFrameFormat(game, id, kLimits).ok(), "the bundle put back reads again");
   // A manifest the store would not have written. Edited in its place, under the bundle's old name, the name
   // refuses it before any field is read; under a name that is its own SHA-256, the bundle renamed as a store
   // that had written it would hold it, the name vouches for the text and the fields answer: another version
@@ -287,7 +354,8 @@ void WhatIsNotRead(const fs::path& root) {
     const std::string edited = edited_as(from, to);
     Write(manifest, edited);
     Expect(
-        amd::KeptFrameFormat(game, id).status().message() == "Rink-mask input manifest differs from its reference",
+        amd::KeptFrameFormat(game, id, kLimits).status().message() ==
+            "Rink-mask input manifest differs from its reference",
         "an edited manifest (" + to + ") under the bundle's old name is refused by its name");
     const std::string name = under_its_own_name(edited);
     const Said said = Both(game, name);
@@ -298,7 +366,7 @@ void WhatIsNotRead(const fs::path& root) {
   {
     // No format at all: the manifest is no such YAML.
     const std::string name = under_its_own_name(edited_as("format: half4-bits\n", ""));
-    const std::string said = std::string(amd::KeptFrameFormat(game, name).status().message());
+    const std::string said = std::string(amd::KeptFrameFormat(game, name, kLimits).status().message());
     Expect(said.rfind("Invalid rink-mask input manifest: ", 0) == 0, "a manifest with no format: " + said);
     put_back(name);
   }
@@ -320,7 +388,7 @@ void WhatIsNotRead(const fs::path& root) {
     // No payload beside the manifest.
     const fs::path aside = root / "aside.tiff";
     fs::rename(payload, aside);
-    const std::string said = std::string(amd::KeptFrameFormat(game, id).status().message());
+    const std::string said = std::string(amd::KeptFrameFormat(game, id, kLimits).status().message());
     Expect(
         said == "Cannot open retained rink-mask input: no payload beside its manifest",
         "no payload beside the manifest: " + said);
@@ -346,6 +414,7 @@ int main() {
   const fs::path root(made);
   TheTwoFormats(root);
   TheStatesTheLibraryNames(root);
+  TheLaunchsLimits(root);
   WhatIsNotRead(root);
   std::error_code ignored;
   fs::remove_all(root, ignored);

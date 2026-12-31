@@ -1960,6 +1960,13 @@ void TheSourcesMade(const fs::path& games, const Chapters& chapters) {
       {{}, GST_VIDEO_FORMAT_NV12},
       {{{"high-bit-depth", "1"}, {"high-bit-depth", "0"}}, GST_VIDEO_FORMAT_NV12},
       {{{"high-bit-depth", "0"}, {"high-bit-depth", "1"}}, GST_VIDEO_FORMAT_P010_10LE},
+      // The typed property has four spellings: `_` is `-` at each place, to GLib, which finds the property for
+      // the stitcher's bin, and to this side. Each of the two mixed ones behind the configurator's key is the
+      // last one said (unit 30k: the start-up refuses a launch whose settings name one, StitchPrecision.h).
+      {{{"high-bit-depth", "0"}, {"high-bit_depth", "1"}}, GST_VIDEO_FORMAT_P010_10LE},
+      {{{"high-bit-depth", "0"}, {"high_bit-depth", "1"}}, GST_VIDEO_FORMAT_P010_10LE},
+      {{{"high-bit-depth", "1"}, {"high-bit_depth", "0"}}, GST_VIDEO_FORMAT_NV12},
+      {{{"high-bit-depth", "1"}, {"high_bit-depth", "false"}}, GST_VIDEO_FORMAT_NV12},
       // Another property's value is no word on the precision.
       {{{"high-bit-depth", "1"}, {"blend-mode", "0"}}, GST_VIDEO_FORMAT_P010_10LE},
       {{{"blend-mode", "1"}}, GST_VIDEO_FORMAT_NV12},
@@ -8042,8 +8049,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // rink mask of a selected time; the frame the mask keeps is one the stitching library's own writer published,
   // at ten bits and at eight; and its cameras are recordings of two seconds, ten-bit ones and eight-bit ones.
   // Whether the start-up sees a launch make its mask is read from what a launch that calibrates is refused
-  // and one that plays is not: a setting only a line that plays may name, and a player scan of the game,
-  // whose refusal says why the game would be calibrated.
+  // and one that plays is not: a setting only a line that plays may name, and an exported job of the game,
+  // whose refusal says why the game would be calibrated. A player scan of the game makes no mask and is
+  // opened either way.
   {
     const fs::path aside = games.parent_path() / "precision";
     fs::remove_all(aside);
@@ -8120,7 +8128,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "calibrating: the launch's options or overlay name pipeline.hmstitcher.private-properties.emit-frame-pair-meta, "
         "and a launch that calibrates saved names only the settings its table opens (kOpenCalibrationSettings)";
     const std::string key = "pipeline.hmstitcher.properties.high-bit-depth";
-    // A player scan's line of the game: refused where Program's line of the game would calibrate, with why.
+    // A player scan's line of the game: it makes no mask, and the configurator reads no kept frame for it.
     const std::vector<std::string> scan{
         "p",
         "-g",
@@ -8132,14 +8140,29 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "--stitching-player-scan-frame-count=2",
         "-t=4",
         "--start-time=1"};
+    // An exported job's line of the game (unit 31g, JobLaunch.h): refused by the job's name where the game
+    // would be calibrated first, with why. A job is told by its manifest in the environment, which each asking
+    // of one sets and takes away.
+    const fs::path job_manifest = games.parent_path() / "precision-job-run.yaml";
+    std::ofstream(job_manifest) << "state: running\ntelemetry_only: false\n";
+    const auto job = [&](const std::string& sinks, const std::vector<std::string>& more = {}) {
+      std::vector<std::string> line = into(sinks);
+      line.push_back("--encode-job");
+      line.insert(line.end(), more.begin(), more.end());
+      return line;
+    };
     const auto seen_for = [&](const std::string& why, const std::string& what) {
+      setenv("HSTREAM_JOB_MANIFEST", job_manifest.c_str(), 1);
       refused_for(
-          scan,
-          "a player scan of a game that would be calibrated first: saved (" + why +
-              "): " + hm::application::amd::scan::kScanNeedsACalibration,
-          what + ": a scan's refusal says why the launch calibrates");
+          job("ENCODE_PROGRAM_4K_FILE"),
+          "an encode job of a game that would be calibrated first: saved (" + why +
+              "): a job plays a saved calibration",
+          what + ": a job's refusal says why the launch calibrates");
+      unsetenv("HSTREAM_JOB_MANIFEST");
       refused_for(and_word(program, pair_word), closed, what + ": the launch is seen to calibrate");
       opened(program, what + ": Program into the sink that discards makes its mask and goes on");
+      // A player scan makes no mask and compares no kept frame: opened as a scan, at the launch's precision.
+      opened(scan, what + ": a player scan of the game makes no mask and is opened");
     };
     const auto plays = [&](const std::string& what) {
       opened(and_word(program, pair_word), what + ": the launch is seen to play");
@@ -8229,17 +8252,98 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     game_with(eight, "ten", kBoxOff);
     plays("the box off over an eight-bit frame");
 
+    // A KEPT FRAME OVER THE LAUNCH'S LIMITS (stitching.rink_mask_input; KeptFrameFormat.h). The configurator
+    // does not load such a frame and makes the mask again, under the same limits. The test's ten-bit frame is
+    // 64 raw bytes. A line at the game's own mode is refused by name before the claim, and a line whose word
+    // moves the mode by the window's rule, in its own sentence; the panorama's line and a player scan, which
+    // compare no kept frame, are not asked. Limits that do not read are the launcher's own refusal, asked of
+    // every line that makes a mask of a selected time, ahead of the window's rule.
+    {
+      const auto over = [](const char* sentence) {
+        return std::string(
+                   "making the rink mask again for a kept frame over the launch's limits: the frame the "
+                   "rink mask of saved keeps does not load under the limits the launch's settings give a "
+                   "kept frame (") +
+            sentence +
+            "; stitching.rink_mask_input): the application's configurator makes the mask again for a frame it does "
+            "not load, and the mask's pass keeps its frame under the same limits";
+      };
+      const std::string ten_by_word = "--options=" + key + "=1";
+      game_with(ten, "ten", "stitching: {rink_mask_input: {max_raw_bytes: 64}}\n");
+      plays("a raw limit of the kept frame's own size");
+      opened(and_word(program, ten_by_word), "and ten bits by the line's word under that limit");
+      game_with(ten, "ten", "stitching: {rink_mask_input: {max_raw_bytes: 63}}\n");
+      refused_for(
+          program,
+          over(hm::application::amd::kKeptFrameOverItsRawLimit),
+          "Program of a game whose kept frame is over the launch's raw limit");
+      refused_for(
+          into("ENCODE_FILE"), over(hm::application::amd::kKeptFrameOverItsRawLimit), "and Program into its archive");
+      opened(with({}), "the stitched playback of that game makes no mask and is not asked the kept frame");
+      opened(scan, "nor is a player scan of it");
+      refused_for(
+          and_word(program, ten_by_word),
+          "making the rink mask again at another precision: the launch's options or overlay name " + key +
+              "=1, and the frame the rink mask of saved keeps does not read (" +
+              hm::application::amd::kKeptFrameOverItsRawLimit + ")",
+          "ten bits by the line's word over that frame: the window's rule, under the launch's limits");
+      game_with(ten, "ten", "stitching: {rink_mask_input: {max_file_bytes: 1}}\n");
+      refused_for(
+          program,
+          over(hm::application::amd::kKeptFrameOverItsFileLimit),
+          "Program of a game whose kept frame's payload is over the launch's limit of the file");
+      game_with(ten, "ten", "stitching: {rink_mask_input: {max_raw_bytes: 0}}\n");
+      const std::string unread =
+          "a launch the AMD launcher refuses: stitching.rink_mask_input requires positive byte limits";
+      refused_for(program, unread, "limits that do not read: the launcher's own refusal, on Program's line");
+      refused_for(
+          and_word(program, ten_by_word),
+          unread,
+          "and on the line whose word moves the mode, ahead of the window's rule");
+    }
+
+    // A SAVED MODE THAT NAMES NO MODE ends every launch in the configurator, behind its rule of the rotation,
+    // the mask's preflight and the claim's publication: refused by name before the claim, in the configurator's
+    // sentence, on every line.
+    {
+      const std::string unread =
+          "a stitch precision that does not read: " + key + " must be auto, true, false, 1, or 0";
+      game_with(ten, "ten", "pipeline: {hmstitcher: {properties: {high-bit-depth: maybe}}}\n");
+      refused_for(program, unread, "Program of a game whose saved mode names no mode");
+      refused_for(with({}), unread, "the stitched playback of it");
+      refused_for(scan, unread, "a player scan of it");
+      refused_for(
+          and_word(program, "--options=stitching.post_stitch_rotate_degrees=1.5"),
+          unread,
+          "Program of it at another rotation, which the configurator would end with the saved output dropped");
+      refused_for(
+          {"p",
+           "-g",
+           "saved",
+           "--enable-sources=URI-MULTIPLE",
+           "--enable-sinks=FAKE",
+           "--benchmark-stitching-only",
+           "-t=1"},
+          unread,
+          "the stitching benchmark of it");
+    }
+
     // ONE SWITCH (StitchPrecision.h). The sources' side reads the stitcher's precision from the stitcher's
-    // typed property, under both of its spellings, and the stitcher takes both among its private properties;
-    // the configurator decides the precision, and with it the cameras' format, the tone and the kept frame's
-    // format, by `pipeline.hmstitcher.properties.high-bit-depth` alone, over which it writes 1 or 0, which
-    // the side reads as ten bits and eight (WhatTheBuilderRefuses has the side's rows). So a launch whose
-    // settings name the switch any other way is refused by name, on both lines, before the game is claimed:
-    // the start-up and the side read one precision of every launch that is opened.
+    // typed property, under each of its four spellings (`_` for `-` at either place), and the stitcher takes
+    // two names among its private properties; the configurator decides the precision, and with it the
+    // cameras' format, the tone and the kept frame's format, by
+    // `pipeline.hmstitcher.properties.high-bit-depth` alone of them, over which it writes 1 or 0, which the
+    // side reads as ten bits and eight (TheSourcesMade has the side's rows). So a launch whose settings name
+    // the switch any other way is refused by name, on both lines, before the game is claimed: the start-up
+    // and the side read one precision of every launch that is opened.
     for (const auto& [other, settings] :
          {std::pair<const char*, const char*>{
               "pipeline.hmstitcher.properties.high_bit_depth",
               "pipeline: {hmstitcher: {properties: {high_bit_depth: false}}}\n"},
+          {"pipeline.hmstitcher.properties.high-bit_depth",
+           "pipeline: {hmstitcher: {properties: {high-bit_depth: false}}}\n"},
+          {"pipeline.hmstitcher.properties.high_bit-depth",
+           "pipeline: {hmstitcher: {properties: {high_bit-depth: true}}}\n"},
           {"pipeline.hmstitcher.private-properties.high-bit-depth",
            "pipeline: {hmstitcher: {private-properties: {high-bit-depth: 0}}}\n"},
           {"pipeline.hmstitcher.private-properties.high_bit_depth",
@@ -8293,15 +8397,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // precision is a job that calibrates, refused by the job's name with why (JobNotPlayedYet); a job at
     // eight bits over a frame kept at eight goes on; and the switch's other names refuse a job's line too.
     {
-      const fs::path manifest = games.parent_path() / "precision-job-run.yaml";
-      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
-      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
-      const auto job = [&](const std::string& sinks, const std::vector<std::string>& more = {}) {
-        std::vector<std::string> line = into(sinks);
-        line.push_back("--encode-job");
-        line.insert(line.end(), more.begin(), more.end());
-        return line;
-      };
+      setenv("HSTREAM_JOB_MANIFEST", job_manifest.c_str(), 1);
       const std::vector<std::string> copy = job("ENCODE_PROGRAM_4K_FILE");
       const std::vector<std::string> stitched_only = job(
           "ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--options=hstream_ui.job.capture_telemetry=false"});
@@ -8350,6 +8446,12 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           "pipeline.hmstitcher.properties.high-bit-depth alone";
       refused_for(copy, other, "a job of a game whose settings name the switch another way");
       refused_for(stitched_only, other, "the stitched-only job of such a game");
+      // A saved mode that names no mode.
+      game_with(ten, "ten", "pipeline: {hmstitcher: {properties: {high-bit-depth: maybe}}}\n");
+      refused_for(
+          copy,
+          "a stitch precision that does not read: " + key + " must be auto, true, false, 1, or 0",
+          "a job of a game whose saved mode names no mode");
       unsetenv("HSTREAM_JOB_MANIFEST");
     }
 

@@ -257,9 +257,13 @@ std::optional<std::string> StitchPrecisionIsNotTheKeptFrames(const ProgramLaunch
     // the launch whose word moves the mode to this rule.
     if (!kept_frame)
       return std::nullopt;
-    // The kept frame's format from its manifest, held to the name the game gives the frame and to the
-    // payload's length (KeptFrameFormat.h): no byte of the payload is read for it.
-    const auto kept = KeptFrameFormat(launch.game, *kept_frame);
+    const auto limits = hm::stitching::ReadRinkMaskInputLimits(resolved.values);
+    if (!limits.ok())
+      return again + ", and the limits of the frame the rink mask of " + game + " keeps do not read (" +
+          std::string(limits.status().message()) + ")";
+    // The kept frame's format from its manifest, held to the name the game gives the frame, to the launch's
+    // limits and to the payload's length (KeptFrameFormat.h): no byte of the payload is read for it.
+    const auto kept = KeptFrameFormat(launch.game, *kept_frame, *limits);
     if (!kept.ok())
       return again + ", and the frame the rink mask of " + game + " keeps does not read (" +
           std::string(kept.status().message()) + ")";

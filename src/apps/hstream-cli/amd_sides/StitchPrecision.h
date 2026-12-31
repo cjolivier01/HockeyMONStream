@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "absl/status/statusor.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
@@ -34,49 +35,69 @@
 //   files. A game the AMD launcher calibrated keeps a ten-bit frame whatever its cameras, so every launch of
 //   the one application on a game of eight-bit cameras with such a mask is one. Here the launch is seen to
 //   make its mask (SeenCalibration::masks), and goes the way of a launch that does: what unit 30a opens of
-//   one is opened, and what it refuses is refused, by its own words.
+//   one is opened, and what it refuses is refused, by its own words. A player scan's line is not asked: the
+//   application shapes a scan's graph with the stitcher's mask off before its configurator comes to the
+//   kept frame, which it then neither reads nor compares, and a scan makes no mask.
+//
+// And two things are refused here by name, which the configurator would find once the game is claimed:
+//
+//   A mode that names no mode. The configurator ends every launch on one, a benchmark's too, in the sentence
+//   said here: behind its rule of the rotation, the mask's preflight and the claim's publication, so that a
+//   launch that turns the saved output or calibrates has written the game by then.
+//
+//   A kept frame over the launch's limits (`stitching.rink_mask_input`: the frame's raw size, its
+//   payload's length). The configurator does not load such a frame and makes the mask again, and the mask's
+//   pass keeps its frame under the same limits, where the store's writer refuses a frame as large. It is
+//   refused on every line that is asked the kept frame, in the library's sentence for the limit. Limits
+//   that do not read are the launcher's own refusal, which every line that makes a mask of a selected time
+//   is asked before its game is claimed (CalibrationLaunch.h, LauncherTurnsDown).
 //
 // What this reads, and when. The mode reads no file. The kept frame's manifest is read on a line that makes
-// a mask of a selected time, where the game names a kept frame and nothing shows yet that the launch makes
-// its alignment or its mask. The saved chapters' headers are read under `auto`, and only where the stitched
-// archive is on the line or a kept frame that reads stands to be compared: with the configurator's own
-// reader, which remembers a header for the process, so the application's ask opens no chapter a second time.
+// a mask of a selected time and is no scan's, where the game names a kept frame and nothing shows yet that
+// the launch makes its alignment or its mask. The saved chapters' headers are read under `auto`, and only
+// where the stitched archive is on the line or a kept frame that reads stands to be compared: with the
+// configurator's own reader, which remembers a header for the process, so the application's ask opens no
+// chapter a second time.
 //
-// What it leaves as it was. A mode that does not read: the configurator ends such a launch before a mask is
-// made, and the window's rule refuses the line that names it itself (WindowLine.h). A kept frame that does
-// not read (its manifest changed, of another version or format, a payload of another length): it has no
-// precision to see; the start-up holds a kept frame by its files (CalibrationLaunch.h), and the
-// configurator's load finds such a frame once the game is claimed and makes the mask again. A launch whose
-// own word gives the precision another mode than the launch has without it: the window's second rule holds
-// that word to the kept frame and refuses the launch by name (WindowLine.h, LaunchMovesTheStitchPrecision).
-// Under `auto`, cameras whose depth is not known here (a game that saves no cameras yet, a chapter whose
-// header gives none) with the stitched archive: the configurator asks a decoder once the game is claimed,
-// and the sinks' side refuses an eight-bit panorama there, as before.
+// What it leaves as it was. A kept frame that does not read for another reason than its limits (its
+// manifest changed, of another version or format, a payload of another length): it has no precision to
+// see; the start-up holds a kept frame by its files (CalibrationLaunch.h), and the configurator's load
+// finds such a frame once the game is claimed and makes the mask again. A launch whose own word gives the
+// precision another mode than the launch has without it: the window's second rule holds that word to the
+// kept frame, read under the same limits, and refuses the launch by name (WindowLine.h,
+// LaunchMovesTheStitchPrecision). Under `auto`, cameras whose depth is not known here (a game that saves no
+// cameras yet, a chapter whose header gives none) with the stitched archive: the configurator asks a
+// decoder once the game is claimed, and the sinks' side refuses an eight-bit panorama there, as before.
 //
 // ONE SWITCH. The sources' side reads the stitcher's precision too, once the game is claimed: the stitcher's
-// typed property as the stitcher's bin reads it (Sources.cpp, TenBitStitch: `high-bit-depth` or
-// `high_bit_depth` among the stitcher's properties, the last one said, read as the plugin properties' parser
-// reads a switch), and the stitcher itself takes the same two names among its private properties
-// (stitcher.cpp). The two readings meet in one statement of the configurator, which writes the precision it
-// decided over the stitcher's `high-bit-depth` as 1 or 0 (kStitchPrecisionStatements holds it to the
-// source): the mode this file reads is the mode that statement's value comes from, and 1 and 0 are what the
-// side reads as ten bits and eight. That holds while the configurator's key is the only name of the switch
-// in the stitcher's section, so a launch whose settings name it any other way is refused here by name, on
-// every line: no launch is opened whose start-up reads one precision and whose side would read another.
-// (A launch's own options and overlay are the tables' to refuse, key by key, and are.)
+// typed property as the stitcher's bin sets it (Sources.cpp, TenBitStitch). The bin finds a key of the
+// stitcher's `properties` as GLib finds a property, which takes `_` for `-` at each place, and sets what it
+// finds in the map's order; the side reads every key that is `high-bit-depth` once each `_` is a `-`, the
+// last one said, as the plugin properties' parser reads a switch. So the typed property has four spellings
+// (`high-bit-depth`, `high_bit_depth`, `high-bit_depth`, `high_bit-depth`), and the stitcher itself takes
+// two names among its private properties (`high-bit-depth`, `high_bit_depth`: stitcher.cpp). The two
+// readings meet in one statement of the configurator, which writes the precision it decided over the
+// stitcher's `high-bit-depth` as 1 or 0 (kStitchPrecisionStatements holds it to the source): the mode this
+// file reads is the mode that statement's value comes from, and 1 and 0 are what the side reads as ten bits
+// and eight. That holds while the configurator's key is the only name of the switch in the stitcher's
+// section, so a launch whose settings name it any other way is refused here by name, on every line, a
+// benchmark's too: no launch is opened whose start-up reads one precision and whose side would read
+// another. The other names are found by the rule the bin and the side read by, not by a list
+// (OtherNamesOfTheStitchPrecision). (A launch's own options and overlay are the tables' to refuse, key by
+// key, and are.)
 //
 // What is written here a second time is the configurator's, as in WindowLine.h, whose reader of a mode
 // this uses: the two keys, the mode's words and the automatic decision.
 // docs/gpu-backend-one-application-plan.md, unit 30k.
 namespace hm::application::amd {
 
-// The names of the stitcher's precision that the configurator does not decide by and the stitcher's bin, the
-// sources' side or the stitcher reads all the same.
-inline constexpr const char* kOtherNamesOfTheStitchPrecision[] = {
-    "pipeline.hmstitcher.properties.high_bit_depth",
-    "pipeline.hmstitcher.private-properties.high-bit-depth",
-    "pipeline.hmstitcher.private-properties.high_bit_depth",
-};
+// The names a document gives the stitcher's precision that the configurator does not decide by and the
+// stitcher's bin, the sources' side or the stitcher reads all the same, each as a dotted path: every key of
+// `pipeline.hmstitcher.properties` that is `high-bit-depth` once each `_` is a `-` and is not the
+// configurator's own spelling, in the map's order, and then the two names the stitcher takes among
+// `pipeline.hmstitcher.private-properties`. A key is named whatever it holds, nothing included: the bin's
+// parser makes a text of any value.
+std::vector<std::string> OtherNamesOfTheStitchPrecision(const YAML::Node& document);
 
 // The precision a launch stitches at.
 struct LaunchPrecision {
@@ -105,10 +126,14 @@ absl::StatusOr<LaunchPrecision> PrecisionOfTheLaunch(const ProgramLaunch& launch
 // What the start-up does with the precision of a launch. `seen` is what unit 30a's reader saw of the
 // launch's calibration; where the game's rink mask keeps a frame of another precision than the launch's and
 // nothing shows yet that the launch calibrates, it is made a launch that makes its mask, in passes of their
-// own, with why. A benchmark's line is asked the first refusal alone.
+// own, with why. A benchmark's line is asked the first two refusals alone.
 // Returns why the launch is not opened, as the words of a refusal:
 //   - "a stitch precision under another name than the configurator's: ..." where a layer under the launch's
-//     own names the switch by one of kOtherNamesOfTheStitchPrecision;
+//     own names the switch another way (OtherNamesOfTheStitchPrecision), on a benchmark's line too;
+//   - "a stitch precision that does not read: KEY must be ..." where the key the mode is taken from names
+//     no mode, in the configurator's sentence and the window's rule's words, on a benchmark's line too;
+//   - "making the rink mask again for a kept frame over the launch's limits: ..." where the frame a line is
+//     asked is over a limit the launch's settings give a kept frame, with the library's sentence for it;
 //   - "a stitched archive from a panorama that is not the stitcher's ten-bit one (...)", the sinks' side's
 //     words, for an eight-bit stitch with the stitched archive among the line's sinks: the sentence the
 //     window's rule says of a line that names eight bits itself;

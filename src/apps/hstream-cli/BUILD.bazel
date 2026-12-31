@@ -718,7 +718,9 @@ HSTREAM_AMD_SIDES_DEPS = [
 
 # What the sides are linked with beyond their dependencies: the start-up tells Xlib of its threads for a
 # launch with a preview, as the AMD launcher does (unit 28). A program that compiles the sides itself has
-# the library among the application's own link options.
+# the library among the application's own link options. The reader of a kept frame's manifest (unit 30k,
+# amd_sides/KeptFrameFormat.cpp) hashes the manifest with GLib's checksum, which the application's own
+# dependencies bring: no library and no option is named for it.
 HSTREAM_AMD_SIDES_LINKOPTS = ["-lX11"]
 
 # The plugins a graph of the one application is made with, which a program finds beside itself: the
@@ -5200,7 +5202,8 @@ py_test(
 # library's own store publishes in both formats; the states this reader shares with the library's, each in the
 # library's words and by both readers (a name that is no reference, no store, no bundle, a manifest that is
 # not its name's, another version, a format the store does not know, a length of nought, a payload of another
-# length); a manifest with no format and no payload beside the manifest, in this reader's words; a link in a
+# length); the launch's two limits of a kept frame, each at the frame's own size and a byte under it, by both
+# readers; a manifest with no format and no payload beside the manifest, in this reader's words; a link in a
 # frame's place; and a payload whose bytes changed under their length, which this reader does not see and the
 # library's does. No launch and no GPU.
 cc_test(
