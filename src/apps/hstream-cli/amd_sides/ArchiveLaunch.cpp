@@ -412,9 +412,12 @@ absl::Status MakeLaunchArchiveSinks(
   instance->launch = launch;
   instance->run = std::move(run);
   instance->preview_place = preview_place;
-  // Then each file, where the application named it.
+  // Then each file, where the application named it. A closed launch takes no file's place and says no
+  // archive's line: its settings were resolved above for what they refuse, and that is all of it.
   std::map<guint, Waiting> opened;
   std::vector<std::string> records;
+  if (launch.closed)
+    archives.clear();
   for (auto& [place, settings, stitched] : archives) {
     auto file = ArchiveFile::Open(settings.path);
     if (!file.ok()) {
@@ -427,6 +430,8 @@ absl::Status MakeLaunchArchiveSinks(
   }
 
   ArchiveSinksOutputs outputs;
+  outputs.closed = launch.closed;
+  outputs.going_up = launch.going_up;
   outputs.pending_events = launch.pending_events;
   // What the bin calls the render sink's output where it fails: Program's preview, or the stitched monitor
   // by its own name (unit 29b).

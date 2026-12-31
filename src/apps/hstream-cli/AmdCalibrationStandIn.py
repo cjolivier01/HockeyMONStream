@@ -26,6 +26,19 @@ never from what a calibration generated into the game. A game without an owner t
 and has lost every mapping file is refused by the application before it takes the game, and calibrated
 again by the launcher, whose games have owners.
 
+Outputs. A line's archives are written and its preview is shown by the graph that plays: an archive is a text
+that says how many pictures it holds, under a name of the role's program; a preview under the desktop's
+channels says once that the channel shown first presented its first picture, and, where it is the
+application's and draws into no window, says at the run's end how many pictures that channel drew; launched
+with the Rink layer it says the rink mask the layer loaded. The launcher calibrates in passes of their own,
+whatever the line's sinks are. The application calibrates in the graph the line asks for where the mask is of
+the first frame, where none is made, and where a completion is asked for: it retires that graph, with every
+output closed, and makes it again, or keeps it where the launch is not paced, begins at the recording's start
+and has its reference there. A graph it would keep with an archive, a preview or the monitor on the line it
+refuses before it takes the game. A recording's replay on Program's line of a game that is calibrated first is
+refused by both, each in its own words, the application before it takes the game; so is, by the application, a
+launch that makes the alignment of a game whose own settings frame the camera by the rink map.
+
 CALIBRATION_STAND_IN is JSON: `application` (true: the one application's role), `fault` (a name or null),
 `pace` (seconds between two records), `answers` (the role's row of the cases' table).
 """
@@ -132,6 +145,35 @@ class Launch:
     def named_reference(self):
         """The reference the line itself names (`--stitch-frame-time`), or nothing."""
         return self.values.get("stitch-frame-time")
+
+    def sinks(self):
+        return self.values.get("enable-sinks", "").split(",")
+
+    def shown_first(self):
+        """The channel a preview under the desktop's channels shows first, or nothing."""
+        return self.values.get("ui-preview-active") if "RENDER" in self.sinks() else None
+
+    def own_graph(self, what):
+        """Whether the application makes this launch's calibration in the graph the line asks for (one that
+        is not made in passes of their own: a mask of the first frame, no mask, a completion asked for), and
+        whether it then keeps that graph: a launch that is not paced, begins at the recording's start and
+        has its reference there."""
+        completes = what == "play" and os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1"
+        own = completes or (what in ("solve", "mask") and (self.mask_time() == "auto" or not self.makes_mask()))
+        kept = ("render-realtime" not in self.flags and float(self.values.get("start-time", "0")) == 0 and
+                self.reference() == "00:00:00")
+        return own, kept
+
+    def retires(self, what):
+        """Whether the application calibrates in the graph the line asks for and then retires that graph. The
+        launcher retires none: it calibrates in passes."""
+        own, kept = self.own_graph(what)
+        return self.application and own and not kept
+
+    def frames_by_the_map(self, saved):
+        """Whether the game's own settings frame the camera by the rink map."""
+        properties = ((saved.get("pipeline") or {}).get("ds-playtracker") or {}).get("private-properties") or {}
+        return str(properties.get("rink-camera-enable", 0)) in ("1", "True", "true")
 
     def filtering(self):
         """The control points' two filters as the launch asks for them: the baseline has both off. A choice a
@@ -435,6 +477,16 @@ class Launch:
                                   "(hm::application::StartUp)" % self.game.name)
         return what, owner
 
+    def archive(self, name, pictures):
+        """An archive of the launch, in the output directory of its game."""
+        output = Path(os.environ["HM_OUTPUT_WORK_DIR"]) / self.game.name
+        output.mkdir(parents=True, exist_ok=True)
+        (output / name).write_text("%d pictures\n" % pictures)
+
+    def first_picture(self):
+        say("HSTREAM_PREVIEW channel=%s status=ready generation=1 message=First GPU frame presented "
+            "resolution=1280x720" % self.shown_first())
+
     def restart(self, saved, before):
         """The playback's restart: the detector's file is opened, which a case can hold, and the game is read
         again: a camera or a mask that changed since the calibration ends the launch."""
@@ -454,9 +506,53 @@ class Launch:
             return "Rink mask changed before playback could restart"
         return None
 
+    def leave_a_claims_files(self):
+        """What a claim of the game leaves in its state once it is given back."""
+        self.state.mkdir(parents=True, exist_ok=True)
+        for name in (".game-operation.lock", ".hstream-config.lock", ".hstream-rink-journal-v1",
+                     ".hstream-rink.lock"):
+            (self.state / name).touch()
+
+    def refused_for_its_outputs(self, saved, what):
+        """What both programs refuse of a launch that calibrates, by what else the launch asks for: a
+        recording's replay on Program's line, each in its own words; and, the application alone, a camera
+        framed by the rink map on a launch that makes the alignment, and an archive, a preview or the monitor
+        on a graph it would keep. Nothing where the launch goes on."""
+        program = "stitching-calibration-only" not in self.flags
+        replays = self.options.get("telemetry.reuse.mode", "off") != "off"
+        if program and replays and what in ("solve", "mask") and self.fault != "replay_opens":
+            mine = self.application != (self.fault == "replay_other")
+            if mine:
+                # The application refuses before it claims the game, and leaves nothing.
+                if self.fault == "replay_claims":
+                    self.leave_a_claims_files()
+                return 78, ("The AMD application does not yet support a launch the application refuses once the "
+                            "game is claimed: Historical telemetry requires completed, unchanged stitching "
+                            "calibration (%s would be calibrated first) (hm::application::StartUp)" % self.game.name)
+            # The launcher says so once it holds the game: what its claim makes in the state stays.
+            self.leave_a_claims_files()
+            return 1, ("hstream-cli: INVALID_ARGUMENT: Historical telemetry requires its original completed "
+                       "calibration")
+        if (self.application and program and what == "solve" and self.frames_by_the_map(saved) and
+                self.fault != "framed_opens"):
+            return 78, ("The AMD application does not yet support a camera framed by the rink map on a launch "
+                        "that makes its alignment: the reviewed rink map of %s is of the alignment the launch "
+                        "replaces (hm::application::StartUp)" % self.game.name)
+        own, kept = self.own_graph(what)
+        outputs = any(sink == "RENDER" or sink.startswith("ENCODE_") for sink in self.sinks())
+        if own and kept and outputs and self.application != (self.fault == "kept_other"):
+            return 78, ("The AMD application does not yet support an archive, a preview or the stitched monitor "
+                        "on a graph that calibrates and goes on playing: %s would be calibrated in the launch's "
+                        "own graph (hm::application::StartUp)" % self.game.name)
+        return None
+
     def run(self):
         saved = self.saved()
         what, owner = self.plan(saved)
+        if what not in ("refuse", "stuck"):
+            refusal = self.refused_for_its_outputs(saved, what)
+            if refusal:
+                what, owner = "refuse", refusal
         if what == "refuse":
             status, words = owner
             if self.fault == "wrong_owner_writes" and "superseded" in words:
@@ -505,6 +601,13 @@ class Launch:
                     if self.fault == "completion_masks":
                         mask.write_text("a mask made again\n")
                 before = mask.read_bytes() if mask.exists() else b""
+                # A graph the application retires for its calibration has every output closed: it writes no
+                # archive and shows no channel. A faulty one does one of the two.
+                if self.retires(what):
+                    if self.fault == "retired_writes":
+                        self.archive("retired_output.mkv", 0)
+                    if self.fault == "retired_shows" and self.shown_first():
+                        self.first_picture()
                 self.record("calibration", "complete", "Stitching calibration complete")
                 # The launcher says that its playback starts; the application does not.
                 if self.application == (self.fault == "others_restart"):
@@ -523,13 +626,21 @@ class Launch:
                 (self.game.parent / "program.mp4").write_text("an archive\n")
             # An archive on the line is written by the playback, under the name the role's program gives it:
             # a text that says how many pictures it holds, which the cases' test reads in ffprobe's place.
-            sinks = self.values.get("enable-sinks", "").split(",")
+            sinks = self.sinks()
+            held = PAIRS - 1 if self.fault == "archive_short" else PAIRS
             if ("ENCODE_FILE" in sinks and self.fault != "archive_missing") or (
-                    "RENDER" in sinks and self.fault == "preview_archives"):
-                output = Path(os.environ["HM_OUTPUT_WORK_DIR"]) / self.game.name
-                output.mkdir(parents=True, exist_ok=True)
-                name = "program_8k_output-with-audio.mkv" if self.application else "program_8k_output.mp4"
-                (output / name).write_text("%d pictures\n" % (PAIRS - 1 if self.fault == "archive_short" else PAIRS))
+                    "RENDER" in sinks and self.fault in ("preview_archives", "monitor_archives")):
+                self.archive("program_8k_output-with-audio.mkv" if self.application else "program_8k_output.mp4", held)
+            if "ENCODE_STITCHED_FILE" in sinks and self.fault != "stitched_missing":
+                self.archive("stitched_output-with-audio.mkv" if self.application else "stitched_output.mp4", held)
+            # A preview under the desktop's channels: the channel shown first presents its first picture, and
+            # a preview launched with the Rink layer says the mask the layer loaded.
+            channel = self.shown_first()
+            if channel:
+                self.first_picture()
+                layers = os.environ.get("HSTREAM_UI_PREVIEW_OVERLAYS", "").split(",")
+                if "rink" in layers and channel == "program" and self.fault != "layer_unloaded":
+                    say("HSTREAM_PREVIEW_OVERLAY channel=program rink-mask=%s status=loaded" % (self.state / MASK))
             # A calibration with several pairs in the graph that goes on playing: the application's records
             # begin with the last pair its stitcher took, the launcher's, which calibrates in passes, with
             # the first. A faulty program begins as the other does.
@@ -539,6 +650,11 @@ class Launch:
                 # A faulty program leaves a number out of its records' count.
                 sequence = pair + 1 if self.fault == "pair_skipped" and pair >= 3 else pair
                 say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, (first + pair) * 16683333))
+            # The application's preview says what each channel drew into no window. The launcher's own Program
+            # runner says no count and its shared graph says one, which the cases do not read: none is said here.
+            if channel and self.application and os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") == "1":
+                say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=0" % (
+                    channel, 0 if self.fault == "no_draw" else PAIRS))
             tracks = 0 if "stitching-calibration-only" in self.flags else 247
             if self.fault == "tracks_in_panorama":
                 tracks = 247

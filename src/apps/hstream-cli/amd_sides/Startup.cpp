@@ -178,15 +178,16 @@
 //    What the start-up sees of the calibration, by the game's files and its saved state (SeeCalibration),
 //    decides the rest: a solve is asked for Hugin's tools and for one number of frame pairs that both
 //    programs read alike, a calibration for the two variables a desktop sets. And what of a calibration is
-//    not played yet is refused by name: a view edit that is pending and saved maps of another canvas; an
-//    archive or a preview on a launch that calibrates in the graph it asks for; a managed run and a
-//    recording's replay on a launch that calibrates; and a scoreboard whose saved corners a new alignment
-//    retires; a game that saves a frame plan, where the launch solves, names another reference or another
-//    count; a game that saves manual control points or the fingerprint of retained frame inputs, where the
-//    launch solves; and a calibration under a prompt's variable, a saved ice mask that is not marked
-//    reviewed among them: under the variable of the mask's review the configurator makes such a mask again
-//    and the AMD launcher opens its review, so the start-up sees the launch calibrate, on Program's line and
-//    on the panorama's with its mask alike. No solve is opened that a changed choice asks for: a matcher or a filter
+//    not played yet is refused by name: a view edit that is pending and saved maps of another canvas; a
+//    scoreboard whose saved corners a new alignment retires; a game that saves a frame plan, where the launch
+//    solves, names another reference or another count; a game that saves manual control points or the
+//    fingerprint of retained frame inputs, where the
+//    launch solves; a calibration under a prompt's variable that has no owner (PromptLaunch.h), a
+//    saved ice mask that is not marked reviewed among them: under the review's variable the configurator
+//    makes such a mask again and the AMD launcher opens its review, so the start-up sees the launch
+//    calibrate, on either line with a mask; and a calibration that is asked a prompt in the line's own graph
+//    under an archive or a preview, or in a managed run (30g).
+//    No solve is opened that a changed choice asks for: a matcher or a filter
 //    of the control points that is not the saved calibration's own, read as the configurator resolves them,
 //    saved maps of another canvas, and a count that is not the one the configurator saves for a reference by
 //    the line are refused by name (ChoiceIsNotTheSavedCalibrations, CountIsNotTheSavedGames), because the
@@ -213,21 +214,36 @@
 //    whose cameras are found or synchronized only then, a place past the shorter camera's length among them
 //    (a saved game's are asked: CalibrationFrameOutsideRecording); a failing tool, and `nona` and `enblend` where the
 //    in-process renderer declines a view; a section of the pipeline that the application's own parser does
-//    not take; the rink map of a framed launch where it does not fit the calibration the launch makes, which
-//    the map's load refuses as it refuses any map that is there and cannot be used (RinkFramingLaunch.h); a
+//    not take; the rink map of a framed launch whose game only the configurator finds stale, which the map's
+//    load refuses as it refuses any map that is there and cannot be used (RinkFramingLaunch.h); a
 //    matcher's model that has to be fetched; the detector's compile; the graph's plugins; a chapter's header;
 //    the device's memory.
-//    Four lines never calibrate. The stitching benchmark's (`--benchmark-stitching-only`) plays a saved
+//    Three lines never calibrate. The stitching benchmark's (`--benchmark-stitching-only`) plays a saved
 //    calibration, and where the start-up sees its launch calibrate it is refused by the game's name; the
 //    configurator's own refusal of it, behind the claim and before it writes, stands behind that. The
 //    detection benchmark's (item 11) is refused the same way, and no refusal behind it is the benchmark's own.
 //    A player scan's (item 13) reads a saved calibration: where the start-up sees its launch calibrate it
 //    is refused by the game's name too, in the sentence the application ends such a scan with behind its
 //    configurator's writes.
-//    And the stitched playback under a window (item 10) plays a saved calibration: with one of this item's
-//    four options that line is refused by the option's name, so a calibration the start-up sees on it is
-//    made in the launch's own graph, and is refused as a preview on such a graph is; the desktop's own line
-//    of a calibration is a later part's of the unit (30b).
+//    A calibration under outputs (unit 30b). A launch that calibrates may have what a playing line has:
+//    Program's archives, Program's preview, on the panorama's line the stitched monitor (item 10) with this
+//    item's four options beside it, and on Program's line a managed run's manifest. In passes of their own
+//    the application's stages discard, and the launch's own graph then plays a calibrated game. Where the
+//    application calibrates in the graph the launch asks for, it retires that graph for the calibration and
+//    makes it again, or keeps it (an unpaced launch from the recording's beginning whose reference is that
+//    beginning). The outputs of a retired graph are closed, which the sinks' and the preview's sides read
+//    from the run's record (CalibrationRecord.h, OutputsOf); those of the graph that replaces it are the
+//    launch's. What the outputs ask of a launch's settings is asked of every Program line before the claim,
+//    whatever the start-up sees of its calibration: the archives' and the preview's questions, and what the
+//    line asks of a recording. Three things of such a launch are refused by name. An output on a graph the
+//    application keeps: the stitched monitor and the stitched archive end such a launch at their first
+//    picture, and no launch has reached Program's own outputs there (CalibrationLaunch.h,
+//    OutputsOnAGraphTheCalibrationKeeps); the AMD launcher calibrates such a line in passes and plays it. A
+//    recording's replay on a launch of Program that calibrates, in the application's own sentence: the
+//    application ends that launch once it holds the game, and the AMD launcher before it reserves a calibration,
+//    so it is no part's to open. And a camera framed by the rink map on a launch that makes its alignment:
+//    the map is of the alignment the launch replaces (RinkFramingLaunch.h). The panorama's line under a
+//    manifest stays no line, and a managed run under the stitched monitor stays refused by name (item 10).
 // 13. The player scan's two lines go on (unit 31f, ScanLaunch.h). A scan's line is item 7's line into the
 //    sink that discards with the report, both numbers, the search's seconds and where the scan starts, which
 //    is said once: by `--start-time`, or by the desktop's pair of a calibration reference and Playback start.
@@ -267,7 +283,7 @@
 //    GStreamer's registry under the account's cache where it is not there yet.
 //    Nothing thrown leaves the start-up's reading of a playback: whatever a reader throws before the game
 //    is claimed is a refusal by name with the refusal's status (PlaybackRead).
-// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 31b, 31c, 31e and 31f.
+// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 30b, 31b, 31c, 31e and 31f.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -324,6 +340,7 @@
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/SettingsBesideAPreview.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
@@ -823,24 +840,6 @@ std::optional<std::string> Playback(
   if ((!discards && !archives && !alone) || (launch.materialize_selected_frames && !materializes) ||
       (of_a_scan && !scans) || launch.benchmark_stitching || launch.benchmark_detection || launch.show_scale)
     return std::nullopt;
-  // A stitched playback under a window (unit 29b) plays a saved calibration: no launch has played that line
-  // with one of the four options of a line that calibrates, and with one it is refused by the option's name.
-  // A calibration the start-up sees on it is then one in the launch's own graph, which is refused below as
-  // a preview on such a graph is; the desktop's own line of a calibration is a later part's of unit 30 (30b).
-  if (renders && launch.calibration_only) {
-    const char* option = nullptr;
-    if (launch.calibration_with_mask)
-      option = "--stitching-calibration-with-ice-mask";
-    else if (launch.force_reconfigure)
-      option = "--force-reconfigure";
-    else if (launch.saved_stitch_time)
-      option = "--stitch-frame-time";
-    else if (launch.expected_invalidation)
-      option = "--clean-expected-invalidation-id";
-    if (option)
-      return std::string("calibrating under the stitched monitor: ") + option +
-          " on a stitched playback's line with the render sink, and the monitor plays a saved calibration";
-  }
   // A replay is required of Program's line alone (RecordingLaunch.h): a stitched playback replays nothing.
   if (launch.require_telemetry_replay && launch.calibration_only)
     return std::nullopt;
@@ -945,9 +944,10 @@ std::optional<std::string> Playback(
           " (Stitching invalidation was superseded)";
   }
   // What the start-up sees of the calibration the launch makes (unit 30a): the application calibrates a
-  // game that is new, pending, short of a file or of its mask, and one the line asks it to. What is a later
-  // part's of that unit is refused by name: a view edit, another canvas, an archive or a preview on a graph
-  // that itself calibrates, a scoreboard that a calibration would leave without its corners.
+  // game that is new, pending, short of a file or of its mask, and one the line asks it to, into the sink
+  // that discards, into archives, under a preview and under the stitched monitor (unit 30b). What is a later
+  // part's of unit 30 is refused by name: a view edit, another canvas, a scoreboard that a calibration would
+  // leave without its corners, a saved frame plan, a prompt.
   const hm::application::amd::CalibratingLine calibrating{
       launch.calibration_only,
       launch.calibration_with_mask,
@@ -959,7 +959,8 @@ std::optional<std::string> Playback(
       benchmark,
       read->benchmark_detection,
       scans,
-      materializes};
+      materializes,
+      launch.realtime};
   const auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
   if (!seen.ok())
     return std::string(line_is) + " whose settings do not resolve: " + std::string(seen.status().message());
@@ -1006,6 +1007,11 @@ std::optional<std::string> Playback(
     if (const auto refused = hm::application::amd::scan::ScanNotRun(*resolved))
       return *refused;
   } else if (!launch.calibration_only) {
+    // A camera framed by the rink map on a launch that makes its alignment (unit 30b): the map is of the
+    // alignment the launch replaces, and no load of it succeeds behind the solve (RinkFramingLaunch.h).
+    if (seen->solves)
+      if (const auto framed = hm::application::amd::RinkFramingOverANewAlignment(*resolved, seen->why))
+        return *framed;
     // What is refused of a Program launch whatever the state of its calibration. The two forms of a
     // scoreboard that a line into archives plays are played into archives alone: with a preview beside
     // them no launch has.
@@ -1093,6 +1099,12 @@ std::optional<std::string> Playback(
   // and the game's own reference.
   if (const auto bound = hm::application::amd::SavedCalibrationBindsAnother(*resolved, calibrating, *seen))
     return *bound;
+  // An archive, a preview or the stitched monitor on a graph that calibrates and that the application keeps
+  // (unit 30b): refused by name. On a graph it makes again the outputs are the second graph's, and the line
+  // goes on.
+  if (const auto kept =
+          hm::application::amd::OutputsOnAGraphTheCalibrationKeeps(*resolved, calibrating, *seen, renders || archives))
+    return *kept;
   // Where the calibration's frames are in the recording, for a game whose cameras are saved: the one
   // question that opens the recording's chapters, so the last of them.
   if (const auto outside = hm::application::amd::CalibrationFrameOutsideRecording(*resolved, calibrating, *seen))
