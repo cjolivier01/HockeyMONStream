@@ -477,8 +477,9 @@ std::vector<std::filesystem::path> Chapters(const NvDsSourceConfig& config) {
 }
 
 // Whether the stitcher of this configuration stitches at ten bits: its typed property, which is what the
-// stitcher's bin reads to say which packed format the stitcher takes. A value that is no switch is an
-// error.
+// stitcher's bin reads to say which packed format the stitcher takes. The value is read as the plugin
+// properties' parser reads a switch for that bin (gst_plugin_properties.cpp, parse_strict_bool): without
+// the blanks at its two ends, in any case. A value that is no switch is an error.
 absl::StatusOr<bool> TenBitStitch(const HmStitcherConfig& stitcher) {
   bool ten_bit = false;
   for (const auto& property : stitcher.plugin_properties) {
@@ -487,6 +488,9 @@ absl::StatusOr<bool> TenBitStitch(const HmStitcherConfig& stitcher) {
     if (name != "high-bit-depth")
       continue;
     std::string value = property.value;
+    const auto blank = [](unsigned char c) { return std::isspace(c) != 0; };
+    value.erase(value.begin(), std::find_if_not(value.begin(), value.end(), blank));
+    value.erase(std::find_if_not(value.rbegin(), value.rend(), blank).base(), value.end());
     std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return std::tolower(c); });
     if (value == "1" || value == "true")
       ten_bit = true;
@@ -773,12 +777,12 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
 // place: the stitcher's own, which is its pipeline's and no source's (its bin, the count at its pads, the
 // watch of its turns and whether the run replays), and what the application said of the bin's waits. It
 // says its pipeline's pause and a stage's two
-// phases once each, when one begins and when it ends, of the bin and not of a source: one that holds while
-// the source is replaced holds for the new source too, with its depth and with the time the last
-// calibration phase ended, and its end is still to come. One that is said while the bin has no source is
-// kept the same way. The process's pause is the run's (RunPause.h) and no part of this: the source that
-// goes leaves it without being resumed, and what its place wrote here is dropped where the next source is
-// made (MakeSources).
+// phases once each, when one begins and when it ends (but for a pause's end at a stop, which the side's
+// graceful stop makes), of the bin and not of a source: one that holds while the source is replaced holds
+// for the new source too, with its depth and with the time the last calibration phase ended, and its end
+// is still to come. One said while the bin has no source is kept the same way. The process's pause is the
+// run's (RunPause.h) and no part of this: the source that goes leaves it without being resumed, and what
+// its place wrote here is dropped where the next source is made (MakeSources).
 void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
   GstElement* element = nullptr;
   // Where the pipeline goes, the watch of the stitcher's turns and the count at its pads end when this
@@ -1117,10 +1121,13 @@ void cancel_uri_playlist_frame_barrier(NvDsSrcParentBin* bin) {
 
 void stop_uri_playlist_sources_gracefully(NvDsSrcParentBin* bin) {
   // A stop ends a pause of the process first: the application does not say that the pause is over, and a
-  // run whose sources are held and whose outputs are paused cannot end. Then the source takes no further
-  // pair and ends its stream once the pairs it took have come out. The application sends its own end next
-  // and waits for the stream's: nothing is waited for here.
+  // run whose sources are held and whose outputs are paused cannot end. Nor does it say that its pipeline
+  // plays again, which a stop makes a paused one do where its graph has neither ended nor failed
+  // (stop_pipeline_gracefully): the pipeline's reason ends here, or the source's wait for its last pairs
+  // would be measured on a clock that stands. Then the source takes no further pair and ends its stream once
+  // the pairs it took are out. The application sends its own end next and waits for the stream's, not this.
   (void)RunPause::OfTheRun().EndForStop();
+  set_uri_playlist_waits_paused(bin, FALSE);
   if (GstElement* element = ElementOf(bin)) {
     VaStereoSourceElement::Finish(element, 0);
     gst_object_unref(element);

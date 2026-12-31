@@ -1869,7 +1869,9 @@ application's own watchdog when it is continued (`Timed run saw no video-time
 progress for 60 wall-clock seconds; stopping`): it ends with status 0 and an
 archive of the pairs played until then, where the launcher plays on. And the
 keys `p` and `r` pause and resume the application's pipeline; the launcher
-refuses them as no command.
+refuses them as no command. A stop behind the key `p` ends as any stop does:
+the application plays the paused pipeline again and says nothing of that to
+its sources, so the sources' graceful stop ends the pause the key said.
 
 The commands are `@set-property` and `@set-properties` for the properties
 of `RuntimePropertyAllowlist.h`, the typed tone transaction
@@ -3085,8 +3087,11 @@ What differs from the launcher's calibration of the same line, and is kept:
 - After `--force-reconfigure` the launcher's game has a new owner; the
   application's has none where the game had none.
 - A first-frame mask from the recording's beginning: the launcher makes it in
-  passes and then plays; the application calibrates in the graph it keeps and
-  says its pairs from the stitcher's first output on, which are more.
+  passes and then plays, from the recording's first pair, the pairs its
+  limit allows; the application calibrates in the graph it keeps and says
+  its pairs from the stitcher's first output on, which is the last pair the
+  calibration took, the fourth with the shipped count, and says more of
+  them than the limit's.
 - A completion a desktop asks for of a calibration that is complete: the
   launcher has no stage and plays; in the application the stitcher finds the
   mask, says that stage complete, and the pipeline is made again.
