@@ -3552,6 +3552,20 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
           turned,
           "and on the panorama's line");
     }
+    // A camera framed by the rink map behind a view framed again: the reviewed map is of the view the launch
+    // replaces, and no load of it succeeds on such a launch. The panorama's line frames nothing.
+    {
+      YAML::Node framing = YAML::Clone(claimed);
+      framing["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-enable"] = 1;
+      write(framing);
+      row(later({undrawn}, Program(), false),
+          "a camera framed by the rink map on a launch that frames its alignment again: the reviewed rink map of "
+          "game is of the view the launch replaces (a view edit the configurator stages: the saved maps are of "
+          "other limits than the launch's), and rink-aware framing could not start behind the view edit",
+          "a view edit of a game whose settings frame the camera by the rink map");
+      row(later({}, Panorama(), false), "nothing", "and the panorama's line of that game, which frames nothing");
+      write(claimed);
+    }
     // Under outputs a view edit is not played yet, in passes or in the launch's own graph.
     const std::string under_outputs =
         "framing a saved alignment again with an archive or a preview on the line: game would be framed again (a view "

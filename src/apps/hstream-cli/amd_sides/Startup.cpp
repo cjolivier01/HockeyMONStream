@@ -284,8 +284,9 @@
 //    OutputsOnAGraphTheCalibrationKeeps); the AMD launcher calibrates such a line in passes and plays it. A
 //    recording's replay on a launch of Program that calibrates, in the application's own sentence: the
 //    application ends that launch once it holds the game, and the AMD launcher before it reserves a calibration,
-//    so it is no part's to open. And a camera framed by the rink map on a launch that makes its alignment:
-//    the map is of the alignment the launch replaces (RinkFramingLaunch.h). The panorama's line under a
+//    so it is no part's to open. And a camera framed by the rink map on a launch that makes its alignment,
+//    or frames it again (unit 30g, asked with the view edit's other questions): the map is of the alignment,
+//    or of the view, that the launch replaces (RinkFramingLaunch.h). The panorama's line under a
 //    manifest stays no line, and a managed run under the stitched monitor stays refused by name (item 10).
 // 13. The player scan's two lines go on (unit 31f, ScanLaunch.h). A scan's line is item 7's line into the
 //    sink that discards with the report, both numbers, the search's seconds and where the scan starts, which
@@ -1184,7 +1185,8 @@ std::optional<std::string> Playback(
       return *refused;
   } else if (!launch.calibration_only) {
     // A camera framed by the rink map on a launch that makes its alignment (unit 30b): the map is of the
-    // alignment the launch replaces, and no load of it succeeds behind the solve (RinkFramingLaunch.h).
+    // alignment the launch replaces, and no load of it succeeds behind the solve (RinkFramingLaunch.h). The
+    // same camera behind a view framed again was asked above, with the view edit's other questions.
     if (seen->solves)
       if (const auto framed = hm::application::amd::RinkFramingOverANewAlignment(*resolved, seen->why))
         return *framed;

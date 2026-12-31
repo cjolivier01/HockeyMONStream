@@ -841,6 +841,8 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     configurator asks its rotation rule only of a launch that finds no request to frame again, so the turn
 //     is left to the request's passes, whose commit drops the saved output; the AMD launcher plays that,
 //     and no launch of the one application has framed a view at another rotation than its saved output's;
+//   - a camera framed by the rink map behind a view framed again (final; RinkFramingLaunch.h): the reviewed
+//     map is of the view the launch replaces;
 //   - a scoreboard that would find no corners behind a view framed again (30d-b: the corners' page behind
 //     a calibration): a view framed again is a new stitched output, the commit of its passes retires the
 //     corners the game has saved, and the launch's cropper would ask for them at its first picture. Unit

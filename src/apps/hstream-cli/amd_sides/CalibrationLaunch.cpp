@@ -61,6 +61,7 @@
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PromptLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ViewEditLaunch.h"
 
@@ -1513,6 +1514,13 @@ std::optional<std::string> CalibrationOfALaterPart(
       return "framing a saved alignment again on a launch that turns the saved output: " + name +
           " would be framed again (" + seen.why + "), and " + WhyItTurns(seen.turn) +
           "; no launch of the one application has framed a view at another rotation than its saved output's";
+    // A camera framed by the rink map behind a view framed again: the reviewed map is of the view the launch
+    // replaces, and no load of it succeeds on such a launch (RinkFramingLaunch.h). Final, as the same camera
+    // on a launch that makes its alignment is (unit 30b, which the start-up asks of a solve): the map has to
+    // be reviewed again on the view that is framed.
+    if (seen.reframes && !line.calibration_only)
+      if (auto framed = RinkFramingOverAViewFramedAgain(launch, seen.why))
+        return framed;
     // A prompt beside what unit 30b opens (30g: a prompt under outputs comes with the view edit). A prompted
     // calibration is played where no output stands on the graph that calibrates and under no manifest (unit
     // 30f); a calibration in the line's own graph under an archive or a preview, and one in a managed run,
