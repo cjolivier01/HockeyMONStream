@@ -59,8 +59,9 @@
 // retains the frames of a saved frame plan (`--stitching-materialize-selected-frames`, RetainsFrames). Its
 // stitcher retains the plan's frames, hands no picture on and ends the pipeline, and the launch ends with
 // it: nothing of it is said, as the AMD launcher's materialization says neither record. For the plan of a
-// wrapped scan, the one plan the start-up opens such a launch for (ScanLaunch.h), the stitcher captures one
-// pair as it passes and reads the plan's stills from the recordings.
+// wrapped scan the stitcher captures one pair as it passes and reads the plan's stills from the recordings;
+// for a plan that names no scan clock it takes the plan's pairs from the stream as they pass (ScanLaunch.h),
+// and hands on neither those nor the pairs between them.
 // docs/gpu-backend-one-application-plan.md, unit 31f.
 namespace hm::application::amd::calibration {
 

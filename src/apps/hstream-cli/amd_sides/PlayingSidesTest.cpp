@@ -7031,9 +7031,11 @@ void ThePlayerScansLines(const fs::path& games) {
   // The line retains them and solves nothing, and for it alone a game that saves such a plan is opened.
   const std::string owner = "8829c680-ca2d-4a48-90ac-4c39669a597e";
   // `clock` is the scan clock the candidate's plan names: the wrapped scan's, as every scan of the present
-  // desktop leaves, or with null none, as a scan from a start time leaves.
+  // desktop leaves, or with null none, as a scan from a start time leaves. `anchor` is where the plan says
+  // its scan began, in nanoseconds as a scan writes it.
   const auto candidate = [&](const std::function<void(YAML::Node)>& change = {},
-                             const char* clock = hm::application::amd::scan::kWrappedScanClock) {
+                             const char* clock = hm::application::amd::scan::kWrappedScanClock,
+                             const char* anchor = "5000000000") {
     WriteGame(game, "");
     // The two files the plan binds its pairs to: files that hold a word, outside the game, whose own
     // chapters are not there, as in every game of these rows (a chapter that is not there says nothing
@@ -7059,7 +7061,7 @@ void ThePlayerScansLines(const fs::path& games) {
           "fieldmask_settings",
           "output_rotation_degrees"})
       plan.context[key] = "fixture";
-    plan.context["decode_anchor_ns"] = "5000000000";
+    plan.context["decode_anchor_ns"] = anchor;
     if (clock) {
       plan.context["scan_clock"] = clock;
       plan.context["scan_reference_ns"] = "5000000000";
@@ -7107,19 +7109,43 @@ void ThePlayerScansLines(const fs::path& games) {
   opened(
       materializes,
       "the materialization of a candidate that is pending under the line's owner, with the plan of a wrapped scan");
-  // THE PLAN'S CLOCK. The plan of a wrapped scan is what a launch has retained: the stitcher captures one
-  // pair and reads the plan's stills from the recordings. A plan that names no clock, of a scan from a start
-  // time, has its pairs taken from the stream by the stitcher's selector, which no launch of the one
-  // application has run: refused by name, before the game is claimed. A clock the stitcher does not know is
-  // refused in the stitcher's sentence.
+  // THE PLAN'S CLOCK. For the plan of a wrapped scan the stitcher captures one pair and reads the plan's
+  // stills from the recordings. For a plan that names no clock, of a scan from a start time, its selector
+  // takes the plan's pairs from the stream as they pass (unit 31h): the line is opened where the stream
+  // begins at the plan's first pair, which is where the plan's scan began, and refused by name where it
+  // would begin anywhere else. A clock the stitcher does not know is refused in the stitcher's sentence.
   candidate({}, nullptr);
-  refused_for(
-      materializes,
-      "a materialization the one application does not run yet: the frame plan saved saves names no scan clock "
-      "(stitching.calibration_frame_selection.context.scan_clock), so the stitcher would take its pairs from the "
-      "stream as they pass; the one application retains the plan of a wrapped scan alone, whose stills the stitcher "
-      "reads from the recordings",
-      "a materialization of the plan of a scan from a start time");
+  opened(materializes, "the materialization of the plan of a scan from a start time, its anchor on the line");
+  {
+    const std::string plan =
+        "the frame plan saved saves names no scan clock, so the stitcher takes its pairs from the stream as they "
+        "pass, from the pair its scan began at (stitching.calibration_frame_selection.context.decode_anchor_ns";
+    // The game's own reference is another time than the plan's anchor, and the line names none.
+    candidate([](YAML::Node saved) { saved["stitching"]["stitch_frame_time"] = "00:00:06"; }, nullptr);
+    refused_for(
+        without(materializes, "--stitch-frame-time"),
+        "a materialization whose reference is not where its frame plan's scan began: " + plan +
+            ", at 5.000 s), and the launch's reference is at 6.000 s (stitching.stitch_frame_time)",
+        "a materialization of that plan whose game holds another reference");
+    // A scan that began at the recording's beginning, on a line that plays from another place.
+    candidate([](YAML::Node saved) { saved["stitching"]["stitch_frame_time"] = "00:00:00"; }, nullptr, "0");
+    std::vector<std::string> from_the_beginning = without(materializes, "--stitch-frame-time");
+    opened(from_the_beginning, "a materialization of a plan whose scan began at the recording's beginning");
+    from_the_beginning.push_back("--start-time=2");
+    refused_for(
+        from_the_beginning,
+        "a materialization whose stream does not begin where its frame plan's scan began: " + plan +
+            ", at 0.000 s), and the application begins the graph of a reference of nought where the launch plays "
+            "from, at 2.000 s (--start-time)",
+        "the same plan on a line that plays from another place");
+    // A plan that does not say where its scan began.
+    candidate({}, nullptr, "soon");
+    refused_for(
+        without(materializes, "--stitch-frame-time"),
+        "a materialization whose frame plan does not say where its scan began: " + plan +
+            ", which is no number of nanoseconds)",
+        "a materialization of a plan whose anchor is no number");
+  }
   candidate({}, "another-clock");
   refused_for(
       materializes,

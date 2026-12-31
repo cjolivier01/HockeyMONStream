@@ -66,23 +66,27 @@
 // leaves it (IsAScansPipeline). No side is told the launch's options.
 //
 // THE MATERIALIZATION: `--stitching-materialize-selected-frames` with the calibration's owner on the line
-// (`--clean-expected-invalidation-id`), which the application runs as the panorama's stage with a stitcher
-// that retains the frames of the game's saved frame plan, hands nothing on and ends. A stitcher has two ways
-// to those frames, by the plan's clock (stitcher.cpp, where it loads a plan). For the plan of a scan that
-// wrapped from a reference to Playback start, which names its clock (kWrappedScanClock) and is what every
-// scan of the present desktop leaves, it captures one pair as it passes and reads the plan's stills from the
-// recordings, each by a seek to its keyframe: that is the materialization a launch of the one application
-// has run, and the one this line is opened for. For a plan that names no clock, of a scan from a start time,
-// it takes the plan's pairs from the stream as they pass, through a source that is fed until its selector
-// is complete; no launch of the one application has run that, and such a plan is refused by name before the
-// claim. The stitcher's own preconditions (gst-videoprep/stitcher/stitcher.cpp, where a stitcher is prepared
-// for its caps) are asked here first, of the game's saved settings as they were read: the owner the stitcher
-// reads from the environment is the line's, no view edit is pending, the calibration is pending under that
-// owner, the game saves a frame plan, and the plan's clock is one the stitcher knows. And what the
-// application's configurator would do to that plan behind the claim: a frame count of the line's own rank
-// that is not the plan's number of pairs replaces the plan and deletes the calibration's files, and another
-// reference than the plan's fails once the game is written. So the line names the plan's count, by one key,
-// and where it names a reference, the plan's.
+// (`--clean-expected-invalidation-id`), which the application runs as the panorama's stage with a stitcher that
+// retains the frames of the game's saved frame plan, hands nothing on and ends. A stitcher has two ways to
+// those frames, by the plan's clock (stitcher.cpp, where it loads a plan). For the plan of a scan that wrapped
+// from a reference to Playback start, which names its clock (kWrappedScanClock) and is what every scan of the
+// present desktop leaves, it captures one pair as it passes and reads the plan's stills from the recordings,
+// each by a seek to its keyframe. For a plan that names no clock, of a scan from a start time, it takes the
+// plan's pairs from the stream as they pass, through a source that is fed until its selector is complete (unit
+// 31h opens that line). Its selector holds the first pair it is shown to the plan's first, so the stream of
+// such a launch has to begin where the plan's scan began, the plan's anchor (`context.decode_anchor_ns`): the
+// application begins a graph that calibrates at the calibration's reference, or for a reference of nought where
+// the launch plays from, and the stitching library holds such a plan's reference to its anchor. A launch whose
+// stream would begin elsewhere is refused by name before the claim: an anchor that is no number, a reference
+// that is not the anchor, and for an anchor at the recording's beginning a launch that plays from anywhere
+// else. The stitcher's own preconditions (gst-videoprep/stitcher/stitcher.cpp, where a stitcher is prepared for
+// its caps) are asked here first, of the game's saved settings as they were read: the owner the stitcher reads
+// from the environment is the line's, no view edit is pending, the calibration is pending under that owner, the
+// game saves a frame plan, and the plan's clock is one the stitcher knows. And what the application's
+// configurator would do to that plan behind the claim: a frame count of the line's own rank that is not the
+// plan's number of pairs replaces the plan and deletes the calibration's files, and another reference than the
+// plan's fails once the game is written. So the line names the plan's count, by one key, and where it names a
+// reference, the plan's.
 // The line is read from there on as the panorama's line of a calibration under its owner is, with every
 // question such a line is asked (CalibrationLaunch.h), and with one opening: a game that saves a frame plan
 // without its retained frames, which no other launch that solves is opened for, is what this line is for
@@ -135,8 +139,7 @@ inline constexpr char kMaterializationNeedsAPlan[] = "Selected-frame materializa
 inline constexpr char kMaterializationNeedsAKnownClock[] = "Unsupported selected-frame scan clock";
 
 // The clock a frame plan names where its scan wrapped from a reference to Playback start (PlayerFrameScan.cpp,
-// `context.scan_clock`): the one plan a materialization is opened for. A plan of a scan from a start time
-// names none.
+// `context.scan_clock`). A plan of a scan from a start time names none.
 inline constexpr char kWrappedScanClock[] = "wrapped-elapsed-v1";
 
 // The sentence the AMD launcher's admission refuses a turned stitched output with on Program's line
@@ -228,12 +231,14 @@ std::optional<std::string> ScanNotRun(const ProgramLaunch& launch);
 // "a materialization whose owner ..." where the stitcher's owner is not the line's; "a materialization the
 // stitcher refuses: ..." with the stitcher's sentence or the library's words for a view edit that is
 // pending, a calibration that is not pending under the owner, a game without a frozen frame plan, and a
-// plan whose clock the stitcher does not know; "a materialization the one application does not run yet:
-// ..." for a plan that names no clock, whose pairs the stitcher would take from the stream;
+// plan whose clock the stitcher does not know;
 // "a materialization whose frame count ..." where the line names no count of its own rank, names it by two
 // keys, or names one that does not read; "calibrating: ..." where the count is not the plan's number of
-// pairs; and "a materialization whose reference ..." with the library's words where the line's reference is
-// not the one the plan fixes.
+// pairs; "a materialization whose reference ..." with the library's words where the line's reference is
+// not the one the plan fixes; and for a plan that names no scan clock, whose pairs the stitcher takes from
+// the stream (unit 31h), "a materialization whose frame plan does not say where its scan began: ...",
+// "a materialization whose reference is not where its frame plan's scan began: ..." and "a materialization
+// whose stream does not begin where its frame plan's scan began: ...".
 std::optional<std::string> MaterializationNotRun(
     const ProgramLaunch& launch,
     const hm::program::AmdPipelineOptions& line,
