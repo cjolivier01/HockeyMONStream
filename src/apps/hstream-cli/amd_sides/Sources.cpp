@@ -22,10 +22,22 @@
 // have come out are the pictures at the sinks and the batches the stitcher took and does not hand on
 // (CalibrationPairs.h), which a watch at the stitcher's two pads counts from the source's first event on.
 //
+// The stitched output can be turned while a graph plays (unit 30c): the desktop's Rotation control gives
+// the stitcher an epoch, the stitcher's worker makes the turned output's rink mask, and where that mask's
+// publication is superseded the stitcher passes over the batches it has. So every graph's stitcher has
+// that count at its two pads, and behind it the watch of its turns (TurnedOutput.h): in a graph that plays
+// the pairs that have come out are the pictures at the sinks and, from the first epoch that carried an
+// authorization, the batches the stitcher will not hand on; a bounded run's pairs are answered less those
+// batches; and the run's dropped pairs are kept for its last record. The count and the watch are the
+// stitcher's and not a source's: a seek's new source finds them standing, and they end with the pipeline.
+// A run that replays a recording is not turned: an epoch of another angle ends it by name, in the watch.
+//
 // The graph of a player scan (unit 31f) gets its sources as any other too, and differs in the same two. It
 // says no picture and no end. And the pairs that have come out are the pictures at the sinks and the
 // pictures the scan's gate took out at the detector (GatedPairs.h), by the count the scan begins at the
 // detector's bin once the graph is built, which is found at the source's first event.
+// A scan's stitcher hands on every batch and its graph takes no turn: its stitcher has neither the count
+// nor the watch.
 //
 // What the application says that means "nothing can come out now, and that is no stall" (its pipeline is
 // paused, a stage is in a calibration phase or waits for its operator's selection, the process is about to
@@ -51,7 +63,7 @@
 //
 // A single playlist's start, sources that are added while the graph runs and the two test hooks are refused
 // by name where they are asked for.
-// docs/gpu-backend-one-application-plan.md, units 22 to 24, 27, 29, 30a and 31f.
+// docs/gpu-backend-one-application-plan.md, units 22 to 24, 27, 29, 30a, 30c and 31f.
 #include "src/apps/apps-common/ApplicationSources.h"
 
 #include <algorithm>
@@ -67,6 +79,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "hstream/src/apps/apps-common/HmStitcherRotation.h"
 #include "hstream/src/apps/apps-common/deepstream_sources.h"
 #include "hstream/src/libs/gpu/AmdRuntime.h"
 #include "hstream/src/libs/gpu/Runtime.h"
@@ -83,6 +96,7 @@
 #include "src/apps/hstream-cli/amd_sides/ChapterLengthsAhead.h"
 #include "src/apps/hstream-cli/amd_sides/ElementError.h"
 #include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewRinkMasks.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
@@ -90,6 +104,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/amd_sides/SeekSteps.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
+#include "src/apps/hstream-cli/amd_sides/TurnedOutput.h"
 #include "src/apps/hstream-cli/amd_sides/WaitReasons.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -102,6 +117,7 @@ using hm::application::amd::Unsupported;
 using hm::application::amd::calibration::Record;
 using hm::application::amd::calibration::StitcherPairs;
 using hm::application::amd::scan::GatedPairs;
+using hm::application::amd::turned::TurnedOutput;
 using hm::program::VaStereoSourceElement;
 
 struct Rate {
@@ -130,11 +146,22 @@ struct Kept {
   GstClockTime operation = 0;
   // What the run's record says of the graph these sources feed (CalibrationRecord.h).
   Record record = Record::kPlays;
-  // For a graph that prepares a calibration: where its stitcher's bin is, the context's own, which holds
-  // the element once the graph is built; and the watch at that element's two pads, from the source's first
-  // event on.
+  // The stitcher of the bin's pipeline: where its bin is, the context's own, which holds the element once
+  // the graph is built; the count at that element's two pads, from the first event of the pipeline's first
+  // source on (CalibrationPairs.h); and behind the count, so that the count's probes stand before its own,
+  // the watch of the stitcher's turns (TurnedOutput.h). The three are the stitcher's: they stay where a
+  // seek's source takes this one's place.
   const HmStitcherBin* stitcher_bin = nullptr;
   std::shared_ptr<StitcherPairs> stitcher;
+  std::shared_ptr<TurnedOutput> turned;
+  // The run replays a recording, whose detections and tracks are of the output the launch plays: the watch
+  // ends such a run at an epoch of another angle. The angle that output is of is the one the launch gave
+  // its stitcher: the rotation the pipeline's configuration holds, as a float, at the six digits the bin
+  // writes it with (apps-common/HmStitcherRotation.h). It is not read from the stitcher's element, whose
+  // typed rotation an epoch's set writes over: a watch that begins behind an epoch would take the turn's
+  // angle for the recording's.
+  bool replays = false;
+  double replays_at = 0;
   // For a player scan's graph (unit 31f): where its detector's bin is, the context's own, which holds the
   // bin once the graph is built; and the count the scan began at that bin's two pads (GatedPairs.h), from
   // the source's first event on.
@@ -170,13 +197,16 @@ GstClockTime WaitTime(const NvDsSrcParentBin* bin) {
   return static_cast<GstClockTime>(found == kept.end() ? now : found->second.reasons.Time(now)) * GST_USECOND;
 }
 
-// How many of the pairs the bin's source took have come out, for a graph that prepares a calibration: the
-// pictures at the sinks and the batches the stitcher took and does not hand on. And for a player scan's
-// graph: the pictures at the sinks and the pictures the scan's gate took out at the detector. Asked on the
-// source's thread.
+// How many of the pairs the bin's source took have come out. For a graph that prepares a calibration: the
+// pictures at the sinks and the batches the stitcher took and does not hand on. For a player scan's graph:
+// the pictures at the sinks and the pictures the scan's gate took out at the detector. For a graph that
+// plays: the pictures, and from the first epoch that carried an authorization the batches the stitcher will
+// not hand on, which a turn's superseded publication makes it pass over (TurnedOutput.h); before such an
+// epoch a batch the stitcher loses still ends the run by the source's name. Asked on the source's thread.
 uint64_t PairsOut(const NvDsSrcParentBin* bin) {
   Record record = Record::kPlays;
   std::shared_ptr<StitcherPairs> stitcher;
+  std::shared_ptr<TurnedOutput> turned;
   std::optional<GatedPairs> gate;
   {
     std::lock_guard lock(kept_mutex);
@@ -184,34 +214,69 @@ uint64_t PairsOut(const NvDsSrcParentBin* bin) {
     if (found != kept.end()) {
       record = found->second.record;
       stitcher = found->second.stitcher;
+      turned = found->second.turned;
       gate = found->second.gate;
     }
   }
-  return hm::application::amd::calibration::PairsOut(
-      record, hm::application::amd::run::PicturesOut(), stitcher.get(), gate ? &*gate : nullptr);
+  const uint64_t pictures = hm::application::amd::run::PicturesOut();
+  if (record == Record::kPlays)
+    return pictures + (turned ? turned->NotComing() : 0);
+  return hm::application::amd::calibration::PairsOut(record, pictures, stitcher.get(), gate ? &*gate : nullptr);
 }
 
-// The first event a source sends down its pad, in a graph that prepares a calibration: the graph is built
-// by then, and no batch has left the source, so the watch at the stitcher's pads begins before the
-// stitcher takes its first. On the source's streaming thread, once.
+// The watch of the bin's stitcher, or nothing where the bin has none.
+std::shared_ptr<TurnedOutput> TurnedOf(const NvDsSrcParentBin* bin) {
+  std::lock_guard lock(kept_mutex);
+  const auto found = kept.find(bin);
+  return found == kept.end() ? nullptr : found->second.turned;
+}
+
+// The first event a source sends down its pad, where its pipeline's stitcher is not watched yet: the graph
+// is built by then, and no batch has left the source, so the count at the stitcher's pads begins before
+// the stitcher takes its first, and the watch of its turns behind the count. On the source's streaming
+// thread, once.
 GstPadProbeReturn WatchTheStitcher(GstPad*, GstPadProbeInfo*, gpointer data) {
   const auto* bin = static_cast<const NvDsSrcParentBin*>(data);
   const HmStitcherBin* where = nullptr;
+  bool replays = false;
+  double replays_at = 0;
   {
     std::lock_guard lock(kept_mutex);
     const auto found = kept.find(bin);
-    if (found != kept.end() && !found->second.stitcher)
+    if (found != kept.end() && !found->second.stitcher) {
       where = found->second.stitcher_bin;
+      replays = found->second.replays;
+      replays_at = found->second.replays_at;
+    }
   }
-  // Made with no lock held: it adds two probes. A graph without a stitcher's element has none to watch.
-  std::shared_ptr<StitcherPairs> watch = where ? StitcherPairs::Watch(where->elem_hmstitcher) : nullptr;
-  if (watch) {
+  // Made with no lock held: each adds its probes. A graph without a stitcher's element has none to watch.
+  GstElement* element = where ? where->elem_hmstitcher : nullptr;
+  std::shared_ptr<StitcherPairs> count = element ? StitcherPairs::Watch(element) : nullptr;
+  std::shared_ptr<TurnedOutput> turned;
+  if (count) {
+    TurnedOutput::Parts parts;
+    parts.not_handed_on = [count] { return count->NotHandedOn(); };
+    // The output the recording is replayed on: the angle the launch gave its stitcher.
+    if (replays)
+      parts.replays_at = replays_at;
+    // A frame of another output than the one before it: the preview's Rink layer follows it.
+    parts.played = [](const hm::application::amd::turned::Output&) { hm::application::amd::PreviewOutputTurned(); };
+    turned = TurnedOutput::Watch(element, std::move(parts));
+  }
+  bool kept_here = false;
+  if (count) {
     std::lock_guard lock(kept_mutex);
     const auto found = kept.find(bin);
-    if (found != kept.end() && found->second.stitcher_bin == where && !found->second.stitcher)
-      found->second.stitcher = std::move(watch);
+    if (found != kept.end() && found->second.stitcher_bin == where && !found->second.stitcher) {
+      found->second.stitcher = count;
+      found->second.turned = turned;
+      kept_here = true;
+    }
   }
-  // A watch that was not kept ends here, with no lock held.
+  // The run's watch, for the sides that are handed no bin. One that was not kept ends here, with no lock
+  // held, and the count behind it.
+  if (kept_here && turned)
+    hm::application::amd::turned::KeepForTheRun(turned);
   return GST_PAD_PROBE_REMOVE;
 }
 
@@ -541,11 +606,9 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   // The cameras stay open until every pair has come out at the sinks (RunRecord.h), and that wait is
   // measured on the bin's own clock, which stands while the application says nothing can come out. In a
   // graph that prepares a calibration a pair has also come out where the stitcher took it and will not
-  // hand it on, and in a player scan's graph where the scan's gate took it out at the detector.
-  if (kind == Record::kPlays)
-    settings.pairs_out = [] { return hm::application::amd::run::PicturesOut(); };
-  else
-    settings.pairs_out = [bin] { return PairsOut(bin); };
+  // hand it on; in a player scan's graph, where the scan's gate took it out at the detector; in a graph that
+  // plays, where a turn made the stitcher pass it over (PairsOut).
+  settings.pairs_out = [bin] { return PairsOut(bin); };
   settings.wait_clock = [bin] { return WaitTime(bin); };
   const auto element = VaStereoSourceElement::Create(settings);
   if (!element.ok())
@@ -582,12 +645,21 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
         std::pair<int, int>{rates[1].numerator, rates[1].denominator}}});
   GstElement* replaced = nullptr;
   std::shared_ptr<StitcherPairs> unwatched;
+  std::shared_ptr<TurnedOutput> unturned;
+  bool watched = false;
   uint64_t left = 0;
   {
     std::lock_guard lock(kept_mutex);
     Kept& record = kept[bin];
     replaced = record.element;
-    unwatched = std::move(record.stitcher);
+    // A seek's source finds its pipeline's stitcher watched, and the count and the watch stay (ReleaseSources).
+    // Any other source begins a pipeline: what a record before it left is ended below.
+    std::shared_ptr<StitcherPairs> count = std::move(record.stitcher);
+    std::shared_ptr<TurnedOutput> turned = std::move(record.turned);
+    if (!sought) {
+      unwatched = std::move(count);
+      unturned = std::move(turned);
+    }
     left = record.party;
     // A seek's source takes what the application said of the bin's waits (ReleaseSources); any other source
     // begins with nothing said. Not the process's pause, which the source before it may have left written
@@ -602,17 +674,28 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     record.pair = pair;
     record.operation = settings.operation_timeout;
     record.record = kind;
-    if (kind == Record::kPrepares || kind == Record::kKept)
-      record.stitcher_bin = &context->pipeline.hmstitcher_bin;
-    if (kind == Record::kScans)
+    if (kind == Record::kScans) {
+      // A scan's stitcher hands on every batch, and a scan takes no turn: neither the count nor the watch.
       record.detector_bin = &context->pipeline.common_elements.primary_gie_bin;
+    } else {
+      record.stitcher_bin = &context->pipeline.hmstitcher_bin;
+      record.stitcher = std::move(count);
+      record.turned = std::move(turned);
+    }
+    record.replays = static_cast<bool>(context->telemetry_replay);
+    record.replays_at = hm::gst::HmStitcherRotationGiven(context->config.hmsticher_config.post_stitch_rotate_degrees);
+    watched = static_cast<bool>(record.stitcher);
   }
-  // The watch of a source this one replaces ends here, with no lock held: it removes its probes.
+  // What a pipeline before this one left ends here, with no lock held: the watch, then the count, each
+  // removes its probes.
+  if (unturned)
+    hm::application::amd::turned::EndForTheRun(unturned);
+  unturned.reset();
   unwatched.reset();
-  // In a graph that prepares a calibration the stitcher is watched from this source's first event on: the
-  // application builds the stitcher after its sources, and before anything flows. In a player scan's graph
-  // the count at the detector's bin is found there, which the scan begins once the graph is built.
-  if (kind != Record::kPlays) {
+  // The stitcher is watched from the first event of its pipeline's first source on: the application builds
+  // the stitcher after its sources, and before anything flows. In a player scan's graph the count at the
+  // detector's bin is found there instead, which the scan begins once the graph is built.
+  if (kind == Record::kScans || !watched) {
     if (GstPad* out = gst_element_get_static_pad(made, "src")) {
       gst_pad_add_probe(
           out,
@@ -658,8 +741,10 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
 }
 
 // What the side kept for a bin goes: its place in the process's pause, and the element's last reference
-// where the pipeline has let it go. At a seek (`replaced`) one thing stays for the source that takes the
-// place: what the application said of the bin's waits. It says its pipeline's pause and a stage's two
+// where the pipeline has let it go. At a seek (`replaced`) two things stay for the source that takes the
+// place: the stitcher's own, which is its pipeline's and no source's (its bin, the count at its pads, the
+// watch of its turns and whether the run replays), and what the application said of the bin's waits. It
+// says its pipeline's pause and a stage's two
 // phases once each, when one begins and when it ends, of the bin and not of a source: one that holds while
 // the source is replaced holds for the new source too, with its depth and with the time the last
 // calibration phase ended, and its end is still to come. One that is said while the bin has no source is
@@ -668,8 +753,10 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
 // made (MakeSources).
 void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
   GstElement* element = nullptr;
-  // A watch at the stitcher's pads ends when this returns, with no lock held: it removes its probes.
+  // Where the pipeline goes, the watch of the stitcher's turns and the count at its pads end when this
+  // returns, with no lock held: each removes its probes.
   std::shared_ptr<StitcherPairs> unwatched;
+  std::shared_ptr<TurnedOutput> unturned;
   uint64_t party = 0;
   {
     std::lock_guard lock(kept_mutex);
@@ -677,16 +764,26 @@ void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
     if (found == kept.end())
       return;
     element = found->second.element;
-    unwatched = std::move(found->second.stitcher);
     party = found->second.party;
     if (replaced) {
-      const hm::application::amd::WaitReasons reasons = found->second.reasons;
-      found->second = {};
-      found->second.reasons = reasons;
+      Kept stays;
+      stays.reasons = found->second.reasons;
+      stays.stitcher_bin = found->second.stitcher_bin;
+      stays.stitcher = std::move(found->second.stitcher);
+      stays.turned = std::move(found->second.turned);
+      stays.replays = found->second.replays;
+      stays.replays_at = found->second.replays_at;
+      found->second = std::move(stays);
     } else {
+      unwatched = std::move(found->second.stitcher);
+      unturned = std::move(found->second.turned);
       kept.erase(found);
     }
   }
+  if (unturned)
+    hm::application::amd::turned::EndForTheRun(unturned);
+  unturned.reset();
+  unwatched.reset();
   RunPause::OfTheRun().Leave(party);
   if (element)
     gst_object_unref(element);
@@ -938,6 +1035,10 @@ UriPlaylistFrameLimitState uri_playlist_frame_limit_state(NvDsSrcParentBin* bin,
   uint64_t pairs = 0;
   const auto state = VaStereoSourceElement::Limit(element, &pairs);
   gst_object_unref(element);
+  // The application holds a bounded run's pairs to the pictures its outputs completed: less the batches a
+  // turn made the stitcher pass over, which complete nowhere (unit 30c).
+  if (const auto turned = TurnedOf(bin))
+    pairs -= std::min<uint64_t>(pairs, turned->NotComing());
   if (frames)
     *frames = pairs;
   switch (state) {

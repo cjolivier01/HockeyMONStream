@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <mutex>
+#include <string>
 #include <utility>
 
 namespace hm::application::amd::run {
@@ -127,8 +128,10 @@ bool DetectionsReported() {
   return detections_reported.load();
 }
 
-void SayComplete(bool ended_well) {
+void SayComplete(bool ended_well, const std::string& before) {
   if (ended.exchange(false) && ended_well && said.load()) {
+    if (!before.empty())
+      g_print("%s\n", before.c_str());
     g_print(
         "HSTREAM_AMD_COMPLETE frames=%" G_GUINT64_FORMAT " track-observations=%" G_GUINT64_FORMAT "\n",
         earlier.load() + pictures.load(),

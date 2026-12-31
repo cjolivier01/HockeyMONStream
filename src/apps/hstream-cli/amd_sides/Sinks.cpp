@@ -29,7 +29,10 @@
 // an output shows its run once. The sink that discards is none: it is a sink of GStreamer's own kind,
 // which plays on behind a flush, its bin has no place in the run's seek (FakeSinks.h), and in a run into
 // that sink alone a seek behind its end is taken, the end it had said counting no longer (RunRecord.h,
-// Sought). An instance's sound is its sources' own, whatever its sinks: with any other sound the
+// Sought). Nor while the stitched output is being turned (unit 30c, TurnedOutput.h): from the epoch the
+// stitcher was given to the turned output's first frame the stitcher's worker makes that output's rink
+// mask, a seek's first picture would wait behind it, and the application ends a run whose seek shows no
+// picture in ten seconds. An instance's sound is its sources' own, whatever its sinks: with any other sound the
 // application would make its whole pipeline again at a seek, which no AMD side answers for, so the
 // audio's builder refuses such a sound for the instance that discards too.
 //
@@ -43,7 +46,10 @@
 //
 // Every other sink, a sink bin behind a demux and a browser's transports are refused by name. The mask's
 // bin is made (unit 25).
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b, 30b, 31b and 31f.
+//
+// The run's last record has one line before it where the run's stitcher dropped pairs under a turn (unit
+// 30c): `HSTREAM_AMD_ROTATION status=dropped pairs=N`, as the AMD launcher says it.
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b, 30b, 30c, 31b and 31f.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -71,6 +77,7 @@
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
+#include "src/apps/hstream-cli/amd_sides/TurnedOutput.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 using hm::application::amd::SayUnsupported;
@@ -172,8 +179,12 @@ void destroy_sink_bin(void) {
   // The pipeline has stopped: a run whose end reached the sinks says its last record, once, where the
   // stage has not failed. The application stops a failed stage's sources as it stops any other's
   // (stop_pipeline_gracefully), and their end can come out before the pipeline is down. What was kept of
-  // an instance's archives is forgotten. Nothing here can fail a run: its status is said already.
-  hm::application::amd::run::SayComplete(hm::application::amd::StageEndedWell());
+  // an instance's archives is forgotten. Nothing here can fail a run: its status is said already. The
+  // pairs the run's stitcher dropped under a turn are said with the last record, ahead of it: the watch
+  // that counted them stands until the sources are let go, which the application does after this.
+  const auto turned = hm::application::amd::turned::OfTheRun();
+  hm::application::amd::run::SayComplete(
+      hm::application::amd::StageEndedWell(), turned ? turned->DroppedRecord() : std::string());
   hm::application::amd::ForgetLaunchArchiveSinks();
 }
 
@@ -292,6 +303,16 @@ gboolean sink_type_admits_seek(NvDsSinkType type, gboolean private_browser) {
   // into the sink that discards alone has no such output, and a seek behind that sink's end is taken.
   if (hm::application::amd::RunSeek::OfTheRun().EndAtAParty()) {
     std::fputs("A seek is not taken once the stream's end has reached an output: the run is ending\n", stderr);
+    return FALSE;
+  }
+  // Nor while the stitched output is being turned (unit 30c): the stitcher was given an epoch of another
+  // output, and that output's first frame has not left it. Its worker makes the output's rink mask until
+  // then, and the first picture of a seek's new place would wait behind the mask.
+  if (const auto turned = hm::application::amd::turned::OfTheRun(); turned && turned->Pending()) {
+    std::fputs(
+        "A seek is not taken while the stitched output is being turned: the turned output's first frame has not "
+        "left the stitcher\n",
+        stderr);
     return FALSE;
   }
   return TRUE;
