@@ -53,8 +53,8 @@ CASES = ["desk_calibration", "desk_outputs", "desk_one_pass", "desk_kept", "desk
          "restart_edit"]
 
 # The three variables a desktop sets, each at the one value that asks. Its main window sets the crop's on
-# every line it launches, a line that only plays among them; the paint's as its switch says; and the
-# leveling's only for a calibration it has left pending.
+# every line whose mapping is Hugin's while the crop's switch is on, a line that only plays among them (not
+# on a view edit's without its review); the paint's as its switch says; the leveling's for a pending one.
 VARIABLES = dict(HSTREAM_RINK_LEVELING_FLOW="1", HSTREAM_PROJECTION_CROP_FLOW="1", HSTREAM_RINK_MASK_PAINT_FLOW="1")
 CROP_ALONE = dict(HSTREAM_PROJECTION_CROP_FLOW="1")
 # A line of the window's whose calibration is not pending, with the paint's switch on.
@@ -101,7 +101,9 @@ HELD = 35.0
 #               whether the prompt's directory and the review's link are still there. The launcher handles both
 #               signals and cleans up. The application handles an interrupt; it has no handler for a
 #               termination in a playing stage, as on NVIDIA: the process dies by the signal with the game
-#               claimed and the prompt's directory where it stood
+#               claimed, the prompt's directory and the review's link where they stood and, where it died
+#               inside a solve, the solve's own stills (the stitching library's scratch directory of a solve:
+#               both cameras' stills, about 167 MB, which nothing removes afterwards)
 #   claimed     what a later launch of a game answers that a terminated program left claimed: nothing to say
 #               for the launcher, which leaves no claim; the application `refuses` it with a status and words
 #               and writes nothing: the game is its dead owner's until an operator has reviewed the claim and
@@ -201,8 +203,8 @@ class Operator:
         state = self.case.state
         asked = Asked(prompt, directory, (state / REVIEW).exists() or (state / REVIEW).is_symlink())
         self.asked.append(asked)
-        # What a desktop's dialog opens: the directory, with the project for a leveling and a crop and the two
-        # pictures for a paint; and the game is claimed for as long as the operator is asked.
+        # Of what a desktop's dialog opens: the optimized project for a leveling and a crop (the leveling's
+        # dialog copies three files more of the directory) and the two pictures for a paint; and the claim.
         needs = ["paint-source.png", "paint-preview.png"] if prompt == "paint" else ["autooptimiser_out.pto"]
         for name in needs:
             if not (directory / name).is_file():
@@ -315,10 +317,10 @@ class Case(calibration.Case):
         return env
 
     def desk_game(self, start=None):
-        """A game as a desktop leaves one it has published for a calibration and not cleaned yet: calibrated
-        under an owner, then pending from its first stage. A pending calibration is bound to the place its
-        inputs were captured from, so the game is calibrated where the case's own launch begins: at `start`,
-        or where every case begins. Returns the owner and the maps as they stand."""
+        """A game published for a calibration and not cleaned yet (a desktop's window cleans for its owner
+        before it starts the process; here the solve removes the files): calibrated under an owner, then
+        pending from its first stage. A pending calibration is bound to the place its inputs were captured from,
+        so the game is calibrated where the case's launch begins: at `start`, or where every case begins."""
         if start is None:
             self.calibrated(owned=True)
         else:
@@ -593,9 +595,9 @@ def stopped_in(case, by, script, args, env, prompt, what, published, later=None)
     if answers["claimed"] and later:
         refused_while_claimed(case, later, env, what)
         left["later"] = case.context.prompts["claimed"][0]
-    # What a process that died by its signal left is taken away as an operator's release takes it, once the
-    # claim is reviewed: the claim, the prompt's directory and the review's link. The game is then the next
-    # launch's.
+    # What a process that died by its signal left is taken away here before the next launch: the claim, the
+    # prompt's directory and the review's link. An operator's release takes less and writes more: the claim
+    # alone, behind a record of its own (docs/ownership-recovery.md). The solve's stills are left by both.
     if answers["claimed"]:
         claim.unlink()
     if answers["directory"]:
@@ -756,7 +758,7 @@ def prompt_held(case):
     """A prompt that is held for longer than the one deadline the sources' side has, the wait for its last
     pairs (`runtime.amd.operation_timeout_ms`), and then answered: first the leveling, in the alignment's pass,
     and then the mask's review, in the mask's pass, where the cameras stand at the recording's last second with
-    their pairs inside the stitcher. The launch says nothing meanwhile, fails nothing, and goes on to its end."""
+    their pairs inside the stitcher. The launch says no record meanwhile, fails nothing, and goes on to its end."""
     owner, maps = case.desk_game()
     what = "a calibration whose prompts are held"
     wait = case.context.held
@@ -809,7 +811,7 @@ def other_reference(case):
 
 def stale_prompted(case):
     """A game whose project file is newer than the maps made from it, on a plain line under the crop's
-    variable, which a desktop's main window sets on every line it launches. The launcher reads the saved state,
+    variable, which a desktop sets on its lines while the crop's switch is on. The launcher reads the saved state,
     goes on to Program and refuses there, the calibration as it was. The application's start-up reads such a
     game as complete, so nothing is refused before the game is claimed, and its configurator then finds the
     game stale and calibrates it: under the saved calibration's owner where the game has one; and under none

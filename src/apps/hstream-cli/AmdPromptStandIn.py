@@ -25,8 +25,10 @@ geometry of that solve as reviewed: the same frames and the same angles.
 
 PROMPT_STAND_IN is JSON, the calibration's stand-in's own words: `application` (true: the one application's
 role), `fault` (a name or null), `pace` (seconds between two records), `answers` (the role's row of the
-calibration's cases' table), and `restart_pause` (seconds before the application's playback reads the game
-again).
+calibration's cases' table), and `holds` (a directory of marks, or nothing: where a case holds the game's
+settings for its edit, the mark `coming` is there before the launch and the mark `held` once the hold is
+taken; the application's playback then reads the game again only when the hold is taken, however busy the
+host is, and at once where no hold is coming).
 """
 
 import json
@@ -343,9 +345,17 @@ class Launch(base.Launch):
     def restart(self, saved, before):
         if not self.application:
             return super().restart(saved, before)
-        # The application's playback reads the game again, its settings first and its mask behind them, a
-        # moment after the calibration is said complete; and plays what it finds.
-        time.sleep(self.told.get("restart_pause", 0.3))
+        # The application's playback reads the game again, its settings first and its mask behind them, once
+        # the calibration is said complete; and plays what it finds. Where a case holds the settings for an
+        # edit between the two, the read waits for the hold itself to be taken, not for a time: a hold that is
+        # coming is marked before the launch, and marked again when it is held (or could not be taken).
+        marks = self.told.get("holds")
+        if marks and (Path(marks) / "coming").exists():
+            deadline = time.monotonic() + 120
+            while not (Path(marks) / "held").exists() and time.monotonic() < deadline:
+                time.sleep(0.005)
+            for mark in ("coming", "held"):
+                (Path(marks) / mark).unlink(missing_ok=True)
         if self.fault == "restart_unread":
             return None
         now = self.saved()

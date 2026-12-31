@@ -57,6 +57,7 @@
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ViewEditLaunch.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -2306,6 +2307,44 @@ void TheTools(const fs::path& root) {
       setenv(tool.variable, program.c_str(), 1);
     }
     setenv("PATH", before.c_str(), 1);
+  }
+  // A framing that crops by the content is rendered by nona and enblend whatever renderer is named, and the
+  // in-process renderer's tool is not run for it.
+  for (const char* renderer : {"native", "hugin"}) {
+    YAML::Node cropped = document(nona, renderer);
+    cropped["stitching"]["projection_framing"]["auto_crop"] = true;
+    const std::string under = std::string(", a crop by the content under the renderer ") + renderer;
+    Expect(
+        !asking::SolveToolMissing(cropped),
+        "every tool is found" + under + ": " + Said(asking::SolveToolMissing(cropped)));
+    for (const char* variable : {"HM_NONA", "HM_ENBLEND"}) {
+      setenv(variable, none.c_str(), 1);
+      const auto said = asking::SolveToolMissing(cropped);
+      Expect(
+          Said(said) ==
+              std::string("calibrating without Hugin's tools: ") + variable + " is not executable: " + none.string(),
+          std::string(variable) + " that is no program" + under + ": " + Said(said));
+      setenv(variable, program.c_str(), 1);
+    }
+    setenv("HM_PANO_TRAFO", none.c_str(), 1);
+    Expect(
+        !asking::SolveToolMissing(cropped),
+        "HM_PANO_TRAFO that is no program" + under +
+            ": the in-process renderer is not asked for such a crop: " + Said(asking::SolveToolMissing(cropped)));
+    setenv("HM_PANO_TRAFO", program.c_str(), 1);
+  }
+  // A framing that does not read is the solve's own to refuse: the renderer's tools are asked as without one.
+  {
+    YAML::Node unread = document(nona, "native");
+    unread["stitching"]["projection_framing"] = "a word";
+    setenv("HM_NONA", none.c_str(), 1);
+    Expect(!asking::SolveToolMissing(unread), "a framing that does not read asks for no tool of a crop");
+    setenv("HM_NONA", program.c_str(), 1);
+    setenv("HM_PANO_TRAFO", none.c_str(), 1);
+    Expect(
+        asking::SolveToolMissing(unread).has_value(),
+        "a framing that does not read: the in-process renderer's tool is asked");
+    setenv("HM_PANO_TRAFO", program.c_str(), 1);
   }
   // A mapping or a renderer that does not read is the solve's own to refuse: the first tool is still asked.
   Expect(!asking::SolveToolMissing(document("no-such-mapping", "native")), "a mapping that is none");
@@ -5104,6 +5143,253 @@ void TheShapes(const fs::path& configs) {
   }
 }
 
+// ---- A player scan's line (unit 31f) ----
+
+// The line's shaping as the start-up asks it of a scan's line (CalibratingLine::scan): one pipeline, the
+// launch's own graph as the application's function for a scan leaves it, with no replay shaped into it and
+// no pass of a mask; its sinks and its timer the shaping's own, as a benchmark's are; and what it names
+// asked elsewhere, by the scan's own rule.
+void TheScansLine(const fs::path& configs) {
+  amd::CalibratingLine scans = Program();
+  scans.scan = true;
+  const auto launch = amd::ResolveProgramLaunch(Launch("game"));
+  Expect(launch.ok(), "the game resolves: " + launch.status().ToString());
+  if (!launch.ok())
+    return;
+  // The game's mask is of a selected time: Program's line of it has a pass of its own beside its graph.
+  const auto programs = asking::PipelinesOf(launch->configuration.values, Program());
+  const auto scanned = asking::PipelinesOf(launch->configuration.values, scans);
+  Expect(
+      programs.ok() && programs->size() == 2 && programs->back().what == "a pass of a mask of a selected time",
+      "Program's line of the game has its graph and a pass of the mask");
+  Expect(
+      scanned.ok() && scanned->size() == 1 && scanned->front().what == "the launch's own graph" &&
+          !scanned->front().tracks_a_recording,
+      "a scan's line has one pipeline, the launch's own graph: " + scanned.status().ToString());
+  if (programs.ok() && !programs->empty() && scanned.ok() && !scanned->empty()) {
+    const YAML::Node pipeline = scanned->front().pipeline;
+    Expect(hm::application::amd::scan::IsAScansPipeline(pipeline), "and that pipeline is a scan's");
+    Expect(
+        !hm::application::amd::scan::IsAScansPipeline(programs->front().pipeline), "which Program's own graph is not");
+    // It is Program's own graph with the application's function for a scan applied, and nothing else.
+    YAML::Node shaped = YAML::Clone(programs->front().pipeline);
+    hm::pipeline_internal::configure_stitching_player_scan_pipeline(shaped);
+    Expect(YAML::Dump(shaped) == YAML::Dump(pipeline), "it is Program's graph as the application shapes a scan's");
+    Expect(
+        Switch(pipeline, "primary-gie") == "1" && Switch(pipeline, "ds-fieldmask") == "1" &&
+            Switch(pipeline, "tracker") == "0" && Switch(pipeline, "ds-playtracker") == "0" &&
+            Switch(pipeline, "hmplaycropper") == "0",
+        "the detector and the mask on, and nothing behind them");
+    // No side refuses it, of the game as it is.
+    Expect(
+        Said(asking::SidesRefuse(launch->configuration.values, pipeline, configs)) == "nothing",
+        "no side refuses a scan's pipeline: " +
+            Said(asking::SidesRefuse(launch->configuration.values, pipeline, configs)));
+  }
+  Expect(
+      Said(asking::CalibratingLaunchNotOpened(*launch, scans, configs)) == "nothing",
+      "a scan's line of the game is opened: " + Said(asking::CalibratingLaunchNotOpened(*launch, scans, configs)));
+
+  // A recording's replay: Program's graph gets the detector switched off for it, and a scan's does not.
+  {
+    const auto replays = amd::ResolveProgramLaunch(Launch("game", {"telemetry.reuse.mode=detections"}));
+    Expect(replays.ok(), "the game resolves with a replay selected: " + replays.status().ToString());
+    if (replays.ok()) {
+      const auto programs_replay = asking::PipelinesOf(replays->configuration.values, Program());
+      const auto scans_replay = asking::PipelinesOf(replays->configuration.values, scans);
+      Expect(
+          programs_replay.ok() && !programs_replay->empty() &&
+              Switch(programs_replay->front().pipeline, "primary-gie") == "0" &&
+              programs_replay->front().tracks_a_recording,
+          "Program's graph replays the recording's detections");
+      Expect(
+          scans_replay.ok() && scans_replay->size() == 1 &&
+              Switch(scans_replay->front().pipeline, "primary-gie") == "1" &&
+              !scans_replay->front().tracks_a_recording &&
+              hm::application::amd::scan::IsAScansPipeline(scans_replay->front().pipeline),
+          "a scan's graph runs the detector itself");
+    }
+  }
+
+  // The sinks and the timer are the shaping's on a scan's line, as on a benchmark's: what the launch says
+  // of a sink's switch or type, and of the timed remake, the application's function writes over.
+  struct Row {
+    const char* what;
+    std::vector<std::string> options;
+    // Whether the question refuses the options on a line that is not shaped, and on a scan's.
+    bool plain, scan;
+  };
+  for (const Row& row : {
+           Row{"an archive's sink switched on by an option", {"pipeline.sink5.enable=1"}, true, false},
+           Row{"a sink's type by an option", {"pipeline.sink0.type=4"}, true, false},
+           Row{"a source's switch by an option", {"pipeline.source0.enable=0"}, true, true},
+           Row{"sources from a list of their own", {"pipeline.source0.csv-file-path=x.csv"}, true, true},
+           Row{"no setting of a sink or a source", {"stitching.blend_mode=alpha"}, false, false},
+       }) {
+    const auto named = amd::ResolveProgramLaunch(Launch("game", row.options));
+    Expect(named.ok(), std::string(row.what) + ": the game resolves: " + named.status().ToString());
+    if (!named.ok())
+      continue;
+    const std::string plain = Said(amd::LineNamesItsSinksOrSources(*named));
+    const std::string of_a_scan = Said(amd::LineNamesItsSinksOrSources(*named, /*benchmark=*/false, /*scan=*/true));
+    Expect((plain != "nothing") == row.plain, std::string(row.what) + ", on a line that is not shaped: " + plain);
+    Expect((of_a_scan != "nothing") == row.scan, std::string(row.what) + ", on a scan's line: " + of_a_scan);
+  }
+  {
+    const auto timed = amd::ResolveProgramLaunch(Launch("game", {"pipeline.tests.pipeline-recreate-sec=5"}));
+    Expect(timed.ok(), "the game resolves with a timed remake: " + timed.status().ToString());
+    if (timed.ok()) {
+      Expect(
+          Said(amd::PipelineMadeAgainOnATimer(*timed)) != "nothing", "a timed remake is refused on a line that plays");
+      Expect(
+          Said(amd::PipelineMadeAgainOnATimer(*timed, /*benchmark=*/false, /*scan=*/true)) == "nothing",
+          "and is the shaping's to set to nought on a scan's line: " +
+              Said(amd::PipelineMadeAgainOnATimer(*timed, false, true)));
+    }
+  }
+  // The two keys of a scan's line that no line that plays may name: this question does not ask a scan's
+  // line what it names, which the scan's own rule does before it (ScanLaunch.h); Program's line is refused.
+  {
+    const auto shown = amd::ResolveProgramLaunch(Launch("game", {"pipeline.hmstitcher.show=0"}));
+    Expect(shown.ok(), "the game resolves with the stitcher's show named: " + shown.status().ToString());
+    if (shown.ok()) {
+      Expect(
+          Said(asking::CalibratingLaunchNotOpened(*shown, scans, configs)) == "nothing",
+          "a scan's line that names the stitcher's show is opened here: " +
+              Said(asking::CalibratingLaunchNotOpened(*shown, scans, configs)));
+      Expect(
+          Said(asking::CalibratingLaunchNotOpened(*shown, Program(), configs)).rfind("calibrating: ", 0) == 0,
+          "Program's line that names it is refused for the name");
+      Expect(
+          !hm::application::amd::scan::ScanNotRun(*shown), "and the scan's own rule opens the name on a scan's line");
+    }
+  }
+}
+
+// A materialization's line (CalibratingLine::materializes): the panorama's line of a calibration under its
+// owner whose stitcher only retains the frames of the game's saved plan. One pipeline, shaped by the
+// application's function for a materialization; its sinks and its timer what the scan's shaping leaves; and a
+// game that saves a frame plan opened for it where the start-up sees the launch solve, and for no other line.
+void TheMaterializationsLine(const fs::path& configs) {
+  amd::CalibratingLine materializes = Panorama();
+  materializes.materializes = true;
+  materializes.owner = "solve";
+  const auto launch = amd::ResolveProgramLaunch(Launch("game"));
+  Expect(launch.ok(), "the game resolves: " + launch.status().ToString());
+  if (!launch.ok())
+    return;
+  const auto panoramas = asking::PipelinesOf(launch->configuration.values, Panorama());
+  const auto retained = asking::PipelinesOf(launch->configuration.values, materializes);
+  Expect(
+      retained.ok() && retained->size() == 1 && retained->front().what == "the launch's own graph",
+      "a materialization's line has one pipeline, the launch's own graph: " + retained.status().ToString());
+  if (panoramas.ok() && !panoramas->empty() && retained.ok() && !retained->empty()) {
+    const YAML::Node pipeline = retained->front().pipeline;
+    // The panorama's own graph with the application's function for a materialization applied.
+    YAML::Node shaped = YAML::Clone(panoramas->front().pipeline);
+    hm::pipeline_internal::configure_selected_frame_materialization_pipeline(shaped);
+    Expect(YAML::Dump(shaped) == YAML::Dump(pipeline), "it is the panorama's graph as the application shapes it");
+    YAML::Node document;
+    document["pipeline"] = pipeline;
+    const auto retains = amd::calibration::RetainsFrames(document);
+    Expect(retains.ok() && *retains, "its stitcher only retains the plan's frames");
+    Expect(
+        Switch(pipeline, "primary-gie") == "0" && Switch(pipeline, "ds-fieldmask") == "0" &&
+            Switch(pipeline, "tracker") == "0" && Switch(pipeline, "hmplaycropper") == "0" &&
+            !hm::application::amd::scan::IsAScansPipeline(pipeline),
+        "no stage behind the stitcher is on, and it is no scan's pipeline");
+    // Its sinks and its timer are what the scan's shaping leaves: the two questions that are asked with the
+    // scan's function stand for a materialization's line too.
+    YAML::Node scanned = YAML::Clone(panoramas->front().pipeline);
+    hm::pipeline_internal::configure_stitching_player_scan_pipeline(scanned);
+    bool same = true;
+    for (const auto& entry : pipeline) {
+      const std::string name = entry.first.Scalar();
+      if (name.rfind("sink", 0) == 0 || name.rfind("hmaudio", 0) == 0 || name == "tests")
+        same = same && YAML::Dump(entry.second) == YAML::Dump(scanned[name]);
+    }
+    Expect(same, "the materialization's function leaves of the sinks and the timer what the scan's leaves");
+    Expect(
+        Said(asking::SidesRefuse(launch->configuration.values, pipeline, configs)) == "nothing",
+        "no side refuses a materialization's pipeline: " +
+            Said(asking::SidesRefuse(launch->configuration.values, pipeline, configs)));
+  }
+
+  // A sink's switch that an option names: the application's function for a materialization writes the sinks
+  // after the options, as a scan's does, so the question of a line's sinks is asked of the line as shaped. (A
+  // launch the start-up sees calibrate, as it sees every materialization, is refused such a name before
+  // that question, by the calibration's table; asked here of a line it does not see calibrate.)
+  {
+    const auto named = amd::ResolveProgramLaunch(Launch("game", {"pipeline.sink5.enable=1"}));
+    Expect(named.ok(), "the game resolves with an archive's sink switched on: " + named.status().ToString());
+    if (named.ok()) {
+      const std::string of_the_panorama = Said(asking::CalibratingLaunchNotOpened(*named, Panorama(), configs));
+      const std::string of_a_materialization = Said(asking::CalibratingLaunchNotOpened(*named, materializes, configs));
+      Expect(
+          of_the_panorama.rfind("a sink or a source that a setting of the launch's own names: ", 0) == 0,
+          "the panorama's line whose option switches an archive's sink on is refused for it: " + of_the_panorama);
+      Expect(
+          of_a_materialization == "nothing",
+          "a materialization's line is not, its shaping writes the sinks: " + of_a_materialization);
+    }
+  }
+
+  // A SAVED FRAME PLAN on a launch the start-up sees solve: refused for every line but a materialization's,
+  // which is what retains the plan's frames. The plan's count and reference stay asked of it.
+  amd::SeenCalibration solves, renamed;
+  solves.solves = true;
+  solves.why = "the calibration is pending under its owner and its files are not yet removed (stage input)";
+  renamed.another_reference = true;
+  const auto later =
+      [&](std::vector<std::string> options, const amd::CalibratingLine& line, const amd::SeenCalibration& seen) {
+        auto planned = amd::ResolveProgramLaunch(Launch("game", options));
+        if (!planned.ok())
+          return "unresolved: " + planned.status().ToString();
+        YAML::Node plan = planned->saved["stitching"]["calibration_frame_selection"];
+        plan["selected"] = YAML::Node(YAML::NodeType::Sequence);
+        for (int pair = 0; pair < 2; ++pair)
+          plan["selected"].push_back("a pair");
+        return Said(amd::CalibrationOfALaterPart(*planned, line, seen, false, false));
+      };
+  const std::string plans =
+      "calibrating a game that saves a frame plan: game saves the frame pairs its calibration is solved from "
+      "(stitching.calibration_frame_selection), and ";
+  const std::string none = "; no launch of the one application has solved from a plan";
+  const std::string own_two = "pipeline.hmstitcher.calibration-frame-count=2";
+  Expect(
+      later({own_two}, Panorama(), solves) == plans + "the launch makes the alignment (" + solves.why + ")" + none,
+      "the panorama's line that solves, on a game with a plan: " + later({own_two}, Panorama(), solves));
+  Expect(
+      later({own_two}, materializes, solves) == "nothing",
+      "a materialization's line of the same game, with the plan's count: " + later({own_two}, materializes, solves));
+  Expect(
+      later({}, materializes, solves) == "nothing",
+      "and with no count of the line's: " + later({}, materializes, solves));
+  Expect(
+      later({"pipeline.hmstitcher.calibration-frame-count=3"}, materializes, solves) ==
+          plans + "the line names 3 frame pairs (pipeline.hmstitcher.calibration-frame-count) and the plan holds 2" +
+              none,
+      "a materialization's line with another count than the plan's stays refused: " +
+          later({"pipeline.hmstitcher.calibration-frame-count=3"}, materializes, solves));
+  Expect(
+      later({own_two}, materializes, renamed) ==
+          plans + "the line's reference is another time than the game's (--stitch-frame-time)" + none,
+      "and so does one whose reference is another time: " + later({own_two}, materializes, renamed));
+  // What the game saves beside a plan for a solve stays refused for a materialization too: its frames are
+  // retained already.
+  {
+    auto kept = amd::ResolveProgramLaunch(Launch("game", {own_two}));
+    Expect(kept.ok(), "the game resolves: " + kept.status().ToString());
+    if (kept.ok()) {
+      kept->saved["stitching"]["calibration_frame_inputs_fingerprint"] = std::string(64, 'a');
+      const std::string said = Said(amd::CalibrationOfALaterPart(*kept, materializes, solves, false, false));
+      Expect(
+          said.rfind("calibrating a game that saves the fingerprint of its frame inputs: ", 0) == 0,
+          "a materialization of a game whose frames are retained already: " + said);
+    }
+  }
+}
+
 int main(int argc, char** argv) {
   if (argc != 7) {
     std::cout << "expected the baseline, the application's file, the camera's, two inference files and the "
@@ -5175,6 +5461,8 @@ int main(int argc, char** argv) {
   TheTools(root);
   TheSides(configs, root);
   TheShapes(configs);
+  TheScansLine(configs);
+  TheMaterializationsLine(configs);
   // Last: a context's configurator is loaded here, which the readings above do without.
   TheShaping(configs);
 

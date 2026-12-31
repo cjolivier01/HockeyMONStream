@@ -4,6 +4,7 @@
 // an answer can call for. No game, no launch and no device.
 // docs/gpu-backend-one-application-plan.md, unit 30f.
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <cstdint>
 #include <cstdlib>
@@ -607,11 +608,28 @@ void TestTheRefusal() {
   Expect(
       !amd::PromptedCalibrationNotOpened(Launch("{}", complete), line, Seen(false, true)),
       "the owner the line names opens it");
+  // The line itself reaches the owner's question. A saved calibration under an owner whose status is neither
+  // pending nor complete has no owner by itself (above), so its launch is opened by its line alone: a forced
+  // line, for which the configurator stages a new owner, and a line that names the owner.
+  const char* neither = "{hstream_ui: {stitching_calibration: {invalidation_id: an-owner, status: other}}}";
+  line = amd::CalibratingLine();
+  auto unowned = amd::PromptedCalibrationNotOpened(Launch("{}", neither), line, Seen(true, true));
+  Expect(
+      unowned && unowned->find("calibrating with a prompt and no owner: ") == 0,
+      "neither pending nor complete, a plain line: " + unowned.value_or("it is opened"));
+  line.forced = true;
+  unowned = amd::PromptedCalibrationNotOpened(Launch("{}", neither), line, Seen(true, true));
+  Expect(!unowned, "neither pending nor complete, a forced line: its new owner opens it: " + unowned.value_or(""));
+  line.forced = false;
+  line.owner = "an-owner";
+  unowned = amd::PromptedCalibrationNotOpened(Launch("{}", neither), line, Seen(true, true));
+  Expect(!unowned, "neither pending nor complete, a line that names the owner: " + unowned.value_or(""));
   SetVariables(nullptr, nullptr, nullptr);
   SetTools(nullptr, nullptr);
 }
 
-// The two tools an operator's answer can call for, asked of a launch that is asked its leveling or its crop.
+// The two tools an operator's answer can call for, asked of a launch that is asked its leveling or its crop,
+// and of one that is asked the ice before a crop by the content, whose solve the two render.
 void TestTheTools() {
   namespace fs = std::filesystem;
   const fs::path none = fs::temp_directory_path() / "prompt-launch-test-no-tool";
@@ -642,8 +660,20 @@ void TestTheTools() {
           std::string(tool.variable) + " that is no program, a launch asked " + Shown(prompts) + ": " +
               refused.value_or("it is opened"));
     }
-    // A launch that is asked neither its leveling nor its crop is given no geometry by its operator.
-    for (const LaunchPrompts& prompts : {ice, mask, nothing})
+    // A launch that is asked the ice before a crop by the content is given no geometry by its operator, and
+    // its own framing is rendered by the two tools: asked, with its own reason.
+    const auto of_the_content = amd::PromptedToolMissing(ice);
+    Expect(
+        of_the_content &&
+            *of_the_content ==
+                std::string("calibrating with a prompt without Hugin's tools: ") + tool.variable +
+                    " is not executable: " + no_tool +
+                    " (the launch's framing crops by the content, which nona and enblend render whatever renderer the "
+                    "settings name)",
+        std::string(tool.variable) + " that is no program, a launch asked " + Shown(ice) + ": " +
+            of_the_content.value_or("it is opened"));
+    // A launch that is asked the mask's review alone, or nothing, is asked for no tool.
+    for (const LaunchPrompts& prompts : {mask, nothing})
       Expect(
           !amd::PromptedToolMissing(prompts),
           std::string(tool.variable) + " that is no program, a launch asked " + Shown(prompts));
@@ -686,6 +716,18 @@ void TestTheTools() {
       !amd::PromptedCalibrationNotOpened(
           Launch("{stitching: {mapping_backend: nona}}", pending), line, Seen(true, true)),
       "the paint's variable alone on a solve asks for no tool");
+  // The same where the launch's framing crops by the content: the ice is reviewed before that crop, and the
+  // two tools render it.
+  const char* by_the_content = "{stitching: {mapping_backend: nona, projection_framing: {auto_crop: true}}}";
+  refused = amd::PromptedCalibrationNotOpened(Launch(by_the_content, pending), line, Seen(true, true));
+  Expect(
+      refused && refused->find("calibrating with a prompt without Hugin's tools: HM_ENBLEND is not executable") == 0 &&
+          refused->find("the launch's framing crops by the content") != std::string::npos,
+      "the paint's variable alone on a solve whose framing crops by the content asks for both: " +
+          refused.value_or("it is opened"));
+  Expect(
+      !amd::PromptedCalibrationNotOpened(Launch(by_the_content, complete), line, Seen(false, true)),
+      "a mask alone of such a game is asked for no tool");
   SetVariables(nullptr, "1", nullptr);
   refused = amd::PromptedCalibrationNotOpened(
       Launch("{stitching: {mapping_backend: nona}}", pending), line, Seen(true, true));
@@ -705,6 +747,75 @@ void TestTheTools() {
   std::error_code ignored;
   fs::remove(none, ignored);
 }
+
+// The names the two tools are looked for by where no variable names them, and the look itself: by a PATH of
+// the test's own, with tools of the test's own names, which no host holds in /usr/bin.
+void TestTheLook() {
+  namespace fs = std::filesystem;
+  const size_t count = sizeof(amd::kPromptedTools) / sizeof(amd::kPromptedTools[0]);
+  Expect(count == 2, "two tools are asked of a prompted launch");
+  Expect(
+      count == 2 && std::string(amd::kPromptedTools[0].variable) == "HM_NONA" &&
+          std::string(amd::kPromptedTools[0].name) == "nona",
+      "nona, by HM_NONA or by its name");
+  Expect(
+      count == 2 && std::string(amd::kPromptedTools[1].variable) == "HM_ENBLEND" &&
+          std::string(amd::kPromptedTools[1].name) == "enblend",
+      "enblend, by HM_ENBLEND or by its name");
+
+  const fs::path root = fs::temp_directory_path() / ("prompt-launch-test-look-" + std::to_string(getpid()));
+  std::error_code ignored;
+  fs::remove_all(root, ignored);
+  const fs::path both = root / "both", first = root / "first", locked = root / "locked";
+  for (const fs::path& directory : {both, first, locked})
+    fs::create_directories(directory);
+  const char* const one = "prompt-launch-test-tool-one";
+  const char* const two = "prompt-launch-test-tool-two";
+  for (const fs::path& program : {both / one, both / two, first / one, locked / one, locked / two}) {
+    std::ofstream(program) << "#!/bin/sh\nexit 0\n";
+    chmod(program.c_str(), 0755);
+  }
+  const std::vector<amd::NamedTool> tools{{"PROMPT_LAUNCH_TEST_ONE", one}, {"PROMPT_LAUNCH_TEST_TWO", two}};
+  unsetenv("PROMPT_LAUNCH_TEST_ONE");
+  unsetenv("PROMPT_LAUNCH_TEST_TWO");
+  const char* searched = std::getenv("PATH");
+  const std::string before = searched ? searched : "";
+  const auto look = [&](const fs::path& directory) {
+    setenv("PATH", directory.c_str(), 1);
+    const auto said = amd::ToolNotFound(tools, "refused: ", " (why)");
+    setenv("PATH", before.c_str(), 1);
+    return said;
+  };
+  auto said = look(both);
+  Expect(!said, "no variable: both tools are found by their names on the PATH: " + said.value_or(""));
+  said = look(first);
+  Expect(
+      said && *said == std::string("refused: Required Hugin executable not found: ") + two + " (why)",
+      "no variable: the tool the PATH does not hold is named, by its name: " + said.value_or("it is found"));
+  said = look(root / "nothing-here");
+  Expect(
+      said && *said == std::string("refused: Required Hugin executable not found: ") + one + " (why)",
+      "no variable: the first tool that is not found is said: " + said.value_or("it is found"));
+  // A variable names its tool before the PATH is searched.
+  setenv("PROMPT_LAUNCH_TEST_TWO", (both / two).c_str(), 1);
+  said = look(first);
+  Expect(!said, "a variable names the tool the PATH does not hold: " + said.value_or(""));
+  unsetenv("PROMPT_LAUNCH_TEST_TWO");
+  // The look's own failure: a directory of the PATH that cannot be searched. An administrator searches
+  // every directory, so the row is played by an ordinary account alone.
+  if (geteuid() != 0) {
+    chmod(locked.c_str(), 0);
+    said = look(locked);
+    chmod(locked.c_str(), 0755);
+    Expect(
+        said && said->find("refused: a tool cannot be looked for: ") == 0,
+        "a directory of the PATH that cannot be searched: " + said.value_or("nothing is said"));
+  } else {
+    std::cout << "(an administrator's account: the row of a directory that cannot be searched is not played)"
+              << std::endl;
+  }
+  fs::remove_all(root, ignored);
+}
 } // namespace
 
 int main() {
@@ -714,6 +825,7 @@ int main() {
   TestWhatIsRead();
   TestTheRefusal();
   TestTheTools();
+  TestTheLook();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }

@@ -10,7 +10,9 @@
 #include <cstring>
 #include <exception>
 #include <filesystem>
+#include <iterator>
 #include <utility>
+#include <vector>
 
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/utils.h"
@@ -185,23 +187,37 @@ std::optional<std::string> PromptWithoutAnOwner(
       "; the AMD launcher reserves an owner for every calibration";
 }
 
-std::optional<std::string> PromptedToolMissing(const LaunchPrompts& prompts) {
-  if (!prompts.leveling && !prompts.crop)
-    return std::nullopt;
-  static constexpr char kRefused[] = "calibrating with a prompt without Hugin's tools: ";
+std::optional<std::string> ToolNotFound(
+    const std::vector<NamedTool>& tools,
+    const std::string& refused,
+    const std::string& why) {
   try {
-    for (const auto& [variable, tool] : {std::pair{"HM_NONA", "nona"}, std::pair{"HM_ENBLEND", "enblend"}}) {
-      const auto found = hm::stitching::HuginProject::ResolveExecutable(variable, tool);
+    for (const NamedTool& tool : tools) {
+      const auto found = hm::stitching::HuginProject::ResolveExecutable(tool.variable, tool.name);
       if (!found.ok())
-        return kRefused + std::string(found.status().message()) +
-            " (an operator's answer can ask for the crop by the content, or for a geometry the in-process "
-            "renderer declines, and nona and enblend render both)";
+        return refused + std::string(found.status().message()) + why;
     }
   } catch (const std::filesystem::filesystem_error& error) {
     // The look for a tool can itself fail, at a directory of the PATH that cannot be searched.
-    return kRefused + std::string("a tool cannot be looked for: ") + error.what();
+    return refused + std::string("a tool cannot be looked for: ") + error.what();
   }
   return std::nullopt;
+}
+
+std::optional<std::string> PromptedToolMissing(const LaunchPrompts& prompts) {
+  // An operator's answer can give a geometry the two tools render; a framing that crops by the content is
+  // rendered by them whatever is answered.
+  const bool answers_a_geometry = prompts.leveling || prompts.crop;
+  if (!answers_a_geometry && !prompts.ice_before_crop)
+    return std::nullopt;
+  return ToolNotFound(
+      {std::begin(kPromptedTools), std::end(kPromptedTools)},
+      "calibrating with a prompt without Hugin's tools: ",
+      answers_a_geometry
+          ? " (an operator's answer can ask for the crop by the content, or for a geometry the in-process "
+            "renderer declines, and nona and enblend render both)"
+          : " (the launch's framing crops by the content, which nona and enblend render whatever renderer the "
+            "settings name)");
 }
 
 std::optional<std::string> PromptedCalibrationNotOpened(

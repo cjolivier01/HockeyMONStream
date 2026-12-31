@@ -99,19 +99,24 @@ bool TheLaunchNames(const hm::config::ProgramConfiguration& launch, const std::s
 // The pipeline of a benchmark's line as the application leaves it once everything of the launch is applied,
 // as far as its sinks and its timer go: a copy of `pipeline` shaped by the stitching benchmark's function
 // (hm::pipeline_internal::configure_stitching_benchmark_pipeline, which the detection benchmark's calls
-// whole, after the line's options). What that function sets, no setting of the launch has a say in.
-YAML::Node AsTheBenchmarkShapes(const YAML::Node& pipeline) {
+// whole, after the line's options). What that function sets, no setting of the launch has a say in. With
+// `scan`, the same of a player scan's line (unit 31f), by the application's function for a scan
+// (configure_stitching_player_scan_pipeline).
+YAML::Node AsTheBenchmarkShapes(const YAML::Node& pipeline, bool scan = false) {
   YAML::Node shaped = YAML::Clone(pipeline);
-  hm::pipeline_internal::configure_stitching_benchmark_pipeline(shaped);
+  if (scan)
+    hm::pipeline_internal::configure_stitching_player_scan_pipeline(shaped);
+  else
+    hm::pipeline_internal::configure_stitching_benchmark_pipeline(shaped);
   return shaped;
 }
 
 // Whether that shaping leaves the pipeline's sinks its own, whatever the launch's settings say of one: every
 // `sink*` section off but `sink0`, which is on and discards.
-bool BenchmarkSwitchesItsSinks(const YAML::Node& pipeline) {
+bool BenchmarkSwitchesItsSinks(const YAML::Node& pipeline, bool scan = false) {
   if (!pipeline.IsDefined() || !pipeline.IsMap())
     return false;
-  const YAML::Node shaped = AsTheBenchmarkShapes(pipeline);
+  const YAML::Node shaped = AsTheBenchmarkShapes(pipeline, scan);
   bool discards = false;
   for (const auto& entry : shaped) {
     const std::string& name = entry.first.Scalar();
@@ -296,7 +301,7 @@ std::optional<std::string> LineOptionsNameOneSettingTwice(const ProgramLaunch& l
   return std::nullopt;
 }
 
-std::optional<std::string> LineNamesItsSinksOrSources(const ProgramLaunch& launch, bool benchmark) {
+std::optional<std::string> LineNamesItsSinksOrSources(const ProgramLaunch& launch, bool benchmark, bool scan) {
   const auto refusal = [](const std::string& path, bool by_option, const char* why) {
     return "a sink or a source that a setting of the launch's own names: the launch's " +
         std::string(by_option ? "options name " : "overlay names ") + path +
@@ -308,7 +313,8 @@ std::optional<std::string> LineNamesItsSinksOrSources(const ProgramLaunch& launc
     // asked of the launch's document as the application's function leaves it. A leaf is the options' where
     // it is, or stands below, a leaf of the options' own layer (ProgramLaunch::option_keys, the settings the
     // options are and not the keys as written); else it is the overlay's.
-    const bool own_sinks = benchmark && BenchmarkSwitchesItsSinks(launch.configuration.values["pipeline"]);
+    const bool own_sinks =
+        (benchmark || scan) && BenchmarkSwitchesItsSinks(launch.configuration.values["pipeline"], scan);
     for (const auto& [path, rank] : launch.configuration.ranks) {
       if (rank < kLaunchRank || !Begins(path, kPipeline))
         continue;
@@ -396,11 +402,20 @@ absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const YAML::Node& docume
         hm::pipeline_internal::configure_stitching_benchmark_pipeline(own);
       else
         hm::pipeline_internal::configure_stitching_calibration_pipeline(own, line.with_mask);
+      // A materialization's line (unit 31f): the application shapes the panorama's stage further, with its
+      // own function for a materialization, after everything of the launch.
+      if (line.materializes)
+        hm::pipeline_internal::configure_selected_frame_materialization_pipeline(own);
     }
+    // A player scan's line (unit 31f): the panorama's stage with the detector on every picture and the saved
+    // mask required, by the application's own function for a scan.
+    if (line.scan)
+      hm::pipeline_internal::configure_stitching_player_scan_pipeline(own);
     // A recording's replay is Program's line's, and the application shapes the graph for it once it has
     // opened the recording: the detector off, and the tracker too where the recording's tracks are replayed.
+    // A scan's line replays none: it runs the detector itself.
     bool tracks_a_recording = false;
-    if (!line.calibration_only) {
+    if (!line.calibration_only && !line.scan) {
       const auto replay = hm::recording::ReadReplaySelection(document);
       if (replay.ok() && replay->mode != hm::recording::ReplayMode::kOff) {
         own["primary-gie"]["enable"] = 0;
@@ -411,7 +426,8 @@ absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const YAML::Node& docume
       }
     }
     pipelines.push_back({"the launch's own graph", own, tracks_a_recording});
-    if (line.MakesMask()) {
+    // A scan makes no mask, and so no pass of one.
+    if (line.MakesMask() && !line.scan) {
       const auto time = hm::stitching::read_rink_mask_frame_time(document);
       if (!time.ok())
         return time.status();
@@ -638,7 +654,11 @@ std::optional<std::string> SolveToolMissing(const YAML::Node& document) {
     const auto renderer = hm::stitching::read_canvas_renderer(document);
     if (!renderer.ok())
       return std::nullopt;
-    if (*renderer == hm::stitching::CanvasRenderer::kNative)
+    // A framing that crops by the content is rendered by nona and enblend whatever renderer is named: the
+    // in-process renderer is never asked for it. A framing that does not read is the solve's own to refuse.
+    const auto framing = hm::stitching::read_stitch_projection_framing(document);
+    const bool by_the_content = framing.ok() && framing->auto_crop;
+    if (*renderer == hm::stitching::CanvasRenderer::kNative && !by_the_content)
       return missing("HM_PANO_TRAFO", "pano_trafo");
     for (const auto& [variable, tool] : {std::pair{"HM_NONA", "nona"}, std::pair{"HM_ENBLEND", "enblend"}})
       if (const auto none = missing(variable, tool))
@@ -957,15 +977,16 @@ std::optional<std::string> SolveCannotReplaceTheSavedOutput(
   return std::nullopt;
 }
 
-std::optional<std::string> PipelineMadeAgainOnATimer(const ProgramLaunch& launch, bool benchmark) {
+std::optional<std::string> PipelineMadeAgainOnATimer(const ProgramLaunch& launch, bool benchmark, bool scan) {
   try {
-    // A benchmark's line: the timer as the application's own shaping of that line leaves it, in
-    // a document of its own.
+    // A benchmark's line, and a player scan's: the timer as the application's own shaping of that line
+    // leaves it, in a document of its own.
     const YAML::Node& values = launch.configuration.values;
     YAML::Node shaped(YAML::NodeType::Map);
-    const bool reshaped = benchmark && values.IsMap() && values["pipeline"].IsDefined() && values["pipeline"].IsMap();
+    const bool reshaped =
+        (benchmark || scan) && values.IsMap() && values["pipeline"].IsDefined() && values["pipeline"].IsMap();
     if (reshaped)
-      shaped["pipeline"] = AsTheBenchmarkShapes(values["pipeline"]);
+      shaped["pipeline"] = AsTheBenchmarkShapes(values["pipeline"], scan);
     const auto timer = get_node(reshaped ? shaped : values, "pipeline.tests.pipeline-recreate-sec");
     if (!timer || !timer->IsDefined())
       return std::nullopt;
@@ -1127,7 +1148,10 @@ std::optional<std::string> CalibrationOfALaterPart(
     // of the command line's rank that is not the plan's number of pairs.
     if (const auto plan = get_node(launch.saved, "stitching.calibration_frame_selection"); plan && !plan->IsNull()) {
       std::string what;
-      if (seen.solves) {
+      // A materialization's line retains the plan's frames and solves nothing: for it a launch that the
+      // start-up sees solve is what the line is for (unit 31f), and the plan's reference and count are
+      // asked below as of any line.
+      if (seen.solves && !line.materializes) {
         what = "the launch makes the alignment (" + seen.why + ")";
       } else if (seen.another_reference) {
         what = "the line's reference is another time than the game's (--stitch-frame-time)";
@@ -1631,12 +1655,14 @@ std::optional<std::string> CalibratingLaunchNotOpened(
   // of its keys as the application reads it; the wider rule of a line that plays for one it does not. And
   // its sinks and sources by its two options alone, whatever the line: what is shaped below is then what
   // the application shapes.
-  if (const auto named = calibrates ? CalibrationNamesOutsideItsTable(launch) : CalibratingLineNamesMore(launch))
-    return named;
+  // A player scan's line was asked what it names by its own rule (ScanLaunch.h).
+  if (!line.scan)
+    if (const auto named = calibrates ? CalibrationNamesOutsideItsTable(launch) : CalibratingLineNamesMore(launch))
+      return named;
   if (calibrates)
     if (const auto unread = CalibrationValueDoesNotRead(launch, line))
       return unread;
-  if (const auto switched = LineNamesItsSinksOrSources(launch, line.benchmark))
+  if (const auto switched = LineNamesItsSinksOrSources(launch, line.benchmark, line.scan || line.materializes))
     return switched;
   if (const auto turned_down = LauncherTurnsDown(launch, line))
     return turned_down;
