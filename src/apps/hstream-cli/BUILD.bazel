@@ -639,6 +639,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/DetectionBenchmark.h",
     "amd_sides/BenchmarkLaunch.h",
     "amd_sides/PromptLaunch.h",
+    "amd_sides/ViewEditLaunch.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -4294,4 +4295,22 @@ py_test(
     ],
     main = "AmdPromptCaseTest.py",
     imports = ["."],
+)
+
+# A view edit by the one application for AMD (docs/gpu-backend-one-application-plan.md, unit 30g). Its source
+# is a side like the others, taken by the glob of HSTREAM_AMD_SIDES_SRCS.
+
+# What the start-up reads of a view edit, on plain inputs: the saved request as far as it reads and each way
+# it does not, whose request it is by the line's owner and the saved state's, the lines that make another
+# calibration of the game than the request's, what a reframe asks of the launch's settings, its tools by the
+# renderer, and a complete calibration as the source of a view its line changes. No game, no launch and no
+# GPU.
+cc_test(
+    name = "amd_view_edit_launch_test",
+    size = "small",
+    srcs = ["amd_sides/ViewEditLaunchTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
