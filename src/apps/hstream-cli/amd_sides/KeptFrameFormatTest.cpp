@@ -1,7 +1,10 @@
 // The format of the frame a game's rink mask keeps, from the frame's manifest (KeptFrameFormat.h), on frames
-// the stitching library's own store publishes: both formats, each state the library's reader has a name for
-// in the library's own words, and the one thing this reader does not see, a payload whose bytes changed
-// under their length. No launch and no GPU.
+// the stitching library's own store publishes: both formats; the states this reader shares with the library's,
+// each in the library's own words and by both readers (a name that is no reference, no store, no bundle, a
+// manifest that is not its name's, another version, a format the store does not know, a length of nought, a
+// payload of another length); a manifest with no format and no payload beside the manifest, in this reader's
+// words; and what this reader does not see, a payload whose bytes changed under their length. No launch and
+// no GPU.
 // docs/gpu-backend-one-application-plan.md, unit 30k.
 #include <sys/stat.h>
 #include <unistd.h>

@@ -2901,8 +2901,8 @@ synchronize its cameras again; and a precision that is not the kept frame's
 (`making the rink mask again at another precision: ...`), for which the
 configurator makes the rink mask again. Eight bits with the stitched archive
 on the line are refused in the sinks' words. What a game's own settings give
-is asked by the start-up's question of every line (the next paragraph but
-one).
+is asked by the start-up's question of every line (the paragraph on eight
+bits, below).
 The AMD launcher reads neither key on a line that plays: it stitches at ten
 bits whatever the line says and plays a line with another method as it plays
 any. `amd_sides/WindowLine.py` lists the window's words, keys and variables
@@ -2924,10 +2924,11 @@ configurator, as on NVIDIA, takes the precision from the stitcher's key
 and, where that says `auto`, from the cameras' own depth: a game of eight-bit
 cameras under the baseline's `auto`, a game saved with the box off and a line
 that says `0` are stitched at eight bits, with the tone in the cropper
-instead of the stitcher. The AMD launcher stitches at ten bits whatever a
+instead of the stitcher on Program's line and with none on a stitched
+playback. The AMD launcher stitches at ten bits whatever a
 game or a line says and reads neither key, so on such a game the two
-programs make different pictures; the pairs, their times and the last record
-are the same. Before the game is claimed the start-up asks the precision of
+programs make different pictures; the pairs, their times and the last
+record's count of pairs are the same. Before the game is claimed the start-up asks the precision of
 every line (`amd_sides/StitchPrecision.*`). A launch at eight bits with the
 stitched archive on its line is refused in the sinks' side's words: that
 archive is ten-bit HEVC of the stitcher's ten-bit panorama. And where the

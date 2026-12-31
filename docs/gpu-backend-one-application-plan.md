@@ -652,28 +652,17 @@ hand.
 - **Unit 30i** ([the desktop's line that
   calibrates](#unit-30i-the-desktops-line-that-calibrates)) is not built.
 
-- **Unit 30k** ([eight bits](#unit-30k-eight-bits)) is built. The
-  application's configurator stitches at eight bits for eight-bit cameras
-  under the baseline's `auto`, for a game saved with the ten-bit box off and
-  for a line that says so, and on AMD `hstream-cli-one` plays such a
-  launch: the stitched playback, Program into the sink that discards, into
-  its archive and under a preview, with the launcher's pairs, times and last
-  record and another picture than the launcher's, which stitches at ten
-  bits whatever a game says. The start-up (`ApplicationStartup.h`;
-  `amd_sides/StitchPrecision.*`) asks the precision of every line before
-  the game is claimed: at eight bits with the stitched archive the launch
-  is refused in the sinks' side's words; and where the game keeps the frame
-  of its rink mask at another precision than the launch's, which is so for
-  every game of eight-bit cameras the launcher calibrated, the launch is
-  one the start-up sees make its mask, as the configurator makes it again.
-  The kept frame's format is read from its manifest
-  (`amd_sides/KeptFrameFormat.*`), with no byte of the frame read. A launch
-  whose settings, under its own options and overlay, name the stitcher's
-  precision by another name than the configurator's key is refused by name
-  on every line, so that the start-up and the sources' side read one
-  precision of every launch that is opened. The cases play a game that
-  resolves to eight bits by either program in its role. It is no cut and
-  has no seam.
+- **Unit 30k** ([eight bits](#unit-30k-eight-bits)) is built. On AMD
+  `hstream-cli-one` plays a launch its configurator resolves to an eight-bit
+  stitch (eight-bit cameras under `auto`, the ten-bit box off, a line that
+  says so) with the launcher's pairs and times and another picture than the
+  launcher's, which stitches at ten bits whatever a game says. The start-up
+  (`ApplicationStartup.h`; `amd_sides/StitchPrecision.*`,
+  `amd_sides/KeptFrameFormat.*`) asks the precision of every line before the
+  game is claimed: the stitched archive at eight bits is refused, a game
+  whose rink mask of a selected time keeps a frame of another precision is
+  seen to make its mask, and the stitcher's precision under another name
+  than the configurator's key is refused. It is no cut and has no seam.
 
 - **Unit 31a** ([recordings](#unit-31a-recordings)) is built. On AMD
   `hstream-cli-one` replays a recording's detections or tracks, plans its
@@ -35987,7 +35976,8 @@ by each program at the same times (60008904171 to 60259154171 ns), the
 launcher saying `mode=forced-on enabled=1` and the application
 `mode=forced-off enabled=0`, the game's kept frame as it was. Program into
 the sink that discards: the launcher plays, 289 track observations, and
-leaves the game; the application says `Preparing selected rink-mask input:
+changes nothing of the settings, the mask or the kept frame; the application
+says `Preparing selected rink-mask input:
 resolved precision requires rgba8`, makes the mask in its pass (the kept
 frame captured as `rgba8`, 160,919,136 bytes raw; 26.7 s of inference and
 publication), restarts and plays the same sixteen pairs, 277 track
@@ -35995,7 +35985,8 @@ observations, in 56.5 s; the copy then names another kept frame, of
 `rgba8`, the ten-bit one is gone, and the mask's files are others (three
 contours where the ten-bit mask had two). Program again on that copy: no
 pass, 277. The launcher on that copy plays as on any, 289, and changes
-nothing: it reads no kept frame's format. With the box turned on again over
+nothing of the settings, the mask or the kept frame: it reads no kept
+frame's format. With the box turned on again over
 the eight-bit frame the application makes the mask at ten bits
 (`requires half4-bits`): two contours, 289 observations, the launcher's
 number, so the mask's difference is the precision's. Program into its
@@ -36167,10 +36158,10 @@ Rows hold each; no job was played at eight bits on a device.
 
 | A launch | The AMD launcher | The one application |
 | --- | --- | --- |
-| A game of eight-bit cameras under `auto`, a game saved with the box off, a line that says `0` | Stitches at ten bits, the tone in the stitcher | Stitches at eight bits, the tone in the cropper, none on a stitched playback: what NVIDIA's configurator decides for such a launch, by the shared lines. The pairs, their times and the last record are the launcher's; the pictures are not: on the reference pairs 277 track observations against 289, on the eight-bit pair 259 against 243 |
+| A game of eight-bit cameras under `auto`, a game saved with the box off, a line that says `0` | Stitches at ten bits, the tone in the stitcher | Stitches at eight bits, the tone in the cropper, none on a stitched playback: what NVIDIA's configurator decides for such a launch, by the shared lines. The pairs, their times and the last record's count of pairs are the launcher's; the pictures are not: on the reference pairs 277 track observations against 289, on the eight-bit pair 259 against 243 |
 | Program on such a game whose rink mask keeps a ten-bit frame | Plays; reads no kept frame's format | Makes the mask again for eight bits before it plays, and replaces the kept frame and the mask's files: three contours for two on the reference game |
 | The stitched archive on such a launch | Writes it, from its ten-bit panorama | Refused before the claim, by name |
-| A stitched playback of a calibrated game | Writes the game's settings again, by content (an owner, the reference) | Writes nothing of them |
+| A stitched playback of a calibrated game | Writes the game's settings again, by content (an owner, the reference) | Writes the settings' file again with the same document, as at every playback ([unit 24](#unit-24-sources) lists it) |
 | Settings under the launch's own that name the stitcher's precision as `properties.high_bit_depth` or among the stitcher's private properties | Reads none of those names and plays, at its ten bits | Refused before the claim, by name |
 | A stitched playback at another rotation than the saved output's, on such a game | Plays the turned panorama at ten bits and leaves the saved output | Plays it at eight bits; its configurator drops the saved rink mask for the output, as at ten bits ([unit 30c](#unit-30c-a-turned-output)) |
 | An exported job's line on such a game | Has no word for the job's flag; the script without the flag's line plays at ten bits | The stitched-only job is refused before the claim, by the stitched archive's sentence; a job into Program's archives plays over a frame kept at eight bits and is refused by the job's name, as a job that calibrates, over one kept at ten |
@@ -36248,7 +36239,7 @@ the cases find an archive (`logs/tests-ripper-g2.log`).
 the unit's lines in it (`logs/text-rocky-b1.txt`).
 
 **What it costs.** On a line that makes a mask of a selected time: the kept
-frame's manifest and one `lstat`. Under `auto`, where the stitched archive
+frame's manifest and three `lstat`s (the store, the bundle, the payload). Under `auto`, where the stitched archive
 or such a frame is there: the saved chapters' headers, fourteen for the
 reference game, which the configurator reads behind the claim in any case
 and then finds remembered. Under a forced mode no chapter. The measure

@@ -5197,9 +5197,12 @@ py_test(
 # taken by the glob of HSTREAM_AMD_SIDES_SRCS; each has a test of its own here.
 
 # The format of the frame a game's rink mask keeps, read from the frame's manifest: frames the stitching
-# library's own store publishes in both formats; each state the library's reader has a name for, in the
-# library's words; a link in a frame's place; and a payload whose bytes changed under their length, which
-# this reader does not see and the library's does. No launch and no GPU.
+# library's own store publishes in both formats; the states this reader shares with the library's, each in the
+# library's words and by both readers (a name that is no reference, no store, no bundle, a manifest that is
+# not its name's, another version, a format the store does not know, a length of nought, a payload of another
+# length); a manifest with no format and no payload beside the manifest, in this reader's words; a link in a
+# frame's place; and a payload whose bytes changed under their length, which this reader does not see and the
+# library's does. No launch and no GPU.
 cc_test(
     name = "amd_kept_frame_format_test",
     size = "small",
@@ -5239,8 +5242,9 @@ cc_test(
 # Eight bits by role (unit 30k): a game the application's configurator resolves to an eight-bit stitch, played
 # by the AMD launcher, which stitches at ten bits whatever a game says, and by the one application at eight:
 # the stitched playback, Program into the sink that discards, into its archive and under a preview, the
-# stitched archive, and eight bits by the line's own word. The game's rink mask keeps a ten-bit frame, as the
-# launcher's calibration leaves one: the application makes the mask again for its precision before it plays.
+# stitched archive, the stitched playback at another rotation than the saved output's, and eight bits by the
+# line's own word. The game's rink mask keeps a ten-bit frame, as the launcher's calibration leaves one: the
+# application makes the mask again for its precision before it plays.
 # What both programs are held to alike is written once; each program's own answers are the cases' table.
 HSTREAM_AMD_EIGHT_BIT_SRCS = HSTREAM_AMD_LIST_SRCS + ["AmdEightBitCases.py"]
 
