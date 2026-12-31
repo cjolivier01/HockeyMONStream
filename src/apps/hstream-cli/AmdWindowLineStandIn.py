@@ -16,6 +16,8 @@ WINDOW_LINE_STAND_IN is a JSON document:
     structural   the one structural file a launch may name; the baseline stands beside it
     pace         seconds between two pairs
     fault        the one thing it does wrong, or nothing (the names are the branches below)
+    control      true: the launch a case makes without the scoreboard layout's variable, which is no line of
+                 the window's: the stand-in then plays a line only without that variable
 
 The program. Every word of its line is a word the window writes (amd_sides/WindowLine.py), in a form the
 window writes it in; any other is no line it plays. The structural file is the one, and the configuration
@@ -28,7 +30,13 @@ play tracker's database where the line records one, which it writes into the dir
 and says with the play tracker's record. A line is the window's only with the words the window writes in its
 state: a Play of Program without an archive is told to keep no timeline where the settings keep one, and no
 other line is; a managed run that records names the database's directory twice, the manifest's own last; and
-a launch that is no managed run has a runtime cache.
+a launch that is no managed run has a runtime cache; a line with a preview says `--show` and no other does;
+the stitched line names the stitched preview's whole group; a game whose reference is not the baseline's has
+the reference's word on every line; and every launch has the scoreboard layout's variable. It says the rate
+each archive of its line is encoded at, a rate of each role's own, as the two programs encode the window's
+line, which names none; an archive it writes holds its pairs, that rate, which pictures they are, and its
+sound: which samples, and how many, a count that is the same whatever pair a launch stops at, so that two
+archives of one line decode the same count, as a device's did. It writes no scoreboard timeline.
 
 The one application's role. A line under a runner's name is refused as a launch. The scoreboard layout's
 variable, which the window sets for every native launch, is kept on a line that plays where its value is an
@@ -37,7 +45,6 @@ not the one the game's settings give without the line, and
 a Program line whose precision is another mode than the game resolves is refused by name before anything is
 claimed or written, with status 78: the precision where the frame the game's rink mask keeps is of another
 precision than the line gives, eight bits as ten. The launcher reads neither key and plays such a line.
-`--show` is a word of a line with the render sink for both programs; the cases' lines leave it out.
 
 The launcher's role. A line with the stitched archive is ended once the game is claimed, before a pair, for the
 scaling filter the window's structural file does not name; the application plays it.
@@ -74,6 +81,12 @@ VIDEOS = {"ENCODE_FILE": ("program", "-program_8k_output-with-audio"),
           "ENCODE_STITCHED_FILE": ("stitched", "-stitched_output-with-audio")}
 BITS = {"half4-bits": "ten bits", "rgba8": "eight bits"}
 TELEMETRY = "pipeline.ds-playtracker.private-properties.telemetry-db-dir"
+# The rate each role encodes an archive at where the line names none, in kilobits a second: the two programs
+# read the cameras' rate their own ways.
+KBPS = {True: 29506, False: 29372}
+# A rate that is neither role's, and how many samples an archive's sound decodes to.
+ANOTHER_KBPS = 31000
+SAMPLES = 59392
 TIMELINE = "rink.scoreboard.readings.record"
 NO_FILTER = ("hstream-cli: INVALID_ARGUMENT: The stitched archive needs a scaling filter: "
              "pipeline.sink5.interpolation-method")
@@ -113,7 +126,7 @@ def finalize(words):
         destination = game / (game.name + output["name"])
         shutil.copy2(output["path"], destination)
         artifacts.append(dict(kind=output["kind"], destination=str(destination)))
-        if output["kind"] != "telemetry" and fault != "no_sidecar":
+        if output["kind"] not in ("telemetry", "scoreboard") and fault != "no_sidecar":
             sidecar = Path(str(destination) + ".hstream-archive.json")
             sidecar.write_text(json.dumps(dict(schema=1, game_id=game.name)) + "\n")
             artifacts.append(dict(kind="sidecar", video_kind=output["kind"], destination=str(sidecar)))
@@ -171,7 +184,7 @@ def program(words):
     while words:
         word = words.pop(0)
         if word == "--show":
-            # A word of a line with the render sink, for both programs (unit 30e); the cases' lines leave it out.
+            # A word of a line with the render sink, for both programs (unit 30e).
             shows = True
         elif word == "-g":
             game = words.pop(0)
@@ -215,17 +228,31 @@ def program(words):
     archives = [sink for sink in sinks if sink in VIDEOS]
     if set(sinks) - set(VIDEOS) - {"RENDER", "FAKE"} or (renders != bool(windows)) or (paced and not renders):
         return no_line("its sinks or its windows")
-    if shows and not renders:
-        return no_line("`--show` without the render sink")
+    if shows != renders:
+        return no_line("`--show` on a line with a preview, and on no other")
     if renders and (os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") != "1" or (
             "stitched" not in windows or (not stitched and "program" not in windows))):
         return no_line("a preview into a window, or without the windows the window names")
-    if stitched and (archives or reference):
-        return no_line("an archive or a reference on the stitched line")
+    if stitched and archives:
+        return no_line("an archive on the stitched line")
+    # The stitched preview's group, whole, on the stitched line and on no other.
+    group = dict(item.split("=", 1) for item in window.CONSTANT_GROUP.split(","))
+    if stitched != all(options.get(key) == value for key, value in group.items()) or (
+            not stitched and any(key in options for key in group)):
+        return no_line("the stitched preview's whole group on the stitched line, and on no other")
+    if (os.environ.get(window.LAYOUT_FRAMES) is None) != bool(told.get("control")):
+        return no_line("the scoreboard layout's variable, which the window sets for every launch and a case's "
+                       "launch without it leaves out")
     root = Path(os.environ["HM_GAME_DIR"]) / game
     state = root / "_hockeymon"
     saved = yaml.safe_load((state / "config.yaml").read_text()) or {}
     baseline = yaml.safe_load((structural.parent / "baseline.yaml").read_text())
+    # The reference's word on every line of a game whose reference is not the baseline's, and on no other.
+    REFERENCE = "stitching.stitch_frame_time"
+    of_the_game = setting(saved, REFERENCE) if setting(saved, REFERENCE) is not None else setting(baseline, REFERENCE)
+    expected = None if of_the_game == setting(baseline, REFERENCE) else str(of_the_game)
+    if reference != expected:
+        return no_line("the reference's word where the game's reference is not the baseline's, and nowhere else")
     manifest = os.environ.get("HSTREAM_JOB_MANIFEST")
     records = bool(databases) and options.get("hstream_ui.job.capture_telemetry") == "true"
     # The words the window writes in the line's state.
@@ -252,6 +279,8 @@ def program(words):
             (state / "manifest.json").write_bytes((state / "manifest.json").read_bytes())
         if fault == wrong + "_makes" and options.get("pipeline.ds-playtracker.private-properties.telemetry-db-dir"):
             Path(options["pipeline.ds-playtracker.private-properties.telemetry-db-dir"]).mkdir(parents=True)
+        if fault == wrong + "_keeps":
+            (Path(os.environ[window.LAYOUT_FRAMES]) / "frame.png").write_text("a picture nobody paused for\n")
         return 1 if fault == wrong + "_status" else 78
 
     if application:
@@ -296,6 +325,10 @@ def program(words):
             print("HSTREAM_AMD_FRAME sequence=0 time-ns=%d" % start, flush=True)
         if fault == "filter_writes":
             (state / "seam_file.png").write_text("another seam\n")
+        if fault == "filter_timeline":
+            (root / (game + "_scoreboard-1.jsonl")).write_text("{}\n")
+        if fault == "filter_keeps":
+            (Path(os.environ[window.LAYOUT_FRAMES]) / "frame.png").write_text("a picture nobody paused for\n")
         if fault != "filter_claim_left":
             claim.unlink()
         return 3 if fault == "filter_status" else 1
@@ -306,6 +339,32 @@ def program(words):
     if fault == "other_request":
         first += 1
     played, pending, stopped = 0, "", False
+    # The rate each archive is encoded at, said as it is opened, and which pictures the archives hold.
+    kbps = KBPS[application != (fault == "the_others_rate")]
+    with_the_variable = os.environ.get(window.LAYOUT_FRAMES) is not None
+    if fault == "variable_changes_the_rate" and with_the_variable:
+        kbps = ANOTHER_KBPS
+    for number, sink in enumerate(archives if fault != "no_rate" else []):
+        print("HSTREAM_AMD_ARCHIVE sink=%d width=3840 height=2160 bitrate-kbps=%d" % (number + 2, kbps), flush=True)
+    pictures = dict(kbps=kbps, picture="the line's", times="the pairs'", codec="hevc", sound="the line's",
+                    samples=SAMPLES)
+    if fault == "variable_changes_the_picture" and with_the_variable:
+        pictures["picture"] = "the line's as the variable changes them"
+    if fault == "variable_changes_the_rate" and with_the_variable:
+        pictures["picture"] = "the line's as another rate encodes them"
+    if fault == "variable_changes_the_sound" and with_the_variable or fault == "other_sound":
+        pictures["sound"] = "other samples"
+    if fault == "longer_sound":
+        # A stop at another pair: more samples, and the shorter archive's last are not the longer's there.
+        pictures.update(sound="the line's to another end", samples=SAMPLES + 2048)
+    if fault == "the_others_rate":
+        pictures["picture"] = "the line's as the other program encodes them"
+    if fault == "other_times":
+        pictures["times"] = "other times"
+    if fault == "another_codec":
+        pictures["codec"] = "h264"
+    if fault == "breaks_a_rule":
+        pictures["rule"] = "the sound is 0.700000 s long and the video 0.600000 s: more than one AAC frame apart"
     # The play tracker's database, in the directory the line names last, said once.
     database = None
     if records:
@@ -343,13 +402,31 @@ def program(words):
         (state / "seam_file.png").write_text("another seam\n")
     if fault == "writes_where_it_stands":
         Path("left-here.txt").write_text("a file in the launch's working directory\n")
+    if fault == "writes_a_timeline":
+        # A scoreboard timeline, said as the application says one, and registered where a run has a manifest.
+        timeline = (Path(manifest).parent if manifest else root) / (game + "_scoreboard.jsonl")
+        print("Scoreboard timeline: 3 readings in %s" % timeline, flush=True)
+        if manifest:
+            timeline.write_text("{}\n")
+            run = json.loads(Path(manifest).read_text())
+            run["outputs"].append(dict(kind="scoreboard", path=str(timeline), name="_scoreboard-1.jsonl"))
+            Path(manifest).write_text(json.dumps(run) + "\n")
+    if fault == "leaves_a_timeline":
+        (root / (game + "_scoreboard-1.jsonl")).write_text("{}\n")
+    if fault == "timeline_under_the_output_root" and databases:
+        # A timeline's file under the case's output root: in the game's directory there, which is the first
+        # directory the line names for the database.
+        Path(databases[0]).mkdir(parents=True, exist_ok=True)
+        (Path(databases[0]) / (game + "_scoreboard-1.jsonl")).write_text("{}\n")
+    if fault == "keeps_a_picture":
+        (Path(os.environ[window.LAYOUT_FRAMES]) / "frame.png").write_text("a picture nobody paused for\n")
     if manifest:
         run = json.loads(Path(manifest).read_text())
         work = Path(manifest).parent
         for sink in archives:
             kind, stem = VIDEOS[sink]
             path = work / (kind + ".mp4")
-            path.write_text(json.dumps(dict(frames=played)) + "\n")
+            path.write_text(json.dumps(dict(pictures, frames=played)) + "\n")
             run["outputs"].append(dict(kind=kind, path=str(path), name=stem + "-1.mp4"))
         if records:
             database.parent.mkdir(parents=True, exist_ok=True)

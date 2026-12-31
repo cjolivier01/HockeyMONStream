@@ -4893,8 +4893,10 @@ cc_test(
 # plays), held to the window's own source and to its three controls', which are read as text, in the places
 # the test's head names: the two functions that make the line and the environment, the statements a word
 # stands under, the runtime's helper, the controls' strings and fields. A word, a key or a variable those
-# places gain fails this test until the list has it; what is made anywhere else is not seen. It reads seven
-# files and runs nothing.
+# places gain fails this test until the list has it; what is made anywhere else is not seen. The list's typed
+# words are held to the start-up's own lists of a line's words, the label's word to the statement of each
+# option parser that makes a setting of it, and every setting a built line names to the start-up's two tables
+# where it is a setting of the calibration's. It reads eleven files and runs nothing.
 py_test(
     name = "amd_window_line_statements_test",
     size = "small",
@@ -4907,10 +4909,18 @@ py_test(
         "$(location amd_sides/ProgramLaunch.h)",
         "$(location amd_sides/CalibrationLaunch.h)",
         "$(location //configs:baseline.yaml)",
+        "$(location amd_sides/Startup.cpp)",
+        "$(location amd_sides/RecordingLaunch.h)",
+        "$(location AmdPipelineOptions.cpp)",
+        "$(location PipelineApp.cpp)",
     ],
     data = [
+        "AmdPipelineOptions.cpp",
+        "PipelineApp.cpp",
         "amd_sides/CalibrationLaunch.h",
         "amd_sides/ProgramLaunch.h",
+        "amd_sides/RecordingLaunch.h",
+        "amd_sides/Startup.cpp",
         "//configs:baseline.yaml",
         "//src/apps/hstream-ui:HStreamWindow.cpp",
         "//src/apps/hstream-ui:PlayerAnalyticsControls.cpp",
@@ -4958,7 +4968,10 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
-# The same cases by the one application (`hstream-cli-one`), in its own role.
+# The same cases by the one application (`hstream-cli-one`), in its own role, with the launcher beside it: the
+# line that writes the Program archive by both programs is launched twice more, by the launcher and by the
+# application without the scoreboard layout's variable, and the archive comparer says what the application's
+# archive differs by from each.
 py_test(
     name = "amd_window_line_one_test",
     timeout = "eternal",
@@ -4966,12 +4979,16 @@ py_test(
     args = [
         "$(location :hstream-cli-one)",
         "--one",
+        "--launcher=$(location :hstream-cli)",
         "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+        "--probe=$(location //src/libs/media:clip_probe)",
     ],
     data = [
+        ":hstream-cli",
         ":hstream-cli-one",
         "//configs:ds_hockey_app_config.yaml",
         "//src/apps/hstream-finalize:hstream-finalize",
+        "//src/libs/media:clip_probe",
     ],
     env_inherit = HSTREAM_AMD_REST_ENV,
     main = "AmdWindowLineCases.py",

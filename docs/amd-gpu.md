@@ -2911,10 +2911,23 @@ desktop's sources in the places it reads (`amd_window_line_statements_test`),
 and `AmdWindowLineCases.py` plays nine of the window's lines by either
 program in its role (`amd_window_line_lifecycle_test`,
 `amd_window_line_one_test`, manual on a Radeon; `amd_window_line_case_test`
-with a stand-in). A case's line leaves out four things the window writes,
-which other units open: `--show`, the stitched group's show key, the
-stitched line's reference word and the scoreboard layout's variable, which a
-line that plays keeps from unit 30d on. The lines a desktop writes for a
+with a stand-in). A case's line has `--show` on a line with a preview, the
+stitched preview's whole group on the stitched line, the reference's word on
+every line of a game whose reference is not the baseline's, and the
+scoreboard layout's variable at a directory of the case's own. It does not
+have three things the window writes on a line that plays: the calibration's
+owner, which the window reserves in the game's settings before every Play
+and names by `--clean-expected-invalidation-id` and in the environment; the
+failure analysis' binding (`HSTREAM_FAILURE_BINDING`); and a managed run's
+`HM_OUTPUT_WORK_DIR`. No case pauses its launch, so the layout's directory
+has to stay empty, and no launch may write a scoreboard timeline: a Play
+without an archive is told to keep none, and the game reads no board. The
+game of the cases has no board in use, and the application's Program archive
+of the line that writes one is held, picture for picture, to its own without
+the layout's variable, and compared with the launcher's of the same line; on
+the RX 9060 XT the encoded pictures and the encoded sound of the three
+archives are the same bytes, 1,361,018 bytes a file, though the two programs
+name rates of their own. The lines a desktop writes for a
 calibration and a rotation on the window's line are other units'.
 
 The one application plays a stitch at eight bits

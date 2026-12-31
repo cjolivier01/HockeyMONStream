@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The desktop's main window's lines that play, for the AMD launcher and for the one application.
 
-    AmdWindowLineCases.py CLI [--one] [--finalizer=PATH] [CASE...]
+    AmdWindowLineCases.py CLI [--one] [--launcher=PATH] [--finalizer=PATH] [--probe=PATH] [CASE...]
 
 CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build), asked for the shared graph on
 Program's lines as the other cases ask it, or, with `--one`, the one application (`hstream-cli-one`). Each
@@ -44,28 +44,52 @@ either is read. What both programs are held to
 alike is written once (`played`, `published`); where the answer is one program's own, the case names what each
 says (ANSWERS).
 
-What a case's line leaves out of the window's is the list's (WindowLine.HELD_BACK): `--show` and the one key
-of the stitched preview's group that is a setting of the calibration's, both open since unit 30e, and the
-variable of the scoreboard layout's frame, which a line that plays keeps since unit 30d. On the stitched line the
-reference's word (`--stitch-frame-time`) is left out too, where the game's reference is not the baseline's:
-unit 30b opens it under the stitched monitor, and without it the launch's reference is the game's own, which
-is the same time. The cases were played so; the window's whole line is a change of its own. No case is a
-desktop, so none hands the launch a claim of the game.
+A case's line has what the window writes for its state, but for three things. On it are `--show` on a line
+with a preview and the stitched preview's whole group on the stitched line (unit 30e), the reference's word
+(`--stitch-frame-time`) on every line of a game whose reference is not the baseline's, the stitched line among
+them (unit 30b), and the variable of the scoreboard layout's frame at a directory of the case's own, as the
+window names one of its own (unit 30d); a launch that is never paused keeps no picture there, and the case
+holds the directory empty. Not on it, though the window writes each on a line that plays: the calibration's
+owner, which the window reserves in the game's settings before every Play and names by a word
+(`--clean-expected-invalidation-id`) and a variable; the failure analysis' binding, a variable of every launch;
+and the output root's variable of a managed run, of whose four variables a case's supervisor, the finalizer,
+gives three. And no case is a desktop, so none hands the launch a claim of the game.
+
+With the layout's variable the application gives its cropper the reading property and the size of the layout's
+preview, resolves the directory of a scoreboard timeline, prepares the recording's clock for the layout's
+capture, with the cropper's timeline and origin, and on a line without a cropper configures the stitcher for
+that capture. A board's corners are given to a stitcher at the launch only where a reading layout is in use, by
+either program, with the variable or without. The game of these cases has no board in use, and what that leaves
+of the variable is held three ways. The directory it names is empty behind every launch. No launch writes a
+scoreboard timeline: a Play of Program without an archive is told to keep none, and a line that keeps one has no
+reading to keep. And with `--one --launcher=PATH --probe=PATH` the line that writes the Program archive by both
+programs (`exports_alone`) is launched twice more, by the launcher and by the application without the variable,
+and the archive comparer (amd_sides/ArchivePairs.py) says what the application's archive differs by from each
+(`BESIDE`): from its own without the variable in no picture that both archives hold, whatever rate either
+launch says; from the launcher's in what the two programs' own bit rates make of the same pictures, which is
+listed with both rates. Of either, the sound samples are held where the two archives decode the same count of
+them.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR whose scoreboard is switched off and that has a reviewed rink map, the finalizer
-(`--finalizer=PATH`, `hstream-finalize`) for the managed runs, ffprobe, and PyYAML. Every case plays a private
-copy of the game. Every preview draws into no window, and the default sound device of a launch is one that
-plays nothing. With HSTREAM_AMD_TEST_LOGS, a directory, what each launch printed is kept there.
+(`--finalizer=PATH`, `hstream-finalize`) for the managed runs, ffprobe, and PyYAML; with the launcher beside
+the application the comparer runs ffmpeg as well. The reference's word is the game's saved text as PyYAML reads
+it, which is the window's spelling for a reference of whole seconds; a reference with a fraction of a second
+reads as a number and is not built. Every case plays a private copy of the game. Every preview draws into no
+window, and the default sound device of a launch is one that plays nothing. With HSTREAM_AMD_TEST_LOGS, a
+directory, what each launch printed is kept there.
 
 amd_window_line_case_test plays every case against a stand-in program (AmdWindowLineStandIn.py): no GPU.
 """
 
+import copy
 import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -143,6 +167,25 @@ PLAYS = {
 }
 
 
+# The one case whose line writes an archive that both programs write: the Program archive alone. (With the
+# stitched archive on the line the launcher ends the launch.)
+BESIDE = "exports_alone"
+# What a program says of an archive it opens: the rate it encodes at.
+ARCHIVE_RATE = re.compile(r"^HSTREAM_AMD_ARCHIVE sink=\d+ width=\d+ height=\d+ bitrate-kbps=(\d+)$")
+# What the archive comparer may say of two launches of one line (the names of its differences, and the facts of
+# a track and of the video's stream): each launch is stopped by the window's `q` at a pair of its own, so one
+# archive can be the longer, and the comparer then compares the pictures and the samples both hold. The last
+# samples of the shorter are an encoder's end and need not be the longer's there: the samples are asked apart,
+# where the two archives decode the same count of them. Whether the pictures both hold are the same pictures
+# is asked apart as well, by the rates. The rules an archive answers by itself are no difference of two
+# launches: one that a stopped launch's archive breaks is said with the pair, and not held here (they are held
+# of bounded runs, by the archives' own cases).
+MAY_DIFFER = ("track", "video", "times", "pictures", "sound samples")
+LENGTH_FACTS = {"track": ("frames", "video_duration_ns", "audio_end_sample", "audio_frames"),
+                "video": ("avg_frame_rate",)}
+OWN_RULES = ("rules in A", "rules in B")
+
+
 def merged(under, over):
     """A document with another's values over it, map by map."""
     result = dict(under)
@@ -188,6 +231,9 @@ class Line:
             self.kept = yaml.safe_load(manifest.read_text())["format"]
         self.work_root = context.directory / ("%s-%s-work" % (name, context.role))
         self.stands = context.directory / ("%s-%s-stands" % (name, context.role)) if name == ELSEWHERE else None
+        # The directory the layout's variable names: the window's is one of its own, and so is the case's.
+        self.layout_frames = context.directory / ("%s-%s-layout-frames" % (name, context.role))
+        self.without_the_variable = False
 
     def play(self, **switched):
         """A state of the window for this game: its paths and its start, and what the case switches."""
@@ -197,17 +243,22 @@ class Line:
 
     def words(self, play):
         args = window.words(play, self.settings)
-        if self.reference and not play.calibration_mode:
-            # The reference's word stands behind the method's, as the window writes it.
+        if self.reference:
+            # The reference's word stands behind the method's, as the window writes it, on every line.
             at = next(index for index, word in enumerate(args) if word.startswith("--options=stitching.sync_method="))
             args.insert(at + 1, "--stitch-frame-time=" + self.reference)
         return args
 
     def environment(self, play):
         """The window's environment for the launch, with a runtime cache of the case's own where the launch is
-        no managed run, a preview that draws into no window and a default sound device that plays nothing."""
+        no managed run, a directory of the case's own for the scoreboard layout's picture, a preview that draws
+        into no window and a default sound device that plays nothing. `without_the_variable` is no line of the
+        window's: the launch the application's archive is compared with."""
         cache = self.context.directory / (self.name + "-" + self.context.role + "-runtime")
-        env = window.environment(play, self.case.root, self.structural.parent, os.getpid(), runtime_cache=cache)
+        # The window's is a temporary directory of its user's own, with no bit for anybody else.
+        self.layout_frames.mkdir(mode=0o700, exist_ok=True)
+        env = window.environment(play, self.case.root, self.structural.parent, os.getpid(), runtime_cache=cache,
+                                 layout_frames=None if self.without_the_variable else self.layout_frames)
         if window.RUNTIME_CACHE in env:
             cache.mkdir(exist_ok=True)
         # The window's line names no sound device, so a launch opens ALSA's `default`. The file is the whole of
@@ -265,6 +316,9 @@ def started(line, play, args, steps=()):
     env = case.environment(context.application, line.environment(play))
     if play.calibration_mode:
         env.pop("HSTREAM_AMD_PROGRAM_RUNNER", None)
+    if line.without_the_variable:
+        # Whatever the caller's own environment holds: a case's environment is the caller's with the window's.
+        env.pop(window.LAYOUT_FRAMES, None)
     run = launches().play(args, env, steps, context.patience)
     case.roles[id(run)] = context.role
     case.keep(text_of(run), context.role)
@@ -352,10 +406,11 @@ def played(line, play, run, log, what=""):
     return len(frames), round(first_pair, 3), last[0] if last else None
 
 
-def published(line, play, run, run_id, work, what=""):
+def published(line, play, run, run_id, work, what="", keep=None):
     """What a managed run of the window's line leaves: the receipt complete, the working directory gone, and
     in the game's directory the recording where the database is on and each archive of the line with its
-    sidecar. Returns the kinds it published and what it leaves in the game's state."""
+    sidecar. Returns the kinds it published and what it leaves in the game's state. With `keep`, a directory,
+    the archives are moved there under the names they were published with, for a comparison."""
     import yaml
     case, name = line.case, line.name + what
     receipt_name = "hstream-job-" + run_id + ".yaml"
@@ -372,7 +427,11 @@ def published(line, play, run, run_id, work, what=""):
     for item in receipt["artifacts"]:
         path = Path(item["destination"])
         assert path.parent == case.game and path.stat().st_size > 0, (name, "a published file", item)
-        path.unlink()
+        if keep is not None and item["kind"] in videos.values():
+            keep.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(path), str(keep / path.name))
+        else:
+            path.unlink()
     return kinds, [receipt_name, rest.PUBLICATION_LOCK]
 
 
@@ -388,6 +447,92 @@ def recorded(line, play, log, work, what=""):
     assert len(said) == 1 and Path(said[0]).parent == work, (
         name, "the recording's directory is the run's own", said, str(work))
     return said[0]
+
+
+def no_timeline(line, text, kinds=()):
+    """No launch of these lines writes a scoreboard timeline: a Play of Program without an archive is told to
+    keep none, and the game reads no board, so a line that keeps one has no reading to keep. Held where a
+    timeline would show: among a managed run's artifacts (`kinds`), in the program's own record of the file,
+    and as a file in the game's directory or under the case's output root. Asked while the game's copy stands."""
+    name = line.name
+    assert "scoreboard" not in kinds, (name, "a scoreboard timeline was published", kinds)
+    said = [entry.strip() for entry in text.splitlines() if entry.strip().startswith("Scoreboard timeline: ")]
+    assert not said, (name, "a scoreboard timeline was written", said)
+    written = sorted(str(path) for root in (line.case.game, line.work_root) if root.exists()
+                     for path in root.rglob("*_scoreboard*.jsonl"))
+    assert not written, (name, "a scoreboard timeline was written", written)
+
+
+def archive_pairs(context, one, other, kind):
+    """The archive comparer's own account of what two directories hold of one kind (amd_sides/ArchivePairs.py
+    --json): its differences by name and its numbers. A pair that could not be compared is no answer."""
+    assert context.probe, ("the archives' comparison needs the clip probe: --probe=PATH")
+    comparer = Path(__file__).with_name("amd_sides") / "ArchivePairs.py"
+    with tempfile.TemporaryDirectory(prefix="archive-pairs-") as scratch:
+        told = Path(scratch) / "pairs.json"
+        done = subprocess.run([sys.executable, "-B", str(comparer), "--probe", context.probe, "--kinds", kind,
+                               "--json", str(told), str(one), str(other)], capture_output=True, text=True,
+                              timeout=1800)
+        logs = os.environ.get("HSTREAM_AMD_TEST_LOGS")
+        if logs:
+            # The comparer's own lines, kept with the launches' output.
+            Path(logs, "archive-pairs-%s-%s.log" % (Path(one).name, Path(other).name)).write_text(
+                done.stdout + done.stderr)
+        assert done.returncode in (0, 1) and told.exists(), (
+            "the archives could not be compared", done.returncode, done.stdout[-1500:], done.stderr[-500:])
+        return json.loads(told.read_text())
+
+
+def held_beside(name, what, told, same_pictures):
+    """What the comparer's account (`told`) of the Program archive of two launches of one line is held to.
+    Nothing differs but what a stop at another pair explains (MAY_DIFFER; of a track the length of its pictures
+    and of its sound alone, and of the video's facts the rate the container works out from that length).
+    The pictures both archives hold are each at the same time. With `same_pictures` those pictures are the
+    same pictures, each of them: the application's own pair always, and the launcher's where the two programs
+    say one rate; at two programs' two rates they are not asked. Where the two archives decode the same count
+    of sound samples, each sample is the same; where a stop at another pair makes one the longer, the samples
+    are said with the pair and not held. Returns what is said of the pair."""
+    numbers = told["kinds"]["program"]
+    stems = tuple("DIFFERS program %s: " % kind for kind in MAY_DIFFER + OWN_RULES)
+    others = [entry for entry in told["differences"] if not entry.startswith(stems)]
+    for entry in told["differences"]:
+        for kind, explained in LENGTH_FACTS.items():
+            stem = "DIFFERS program %s: " % kind
+            if entry.startswith(stem):
+                facts = [fact.split(" A=", 1)[0] for fact in entry[len(stem):].split("; ")]
+                if any(fact not in explained for fact in facts):
+                    others.append(entry)
+    assert not others, (name, "the archives differ in what no stop explains", what, others)
+    shared = min(numbers["pictures_a"], numbers["pictures_b"])
+    assert shared >= STOPPED_AFTER and numbers["times_apart"] == 0, (
+        name, "the pictures both archives hold are at other times", what,
+        numbers["pictures_a"], numbers["pictures_b"], numbers["times_apart"])
+    if same_pictures:
+        assert numbers["pictures_the_same"] == shared, (
+            name, "the pictures both archives hold are not the same pictures", what, numbers["pictures_the_same"],
+            shared, numbers.get("psnr_least"))
+    said = dict(pictures=[numbers["pictures_a"], numbers["pictures_b"]], the_same=numbers["pictures_the_same"])
+    if numbers.get("samples_a") is not None:
+        said["samples"] = [numbers["samples_a"], numbers["samples_b"]]
+        said["samples_apart"] = numbers["samples_apart"]
+        if numbers["samples_a"] == numbers["samples_b"]:
+            assert numbers["samples_apart"] == 0, (
+                name, "the sound samples both archives hold are not the same samples", what,
+                numbers["samples_apart"], numbers["samples_a"], numbers.get("samples_apart_most"))
+    if numbers.get("psnr_least") is not None:
+        said["least_db"] = round(numbers["psnr_least"], 2)
+    rules = [entry for entry in told["differences"]
+             if entry.startswith(tuple("DIFFERS program %s: " % kind for kind in OWN_RULES))]
+    if rules:
+        said["rules"] = rules
+    return said
+
+
+def nothing_kept(line):
+    """The directory the layout's variable names holds nothing behind a launch: a paused run alone keeps a
+    picture for the layout's editor there, and no case pauses its launch."""
+    kept = sorted(path.name for path in line.layout_frames.iterdir())
+    assert not kept, (line.name, "a launch that was never paused kept a picture for the layout", kept)
 
 
 def ended_for_the_filter(line, play, words):
@@ -409,6 +554,8 @@ def ended_for_the_filter(line, play, words):
         artifacts = [path for path in changed
                      if path.endswith((".pto", ".tif", ".png")) or path == "stitching_canvas_provenance"]
         assert not artifacts, (name, "an artifact of the calibration changed", artifacts)
+        no_timeline(line, text)
+        nothing_kept(line)
         print(json.dumps(dict(case=name, role=context.role, exit=run.code, played=False, words=words,
                               sinks=",".join(window.sinks(play)), changed=changed,
                               work_left=bool(work and work.exists()))), flush=True)
@@ -418,9 +565,11 @@ def ended_for_the_filter(line, play, words):
         raise
 
 
-def plays_case(line, **switched):
+def plays_case(line, keep=None, beside=None, **switched):
     """One line of the window's that plays, by either program; but a line with the stitched archive ends, by a
-    program that assumes no scaling filter for it, in that program's own words."""
+    program that assumes no scaling filter for it, in that program's own words. With `keep`, a directory, the
+    launch's archives are kept there; `beside` is said with the launch where it is one a case makes beside its
+    own. Returns what the launch said of itself: the rates its archives are encoded at among it."""
     context, name = line.context, line.name
     play = line.play(**switched)
     no_filter = context.answers_of_the_window["stitched_archive"]
@@ -430,18 +579,65 @@ def plays_case(line, **switched):
     try:
         frames, first_pair, last = played(line, play, run, log)
         database = recorded(line, play, log, work)
-        kinds, leaves = published(line, play, run, run_id, work) if play.managed() else ([], [])
+        kinds, leaves = published(line, play, run, run_id, work, keep=keep) if play.managed() else ([], [])
+        no_timeline(line, text_of(run) + "\n" + "\n".join(entry for _, entry in log), kinds)
         changed = line.case.close(also=leaves)
         left = sorted(path.name for path in line.stands.iterdir()) if line.stands is not None else []
         assert not left, (name, "the launch left a file where it stood", left)
-        print(json.dumps(dict(case=name, role=context.role, exit=run.code, sinks=",".join(window.sinks(play)),
-                              frames=frames, first_pair_s=first_pair, last=last, published=kinds,
-                              recorded_in_the_run=bool(database),
-                              changed=[path for path in changed if not path.startswith("hstream-job-")])),
-              flush=True)
+        nothing_kept(line)
+        told = dict(case=name, role=context.role, exit=run.code, sinks=",".join(window.sinks(play)),
+                    frames=frames, first_pair_s=first_pair, last=last, published=kinds,
+                    recorded_in_the_run=bool(database),
+                    changed=[path for path in changed if not path.startswith("hstream-job-")])
+        rates = [int(found.group(1)) for found in (ARCHIVE_RATE.match(entry.strip()) for _, entry in log) if found]
+        if rates:
+            told["archive_kbps"] = rates
+        if beside:
+            told["beside"] = beside
+        print(json.dumps(told), flush=True)
+        return told
     except BaseException:
         print(text_of(run), file=sys.stderr)
         raise
+
+
+def beside_case(line, **switched):
+    """The line that writes the Program archive by both programs, by the one application with the launcher
+    beside it: the application's launch as every case's, then two more launches of the line, each on a copy
+    of the game of its own, and the archive comparer's account of the application's archive against each.
+
+    The application's own without the layout's variable, which is no line of the window's: one program, so
+    every picture both archives hold has to be the same picture, whatever rate either launch says. That is what
+    the variable changes of the application's pictures on a game with no board in use: nothing.
+
+    The launcher's of the same line, with the variable: the two programs encode the window's line, which names
+    no rate, at rates of their own, so their pictures are not asked to be the same; each rate is said, and what
+    the comparer measures between the pictures. Where the two say one rate, the pictures have to be the same."""
+    context, name = line.context, line.name
+    # A stand-in's test gives the program of the launch without the variable and its own comparer.
+    compare = getattr(context, "pairs_of_the_window", None) or (
+        lambda one, other, kind: archive_pairs(context, one, other, kind))
+    archives = context.directory / (name + "-archives")
+    ours = plays_case(line, keep=archives / "one", **switched)
+    control = copy.copy(context)
+    control.cli = getattr(context, "without_the_variable", context.cli)
+    without = Line(control, name + "-without")
+    without.without_the_variable = True
+    theirs = copy.copy(context)
+    theirs.cli, theirs.application, theirs.role = context.launcher, False, "launcher"
+    theirs.answers, theirs.answers_of_the_window = rest.ANSWERS["launcher"], ANSWERS["launcher"]
+    said = dict(case=name, role=context.role, compared=True)
+    for what, other, directory in (("without the layout's variable", without, archives / "without"),
+                                   ("the launcher's", Line(theirs, name), archives / "launcher")):
+        launch = plays_case(other, keep=directory, beside=what, **switched)
+        told = compare(archives / "one", directory, "program")
+        rates = [ours.get("archive_kbps"), launch.get("archive_kbps")]
+        assert all(rate and len(rate) == 1 for rate in rates), (name, "the rate each launch encodes at", what, rates)
+        pair = held_beside(name, what, told, other is without or rates[0] == rates[1])
+        pair["kbps"] = [rates[0][0], rates[1][0]]
+        said[what] = pair
+    print(json.dumps(said), flush=True)
+    shutil.rmtree(archives, ignore_errors=True)
 
 
 def refused_case(line, words, **switched):
@@ -455,7 +651,9 @@ def refused_case(line, words, **switched):
             frames, first_pair, last = played(line, play, run, log)
             database = recorded(line, play, log, work)
             kinds, leaves = published(line, play, run, run_id, work) if play.managed() else ([], [])
+            no_timeline(line, text_of(run) + "\n" + "\n".join(entry for _, entry in log), kinds)
             changed = line.case.close(also=leaves)
+            nothing_kept(line)
             print(json.dumps(dict(case=name, role=context.role, exit=run.code, played=True, frames=frames,
                                   first_pair_s=first_pair, published=kinds, recorded_in_the_run=bool(database),
                                   changed=[path for path in changed if not path.startswith("hstream-job-")])),
@@ -486,6 +684,7 @@ def refused_case(line, words, **switched):
             path for path in set(before) | set(after) if before.get(path) != after.get(path)))
         assert sorted(path.name for path in line.case.game.iterdir()) == listed, (name, "the game's directory")
         assert not line.work_root.exists(), (name, "a refused launch made its output directory")
+        nothing_kept(line)
         line.case.close()
         print(json.dumps(dict(case=name, role=context.role, exit=run.code, played=False, refused_in_s=lasted,
                               words=words)), flush=True)
@@ -498,7 +697,9 @@ def play_case(context, name):
     assert name in CASES, ("the window's lines", "no such case", name)
     line = Line(context, name)
     method, kept, game = line.method, line.kept, context.game
-    if name in PLAYS:
+    if name == BESIDE and context.application and context.launcher:
+        beside_case(line, **PLAYS[name])
+    elif name in PLAYS:
         plays_case(line, **PLAYS[name])
     elif name == "another_method":
         other = "imu" if method != "imu" else "audio"
@@ -529,8 +730,9 @@ def main(arguments, context=None):
     application = "--one" in others
     named = {}
     for word in others:
-        if word.startswith("--finalizer="):
-            named["finalizer"] = os.path.abspath(word[len("--finalizer="):])
+        for option in ("finalizer", "launcher", "probe"):
+            if word.startswith("--%s=" % option):
+                named[option] = os.path.abspath(word[len(option) + 3:])
     cases = [word for word in others if not word.startswith("--")] or CASES
     game = os.environ["HSTREAM_AMD_TEST_GAME_ID"]
     start = os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
