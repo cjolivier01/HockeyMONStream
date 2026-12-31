@@ -7,9 +7,10 @@
 // that goes from one element to the next (TakeReader, GiveReader): what a thread leaves when it is stopped
 // while it plays, when it ends at the recording's end and when it is finished, which the next element
 // places at its own start and plays from pair nought; that a thread which failed leaves none; that a
-// reader of another source, one whose chapter changed and one given behind the start are not used, and
-// the element then plays as one that was given none; and that a reader nobody takes, and one given to an
-// element that never starts, end with their element and leave no chapter open.
+// reader of another source, one of whose chapters changed, the chapter the source starts in or one it
+// comes to later, and one given behind the start are not used, and the element then plays as one that was
+// given none; and that a reader nobody takes, and one given to an element that never starts, end with
+// their element and leave no chapter open.
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
 
@@ -960,9 +961,9 @@ void TestALentReader(const Files& files) {
   }
   Expect(OpenChapters(files) == 0, "the readers that were not used are gone with the ones that were made");
   {
-    // A reader that cannot be placed is not used either: a chapter that changed since the reader opened
-    // it retires the reader where it is placed, and the source makes its own, which reads the chapter as
-    // it is now.
+    // A reader one of whose chapters changed since it was made is not used either: the source asks every
+    // chapter before it uses the reader and makes its own, which reads the chapter as it is now. Here
+    // the chapter is the one the source starts in, which the reader would open where it is placed.
     auto lent = stopped_while_it_played();
     std::error_code failed;
     std::filesystem::last_write_time(
@@ -977,6 +978,35 @@ void TestALentReader(const Files& files) {
     Expect(!VaStereoSourceElement::UsedGivenReader(graph.element), "with a reader of its own");
     Expect(PlayedFrom(graph, 4, kPairs - 4), "every pair from its start");
     Expect(graph.warnings == 0, "and no element posts a warning");
+  }
+  {
+    // And here it is a chapter the source does not start in: the left camera's second, with the source
+    // placed in the first. A reader holds a chapter to what it read of it only where it opens that
+    // chapter, so the given reader would take its place in the first chapter and end the run at the
+    // chapters' boundary, three pairs in. The source plays every pair, from a reader of its own.
+    auto lent = stopped_while_it_played();
+    std::error_code failed;
+    std::filesystem::last_write_time(
+        files.left_second,
+        std::filesystem::last_write_time(files.left_second, failed) + std::chrono::seconds(2),
+        failed);
+    Expect(!failed, "the left camera's second chapter is given another time: " + failed.message());
+    Graph graph(Settings(files));
+    Expect(VaStereoSourceElement::Position(graph.element, 1 * kFrame, {0, 0}).ok(), "a start in the first chapter");
+    Expect(
+        lent && !VaStereoSourceElement::GiveReader(graph.element, std::move(*lent)),
+        "a source is given a reader whose later chapter changed");
+    Expect(graph.Play() && graph.Ends(), "and plays to the recording's end, across the chapter that changed");
+    Expect(!VaStereoSourceElement::UsedGivenReader(graph.element), "with a reader of its own");
+    Expect(PlayedFrom(graph, 1, kPairs - 1), "every pair from its start");
+    Expect(graph.warnings == 0, "and no element posts a warning");
+    // The reader it made is lent on as any other: the source after it plays from that reader.
+    auto again = Left(graph);
+    Graph next(Settings(files));
+    Expect(
+        again && again->reader && !VaStereoSourceElement::GiveReader(next.element, std::move(*again)) && next.Play() &&
+            next.Ends() && VaStereoSourceElement::UsedGivenReader(next.element) && PlayedFrom(next, 0, kPairs),
+        "and the reader it made, of the chapters as they are, is the next source's");
   }
   {
     // Behind the start a reader is handed back, and the source plays from its own. What was handed back
