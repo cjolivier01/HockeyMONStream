@@ -57,6 +57,7 @@
 #include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 #include "hstream/src/libs/tracking/LookAheadCamera.h"
+#include "src/apps/hstream-cli/ChapterLengths.h"
 #include "src/apps/hstream-cli/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/StitchFrameTimePlan.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
@@ -5280,6 +5281,145 @@ void TheFrames(const fs::path& settings, const fs::path& game, const YAML::Node&
   write(saved);
 }
 
+// The chapters are read as far as a place needs them (RecordingLength.h, unit 30j): the rows above are of a
+// recording of a fifth of a second, where no place is passed by a second and every chapter is read, as
+// before. Here the left camera has three chapters of three seconds and the right two; with the left's saved
+// offset the cameras have 8.95 s and 6 s behind their offsets, so the synchronized recording is six
+// seconds. What is counted is how often the application's reader was asked for a chapter around each
+// question (hm::application::RecordedChapterReads): a chapter it has read is remembered for the process.
+void TheFramesAsFarAsNeeded(const fs::path& settings, const fs::path& game, const YAML::Node& saved) {
+  const auto chapter = [&](const char* name, const char* color) {
+    hm::media::test::Ffmpeg(
+        {"-f",
+         "lavfi",
+         "-i",
+         std::string("color=c=") + color + ":s=384x192:r=25:d=3",
+         "-f",
+         "lavfi",
+         "-i",
+         "anullsrc=r=48000:cl=stereo:d=3",
+         "-map",
+         "0:v",
+         "-map",
+         "1:a",
+         "-c:v",
+         "libx264",
+         "-bf",
+         "2",
+         "-pix_fmt",
+         "yuv420p",
+         "-c:a",
+         "aac",
+         (game / name).string()});
+  };
+  chapter("long-left-1.mp4", "red");
+  chapter("long-left-2.mp4", "green");
+  chapter("long-left-3.mp4", "white");
+  chapter("long-right-1.mp4", "blue");
+  chapter("long-right-2.mp4", "yellow");
+  const auto write = [&](const YAML::Node& document) { std::ofstream(settings) << document << '\n'; };
+  const auto cameras_of = [&](const std::vector<std::string>& left, const std::vector<std::string>& right) {
+    YAML::Node cameras = YAML::Clone(saved);
+    cameras["game"]["videos"]["left"] = left;
+    cameras["game"]["videos"]["right"] = right;
+    return cameras;
+  };
+  write(
+      cameras_of({"long-left-1.mp4", "long-left-2.mp4", "long-left-3.mp4"}, {"long-right-1.mp4", "long-right-2.mp4"}));
+  amd::SeenCalibration solves, masks;
+  solves.solves = solves.masks = true;
+  masks.masks = true;
+  const std::string first_frame = "stitching.rink_mask_frame_time=auto";
+  // One question: what it says, and how many chapters the application's reader was asked for meanwhile.
+  const auto row = [&](const std::vector<std::string>& options,
+                       const std::optional<std::string>& reference,
+                       const amd::SeenCalibration& seen,
+                       const std::string& expected,
+                       size_t reads,
+                       const std::string& what) {
+    amd::CalibratingLine line = Program();
+    line.reference = reference;
+    const size_t before = hm::application::RecordedChapterReads();
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    const std::string got = launch.ok() ? Said(asking::CalibrationFrameOutsideRecording(*launch, line, seen))
+                                        : "unresolved: " + launch.status().ToString();
+    const size_t read = hm::application::RecordedChapterReads() - before;
+    Expect(got == expected, what + ": " + got);
+    Expect(read == reads, what + ": " + std::to_string(read) + " chapters were read, not " + std::to_string(reads));
+  };
+  // A reference a tenth of a second in: the first chapter of each camera passes it by a second.
+  row({first_frame}, "00:00:00.100", solves, "nothing", 2, "a reference a tenth of a second in");
+  row({first_frame}, "00:00:00.100", solves, "nothing", 0, "asked again, from what is remembered");
+  // The baseline's mask, a second before the end: a recording of two seconds and more holds it.
+  row({}, std::nullopt, masks, "nothing", 0, "the baseline's mask, a second before the end, by the same two chapters");
+  row({"stitching.rink_mask_frame_time=1.5"}, std::nullopt, masks, "nothing", 0, "a mask a second and a half in");
+  // A place behind the first chapters: each camera's second chapter, and not the left's third.
+  row({first_frame}, "00:00:04", solves, "nothing", 2, "a reference four seconds in reads the second chapters");
+  row({"stitching.rink_mask_frame_time=-4.5"},
+      std::nullopt,
+      masks,
+      "nothing",
+      0,
+      "a mask four and a half seconds before the end");
+  // Within a second of the end, and past it: the last chapter is read, and the whole length answers, in the
+  // words it had.
+  row({first_frame},
+      "00:00:05.500",
+      solves,
+      "nothing",
+      1,
+      "a reference half a second before the end reads the last chapter");
+  row({first_frame},
+      "00:00:07",
+      solves,
+      "a calibration whose reference frame is outside the recording: First calibration frame is outside the "
+      "synchronized recording (--stitch-frame-time 00:00:07, at or past the end of the 6.000 s that the saved "
+      "cameras of game have behind their saved offsets)",
+      0,
+      "a reference past the end, in the whole length's words");
+  row({"stitching.rink_mask_frame_time=-6.5"},
+      std::nullopt,
+      masks,
+      "a calibration whose rink mask's frame is outside the recording: Rink mask frame time is outside the "
+      "synchronized recording (stitching.rink_mask_frame_time -00:00:06.500, in the 6.000 s that the saved cameras of "
+      "game have behind their saved offsets)",
+      0,
+      "a mask before the beginning");
+  row({"stitching.rink_mask_frame_time=-6"},
+      std::nullopt,
+      masks,
+      "nothing",
+      0,
+      "a mask at the very beginning, counted from the end");
+  // A later chapter that does not read is not met where the first chapters decide; where it has to be read
+  // the question says nothing, as before, and the reader is asked for it each time.
+  std::ofstream(game / "long-broken.mp4", std::ios::trunc) << "no recording";
+  write(cameras_of({"long-left-1.mp4", "long-broken.mp4"}, {"long-right-1.mp4"}));
+  row({first_frame},
+      "00:00:00.100",
+      solves,
+      "nothing",
+      0,
+      "a later chapter that is no recording is not read for a place the first decide");
+  row({}, std::nullopt, masks, "nothing", 0, "nor for the baseline's mask");
+  row({first_frame}, "00:00:02.500", solves, "nothing", 1, "where it has to be read, nothing is said");
+  row({first_frame},
+      "00:00:09",
+      solves,
+      "nothing",
+      1,
+      "nor of a place past everything, which only the whole length could refuse");
+  for (const char* name :
+       {"long-left-1.mp4",
+        "long-left-2.mp4",
+        "long-left-3.mp4",
+        "long-right-1.mp4",
+        "long-right-2.mp4",
+        "long-broken.mp4"})
+    fs::remove(game / name);
+  write(saved);
+}
+
 // What a game saves for a solve (SavedSolveInputsRefused): a frame plan with its retained frames, the
 // fingerprint of those, and manual control points with theirs, each made here with the stitching library's
 // own writers on the fixture's game, so that the question's readers read what a desktop leaves.
@@ -6692,6 +6832,7 @@ int main(int argc, char** argv) {
   TheCounts(settings, saved);
   TheBindings(settings, games / "game", saved);
   TheFrames(settings, games / "game", saved);
+  TheFramesAsFarAsNeeded(settings, games / "game", saved);
   TheApplicationsStatements(argv[6]);
   TheOtherStatements(argv[7], argv[8], argv[9]);
   TheTools(root);
