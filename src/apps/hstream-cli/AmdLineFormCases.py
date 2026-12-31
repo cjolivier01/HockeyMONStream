@@ -68,6 +68,8 @@ START_UP = "hm::application::StartUp"
 COMPLETE = re.compile(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=\d+$", re.M)
 STITCHED_WINDOW = re.compile(r"^HSTREAM_AMD_STITCHED_PREVIEW width=(\d+) height=(\d+)$", re.M)
 CAPTURED = re.compile(r"runtime preview frame channel=main path=\S+ width=(\d+) height=(\d+)$", re.M)
+# The application saves a captured picture at no more than this, in the picture's shape.
+SAVED_AT_MOST = (1600, 900)
 RUNNER = "HSTREAM_AMD_PROGRAM_RUNNER"
 RUNNER_RECORD = "HSTREAM_AMD_RUNNER runner=streaming selected-by=" + RUNNER + "\n"
 RUNNER_IGNORED = "AMD session: " + RUNNER + "=%s is ignored: this program has one Program graph.\n"
@@ -651,14 +653,18 @@ def window(context, case, ratio):
 
 def show_scaled_case(context, name):
     """The panorama in a window of its own, scaled: half the ratio gives half the window. The two ratios are a
-    half and a quarter: the application's window is read where its preview is captured, and a capture of a
-    picture above 32 MiB is read at a reduced level, which a window at a ratio of one can be."""
+    fifth and a tenth. The application's window is read where its preview is captured, and the application
+    saves a captured picture at no more than 1600 by 900 (PipelineApp.cpp, save_preview_frame): a window
+    above that is not read from its capture, and the panorama of two 8K cameras at a ratio of a quarter is
+    one."""
     case = Case(context, name)
-    whole, half = window(context, case, 0.5), window(context, case, 0.25)
+    whole, half = window(context, case, 0.2), window(context, case, 0.1)
     for size in (whole, half):
         assert size[0] > 0 and size[1] > 0 and size[0] % 2 == 0 and size[1] % 2 == 0, (name, "an even size", size)
+    captured = context.answers["window"] != "record"
     assert abs(half[0] * 2 - whole[0]) <= 4 and abs(half[1] * 2 - whole[1]) <= 4, (
-        name, "half the ratio gives half the window", whole, half)
+        name, "half the ratio gives half the window", whole, half,
+        "a capture is saved at no more than %d by %d" % SAVED_AT_MOST if captured else "the launcher's record")
     case.close()
     return dict(case=name, role=context.role, whole=list(whole), half=list(half))
 

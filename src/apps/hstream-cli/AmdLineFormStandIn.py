@@ -30,7 +30,7 @@ without a time limit, a clip that does not fit, a pace given as 1 or 0, the vide
 configuration that is not completed, a memory profile that is none, two tiles with another batch size, and the
 sample application's tiled display on Program's line. It plays under the runner's variable and says one line;
 it calibrates for `-f`; and it shows the panorama's scaled window, whose size it says where the window is
-captured.
+captured: the size the picture is saved at, which is no more than 1600 by 900.
 
 A launch that plays says three pairs and its last record, and leaves the game as a playback leaves it.
 """
@@ -280,6 +280,13 @@ def refuse(line, game=None):
     sys.exit(1 if FAULT == "status_of_a_failure" else 78)
 
 
+def saved(size):
+    """The size the application saves a captured picture at: the picture's, or the largest of its shape
+    within 1600 by 900."""
+    scale = min(1.0, 1600 / size[0], 900 / size[1])
+    return size if scale >= 1.0 else (max(1, round(size[0] * scale)), max(1, round(size[1] * scale)))
+
+
 def plays(held, game):
     """A launch that plays: a calibration where the line forces one, the window, three pairs and the last
     record."""
@@ -294,8 +301,10 @@ def plays(held, game):
     stage, sinks = bool(held.get("stitching-calibration-only")), set(held.get("enable-sinks", "").split(","))
     size = None
     if stage and "RENDER" in sinks and float(held.get("show-scaled", 1)) != 0:
+        # The window of the panorama of two 8K cameras: the ratio of the larger camera's width, in the
+        # panorama's shape.
         ratio = 1.0 if FAULT == "window_not_scaled" else float(held.get("show-scaled", 1))
-        size = (int(1920 * ratio) & ~1, int(620 * ratio) & ~1)
+        size = (int(7680 * ratio) & ~1, int(2026 * ratio) & ~1)
         if FAULT == "odd_window":
             size = (size[0] + 1, size[1])
         if not APPLICATION:
@@ -308,7 +317,8 @@ def plays(held, game):
             if pair == 0 and APPLICATION and size and "show-scaled" in held:
                 asked = sys.stdin.readline().split()
                 if len(asked) == 3 and asked[0] == "@capture-preview-frame":
-                    say("runtime preview frame channel=%s path=%s width=%d height=%d" % (asked[1], asked[2], *size))
+                    say("runtime preview frame channel=%s path=%s width=%d height=%d" %
+                        (asked[1], asked[2], *saved(size)))
         say("HSTREAM_AMD_COMPLETE frames=3 track-observations=0")
     if FAULT != "leaves_a_claim":
         claim.unlink()
