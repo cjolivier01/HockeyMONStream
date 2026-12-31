@@ -479,8 +479,17 @@ class Run:
         self.paused = False
         selected = self.frames / "selected-layout.json" if self.frames is not None else None
         if selected is not None and selected.exists() and self.fault != "layout_ignored":
-            # A first layout the editor saved while the run was paused, under the pause's number.
-            self.editor = json.loads(selected.read_text()).get("generation") == str(generation)
+            # A first layout the editor saved while the run was paused, under the pause's number. The reader
+            # takes a file that has each of its four fields, the alignment among them, and says of any other
+            # that it cannot be read.
+            saved = json.loads(selected.read_text())
+            missing = [field for field in ("key", "generation", "alignment", "profile") if field not in saved]
+            if missing:
+                sys.stderr.write(
+                    "Cannot read the saved scoreboard layout: INVALID_ARGUMENT: Missing field: %s\n" % missing[0])
+                sys.stderr.flush()
+            else:
+                self.editor = saved["generation"] == str(generation)
         say("HSTREAM_PROCESS_PAUSE status=resumed generation=%d\n" % generation)
 
     def capture(self, path):

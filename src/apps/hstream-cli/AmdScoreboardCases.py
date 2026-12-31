@@ -1438,8 +1438,10 @@ def layout_case(context, name):
             else:
                 found[tag + "-kept"] = (kept / "frame.json").exists()
             if layout:
+                # As the editor writes it: the layout, its key, the pause it was saved under, and an
+                # alignment, which is empty for a layout nobody has fitted.
                 (kept / "selected-layout.json").write_text(json.dumps(
-                    {"generation": str(generation), "key": "managed:fixture", "profile": LAYOUT}))
+                    {"generation": str(generation), "key": "managed:fixture", "alignment": {}, "profile": LAYOUT}))
             return "@process-resume %d" % generation
         return act
 
