@@ -470,8 +470,12 @@ class Run:
         self.paused = True
         if self.keeps_frame() and self.corners() not in (None, ZEROS) and self.fault != "no_frame":
             width, height = 24, 12
-            # The stitcher leaves the corners untoned: the board has the cameras' levels whatever the exposure.
-            level = 100 if self.fault != "tones_board" else min(255, int(100 * 2 ** (self.exposure / 2)))
+            # A stitcher is given the board's corners where a layout is in use, and leaves them untoned: the
+            # board then has the cameras' levels whatever the exposure. With no layout in use it has the
+            # exposure's gain. Either program, either line.
+            in_use = self.editor or bool(self.setting("rink.scoreboard.readings.layout"))
+            untoned = in_use != (self.fault == "tones_board")
+            level = 100 if untoned else min(255, int(100 * 2 ** (self.exposure / 2)))
             (self.frames / "frame.png").write_bytes(bytes([level]) * (width * height - (self.fault == "frame_short")))
             (self.frames / "frame.json").write_text(json.dumps(dict(source="stitched", width=width, height=height)))
         say("HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n" % generation)
