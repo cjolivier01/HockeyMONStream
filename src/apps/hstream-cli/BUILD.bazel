@@ -798,6 +798,8 @@ cc_test(
         "OutputRinkMap.cpp",
         "PipelineRuntimeEnvironment.cpp",
         "PipelineRuntimePaths.cpp",
+        # Its check of a clip's end, which the start-up's side asks before the game is claimed (unit 31h).
+        "PlaybackProgress.cpp",
     ] + HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_CONFIGURATOR_GUARD"],
     linkopts = HSTREAM_AMD_SIDES_LINKOPTS,

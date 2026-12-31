@@ -15,4 +15,13 @@ void SayUnsupported(const char* function, const char* what) {
   const std::string line = UnsupportedText(function, what) + "\n";
   std::fputs(line.c_str(), stderr);
 }
+
+std::string NotTakenText(const char* function, const char* what, const char* write) {
+  return std::string("The AMD application does not take ") + what + ": " + write + " (" + function + ")";
+}
+
+void SayNotTaken(const char* function, const char* what, const char* write) {
+  const std::string line = NotTakenText(function, what, write) + "\n";
+  std::fputs(line.c_str(), stderr);
+}
 } // namespace hm::application::amd

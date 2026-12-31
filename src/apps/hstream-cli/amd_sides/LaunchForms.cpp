@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <limits>
@@ -19,6 +21,7 @@
 #include "hstream/src/libs/detection/TileInferenceConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "src/apps/hstream-cli/PlaybackProgress.h"
+#include "src/apps/hstream-cli/amd_sides/Refusal.h"
 
 namespace hm::application::amd::forms {
 namespace {
@@ -140,7 +143,7 @@ constexpr std::pair<const char*, const char*> kOnce[] = {
 } // namespace
 
 std::string NotTakenText(const char* function, const NotTaken& form) {
-  return "The AMD application does not take " + form.what + ": " + form.write + " (" + function + ")";
+  return amd::NotTakenText(function, form.what.c_str(), form.write.c_str());
 }
 
 std::optional<NotTaken> LineFormRefused(int argc, char* argv[], const OptionKinds& takes) {
@@ -292,6 +295,46 @@ std::optional<NotTaken> ShowScaledRefused(double ratio, bool calibration_only, b
         "the panorama's scaled window without the render sink (--show-scaled)",
         "write --enable-sinks=RENDER beside it"};
   return std::nullopt;
+}
+
+std::optional<NotTaken> ShowScaledLineRefused(int argc, char* argv[]) {
+  // The line's words as both option tables read them: a flag stands bare, and an option's value stands
+  // behind its `=` or is the next word. Of an option that stands twice the last is read.
+  bool stage = false, renders = false;
+  const char* ratio = nullptr;
+  for (int index = 1; index < argc; ++index) {
+    const std::string_view word = argv[index];
+    if (word.substr(0, 2) != "--")
+      continue;
+    const size_t equals = word.find('=');
+    const std::string_view name = word.substr(2, equals == std::string_view::npos ? word.npos : equals - 2);
+    if (equals == std::string_view::npos && name == "stitching-calibration-only")
+      stage = true;
+    if (name != "show-scaled" && name != "enable-sinks")
+      continue;
+    const char* value = equals != std::string_view::npos ? argv[index] + equals + 1
+        : index + 1 < argc                               ? argv[index + 1]
+                                                         : "";
+    if (name == "show-scaled") {
+      ratio = value;
+      continue;
+    }
+    renders = false;
+    const std::string_view sinks = value;
+    for (size_t begin = 0; begin <= sinks.size();) {
+      const size_t end = std::min(sinks.find(',', begin), sinks.size());
+      renders = renders || sinks.substr(begin, end - begin) == "RENDER";
+      begin = end + 1;
+    }
+  }
+  if (!ratio)
+    return std::nullopt;
+  char* end = nullptr;
+  errno = 0;
+  double read = std::strtod(ratio, &end);
+  if (!*ratio || *end || errno == ERANGE)
+    read = std::numeric_limits<double>::quiet_NaN();
+  return ShowScaledRefused(read, stage, renders);
 }
 
 std::optional<NotTaken> CropperMapsNamed(const ProgramLaunch& launch) {

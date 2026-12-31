@@ -417,6 +417,40 @@ void TestTheStructuralFile(const Tree& tree) {
   fs::remove_all(other);
   fs::remove(alias);
 
+  // THE DESKTOP'S PAIR. The main window names its runner the configuration's root (HM_CONFIG_ROOT) and the
+  // structural file (`-c`), and computes the two apart: the file is the one of the tree the window runs
+  // from, and the root the first directory its own reader finds a baseline in. The layouts the two stand in:
+  const fs::path layouts = tree.root / "layouts";
+  const auto file = [](const fs::path& directory) { return directory / "ds_hockey_app_config.yaml"; };
+  // an installation's, where both are one directory;
+  const fs::path installed = layouts / "opt" / "hstream" / "configs";
+  fs::create_directories(installed);
+  fs::copy_file(bundled, file(installed));
+  Expect(
+      forms::StructuralFileIsOneInOneDirectory(file(installed), file(installed)),
+      "an installation: the root and the file's directory are one directory");
+  // a build tree's, where the file is the source tree's and the root the execution root's `configs`, a link
+  // to the source tree's directory: one directory by identity;
+  const fs::path source = layouts / "source" / "configs";
+  fs::create_directories(source);
+  fs::copy_file(bundled, file(source));
+  const fs::path execution = layouts / "execroot";
+  fs::create_directories(execution);
+  fs::create_directory_symlink(source, execution / "configs");
+  Expect(
+      forms::StructuralFileIsOneInOneDirectory(file(execution / "configs"), file(source)),
+      "a build tree: a root that is a link to the source tree's directory is that directory");
+  // and a build tree's whose root is the desktop's runfiles' `configs`, a directory that holds a link for
+  // each file: the same file under another directory, which is another launch.
+  const fs::path runfiles = layouts / "desktop.runfiles" / "_main" / "configs";
+  fs::create_directories(runfiles);
+  fs::create_symlink(file(source), file(runfiles));
+  Expect(fs::equivalent(file(runfiles), file(source)), "a runfiles' link is the source tree's file");
+  Expect(
+      !forms::StructuralFileIsOneInOneDirectory(file(runfiles), file(source)),
+      "a build tree whose root is a directory of links: one file, two directories");
+  fs::remove_all(layouts);
+
   // The name of a file a line names: as the application tests it, by its end.
   const std::string leave = "): name the bundled ds_hockey_app_config.yaml by its own name, or leave the option out";
   const std::string name = "a structural file under a name the application does not read as YAML (--cfg-file ";

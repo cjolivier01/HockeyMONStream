@@ -89,12 +89,12 @@
 //    registry's scanner reads.
 // 7. Program of a saved game into a sink that discards goes on (unit 25): the same line without the stage's
 //    flag, under the same rules for its words and its environment, and only where the launch as the AMD
-//    launcher would resolve it, read here without writing anything (ProgramLaunch.h), replays no
-//    recording, passes the launcher's admission, has no scoreboard from its own camera, is sized by its
-//    settings as the launcher sizes it and names no setting of the calibration that its table does not
-//    open, as for the stitched playback. Each of those is refused by name. A launch of another rotation
-//    than the saved output's makes the rink mask again (item 16), and a rotation left authorized is read
-//    as that item says. What the start-up cannot see
+//    launcher would resolve it, read here without writing anything (ProgramLaunch.h), asks of a
+//    recording what unit 31a plays (RecordingLaunch.h), passes the launcher's admission, has no scoreboard
+//    from its own camera, is sized by its settings as the launcher sizes it and names no setting of the
+//    calibration that its table does not open, as for the stitched playback. Each of those is refused by
+//    name. A launch of another rotation than the saved output's makes the rink mask again (item 16), and
+//    a rotation left authorized is read as that item says. What the start-up cannot see
 //    meets model preparation and the builders: what the application's own configurator makes of the
 //    options (a section that runs a model AMD prepares none for), and a game that changes before it is
 //    claimed.
@@ -322,7 +322,7 @@
 //    frame plan without its retained frames is opened where the start-up sees the launch solve. It solves
 //    nothing, and it does not name the control points' selection: that key, which item 12's table has for
 //    a line that solves, is refused on it by name.
-// 14. Every other launch, one that items 6 to 13, 15 and 16 do not open, is refused by name, before
+// 14. Every other launch, one that items 6 to 13 and 15 to 17 do not open, is refused by name, before
 //    diagnostics, before GStreamer and before a game is claimed: a launch that wrote a game's
 //    configuration and then ended at a refusal would leave the game
 //    changed for nothing. A refused launch writes nothing of a game. It is not that it writes nothing at
@@ -386,8 +386,34 @@
 //    output's. Settings the settling would end the launch for are refused in its words. And an option's
 //    text at one of the rotation's two keys that is no number to the application (`null`, `~`), which the
 //    launcher's resolver reads as no rotation named, is refused in the application's reader's words.
-// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 30b, 30c, 30d, 30h, 31b, 31c, 31e and
-// 31f.
+// 17. The line's remaining forms (unit 31h, LaunchForms.h). What no unit of the plan opens is refused by its
+//    own name, with what to write in its place, in a second form of words (Refusal.h): "does not take WHAT:
+//    WRITE". At the ending, for a line the start-up reads no playback of: a word of the AMD launcher's own
+//    or of the NVIDIA application's, a letter one of the two option tables does not have, a question among
+//    other words, what the two tables do not read alike, a line without its sources, a benchmark without a
+//    time limit, a launch of no words (LineFormRefused, which is told how the two tables take a long option
+//    by KindOf: a word neither knows stays a launch nobody plays, in its own words). And in the reading of
+//    a playback's line: the sink that discards beside archives; a configuration root the environment
+//    names that is not the application's own directory, asked first; a structural file named as no YAML;
+//    and what the application would end the launch for itself once it has started or holds the game: a
+//    configuration that is not completed, a memory profile that is none, two tiles with another batch
+//    size, the video converter by an option, a start, a pace or a clip the launcher's main or the
+//    application does not read, the sample application's tiled display on Program's line, the cropper's
+//    own maps for its crop and its size, the output's rink map by settings that do not resolve on a line
+//    that is not Program's, and the stitcher's own preview sink.
+//    Four things the unit opens. `-f`, the forced calibration's letter, as a word of its own. The panorama's
+//    own window, scaled (`--show-scaled` with a ratio above nought on the panorama's line with the render
+//    sink, as the desktop writes it beside `--show`): the stitched monitor then has the size the
+//    configurator writes for the ratio (ArchiveLaunch.h), and every other line with the option is named. A
+//    launch under the launcher's runner variable: the application has one Program graph, plays, and says
+//    one line with the start-up's record. And a player scan of a turned output, at the rotation the game's
+//    saved output is of (ScanLaunch.h).
+//    The cameras (CameraRoles.h): where the application would find a game's cameras again once it holds
+//    the game, because the roles the game saves were inferred and no record keeps them, a detection
+//    benchmark, a player scan and a materialization are refused by the game's name; every other line goes
+//    on, and the places of a calibration's frames are then not asked.
+// docs/gpu-backend-one-application-plan.md, units 22 to 28, 29b, 30a, 30b, 30c, 30d, 30e, 30h, 31a, 31b, 31c,
+// 31e, 31f and 31h.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -440,6 +466,8 @@
 #include "src/apps/hstream-cli/StitcherOnePassConfig.h"
 #include "src/apps/hstream-cli/amd_sides/BenchmarkLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/CameraRoles.h"
+#include "src/apps/hstream-cli/amd_sides/LaunchForms.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
@@ -647,7 +675,7 @@ constexpr char kPlaybackRotation[] = "stitch-rotate-degrees";
 // What a line that calibrates may hold beside those (unit 30a): two flags, which both tables take bare, and
 // two values, which both take as text. `--stitching-calibration-with-ice-mask` makes the rink mask of the
 // panorama alone, and the launcher's parser takes it only with the stage's flag; `--force-reconfigure`
-// calibrates whatever the game holds (its letter is not taken: a line's letters are the three below);
+// calibrates whatever the game holds, and so does its letter, `-f`, as a word of its own (unit 31h);
 // `--stitch-frame-time` names the solve's reference, which the application reads as a time before it
 // claims anything and the launcher hands to its reservation; `--clean-expected-invalidation-id` names the
 // owner a pending calibration has to have.
@@ -691,6 +719,12 @@ constexpr char kPreviewPace[] = "render-realtime";
 // (CalibrationLaunch.h, ShowSwitchesAnotherSink). The desktop and the Stitching Experiments dialog say it
 // on every line that has a preview.
 constexpr char kPreviewShow[] = "show";
+// `--show-scaled=RATIO` (unit 31h), the panorama's own window, RATIO times the larger camera's picture and
+// fitted to the panorama's shape: both tables read the ratio with GLib's reader of a decimal number, so
+// every spelling is read alike. It is taken with a ratio above nought on the panorama's line with the render
+// sink, which is how the desktop writes it where it cannot embed a window, beside `--show`; any other line
+// with it is refused by name (LaunchForms.h, ShowScaledLineRefused).
+constexpr char kScaledWindow[] = "show-scaled";
 
 bool PlainNumber(std::string_view text) {
   if (text.empty() || text.size() > 9 || (text.size() > 1 && text[0] == '0'))
@@ -699,9 +733,10 @@ bool PlainNumber(std::string_view text) {
 }
 
 // Whether every word of the line is one of those options or the value of one, in a form both readers take
-// alike: `--name=value`, `--name value`, the stage's flag bare, `-g`, `-s` or `-t` before its value, and
-// `-t=value`, which both readers rewrite alike. Anything else is no such line: another option, a group of
-// letters, a letter with its value attached, a word that stands alone, and `--`, which ends the options.
+// alike: `--name=value`, `--name value`, the stage's flag bare, `-g`, `-s` or `-t` before its value,
+// `-t=value`, which both readers rewrite alike, and `-f`, bare. Anything else is no such line: another
+// option, a group of letters, a letter with its value attached, a word that stands alone, and `--`, which
+// ends the options.
 // A value that stands as a word of its own does not begin with a dash: both tables would take such a word
 // for the value, but a line that holds an option's word in a value's place is not one to open on that
 // (`--label --force-reconfigure`); a value that begins with one is written `--name=value`.
@@ -757,6 +792,8 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
           number = known = true;
       for (const char* scans : hm::application::amd::scan::kScanValues)
         known = known || name == scans;
+      // The panorama's own window, scaled (unit 31h): a ratio, in any spelling.
+      known = known || name == kScaledWindow;
       if (!known)
         return false;
       if (number) {
@@ -774,6 +811,9 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
         if (!hm::application::amd::turned::ReadRotationOption(text) || ++rotations > 1)
           return false;
       }
+    } else if (word == "-f") {
+      // The forced calibration's letter (unit 31h): a flag to both tables, with no value behind it.
+      continue;
     } else if (word == "-g") {
       name = "game-id";
     } else if (word == "-s") {
@@ -797,6 +837,29 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
       return false;
   }
   return games == 1 && sinks == 1 && sources == 1;
+}
+
+// How the two option tables take a long option of a playback's line, by its name without the dashes: bare,
+// with a value, or with a number both have to read alike. It says what the tables above say, as
+// IsAPlaybackLine reads them, for the reading that names a line's remaining forms (LaunchForms.h,
+// LineFormRefused): a word this does not know is no word of a line to that reading, which then names
+// nothing of it, so a word a unit gives IsAPlaybackLine and not this is refused as it was before.
+hm::application::amd::forms::Takes KindOf(std::string_view name) {
+  using hm::application::amd::forms::Takes;
+  const auto among = [&](const auto& names) {
+    return std::any_of(std::begin(names), std::end(names), [&](const char* known) { return name == known; });
+  };
+  if (name == kPlaybackStage || name == "benchmark-stitching-only" || name == kPreviewPace || name == kPreviewShow ||
+      among(kProgressFlags) || among(kCalibrationFlags) || among(hm::application::amd::kRecordingFlags) ||
+      name == hm::application::amd::kDetectionBenchmarkFlag || name == hm::application::amd::scan::kMaterializationFlag)
+    return Takes::kBare;
+  if (name == kPreviewWindow || among(kProgressNumbers) || among(hm::application::amd::scan::kScanNumbers))
+    return Takes::kNumber;
+  if (name == kPlaybackRotation || name == kScaledWindow || among(kPlaybackValues) || among(kPreviewValues) ||
+      among(kCalibrationValues) || among(hm::application::amd::kRecordingValues) ||
+      among(hm::application::amd::scan::kScanValues))
+    return Takes::kValue;
+  return Takes::kNoWord;
 }
 
 // Whether the line asks for the stitching benchmark, the application's `--benchmark-stitching-only`: a bare
@@ -877,6 +940,14 @@ std::optional<std::string> CompleteWithoutOwner(const hm::application::amd::Prog
 // takes `ds_hockey_app_config.yaml` of the configuration's directory (hm::baseline_config::resolve_root),
 // which HM_CONFIG_ROOT can name; the application takes `configs/ds_hockey_app_config.yaml` of its runtime
 // root (PipelineApp.cpp). In a tree as it is built or installed the two are one file.
+// The rule differs with the variable and without it (unit 31h, LaunchForms.h). A root the variable names is
+// a directory somebody chose: the launcher reads the structural file from it, and with it everything the
+// file refers to by a relative name, where the application reads those from beside its own file. So a named
+// root is held to be the application's own directory, by the directory's identity: a link to the program's
+// file from another directory is the same file and another launch. A root nothing names is found from the
+// program's own place, by the files: what is found there in a tree as it is built can be a view of the tree
+// made of links (a test's runfiles), in which every link stands for the program's own file. There the
+// file's identity is asked alone, and one file under two directories is one launch.
 bool OneStructuralFile() {
   const auto launchers = hm::baseline_config::resolve_root();
   if (!launchers.ok())
@@ -884,9 +955,12 @@ bool OneStructuralFile() {
   const auto runtime = hm::pipeline_internal::select_runtime_paths(
       hm::pipeline_internal::running_executable_path(nullptr).value_or(std::filesystem::path()),
       std::filesystem::current_path());
+  const std::filesystem::path theirs = *launchers / "ds_hockey_app_config.yaml";
+  const std::filesystem::path ours = runtime.root / "configs" / "ds_hockey_app_config.yaml";
+  if (const char* named = std::getenv("HM_CONFIG_ROOT"); named && *named)
+    return hm::application::amd::forms::StructuralFileIsOneInOneDirectory(theirs, ours);
   std::error_code failed;
-  const bool same = std::filesystem::equivalent(
-      *launchers / "ds_hockey_app_config.yaml", runtime.root / "configs" / "ds_hockey_app_config.yaml", failed);
+  const bool same = std::filesystem::equivalent(theirs, ours, failed);
   return same && !failed;
 }
 
@@ -912,26 +986,57 @@ std::optional<std::string> PreviewNotPrepared(const hm::program::AmdPipelineOpti
   return std::nullopt;
 }
 
+// What the start-up says of a playback's line it has read: nothing where the line goes on; the words of a
+// thing the application does not do yet; or a form of a line that the application does not take and no unit
+// opens, which is said in the second form of words, with what to write instead (Refusal.h, LaunchForms.h).
+// Made of either, so that a question's answer is returned as the question gives it.
+struct Said {
+  std::string unsupported;
+  std::optional<hm::application::amd::forms::NotTaken> not_taken;
+  Said(std::string words) : unsupported(std::move(words)) {}
+  Said(const char* words) : unsupported(words) {}
+  Said(hm::application::amd::forms::NotTaken form) : not_taken(std::move(form)) {}
+  bool GoesOn() const {
+    return unsupported.empty() && !not_taken;
+  }
+};
+
 // What the start-up makes of a launch that may be a playback the application plays on AMD: nothing where
-// the line is none, so that it is refused as any other launch is; else the words it is refused with, which
-// are empty where it goes on. The two playbacks are the stitched panorama alone (unit 24: the line has the
+// the line is none, so that it is refused as any other launch is; else what it says of the line, which goes
+// on where that is nothing. The two playbacks are the stitched panorama alone (unit 24: the line has the
 // stage's flag) and Program (unit 25: it has not). Program is played into the sink that discards, or
 // into its archives (unit 26).
-std::optional<std::string> Playback(
-    int argc,
-    char* argv[],
-    const absl::StatusOr<hm::program::AmdPipelineOptions>& read) {
+std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::program::AmdPipelineOptions>& read) {
   if (!IsAPlaybackLine(argc, argv))
     return std::nullopt;
+  // A configuration root the environment names that is not the application's own directory (unit 31h),
+  // asked first: a structural file the line names is held to the root just below, so under such a root
+  // every line that names the program's own file, as the desktop's does, would be told that it names a file
+  // of its own. The desktop always names the root to its runner (HStreamWindow.cpp), and computes it apart
+  // from the file: in an installation both are one directory; in a build tree the root is the directory the
+  // baseline is found in first, usually a link to the source tree's, which is one directory; where it is a
+  // directory of links (the desktop's runfiles) it is another, and the line is refused by the variable's name.
+  if (const char* root = std::getenv("HM_CONFIG_ROOT"); root && *root && !OneStructuralFile())
+    return hm::application::amd::forms::AnotherRootsStructuralFile();
   // A structural file the line names is the one the launch reads anyway, or the line is refused by name:
   // another file, and two files, which the launcher's parser turns down (RecordingLaunch.h).
   if (const auto file =
           hm::application::amd::StructuralFileNotRead(hm::application::amd::StructuralFilesNamed(argc, argv)))
     return *file;
+  // And it is named by a name the application reads as YAML (unit 31h): the application takes a name that
+  // ends in neither `.yaml` nor `.yml` for a text file of the sample application's.
+  if (const auto name = hm::application::amd::forms::StructuralFileNameIsNoYaml(
+          hm::application::amd::StructuralFilesNamed(argc, argv)))
+    return *name;
   // A stitched playback under a window (unit 29b): what such a line may not hold is refused by its name,
   // from the line's own words, before the launcher's reading, which turns some of these lines down.
   if (const auto refused = hm::application::amd::StitchedPreviewLineRefused(argc, argv))
     return *refused;
+  // The panorama's own window, scaled (unit 31h): asked of the line's own words as well, because the
+  // launcher's parser turns the option down on a line that is not the panorama's. What goes on is the
+  // panorama's line with the render sink and a ratio above nought.
+  if (const auto scaled = hm::application::amd::forms::ShowScaledLineRefused(argc, argv))
+    return *scaled;
   if (!read.ok())
     return std::nullopt;
   // A detection benchmark's line is read from here on as the stitched playback's, which is the stage the
@@ -965,10 +1070,21 @@ std::optional<std::string> Playback(
   // And the line that only retains the frames a scan selected (unit 31f, ScanLaunch.h): the panorama's line
   // of a calibration under its owner, with the materialization's flag, in that line's own words.
   const bool materializes = hm::application::amd::scan::IsAMaterializationsLine(argc, argv, launch);
+  // The sink that discards beside archives (unit 31h): it adds nothing to such a launch, and the sets a
+  // line may name are closed, so the set is named with what to write. A scan's line and a materialization's
+  // name their one sink by their own rules.
+  if (!of_a_scan && !launch.materialize_selected_frames)
+    if (const auto set = hm::application::amd::forms::SinkSetRefused(launch.sinks, launch.calibration_only))
+      return *set;
   // A window, the desktop's channels and the pace are a preview's: the launcher's parser takes none of them
   // without the render sink. The four options of a line that calibrates are read below (unit 30a).
   if ((!discards && !archives && !alone) || (launch.materialize_selected_frames && !materializes) ||
-      (of_a_scan && !scans) || launch.benchmark_stitching || launch.benchmark_detection || launch.show_scale)
+      (of_a_scan && !scans) || launch.benchmark_stitching || launch.benchmark_detection)
+    return std::nullopt;
+  // The stitching benchmark without a time limit is no line (unit 31h): the application's own test of a
+  // benchmark's line ends such a launch once its diagnostics are started. It is named where a line's
+  // remaining forms are, with the detection benchmark's, which the launcher's parser turns down.
+  if (AsksForTheStitchingBenchmark(argc, argv) && !launch.limit)
     return std::nullopt;
   // A replay is required of Program's line alone (RecordingLaunch.h): a stitched playback replays nothing.
   if (launch.require_telemetry_replay && launch.calibration_only)
@@ -980,9 +1096,10 @@ std::optional<std::string> Playback(
   // variable is one both read alike only where `--clean-expected-invalidation-id` names the same owner, as
   // a desktop's line does. A managed run publishes what it wrote and is Program's alone, which publishes
   // its archives or, for the telemetry alone, its database (RecordingLaunch.h reads the run's manifest for
-  // which). Nor is this launch one that names a runner of the launcher's: the launcher says a record of
-  // its own for the shared graph and refuses any other name (program/ProgramRunner.h), and the application
-  // has no runner to choose.
+  // which). A runner of the launcher's that the environment names (HSTREAM_AMD_PROGRAM_RUNNER) chooses
+  // between the launcher's two Program graphs, and the launcher refuses a name that is neither
+  // (program/ProgramRunner.h). The application has one graph: the launch is played whatever the variable
+  // holds, and says one line of it with the start-up's record (unit 31h, LaunchForms.h).
   // A scan's line is asked for neither variable (unit 31f): a scan belongs to no calibration run, and the
   // application takes the calibration's three variables out of its environment before anything reads them,
   // as the launcher's scan does (ScanLaunch.h, kCalibrationVariables). Its game is read as with none of the
@@ -1004,11 +1121,10 @@ std::optional<std::string> Playback(
   if (hm::application::amd::ReadLayoutFrameVariable() &&
       (AsksForTheStitchingBenchmark(argc, argv) || read->benchmark_detection || scans || materializes))
     return std::nullopt;
-  if (const auto runner = hm::program::StreamingRunnerRequested(std::getenv(hm::program::kProgramRunnerVariable));
-      !runner.ok() || *runner)
-    return std::nullopt;
   // What the line leaves out. The start is `playback.start_seconds` of the launch's configuration for
-  // both readers and a limit is none for both; the structural file has to be one file for both.
+  // both readers and a limit is none for both; the structural file has to be one file for both. A root the
+  // environment names was asked above; where nothing names the root and the two files differ, the launch is
+  // no line.
   if (!OneStructuralFile())
     return std::nullopt;
   // The game: a directory whose settings, where it has any, read. One without settings is a new game.
@@ -1063,8 +1179,9 @@ std::optional<std::string> Playback(
     return *switched;
   // `--show` (unit 30e): the application switches on every sink of a render type for it, and the line has
   // `RENDER` among its sinks, or the launcher's parser turned it down. Refused where the word would switch
-  // on a sink the line does not name.
-  if (SaysShow(argc, argv))
+  // on a sink the line does not name. A scaled window above nought (unit 31h) switches them on as the word
+  // does, and the desktop writes both.
+  if (SaysShow(argc, argv) || launch.show_scale)
     if (const auto another = hm::application::amd::ShowSwitchesAnotherSink(*resolved))
       return *another;
   // The sample application's timed remake of its pipeline: refused on every line, whichever layer names it.
@@ -1072,6 +1189,31 @@ std::optional<std::string> Playback(
   // timer to nought.
   if (const auto remade = hm::application::amd::PipelineMadeAgainOnATimer(*resolved, benchmark, scans || materializes))
     return *remade;
+  // What the application ends a launch for itself, once it has started or holds the game (unit 31h,
+  // LaunchForms.h), asked here of the launch as it resolves, in the words of the program that says each: a
+  // configuration that is not completed; a memory profile that is none; two tiles with another batch size;
+  // the video converter by an option; the launch's times, as the launcher's main asks them of every line
+  // but a scan's and a detection benchmark's and as the application reads them; on Program's line the sample
+  // application's tiled display, which the application switches off itself on every other; and the
+  // stitcher's own preview sink, which only a layer below the line can ask for.
+  {
+    namespace forms = hm::application::amd::forms;
+    if (const auto incomplete = forms::ConfigurationNotCompleted(*resolved))
+      return *incomplete;
+    if (const auto profile = forms::MemoryProfileIsNone(*resolved))
+      return *profile;
+    if (const auto tiles = forms::TilesWithAnotherBatch(*resolved))
+      return *tiles;
+    if (const auto converter = forms::ConverterByAnOption(*resolved))
+      return *converter;
+    if (const auto times = forms::PlaybackTimesRefused(*resolved, launch, !scans && !read->benchmark_detection))
+      return *times;
+    const bool programs = !launch.calibration_only && !benchmark && !scans && !materializes;
+    if (const auto tiled = forms::TiledDisplaySwitchedOn(*resolved, programs))
+      return *tiled;
+    if (const auto sink = forms::StitchersPreviewSinkAsked(*resolved, !launch.preview_windows.empty()))
+      return *sink;
+  }
   // What the line names of the calibration's own (unit 30a). A reference that is no time is the
   // application's own parser's to refuse, after it has started its diagnostics: refused here first. An
   // owner the line names has to be the saved calibration's: both programs fence a calibration by its owner
@@ -1177,6 +1319,11 @@ std::optional<std::string> Playback(
     if (const auto refused = hm::application::amd::scan::ScanNotRun(*resolved))
       return *refused;
   } else if (!launch.calibration_only) {
+    // The cropper's own property maps for its crop and its size (unit 31h, LaunchForms.h): the launcher
+    // reads its crop there and never a size, and the application's cropper would be built of another size
+    // than its sinks take, or not at all.
+    if (const auto maps = hm::application::amd::forms::CropperMapsNamed(*resolved))
+      return *maps;
     // A camera framed by the rink map on a launch that makes its alignment (unit 30b): the map is of the
     // alignment the launch replaces, and no load of it succeeds behind the solve (RinkFramingLaunch.h).
     if (seen->solves)
@@ -1212,6 +1359,12 @@ std::optional<std::string> Playback(
     // every line once the game is claimed, and ends the launch where one does not read.
     return *unread;
   }
+  // The output's rink map by settings that do not resolve, on a line that is not Program's (unit 31h): the
+  // launcher resolves them for Program alone, where Program's line is asked in the launcher's words; the
+  // application resolves them for every graph that is no pass of a mask, once the graph is made.
+  if (scans || launch.calibration_only)
+    if (const auto map = hm::application::amd::forms::RinkMapSettingsOfAnotherLine(*resolved))
+      return *map;
   // A stitched playback under a window (unit 29b): its render sink is the stitched monitor, and what the
   // render sink's own section may not name is what Program's preview may not.
   if (renders && launch.calibration_only)
@@ -1302,10 +1455,28 @@ std::optional<std::string> Playback(
   if (const auto kept =
           hm::application::amd::OutputsOnAGraphTheCalibrationKeeps(*resolved, calibrating, *seen, renders || archives))
     return *kept;
+  // Whether the application keeps the camera roles the game saves (unit 31h, CameraRoles.h). Where it would
+  // find the cameras again once it holds the game, the lines that read saved cameras and prepare none are
+  // refused by the game's name: a detection benchmark, a player scan and a materialization. Every other
+  // line goes on, the stitching benchmark among them, which gathers its cameras without a writer.
+  const auto cameras = hm::application::amd::cameras::SeeSavedRoles(*resolved, launch.force_reconfigure);
+  if (!cameras.ok())
+    return std::string(line_is) + " whose recordings cannot be listed: " + std::string(cameras.status().message());
+  if (read->benchmark_detection || scans || materializes) {
+    using hm::application::amd::cameras::Reader;
+    const Reader reader = read->benchmark_detection ? Reader::kDetectionBenchmark
+        : scans                                     ? Reader::kPlayerScan
+                                                    : Reader::kMaterialization;
+    if (const auto found = hm::application::amd::cameras::ReadsCamerasFoundAgain(*cameras, launch.game, reader))
+      return *found;
+  }
   // Where the calibration's frames are in the recording, for a game whose cameras are saved: the one
-  // question that opens the recording's chapters, so the last of them.
-  if (const auto outside = hm::application::amd::CalibrationFrameOutsideRecording(*resolved, calibrating, *seen))
-    return *outside;
+  // question that opens the recording's chapters, so the last of them. It counts the frames behind the saved
+  // offsets, so it is not asked where the cameras are found again: the launch then synchronizes them anew,
+  // as it does for other source starts.
+  if (!cameras->found_again)
+    if (const auto outside = hm::application::amd::CalibrationFrameOutsideRecording(*resolved, calibrating, *seen))
+      return *outside;
   // A preview: the process's environment as the launcher reads it before it starts GStreamer.
   if (renders)
     if (const auto unprepared = PreviewNotPrepared(launch))
@@ -1320,10 +1491,7 @@ std::optional<std::string> Playback(
 // the stitching library's readers, and one that throws where it has no status to give (a file system's
 // call, a parser) would end the process with no refusal said. Whatever is thrown before the game is claimed
 // is a refusal by name, with the refusal's status.
-std::optional<std::string> PlaybackRead(
-    int argc,
-    char* argv[],
-    const absl::StatusOr<hm::program::AmdPipelineOptions>& read) {
+std::optional<Said> PlaybackRead(int argc, char* argv[], const absl::StatusOr<hm::program::AmdPipelineOptions>& read) {
   try {
     return Playback(argc, argv, read);
   } catch (const std::exception& error) {
@@ -1385,6 +1553,9 @@ void hm::application::amd::SayStartUpRecord() {
     g_printerr("AMD runtime: %s. `make perf-rocm` prepares the private builds.\n", note.c_str());
   if (record.va_driver)
     g_printerr("AMD session: %s.\n", record.va_driver->c_str());
+  // A launch under the launcher's runner variable is told that the variable chooses nothing here (unit 31h).
+  if (record.runner)
+    g_printerr("%s\n", record.runner->c_str());
 }
 
 const char* hm::application::BackendName() {
@@ -1431,20 +1602,38 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
     } else if (const auto playback = PlaybackRead(argc, argv, options)) {
       // A playback of a saved game into a sink that discards, the stitched panorama's or Program's: it goes
       // on, or is refused by name for what the application would have to do first or does not do yet.
-      if (playback->empty()) {
+      if (playback->GoesOn()) {
         // The application asks for its converter by the saved name: from here the build's one converter
         // serves both names.
         hm::deepstream::UseOneVideoConverter();
         if (options->sinks.count("RENDER"))
           PrepareThePreview(*options);
+        // The launcher's runner variable chooses between the launcher's two Program graphs. This program has
+        // one: the launch is played, and the record keeps the line that says so (unit 31h, LaunchForms.h).
+        record.runner = amd::forms::RunnerVariableSaid(std::getenv(hm::program::kProgramRunnerVariable));
         return std::nullopt;
       }
-      amd::SayUnsupported("hm::application::StartUp", playback->c_str());
+      // A form of a line that the application does not take is said in the second form of words, with what
+      // to write instead (unit 31h); anything else as a thing the application does not do yet.
+      if (playback->not_taken)
+        amd::SayNotTaken(
+            "hm::application::StartUp", playback->not_taken->what.c_str(), playback->not_taken->write.c_str());
+      else
+        amd::SayUnsupported("hm::application::StartUp", playback->unsupported.c_str());
       return amd::kRefusedLaunch;
     }
   } else {
     // The decode benchmark ends here, as it ends in the launcher's main (BenchmarkLaunch.h, unit 31c).
     return amd::FinishDecodeBenchmark(argc, argv, record.va_plugin);
+  }
+  // A line the start-up reads no playback of. Where a word of it is a form that the application does not
+  // take and no unit opens, the line is refused by that form's name, with what to write instead (unit 31h,
+  // LaunchForms.h: a word of the launcher's own or of the NVIDIA application's, a letter one table does not
+  // have, what the two tables do not read alike, a benchmark without a time limit). Any other is a launch
+  // nobody plays yet, refused by its words.
+  if (const auto form = amd::forms::LineFormRefused(argc, argv, KindOf)) {
+    amd::SayNotTaken("hm::application::StartUp", form->what.c_str(), form->write.c_str());
+    return amd::kRefusedLaunch;
   }
   std::string asked;
   for (int index = 1; index < argc; ++index)

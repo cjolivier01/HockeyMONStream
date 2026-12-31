@@ -25,6 +25,7 @@ using hm::application::amd::forms::NotTaken;
 using hm::application::amd::forms::NotTakenText;
 using hm::application::amd::forms::RinkMapSettingsOfAnotherLine;
 using hm::application::amd::forms::RunnerVariableSaid;
+using hm::application::amd::forms::ShowScaledLineRefused;
 using hm::application::amd::forms::ShowScaledRefused;
 using hm::application::amd::forms::SinkSetRefused;
 using hm::application::amd::forms::StitchersPreviewSinkAsked;
@@ -619,6 +620,65 @@ void TestTheScaledWindow() {
         said == row.words,
         "a window scaled by " + std::to_string(row.ratio) + (row.calibration_only ? ", the panorama's line" : "") +
             (row.renders ? ", the render sink" : "") + ": " + said);
+  }
+  // The same of a line's own words, which the start-up asks before it looks at the launcher's reading: the
+  // stage is the stage's flag, the render sink is among the line's sinks, and the ratio is read with the C
+  // library, behind its `=` or as the next word.
+  struct Spelled {
+    std::vector<std::string> words;
+    const char* said;
+  };
+  const std::string stage = "--stitching-calibration-only";
+  for (const Spelled& line : {
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled=0.5"}, "(nothing)"},
+           Spelled{{"-g", "game", "--enable-sinks", "RENDER", stage, "--show-scaled", "0.5"}, "(nothing)"},
+           Spelled{{"--show-scaled=2", stage, "--enable-sinks=FAKE,RENDER"}, "(nothing)"},
+           Spelled{{"--show-scaled=1e-1", stage, "--enable-sinks=RENDER"}, "(nothing)"},
+           // A line without the option says nothing of it, whatever else it holds.
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage}, "(nothing)"},
+           Spelled{{"-g", "game", "--enable-sinks=FAKE"}, "(nothing)"},
+           Spelled{{"--show", "--enable-sinks=RENDER"}, "(nothing)"},
+           Spelled{{}, "(nothing)"},
+           // The option's word inside another word is not the option.
+           Spelled{{"--label=--show-scaled=0", "--enable-sinks=RENDER"}, "(nothing)"},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled=0"}, nought},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled=0.0"}, nought},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled", "0"}, nought},
+           Spelled{{"-g", "game", "--enable-sinks=FAKE", "--show-scaled=0"}, nought},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled=-1"}, no_ratio},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled", "-0.5"}, no_ratio},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled=half"}, no_ratio},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled=0.5x"}, no_ratio},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled="}, no_ratio},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled"}, no_ratio},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled=inf"}, no_ratio},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled=nan"}, no_ratio},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", stage, "--show-scaled=1e999"}, no_ratio},
+           Spelled{{"-g", "game", "--enable-sinks=RENDER", "--show-scaled=0.5"}, another},
+           Spelled{{"-g", "game", "--enable-sinks=FAKE", "--show-scaled=0.5"}, another},
+           // The benchmark's flag is not the stage's, and a flag that is given a value is no flag.
+           Spelled{{"--benchmark-stitching-only", "--enable-sinks=FAKE", "--show-scaled=0.5"}, another},
+           Spelled{{"--stitching-calibration-only=1", "--enable-sinks=RENDER", "--show-scaled=0.5"}, another},
+           Spelled{{"-g", "game", "--enable-sinks=FAKE", stage, "--show-scaled=0.5"}, no_sink},
+           Spelled{{"-g", "game", stage, "--show-scaled=0.5"}, no_sink},
+           Spelled{{"-g", "game", "--enable-sinks=RENDERED,FAKE", stage, "--show-scaled=0.5"}, no_sink},
+           // Of an option that stands twice the last is read.
+           Spelled{{"--enable-sinks=RENDER", "--enable-sinks=FAKE", stage, "--show-scaled=0.5"}, no_sink},
+           Spelled{{"--enable-sinks=FAKE", "--enable-sinks=RENDER", stage, "--show-scaled=0.5"}, "(nothing)"},
+           Spelled{{"--enable-sinks=RENDER", stage, "--show-scaled=0", "--show-scaled=0.5"}, "(nothing)"},
+           Spelled{{"--enable-sinks=RENDER", stage, "--show-scaled=0.5", "--show-scaled=0"}, nought},
+       }) {
+    std::vector<std::string> words = line.words;
+    words.insert(words.begin(), "hstream-cli-one");
+    std::vector<char*> pointers;
+    for (std::string& word : words)
+      pointers.push_back(word.data());
+    pointers.push_back(nullptr);
+    const std::string said = Said(ShowScaledLineRefused(static_cast<int>(words.size()), pointers.data()));
+    std::string spelled;
+    for (const std::string& word : line.words)
+      spelled += (spelled.empty() ? "" : " ") + word;
+    Expect(said == line.said, "the scaled window of the line \"" + spelled + "\": " + said);
   }
 }
 

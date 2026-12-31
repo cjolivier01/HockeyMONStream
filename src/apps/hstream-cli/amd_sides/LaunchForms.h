@@ -60,10 +60,13 @@
 // A SET OF SINKS (SinkSetRefused): the sink that discards beside archives, with a preview or without. The
 // sink adds nothing there, and the sets a line may name are closed.
 //
-// A SCALED WINDOW (ShowScaledRefused): `--show-scaled=R` is the panorama's own window, R times a base size.
-// It is taken with R above nought on the panorama's line with the render sink, which is how the desktop
-// writes it where it cannot embed a window. R of nought, which the launcher reads as no picture, and the
-// option on any other line are named.
+// A SCALED WINDOW (ShowScaledRefused, and ShowScaledLineRefused for a line's own words): `--show-scaled=R`
+// is the panorama's own window, R times the larger camera's picture and fitted to the panorama's shape, as
+// the application's configurator writes the render sink's size for it and as the launcher sizes its own. It
+// is taken with R above nought on the panorama's line with the render sink, which is how the desktop writes
+// it where it embeds no window; the stitched monitor then has that size (ArchiveLaunch.h). R of nought,
+// which the launcher reads as no picture, a ratio that is no number above nought, and the option on any
+// other line are named.
 //
 // WHAT THE SETTINGS NAME, asked of the launch as it resolves, before the game is claimed:
 //
@@ -110,12 +113,15 @@
 //   NVIDIA's tiler, and at 3 another graph than the one a launch of this program has played. On every other
 //   line the application switches it off itself.
 //
-// THE STRUCTURAL FILE, twice more. The file a line that names none is given has to be one file IN ONE
-// DIRECTORY for the two readers (StructuralFileIsOneInOneDirectory): a structural file's relative
-// references are read from beside it, so a link to the bundled file from another directory, which
-// HM_CONFIG_ROOT can name, is the same file and another launch. And a file a line names is held to a name
-// the application reads as YAML (StructuralFileNameIsNoYaml): the application takes a name that ends in
-// neither `.yaml` nor `.yml` for a text file of the sample application's.
+// THE STRUCTURAL FILE, twice more. Where HM_CONFIG_ROOT names the configuration's directory, the file a
+// line that names none is given has to be one file IN ONE DIRECTORY for the two readers
+// (StructuralFileIsOneInOneDirectory): a structural file's relative references are read from beside it, so a
+// link to the bundled file from another directory is the same file and another launch. Where nothing names
+// the directory it is found beside the program, in a tree as it is built or installed, whose own views
+// hold links for the files (a test's runfiles): there the file's identity is asked alone, as before. And a
+// file a line names is held to a name the application reads as YAML (StructuralFileNameIsNoYaml): the
+// application takes a name that ends in neither `.yaml` nor `.yml` for a text file of the sample
+// application's.
 // docs/gpu-backend-one-application-plan.md, unit 31h.
 namespace hm::application::amd::forms {
 
@@ -152,6 +158,13 @@ std::optional<NotTaken> SinkSetRefused(const std::set<std::string>& sinks, bool 
 // panorama's line (`calibration_only`) with the render sink (`renders`).
 std::optional<NotTaken> ShowScaledRefused(double ratio, bool calibration_only, bool renders);
 
+// The same, asked of a line's own words: the start-up asks it before it looks at the launcher's reading,
+// because the launcher's parser turns the option down on a line that is not the panorama's. Nothing for a
+// line without the option. The ratio is read as both option tables read it, with the C library, and one
+// that is no number is no ratio; the stage is the stage's flag, and the render sink is `RENDER` among the
+// line's sinks.
+std::optional<NotTaken> ShowScaledLineRefused(int argc, char* argv[]);
+
 // The cropper's own property map that a layer of the launch names for its crop or its size, or nothing.
 std::optional<NotTaken> CropperMapsNamed(const ProgramLaunch& launch);
 
@@ -175,7 +188,8 @@ NotTaken AnotherRootsStructuralFile();
 
 // Whether the structural file the launcher reads for a line that names none (`launchers`) and the one the
 // application reads (`applications`) are one file in one directory: the same file by its identity, and
-// the two directories the same by theirs. False where either cannot be asked.
+// the two directories the same by theirs. False where either cannot be asked. The start-up asks it where
+// HM_CONFIG_ROOT names the launcher's directory.
 bool StructuralFileIsOneInOneDirectory(
     const std::filesystem::path& launchers,
     const std::filesystem::path& applications);
