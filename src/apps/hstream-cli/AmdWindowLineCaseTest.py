@@ -256,6 +256,33 @@ def main():
                         expect(False, "a line without %s is played" % what)
             finally:
                 setattr(builder, name, kept)
+        # The scoreboard layout's variable, which the window sets for every native launch and the cases' lines
+        # leave out. With it at a directory the line is played in both roles (unit 30d). At a value that is no
+        # absolute path of a directory the launcher plays the line and the application refuses it by name,
+        # which no case expects of that line.
+        frames = scratch / "layout-frames"
+        frames.mkdir()
+        made = builder.environment
+        for value, kept_by_the_application in ((str(frames), True), ("layout-frames", False)):
+            builder.environment = lambda *given, made=made, value=value, **named: dict(
+                made(*given, **named), HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR=value)
+            try:
+                accepted("nothing", False, "the launcher's role with the layout's variable at %s" % value)
+                if kept_by_the_application:
+                    accepted("nothing", True, "the one application's role with the layout's variable at a directory")
+                    continue
+                try:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        play("nothing", True)
+                except AssertionError as error:
+                    expect("the status" in str(error) or "the line was refused" in str(error),
+                           "a line with the layout's variable at no directory is refused in the application's role: "
+                           "%s" % str(error)[:300])
+                else:
+                    expect(False, "a line with the layout's variable at no directory is played in the "
+                                  "application's role")
+            finally:
+                builder.environment = made
         # What the finalizer of a managed run does wrong.
         for fault, case, named in (
                 ("receipt_state", "default_play", ("the receipt",)),

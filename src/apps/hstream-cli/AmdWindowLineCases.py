@@ -46,7 +46,7 @@ says (ANSWERS).
 
 What a case's line leaves out of the window's is the list's (WindowLine.HELD_BACK): `--show` and the one key
 of the stitched preview's group that is a setting of the calibration's, both open since unit 30e, and the
-variable of the scoreboard layout's frame, which the start-up refuses until unit 30d. On the stitched line the
+variable of the scoreboard layout's frame, which a line that plays keeps since unit 30d. On the stitched line the
 reference's word (`--stitch-frame-time`) is left out too, where the game's reference is not the baseline's:
 unit 30b opens it under the stitched monitor, and without it the launch's reference is the game's own, which
 is the same time. The cases were played so; the window's whole line is a change of its own. No case is a

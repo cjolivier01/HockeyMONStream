@@ -128,8 +128,7 @@ WORDS = [
     Word("--options=hstream_ui.job.capture_telemetry=%1", 1, "always", OPEN, "kOpenPlaybackSettings (unit 26)",
          "hstream_ui.job.capture_telemetry"),
     Word("--options=rink.scoreboard.scoreboard_scale=%1", 1, "the scoreboard's scale was moved", PLAYED,
-         "named; a board in use is refused beside a preview and into the sink that discards: unit 30d",
-         "rink.scoreboard.scoreboard_scale"),
+         "named; a board in use: unit 30d", "rink.scoreboard.scoreboard_scale"),
     Word("--options=rink.scoreboard.%1=%2", 1, "a flip of the scoreboard was moved", PLAYED,
          "named; a board in use: unit 30d"),
     Word("--options=rink.scoreboard.position=", 1, "the scoreboard's position is not the saved one", PLAYED,
@@ -418,8 +417,10 @@ VARIABLES = [
              "unit 24; no case is a desktop, and none sets it"),
     Variable("HSTREAM_GAME_OPERATION_TOKEN", 1, 0, "always: the desktop's own claim of the game", PLAYED,
              "unit 24; no case is a desktop, and none sets it"),
-    Variable("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", 1, 1, "every launch of the native runner", REFUSED,
-             "unit 30d"),
+    Variable("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", 1, 1, "every launch of the native runner", PLAYED,
+             "unit 30d, where its value is an absolute path of a directory, as the window's is: a pause of the "
+             "process then pauses the pipeline and keeps the picture for the layout's editor; the cases' lines "
+             "leave it out"),
 ]
 # What two more functions of the window do to that environment for the native runner, and what the desktop's
 # own main gives every process it starts.
@@ -473,9 +474,9 @@ RUNTIME_PREPENDS = ["GST_PLUGIN_PATH", "LD_LIBRARY_PATH", "LD_LIBRARY_PATH"]
 RUNTIME_CACHE = "HSTREAM_RUNTIME_CACHE_DIR"
 
 # What the cases' lines leave out of a line the window writes, and the unit each is. `--show` and the group's
-# key are open since unit 30e; the layout's variable is refused until unit 30d. The cases were played without
-# the three, and stay so until the window's whole line is played, which is a change of its own. Each is a
-# word, a key of the constant group, or a variable.
+# key are open since unit 30e, and the layout's variable is kept on a line that plays since unit 30d. The
+# cases were played without the three, and stay so until the window's whole line is played, which is a change
+# of its own. Each is a word, a key of the constant group, or a variable.
 HELD_BACK = {
     "--show": "unit 30e",
     GROUPS_CALIBRATION_KEY: "unit 30e",

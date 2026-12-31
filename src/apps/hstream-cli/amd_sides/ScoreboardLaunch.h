@@ -1,0 +1,241 @@
+#pragma once
+
+#include <optional>
+#include <string>
+
+#include "absl/status/statusor.h"
+#include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
+
+// What the AMD start-up reads of a launch's scoreboard before the application claims its game. Nothing here
+// writes anything, takes a lock or starts a program.
+//
+// A scoreboard asks no seam: the application's own lines give the shared cropper and stitcher what they
+// need, and the cropper opens the selector itself, at the first picture of a launch that draws or reads a
+// board without corners and when a running game asks for it. What is the start-up's is the rule of units 24
+// to 30a: a launch that would end behind the claim for something its own settings and environment show is
+// refused before it. For a scoreboard that is a launch that would end at its first picture:
+// - a layout in use on a game without corners with nobody to ask (`HM_NO_SCOREBOARD=1`, or a detached run,
+//   `HSTREAM_PROGRAM_BATCH=1`): the cropper ends that run where it would ask, in its own sentence;
+// - a page the selector cannot serve: a bind host it turns down (`HM_SCOREBOARD_BIND_HOST`, with
+//   `HM_SCOREBOARD_ALLOW_REMOTE` and `HM_SCOREBOARD_PUBLIC_HOST`), in the selector's sentences.
+// Everything else of a selection is played: an attended launch opens the page; with nobody to ask and no
+// layout the cropper saves the four zeros that switch the scoreboard off (`HM_NO_SCOREBOARD=1`) or asks
+// nobody and saves nothing (a detached run). One page is not played yet and stays refused by name: the page
+// behind a calibration where the launch writes an archive or shows a preview. Behind a calibration the
+// page is played into the sink that discards.
+//
+// The cropper's and the selector's tests are written here a second time. The selector's stand, each once,
+// in ScoreboardSelector.cpp: kSelectorFirstPictureStatements names them, and amd_scoreboard_launch_test
+// holds each to standing once there, so that a change of a listed statement, here or there, is seen; a
+// statement added beside one is not: the list holds what it names. The cropper's
+// (PlayCropperPriv::EnsureScoreboardPerspectiveConfigured, where a picture has no corners: the two
+// variables, each at exactly `1`; a run that has a reader ends there in the cropper's sentence; a detached
+// run asks nobody; then the selector is asked) are held by no test: the cropper's package gives a test of
+// another package no source to read. A change of those statements of the cropper is made here in the same
+// change, and the scoreboard's cases show the cropper's own answer by a launch.
+//
+// The picture a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`): with the
+// variable the application pauses its pipeline at a pause of the process and keeps the board of the frame
+// its preview presents. A launch is opened with it where its value is an absolute path of a directory, on a
+// line the start-up sees play; a launch it sees calibrate or turn the saved output keeps the refusal, and
+// so does any other value, though the application takes one that does not begin with `/` for no request at
+// all.
+//
+// The directory the readings' timeline is written to is the configurator's to resolve once the game is
+// claimed, for a launch that reads a board and for one the editor may give a layout: it is asked here first,
+// with the configurator's own two functions.
+//
+// The board's own camera stays refused on every line of Program's until the unit that plays it; the
+// panorama's line, which draws and reads no board, is opened with the camera's switch on.
+// docs/gpu-backend-one-application-plan.md, unit 30d.
+namespace hm::application::amd {
+
+// What a resolved Program launch does with a scoreboard, by the AMD launcher's own resolvers
+// (hm::scoreboard::ResolveReadingSettings, hm::program::ResolveProgramScoreboardConfig for the shared
+// cropper, hm::program::ProgramScoreboardUnselected).
+struct ScoreboardUse {
+  // The board's own camera supplies the picture (`rink.scoreboard.camera.enabled`). Nothing else is read of
+  // such a launch: the camera needs no corners, and the launch is refused whatever else it says of a board.
+  bool camera = false;
+  // A reading layout is in use, whatever the corners.
+  bool read = false;
+  // The launch draws or reads a board, and its cropper finds no corners for it: the cropper asks at its
+  // first picture. The configurator hands the cropper the corners the launch resolves where they are four
+  // points that are not all nought, the game's or a layer's. For anything else, a null and the four zeros
+  // among it, whichever layer it is of, it hands none, and a cropper without corners reads the game's own
+  // file at its first picture: four points there are drawn at, the four zeros there switch the board off,
+  // and a file with neither is asked for. So a launch asks where it resolves no four points that are not
+  // all nought and the game's own file holds none: a null by a layer over a game with corners asks nobody,
+  // and the zeros by a layer over a game without corners ask.
+  bool unselected = false;
+};
+
+// The use of a resolved launch; an error, in the launcher's words, where a resolver refuses its settings:
+// the readings', Program's size, which the board's placement is resolved against, and the board's own.
+absl::StatusOr<ScoreboardUse> ReadScoreboardUse(const ProgramLaunch& launch);
+
+// Whether the game's own file holds corners as the cropper reads them there
+// (PlayCropperPriv::LoadScoreboardPerspectiveFromConfig): `rink.scoreboard.perspective_polygon` a sequence
+// of four, the four zeros among them.
+bool GameHoldsCorners(const ProgramLaunch& launch);
+
+// What the application's configurator reads of the camera's settings on every line, whatever the launch
+// does with a board (Configurator::apply_scoreboard_perspective, for every pipeline that has the cropper's
+// section): `rink.scoreboard.camera` a map whose `enabled` is a scalar, read as a boolean; and, where the
+// layout's variable asks for a paused run's picture (`editor`: PausedLayoutFrame::Requested),
+// `preview_max_dimension` read as a whole number. The two reads stand in no handler there: a value that
+// does not read ends the process with the game claimed. Why such a launch is not opened, as the words of a
+// refusal; nothing where the three read.
+std::optional<std::string> CameraSettingsNotRead(const ProgramLaunch& launch, bool editor);
+
+// The configurator's statements that CameraSettingsNotRead writes a second time, as they stand in
+// configurator.cpp.
+inline constexpr const char* kCameraSettingsStatements[] = {
+    "if (!camera || !camera->IsMap() || !(*camera)[\"enabled\"].IsScalar())",
+    "return absl::InvalidArgumentError(\"Effective baseline is missing rink.scoreboard.camera.enabled\");",
+    "(*camera)[\"preview_max_dimension\"].as<int>();",
+    "if ((*camera)[\"enabled\"].as<bool>()) {",
+};
+
+// The same launch without the corners it has, as a new alignment or a turn of the stitched output leaves
+// it: the configurator retires the corners a game has saved with the output they were chosen on, and the
+// Program that follows asks for them at its first picture. The document is the launch's with the corners'
+// canonical key and the cropper's own taken out, a copy: the launch's own is left as it was.
+absl::StatusOr<ScoreboardUse> ReadScoreboardUseWithoutCorners(const ProgramLaunch& launch);
+hm::config::ProgramConfiguration WithoutCorners(const ProgramLaunch& launch);
+
+// Who answers a selection and where its page is served: the environment as the cropper and the selector
+// read it.
+struct SelectorEnvironment {
+  // `HM_NO_SCOREBOARD` is `1`: nobody is asked at a first picture.
+  bool prompts_disabled = false;
+  // `HSTREAM_PROGRAM_BATCH` is `1`: a detached run.
+  bool detached = false;
+  // `HM_SCOREBOARD_BIND_HOST`, `HM_SCOREBOARD_ALLOW_REMOTE` and `HM_SCOREBOARD_PUBLIC_HOST`, each as it is
+  // set; nothing where it is not.
+  std::optional<std::string> bind_host, allow_remote, public_host;
+};
+SelectorEnvironment ReadSelectorEnvironment();
+
+// What a run does at the first picture of a launch that draws or reads a board at corners nobody has chosen.
+enum class FirstPicture {
+  // The selector's page opens, and the run waits for its operator.
+  kAsks,
+  // Nobody is asked: the four zeros that switch the scoreboard off are saved, and the run plays on.
+  kSavesTheZeros,
+  // Nobody is asked and nothing is saved: a detached run plays on without a scoreboard.
+  kAsksNobody,
+  // The run ends there, with `sentence`: the cropper's or the selector's own.
+  kEnds,
+};
+struct FirstPictureAnswer {
+  FirstPicture does = FirstPicture::kAsks;
+  std::string sentence;
+};
+// `read`: a reading layout is in use.
+FirstPictureAnswer AtTheFirstPicture(bool read, const SelectorEnvironment& environment);
+
+// The selector's statements that AtTheFirstPicture writes a second time, as they stand in
+// ScoreboardSelector.cpp.
+inline constexpr const char* kSelectorFirstPictureStatements[] = {
+    "if (const char* disabled = std::getenv(\"HM_NO_SCOREBOARD\");",
+    "!explicit_request && disabled != nullptr && std::string(disabled) == \"1\") {",
+    "return Save(game_dir, {});",
+    "if (const char* configured = std::getenv(\"HM_SCOREBOARD_BIND_HOST\"); configured != nullptr && *configured "
+    "!= '\\0') {",
+    "if (bind_host != \"127.0.0.1\" && bind_host != \"0.0.0.0\") {",
+    "return absl::InvalidArgumentError(\"HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0\");",
+    "if (bind_host != \"127.0.0.1\") {",
+    "const char* allow = std::getenv(\"HM_SCOREBOARD_ALLOW_REMOTE\");",
+    "if (allow == nullptr || std::string(allow) != \"1\") {",
+    "return absl::PermissionDeniedError(\"Non-loopback scoreboard binding requires "
+    "HM_SCOREBOARD_ALLOW_REMOTE=1\");",
+    "if (bind_host == \"0.0.0.0\") {",
+    "const char* configured_public_host = std::getenv(\"HM_SCOREBOARD_PUBLIC_HOST\");",
+    "if (configured_public_host == nullptr || !valid_public_host(configured_public_host)) {",
+    "\"Remote scoreboard binding requires a valid, non-loopback HM_SCOREBOARD_PUBLIC_HOST hostname or IPv4 "
+    "address\");",
+    "if (host.empty() || host.size() > 253 || host == \"0.0.0.0\" || host == \"127.0.0.1\" || host == "
+    "\"localhost\" ||",
+    "host.front() == '.' || host.back() == '.') {",
+    "if (label_length == 0 || label_length > 63 || label_starts_with_hyphen || previous == '-')",
+    "} else if (std::isalnum(character) || character == '-') {",
+    "label_starts_with_hyphen = character == '-';",
+    "return label_length > 0 && label_length <= 63 && !label_starts_with_hyphen && previous != '-';",
+};
+
+// Why a launch is not opened for what it would do at its first picture, as the words of a refusal; nothing
+// where its board has corners, where it draws and reads none, and where the selector opens, saves the zeros
+// or asks nobody. "a launch that would end at its first picture: ..." with the game, and the cropper's or
+// the selector's sentence.
+std::optional<std::string> FirstPictureEndsTheLaunch(
+    const ScoreboardUse& use,
+    const SelectorEnvironment& environment,
+    const std::string& game);
+
+// The layout's variable as it is set: its value, or nothing where it is not set.
+std::optional<std::string> ReadLayoutFrameVariable();
+
+// Why a launch with the layout's variable is not opened, as the words of a refusal; nothing where the
+// variable is not set, and nothing where its value is an absolute path of a directory on a launch the
+// start-up sees play. `calibrates`: the start-up sees the launch calibrate. `turns`: it sees the launch
+// turn the saved output (unit 30c), which a launch that makes no mask does without calibrating; no launch
+// has played either with the variable.
+std::optional<std::string> LayoutFrameNotKept(
+    const std::optional<std::string>& variable, bool calibrates, bool turns = false);
+
+// Why the directory a launch's readings' timeline is written to does not resolve, as the words of a
+// refusal; nothing where it resolves and where the launch keeps none. The configurator resolves it once the
+// game is claimed, on either line, for a launch whose settings have a reading layout in use and for one the
+// layout's editor may give a layout (`editor`: PausedLayoutFrame::Requested), where
+// `rink.scoreboard.readings.record` is on: hm::user_config::output_root of the launch's document, and
+// hm::game_storage::ConfineWorkDirectory of that root's directory for the game, or of a managed run's
+// working directory. Both are asked here, the second only of a game that has its state directory: for a
+// game without one it would make it. Nothing where the reading settings do not resolve: that refusal is the
+// caller's to say, in the words of its line.
+std::optional<std::string> TimelineDirectoryNotResolved(const ProgramLaunch& launch, bool editor);
+
+// The configurator's statements that TimelineDirectoryNotResolved writes a second time, as they stand in
+// configurator.cpp.
+inline constexpr const char* kTimelineDirectoryStatements[] = {
+    "const bool editor = scoreboard::PausedLayoutFrame::Requested();",
+    "if ((scoreboard_readings_enabled_ || editor) && readings->record_timeline && !game_id_.empty()) {",
+    "resolved_game_dir(), managed_work.empty() ? (*root / game_id_).string() : managed_work.string()));",
+};
+
+// What a line asks of a scoreboard beside its settings.
+struct ScoreboardLine {
+  // The line is the panorama's: a stitched playback has no cropper, draws no board and opens no selector.
+  bool calibration_only = false;
+  // The start-up sees the launch calibrate.
+  bool calibrates = false;
+  // The start-up sees the launch make its alignment or turn the saved output (unit 30c): the corners the
+  // game has saved are retired with the output they were chosen on, and the launch is asked as one without
+  // them.
+  bool retires_corners = false;
+  // The launch writes an archive or shows a preview.
+  bool outputs = false;
+};
+
+// Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
+// refusal; nothing where it is. Program's line, in this order: the board's own camera ("what the one
+// application does not play yet: a scoreboard from its own camera (rink.scoreboard.camera.enabled)"); what
+// the launcher's resolvers refuse of the scoreboard's settings, in the launcher's words ("a Program launch
+// the AMD launcher refuses: ..."); a launch that would end at its first picture; the selector's page behind
+// a calibration where the launch writes an archive or shows a preview ("selecting the scoreboard's corners
+// behind a calibration, with an archive or a preview on the launch: ..."), which no launch of the one
+// application has played: behind a calibration the page is played into the sink that discards; the
+// layout's variable; and
+// the timeline's directory. The panorama's line has no cropper, draws no board and opens no selector, and
+// the configurator reads its reading settings all the same: reading settings that do not resolve ("a launch
+// the application refuses once the game is claimed: ..."), the layout's variable, and the timeline's
+// directory.
+std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch, const ScoreboardLine& line);
+
+// Whether a launch that is opened asks for its corners at its first picture: Program's line, a board that
+// is drawn or read at corners nobody has chosen, as the line leaves them, and a selector that opens its
+// page there. The selection's watch is told (SelectionWatch.h). No where a reading does not resolve: such
+// a launch is not opened.
+bool AsksAtTheFirstPicture(const ProgramLaunch& launch, const ScoreboardLine& line);
+
+} // namespace hm::application::amd
