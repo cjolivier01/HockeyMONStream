@@ -638,6 +638,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/CalibrationLaunch.h",
     "amd_sides/DetectionBenchmark.h",
     "amd_sides/BenchmarkLaunch.h",
+    "amd_sides/WindowLine.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -4188,4 +4189,66 @@ py_test(
     ],
     main = "AmdCalibrationCaseTest.py",
     imports = ["."],
+)
+
+# The desktop's main window's line, where it plays (docs/gpu-backend-one-application-plan.md, unit 30h).
+
+# What the start-up reads of the two settings of the calibration the main window names on every line
+# (amd_sides/WindowLine.h), on a game of the test's own: the synchronization method against the method the
+# launch resolves without the line's word, the stitcher's precision by its two rules, each refusal's words,
+# and the configurator's statements the readings write a second time. The kept frame of a rink mask is made
+# with the stitching library's writer and the cameras' chapters with ffmpeg. No launch and no GPU.
+cc_test(
+    name = "amd_window_line_test",
+    size = "medium",
+    srcs = ["amd_sides/LaunchTestGame.h", "amd_sides/WindowLineTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location //configs:baseline.yaml)",
+        "$(location //configs:ds_hockey_app_config.yaml)",
+        "$(location //configs:play_tracker_config.yaml)",
+        "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
+        "$(location configurator.cpp)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    # The configurator's source is read as text, for the statements the readings write a second time.
+    data = [
+        "configurator.cpp",
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+        "//configs:play_tracker_config.yaml",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan", "//src/libs/media:test_mp4"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The list of the main window's line (amd_sides/WindowLine.py: every word, every key of its options and every
+# variable of the launch's environment, each with what the one application does with it on a line that
+# plays), held to the window's own source and to its three controls', which are read as text: a word, a key
+# or a variable the window gains fails this test until the list has it. It reads seven files and runs nothing.
+py_test(
+    name = "amd_window_line_statements_test",
+    size = "small",
+    srcs = ["amd_sides/WindowLine.py", "amd_sides/WindowLineStatementsTest.py"],
+    args = [
+        "$(location //src/apps/hstream-ui:HStreamWindow.cpp)",
+        "$(location //src/apps/hstream-ui:RinkFramingControls.cpp)",
+        "$(location //src/apps/hstream-ui:PlayerAnalyticsControls.cpp)",
+        "$(location //src/apps/hstream-ui:TelemetryReplayControls.cpp)",
+        "$(location amd_sides/ProgramLaunch.h)",
+        "$(location amd_sides/CalibrationLaunch.h)",
+        "$(location //configs:baseline.yaml)",
+    ],
+    data = [
+        "amd_sides/CalibrationLaunch.h",
+        "amd_sides/ProgramLaunch.h",
+        "//configs:baseline.yaml",
+        "//src/apps/hstream-ui:HStreamWindow.cpp",
+        "//src/apps/hstream-ui:PlayerAnalyticsControls.cpp",
+        "//src/apps/hstream-ui:RinkFramingControls.cpp",
+        "//src/apps/hstream-ui:TelemetryReplayControls.cpp",
+    ],
+    imports = ["amd_sides"],
+    main = "amd_sides/WindowLineStatementsTest.py",
 )
