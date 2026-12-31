@@ -33608,6 +33608,17 @@ there (below), and the page waits for the archives' sinks' mend, unit 26d.
 Until December 31, 2026 the page behind a calibration was refused wherever
 the launch wrote an archive or showed a preview.
 
+None of this is opened for an exported job ([unit
+31g](#unit-31g-the-exported-job)). A job's sinks are file encoders alone, so
+it has no preview to ask under. And a job of a game that would be calibrated
+or turned first, or whose board has no corners, is refused by the job's name
+ahead of the scoreboard's question (`JobNotPlayedYet`,
+`JobsScoreboardNotPlayed`): those jobs are [unit
+31j](#unit-31j-the-jobs-that-are-not-played-yet)'s. Rows of
+`amd_playing_sides_test` hold a job's line of the game whose page is opened
+here to the job's refusal, beside the same line without the flag, which is
+refused for its page into archives alone.
+
 **The page behind a turn.** A launch at another rotation of the stitched
 output than the game's saved output is of ([unit
 30c](#unit-30c-a-turned-output)) retires the corners too: the configurator

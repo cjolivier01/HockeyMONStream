@@ -5330,6 +5330,31 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       archived.back() = std::string("--enable-sinks=") + sinks;
       refused_for(archived, selecting, std::string("the page behind the mask into archives alone: ") + sinks);
     }
+    // None of these launches is an exported job's (unit 31g, JobLaunch.h). A job's sinks are file encoders
+    // alone, so it has no preview to ask under; and a job of this game, which would be calibrated first, is
+    // refused by the job's name ahead of the scoreboard's question, where the same line without the flag
+    // is refused for its page into archives alone.
+    {
+      const fs::path manifest = games.parent_path() / "page-job-run.yaml";
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      std::vector<std::string> job = unselected;
+      job.back() = "--enable-sinks=ENCODE_FILE";
+      refused_for(job, selecting, "a managed run of this game into the Program archive, which is no job");
+      job.push_back("--encode-job");
+      refused_for(
+          job,
+          "an encode job of a game that would be calibrated first: saved (no saved rink mask): a job plays a saved "
+          "calibration",
+          "the same line as an exported job: refused by the job's name");
+      job[4] = "--enable-sinks=RENDER,ENCODE_FILE";
+      refused_for(
+          job,
+          "an encode job's line that names a sink that is no file encoder (RENDER): a job writes archives alone "
+          "(ENCODE_FILE, ENCODE_PROGRAM_4K_FILE, ENCODE_PROGRAM_MOBILE_FILE, ENCODE_STITCHED_FILE)",
+          "and a job has no preview to ask under");
+      unsetenv("HSTREAM_JOB_MANIFEST");
+    }
     // With nobody to ask the cropper saves the four zeros that switch the board off, and a detached run asks
     // nobody: both are played, and no page is owed.
     for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
