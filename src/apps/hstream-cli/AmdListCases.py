@@ -140,8 +140,7 @@ NAMED_SIZE_WORDS = ["--options=runtime.amd.output.width=%d,runtime.amd.output.he
 #                 behind the pairs it has played, one at least, with its own word and an archive of them
 #   archive_seek  the answer of a seek in a run that writes an archive
 #   no_channel    what a selection of Program's channel is answered where the launch has no preview: the
-#                 beginning of the launcher's record, the application's line
-#   no_overlays   the same for a selection of a preview's layers
+#                 launcher's record, the application's line of its log
 #   end_jump      whether a jump to the recording's end that is in the input at the launch is carried out
 #                 there, so that the run ends with no pair: the launcher's own; the application reads its
 #                 input once its graph plays and takes no seek to the recording's end (the seek cases)
@@ -167,8 +166,8 @@ ANSWERS = {
         queued_stop=dict(code=128 + signal.SIGINT, plays=False,
                          words=CANCELLED + "Program stopped before its first completed frame\n"),
         archive_seek="HSTREAM_SEEK status=failed generation=%d reason=local-render-required\n",
-        no_channel="HSTREAM_PREVIEW channel=program status=unavailable generation=%d",
-        no_overlays="HSTREAM_PREVIEW_OVERLAYS status=failed generation=%d",
+        no_channel="HSTREAM_PREVIEW channel=program status=unavailable generation=%d message=Desktop preview "
+                   "windows were not configured\n",
         end_jump=True,
         unfiltered=dict(code=1, words="The stitched archive needs a scaling filter: "
                                       "pipeline.sink5.interpolation-method"),
@@ -182,8 +181,6 @@ ANSWERS = {
         queued_stop=dict(code=0, plays=True, words="App run successful\n"),
         archive_seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active\n",
         no_channel="runtime preview activation failed: GPU-native UI previews are not configured\n",
-        no_overlays="HSTREAM_PREVIEW_OVERLAYS status=failed generation=%d players=1 play=0 rink=0 "
-                    "reason=preview-unavailable\n",
         end_jump=False,
         unfiltered=None,
         panorama=False,
@@ -897,20 +894,23 @@ def archive_controls_case(context, name):
     of the one before it: a seek, a reset of the playback rates, a selection of Program's channel, a
     selection of a preview's layers, and a pause of the process with its resume.
 
-    Neither program seeks in a run that writes an archive, and a launch with no preview has no channel and no
-    layers to select: each of the three is answered in the program's own words (ANSWERS, archive_seek,
-    no_channel, no_overlays). Both acknowledge the reset, the pause and the resume alike. The commands leave
-    the run whole: it ends in order with every pair of its limit, and its archive is as long as the limit,
-    to within a picture. The launcher's playback records behind the reset carry its generation.
+    Neither program seeks in a run that writes an archive, and a launch with no preview has no channel to
+    select: each of the two is answered in the program's own words (ANSWERS, archive_seek, no_channel). Such
+    a launch has no layers to select either, which both programs say in one line, and both acknowledge the
+    reset, the pause and the resume alike. The commands leave the run whole: it ends in order with every
+    pair of its limit, and its archive is as long as the limit, to within a picture. The launcher's playback
+    records behind the reset carry its generation.
     """
     case, answers = Case(context, name), context.answers
     turn = launches()
     limit = Fraction("0.6")
     reset = "HSTREAM_PROGRESS status=reset generation=2 stage=0 instance=aggregate instances=1\n"
+    no_layers = ("HSTREAM_PREVIEW_OVERLAYS status=failed generation=4 players=1 play=0 rink=0 "
+                 "reason=preview-unavailable\n")
     steps = [(1, "@seek 0 1"), (answers["archive_seek"] % 1, "@reset-progress-rate 2"),
              (reset, "@set-preview-active program 3"),
              (answers["no_channel"].replace("%d", "3"), "@set-preview-overlays 4 1 0 0"),
-             (answers["no_overlays"].replace("%d", "4"), "@process-pause 5"),
+             (no_layers, "@process-pause 5"),
              (turn.prepared(5), "@process-resume 5"), (turn.resumed(5), None)]
     sinks, words, paths = case.archives(["program"])
     run = case.launch(case.line(sinks, *words, "-t=.6"), steps)

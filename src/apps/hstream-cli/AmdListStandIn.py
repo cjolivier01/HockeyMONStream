@@ -42,12 +42,12 @@ that names no scaling filter is refused by the launcher before it writes anythin
 The launcher says the panorama's size in a record of its own.
 
 A command is taken between two pairs, once its line has ended: `q`; a pause of the process and its resume;
-a seek, which no run that writes an archive carries out; a reset of the playback rates; and the selections
-of a preview's channel and layers, which a launch without a preview answers in its program's words. The
-launcher reads its input before its first pair, so a stop that is in the input at the launch cancels the
-run, and a jump to the recording's end ends it with no pair; the application reads its input once it has
-played. A paused run whose input ends is cancelled by the launcher; to the application the input's end is
-nothing.
+a seek, which no run that writes an archive carries out; a reset of the playback rates; the selection of a
+preview's channel, which a launch without a preview answers in its program's words; and the selection of a
+preview's layers, which such a launch refuses in one line, the same in both programs. The launcher reads
+its input before its first pair, so a stop that is in the input at the launch cancels the run, and a jump
+to the recording's end ends it with no pair; the application reads its input once it has played. A paused
+run whose input ends is cancelled by the launcher; to the application the input's end is nothing.
 
 An interrupt ends either program in order. A termination is taken by the launcher: it says that it is
 cancelled, removes its claim and ends with status 143, with nothing under an archive's name; the application
@@ -539,19 +539,20 @@ def program(words):
             if fault == "channel_activated":
                 say("HSTREAM_PREVIEW channel=%s status=activated generation=%s message=" % (words[1], words[2]))
             elif application:
-                complain("runtime preview activation failed: GPU-native UI previews are not configured")
+                complain("runtime preview activation failed: " + (
+                    "no preview" if fault == "channel_words" else "GPU-native UI previews are not configured"))
             else:
-                say("HSTREAM_PREVIEW channel=%s status=unavailable generation=%s message=Preview channel is not "
-                    "available in this run" % (words[1], words[2]))
+                say("HSTREAM_PREVIEW channel=%s status=unavailable generation=%s message=%s" % (
+                    words[1], words[2], "Preview channel is not available in this run"
+                    if fault == "channel_words" else "Desktop preview windows were not configured"))
         elif name == "@set-preview-overlays" and len(words) == 5:
+            # A launch with no preview has no layers to select: both programs say so in one line.
             if fault == "overlays_applied":
                 say("HSTREAM_PREVIEW_OVERLAYS status=applied generation=%s players=%s play=%s rink=%s" % tuple(
                     words[1:]))
-            elif application:
-                say("HSTREAM_PREVIEW_OVERLAYS status=failed generation=%s players=%s play=%s rink=%s "
-                    "reason=preview-unavailable" % tuple(words[1:]))
             else:
-                say("HSTREAM_PREVIEW_OVERLAYS status=failed generation=%s reason=unsupported-overlay" % words[1])
+                say("HSTREAM_PREVIEW_OVERLAYS status=failed generation=%s players=%s play=%s rink=%s reason=%s" % (
+                    *words[1:], "unsupported-overlay" if fault == "overlays_reason" else "preview-unavailable"))
         else:
             say(REFUSED_COMMAND)
 
