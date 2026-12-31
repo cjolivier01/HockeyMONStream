@@ -3894,3 +3894,52 @@ py_test(
     srcs = ["AmdPlayerScanCaseTest.py", "AmdPlayerScanCases.py", "AmdPlayerScanStandIn.py"],
     main = "AmdPlayerScanCaseTest.py",
 )
+
+# The player scan's graph of the one application on a device, on a game's recordings: the stereo source
+# element, the application's stitcher bin, the detector's bin and the mask's bin of AMD's sides, the batch
+# demux and a sink that discards, with the scan both applications share attached through the side's adapter
+# and the source told by the test how many of its pairs have left the graph (the pictures at the sink and
+# the pairs the detector's bin did not hand on). A timed scan, and a scan that wraps at the recording's end
+# in two passes, each beside the AMD launcher's own scan of the same seconds in the same process, report
+# against report; and as a control the timed pass with a source that counts the sink's pictures alone, whose
+# stream does not end. It needs HM_GAME_DIR, HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for
+# a game with a completed baseline calibration and its rink mask (a private copy), the detector's files, a
+# kernel cache MIOpen can write, and the private VA runtime, under whose launcher it is run with
+# LD_LIBRARY_PATH and GST_PLUGIN_PATH_1_0 handed on, as `make test-amd-video` runs its tests.
+cc_test(
+    name = "amd_scan_graph_graph_test",
+    srcs = [
+        "amd_sides/ScanGraphGraphTest.cpp",
+        "AmdPlayerFrameScan.cpp",
+        "AmdPlayerFrameScan.h",
+        "deepstream_app_config_parser_yaml.cpp",
+    ] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:ds_hockey_app_config.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8_hockey.yaml",
+        "//configs:config_infer_yolov8_hockey_fp16.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+        "//configs:play_tracker_config.yaml",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan", ":amd_pipeline_options"] + HSTREAM_CLI_ONE_DEPS + [
+        "//src/libs/gpu:amd_runtime",
+        "//src/libs/gpu/vaapi:va_output_pool",
+        "//src/libs/gpu/vaapi:va_stereo_video",
+        "//src/libs/media:mp4_video_track",
+        "//src/libs/program:amd_graph_plugins",
+        "//src/libs/program:amd_player_scan_graph",
+        "//src/libs/program:calibration_graph_settings",
+        "//src/libs/program:detector_settings",
+        "//src/libs/program:launch_config",
+        "//src/libs/program:output_config",
+        "//src/libs/program:va_stereo_source_element",
+        "//src/libs/stitching:hugin_project",
+    ],
+)
