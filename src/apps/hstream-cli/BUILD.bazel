@@ -638,6 +638,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/CalibrationLaunch.h",
     "amd_sides/DetectionBenchmark.h",
     "amd_sides/BenchmarkLaunch.h",
+    "amd_sides/ScoreboardLaunch.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -4191,6 +4192,31 @@ py_test(
 )
 
 # The scoreboard of the one application for AMD (docs/gpu-backend-one-application-plan.md, unit 30d).
+
+# What the start-up reads of a launch's scoreboard before the game is claimed (amd_sides/ScoreboardLaunch.h),
+# on a game of the test's own: the use a launch makes of a board, with its corners and without them; who
+# answers the selector; what a run does at the first picture of a launch without corners, row by row, and
+# each statement of the selector's rule and of the configurator's standing once in its source; the layout's
+# variable, value by value; the timeline's directory; the whole question of both lines; whether an opened
+# launch asks at its first picture; and that no reading makes anything. No GPU is asked.
+cc_test(
+    name = "amd_scoreboard_launch_test",
+    size = "small",
+    srcs = ["amd_sides/ScoreboardLaunchTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location %s)" % file for file in HSTREAM_AMD_LAUNCH_TEST_FILES] + [
+        "$(location //src/libs/stitching:ScoreboardSelector.cpp)",
+        "$(location configurator.cpp)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    # The two sources are read for the statements the start-up writes a second time.
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES + [
+        "configurator.cpp",
+        "//src/libs/stitching:ScoreboardSelector.cpp",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
 
 # The scoreboard's cases (AmdScoreboardCases.py) by the AMD launcher asked for the shared graph, each on a
 # game of its own: a board drawn at saved corners and read with a layout, into an archive, into the sink

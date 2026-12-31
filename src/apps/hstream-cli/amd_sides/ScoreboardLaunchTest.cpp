@@ -1,0 +1,654 @@
+// What the AMD start-up reads of a launch's scoreboard before the game is claimed (ScoreboardLaunch.h): the
+// use a launch makes of a board, by the launcher's resolvers, with its corners and without them; who answers
+// the selector, as the environment says it; what a run does at the first picture of a launch without corners,
+// row by row against the cropper's and the selector's own rule, and each statement of the selector's rule and
+// of the configurator's standing once in its source; the refusal of a launch that would end there; the
+// layout's variable, value by value; the timeline's directory; the whole question of both lines; whether an
+// opened launch asks at its first picture; and that no reading makes or writes anything.
+//
+// The game is this test's own, of files that hold nothing: no media is read and no GPU is asked.
+//
+//   ScoreboardLaunchTest BASELINE APPLICATION CAMERA INFERENCE SELECTOR CONFIGURATOR
+// docs/gpu-backend-one-application-plan.md, unit 30d.
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+#include "hstream/src/libs/common/ConfigPath.h"
+#include "src/apps/hstream-cli/amd_sides/LaunchTestGame.h"
+#include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
+
+namespace {
+using namespace launch_test;
+using amd::FirstPicture;
+
+constexpr char kUnselected[] =
+    "Scoreboard readings require saved scoreboard corners. Select the board before running with prompts disabled.";
+constexpr char kBindHost[] = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0";
+constexpr char kAllowRemote[] = "Non-loopback scoreboard binding requires HM_SCOREBOARD_ALLOW_REMOTE=1";
+constexpr char kPublicHost[] =
+    "Remote scoreboard binding requires a valid, non-loopback HM_SCOREBOARD_PUBLIC_HOST hostname or IPv4 address";
+constexpr char kCamera[] =
+    "what the one application does not play yet: a scoreboard from its own camera (rink.scoreboard.camera.enabled)";
+constexpr char kVariable[] = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR";
+constexpr char kShown[] = "pipeline.hmplaycropper.show-scoreboard=1";
+constexpr char kHidden[] = "pipeline.hmplaycropper.show-scoreboard=0";
+
+Tree tree;
+std::string layout_option;
+
+// A launch as it is resolved, of another game's directory.
+amd::ProgramLaunch At(amd::ProgramLaunch launch, const fs::path& game) {
+  launch.game = game;
+  return launch;
+}
+
+// The game's settings with these corners: four points, the four zeros that switch the board off, or none;
+// with the name of the stitched output they were chosen on, or without it.
+void SaveCorners(const char* corners, bool named = true) {
+  YAML::Node saved = YAML::Clone(tree.saved);
+  saved["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load(corners);
+  if (named)
+    saved["rink"]["stitched_output_generation"] = "an output";
+  Write(tree.settings, saved);
+}
+constexpr char kCorners[] = "[[100, 20], [300, 20], [300, 120], [100, 120]]";
+constexpr char kZeros[] = "[[0, 0], [0, 0], [0, 0], [0, 0]]";
+
+void Set(const char* name, const char* value) {
+  if (value)
+    setenv(name, value, 1);
+  else
+    unsetenv(name);
+}
+
+void ClearEnvironment() {
+  for (const char* name :
+       {"HM_NO_SCOREBOARD",
+        "HSTREAM_PROGRAM_BATCH",
+        "HM_SCOREBOARD_BIND_HOST",
+        "HM_SCOREBOARD_ALLOW_REMOTE",
+        "HM_SCOREBOARD_PUBLIC_HOST",
+        kVariable,
+        "HM_OUTPUT_WORK_DIR",
+        "HSTREAM_JOB_MANIFEST"})
+    unsetenv(name);
+}
+
+std::string Said(const amd::ScoreboardUse& use) {
+  return std::string(use.camera ? "camera " : "") + (use.read ? "read " : "") + (use.unselected ? "unselected" : "");
+}
+
+// The use of the test's game launched with these options and this overlay, as three words; or the refusal's
+// words.
+std::string Use(const std::vector<std::string>& options, bool without = false, const fs::path& overlay = {}) {
+  const auto launch = Resolved(options, overlay);
+  const auto use = without ? amd::ReadScoreboardUseWithoutCorners(launch) : amd::ReadScoreboardUse(launch);
+  return use.ok() ? Said(*use) : "refused: " + std::string(use.status().message());
+}
+
+void TheUse() {
+  const std::string camera = "rink.scoreboard.camera.enabled=true";
+  // Four zeros and no layout, as the fixture is saved: no scoreboard at all.
+  SaveCorners(kZeros);
+  Expect(Use({kShown}) == "", "the four zeros switch the board off: " + Use({kShown}));
+  Expect(
+      Use({kShown, layout_option}) == "read ",
+      "a layout read with the board switched off: " + Use({kShown, layout_option}));
+  // Corners saved: nobody is asked, whether the board is drawn there, read there or both.
+  SaveCorners(kCorners);
+  Expect(Use({kShown}) == "", "the board drawn at saved corners: " + Use({kShown}));
+  Expect(Use({kShown, layout_option}) == "read ", "drawn and read: " + Use({kShown, layout_option}));
+  Expect(Use({kHidden}) == "", "the board hidden, with no layout: " + Use({kHidden}));
+  Expect(Use({kHidden, layout_option}) == "read ", "the board hidden and read: " + Use({kHidden, layout_option}));
+  // No corners: the cropper asks where the board is drawn or read, and not where it is neither.
+  SaveCorners("~");
+  Expect(Use({kShown}) == "unselected", "the board drawn at corners nobody chose: " + Use({kShown}));
+  Expect(
+      Use({kHidden, layout_option}) == "read unselected",
+      "read at corners nobody chose: " + Use({kHidden, layout_option}));
+  Expect(
+      Use({kShown, layout_option, "rink.scoreboard.display=generated"}) == "read unselected",
+      "the generated graphic of a board read at corners nobody chose: " +
+          Use({kShown, layout_option, "rink.scoreboard.display=generated"}));
+  Expect(Use({kHidden}) == "", "a board neither drawn nor read needs no corners: " + Use({kHidden}));
+  // The board's own camera, whatever the corners: it supplies the picture, and nothing else is read of it.
+  Expect(Use({kShown, camera}) == "camera ", "the board's own camera, no corners: " + Use({kShown, camera}));
+  Expect(
+      Use({kShown, camera, layout_option}) == "camera ",
+      "the board's own camera, read: " + Use({kShown, camera, layout_option}));
+  SaveCorners(kCorners);
+  Expect(Use({kShown, camera}) == "camera ", "the board's own camera, corners saved: " + Use({kShown, camera}));
+  Expect(Use({kShown, camera}, true) == "camera ", "and without them: " + Use({kShown, camera}, true));
+
+  // What the launcher's resolvers refuse, in their words: the readings', and the board's own.
+  const std::string unread = Use({kShown, "rink.scoreboard.readings.per_second=0"});
+  Expect(
+      unread.rfind("refused: ", 0) == 0 && unread.find("per_second") != std::string::npos,
+      "a rate that is none: " + unread);
+  const std::string generated = Use({kShown, "rink.scoreboard.display=generated"});
+  Expect(
+      generated == "refused: A generated scoreboard requires rink.scoreboard.readings.layout",
+      "the generated graphic with no layout: " + generated);
+  SaveCorners(kCorners, /*named=*/false);
+  Expect(
+      Use({kShown}) == "refused: Scoreboard requires a saved output-generation identity",
+      "corners that name no stitched output: " + Use({kShown}));
+  Expect(Use({kHidden}) == "", "which a launch without a board is not asked: " + Use({kHidden}));
+  Expect(Use({kShown}, true) == "unselected", "nor a launch without them: " + Use({kShown}, true));
+  SaveCorners(kCorners);
+  const std::string scaled = Use({kShown, "rink.scoreboard.scoreboard_scale=0"});
+  Expect(scaled == "refused: Scoreboard scale must be positive", "a scale that is none: " + scaled);
+
+  // Without its corners: what a new alignment leaves of a launch.
+  Expect(Use({kShown}, true) == "unselected", "drawn at saved corners, without them: " + Use({kShown}, true));
+  Expect(
+      Use({kHidden, layout_option}, true) == "read unselected",
+      "read, without them: " + Use({kHidden, layout_option}, true));
+  Expect(Use({kHidden}, true) == "", "neither drawn nor read, without them: " + Use({kHidden}, true));
+  // The cropper's own key holds corners too, by a layer above the game's, and is taken out with the canonical
+  // one, as the configurator takes both out of its document.
+  const fs::path native = tree.root / "native-corners.yaml";
+  Write(native, YAML::Load("pipeline: {hmplaycropper: {scoreboard-perspective-polygon: '1,1,9,1,9,5,1,5'}}"));
+  SaveCorners("~");
+  Expect(Use({kShown}, false, native) == "", "corners by the cropper's own key: " + Use({kShown}, false, native));
+  Expect(Use({kShown}, true, native) == "unselected", "and without them: " + Use({kShown}, true, native));
+  // The launch's own document is left as it was.
+  SaveCorners(kCorners);
+  const auto launch = Resolved({kShown});
+  const std::string before = YAML::Dump(launch.configuration.values);
+  const auto bare = amd::WithoutCorners(launch);
+  Expect(YAML::Dump(launch.configuration.values) == before, "the launch's document keeps its corners");
+  Expect(
+      !hm::get_node(bare.values, "rink.scoreboard.perspective_polygon") &&
+          hm::get_node(launch.configuration.values, "rink.scoreboard.perspective_polygon"),
+      "the copy has none");
+}
+
+void TheEnvironment() {
+  ClearEnvironment();
+  auto read = amd::ReadSelectorEnvironment();
+  Expect(
+      !read.prompts_disabled && !read.detached && !read.bind_host && !read.allow_remote && !read.public_host,
+      "an environment that names nothing");
+  for (const char* value : {"0", "", "true", "yes", "11", " 1"}) {
+    Set("HM_NO_SCOREBOARD", value);
+    Set("HSTREAM_PROGRAM_BATCH", value);
+    read = amd::ReadSelectorEnvironment();
+    Expect(!read.prompts_disabled && !read.detached, std::string("only 1 is the request: ") + value);
+  }
+  Set("HM_NO_SCOREBOARD", "1");
+  Set("HSTREAM_PROGRAM_BATCH", nullptr);
+  read = amd::ReadSelectorEnvironment();
+  Expect(read.prompts_disabled && !read.detached, "nobody to ask");
+  Set("HM_NO_SCOREBOARD", nullptr);
+  Set("HSTREAM_PROGRAM_BATCH", "1");
+  read = amd::ReadSelectorEnvironment();
+  Expect(!read.prompts_disabled && read.detached, "a detached run");
+  Set("HM_SCOREBOARD_BIND_HOST", "");
+  Set("HM_SCOREBOARD_ALLOW_REMOTE", "1");
+  Set("HM_SCOREBOARD_PUBLIC_HOST", "rink.example");
+  read = amd::ReadSelectorEnvironment();
+  Expect(
+      read.bind_host == std::string() && read.allow_remote == std::string("1") &&
+          read.public_host == std::string("rink.example"),
+      "the selector's three, each as it is set");
+  ClearEnvironment();
+}
+
+struct Row {
+  bool read;
+  bool prompts_disabled;
+  bool detached;
+  const char* bind_host;
+  const char* allow_remote;
+  const char* public_host;
+  FirstPicture does;
+  const char* sentence;
+  const char* what;
+};
+
+void TheFirstPicture() {
+  const std::string long_label(64, 'a'), label(63, 'a');
+  const std::string long_host = std::string(250, 'a') + ".com";
+  const std::string longest = label + "." + label + "." + label + "." + std::string(61, 'a');
+  const Row rows[] = {
+      {false, false, false, nullptr, nullptr, nullptr, FirstPicture::kAsks, "", "an attended launch"},
+      {true, false, false, nullptr, nullptr, nullptr, FirstPicture::kAsks, "", "an attended launch that reads"},
+      {false,
+       true,
+       false,
+       nullptr,
+       nullptr,
+       nullptr,
+       FirstPicture::kSavesTheZeros,
+       "",
+       "nobody to ask, the board drawn"},
+      {false, false, true, nullptr, nullptr, nullptr, FirstPicture::kAsksNobody, "", "a detached run, the board drawn"},
+      {false, true, true, nullptr, nullptr, nullptr, FirstPicture::kAsksNobody, "", "detached comes first"},
+      {true,
+       true,
+       false,
+       nullptr,
+       nullptr,
+       nullptr,
+       FirstPicture::kEnds,
+       kUnselected,
+       "nobody to ask, a layout in use"},
+      {true,
+       false,
+       true,
+       nullptr,
+       nullptr,
+       nullptr,
+       FirstPicture::kEnds,
+       kUnselected,
+       "a detached run, a layout in use"},
+      {true, true, true, nullptr, nullptr, nullptr, FirstPicture::kEnds, kUnselected, "both, a layout in use"},
+      // The bind host is the selector's, asked where its page is opened.
+      {false,
+       false,
+       false,
+       "",
+       nullptr,
+       nullptr,
+       FirstPicture::kAsks,
+       "",
+       "a bind host set to nothing is the loopback"},
+      {false, false, false, "127.0.0.1", nullptr, nullptr, FirstPicture::kAsks, "", "the loopback by name"},
+      {false, false, false, "192.0.2.1", nullptr, nullptr, FirstPicture::kEnds, kBindHost, "another address"},
+      {false, false, false, "localhost", nullptr, nullptr, FirstPicture::kEnds, kBindHost, "a name"},
+      {true,
+       false,
+       false,
+       "192.0.2.1",
+       "1",
+       "rink.example",
+       FirstPicture::kEnds,
+       kBindHost,
+       "another address, allowed"},
+      {false,
+       false,
+       false,
+       "0.0.0.0",
+       nullptr,
+       "rink.example",
+       FirstPicture::kEnds,
+       kAllowRemote,
+       "every address, not allowed"},
+      {false, false, false, "0.0.0.0", "0", "rink.example", FirstPicture::kEnds, kAllowRemote, "allowed as 0"},
+      {false, false, false, "0.0.0.0", "true", "rink.example", FirstPicture::kEnds, kAllowRemote, "allowed as a word"},
+      {false, false, false, "0.0.0.0", "1", nullptr, FirstPicture::kEnds, kPublicHost, "no public host"},
+      {false, false, false, "0.0.0.0", "1", "", FirstPicture::kEnds, kPublicHost, "an empty public host"},
+      {false,
+       false,
+       false,
+       "0.0.0.0",
+       "1",
+       "rink.example",
+       FirstPicture::kAsks,
+       "",
+       "every address, allowed, with a host"},
+      {false, false, false, "0.0.0.0", "1", "192.0.2.7", FirstPicture::kAsks, "", "an address as the public host"},
+      {false, false, false, "0.0.0.0", "1", "a-b.example", FirstPicture::kAsks, "", "a hyphen inside a label"},
+      {false,
+       false,
+       false,
+       "0.0.0.0",
+       "1",
+       "0.0.0.0",
+       FirstPicture::kEnds,
+       kPublicHost,
+       "every address as the public host"},
+      {false,
+       false,
+       false,
+       "0.0.0.0",
+       "1",
+       "127.0.0.1",
+       FirstPicture::kEnds,
+       kPublicHost,
+       "the loopback as the public host"},
+      {false, false, false, "0.0.0.0", "1", "localhost", FirstPicture::kEnds, kPublicHost, "localhost"},
+      {false, false, false, "0.0.0.0", "1", ".example", FirstPicture::kEnds, kPublicHost, "a dot first"},
+      {false, false, false, "0.0.0.0", "1", "example.", FirstPicture::kEnds, kPublicHost, "a dot last"},
+      {false, false, false, "0.0.0.0", "1", "a..example", FirstPicture::kEnds, kPublicHost, "an empty label"},
+      {false,
+       false,
+       false,
+       "0.0.0.0",
+       "1",
+       "-a.example",
+       FirstPicture::kEnds,
+       kPublicHost,
+       "a hyphen first in a label"},
+      {false, false, false, "0.0.0.0", "1", "a-.example", FirstPicture::kEnds, kPublicHost, "a hyphen last in a label"},
+      {false, false, false, "0.0.0.0", "1", "rink.example-", FirstPicture::kEnds, kPublicHost, "a hyphen at the end"},
+      {false, false, false, "0.0.0.0", "1", "a_b.example", FirstPicture::kEnds, kPublicHost, "another character"},
+      {false, false, false, "0.0.0.0", "1", "rink example", FirstPicture::kEnds, kPublicHost, "a space"},
+      {false, false, false, "0.0.0.0", "1", long_label.c_str(), FirstPicture::kEnds, kPublicHost, "a label of 64"},
+      {false, false, false, "0.0.0.0", "1", label.c_str(), FirstPicture::kAsks, "", "a label of 63"},
+      {false, false, false, "0.0.0.0", "1", long_host.c_str(), FirstPicture::kEnds, kPublicHost, "a host of 254"},
+      {false, false, false, "0.0.0.0", "1", longest.c_str(), FirstPicture::kAsks, "", "a host of 253"},
+      // With nobody to ask the selector is not asked for a page, whatever the bind host.
+      {false,
+       true,
+       false,
+       "192.0.2.1",
+       nullptr,
+       nullptr,
+       FirstPicture::kSavesTheZeros,
+       "",
+       "nobody to ask, another address"},
+      {false, false, true, "192.0.2.1", nullptr, nullptr, FirstPicture::kAsksNobody, "", "detached, another address"},
+  };
+  for (const Row& row : rows) {
+    amd::SelectorEnvironment environment;
+    environment.prompts_disabled = row.prompts_disabled;
+    environment.detached = row.detached;
+    if (row.bind_host)
+      environment.bind_host = row.bind_host;
+    if (row.allow_remote)
+      environment.allow_remote = row.allow_remote;
+    if (row.public_host)
+      environment.public_host = row.public_host;
+    const auto answer = amd::AtTheFirstPicture(row.read, environment);
+    Expect(
+        answer.does == row.does && answer.sentence == row.sentence,
+        std::string("at the first picture: ") + row.what + ": " + std::to_string(static_cast<int>(answer.does)) + " " +
+            answer.sentence);
+  }
+
+  // The refusal: of a launch whose board has no corners alone, and only where the run would end.
+  amd::SelectorEnvironment nobody;
+  nobody.prompts_disabled = true;
+  amd::ScoreboardUse reads_unselected;
+  reads_unselected.read = reads_unselected.unselected = true;
+  const auto ends = amd::FirstPictureEndsTheLaunch(reads_unselected, nobody, "game");
+  Expect(
+      ends ==
+          std::string(
+              "a launch that would end at its first picture: the launch draws or reads a scoreboard, game "
+              "has no corners for it, and the scoreboard's selection would end there (") +
+              kUnselected + ")",
+      "the refusal's words: " + Text(ends));
+  amd::ScoreboardUse reads_saved;
+  reads_saved.read = true;
+  Expect(!amd::FirstPictureEndsTheLaunch(reads_saved, nobody, "game"), "a board with corners asks nobody");
+  amd::ScoreboardUse drawn_unselected;
+  drawn_unselected.unselected = true;
+  Expect(!amd::FirstPictureEndsTheLaunch(drawn_unselected, nobody, "game"), "the zeros are saved and the run plays");
+  Expect(!amd::FirstPictureEndsTheLaunch(reads_unselected, {}, "game"), "an attended launch opens its page");
+  amd::ScoreboardUse camera = reads_unselected;
+  camera.camera = true;
+  Expect(!amd::FirstPictureEndsTheLaunch(camera, nobody, "game"), "a camera's board needs no corners");
+  amd::SelectorEnvironment elsewhere;
+  elsewhere.bind_host = "192.0.2.1";
+  const auto unbound = amd::FirstPictureEndsTheLaunch(drawn_unselected, elsewhere, "game");
+  Expect(
+      unbound && unbound->find(kBindHost) != std::string::npos,
+      "a bind host the selector turns down: " + Text(unbound));
+}
+
+// Each statement of the selector's that the first picture's rule writes a second time, and each of the
+// configurator's that the timeline's does, stands once in its source.
+void TheStatements(const char* selector, const char* configurator) {
+  const auto stand_once = [](const char* source, const auto& statements) {
+    const std::string code = Read(source);
+    Expect(!code.empty(), std::string("the source is read: ") + source);
+    for (const char* statement : statements) {
+      const size_t first = code.find(statement);
+      Expect(
+          first != std::string::npos && code.find(statement, first + 1) == std::string::npos,
+          std::string("the statement stands once in ") + source + ": " + statement);
+    }
+  };
+  stand_once(selector, amd::kSelectorFirstPictureStatements);
+  stand_once(configurator, amd::kTimelineDirectoryStatements);
+}
+
+void TheVariable() {
+  const fs::path directory = tree.root / "frames", file = tree.root / "a-file", link = tree.root / "a-link";
+  fs::create_directories(directory);
+  std::ofstream(file) << "no directory";
+  fs::create_directory_symlink(directory, link);
+  const std::string what =
+      "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR)";
+  const std::string no_path = what + ": its value is no absolute path of a directory";
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, false), "no variable");
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, true), "no variable, on a launch that calibrates");
+  for (const std::string& value :
+       {std::string(),
+        std::string("frames"),
+        std::string("./frames"),
+        (tree.root / "none").string(),
+        file.string(),
+        std::string(" ") + directory.string()})
+    Expect(amd::LayoutFrameNotKept(value, false) == no_path, "a value that is no absolute directory: " + value);
+  Expect(!amd::LayoutFrameNotKept(directory.string(), false), "a directory");
+  Expect(!amd::LayoutFrameNotKept(link.string(), false), "a link to a directory");
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), true) == what + " on a launch that calibrates first",
+      "a directory, on a launch that calibrates: " + Text(amd::LayoutFrameNotKept(directory.string(), true)));
+  Expect(amd::LayoutFrameNotKept("frames", true) == no_path, "the value is asked first");
+  // As the variable is set.
+  ClearEnvironment();
+  Expect(!amd::ReadLayoutFrameVariable(), "not set");
+  Set(kVariable, "");
+  Expect(amd::ReadLayoutFrameVariable() == std::string(), "set to nothing is set");
+  Set(kVariable, directory.c_str());
+  Expect(amd::ReadLayoutFrameVariable() == directory.string(), "its value");
+  ClearEnvironment();
+}
+
+void TheTimeline() {
+  ClearEnvironment();
+  SaveCorners(kCorners);
+  const auto reads = Resolved({kShown, layout_option});
+  const auto plain = Resolved({kShown});
+  Expect(!amd::TimelineDirectoryNotResolved(plain, false), "a launch that reads nothing keeps no timeline");
+  Expect(!amd::TimelineDirectoryNotResolved(reads, false), "a reader's directory under the account's output root");
+  Expect(!amd::TimelineDirectoryNotResolved(plain, true), "the editor's, the same");
+  Set("HM_OUTPUT_WORK_DIR", (tree.root / "output").c_str());
+  Expect(!amd::TimelineDirectoryNotResolved(reads, false), "under a root the environment names");
+  // A root inside the game is confined to the game's state directory, which this game has: nothing is made.
+  Set("HM_OUTPUT_WORK_DIR", tree.games.c_str());
+  Expect(!amd::TimelineDirectoryNotResolved(reads, false), "a root that puts the work inside the game");
+  Expect(!fs::exists(tree.state / "work"), "the confinement makes no directory");
+  // A game without its state directory is not asked the confinement, which would make it.
+  const auto bare = At(reads, tree.games / "bare");
+  fs::create_directories(bare.game);
+  Expect(!amd::TimelineDirectoryNotResolved(bare, false), "a game without its state directory");
+  Expect(!fs::exists(bare.game / "_hockeymon"), "and none is made");
+  // What the confinement refuses is said: a game that is named by a state directory, here one that holds a
+  // state directory of its own, outside the games' root.
+  const fs::path within = tree.root / "elsewhere" / "_hockeymon";
+  fs::create_directories(within / "_hockeymon");
+  for (const bool editor : {false, true}) {
+    const auto refused = amd::TimelineDirectoryNotResolved(At(editor ? plain : reads, within), editor);
+    Expect(
+        refused && refused->rfind("a launch whose scoreboard timeline's directory does not resolve: ", 0) == 0 &&
+            refused->find("not its own state directory") != std::string::npos,
+        std::string("a game that names a state directory") + (editor ? ", for the editor: " : ": ") + Text(refused));
+  }
+  // With the key off no timeline is kept and nothing is asked.
+  const auto unrecorded = Resolved({kShown, layout_option, "rink.scoreboard.readings.record=false"});
+  Expect(!amd::TimelineDirectoryNotResolved(At(unrecorded, within), true), "with the timeline's key off");
+  // Reading settings that do not resolve are the caller's refusal.
+  const auto unread = Resolved({kShown, "rink.scoreboard.readings.per_second=0"});
+  Expect(!amd::TimelineDirectoryNotResolved(At(unread, within), true), "reading settings that do not resolve");
+  ClearEnvironment();
+}
+
+std::optional<std::string> Whole(const std::vector<std::string>& options, amd::ScoreboardLine line = {}) {
+  return amd::ScoreboardLaunchNotOpened(Resolved(options), line);
+}
+
+void TheWholeQuestion() {
+  ClearEnvironment();
+  const fs::path frames = tree.root / "frames";
+  amd::ScoreboardLine plays, panorama, calibrates, solves;
+  panorama.calibration_only = true;
+  calibrates.calibrates = true;
+  solves.calibrates = solves.retires_corners = true;
+  const std::string ends = "a launch that would end at its first picture: ";
+  const std::string frame =
+      "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR)";
+
+  // A board in use, at saved corners: opened on every line, attended or not.
+  SaveCorners(kCorners);
+  for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+    Set(unattended, "1");
+    Expect(!Whole({kShown, layout_option}), std::string("saved corners need nobody: ") + unattended);
+    ClearEnvironment();
+  }
+  Expect(!Whole({kShown}) && !Whole({kShown, layout_option}) && !Whole({kHidden}), "a board at saved corners");
+  // The board's own camera.
+  Expect(Whole({kShown, "rink.scoreboard.camera.enabled=true"}) == std::string(kCamera), "the board's own camera");
+  Expect(!Whole({kShown, "rink.scoreboard.camera.enabled=true"}, panorama), "which a stitched playback does not show");
+  // What the launcher's resolvers refuse, in the launcher's words.
+  auto unread = Whole({kShown, "rink.scoreboard.readings.per_second=0"});
+  Expect(
+      unread && unread->rfind("a Program launch the AMD launcher refuses: ", 0) == 0 &&
+          unread->find("per_second") != std::string::npos,
+      "a rate that is none: " + Text(unread));
+  unread = Whole({kShown, "rink.scoreboard.readings.per_second=0"}, panorama);
+  Expect(
+      unread && unread->rfind("a launch the application refuses once the game is claimed: ", 0) == 0 &&
+          unread->find("per_second") != std::string::npos,
+      "a rate that is none, on the panorama's line: " + Text(unread));
+  // The camera's refusal comes first: nothing else is read of such a launch.
+  Expect(
+      Whole({kShown, "rink.scoreboard.camera.enabled=true", "rink.scoreboard.readings.per_second=0"}) ==
+          std::string(kCamera),
+      "the camera before the readings");
+
+  // No corners.
+  SaveCorners("~");
+  Expect(!Whole({kShown}) && !Whole({kShown, layout_option}), "an attended launch opens the selector");
+  Set("HM_NO_SCOREBOARD", "1");
+  Expect(!Whole({kShown}), "nobody to ask, the board drawn: the zeros");
+  auto said = Whole({kShown, layout_option});
+  Expect(
+      said && said->rfind(ends, 0) == 0 && said->find(kUnselected) != std::string::npos,
+      "nobody to ask, a layout: " + Text(said));
+  Expect(!Whole({kShown, layout_option}, panorama), "a stitched playback opens no selector");
+  ClearEnvironment();
+  Set("HSTREAM_PROGRAM_BATCH", "1");
+  Expect(!Whole({kShown}), "a detached run, the board drawn");
+  said = Whole({kHidden, layout_option});
+  Expect(said && said->find(kUnselected) != std::string::npos, "a detached run, a layout: " + Text(said));
+  ClearEnvironment();
+  Set("HM_SCOREBOARD_BIND_HOST", "192.0.2.1");
+  said = Whole({kShown});
+  Expect(said && said->rfind(ends, 0) == 0 && said->find(kBindHost) != std::string::npos, "a bind host: " + Text(said));
+  Expect(!Whole({kHidden}), "which a launch without a board does not ask");
+  ClearEnvironment();
+
+  // Corners a new alignment retires: the launch is asked as one without them.
+  SaveCorners(kCorners);
+  Set("HM_NO_SCOREBOARD", "1");
+  Expect(!Whole({kShown, layout_option}, calibrates), "a mask alone keeps the corners");
+  said = Whole({kShown, layout_option}, solves);
+  Expect(
+      said && said->find(kUnselected) != std::string::npos, "a solve retires them, with nobody to ask: " + Text(said));
+  Expect(!Whole({kShown}, solves), "a solve, the board drawn: the zeros");
+  ClearEnvironment();
+  Expect(!Whole({kShown, layout_option}, solves), "a solve, attended: the page behind the calibration");
+
+  // Whether an opened launch asks at its first picture: what the selection's watch is told.
+  const auto asks = [](const std::vector<std::string>& options, amd::ScoreboardLine line = {}) {
+    return amd::AsksAtTheFirstPicture(Resolved(options), line);
+  };
+  Expect(!asks({kShown}) && !asks({kShown, layout_option}), "a board at saved corners asks nobody");
+  Expect(asks({kShown}, solves) && asks({kHidden, layout_option}, solves), "a solve retires them: the page");
+  Expect(!asks({kShown}, calibrates), "a mask alone keeps them");
+  Expect(!asks({kHidden}, solves), "a launch without a board asks nobody");
+  SaveCorners("~");
+  Expect(!asks({kShown}, panorama), "a stitched playback has no cropper to ask");
+  Expect(asks({kShown}) && asks({kShown, layout_option}) && asks({kHidden, layout_option}), "no corners: the page");
+  Expect(!asks({kHidden}), "no corners and no board");
+  Expect(!asks({kShown, "rink.scoreboard.camera.enabled=true"}), "the board's own camera asks nobody");
+  Expect(!asks({kShown, "rink.scoreboard.readings.per_second=0"}), "a launch that is not opened");
+  Set("HM_NO_SCOREBOARD", "1");
+  Expect(!asks({kShown}), "nobody to ask: the zeros are saved, and no page opens");
+  ClearEnvironment();
+  Set("HSTREAM_PROGRAM_BATCH", "1");
+  Expect(!asks({kShown}), "a detached run asks nobody");
+  ClearEnvironment();
+  Set("HM_SCOREBOARD_BIND_HOST", "192.0.2.1");
+  Expect(!asks({kShown}), "a page the selector cannot serve");
+  ClearEnvironment();
+  SaveCorners(kCorners);
+
+  // The layout's variable.
+  Set(kVariable, frames.c_str());
+  Expect(!Whole({kShown}) && !Whole({kShown}, panorama), "a directory, on both lines that play");
+  said = Whole({kShown}, calibrates);
+  Expect(said == frame + " on a launch that calibrates first", "on a launch that calibrates: " + Text(said));
+  said = Whole({kShown}, solves);
+  Expect(said == frame + " on a launch that calibrates first", "on a launch that solves: " + Text(said));
+  Set(kVariable, "frames");
+  for (const amd::ScoreboardLine& line : {plays, panorama, calibrates}) {
+    said = Whole({kShown}, line);
+    Expect(said == frame + ": its value is no absolute path of a directory", "a relative value: " + Text(said));
+  }
+  // The first picture's refusal comes before the variable's.
+  SaveCorners("~");
+  Set("HM_NO_SCOREBOARD", "1");
+  said = Whole({kShown, layout_option});
+  Expect(said && said->rfind(ends, 0) == 0, "the first picture before the variable: " + Text(said));
+  ClearEnvironment();
+  SaveCorners(kCorners);
+}
+
+} // namespace
+
+int main(int argc, char* argv[]) {
+  if (argc != 7) {
+    std::cout << "ScoreboardLaunchTest BASELINE APPLICATION CAMERA INFERENCE SELECTOR CONFIGURATOR" << std::endl;
+    return 2;
+  }
+  tree = MakeTree("scoreboard-launch-test", argv + 1);
+  ClearEnvironment();
+  // A layout of one digit, by its path: what a reader needs to read a board, whatever the board shows.
+  const fs::path layout = tree.root / "reader.json";
+  std::ofstream(layout) << R"({"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [639, 320],)"
+                        << R"( "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}})";
+  layout_option = "rink.scoreboard.readings.layout=" + layout.string();
+  fs::create_directories(tree.root / "frames");
+
+  const std::string before = Listing(tree.games);
+  TheEnvironment();
+  TheFirstPicture();
+  TheStatements(argv[5], argv[6]);
+  TheVariable();
+  SaveCorners(kCorners);
+  const std::string saved = Listing(tree.games);
+  TheTimeline();
+  TheWholeQuestion();
+  // Every question read the game and wrote nothing of it: what differs from the first listing is what this
+  // test saved itself, and one directory it made.
+  SaveCorners(kCorners);
+  Expect(fs::remove(tree.games / "bare"), "the test's own bare game");
+  Expect(Listing(tree.games) != before, "the test saved the game's settings itself");
+  TheUse();
+  SaveCorners(kCorners);
+  const std::string after = Listing(tree.games);
+  // A listing has each file's time: the test's own saves are told from a reading's by the names alone.
+  const auto names = [](const std::string& listing) {
+    std::string kept;
+    for (size_t at = 0; at < listing.size();) {
+      const size_t colon = listing.find(": ", at), end = listing.find('\n', at);
+      kept += listing.substr(at, colon - at) + "\n";
+      at = end + 1;
+    }
+    return kept;
+  };
+  Expect(names(after) == names(saved), "no reading made or removed a file of the game:\n" + after);
+
+  std::cout << checked << " checks, " << failures << " failed" << std::endl;
+  return failures ? 1 : 0;
+}
