@@ -249,7 +249,8 @@
 //    The stitched-only job goes on too: the panorama's line into the stitched archive alone, in a managed
 //    run. The launcher's parser takes no archive on that line, so its reading is made of the line without
 //    the flag and without the stage's word, and the stage is put back on what it read; the questions of a
-//    stitched playback are asked of that reading, and the manifest's kind as of Program's line.
+//    stitched playback are asked of that reading, and of Program's line's the two that an archive in a
+//    managed run owes: what the outputs do not write of the archive's sink, and the manifest's kind.
 // docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 31b, 31c, 31e and 31g.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
@@ -981,10 +982,15 @@ std::optional<std::string> Playback(
     // every line once the game is claimed, and ends the launch where one does not read.
     if (const auto unread = hm::application::amd::PanoramaLineReadsNoRecording(*resolved))
       return *unread;
-    // The stitched-only job's run publishes an archive: its manifest's kind, as a Program line's is asked.
-    if (stitched_job)
+    // The stitched-only job writes an archive and its run publishes it. What the outputs do not write of
+    // the archive's sink is refused as of a Program line's archives: the sinks' side reads neither a
+    // container nor a profile and relies on this question. Then the manifest's kind, as of Program's line.
+    if (stitched_job) {
+      if (const auto refused = hm::application::amd::ProgramArchivesNotWritten(*resolved, launch.sinks))
+        return *refused;
       if (const auto refused = hm::application::amd::RecordingLaunchNotPlayed(*resolved, launch, true))
         return *refused;
+    }
   }
   // A stitched playback under a window (unit 29b): its render sink is the stitched monitor, and what the
   // render sink's own section may not name is what Program's preview may not.

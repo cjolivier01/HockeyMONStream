@@ -61,8 +61,9 @@
 // archive and no recording. The launcher's parser takes no archive on the panorama's line, so the reading
 // is made of the line without the flag and without the stage's word, Program's line into the stitched
 // archive alone, and the start-up puts the stage back on what the parser read (IsTheStitchedOnlyJob,
-// WithoutTheJobsFlagAndTheStage). What the start-up asks of a stitched playback and of a managed run it asks
-// of that reading.
+// WithoutTheJobsFlagAndTheStage). What the start-up asks of a stitched playback it asks of that reading, and
+// of Program's line's questions the two that an archive in a managed run owes: what the outputs do not write
+// of the archive's sink (a container, a profile), and the manifest's kind.
 //
 // What is not seen here stays behind the claim, where the application ends the launch in its own sentence
 // before it writes anything of the game: settings that switch `pipeline.application.complete-configuration`

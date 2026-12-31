@@ -6549,6 +6549,27 @@ void TheExportedJob(const fs::path& games) {
   refused(
       job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--stitching-calibration-with-ice-mask"}),
       "the stitched-only job with the mask's option, which the launcher's parser takes on the panorama's line alone");
+  // A container or a profile the line names for the stitched archive's sink and the AMD outputs do not
+  // write: refused by name, as of a Program line's archives; the ones they write go on.
+  refused_for(
+      job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--options=pipeline.sink5.container=2"}),
+      "an archive in a container other than MP4 (pipeline.sink5.container)",
+      "the stitched-only job in Matroska");
+  refused_for(
+      job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--options=pipeline.sink5.profile=0"}),
+      "an archive's profile that the AMD outputs do not write (pipeline.sink5.profile)",
+      "the stitched-only job as HEVC Main");
+  opened(
+      job("ENCODE_STITCHED_FILE",
+          {"--stitching-calibration-only",
+           "--options=pipeline.sink5.container=1",
+           "--options=pipeline.sink5.profile=1",
+           "--options=pipeline.sink2.profile=0"}),
+      "MP4 and Main 10 named for the stitched-only job's archive, and a profile for a sink that is not the line's");
+  // The launcher's own bitrate key decides nothing of the stitched archive: the job goes on with it named.
+  opened(
+      job("ENCODE_STITCHED_FILE", {"--stitching-calibration-only", "--options=runtime.amd.output.bitrate_kbps=30000"}),
+      "the stitched-only job with the launcher's bitrate key named");
 
   // What a job's line may not hold, each by its name, before the launcher's reading is looked at.
   refused_for(job("FAKE"), no_encoder("FAKE"), "a job into the sink that discards");
