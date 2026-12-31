@@ -2304,6 +2304,44 @@ void TheTools(const fs::path& root) {
     }
     setenv("PATH", before.c_str(), 1);
   }
+  // A framing that crops by the content is rendered by nona and enblend whatever renderer is named, and the
+  // in-process renderer's tool is not run for it.
+  for (const char* renderer : {"native", "hugin"}) {
+    YAML::Node cropped = document(nona, renderer);
+    cropped["stitching"]["projection_framing"]["auto_crop"] = true;
+    const std::string under = std::string(", a crop by the content under the renderer ") + renderer;
+    Expect(
+        !asking::SolveToolMissing(cropped),
+        "every tool is found" + under + ": " + Said(asking::SolveToolMissing(cropped)));
+    for (const char* variable : {"HM_NONA", "HM_ENBLEND"}) {
+      setenv(variable, none.c_str(), 1);
+      const auto said = asking::SolveToolMissing(cropped);
+      Expect(
+          Said(said) ==
+              std::string("calibrating without Hugin's tools: ") + variable + " is not executable: " + none.string(),
+          std::string(variable) + " that is no program" + under + ": " + Said(said));
+      setenv(variable, program.c_str(), 1);
+    }
+    setenv("HM_PANO_TRAFO", none.c_str(), 1);
+    Expect(
+        !asking::SolveToolMissing(cropped),
+        "HM_PANO_TRAFO that is no program" + under +
+            ": the in-process renderer is not asked for such a crop: " + Said(asking::SolveToolMissing(cropped)));
+    setenv("HM_PANO_TRAFO", program.c_str(), 1);
+  }
+  // A framing that does not read is the solve's own to refuse: the renderer's tools are asked as without one.
+  {
+    YAML::Node unread = document(nona, "native");
+    unread["stitching"]["projection_framing"] = "a word";
+    setenv("HM_NONA", none.c_str(), 1);
+    Expect(!asking::SolveToolMissing(unread), "a framing that does not read asks for no tool of a crop");
+    setenv("HM_NONA", program.c_str(), 1);
+    setenv("HM_PANO_TRAFO", none.c_str(), 1);
+    Expect(
+        asking::SolveToolMissing(unread).has_value(),
+        "a framing that does not read: the in-process renderer's tool is asked");
+    setenv("HM_PANO_TRAFO", program.c_str(), 1);
+  }
   // A mapping or a renderer that does not read is the solve's own to refuse: the first tool is still asked.
   Expect(!asking::SolveToolMissing(document("no-such-mapping", "native")), "a mapping that is none");
   Expect(!asking::SolveToolMissing(document(nona, "no-such-renderer")), "a renderer that is none");

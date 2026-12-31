@@ -637,7 +637,11 @@ std::optional<std::string> SolveToolMissing(const YAML::Node& document) {
     const auto renderer = hm::stitching::read_canvas_renderer(document);
     if (!renderer.ok())
       return std::nullopt;
-    if (*renderer == hm::stitching::CanvasRenderer::kNative)
+    // A framing that crops by the content is rendered by nona and enblend whatever renderer is named: the
+    // in-process renderer is never asked for it. A framing that does not read is the solve's own to refuse.
+    const auto framing = hm::stitching::read_stitch_projection_framing(document);
+    const bool by_the_content = framing.ok() && framing->auto_crop;
+    if (*renderer == hm::stitching::CanvasRenderer::kNative && !by_the_content)
       return missing("HM_PANO_TRAFO", "pano_trafo");
     for (const auto& [variable, tool] : {std::pair{"HM_NONA", "nona"}, std::pair{"HM_ENBLEND", "enblend"}})
       if (const auto none = missing(variable, tool))

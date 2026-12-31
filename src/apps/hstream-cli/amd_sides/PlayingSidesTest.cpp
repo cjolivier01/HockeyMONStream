@@ -6263,6 +6263,25 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "the same line where a tool an answer can call for is not there");
     opened(with({}), "a line that plays is asked for no tool");
     setenv("HM_NONA", "/bin/true", 1);
+    // The launch's line reaches the owner's question. A saved calibration under an owner whose status is
+    // neither pending nor complete has no owner by itself: a line that is not forced is refused for it, and
+    // a forced line, for which the configurator stages a new owner, is not.
+    WriteGame(game, replaced("    status: complete\n", "    status: other\n"));
+    {
+      const std::string why =
+          "a line under the leveling's variable, of a saved calibration that is neither pending "
+          "nor complete";
+      std::optional<int> finished;
+      std::string said = Says(why, [&] { finished = Start(with({})); });
+      Expect(
+          finished && *finished == 78 && said.find("calibrating with a prompt and no owner: ") != std::string::npos,
+          why + ": " + said);
+      said = Says(why + ", forced", [&] { finished = Start(with({"--force-reconfigure"})); });
+      Expect(
+          said.find("calibrating with a prompt and no owner") == std::string::npos,
+          why + ", forced: the line's new owner opens the owner's question: " + said);
+    }
+    WriteGame(game, kCompleteSettings);
     {
       const std::string state =
           "hstream_ui:\n  stitching_calibration:\n    status: complete\n"

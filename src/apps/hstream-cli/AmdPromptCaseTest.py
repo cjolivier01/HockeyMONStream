@@ -8,6 +8,7 @@ program doing one thing wrong, which the case named beside each fault has to ref
 """
 
 import contextlib
+import fcntl
 import importlib.util
 import io
 import json
@@ -32,9 +33,31 @@ def cases():
     return module
 
 
-def program(directory, name, answers, application, fault=None):
-    """A launcher for the stand-in in one role, with one fault or none."""
-    told = dict(application=application, fault=fault, pace=0.01, answers=answers, restart_pause=0.3)
+# The cases that hold a game's settings for an edit (AmdPromptCases.py, Hold): a write lease, which a network
+# file system does not give.
+HOLDING = ("restart_edit",)
+
+
+def gives_leases(directory):
+    """Whether a file of `directory` can be held by a write lease."""
+    probe = Path(directory) / "lease-probe"
+    probe.write_text("")
+    try:
+        with open(probe, "r+b") as file:
+            fcntl.fcntl(file, fcntl.F_SETLEASE, fcntl.F_WRLCK)
+            fcntl.fcntl(file, fcntl.F_SETLEASE, fcntl.F_UNLCK)
+        return True
+    except OSError:
+        return False
+    finally:
+        probe.unlink(missing_ok=True)
+
+
+def program(directory, name, answers, application, fault=None, holds=None):
+    """A launcher for the stand-in in one role, with one fault or none. `holds` is the directory of the marks
+    a case's hold makes."""
+    told = dict(application=application, fault=fault, pace=0.01, answers=answers,
+                holds=str(holds) if holds else None)
     path = directory / name
     path.write_text("#!/bin/sh\nPROMPT_STAND_IN={} exec {} -B {} \"$@\"\n".format(
         shlex.quote(json.dumps(told)), shlex.quote(sys.executable),
@@ -80,6 +103,28 @@ def main():
         programs = scratch / "programs"
         programs.mkdir()
         count = [0]
+        # A hold of a case's on a game's settings is marked for the stand-in, which waits for the hold itself
+        # and not for a time: `coming` when the hold is made, before its launch, and `held` when its lease is
+        # held or could not be taken. The marks are made here, around the cases' own Hold, and not in the cases.
+        holds = scratch / "holds"
+        holds.mkdir()
+        made, taken = module.Hold.__init__, module.Hold.take
+
+        def hold_made(self, *arguments, **named):
+            made(self, *arguments, **named)
+            (holds / "coming").write_text("")
+
+        def hold_taken(self, *arguments):
+            taken(self, *arguments)
+            (holds / "held").write_text("")
+
+        module.Hold.__init__, module.Hold.take = hold_made, hold_taken
+        # A scratch that gives no lease (a network file system's) cannot hold a game's settings: the cases
+        # that need a hold are not played there, and the twin says so.
+        leases = gives_leases(scratch)
+        if not leases:
+            print("the twin's scratch gives no write lease (%s): the cases that hold a game's settings are not "
+                  "played here: %s" % (scratch, " ".join(HOLDING)), flush=True)
 
         # What the stand-in reads of a role's answers in the calibration's table.
         read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "completed",
@@ -91,12 +136,14 @@ def main():
         def play(case, application, fault=None):
             count[0] += 1
             role = "one" if application else "launcher"
+            for mark in ("coming", "held"):
+                (holds / mark).unlink(missing_ok=True)
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers_of(role), application,
-                          fault)
+                          fault, holds)
             # The one application's cases that begin from a calibration saved under an owner are given the
             # launcher for that: the stand-in in the launcher's role, which does nothing wrong.
-            launcher = (program(programs, "premise-%d" % count[0], answers_of("launcher"), False) if application
-                        else None)
+            launcher = (program(programs, "premise-%d" % count[0], answers_of("launcher"), False, None, holds)
+                        if application else None)
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
                                      str(snapshot), patience=60, launcher=launcher, held=HELD)
             with contextlib.redirect_stdout(io.StringIO()):
@@ -125,7 +172,7 @@ def main():
         for case in module.CASES:
             for application in (False, True):
                 role = "one" if application else "launcher"
-                if case in module.NOT_PLAYED.get(role, {}):
+                if case in module.NOT_PLAYED.get(role, {}) or (case in HOLDING and not leases):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
         expect(len(module.CASES) == 13, "thirteen cases")
@@ -261,6 +308,8 @@ def main():
                 # A game edited while its playback restarts: the application's own answers, under the hold.
                 ("restart_checks", "restart_edit", True, ("the status",)),
                 ("restart_unread", "restart_edit", True, ("the playback read no settings",))):
+            if case in HOLDING and not leases:
+                continue
             refused(fault, case, application, *named)
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.

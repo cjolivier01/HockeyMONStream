@@ -33,8 +33,8 @@
 // game holds that the configurator decides by is read with the stitching library's own readers where it
 // publishes one, and said by name where it does not (the functions below say which). And the kinds of
 // calibration no launch of the one application has shown to finish are refused by name: a changed choice,
-// a saved frame plan, manual control points and retained frame inputs, a prompt, a solve that could not
-// replace the game's saved output.
+// a saved frame plan, manual control points and retained frame inputs, a prompt on a calibration that has
+// no owner (PromptLaunch.h), a solve that could not replace the game's saved output.
 //
 // One rule, asked twice. Where a side reads the pipeline's document, its rule is asked as it is, of the
 // pipeline as the application will have shaped it when the side is asked (PipelinesOf): model
@@ -414,11 +414,11 @@ std::optional<std::string> CalibrationVariablesConflict(const ProgramLaunch& lau
 // rule for each (an executable its variable names, else the tool in /usr/bin, else on the PATH:
 // hm::stitching::HuginProject::ResolveExecutable). Every solve runs `pto_gen`. With the mapping the baseline
 // has (`stitching.mapping_backend: nona`) it also runs `autooptimiser` and `pano_modify`, and then renders:
-// with the in-process renderer (`stitching.canvas_renderer: native`) through `pano_trafo`, with Hugin's own
-// through `nona` and `enblend`. For a launch the start-up sees solving.
+// with the in-process renderer (`stitching.canvas_renderer: native`) through `pano_trafo`; with Hugin's own,
+// and for a framing that crops by the content whatever renderer is named, through `nona` and `enblend`.
 //
 // Not asked, because nothing knows it before the solve: `nona` and `enblend` where the in-process renderer
-// declines a view; a tool that is there and fails.
+// declines a view; a tool that is there and fails. For a launch the start-up sees solving.
 std::optional<std::string> SolveToolMissing(const YAML::Node& document);
 
 // Why a solve of this process would not begin for one of the stitching library's four diagnostic switches,

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "absl/status/statusor.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
@@ -20,8 +21,8 @@
 // against a clock stands meanwhile (WaitReasons.h).
 //
 // What is the start-up's to know is the owner. The library answers a leveling and a crop only for a
-// calibration that has one: a solve under one of those variables and under no owner ends at the prompt,
-// behind the game's writes ("Interactive rink leveling requires a reserved stitching calibration
+// calibration that has one: a solve under one of those variables and under no owner ends where the prompt
+// would be asked, behind the game's writes ("Interactive rink leveling requires a reserved stitching calibration
 // generation", "Interactive cropping requires a reserved calibration generation"). So a launch the start-up
 // sees calibrate under a prompt's variable is opened where its calibration has an owner, and refused by name
 // before the game is claimed where it has none, whichever of the three variables asks. The AMD launcher
@@ -165,7 +166,7 @@ struct CalibrationOwnership {
 // by itself.
 CalibrationOwner OwnerOf(const CalibrationOwnership& ownership);
 
-// The owner in a few words, for a refusal and for a test's row.
+// The owner in a few words, for a test's row: no refusal says them.
 const char* Said(CalibrationOwner owner);
 
 // Reads what decides it of a resolved launch, its line and what the start-up sees of its calibration, with
@@ -187,22 +188,43 @@ std::optional<std::string> PromptWithoutAnOwner(
     const std::string& game,
     const std::string& why);
 
-// Why a launch that is asked its leveling or its crop is not opened for a tool an answer can call for, as
-// the words of a refusal; nothing where the launch is asked neither or both tools are found.
+// Why a launch that is asked its leveling or its crop, or the ice before a crop by the content, is not opened
+// for a tool its solve then runs, as the words of a refusal; nothing where the launch is asked none of the
+// three or both tools are found.
 //
 // An operator answers with a geometry of the operator's own. A crop answered with the automatic one is a crop
 // by the picture's content, which Hugin's own nona and enblend render whatever renderer the settings name;
 // and angles or a crop the in-process renderer declines go to the same two (HuginProject.cpp, where a staged
-// project is rendered). A solve that finds one of them missing ends there, behind the game's writes and
-// behind its operator's answers. So both are looked for before the game is claimed, by the stitching
-// library's rule for a tool (HM_NONA and HM_ENBLEND, else the tool's name): "calibrating with a prompt
-// without Hugin's tools: ...". The tools every solve of the launch's settings runs are SolveToolMissing's.
+// project is rendered). A launch whose own framing crops by the content is rendered by the two whatever its
+// operator answers, behind the ice's review where that is asked. A solve that finds one of them missing ends
+// there, behind the game's writes and behind its operator's answers. So both are looked for before the game
+// is claimed, by the stitching library's rule for a tool (kPromptedTools): "calibrating with a prompt
+// without Hugin's tools: ...". The tools every solve of the launch's settings runs are SolveToolMissing's,
+// which asks for these two as well where the launch's framing crops by the content.
 std::optional<std::string> PromptedToolMissing(const LaunchPrompts& prompts);
+
+// A tool, by the variable that names its program and the name the stitching library looks for it by where
+// the variable is not set (HuginProject::ResolveExecutable: the variable, else /usr/bin, else the PATH).
+struct NamedTool {
+  const char* variable;
+  const char* name;
+};
+
+// The two tools a prompted launch is asked for.
+inline constexpr NamedTool kPromptedTools[] = {{"HM_NONA", "nona"}, {"HM_ENBLEND", "enblend"}};
+
+// Why the first of `tools` that is not found is not: `refused`, the library's words for the tool, and
+// `why` behind them; "REFUSED a tool cannot be looked for: ..." where the look itself fails, at a directory
+// of the PATH that cannot be searched; nothing where each is found.
+std::optional<std::string> ToolNotFound(
+    const std::vector<NamedTool>& tools,
+    const std::string& refused,
+    const std::string& why);
 
 // What the start-up asks of a resolved launch it sees calibrate, under the environment's variables: the
 // owner's refusal, of what the launch makes and who owns it, and then the tools'. Nothing where the start-up
 // sees no calibration: a line that plays is asked for no prompt, whatever the variables say, because no
-// calibration runs. (A desktop's main window sets the crop's variable on every line it launches.) What the
+// calibration runs. (A desktop sets the crop's variable on its lines while the crop's switch is on.) What the
 // start-up cannot see it cannot refuse: a game it reads as complete and only the configurator finds stale
 // is calibrated once the game is claimed, under the saved calibration's owner where it has one and under
 // none where it has not, and under none a solve ends at the leveling or the crop it may not ask.
