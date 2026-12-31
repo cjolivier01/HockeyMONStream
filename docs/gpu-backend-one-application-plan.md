@@ -30872,10 +30872,10 @@ pairs, and what the start-up has to ask before a launch writes its game.
 **For NVIDIA nothing that is compiled changes.** The unit changes no line of
 a shared file, of a seam's header or of a source NVIDIA's build compiles.
 Every source it adds or changes is one of `src/apps/hstream-cli/amd_sides/`,
-which only AMD-only rules name, and `OneApplicationLaunchTest.py`, the script
-of an AMD-only test. What a CUDA build has of the unit is one new portable
-test, the cases' twin `amd_rotation_case_test`, with the three files that are
-its own (`AmdRotationCases.py`, `AmdRotationStandIn.py`,
+which only AMD-only rules name; `OneApplicationLaunchTest.py`, the script of
+an AMD-only test, is one of them. What a CUDA build has of the unit is one
+new portable test, the cases' twin `amd_rotation_case_test`, with the three
+files that are its own (`AmdRotationCases.py`, `AmdRotationStandIn.py`,
 `AmdRotationCaseTest.py`); the four scripts of the launcher's tests that it
 reads are as they were. No file that a rule of a CUDA build named before the
 unit changes, so no pair of CUDA builds was made, on x86-64 or on the
@@ -30927,7 +30927,15 @@ a runner that turns it). Every case during Play rests on that.
   digits (`hm::gst::HmStitcherRotationGiven`). What that resolver refuses
   ends the launch in its words: a value that is no number, a rotation under
   the stitcher's own `properties` or `private-properties` that is another
-  angle.
+  angle. One text the two programs read apart: an option's `null` or `~` at
+  one of the option's two keys. The resolver takes either word for a
+  rotation that is cleared: none at the canonical key, and the canonical
+  key's at the stitcher's own. The application keeps an option's value as
+  the text it is, and its reader of the rotation ends the launch behind the
+  claim for a text that is no number (`Invalid KEY: ... bad conversion`).
+  Such a line is refused before the claim in that reader's words, for the
+  key the application converts: the stitcher's own where an option names
+  it, else the canonical one (`RotationOptionIsNoNumber`).
 - *The turn* (`SeeTurn`), by the configurator's rule, statement for
   statement, with the stitching library's readers where it publishes them:
   the record first, within the configurator's tolerance; without a record a
@@ -30935,12 +30943,23 @@ a runner that turns it). Every case during Play rests on that.
   game's own setting is a rotation; then the saved output's own name, which
   is dropped where it reads and is of neither the launch's angle nor the
   angle the stitcher is given for it, unless a rotation of the running game
-  is authorized and its process runs. `amd_turned_launch_test` holds every
-  row to the configurator's own function on the same game.
+  is authorized and its process runs. A pending generation with no
+  authorization beside it is nobody's: the configurator settles it when it
+  loads the game, and its rule then drops such a game's output by its name.
+  `amd_turned_launch_test` holds every row to the configurator's own
+  function on the same game.
 - *A rotation left authorized* (`SeeAuthorization`), as the configurator's
   settling reads the saved settings
   (`hm::stitching::reconcile_inactive_live_stitched_output_locked`): none;
-  one nobody holds, whose process is gone; one whose process runs.
+  one nobody holds, whose process is gone; one whose process runs. Where
+  the last keeps a saved output of another rotation than the launch's, the
+  configurator's rule leaves that output and its mask to the process that
+  authorized the rotation. That mask is not the launch's output's: the
+  configurator's mask preflight compares the saved output's whole name with
+  the launch's and asks a line that makes a mask for one, and its claim
+  marks the saved state's mask pending. So the start-up counts such a line
+  among the launches that make a mask (`SeeCalibration`): it writes its
+  game.
 
 **What a launch that turns is asked before the claim.** It writes its game,
 so it is asked everything a launch that calibrates is asked
@@ -30960,8 +30979,10 @@ turn's own name, each with status 78 and the game as it was:
 | an angle that six digits do not hold, on every line | `turning the stitched output by an angle of more than six digits: ...`, with the angle the stitcher would be given |
 | a recording's replay on a launch that turns | `turning the stitched output before a recording's replay: ...` |
 | Program's line that draws or reads a scoreboard at corners of the stitched output, on a launch that turns and does not solve | `selecting the scoreboard's corners behind a turn: ...` (the selector is 30d) |
-| a benchmark of a game whose saved output it would turn | `the stitching benchmark of a game whose saved output it would turn: ...`, and the detection benchmark's likewise |
-| a launch that turns, solves or makes a mask while the game's settings hold an authorization whose process runs | `a rotation of the stitched output that is in progress: ...` |
+| the detection benchmark of a game whose record or saved output is of another rotation than the launch's | `the detection benchmark of a game whose saved output it would turn: ...`: its configurator would drop the mask, the still and the corners for a measurement |
+| the stitching benchmark of such a game | `the stitching benchmark of a game whose record or saved output is of another rotation than the launch's: ...`, in words of its own: that benchmark's configurator does not call the rule of the rotation (`Configurator::prepare_stitching_benchmark`), would drop nothing, and the benchmark would play the saved maps at the launch's angle, which no launch of the one application has measured |
+| a launch that turns, solves or makes a mask while the game's settings hold an authorization whose process runs, a line that makes a mask among them where that authorization keeps a saved output of another rotation | `a rotation of the stitched output that is in progress: ...` |
+| an option's `null` or `~` at one of the rotation's two keys, on every line | `a launch the application refuses once the game is claimed: Invalid KEY: ...`, the application's reader's own sentence |
 | saved settings the configurator's settling would end the launch for | `a rotation of the stitched output whose authorization does not read: ...`, in the library's words |
 
 A launch that turns and makes no mask is opened: the panorama's line without
@@ -30973,6 +30994,11 @@ is this unit's and the owner's to overrule. A game whose settings hold an
 authorization nobody holds is opened too: the configurator settles it when
 it loads the game (`Configurator::load_private_config`), which gives back
 the corners the authorization set aside and takes the authorization out.
+So is a game that holds a pending generation and no authorization beside
+it, which the settling takes for nobody's: a launch at another rotation
+than its saved output's turns it by the output's name. And where a running
+process's authorization keeps a saved output of another rotation, the
+panorama's line without its mask, which writes nothing, plays.
 
 **The rotation during Play: what the application does.** A command that
 names `hmstitcher0 stitched-output-epoch` is the application's handler of
@@ -31069,7 +31095,16 @@ calibration"). Three answers to the same click:
   turn to another output as active until the mask is published
   (`HStreamWindow.cpp`, `resolveLiveRotationRuntimeBatch`), and rolls an
   active one back when its pipeline has finished or failed, which puts the
-  game's settings back as they were before the click.
+  game's settings back as they were before the click. Until the pipeline
+  stops the worker goes on reading its epoch at every pair, so every epoch
+  of another angle that comes behind the one that ended the run, a second
+  command inside the run's end, is given back the same way; the run's end
+  is said once. The angle such a run is held to is the one the launch gave
+  its stitcher, which the sources' side keeps from the pipeline's
+  configuration: the element's own typed rotation is written over by an
+  epoch's set, and a watch that begins behind an epoch, in a graph that was
+  turned before its source's first event, gives the launch's angle back and
+  ends the run as for a turn it saw.
 
 A seam asked before the set, or the desktop's control disabled in a run that
 replays, would give the launcher's answer on both backends; neither is this
@@ -31111,7 +31146,9 @@ from the code, or held by a test with no launch.
 | A Stop while a rotation's mask is made | lets the mask finish, publishes it, counts the pairs behind it as dropped, says `HSTREAM_AMD_ROTATION status=ending` and ends in order | gives the stream's end five seconds, as on NVIDIA, and ends the run with an error where the mask outlasts them (`Pipeline EOS finalization timed out; encoded output may be incomplete`, then `DEADLINE_EXCEEDED: Pipeline did not finalize EOS before stopping; ...`, status 13); the stitcher's worker can still publish the mask before the process ends, as it did on the Radeon 780M, 5.9 s after it began, and the game is then left on the turned output |
 | The recorded camera of a seek once the output is turned | passes a recording of the launch's output over | holds a recording to the launch's own output and takes it |
 | A rotation in a run that replays a recording | refuses the epoch by name; the run plays on | the stitcher is given back the epoch it had and the run ends by name; NVIDIA's application applies the turn and its run ends with the game turned (read from the code) |
-| A launch that would write a game whose rotation is authorized by a process that runs | ends behind its claim, in the stitching library's words (read from the code; no launch) | refused before the claim, status 78 (held by `amd_playing_sides_test` and `amd_turned_launch_test` on an authorization that names the test's own process; no launch) |
+| A launch that would write a game whose rotation is authorized by a process that runs | ends behind its claim, in the stitching library's words (read from the code; no launch) | refused before the claim, status 78, a line that makes a mask among them where that authorization keeps a saved output of another rotation (held by `amd_playing_sides_test` and `amd_turned_launch_test` on an authorization that names the test's own process; no launch) |
+| A benchmark, at no rotation, of a game whose record or saved output is of a rotation | measures it: its stitch stage reads the saved maps and asks neither the record nor the output's name (read from the code; no launch) | refuses both before the claim, status 78, each in words of its own: the detection benchmark, whose configurator would drop the mask, the still and the corners for a measurement, and the stitching benchmark, whose configurator would drop nothing, because no launch of the one application has measured such a game (held by `amd_playing_sides_test`; no launch) |
+| An option's `null` or `~` at one of the rotation's two keys | reads it as a rotation that is cleared and plays (read from the code; no launch) | refused before the claim, status 78, in the words the application's own reader would end the launch with behind the claim (held by `amd_turned_launch_test` against the configurator's own reading, and by `amd_playing_sides_test`; no launch) |
 
 **What a turn can leave of a game.** Each is from a case's own game but
 where it says read. No kept launch of either program left a claim on its
@@ -31185,13 +31222,14 @@ backend; none needs a device but the two rules of the cases.
 | `turned::ReadRotationOption` | the option's value as both option tables read it; nothing for a spelling that is no plain decimal | `amd_turned_launch_test`, against both tables' own reading |
 | `turned::AngleOf`, `AngleNotNamed` | the launch's angle and the angle the stitcher is given; an angle six digits do not hold is refused | `amd_turned_launch_test`; the start-up's rows in `amd_playing_sides_test`; the built program in `one_application_launch_test` |
 | `turned::SeeTurn` | what the configurator does with the saved output at the launch | `amd_turned_launch_test`, every row against `Configurator::invalidate_rotation_dependent_cache_if_needed` on the same game, and the configurator's statements read from its source |
-| `turned::SeeAuthorization`, `RotationInProgress` | a rotation left authorized: none, nobody's, a running process's; a launch that writes is refused under the last | `amd_turned_launch_test`, against the configurator's own load; `amd_playing_sides_test`, with an authorization of the test's own process |
+| `turned::SeeAuthorization`, `RotationInProgress` | a rotation left authorized: none, nobody's, a running process's; a launch that writes is refused under the last, a line that makes a mask for an output it keeps among them | `amd_turned_launch_test`, against the configurator's own load; `amd_playing_sides_test`, with an authorization of the test's own process |
+| `turned::RotationOptionIsNoNumber` | an option's text at one of the rotation's two keys that is no number to the application | `amd_turned_launch_test`, against the configurator's own reading of the same options; `amd_calibration_launch_test`; `amd_playing_sides_test` |
 | `turned::TurnBeforeAReplay`, `TurnRetiresCornersInUse`, `BoardNeedsCorners` | a replay, and a board at corners, on a launch that turns | `amd_turned_launch_test`; `amd_calibration_launch_test`; `amd_playing_sides_test` |
 | `SeeCalibration` (the turn among what it sees), the closed table's two keys, the turn's own name for a setting outside it | | `amd_calibration_launch_test` |
-| the start-up's item 15 | a launch that turns goes on, with the game as it was until the claim; each refusal, with status 78 and the game listed before and after | `amd_playing_sides_test`; `one_application_launch_test`; `amd_program_launch_test` |
-| `TurnedOutput` (`Watch`, `Pending`, `NotComing`, `Dropped`, `DroppedRecord`), the tracker's two events, a flush, a turn under a replay | | `amd_turned_output_test`, against a stand-in stitcher whose two properties are kept as the element keeps them |
+| the start-up's item 15 | a launch that turns goes on, with the game as it was until the claim; each refusal, the two benchmarks' among them, with status 78 and the game listed before and after | `amd_playing_sides_test`; `one_application_launch_test`; `amd_program_launch_test` |
+| `TurnedOutput` (`Watch`, `Pending`, `NotComing`, `Dropped`, `DroppedRecord`), the tracker's two events, a flush, a turn under a replay and every epoch behind it, a watch that ends | | `amd_turned_output_test`, against a stand-in stitcher whose two properties are kept as the element keeps them |
 | `KeepForTheRun`, `EndForTheRun`, `OfTheRun`; `PlayedOutputOfTheRun` | the run's watch, for the sides that are handed no bin | `amd_turned_output_test`; `amd_playing_sides_test` |
-| the sources' side: the count and the watch at a source's first event, the pairs that are out, a bounded run's pairs, a seek, a run that replays | | `amd_playing_sides_test`: two graphs through `create_multi_source_bin` with the stand-in stitcher, one of them with a replay |
+| the sources' side: the count and the watch at a source's first event, the pairs that are out, a bounded run's pairs, a seek, a run that replays, one that was turned before its watch began | | `amd_playing_sides_test`: three graphs through `create_multi_source_bin` with the stand-in stitcher, two of them with a replay |
 | `sink_type_admits_seek`'s fifth reason; the dropped pairs before the last record | | `amd_playing_sides_test`; `amd_fake_sinks_test` (`run::SayComplete`) |
 | `ReadsPreviewRinkMasks` | the Rink layer's mask by the output the run is on | `amd_preview_rink_masks_test` |
 | `FollowPreviewChannelOutput` | a channel gives its output its layers again | `amd_preview_channel_test` |
@@ -31322,8 +31360,25 @@ NVIDIA-only and none by a constraint of its own; no problem.
   and the desktop sends none.
 - *A graph made again that was given an authorized epoch before its source's
   first event.* The watch takes what it finds under an authorization as an
-  epoch the stitcher was given (`amd_turned_output_test`); no launch makes
-  one.
+  epoch the stitcher was given (`amd_turned_output_test`), and in a run that
+  replays it gives the launch's angle back and ends the run
+  (`amd_playing_sides_test`); no launch makes one.
+- *An epoch set while a seek is pending.* The application takes no seek
+  while a turn is pending, and it does take an epoch while a seek is: its
+  handler of runtime properties holds a command back only while a browser's
+  rotation is pending. The seek's first picture then waits behind the
+  turned output's mask against the ten seconds the application gives it,
+  and the run ends at `first-frame-timeout`. The desktop sends no control
+  while a seek of its own is pending (read from `HStreamWindow.cpp`), so
+  only another sender gets there; no case plays it.
+- *The run's last pairs under a superseded publication.* The count learns
+  of a batch the stitcher passed over from a later frame, from the stream's
+  end or from a flush's end. Where the passed batches are the run's last
+  and none of the three follows, the source waits for its last pairs
+  through its whole bound and the run ends by the source's name ("Timed out
+  waiting for final stereo pair"): no pair goes unsaid and no wait is
+  without a bound, and the run does not end in order. `dropped` has a later
+  frame; no case ends a run so.
 - *The tracker's stream that cannot be started again.* The two events are
   pushed, and where one is refused the watch says the stitcher's error and
   drops the frame. No test makes a push fail, and a single edit that hands
