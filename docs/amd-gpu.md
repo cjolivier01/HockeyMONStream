@@ -2463,11 +2463,15 @@ alignment and the rink mask and then plays a quarter of a second of Program;
 a new game has no scoreboard corners, so the line switches the board off.
 
 Either line calibrates, the stitched panorama's or Program's, into the sink
-that discards. Program's line also calibrates into its archives or a preview
-where the rink mask is of a selected time, the baseline's choice: the
-application then makes the alignment and the mask in passes of their own,
-each into a sink that discards, and the graph the launch asked for plays a
-saved game. Four options more may stand on a line:
+that discards. Where the rink mask is of a selected time, the baseline's
+choice, the application makes the alignment and the mask in passes of their
+own, each into a sink that discards, and the graph the launch asked for
+plays a saved game, with whatever outputs its line names. Any other
+calibration is made in the graph the line asks for, and from unit 30b on
+that line too may name Program's archives, Program's preview or, on the
+panorama's line, the stitched monitor: see [outputs on a graph that
+calibrates](#outputs-on-a-graph-that-calibrates). Four options more may
+stand on a line:
 `--stitching-calibration-with-ice-mask`, `--force-reconfigure`,
 `--stitch-frame-time` and `--clean-expected-invalidation-id`, the saved
 calibration's owner. The environment may ask for a calibration's completion
@@ -2478,18 +2482,20 @@ only where the line's option names the same.
 What a launch that calibrates may name is one closed table
 (`kOpenCalibrationSettings` in `amd_sides/CalibrationLaunch.h`). Where the
 start-up sees the launch calibrate, a forced one included, its options and
-its overlay name these thirteen settings and no other, and a key below one
-of them is none: the matcher (`stitching.control_point_matcher`), its two
+its overlay name the settings of that table and no other, and a key below
+one of them is none: the matcher (`stitching.control_point_matcher`), its two
 filters (`stitching.control_point_filtering.epipolar_ransac` and
 `.homography_consistency`), the number of frame pairs by both keys
 (`pipeline.hmstitcher.calibration-frame-count`, as the launcher reads it,
 and `stitching.calibration_frame_count`, as the application does: a line the
 two would read as two numbers is refused), the canvas width
 (`stitching.max_output_width`), the rink mask's frame time and the reference
-(`stitching.rink_mask_frame_time`, `stitching.stitch_frame_time`), and five
-that the calibration's cases name on such a line: `telemetry.enabled`, the
-cropper's `show-scoreboard`, the detector's inference file, the model
-cache's directory and the sound device of a preview. Each value is read
+(`stitching.rink_mask_frame_time`, `stitching.stitch_frame_time`), and six
+that the calibration's cases and a managed run's line name on such a line:
+`telemetry.enabled`, the job's switch of its recording
+(`hstream_ui.job.capture_telemetry`), the cropper's `show-scoreboard`, the
+detector's inference file, the model cache's directory and the sound device
+of a preview. Each value is read
 before the game is claimed with the reader the application reads it with: a
 filter spelled `1` is no YAML boolean, a reference has to be `[-]HH:MM:SS`
 with an optional `.mmm`, and a map or a list at one of the keys is refused
@@ -2577,16 +2583,23 @@ is met as a solver's choice is.
 Refused by name before the claim, each a later part of the plan's [unit
 30](gpu-backend-one-application-plan.md#unit-30-calibration): a view edit
 that is pending; saved maps of another canvas width, on every launch of
-such a game; an archive or a preview on a launch that calibrates in the
-graph it asks for; a managed run and a recording's replay on a launch that
-calibrates; a saved frame plan, saved manual control points or retained
+such a game; a saved frame plan, saved manual control points or retained
 frame inputs on a launch that solves; a calibration under a prompt's
 variable (`HSTREAM_RINK_LEVELING_FLOW`, `HSTREAM_PROJECTION_CROP_FLOW`,
 `HSTREAM_RINK_MASK_PAINT_FLOW` at 1), which includes a saved rink mask that
 is not marked reviewed under the last of them: the application would make
 that mask again under the review's prompt, and the launcher opens its
 review; a scoreboard whose saved corners a new alignment would retire; and a
-turned output. Three lines never calibrate. The stitching benchmark
+turned output. Three things of a launch that calibrates are refused by name
+and are no later part's as they stand: an output on a graph the application
+would keep (below); a recording's replay on a launch of Program that
+calibrates, in the application's own sentence (`Historical telemetry
+requires completed, unchanged stitching calibration`), which the application
+says once it holds the game; and a camera framed by the rink map on a launch
+that makes its alignment, because the reviewed map is of the alignment the
+launch replaces. A managed run of the panorama's line stays no line: it
+writes no archive and records nothing. Two lines never calibrate. The
+stitching benchmark
 (`--benchmark-stitching-only`) plays a saved calibration, so on a game the
 start-up sees calibrate it is refused by the game's name before the claim
 (`the stitching benchmark of a game that would be calibrated first: ...`);
@@ -2595,12 +2608,7 @@ stands behind that for what the start-up does not see. The detection
 benchmark (`--benchmark-detection`) is refused the same way (`the detection
 benchmark of a game that would be calibrated first: ...`), and no refusal
 behind it is the benchmark's own: the configurator asks its benchmark's rule
-of the stitching benchmark alone. And the stitched playback
-under a window plays a saved calibration: with one of the calibration's four
-options its line is refused by the option's name (`calibrating under the
-stitched monitor: ...`), and a calibration the start-up sees on it, which is
-then made in the launch's own graph, is refused as a preview on such a graph
-is; the desktop's own line of a calibration is 30b.
+of the stitching benchmark alone.
 
 The run's two records are the playback's. The launcher says them of the
 playback that follows a calibration and never of the calibration, and the
@@ -2616,11 +2624,93 @@ takes batches and hands none on, so in such a graph the source counts the
 batches an output shows will not come with the pictures that have come out
 (`amd_sides/CalibrationPairs.h`); for a graph that calibrates nothing the
 count is the pictures alone. A graph that prepares a calibration takes no
-seek, a kept one from its first picture on, and an archive or a render sink
-on it is refused by the sinks' side.
+seek, a kept one from its first picture on.
+
+##### Outputs on a graph that calibrates
+
+From [unit
+30b](gpu-backend-one-application-plan.md#unit-30b-outputs-on-a-graph-a-calibration-retires)
+on a launch that calibrates in the graph it asks for may have Program's
+archives, Program's preview and, on the panorama's line, the stitched
+monitor, and Program's line may be a managed run's. The application retires
+that graph once the calibration is complete and makes it again on the same
+context, with the same archive paths and the same windows. `OutputsOf`
+(`amd_sides/CalibrationRecord.h`) says of a graph's record what its outputs
+are, and the sinks' side and the preview's side both read it.
+
+In the graph that is retired every output is closed. Each branch drops its
+pictures and counts them. No file's place is taken and no archive's record
+is said, no window and no sound device is opened, nothing of the game is
+read for an output (neither a rink map nor the Rink layer's mask), and no
+sink waits for a picture when the pipeline changes its state. Every channel
+of the desktop is published and shows nothing, where on NVIDIA Program's and
+a camera's channel can show that graph.
+
+The graph that replaces it writes and shows. Its archives hold a picture for
+each pair the run says. Its selected channel says its first picture once,
+under the request the desktop's selection stands at: the application arms
+that selection once, at the first graph's channel, so the channel that takes
+its place owes the answer. Its Rink layer reads the mask of the stitched
+output the game has saved by then. On the RX 9060 XT the retired graph of
+such a launch reached PAUSED in 10 to 11 ms, and the second graph wrote
+Program's archive and the stitched archive, the second from the ten-bit
+stitch, with the run's 15 pictures each. The calibration's cases
+`restart_outputs`, `completed_outputs` and `monitor` play such lines
+(`AmdCalibrationCases.py`).
+
+Where the application would keep the graph instead, an output on it is
+refused before the game is claimed (`an archive, a preview or the stitched
+monitor on a graph that calibrates and goes on playing: ...`), under a
+manifest as without one. The application keeps a graph that calibrates where
+all of this holds:
+
+- the calibration is made in the graph the line asks for: a new game, a rink
+  mask of the first frame that is owed
+  (`stitching.rink_mask_frame_time: auto`), a forced line whose mask is
+  automatic or that makes none, a completion a desktop asks for. A mask of a
+  selected time, the baseline's, is made in passes and is not this;
+- the launch is not paced: no `--render-realtime`, and `playback.realtime`
+  false, the baseline's;
+- it plays from the recording's beginning: `--start-time` at nought, or none
+  with `playback.start_seconds` at nought, the baseline's;
+- the calibration's reference is the beginning: no `--stitch-frame-time` of
+  another time, and none saved.
+
+A kept graph is made before its stitcher has its canvas. The stitcher says
+its caps twice, with the cameras' size and then with the canvas's, and the
+batch demux hands on the first alone (`gstnvstreamdemux.cpp`: a caps event
+at the sink pad replaces the caps it keeps, and `set_src_pad_caps` returns
+at once for video; a source pad's caps are made at the mux's `update-caps`
+event, once a stream). NVIDIA's sinks read a surface's own size. The
+launcher's output holds a surface to its caps (`program/VaProgramBridge`:
+`Program surface disagrees with its negotiated caps`), so the stitched
+monitor and the stitched archive end such a launch at their first picture,
+with status 13, behind the calibration it made. Program's own outputs no
+launch reached on such a graph. The same line at the source's pace, from a
+later start or with another reference is made again and plays. A game that
+only the configurator finds stale is not seen by the start-up: on a graph
+the application keeps its outputs open behind the calibration, and a
+stitched output ends the launch as told, with the game calibrated.
 
 What differs from the launcher's calibration of the same line, and is kept:
 
+- An archive, a preview or the stitched monitor on a line whose calibration
+  the application would make in a graph it keeps is refused before the
+  claim. The launcher calibrates every line in passes of its own, from any
+  start and at any pace, and plays it.
+- A recording's replay over a game that is still to be calibrated: both
+  refuse and make nothing of a calibration. The launcher says `Historical
+  telemetry requires its original completed calibration` once it holds the
+  game and before it reserves a calibration, with status 1, and a new game
+  keeps its claim's lock files and the rink journal. The application's
+  start-up says the application's own sentence before the claim, with
+  status 78, and changes nothing of the game.
+- A camera framed by the rink map on a launch that makes the alignment is
+  refused by the application before the claim. The launcher's own runner
+  takes no framed camera; on its shared graph it calibrates the game and
+  then ends at the map's load (`Rink-aware framing cannot start: ...`),
+  which leaves a new alignment under the old map (read from its code; no
+  launch).
 - The application says `calibration complete` and then `playback-restart
   complete`, as on NVIDIA; the launcher says `playback-restart started`
   between the two. No reader waits for it.
