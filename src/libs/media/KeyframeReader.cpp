@@ -58,10 +58,15 @@ const AVCodec* SoftwareDecoder(AVCodecID id, std::string* others) {
   return nullptr;
 }
 
-// What a read takes of libavcodec is its own, and goes back when the read returns.
+// What a read takes of libavcodec and of libswscale is its own, and goes back when the read returns.
 struct FreeDecoder {
   void operator()(AVCodecContext* decoder) const {
     avcodec_free_context(&decoder);
+  }
+};
+struct FreeConverter {
+  void operator()(SwsContext* converter) const {
+    sws_freeContext(converter);
   }
 };
 struct FreePacket {
@@ -90,10 +95,8 @@ struct KeyframeReader::State {
   const AVCodec* codec = nullptr;
   std::string record;
   int64_t most_pixels = 0;
-  // The picture the converter writes, and the converter for the format the decoders' pictures have.
+  // The picture a read's converter writes. Every conversion writes each byte of it that a read returns.
   AVFrame* rgb = nullptr;
-  SwsContext* scaler = nullptr;
-  int scaler_format = AV_PIX_FMT_NONE;
   // The memory the decoders' pictures lie in: a pool a plane, for pictures of one format and size. It is
   // the reader's and outlives every decoder, which takes its pictures' memory from it and gives it back.
   // Freed with its decoder and taken anew by the next, that memory went back to the system and came from it
@@ -109,7 +112,6 @@ struct KeyframeReader::State {
   bool no_picture_memory = false;
 
   ~State() {
-    sws_freeContext(scaler);
     av_frame_free(&rgb);
     for (AVBufferPool*& plane : planes)
       av_buffer_pool_uninit(&plane);
@@ -122,7 +124,10 @@ struct KeyframeReader::State {
   // in get_buffer.c): the size the decoder wants, line sizes that are multiples of what it asks for each
   // plane, and the slack after each plane. A buffer is cleared before every use. A decoder that was just
   // opened has its pictures in cleared memory, and so has this one: where libavcodec leaves a part of a
-  // picture undecoded, nothing of an earlier read is there.
+  // picture undecoded, no pixel of an earlier read's picture is there. That is all the clearing does. What
+  // a decoder reads of tables of its own is libavcodec's: FFmpeg 6.1's HEVC decoder filters the edge between
+  // an undecoded part and a slice below it by quantisers it reads from a table it never cleared (the header
+  // says what comes of that).
   static int PictureMemory(AVCodecContext* decoder, AVFrame* picture, int /*flags*/) {
     State& state = *static_cast<State*>(decoder->opaque);
     if (picture->format != state.pooled_format || picture->width != state.pooled_width ||
@@ -306,10 +311,10 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
   if (size > state.file_size || offset > state.file_size - size)
     return absl::DataLossError(name + " ends before the bytes its index names");
 
-  // What this call takes of libavcodec is its own and goes back before the call returns: the decoder's
-  // picture first, then the sample's bytes, then the decoder. At a refusal that is as the call returns; where
-  // the sample gives a picture, as soon as that picture is converted (below). The memory the decoder's
-  // pictures lay in goes back to the reader's pools.
+  // What this call takes of libavcodec and of libswscale is its own and goes back before the call returns: the
+  // converter first, then the decoder's picture, the sample's bytes and the decoder. At a refusal that is as
+  // the call returns; where the sample gives a picture, as soon as that picture is converted (below). The
+  // memory the decoder's pictures lay in goes back to the reader's pools.
   Decoder decoder;
   std::unique_ptr<AVPacket, FreePacket> packet(av_packet_alloc());
   std::unique_ptr<AVFrame, FreeFrame> decoded(av_frame_alloc());
@@ -375,44 +380,53 @@ absl::StatusOr<RgbPicture> KeyframeReader::Read(int64_t sample) try {
   }
 
   // The conversion ffmpeg's command makes when it is asked for rgb24 (its scale filter, FFmpeg 6.1):
-  // libswscale with its default flags, and the frame's own matrix and range.
-  if (state.scaler_format != frame.format) {
-    SwsContext* scaler = sws_getContext(
-        frame.width,
-        frame.height,
-        static_cast<AVPixelFormat>(frame.format),
-        frame.width,
-        frame.height,
-        AV_PIX_FMT_RGB24,
-        SWS_BICUBIC,
-        nullptr,
-        nullptr,
-        nullptr);
-    if (!scaler)
-      throw std::bad_alloc();
-    sws_freeContext(state.scaler);
-    state.scaler = scaler;
-    state.scaler_format = frame.format;
-  }
+  // libswscale with its default flags, and the frame's own matrix and range. The converter is this call's
+  // own, as the decoder is: made for this frame and let go once the frame is converted. One kept from call to
+  // call would keep the range its last frame named and give it to a frame that names none. libavcodec's H.264
+  // decoder gives a frame no range where the stream names none, and at ten bits one pixel format is of
+  // limited and of full range: such a sample would come back converted as full range, with status OK, after
+  // a sample of full range.
+  //
+  // libswscale takes the full-range name of a pixel format for the plain format at full range, and says with
+  // every converter it makes for such a name that the name is deprecated. So the converter is made for the
+  // plain format; the range it is told is the frame's, as for every frame.
+  const AVPixelFormat layout =
+      frame.format == AV_PIX_FMT_YUVJ420P ? AV_PIX_FMT_YUV420P : static_cast<AVPixelFormat>(frame.format);
+  std::unique_ptr<SwsContext, FreeConverter> converter(sws_getContext(
+      frame.width,
+      frame.height,
+      layout,
+      frame.width,
+      frame.height,
+      AV_PIX_FMT_RGB24,
+      SWS_BICUBIC,
+      nullptr,
+      nullptr,
+      nullptr));
+  if (!converter)
+    throw std::bad_alloc();
+  // What libswscale makes a converter with stays as it is: the range of its target, and no change of
+  // brightness, contrast or saturation. The matrix and the source's range are the frame's.
   int *inverse = nullptr, *forward = nullptr;
-  int source_full = 0, target_full = 0, brightness = 0, contrast = 0, saturation = 0;
+  int as_made = 0, target_full = 0, brightness = 0, contrast = 0, saturation = 0;
   sws_getColorspaceDetails(
-      state.scaler, &inverse, &source_full, &forward, &target_full, &brightness, &contrast, &saturation);
+      converter.get(), &inverse, &as_made, &forward, &target_full, &brightness, &contrast, &saturation);
   // The stream's matrix. A stream that names none is read as BT.601, and so is one that names RGB's.
   const int* matrix =
       sws_getCoefficients(frame.colorspace == AVCOL_SPC_RGB ? static_cast<int>(AVCOL_SPC_BT470BG) : frame.colorspace);
-  if (frame.color_range != AVCOL_RANGE_UNSPECIFIED)
-    source_full = frame.color_range == AVCOL_RANGE_JPEG;
-  sws_setColorspaceDetails(state.scaler, matrix, source_full, matrix, target_full, brightness, contrast, saturation);
-  if (sws_scale(state.scaler, frame.data, frame.linesize, 0, frame.height, state.rgb->data, state.rgb->linesize) !=
+  // The frame's range: full where the frame says so, limited where it says limited or names none.
+  const int source_full = frame.color_range == AVCOL_RANGE_JPEG;
+  sws_setColorspaceDetails(converter.get(), matrix, source_full, matrix, target_full, brightness, contrast, saturation);
+  if (sws_scale(converter.get(), frame.data, frame.linesize, 0, frame.height, state.rgb->data, state.rgb->linesize) !=
       frame.height)
     return absl::DataLossError(which + " does not convert to RGB");
 
-  // The decoder has done its part and goes now, with its picture and the sample's bytes, before the picture
-  // that is returned is laid out: a read then holds a decoder's own memory and the returned picture one
-  // after the other and not side by side. Side by side, glibc's allocator gave memory back to the system and
-  // took it anew at every read, for some orders of reads and not for others: 6,000 page faults a read of a
-  // 3840x2160 HEVC picture, and a quarter more time.
+  // The decoder has done its part and goes now, with the converter, its picture and the sample's bytes, before
+  // the picture that is returned is laid out: a read then holds a decoder's own memory and the returned
+  // picture one after the other and not side by side. Side by side, glibc's allocator gave memory back to the
+  // system and took it anew at every read, for some orders of reads and not for others: 6,000 page faults a
+  // read of a 3840x2160 HEVC picture, and a quarter more time.
+  converter.reset();
   decoded.reset();
   packet.reset();
   decoder.reset();

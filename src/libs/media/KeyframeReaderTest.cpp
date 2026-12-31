@@ -1,15 +1,17 @@
 // Reads key pictures of files the test makes and holds each to the whole stream. On files ffmpeg
 // encodes, where this host's ffmpeg can: every sync sample, decoded alone, is the picture a decode of
 // the whole file gives at that index, converted as ffmpeg's scale filter converts it; the conversion
-// is held to the matrix and range each stream names; a sample is the picture its own file gives also
-// after a read of a sample that brought parameter sets of its own, whether those differ from the
-// configuration record's under one id or name other colours or none, and such a sample is its own
-// file's picture after the others; what the reader does not take is refused by name, a picture of which
-// libavcodec's H.264 decoder painted a part among it; what libavcodec leaves undecoded of a picture and
-// does not report shows nothing of an earlier read; and a reader starts no thread, keeps no descriptor,
-// holds no decoder between two reads, holds no more after three reads than after one, and leaves no
-// memory behind. On an MP4 written by hand, on every host: no picture comes of made-up bytes, and a
-// build without a software decoder says that it has none.
+// is held to the matrix and range each stream names, and reads of pictures whose pixel format has the
+// full-range name do not make libswscale say that the name is deprecated; a sample is the picture its
+// own file gives also after a read of a sample that brought parameter sets of its own, whether those
+// differ from the configuration record's under one id, name other colours or none, or at ten bits name
+// another range or none, and such a sample is its own file's picture after the others; what the reader
+// does not take is refused by name, a picture of which libavcodec's H.264 decoder painted a part among
+// it; an HEVC picture stated without all but its first slice, which libavcodec does not report, is the
+// same picture whatever the reader read before; and a reader starts no thread, keeps no descriptor,
+// holds no decoder and no converter between two reads, holds no more after three reads than after one,
+// and leaves no memory behind. On an MP4 written by hand, on every host: no picture comes of made-up
+// bytes, and a build without a software decoder says that it has none.
 #include "hstream/src/libs/media/KeyframeReader.h"
 #include "hstream/src/libs/media/Mp4Splice.h"
 #include "hstream/src/libs/media/SyntheticMp4.h"
@@ -32,6 +34,7 @@ extern "C" {
 #include <algorithm>
 #include <climits>
 #include <cmath>
+#include <cstdarg>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -165,6 +168,21 @@ std::string InFloatingPoint(const AVFrame* frame, const Colours& colours) {
         rows.push_back(static_cast<char>(std::lround(std::clamp(value, 0.0, 1.0) * 255)));
     }
   return rows;
+}
+// How often libswscale says, while a call runs, that a pixel format's name is deprecated, which it says with
+// every converter it makes for the full-range name of a format. libavutil's log goes to this count for the call.
+int deprecated_names = 0;
+void CountDeprecatedNames(void*, int, const char* format, va_list) {
+  if (format && std::strstr(format, "deprecated pixel format"))
+    ++deprecated_names;
+}
+template <typename Call>
+int DeprecatedNames(Call&& call) {
+  deprecated_names = 0;
+  av_log_set_callback(&CountDeprecatedNames);
+  call();
+  av_log_set_callback(&av_log_default_callback);
+  return deprecated_names;
 }
 // The largest difference in a channel between two pictures of one size.
 int Apart(const std::string& one, const std::string& other) {
@@ -746,13 +764,15 @@ void Refusals(const fs::path& directory, const fs::path& source, const std::stri
 // Samples that bring parameter sets of their own. A decoder that goes from one sample to the next keeps
 // what a sample brought, past a flush too: the sets, under their ids, so that the next sample that relies on
 // its track's configuration record is decoded with them; and, in libavcodec's H.264 decoder, the colours a
-// sequence parameter set named, so that the next picture whose set names none is converted with them. A file
-// joined of two encodes can be such a file: the first's sets are in the record, the second's in the second's
-// key samples, under the ids the first's have. The source here is one made by hand, because what a muxer
-// leaves in a sample differs between versions of ffmpeg: the first file whole, and after it each key sample
-// of the second file behind the second file's parameter sets as units of that sample; its index is the first
-// file's with those samples added. One reader reads samples of both kinds back and forth, and each is the
-// picture its own file gives there, which is the picture of a decoder that was opened for that sample.
+// sequence parameter set named, so that the next picture whose set names none is converted with them. A
+// converter that goes from one picture to the next keeps the range the last picture named, for a picture
+// that names none. A file joined of two encodes can be such a file: the first's sets are in the record, the
+// second's in the second's key samples, under the ids the first's have. The source here is one made by hand,
+// because what a muxer leaves in a sample differs between versions of ffmpeg: the first file whole, and after
+// it each key sample of the second file behind the second file's parameter sets as units of that sample; its
+// index is the first file's with those samples added. One reader reads samples of both kinds back and forth,
+// and each is the picture its own file gives there, which is the picture of a decoder that was opened for
+// that sample and of a converter that was made for that picture.
 void OwnParameterSets(
     const fs::path& directory,
     const fs::path& first,
@@ -849,8 +869,11 @@ void MissingSlices(const fs::path& source, const std::string& what) {
 // say that slices are missing, and the rows no slice decoded are what the picture's memory held before. The
 // reader's decoders take that memory from the reader, which clears it for every picture, as a decoder that
 // was just opened has its own cleared. So the picture is the same whatever the reader read before it, and
-// the one a reader of its own gives: nothing of an earlier read shows. Where a libavcodec does report the
-// missing slices, every such read is refused alike.
+// the one a reader of its own gives. That is so where the slices that are missing are the picture's last, as
+// here. With a slice missing above one that is there, in a stream that filters across the edges of its
+// slices, FFmpeg 6.1's HEVC decoder filters that edge by quantisers it reads from a table it never cleared,
+// and the rows there differ from read to read: no case holds such a picture to anything. Where a libavcodec
+// does report the missing slices, every such read is refused alike.
 void UndecodedPart(const fs::path& source, const std::string& what) {
   const Mp4Index index = IndexOf(source);
   const Whole whole = DecodeWhole(source, kBt709);
@@ -1191,18 +1214,19 @@ void LeavesNothing(const fs::path& source, const fs::path& grown) {
       after <= before + 16384,
       "Fifty rounds of readers left " + std::to_string(after - before) + " bytes behind in this process");
 }
-// A reader holds a decoder only inside a read: Read opens one for its sample and closes it before it
-// returns, with a picture or with a refusal. What a reader keeps of its decoders is the memory their
-// pictures lay in, which the next decoder takes again, and beside it the reader's converter. So what this
-// process holds does not grow from read to read: after three reads of a sample it holds what it held after
-// one, and after a second read that was refused once its sample had decoded what it held after the first,
-// which here is a read under an index of another width. And after its first read a reader holds one
-// picture's memory more than before it, not a decoder with its tables as well: less than a picture and a
-// half, on a stream whose key pictures name no other picture (for one that does, libavcodec makes that one
-// up, a picture more). The memory itself is what libavcodec allocates for such a picture when it is left
-// to: a reader's first read, refused before the reader has a converter, leaves the bytes of the buffers
-// that libavcodec's own decoder gave a picture of this file, to within what three pools take for
-// themselves. Says what is wrong, or nothing.
+// A reader holds a decoder and a converter only inside a read: Read opens the one for its sample, makes the
+// other for the decoder's picture, and lets both go before it returns, with a picture or with a refusal.
+// What a reader keeps of its decoders is the memory their pictures lay in, which the next decoder takes
+// again; of its converters it keeps nothing. So what this process holds does not grow from read to read:
+// after three reads of a sample it holds what it held after one, and after a second read that was refused
+// once its sample had decoded what it held after the first, which here is a read under an index of another
+// width. And after its first read a reader holds one picture's memory more than before it, not a decoder
+// with its tables as well: less than a picture and a half, on a stream whose key pictures name no other
+// picture (for one that does, libavcodec makes that one up, a picture more). The memory itself is what
+// libavcodec allocates for such a picture when it is left to: a reader's first read leaves the bytes of the
+// buffers that libavcodec's own decoder gave a picture of this file, to within what three pools take for
+// themselves, whether it was refused once its sample had decoded or gave a picture. A converter that is
+// kept after the picture is about 61,000 bytes beside them, with FFmpeg 6.1. Says what is wrong, or nothing.
 std::string NoDecoderBetweenReads(const fs::path& source, const std::string& what) {
   const Mp4Index index = IndexOf(source);
   // The bytes of the buffers that libavcodec's own decoder gave a picture of this file.
@@ -1264,6 +1288,12 @@ std::string NoDecoderBetweenReads(const fs::path& source, const std::string& wha
     wrong += (wrong.empty() ? "" : " ") + what + ": a reader's first read leaves " +
         std::to_string(refused_once - before_refusal) + " bytes where the buffers libavcodec allocates for a picture " +
         "are " + std::to_string(own) + ": the memory of the reader's pictures is not laid out as libavcodec's.";
+  // The same of a first read that gave a picture: that memory, and no converter beside it.
+  const int64_t beside = one - none - own;
+  if (beside < 0 || beside >= 4096)
+    wrong += (wrong.empty() ? "" : " ") + what + ": a reader's first read that gave a picture leaves " +
+        std::to_string(one - none) + " bytes where the buffers libavcodec allocates for a picture are " +
+        std::to_string(own) + ": the reader keeps more than its pictures' memory, a converter with it.";
   return wrong;
 }
 #endif
@@ -1377,6 +1407,32 @@ int main() {
       const fs::path full = root.path / "h264-full.mp4";
       Encode(full, H264({"-pix_fmt", "yuvj420p", "-color_range", "pc", "-colorspace", "bt709"}), "160x96", "1");
       HeldToColours(full, kBt709Full, {kBt709}, "H.264 of full range");
+      // That fixture's pictures have the full-range name of their pixel format. libswscale says with every
+      // converter it makes for such a name that the name is deprecated. The reader makes its converters for
+      // the plain format and tells them the range, so reads of such pictures do not make libswscale say it.
+      Check(
+          DecodeWhole(full, kBt709Full).format == AV_PIX_FMT_YUVJ420P,
+          "The full-range H.264 fixture's pixel format does not have the full-range name");
+      const int of_the_name = DeprecatedNames([] {
+        sws_freeContext(sws_getContext(
+            64, 64, AV_PIX_FMT_YUVJ420P, 64, 64, AV_PIX_FMT_RGB24, SWS_BICUBIC, nullptr, nullptr, nullptr));
+      });
+      if (of_the_name == 0) {
+        std::cout << "NOTE: this libswscale does not say that the full-range name of a pixel format is deprecated; "
+                     "that reads of pictures of such a format do not make it say so was not checked\n";
+      } else {
+        const Mp4Index full_index = IndexOf(full);
+        auto of_full = Opened(full, full_index);
+        const int said = DeprecatedNames([&] {
+          for (const uint32_t sample : full_index.video.sync)
+            Check(of_full->Read(sample).ok(), "A read of the full-range H.264 fixture");
+        });
+        Check(
+            said == 0,
+            "In " + std::to_string(full_index.video.sync.size()) +
+                " reads of pictures of a full-range pixel format libswscale said " + std::to_string(said) +
+                " times that the format's name is deprecated");
+      }
       // A width that is no multiple of eight or sixteen: the row's last pixels, and a coded picture
       // larger than the shown one.
       const fs::path odd = root.path / "h264-odd.mp4";
@@ -1466,15 +1522,45 @@ int main() {
       Encode(source, H264(deep), "166x90", "1");
       const Whole whole = EverySyncSample(source, kBt709, "H.264 of ten bits");
       Check(whole.format == AV_PIX_FMT_YUV420P10, "The ten-bit H.264 fixture is not ten bits");
+      // Two ten-bit encodes that differ in the range they name: the one names none, and libavcodec's H.264
+      // decoder then gives its frames none; the other names full range. Their frames are of one pixel format,
+      // so a converter that went from one sample to the next would keep the range the last frame named for a
+      // frame that names none. Through one reader, each way round: a frame that names no range is converted
+      // as limited range after a frame of full range too.
+      const fs::path ten_unnamed = root.path / "h264-ten-unnamed.mp4", ten_full = root.path / "h264-ten-full.mp4";
+      Encode(ten_unnamed, H264({"-pix_fmt", "yuv420p10le", "-qp", "35"}), "160x96", "1");
+      Encode(
+          ten_full,
+          H264({"-pix_fmt", "yuv420p10le", "-color_range", "pc", "-colorspace", "bt709", "-qp", "20"}),
+          "160x96",
+          "1");
+      const Whole of_unnamed = DecodeWhole(ten_unnamed, kBt601), of_full = DecodeWhole(ten_full, kBt709Full);
+      Check(
+          of_unnamed.format == AV_PIX_FMT_YUV420P10 && of_unnamed.range == AVCOL_RANGE_UNSPECIFIED &&
+              of_full.format == AV_PIX_FMT_YUV420P10 && of_full.range == AVCOL_RANGE_JPEG,
+          "The two ten-bit H.264 fixtures that differ in the range they name do not");
+      OwnParameterSets(
+          root.path,
+          ten_unnamed,
+          ten_full,
+          "h264-ten-unnamed-first",
+          "H.264 of ten bits whose record names no range, with samples whose own sets name full range");
+      OwnParameterSets(
+          root.path,
+          ten_full,
+          ten_unnamed,
+          "h264-ten-full-first",
+          "H.264 of ten bits whose record names full range, with samples whose own sets name no range");
     } else {
-      std::cout << "SKIPPED: this host cannot make or cannot decode an H.264 file of ten bits; that case did not run\n";
+      std::cout << "SKIPPED: this host cannot make or cannot decode an H.264 file of ten bits; those cases did not "
+                   "run\n";
     }
     // What a reader holds between two reads, on pictures of 1280x720 whose key pictures name no other
     // picture: a decoded picture is 1,382,400 bytes there, far above what the allocator's count moves by
-    // between two reads and above what a reader's converter takes.
+    // between two reads.
     const std::string between =
-        "that a reader holds no decoder between two reads, and no more after three reads than after one, was "
-        "not checked";
+        "that a reader holds no decoder and no converter between two reads, and no more after three reads than "
+        "after one, was not checked";
 #if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__)
     std::string kept;
     for (const bool of_hevc : {false, true}) {

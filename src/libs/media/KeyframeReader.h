@@ -48,19 +48,31 @@ class KeyframeReader {
   // Decodes video sample `sample` (from 0) alone and returns its picture, of the size the index
   // states, rows packed (a stride of three times the width).
   //
-  // Every call opens a decoder of its own with the track's configuration record, gives it the one
-  // sample, and closes it before it returns. So the picture is what a decoder that has seen the
-  // record and this sample gives, whatever the reader read before, and between two calls a reader
-  // holds no decoder. A decoder kept from one sample to the next carries over what libavcodec keeps
-  // across a flush, and that is libavcodec's to decide, by codec and by version: the parameter sets
-  // an earlier sample brought of its own, as the key samples of the second half of a file joined of
-  // two encodes can; in its H.264 decoder the colours an earlier sequence parameter set named, for
-  // a later set that names none; in FFmpeg 6.1's HEVC decoder the film grain an earlier sample's
-  // message described.
+  // The sample gets a decoder of its own, opened with the track's configuration record and closed
+  // before the call returns, and the decoder's picture gets a converter of its own. So nothing that
+  // a decoder or a converter took from an earlier sample reaches this one, and between two calls a
+  // reader holds neither. A decoder kept from one sample to the next carries over what libavcodec
+  // keeps across a flush, and that is libavcodec's to decide, by codec and by version: the
+  // parameter sets an earlier sample brought of its own, as the key samples of the second half of a
+  // file joined of two encodes can; in its H.264 decoder the colours an earlier sequence parameter
+  // set named, for a later set that names none; in FFmpeg 6.1's HEVC decoder the film grain an
+  // earlier sample's message described. A converter kept from one picture to the next carries over
+  // the range the last picture named, for a picture that names none.
   //
-  // That is the picture a decode of the whole file shows at the sample wherever nothing of the file
-  // before the sample bears on it. Where something does, the two differ, and Read gives the
-  // sample's own:
+  // What a reader does keep from one call to the next puts nothing of an earlier call into a
+  // picture: what Open took of the index and of the source; the memory the decoders' pictures lie
+  // in, which is cleared before every use; the picture the converters write, of which a call
+  // returns no byte that its own converter did not write; and a mark of a picture that found no
+  // memory, which every call that decodes takes back first.
+  //
+  // So a sample whose picture libavcodec decodes whole comes back as the same picture whatever the
+  // reader read before, where there is memory for it. Not every sample at fault does: where
+  // libavcodec leaves a part of a picture undecoded and reports nothing, it can read memory of its
+  // own that nothing has written (below, at what it neither returns an error for nor marks).
+  //
+  // A sample decoded alone gives the picture a decode of the whole file shows at the sample wherever
+  // nothing of the file before the sample bears on it. Where something does, the two differ, and
+  // Read gives the sample's own:
   //  - A sample that needs a parameter set which neither the record nor the sample brings, because
   //    an earlier sample brought it, cannot be decoded alone, whatever the index lists it as. Read
   //    refuses it where the record has no set under that id, and decodes it with the record's set
@@ -101,9 +113,19 @@ class KeyframeReader {
   // slice decoded, where a slice is missing or changed bytes end one early, from what it has,
   // returns no error and sets the frame's error flags, which Read looks at. What libavcodec neither
   // returns an error for nor marks comes back as a picture: bytes changed in a slice that still
-  // read as valid syntax, in H.264 as in HEVC; and a slice that is missing, in HEVC and in an H.264
-  // picture coded as two fields, whose part of the picture is then the cleared memory the decoder was
-  // given for the picture, and nothing of an earlier read.
+  // read as valid syntax, in H.264 as in HEVC; and a slice that is missing, in an H.264 picture
+  // coded as two fields and in HEVC, but for an HEVC picture's first slice, without which the
+  // sample does not decode.
+  //
+  // The part of such a picture that no slice decoded lies in the cleared memory the decoder was
+  // given for the picture, so no pixel of an earlier read's picture is in it. Where the slices that
+  // are missing are the picture's last, the picture is the same whatever the reader read before.
+  // Where a slice is missing above one that is there, in an HEVC stream that filters across the
+  // edges of its slices, it is not, with FFmpeg 6.1: its HEVC decoder filters such an edge by the
+  // quantisers of both sides, reads those of the undecoded side from a table of its own that it
+  // never cleared, and gets the table from the allocator with whatever the process freed before.
+  // The rows at the edge then differ from read to read, and between two readers that read nothing
+  // before by what else their processes did. FFmpeg 8.0's decoder allocates that table cleared.
   //
   // Where the sample's own picture is the whole decode's (above), it is the one `ffmpeg -pix_fmt
   // rgb24` gives of that frame (FFmpeg 6.1; on x86-64 byte for byte). That is libswscale with its
