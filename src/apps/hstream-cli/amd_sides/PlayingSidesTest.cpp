@@ -1940,17 +1940,30 @@ void TheSinks() {
             "place (create_sink_bin)\n",
         what + " without a place: " + said);
   }
-  // A graph that prepares a stitching calibration discards (unit 30a): an archive or a render sink on it is
-  // refused by name, whether the graph is retired for its calibration or kept, and wherever its bin stands;
-  // a sink that discards is made on it as on a graph that plays.
+  // A graph that prepares a stitching calibration has the archives' sinks where an archive or a render sink
+  // is enabled (unit 30b), closed where the graph is retired for its calibration and open where it is kept:
+  // they are the archives' bin's to make, from the context the bin belongs to, as on a graph that plays, and
+  // a bin that is in no stage's pipeline has none. A sink that discards is made on such a graph as on a graph
+  // that plays.
   {
     namespace calibration = hm::application::amd::calibration;
     for (const calibration::Record record : {calibration::Record::kPrepares, calibration::Record::kKept}) {
       calibration::GraphBegan(record);
       for (const NvDsSinkType type : {NV_DS_SINK_ENCODE_FILE, NV_DS_SINK_RENDER_EGL}) {
+        const std::string what = std::string(type == NV_DS_SINK_ENCODE_FILE ? "an archive" : "a render sink") +
+            " on a graph that calibrates, outside a stage";
         auto file = sinks;
         file[1].type = type;
-        refused(file, 0, "an archive or a preview on a graph that calibrates its stitching");
+        NvDsSinkBin made{};
+        said = Says(what, [&] {
+          Expect(!create_sink_bin(file.size(), file.data(), &made, 0), "no bin for " + what);
+        });
+        Expect(
+            said ==
+                "The sinks' bin could not be made: The archives' sinks were asked for outside the pipeline of a "
+                "stage (create_sink_bin)\n",
+            what + ": the archives' own sentence, and no refusal of the graph: " + said);
+        Expect(std::memcmp(&made, &none, sizeof made) == 0, what + ": the bin is as it was");
       }
       NvDsSinkBin discards{};
       Silent("a sink that discards on a graph that calibrates", [&] {
@@ -2347,6 +2360,163 @@ void ThePreviewTakesTheArchivesMap(const fs::path& games, const Chapters& chapte
   unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
 }
 
+// create_sink_bin reads the graph's record (unit 30b), held here without a device by the one thing an open
+// instance reads of the game before the launch's device is asked for: the archives' rink map. The game's
+// settings turn the map on and the game has none, so an instance whose outputs are open says the record of a
+// map that cannot be loaded, and one whose outputs are closed loads none and says nothing. Whether the sinks
+// are then made is the device's to say, which this test has not.
+void TheSinksReadTheGraphsRecord(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::application::amd;
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "record", chapters, "output:\n  rink-map:\n    enable: true\n");
+  OfProgramsStage(*context);
+  application.stage_contexts[0] = {context};
+  NvDsConfig& config = context->config;
+  NvDsSinkBin& sinks = context->pipeline.instance_bins[0].sink_bin;
+  config.num_sink_sub_bins = 1;
+  config.sink_bin_sub_bin_config[0].enable = TRUE;
+  config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_ENCODE_FILE;
+  struct Row {
+    calibration::Record record;
+    bool loads;
+    const char* what;
+  };
+  for (const Row& row :
+       {Row{calibration::Record::kPlays, true, "a graph that plays"},
+        Row{calibration::Record::kKept, true, "a graph that calibrates and is kept"},
+        Row{calibration::Record::kPrepares, false, "a graph that is retired for its calibration"}}) {
+    calibration::GraphBegan(row.record);
+    const std::string complained = Written(STDERR_FILENO, [&] {
+      Written(STDOUT_FILENO, [&] { create_sink_bin(1, config.sink_bin_sub_bin_config, &sinks, 0); });
+    });
+    const bool said = complained.find("HSTREAM_OUTPUT_RINK_MAP status=unavailable message=") != std::string::npos;
+    Expect(
+        said == row.loads,
+        std::string(row.what) + (row.loads ? ": its sinks load the archives' map" : ": its sinks load no map") + ": " +
+            complained);
+    if (sinks.bin)
+      gst_object_unref(gst_object_ref_sink(sinks.bin));
+    Silent("the sinks go", [&] { ForgetLaunchArchiveSinks(); });
+    std::memset(static_cast<void*>(&sinks), 0, sizeof sinks);
+  }
+  calibration::GraphBegan(calibration::Record::kPlays);
+  application.stage_contexts[0].clear();
+}
+
+// The preview of a graph a calibration retires, and of the graph that replaces it on the same context (unit
+// 30b): the closed sinks and a closed build, which publishes every channel the launch names, attaches and
+// shows none and reads nothing of the game; then the open sinks and an ordinary build, with the same preview.
+void ThePreviewOfAGraphACalibrationRetires(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::application::amd;
+  setenv("HSTREAM_UI_PREVIEW_RINK_MAP", "1", 1);
+  setenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN", "9", 1);
+  Application application;
+  application.rink_requested = true;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "retired", chapters);
+  // Program's stage: its render sink is Program's preview.
+  OfProgramsStage(*context);
+  application.stage_contexts[0] = {context};
+  const std::vector<std::shared_ptr<HmApp>> contexts{context};
+  NvDsConfig& config = context->config;
+  NvDsPipeline& pipeline = context->pipeline;
+  NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+  config.num_sink_sub_bins = 1;
+  config.sink_bin_sub_bin_config[0].enable = TRUE;
+  config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+  ArchiveLaunch launch;
+  launch.program = {3840, 2160, 25, 1};
+  launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+  launch.pending_events = 16;
+  launch.default_keyframe_interval = 60;
+  application.windows["program"] = 41943047;
+  application.windows["stitched"] = 41943048;
+  const auto map_said = [](const std::string& text) { return text.find("HSTREAM_RINK_MAP") != std::string::npos; };
+
+  // The graph the application retires: the record the sources' side said of it, its sinks closed.
+  calibration::GraphBegan(calibration::Record::kPrepares);
+  pipeline.pipeline = gst_pipeline_new("retired");
+  launch.closed = true;
+  absl::Status made;
+  Silent("the closed sinks of an instance with a render sink", [&] {
+    made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+  });
+  Expect(made.ok(), "the closed sinks with a render sink are made: " + made.ToString());
+  if (made.ok()) {
+    gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+    absl::Status built;
+    std::string said;
+    const std::string complained = Written(
+        STDERR_FILENO, [&] { said = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, true); }); });
+    Expect(built.ok(), "the preview of a graph a calibration retires is built, closed: " + built.ToString());
+    Expect(
+        !map_said(said) && !map_said(complained) && !application.rink_active,
+        "a closed build reads no rink map and says nothing of one: " + said + complained);
+    Expect(
+        application.channels.count("program") == 1 && application.channels.count("stitched") == 1,
+        "a closed build publishes every channel the launch names a window for");
+    if (const auto stitched = application.channels.find("stitched"); stitched != application.channels.end())
+      Expect(
+          stitched->second.sink && !GST_OBJECT_PARENT(stitched->second.sink),
+          "Stitched's channel of a closed build stands in no graph");
+    if (const auto program = application.channels.find("program"); program != application.channels.end())
+      Expect(
+          program->second.sink && GST_OBJECT_PARENT(program->second.sink) == GST_OBJECT(sinks.bin),
+          "Program's channel of a closed build is the render sink's closed branch of the instance's sinks");
+    Expect(
+        gst_element_set_state(pipeline.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+        "the retired graph's sinks arrive in PAUSED with no picture");
+    gst_element_set_state(pipeline.pipeline, GST_STATE_NULL);
+  }
+  // The application retires it: the routes and the records forgotten, the sinks gone, the pipeline destroyed.
+  application.routes.forget_routes();
+  application.channels.clear();
+  Silent("the closed sinks go", [&] { ForgetLaunchArchiveSinks(); });
+  gst_object_unref(pipeline.pipeline);
+  pipeline.pipeline = nullptr;
+  std::memset(static_cast<void*>(&sinks), 0, sizeof sinks);
+
+  // The graph that replaces it, on the same context and with the same preview: the record plays, the sinks
+  // are open, and the build is an ordinary one. Stitched's window is left out here: its channel is attached
+  // behind the tracked panorama, which this stage's stand-in pipeline has not (PreviewAttach.h has its test).
+  calibration::GraphBegan(calibration::Record::kPlays);
+  application.windows.erase("stitched");
+  pipeline.pipeline = gst_pipeline_new("replaced");
+  launch.closed = false;
+  Silent("the open sinks of the same instance", [&] {
+    made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+  });
+  Expect(made.ok(), "the sinks of the graph that replaces it are made, open: " + made.ToString());
+  if (made.ok()) {
+    gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+    absl::Status built;
+    std::string said;
+    const std::string complained = Written(
+        STDERR_FILENO, [&] { said = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); }); });
+    Expect(built.ok(), "the same preview builds the graph that replaces it: " + built.ToString());
+    Expect(
+        complained.find("HSTREAM_RINK_MAP status=unavailable run=9 message=") != std::string::npos,
+        "and that build reads the game's map, which this game has not: " + said + complained);
+    Expect(
+        application.channels.count("program") == 1 && application.channels.count("stitched") == 0,
+        "with the channels that build names, and none of the retired graph's");
+    if (const auto program = application.channels.find("program"); program != application.channels.end())
+      Expect(
+          program->second.sink && GST_OBJECT_PARENT(program->second.sink) == GST_OBJECT(sinks.bin),
+          "Program's channel is the render sink's branch of the new sinks");
+    Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
+  }
+  application.routes.forget_routes();
+  application.channels.clear();
+  Silent("the launch's sinks go", [&] { ForgetLaunchArchiveSinks(); });
+  gst_object_unref(pipeline.pipeline);
+  pipeline.pipeline = nullptr;
+  application.stage_contexts[0].clear();
+  unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP");
+  unsetenv("HSTREAM_UI_PREVIEW_RINK_MAP_RUN");
+}
+
 // The preview's builder on a stage's pipeline, as far as nothing stands in the graph: what it refuses by
 // name before it attaches anything, in the order it asks, and that a refusal leaves no channel.
 void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
@@ -2374,7 +2544,14 @@ void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
   application.windows["stitched"] = 41943048;
   refused({context, context}, false, "the desktop's preview on a stage that is not one pipeline");
   refused({nullptr}, false, "the desktop's preview on a stage that is not one pipeline");
-  refused(contexts, true, "the desktop's preview on a graph a calibration retires");
+  // The application's word that it retires the graph, and the record the sources' side said of it, are one
+  // rule's two answers (unit 30b): a build of which they say two things is refused by name.
+  refused(contexts, true, "the desktop's preview on a graph the application retires and the run's record plays");
+  hm::application::amd::calibration::GraphBegan(hm::application::amd::calibration::Record::kKept);
+  refused(contexts, true, "the desktop's preview on a graph the application retires and the run's record plays");
+  hm::application::amd::calibration::GraphBegan(hm::application::amd::calibration::Record::kPrepares);
+  refused(contexts, false, "the desktop's preview on a graph the run's record retires and the application keeps");
+  hm::application::amd::calibration::GraphBegan(hm::application::amd::calibration::Record::kPlays);
   // The desktop names a window for Program with every other: channels without one are refused, once the
   // launch's settings for a preview have been read.
   refused(contexts, false, "the desktop's channels without a window for Program");
@@ -6588,6 +6765,8 @@ int main(int argc, char** argv) {
   TheWindowsOfARenderSink(games, chapters);
   ThePreviewsChannelsAcrossASeek(games, chapters);
   ThePreviewTakesTheArchivesMap(games, chapters);
+  TheSinksReadTheGraphsRecord(games, chapters);
+  ThePreviewOfAGraphACalibrationRetires(games, chapters);
   ThePreviewOfAStage(games, chapters);
   TheStitchedMonitorOfAStage(games, chapters);
   TheLastRecordOfAStage(games, chapters);

@@ -77,6 +77,41 @@ constexpr bool SaysTheEnd(Record record) {
   return record != Record::kPrepares;
 }
 
+// What a graph's outputs are to it: its archives, its preview's channels, its stitched monitor (unit 30b).
+//
+// In a graph that calibrates nothing they are what they ever were. A graph that prepares a calibration and
+// is retired for it has every output closed. Its pictures are counted and dropped. No file's place is
+// taken and no archive's record is said; no window and no sound device is opened; nothing of the game is
+// read for an output, neither a rink map nor the Rink layer's mask; no sink waits for a picture when the
+// pipeline changes its state; every channel is published and shows nothing. The graph that replaces it is
+// the one that writes and shows. One context makes both, with the same archive paths and the same windows,
+// and an output takes the empty file that stands at its path and nothing else (ArchiveOutputs.h), so the
+// retired graph must have opened none; and the application takes a retiring pipeline to PAUSED with no
+// further picture coming, where a sink that waits for one would never arrive.
+//
+// A graph that calibrates and is kept has its outputs open: they open at its first picture, which comes
+// when its calibration is complete. But the graph is made before that calibration, so what a side would
+// read of the game's calibration where the graph is made is not there yet, or is of the calibration the
+// graph replaces: such a thing is read at its first use.
+struct Outputs {
+  // The outputs take pictures. False: every one is closed.
+  bool open = true;
+  // The game's calibration stands when the graph is made.
+  bool calibrated_when_made = true;
+};
+constexpr Outputs OutputsOf(Record record) {
+  switch (record) {
+    case Record::kPlays:
+      return {true, true};
+    case Record::kPrepares:
+      return {false, false};
+    case Record::kKept:
+      return {true, false};
+  }
+  // No record is left: every one has its line above.
+  return {false, false};
+}
+
 // How many of the pairs a graph's source took have come out: the pictures at its sinks, and for a graph
 // that prepares a calibration, kept or not, the batches its stitcher will not hand on. `stitcher` may be
 // null: a graph whose stitcher is not watched has its pictures alone.

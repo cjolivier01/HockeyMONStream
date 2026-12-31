@@ -95,6 +95,13 @@ struct PreviewRinkMaskSource {
   std::string invalidation;
   // The panorama's size: the mask is that output's only if it is of this size.
   int canvas_width = 0, canvas_height = 0;
+  // Where the build could not know the stitched output the launch plays: asked at the first call for the
+  // output's name as the game saves it then, and the panorama's size is the size that name holds. A graph
+  // that makes its calibration itself and goes on playing is built before that calibration (unit 30b;
+  // CalibrationRecord.h, OutputsOf): what the build read of the game is not there yet, or is of the output
+  // the graph replaces, and the layer is first asked for behind the graph's first picture. None: the
+  // build's `generation` and size stand.
+  std::function<std::string()> generation_at_first_use;
   // The channels whose previews draw the mask, by their names: each says a mask that cannot be read.
   std::vector<std::string> channels;
   // Where those records go, each a line with its end. None: the standard output.

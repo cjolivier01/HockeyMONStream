@@ -29,12 +29,24 @@
 // Stitched's own channel takes, is not made on such a stage. The cameras' channels stand behind the sources
 // as on any stage. No rink map is prepared and nothing is said of one: the monitor draws none.
 //
+// A graph that prepares a stitching calibration (unit 30b; CalibrationRecord.h, OutputsOf). Where the
+// application retires the graph for its calibration and makes it again, the preview is closed: every channel
+// the launch names is published, so that the application has its routes and its records, and none shows a
+// picture. The render sink's is the closed branch of the instance's sinks; Stitched's and a camera's are
+// made and are not attached to the graph, so no branch of theirs takes a picture or changes the retiring
+// pipeline's state. Nothing of the game is read for such a build: no rink map, and no mask for the Rink
+// layer. The build of the graph that replaces it is an ordinary one, on the same context: the object's
+// display, its watch and its places in the pause and the seek are the stage's, and each channel's element
+// replaces the one of its name. Where the application keeps the graph, the preview is an ordinary one, built
+// before the graph's calibration: the Rink layer's mask names its stitched output when the layer is first
+// asked for, which is behind the graph's first picture.
+//
 // Refused by name: a window a camera for the older renderer (`--source-render-window-ids`), a stage of
 // more than one pipeline, the desktop's channels without the window of the render sink's channel
 // (Program's, or on a launch that only stitches Stitched's) or without a render sink, a window for Program
-// on a launch that only stitches, the preview of a graph a calibration retires, a browser's session and
-// the stitcher's own preview sink.
-// docs/gpu-backend-one-application-plan.md, units 22, 23, 28 and 29b.
+// on a launch that only stitches, a graph of which the application and the run's record say two things, a
+// browser's session and the stitcher's own preview sink.
+// docs/gpu-backend-one-application-plan.md, units 22, 23, 28, 29b and 30b.
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 
 #include <algorithm>
@@ -55,6 +67,7 @@
 #include "hstream/src/apps/apps-common/PlayerAnalyticsRouting.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
+#include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/gpu/AmdRuntime.h"
 #include "hstream/src/libs/gpu/vaapi/VaOutputPool.h"
@@ -63,11 +76,13 @@
 #include "hstream/src/libs/program/VaOffscreenDisplay.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/PlaybackRinkMap.h"
+#include "hstream/src/libs/stitching/TransactionState.h"
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/hstream-cli/BrowserSession.h"
 #include "src/apps/hstream-cli/PreviewOverlayRuntime.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewChannel.h"
@@ -83,6 +98,7 @@
 #include "src/apps/hstream-cli/configurator.h"
 
 namespace {
+namespace calibration = hm::application::amd::calibration;
 using hm::application::amd::PreviewChannelName;
 using hm::application::amd::PreviewPicture;
 using hm::application::amd::SayUnsupported;
@@ -102,6 +118,29 @@ std::filesystem::path GameDirectory(const std::string& game) {
     account = snapshot->values;
   const auto root = hm::user_config::game_root(account);
   return (root.ok() ? *root : std::filesystem::path("/games")) / game;
+}
+
+// The stitched output a game's saved settings name (`rink.stitched_output_generation`), read now: one
+// bounded read of the game's settings, with no lock and nothing created. Nothing where the game has no
+// settings, where they do not read or where they name no output: the Rink layer then has no mask to draw,
+// and its reader says so. The mask's own read is the one that holds the calibration's locks and takes only
+// a mask of the output named (stitching::visit_current_field_mask).
+std::string SavedStitchedOutput(const std::filesystem::path& game) {
+  // The start-up's bound for a game's settings (ProgramLaunch.cpp).
+  constexpr size_t kMostSettings = 4 * 1024 * 1024;
+  try {
+    const std::filesystem::path settings = hm::game_storage::StatePath(game, "config.yaml");
+    const auto text = hm::stitching::read_bounded_regular_file_no_follow(settings, kMostSettings, "game settings");
+    if (!text.ok())
+      return {};
+    const YAML::Node saved = YAML::Load(*text);
+    const YAML::Node rink = saved.IsMap() ? saved["rink"] : YAML::Node();
+    if (rink.IsMap() && rink["stitched_output_generation"].IsScalar())
+      return rink["stitched_output_generation"].as<std::string>();
+  } catch (const std::exception&) {
+    // Settings that do not read name no output.
+  }
+  return {};
 }
 
 class AmdPreview;
@@ -170,8 +209,17 @@ class AmdPreview final : public hm::application::Preview {
       return Unsupported(kBuild, "a window a camera for the older renderer (--source-render-window-ids)");
     if (contexts.size() != 1 || !contexts.front())
       return Unsupported(kBuild, "the desktop's preview on a stage that is not one pipeline");
-    if (retiring)
-      return Unsupported(kBuild, "the desktop's preview on a graph a calibration retires");
+    // What the graph's outputs are is the record's to say, which the sources' side said when it began the
+    // graph and the instance's sinks were made by (unit 30b). `retiring` is the application's own word for
+    // the same thing: it retires the graph for its calibration and makes it again. The two follow one rule
+    // of the application's, and a build of which they say two things is not made.
+    const calibration::Outputs outputs = calibration::OutputsOf(calibration::RecordOfTheGraph());
+    if (retiring == outputs.open)
+      return Unsupported(
+          kBuild,
+          retiring ? "the desktop's preview on a graph the application retires and the run's record plays"
+                   : "the desktop's preview on a graph the run's record retires and the application keeps");
+    const bool closed = !outputs.open;
     if (!sources_only) {
       application_.preview_routes.forget_routes();
       application_.ui_preview_channels.clear();
@@ -181,7 +229,7 @@ class AmdPreview final : public hm::application::Preview {
     NvDsPipeline& pipeline = context.pipeline;
     const YAML::Node document = context.configurator().config();
     if (!sources_only) {
-      const absl::Status begun = Begin(context, document);
+      const absl::Status begun = Begin(context, document, outputs);
       if (!begun.ok())
         return begun;
       // Program's channel is the render sink's branch of the instance's sinks. On a stage whose stream is
@@ -211,13 +259,14 @@ class AmdPreview final : public hm::application::Preview {
             pipeline.common_elements.player_analytics,
             pipeline.common_elements.tracker_bin.bin);
         GstElement* channel = MakePreviewChannel(Parts(kStitchedChannel));
-        const absl::Status attached =
-            AttachStitchedPreview(pipeline.pipeline, tracked, channel, [&] { return Publish("stitched", channel); });
+        const absl::Status attached = closed
+            ? PublishClosed("stitched", channel)
+            : AttachStitchedPreview(pipeline.pipeline, tracked, channel, [&] { return Publish("stitched", channel); });
         if (!attached.ok())
           return attached;
       }
     }
-    const absl::Status cameras = BuildCameras(pipeline);
+    const absl::Status cameras = BuildCameras(pipeline, closed);
     if (!cameras.ok())
       return cameras;
     // A window for a camera the graph has not: said as NVIDIA's builder says it.
@@ -232,8 +281,8 @@ class AmdPreview final : public hm::application::Preview {
       }
     application_.preview_routes.reconcile_selection();
     // The launch's own channel is shown from its first picture, with no answer owed until the application
-    // arms it.
-    if (!sources_only) {
+    // arms it. A closed build shows none: the graph that replaces it does.
+    if (!sources_only && !closed) {
       const std::string selected = application_.preview_routes.selected_channel();
       const auto shown = application_.ui_preview_channels.find(selected);
       if (shown != application_.ui_preview_channels.end())
@@ -481,7 +530,7 @@ class AmdPreview final : public hm::application::Preview {
 
   // What a build reads once: the launch's settings, the environment, the rink map and the Rink layer's
   // mask. Refused in each reader's own words.
-  absl::Status Begin(HmApp& context, const YAML::Node& document) {
+  absl::Status Begin(HmApp& context, const YAML::Node& document, const calibration::Outputs& outputs) {
     using namespace hm::application::amd;
     auto built = std::make_shared<Built>();
     const auto environment = ReadPreviewEnvironment();
@@ -500,6 +549,15 @@ class AmdPreview final : public hm::application::Preview {
         GameDirectory(application_.game_id && *application_.game_id ? *application_.game_id : "");
     // The desktop's rink map, where its checkbox asks for it: prepared before anything plays.
     application_.rink_map_preview_active = false;
+    // A closed build reads nothing of the game and says nothing of a map (unit 30b): no channel of it shows
+    // a picture, the game's calibration is the one the graph is about to make again, and the build of the
+    // graph that replaces this one reads the map and the mask. The launch's settings were read above, so
+    // that what they refuse is refused before the calibration's work.
+    if (!outputs.open) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      built_ = std::move(built);
+      return absl::OkStatus();
+    }
     // A stage whose stream is the panorama reads nothing of the desktop's rink map (unit 29b): its render
     // sink is the stitched monitor, which draws no map, and it has no Program and no tracked Stitched to draw
     // one. The checkbox's variables are not resolved for it, whatever they hold, and no map is taken for it,
@@ -534,16 +592,24 @@ class AmdPreview final : public hm::application::Preview {
     // saved settings name with its size: read where the layer is first asked for.
     PreviewRinkMaskSource mask;
     mask.game = directory;
-    try {
-      const YAML::Node rink = document["rink"];
-      if (rink.IsMap() && rink["stitched_output_generation"].IsScalar())
-        mask.generation = rink["stitched_output_generation"].as<std::string>();
-    } catch (const YAML::Exception&) {
-      // Settings without the output's name have no mask to draw: the reader says so where it is asked.
-    }
-    if (const auto size = hm::stitching::stitched_output_generation_dimensions(mask.generation); size.ok()) {
-      mask.canvas_width = static_cast<int>(size->first);
-      mask.canvas_height = static_cast<int>(size->second);
+    if (outputs.calibrated_when_made) {
+      try {
+        const YAML::Node rink = document["rink"];
+        if (rink.IsMap() && rink["stitched_output_generation"].IsScalar())
+          mask.generation = rink["stitched_output_generation"].as<std::string>();
+      } catch (const YAML::Exception&) {
+        // Settings without the output's name have no mask to draw: the reader says so where it is asked.
+      }
+      if (const auto size = hm::stitching::stitched_output_generation_dimensions(mask.generation); size.ok()) {
+        mask.canvas_width = static_cast<int>(size->first);
+        mask.canvas_height = static_cast<int>(size->second);
+      }
+    } else {
+      // A graph the application keeps makes its calibration itself, behind this build (unit 30b): the
+      // document's output is the one the graph replaces, or none. The output is named by the game's saved
+      // settings when the layer is first asked for, which is behind the graph's first picture and so behind
+      // its calibration.
+      mask.generation_at_first_use = [directory] { return SavedStitchedOutput(directory); };
     }
     if (const char* owner = std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID"))
       mask.invalidation = owner;
@@ -558,7 +624,7 @@ class AmdPreview final : public hm::application::Preview {
 
   // The cameras' channels: each camera the launch names a window for and the graph has, behind the
   // sources. One that stands already, as after a seek, is found and published again.
-  absl::Status BuildCameras(NvDsPipeline& pipeline) {
+  absl::Status BuildCameras(NvDsPipeline& pipeline, bool closed = false) {
     using namespace hm::application::amd;
     const NvDsSrcParentBin& sources = pipeline.multi_src_bin;
     for (guint camera = 0; camera < sources.num_bins; ++camera) {
@@ -572,8 +638,10 @@ class AmdPreview final : public hm::application::Preview {
         continue;
       }
       GstElement* channel = MakePreviewChannel(Parts(name));
-      const absl::Status attached = AttachCameraPreview(
-          pipeline.pipeline, hm::sources::Element(&sources), channel, [&] { return Publish(text, channel); });
+      const absl::Status attached = closed
+          ? PublishClosed(text, channel)
+          : AttachCameraPreview(
+                pipeline.pipeline, hm::sources::Element(&sources), channel, [&] { return Publish(text, channel); });
       if (!attached.ok())
         return attached;
     }
@@ -684,6 +752,20 @@ class AmdPreview final : public hm::application::Preview {
     if (seek)
       seek_parties_.push_back(seek);
     return true;
+  }
+
+  // Stitched's or a camera's channel of a closed build (unit 30b): published as any channel is and not
+  // attached to the graph. Nothing brings it a picture, so its output never opens and it shows none; its
+  // route answers a selection as a channel's does before its first picture. `channel` is taken, whatever
+  // comes of it: the object keeps it as it keeps every channel, until the next build's of its name.
+  absl::Status PublishClosed(const std::string& name, GstElement* channel) {
+    if (!channel)
+      return absl::InternalError("The preview's channel `" + name + "` could not be made");
+    gst_object_ref_sink(channel);
+    const bool published = Publish(name, channel);
+    gst_object_unref(channel);
+    return published ? absl::OkStatus()
+                     : absl::InternalError("The preview's channel `" + name + "` could not be published");
   }
 
   // The routes are forgotten: the watch looks at no channel, and the channels leave the process's pause

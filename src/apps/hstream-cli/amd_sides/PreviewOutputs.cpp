@@ -10,6 +10,7 @@
 #include "hstream/src/apps/apps-common/RinkMaskImage.h"
 #include "hstream/src/libs/media/Mp4AudioReader.h"
 #include "hstream/src/libs/program/VaProgramBridge.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/FieldMaskArtifact.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 
@@ -167,7 +168,17 @@ struct Masks {
 };
 
 void Read(Masks* masks) {
-  const PreviewRinkMaskSource& source = masks->source;
+  PreviewRinkMaskSource& source = masks->source;
+  // A source that was built before its graph's calibration names its output now, and takes the size that
+  // name holds: a name that holds none leaves the canvas without a size, which is refused below.
+  if (source.generation_at_first_use) {
+    source.generation = source.generation_at_first_use();
+    source.canvas_width = source.canvas_height = 0;
+    if (const auto size = stitching::stitched_output_generation_dimensions(source.generation); size.ok()) {
+      source.canvas_width = static_cast<int>(size->first);
+      source.canvas_height = static_cast<int>(size->second);
+    }
+  }
   PreviewRinkMask& mask = masks->mask;
   mask.generation = source.generation;
   mask.authorization = source.authorization;

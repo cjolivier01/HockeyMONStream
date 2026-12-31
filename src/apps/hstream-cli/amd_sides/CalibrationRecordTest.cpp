@@ -1,8 +1,9 @@
 // What the run's record says of a graph that prepares a calibration (CalibrationRecord.h): which of the
 // three records a graph has, row by row and against the application's own rule for the graphs it makes
 // again; what each record says and counts; a pass read from a pipeline the application's own functions
-// shaped; the reference time read as the application reads it. No graph and no device.
-// docs/gpu-backend-one-application-plan.md, unit 30a.
+// shaped; the reference time read as the application reads it; and what each record's outputs are (unit
+// 30b). No graph and no device.
+// docs/gpu-backend-one-application-plan.md, units 30a and 30b.
 #include <gst/gst.h>
 
 #include <cstdint>
@@ -346,6 +347,50 @@ void TestTheGraphBeingMade() {
     Expect(calibration::RecordOfTheGraph() == began, std::string("the graph that began: ") + Name(began));
   }
 }
+
+void TestWhatTheOutputsAre() {
+  // Each record's outputs, a row a record: whether they take pictures, and whether the game's calibration
+  // stands when the graph is made.
+  struct Row {
+    Record record;
+    bool open, calibrated_when_made;
+  };
+  const Row rows[] = {
+      {Record::kPlays, true, true},
+      {Record::kPrepares, false, false},
+      {Record::kKept, true, false},
+  };
+  for (const Row& row : rows) {
+    const calibration::Outputs outputs = calibration::OutputsOf(row.record);
+    Expect(outputs.open == row.open, std::string("the outputs take pictures: ") + Name(row.record));
+    Expect(
+        outputs.calibrated_when_made == row.calibrated_when_made,
+        std::string("the calibration stands when the graph is made: ") + Name(row.record));
+    // A graph whose pictures are not said writes and shows none of them, and one that says them shows them:
+    // the two rules name the same graphs.
+    Expect(
+        outputs.open == calibration::SaysPictures(row.record),
+        std::string("outputs are open where pictures are said: ") + Name(row.record));
+    // A closed graph reads nothing of the game for an output, so it never needs the calibration to stand.
+    Expect(outputs.open || !outputs.calibrated_when_made, std::string("closed reads nothing: ") + Name(row.record));
+  }
+  // A graph made by the rule's own parts: one pass in a graph that is made again closes its outputs, and the
+  // graph the application keeps opens them before its calibration stands.
+  const Graph made_again{true, true, false, 0, 0};
+  const Graph kept{false, true, false, 0, 0};
+  const Graph pass{false, true, true, 0, 0};
+  const Graph plays{true, false, false, 0, 0};
+  Expect(!calibration::OutputsOf(calibration::RecordOf(made_again)).open, "a paced graph that calibrates: closed");
+  Expect(!calibration::OutputsOf(calibration::RecordOf(pass)).open, "a pass: closed");
+  Expect(
+      calibration::OutputsOf(calibration::RecordOf(kept)).open &&
+          !calibration::OutputsOf(calibration::RecordOf(kept)).calibrated_when_made,
+      "an unpaced graph that calibrates at the recording's beginning: open, before its calibration");
+  Expect(
+      calibration::OutputsOf(calibration::RecordOf(plays)).open &&
+          calibration::OutputsOf(calibration::RecordOf(plays)).calibrated_when_made,
+      "a graph that calibrates nothing: open, on a calibration that stands");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -357,6 +402,7 @@ int main(int argc, char** argv) {
   TestAPass();
   TestTheReference();
   TestTheGraphBeingMade();
+  TestWhatTheOutputsAre();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }
