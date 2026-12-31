@@ -53,11 +53,11 @@
 // reaches it, while its output is still encoding. The bin keeps that message back, finishes the output on
 // a thread of its own, and hands the message on once the output is whole: so the bin's own end, and the
 // pipeline's, come when every file is written. An output that is not whole is an error on the bus in the
-// message's place. A branch's end said again while its output is finished is dropped: the message kept
-// back stands for it. Said again once the branch has ended it goes on to the bin. A sink at its end says
-// so again when a paused pipeline plays again, and GStreamer's bin, which lets go of every end it kept on
-// its way to PAUSED, needs each again before it says its own: the application's pause key and the key
-// that ends it, between two branches' ends, would otherwise leave a run without its end.
+// message's place. A branch's end said again is dropped while its output is finished (the message kept
+// back stands for it) and while its first end is on its way behind the run's own; once that first end
+// has gone on, it goes on to the bin. A sink at its end says so again when a paused pipeline plays, and
+// GStreamer's bin, which lets go of every end it kept on its way to PAUSED, needs each again before it
+// says its own: the pause key and the key that ends it, between two ends, would leave a run without its end.
 //
 // A pipeline that is taken down without an end must not wait: going down, the bin gives every output up
 // that is not whole and drops what it kept back.

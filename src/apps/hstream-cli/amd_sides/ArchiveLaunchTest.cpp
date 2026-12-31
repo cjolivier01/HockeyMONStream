@@ -2180,7 +2180,7 @@ void TestAPauseBetweenTwoEndsUnderAWindow(const fs::path& scratch) {
     // The sink that discards has said its end by now, and the bin was given it: the stream's end reached both
     // branches together.
     g_usleep(200000);
-    Expect(!instance.Ended(), kind + ": the pipeline has no end while the channel has not said its own");
+    Expect(!instance.Ended(), kind + ": the pipeline has no end while the channel's branch has not ended");
     const auto to = [&](GstState state) {
       return gst_element_set_state(instance.pipeline, state) != GST_STATE_CHANGE_FAILURE &&
           gst_element_get_state(instance.pipeline, nullptr, nullptr, 10 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS;
@@ -2192,7 +2192,7 @@ void TestAPauseBetweenTwoEndsUnderAWindow(const fs::path& scratch) {
     Expect(
         Until([&] { return instance.Ended(); }),
         kind +
-            ": the pipeline's end comes once the channel has said its end, though the sink that discards had "
+            ": the pipeline's end comes once the channel's branch has ended, though the sink that discards had "
             "ended before the pipeline waited");
     Expect(
         instance.Errors().empty() && instance.run.Ends() == 1,

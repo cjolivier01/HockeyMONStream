@@ -38,8 +38,9 @@ struct Controls {
   std::function<void(bool)> when_paused;
   // Set by a test: run on the thread that asks the output whether it is ready, before it answers.
   std::function<void()> when_asked_ready;
-  // Set by a test: run on the output's own thread when it has read the stream's end, before it hands the
-  // end back to the element it reads: until it returns, the element has not said its end.
+  // Set by a test: run on the output's own thread when it has read the stream's end, before the output
+  // ends. The element it reads has said its end by then; until this returns the output has not ended, so
+  // the sinks' bin keeps its branch's end back.
   std::function<void()> when_at_end;
   absl::StatusOr<hm::program::PreviewFrameCapture> capture =
       absl::NotFoundError("GPU preview has not presented a frame");

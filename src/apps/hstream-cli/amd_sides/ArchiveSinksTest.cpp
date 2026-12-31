@@ -373,6 +373,9 @@ struct Asked {
   int ends = 0;
   // The same count for a reader that may not wait: the bus's synchronous handler.
   std::atomic<int> ends_now{0};
+  // How often the saying of the end has begun: counted before the mutex is asked for, so that a test that
+  // holds the mutex can wait until the bin is saying the run's end out.
+  std::atomic<int> ends_begun{0};
   // What happened, in order: `pair`, `end`.
   std::vector<std::string> log;
 
@@ -569,6 +572,7 @@ struct Graph {
         asked->log.push_back("pair");
       };
       outputs.end_out = [asked = asked] {
+        ++asked->ends_begun;
         std::lock_guard<std::mutex> lock(asked->mutex);
         ++asked->ends;
         asked->ends_now.store(asked->ends);
@@ -2314,7 +2318,13 @@ void TestAPauseBetweenTwoEnds() {
     {
       std::unique_lock<std::mutex> saying(graph.asked->mutex);
       graph.End(graph.program);
-      g_usleep(300000);
+      // The branch's own end has come and the bin is saying the run's end out, which waits for the mutex
+      // held here: only then is an end of the test's a second one. Posted before that it would be the
+      // branch's first, and the run's end would be asked for on this thread, which holds the mutex.
+      const bool saying_out = Until([&] { return graph.asked->ends_begun.load() == 1; });
+      Expect(saying_out, "the discarding branch's end has come, and the run's end is being said out");
+      if (!saying_out)
+        return;
       const HeldEnd again(branch);
       Expect(gst_element_post_message(branch, again.Give()), "the test says the discarding branch's end again");
       Expect(

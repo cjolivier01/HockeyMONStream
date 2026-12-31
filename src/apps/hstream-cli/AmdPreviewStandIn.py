@@ -608,6 +608,10 @@ def main():
                     bin_says("[msg 0x7f00] handling child %s message of type eos" % name)
             if kept == set(branches) and not waits:
                 bin_says("all sinks posted EOS, posting seqnum #1")
+                # A pipeline goes down behind its end, and GStreamer's bin lets go of its ends once more on
+                # that way: a real launch's log has this line behind the bin's own end, every time. It is no
+                # forgetting between two ends, and the case's reading has to tell the two apart.
+                bin_says("clearing EOS elements")
                 return True
             if stop is not None and time.monotonic() >= stop:
                 return False
