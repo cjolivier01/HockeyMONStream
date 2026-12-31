@@ -262,10 +262,16 @@ def play(args, env, steps=(), patience=300, first=None, in_step=False):
 
 
 def stand_still(seconds):
-    """A step's act: the process is stopped, as its desktop stops it, stands for that long and goes on."""
+    """A step's act: the process is stopped, as its desktop stops it, stands for that long and goes on. A
+    launch that has ended when its case comes to stop it cannot stand: that is an expectation of the case,
+    not an error of its test."""
     def act(process, _):
         os.kill(process.pid, signal.SIGSTOP)
-        os.waitpid(process.pid, os.WUNTRACED)
+        _, status = os.waitpid(process.pid, os.WUNTRACED)
+        if not os.WIFSTOPPED(status):
+            # The launch had ended, and this wait took its status: the launch's own object is given it.
+            process.returncode = os.waitstatus_to_exitcode(status)
+            raise AssertionError(("the launch had ended when it was to stand still", process.returncode))
         time.sleep(seconds)
         os.kill(process.pid, signal.SIGCONT)
     return act

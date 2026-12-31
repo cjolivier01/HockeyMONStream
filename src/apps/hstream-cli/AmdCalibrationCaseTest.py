@@ -289,6 +289,10 @@ def main():
                 ("failed_on_stop", "stopped", True, ("a failed record",)),
                 ("failed_on_stop", "owner_stopped", False, ("a failed record",)),
                 ("no_cancel_word", "owner_stopped", True, ("the stop is not said",)),
+                # A launch whose claim is gone when the owner's stop is to be recorded: the case says so, and
+                # its test does not end in an error of its own.
+                ("claim_gone", "owner_stopped", False, ("the game's claim was gone when the stop was to be recorded",)),
+                ("claim_gone", "owner_stopped", True, ("the game's claim was gone when the stop was to be recorded",)),
                 # A stale game is each program's own answer: the other program's is refused.
                 ("stale_other", "stale", False, ("stale",)),
                 ("stale_other", "stale", True, ("stale",)),

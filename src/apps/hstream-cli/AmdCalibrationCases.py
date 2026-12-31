@@ -808,7 +808,13 @@ def stopped_at_first_record(case, by_owner):
     of the owner's, where no signal came, ends both with 1."""
     def stop(process):
         if by_owner:
-            request_owner_stop(case.game)
+            try:
+                request_owner_stop(case.game)
+            except FileNotFoundError:
+                # The game's claim is gone: the launch ended, or gave the game back, before its stop could be
+                # recorded with its owner. That is an expectation of the case, not an error of its test.
+                raise AssertionError((case.name, "the game's claim was gone when the stop was to be recorded with "
+                                      "its owner", str(case.game))) from None
         else:
             process.send_signal(signal.SIGINT)
 
