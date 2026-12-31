@@ -509,6 +509,17 @@ hand.
 - **Unit 30b** ([calibration under the
   desktop](#unit-30b-calibration-under-the-desktop)) is not built.
 
+- **Unit 30f** ([the prompts](#unit-30f-the-prompts)) is built. On AMD
+  `hstream-cli-one` plays a calibration under its operator's prompts, the
+  rink's leveling, the crop and the review of the ice mask, each answered
+  through its file, where the calibration has an owner; and a saved rink
+  mask that is not marked reviewed is made again under its review. No side
+  and no seam's header changes: a prompt is the shared stitcher's and the
+  stitching library's work. The start-up (`ApplicationStartup.h`) asks
+  before the claim who owns the calibration (`amd_sides/PromptLaunch.*`):
+  one that has no owner is refused by name, and so is a launch asked its
+  leveling or its crop where Hugin's `nona` or `enblend` is not there.
+
 - **Unit 30c** ([a turned output](#unit-30c-a-turned-output)) is not built.
 
 - **Unit 30d** ([the scoreboard's
@@ -1628,6 +1639,13 @@ Calibration | The application's stages on AMD; rotation during Play; the
 scoreboard's selection | The same | The calibration lifecycle; the
 saved-view edits; the rotation and selection cases | 31") is those four.
 
+Row 30f was added on December 30, 2026, cut from row 30b, which lost what
+this row takes: row 30b of December 28 held, between "A preview and archives
+on a graph a calibration retires" and "a pending view edit", the words "the
+prompts, the review of a saved ice mask among them", and ended its second
+column with "a game edited while its playback restarts, with the prompt's
+variable". The prompts are a pull request of their own.
+
 Rows 31a to 31d are of December 28, 2026: unit 31 became four units that
 day, each a pull request of its own, and its row of December 25 ("31. The
 rest of what the launcher has | Telemetry, the rink map, rink framing, the
@@ -1684,7 +1702,8 @@ drivers' tables | 31d") is those two.
 | 29b. Stitched playback under a window | `--stitching-calibration-only` with `RENDER`: the panorama as the instance's own stream, the stitched monitor as its output, the desktop's channels over it | The same | The stitched cases by role on both Radeons; the capture's `calibration` case; the desktop's command sequence on the stitched line | 30 |
 | 29c. The seek's horizon | The lengths of a recording's chapters are remembered for the process, by the file's identity: a seek asked for the playback horizon twice and opened every chapter each time | The application gate, with every session equal and a seek's time on the reference recording before and after, on the RTX 4090 | The ROCm build by hash, the AMD launcher's bytes the same; the kinds; the ROCm set | 32 |
 | 30a. Calibration: the stages | The application's passes and its restart on AMD: a game that is new, pending or stale is calibrated, into the sink that discards, and into archives or a preview where the mask is of a selected time; a stop in a calibration | The same | The calibration lifecycle by role on both Radeons; the launcher's timelines kept as the floor | 30b |
-| 30b. Calibration under the desktop | A preview and archives on a graph a calibration retires; the prompts, the review of a saved ice mask among them; a pending view edit, and a view's choice that a layer changed; a calibration made again for another choice, from a saved frame plan, from manual matches or from retained frames; the desktop's own line: a calibration under a manifest, which is the desktop's own Play of a game it has still to calibrate, and under a recording's replay; a game edited while its playback restarts, with the prompt's variable | The same | The saved-view edits; the desktop's calibration commands as a case | 30c |
+| 30b. Calibration under the desktop | A preview and archives on a graph a calibration retires; a pending view edit, and a view's choice that a layer changed; a calibration made again for another choice, from a saved frame plan, from manual matches or from retained frames; the desktop's own line: a calibration under a manifest, which is the desktop's own Play of a game it has still to calibrate, and under a recording's replay | The same | The saved-view edits; the desktop's calibration commands as a case | 30c |
+| 30f. The prompts | Leveling, crop and the ice mask's paint on a calibration that has an owner; the review of an unmarked saved mask; a game edited while its playback restarts | The same | The prompts' cases by role | 30g |
 | 30c. A turned output | The rotation at the launch and by settings, a rotation left authorized, the epoch during Play | The same | The saved rotation's test and the rotation cases, by role | 30d |
 | 30d. The scoreboard's selection | The selector at the first picture and on request; the layout's frame | The same | The selection cases and the rotation's seven that need the selector | 31 |
 | 31a. Recordings | A recording's detections or tracks replayed; the look-ahead camera's plan; a managed run for the telemetry alone | The same | The telemetry, replay and look-ahead cases by role on both Radeons; the managed telemetry test by role | 31d |
@@ -30803,6 +30822,391 @@ layout's frame are 30d.
 ### Unit 30b: calibration under the desktop
 
 Not built. Its row is in [the order](#the-order).
+
+### Unit 30f: the prompts
+
+Built. On AMD `hstream-cli-one` plays a calibration under its operator's
+prompts. A calibration can stop for its operator three times: for the rink's
+leveling, for the crop, and for the review of the ice mask, which is
+painted. Until this unit the start-up refused every launch that would
+calibrate with one of the three variables set. It now opens such a launch
+where the calibration has an owner, and a saved rink mask that is not marked
+reviewed is made again under its review. A game edited while its playback
+restarts is played as the application answers it.
+
+**For NVIDIA nothing that is compiled changes.** The unit changes no line of
+a shared file, of a seam's header or of an NVIDIA-only source. Its files are
+of `src/apps/hstream-cli`: `amd_sides/PromptLaunch.h` and `.cpp` (new) and
+`amd_sides/CalibrationLaunch.h` and `.cpp`, which only the AMD-only sides'
+library compiles; `amd_sides/PromptLaunchTest.cpp` (new),
+`amd_sides/CalibrationLaunchTest.cpp`, `amd_sides/PlayingSidesTest.cpp` and
+`amd_sides/OneApplicationLaunchTest.py`, sources of AMD-only tests;
+`AmdPromptCases.py`, `AmdPromptStandIn.py` and `AmdPromptCaseTest.py` (new),
+Python that no compilation reads; and the package's build file, which gains
+a header in the AMD sides' list and one block of four rules:
+`amd_prompt_launch_test`, `amd_prompt_cases_test` and
+`amd_prompt_cases_one_test`, AMD-only, and the portable
+`amd_prompt_case_test`, a Python test with no backend. No CUDA rule names
+one of these files but that last test, which a CUDA build gains.
+
+**The launcher keeps its bytes.** Under ROCm the AMD launcher's two programs
+and everything they load are the same bytes at master and at this unit's
+head (below, Measure).
+
+**The row.** Row 30b of December 28 held this unit's work among five units'.
+The prompts are a pull request of their own, row 30f, and row 30b lost the
+words this row takes.
+
+**A prompt is the stitching library's.** The library asks each prompt where
+one variable of the environment is exactly 1 (`HSTREAM_RINK_LEVELING_FLOW`,
+`HSTREAM_PROJECTION_CROP_FLOW`, `HSTREAM_RINK_MASK_PAINT_FLOW`). It says a
+record that names a directory and waits there for the answer's file, with no
+deadline, looking for a stop every 25 or 40 milliseconds:
+
+| Prompt | Its record | The answer's file | The answer | What it says of the answer |
+| --- | --- | --- | --- | --- |
+| The rink's leveling | `HSTREAM_RINK_LEVELING status=ready directory-hex=HEX` | `.rink-leveling-response` | `skip`, or `use YAW PITCH ROLL` | `status=skipped`, or `status=selected yaw= pitch= roll=` |
+| The crop | `HSTREAM_PROJECTION_CROP status=ready directory-hex=HEX` | `.projection-crop-response` | `use AUTO LEFT RIGHT TOP BOTTOM` | `status=selected auto=AUTO LEFT RIGHT TOP BOTTOM` |
+| The ice mask's review | `HSTREAM_RINK_MASK_PAINT status=ready directory-hex=HEX` | `.rink-mask-paint-response` | `keep`, or one line a stroke | `status=selected` |
+
+A solve asks its leveling and then its crop between its projection and its
+canvas, where the mapping is Hugin's; the leveling has a stage of its own
+there (`stage=leveling`), also where it is skipped. The crop is not asked
+for a geometry the game holds as reviewed
+(`hstream_ui.projection_crop_geometry`): a solve of the same frames and the
+same framing asks none. The review is asked wherever a mask is made, in a
+directory of the mask's own, with a link in the game's state directory
+(`.rink-mask-paint-current`) that binds the editor to it. All of it runs on
+the stitcher's worker, inside a calibration phase. No AMD side takes part,
+and none was written: the phase reaches the sources' side through the
+application's two functions for it, and the source's one wait against a
+clock stands while a phase is active ([unit
+27](#unit-27-pause-and-commands)'s wait reasons).
+
+**The owner is the start-up's question.** The library answers a leveling and
+a crop only for a calibration that has an owner. A solve under one of those
+variables and under no owner ends at the prompt, after the game is written
+(`Interactive rink leveling requires a reserved stitching calibration
+generation`, `Interactive cropping requires a reserved calibration
+generation`). Which calibration has an owner is the application's
+configurator's to decide, as on NVIDIA, once it holds the game.
+`amd_sides/PromptLaunch.h` is that decision before the claim, on what the
+start-up has read (`OwnerOf`):
+
+| The launch | Its calibration's owner |
+| --- | --- |
+| The line's reference is another time than the game's | The one the configurator's reconciliation publishes the calibration under |
+| The line names an owner (`--clean-expected-invalidation-id`) | The line's, which is the saved calibration's: the start-up refuses another |
+| A forced line of a game whose saved calibration has an owner | A new one |
+| The saved calibration is pending under an owner | Its own: the configurator resumes it |
+| The saved calibration is complete under an owner, and the launch calibrates again | Its own: the configurator's claim takes it |
+| A first capture of a game that saves no owner and no reference, at a reference that is not the recording's beginning | A new one |
+| Anything else: a new game by a plain line; a game the application calibrated itself; a forced line of such a game | None |
+
+A launch the start-up sees calibrate under one of the three variables is
+opened where that answer is an owner, and refused by name where it is none,
+whichever variable asks: `calibrating with a prompt and no owner: VARIABLES
+ask for it, and GAME would be calibrated (WHY) under no owner: ...; the AMD
+launcher reserves an owner for every calibration`. For the leveling's and
+the crop's variable the words name the sentence the solve would end with;
+for the review's alone they say that no launch of the one application has
+played a prompt on a calibration without an owner. The refusal is final: the
+launcher reserves an owner for every calibration and plays such a launch,
+and that is a listed difference for [the cutover](#unit-32-cutover).
+
+**The tools an answer can call for.** An operator answers with a geometry of
+the operator's own. A crop answered with the automatic one is a crop by the
+picture's content, which Hugin's `nona` and `enblend` render whatever
+renderer the settings name, and angles or a crop the in-process renderer
+declines go to the same two. A solve that found one missing would end there,
+behind the game's writes and behind its operator's answers. So a launch that
+is asked its leveling or its crop is asked for both before the claim, by the
+stitching library's rule for a tool: `calibrating with a prompt without
+Hugin's tools: ...`. A launch that is asked neither, a mask alone among
+them, is asked for no tool. The launcher starts such a launch and fails only
+where the operator's answer is the crop by the content.
+
+**A line that plays.** With the baseline's switches a desktop's main window
+sets the crop's variable on every line it launches, a line that only plays
+among them, the review's as its switch says, and the leveling's only for a
+calibration it left pending. On a line the start-up sees play no calibration
+runs, so nothing is asked, whatever the variables say, and the start-up asks
+nothing of it.
+
+**The fault model.** By the one application on AMD, a launch that calibrates
+under a prompt's variable is either refused before the game is claimed (its
+calibration has no owner; a tool an answer can call for is not there; a line
+no unit has opened) or plays the calibration the AMD launcher plays under
+the same answers and leaves the game as the launcher leaves it, but for the
+differences listed below. A prompt's variable on a line that plays asks
+nothing. An interrupt inside a prompt leaves no claim and no half-written
+calibration. A termination inside a prompt is [master's listed
+answer](#unit-24-sources) for every playing stage: the application has no
+handler for it and dies by the signal, with the game claimed and the
+prompt's directory and the review's link where they stood; the launcher ends
+with status 143 and leaves nothing. A later launch of the claimed game is
+refused (`Game is owned by pipeline ...; wait for confirmed completion or
+cancellation cleanup`, status 9) and writes nothing, until an operator has
+reviewed the claim and released it (`docs/ownership-recovery.md`); then the
+game is the next launch's. For both programs and both signals the files of
+the alignment are all there or none is. The only wait without a bound is the
+operator's own, on the stitcher's worker, with the watchdog suspended as the
+shared code does it; nothing of a side waits there. Every other line is read
+as before; nothing the launcher is built from changes, and nothing of
+NVIDIA's.
+
+**What the start-up cannot see.** A game it reads as complete and only the
+configurator finds stale is calibrated once the game is claimed ([unit
+30a](#unit-30a-calibration-the-stages)'s remainder). With a prompt's
+variable set that calibration runs under the saved calibration's owner where
+the game has one: a game calibrated under an owner, its project file made
+newer than its maps, on a plain line under the crop's variable, was
+calibrated and played, with no prompt asked (the leveling has no variable on
+such a line, and the geometry is the reviewed one). A game the application
+calibrated itself has no owner. On the same line its solve ran its input,
+orientation, features and matching and ended at `FAILED_PRECONDITION:
+Interactive cropping requires a reserved calibration generation`, status 13.
+The game was left with no claim, its alignment's files as they were, without
+its rink mask and with settings that no longer name the stitched output the
+mask was of. From then on the start-up sees a game that would be calibrated:
+the same launch again was refused before the claim, the game as it was left,
+and the line without the variable calibrated the game and played it. The
+launcher refuses the stale game in Program (`Program requires compatible
+saved stitching artifacts`, status 1), its calibration as it was. The stale
+game is a shared line's matter. It is named here, and held by a case, and
+not closed.
+
+**A desktop does not come to that end.** What a desktop's main window sends
+is read in its code and was not launched here. The window plans every Play
+(`HStreamWindow::prepareStitchingCalibrationRun`). It makes a new owner for
+the Play and hands it to the planner the window and the web service share
+(`PrepareStitchingCalibrationControlsLocked`), which writes it into the
+game's settings for every plan and finds a calibration required wherever the
+saved status is not `complete` or a control of the calibration is not the
+saved one, a missing record of the control points among them. A game the
+application calibrated itself holds no record of the window's: after the
+failed solve its settings hold nothing under
+`hstream_ui.stitching_calibration`. So the window's first Play of such a
+game is planned as a calibration, and so is its next Play after a solve that
+failed: the game is published as pending under the new owner and cleaned for
+it, and the line names the owner (`--clean-expected-invalidation-id`, and
+`HSTREAM_CALIBRATION_INVALIDATION_ID` in the environment) with the
+completion the window asks for, the stage, the leveling's variable and the
+crop's. That is the line `desk_calibration` plays, with the owner, the
+completion, the stage and the variables as the window gives them, and the
+start-up opens it; the window's other keys on its line are 30h's. Where the
+window plans no calibration it still reserves the owner in the game's
+settings before it starts the process, because Program can find a missing
+artifact only behind its first stitched frame: a stale game found behind the
+claim is then calibrated under that owner, as the case's game that has one
+is. The ownerless end is a command line's, with the variable set by hand.
+
+**What each program answers.** Each row is a change of AMD behaviour at the
+[cutover](#unit-32-cutover), by a launch of each program on the Radeon 780M:
+
+| The launch | The AMD launcher | The one application |
+| --- | --- | --- |
+| A calibration under a prompt's variable that has no owner (a new game by a plain line) | reserves an owner, asks its prompts and plays | refused before the claim with status 78, the game as it was |
+| A saved rink mask that is not marked reviewed, under the review's variable | reviews the saved mask before Program, with no stage of a calibration: 8.5 s for the launch | makes the mask again under the review (the mask's stage, the review, the completion, the restart): 17.1 s |
+| An interrupt inside a prompt | status 130; no claim, no prompt's directory, no review's link | status 1; the same |
+| A termination inside a prompt | status 143; nothing left | dies by the signal; the claim, the prompt's directory and the review's link left; a later launch refused with status 9 until the claim is released |
+| A line's reference that is another time than a complete calibration's, under the variables | refuses the line (status 1) | solves again at that reference and asks its prompts under the owner the configurator publishes |
+| A game only the configurator finds stale, under the crop's variable | refuses it in Program (status 1), the calibration as it was | calibrates it under the saved owner; a game without an owner ends at the crop with status 13, as told above |
+| A game's mask edited while its playback restarts | refuses each edit (`Rink mask changed before playback could restart`), its own check, held by [unit 30a](#unit-30a-calibration-the-stages)'s case | plays the mask the game holds when it restarts: a replaced picture and a replaced selection alike |
+| A launch asked its leveling or its crop where `nona` or `enblend` is missing | starts; fails only where the operator's answer is the crop by the content | refused before the claim |
+
+A stopped review of a saved mask leaves the game's settings as they were by
+the launcher, which had written nothing; by the application the mask is
+pending under the calibration's own owner, its file as it was, because the
+configurator has claimed the mask's stage by then. The camera's edit of a
+game while its playback restarts is the launcher's alone: the application
+takes no fingerprint across its restart.
+
+**The cases.** `AmdPromptCases.py` plays thirteen cases against either
+program by its role, over the calibration's cases: each on a game of its own
+that holds the two cameras and nothing else, made of links. No display: an
+operator of the case's own reads each prompt's record, looks at what a
+dialog would open in the directory it names (the project, or the review's
+two pictures) and that the game is claimed while it is asked, and writes the
+answer's file whole, under another name first, as a desktop does. A prompt
+asked beyond the case's answers ends the launch and fails the case.
+
+- `desk_calibration`: the desktop's Play of a game it has still to
+  calibrate, with the three variables, the completion it asks for, its
+  stage, the owner by the line and by the environment, and its two numbers:
+  the leveling, the crop and the review are asked once each, in that order,
+  and what the operator chose is what the game holds
+  (`stitching.projection_framing`, `rink.mask_frame.manually_reviewed`). The
+  calibrated game is then played once more under the three variables:
+  nothing is asked.
+- `desk_outputs`: the same Play with Program's archive and a preview on its
+  line, the mask of a selected time: the calibration's passes discard
+  whatever the line's sinks are, so no prompt is asked under an output, and
+  the launch's own graph is then a calibrated game's playback. The leveling
+  is skipped and the crop is then not asked. The archive holds the run's
+  pairs.
+- `desk_one_pass` and `desk_kept`: a mask of the first frame, in the graph
+  that is made again and in the one that is kept; the review is answered
+  with a stroke.
+- `desk_panorama`: the panorama's line with its mask.
+- `prompt_stop`: an interrupt inside each prompt, in three launches of a
+  game that is new and solved at a reference that is not the recording's
+  beginning, and the launch that finishes what they left.
+- `prompt_terminate`: a termination inside each prompt, the first launch a
+  forced one of a game that had an owner; where the program leaves the game
+  claimed, the line is launched once while the claim stands.
+- `prompt_no_owner`, `other_reference`, `stale_prompted`: the rows above.
+- `review`: a saved mask that is not marked, under the review's variable: a
+  stop by each signal, then the review answered.
+- `prompt_held`: the leveling and the review each held for 35 seconds,
+  longer than `runtime.amd.operation_timeout_ms`, then answered.
+- `restart_edit`, the application's alone: the launch is the completion a
+  desktop asks for of a calibration that is complete. The case holds the
+  game's settings with a write lease taken when the calibration is said
+  complete: the kernel stops the playback's first open of the settings and
+  tells the case, which replaces the mask's picture, or the mask's saved
+  selection, and gives the lease back. The break is sent to the holding
+  thread alone, so the launch inherits no blocked signal. The launcher's own
+  check of an edited game is unit 30a's case of the same name.
+
+**A prompt held past the sources' deadline.** `prompt_held` is the one thing
+the unit proves by a launch. The pass that makes the mask is put at the
+recording's last second, and the stitcher's worker holds its frame while the
+review waits. The review was held for 35 seconds, 5 more than the sources'
+side gives its last pairs. The application's own rate line read `0.00` seven
+times between the review's `ready` and its `selected`; then the mask was
+published, the calibration said complete, the playback restarted and played
+its 15 pairs. The launch took 92.4 s with both holds, the launcher's 92.0 s.
+
+**The tests.** `amd_prompt_launch_test` holds `PromptLaunch.*` on plain
+inputs, with no game and no launch: which values of a variable ask; which
+prompts a launch is asked, row by row; the owner in each of the
+configurator's ways; what is read of a launch built by hand; the refusal's
+whole text; and the two tools. `amd_calibration_launch_test`,
+`amd_playing_sides_test` and `one_application_launch_test` held unit 30a's
+refusal of every prompted calibration; their rows now hold the answers of
+this unit: a launch opened under the fixture's owner, on Program's line and
+on the panorama's with its mask; the same game with no saved state, as the
+application leaves one it calibrated itself, refused by name; a missing
+tool; and a line that plays asked nothing. `amd_prompt_case_test` is the
+cases' twin: it plays every case against a stand-in program
+(`AmdPromptStandIn.py`) in each role that plays it, and holds each of the
+stand-in's faults to the case and the words that refuse it. It is Python
+with no backend and runs on either. The other four are AMD-only.
+
+**Single edits.** A list of 55 single edits of the unit's own lines was made
+by hand before any was run: 53 of `PromptLaunch.cpp` and 2 of the one call
+in `CalibrationLaunch.cpp`. Each was built in a clone and run inside a
+container with no GPU in reach, against `amd_prompt_launch_test`, and the
+edits of the start-up's own question against `amd_playing_sides_test` first;
+none was run against `one_application_launch_test`. All 55 fail a test. 49
+fail `amd_prompt_launch_test`; one of them, the start-up's question asked of
+a line that plays, passes the two wired tests first, because the question's
+one caller asks it only of a launch that calibrates. The other 6, four of
+the question itself and the two of its call, fail `amd_playing_sides_test`.
+None survives and none fails to build.
+
+**Measure.** The branch holds master `576b9d4c3`. Nine commits change
+sources and tests: `cecdd1bf7` adds `PromptLaunch.*` and its test,
+`79a810065` the two tools, `30a985b90` the start-up's one call and the rows
+of the three tests that held unit 30a's refusal; `efe2fecb4`, `94dfe974d`,
+`a153dcfd7`, `bb5c4c171`, `2b81c1219` and `56228e32d` are the cases, their
+stand-in and their twin, and the last three of them change the cases' file
+and the stand-in's alone. The commits after `56228e32d` change documents.
+
+On the Radeon 780M the cases were played by role in one turn at the card, at
+`56228e32d`, the launcher first: the launcher's twelve (31 launches) and the
+application's thirteen (39 launches), each case once, 0 failed; no line of a
+launch's output says that MIOpen could not keep its kernels, no claim and no
+process was left, and the account's model stores were listed before and
+after and the same. The cases' first plays were the launcher's control at
+master's launcher: eleven of its twelve passed as written, and `desk_kept`
+failed by its own premise, which was calibrated from another place than its
+launch began at; of the application's first plays two failed at a status the
+table had guessed (9 for the launch after a termination, 13 for the stale
+game's solve), with the behaviour as written.
+
+Without a device, under ROCm on the Radeon RX 9060 XT's host, each test
+inside a container with no GPU in reach, at the tree of `30a985b90`:
+`amd_prompt_launch_test` 244 checks, `amd_calibration_launch_test` 3403,
+`amd_playing_sides_test` 4654 and `one_application_launch_test` 841
+launches, 0 failed each; and the twin at `56228e32d`, 102 cases played, 0
+failed. The ROCm test set at `56228e32d` on the Radeon 780M's host, by the
+build tool: 568 tests, of which 466 pass and 102 are skipped, NVIDIA's; none
+fails, and the unit's two tests that are not manual are among those that
+pass.
+
+The launcher's pair: under ROCm on the Radeon 780M's host the AMD launcher's
+two programs were built in one place at master `576b9d4c3` and at
+`56228e32d`, and the two programs, the eight objects of the launcher's own
+sources and the three shared objects the programs load were hashed: 13 files
+at each, the same bytes at both.
+
+x86-64 and the Jetson were not built: no file that a CUDA rule compiles
+changes. A CUDA build gains one test, `amd_prompt_case_test`, which is
+Python with no backend and was also run by the system's Python alone.
+
+**The timeline.** `scripts/calibration_timeline.py` read one line by both
+programs from the logs of the cases already played, each line of a launch's
+output kept behind the time the case read it. No run was made for it. The
+line is the desktop's Play of a game it has still to calibrate, pending from
+its input, under the three prompts, into the sink that discards
+(`desk_calibration`'s prompted launch); the launcher is master's bytes.
+Seconds:
+
+| Phase | The AMD launcher | The one application |
+| --- | --- | --- |
+| Start to captured or retained frames | 4.6 | 3.7 |
+| Load stills and match features | 0.9 | 0.7 |
+| Write and tag the solve's stills | 0.2 | 0.2 |
+| Hugin project and optimizer | 0.1 | 0.1 |
+| Before the leveling dialog | 1.5 | 1.8 |
+| Leveling dialog (the operator's) | 0.0 | 0.1 |
+| Crop dialog (the operator's) | 0.0 | 0.0 |
+| Maps, seam, panorama, publication | 0.8 | 0.9 |
+| Load stitcher, tear down, configure mask pass | no such row | 0.6 |
+| Mask graph to its frame | 1.0 | 0.9 |
+| Mask input capture, rink model, publication | 6.5 | 6.1 |
+| Up to calibration complete | 0.2 | 0.1 |
+| Tear down and rebuild for playback | 5.2 | 4.4 |
+| Machine time | 21.1 | 19.8 |
+| The operator's | 0.1 | 0.1 |
+
+The tool keeps the leveling's and the crop's waits out as the operator's;
+applying an answer (`prompt-apply`) took 0.02 to 0.06 s. The mask's review
+is no row of the tool's: its wait is inside the mask's row, and the cases'
+operator answers at once. One launch of each program: the 1.3 s between them
+is no measure of a rate.
+
+**What no check holds.** No prompt was answered in a desktop's own dialogs,
+and no desktop launched the one application: the cases' operator writes the
+answer's file as the desktop does, and [the cutover](#unit-32-cutover)
+brings the desktop. No launch of the one application has played an automatic
+crop, by the settings or by an operator's answer, nor the ice's review
+before such a crop; the start-up asks for the two tools it needs and no
+more. A reframe's prompts under the saved review are the view edit's (30g):
+a pending view edit is still refused. Which wait the source stood in while a
+prompt was held is not read from outside the program: the launch shows that
+no deadline of a side ran. The operator's answers the cases give are six:
+angles, a skip, a crop by its four numbers, the whole picture, `keep` and
+one stroke; a stroke's effect on the mask's pixels is not compared. The
+camera's edit of a game while its playback restarts stays the launcher's
+alone until [unit 34](#unit-34-retire-the-amd-launcher). On the Radeon RX
+9060 XT no case of this unit was played: the cases ran on the Radeon 780M.
+
+**Not done here.** A prompt under outputs is not here: a calibration made in
+the graph its launch asks for, with an archive, a preview or the stitched
+monitor on the line, is refused as before. It stands on unit 30b's outputs
+and comes with the unit that follows this one, the view edit (30g). The
+desktop's own line is 30h.
+
+An early look, which is no part of this unit's check: on a private merge
+with unit 30b's work as it stood, each program played two such launches once
+on the Radeon RX 9060 XT, every prompt asked and answered in the launch's
+own graph: a calibration with a first-frame mask in a graph that is retired,
+with Program's archive and a preview on the line, whose archive held the
+playback's 15 pairs; and the panorama's calibration under the stitched
+monitor. Their cases come with the unit that follows.
 
 ### Unit 30c: a turned output
 
