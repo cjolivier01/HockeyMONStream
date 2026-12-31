@@ -41631,10 +41631,10 @@ game whose scoreboard's corners nobody has chosen does at its first picture
 what the AMD launcher's managed run of the same line without the flag does in
 the same environment, and publishes the same archive: without a scoreboard
 where nobody is asked, with the board at the corners its operator saved where
-the page opens. What the run leaves in the game's settings is the same:
-nothing of a detached run, the four zeros with prompts disabled, the saved
-corners behind a page. With a reading layout in use and nobody to ask, the
-launch is refused before the game is claimed.
+the page opens. What the run leaves of the scoreboard's corners in the game's
+settings is the same: nothing of a detached run, the four zeros with prompts
+disabled, the saved corners behind a page. With a reading layout in use and
+nobody to ask, the launch is refused before the game is claimed.
 
 **The cases.** Three more cases of `AmdJobCases.py`, nineteen in all, on a
 private copy of the game whose corners' key is null. Both programs are run in
@@ -41683,17 +41683,19 @@ cases, their stand-in and the twin's rows; and the documents.
 
 *Without a device*, under ROCm on `rocky`, each test by hand in a container
 that reaches no GPU. The package builds whole. Of its 111 test rules that are
-neither manual nor NVIDIA's, 60 name, through their own lists and the rules
-of the build file they depend on, a source the unit changes, and every one
-passes. Among them `amd_playing_sides_test`, 6,252 checks;
+neither manual nor NVIDIA's, 57 name, through their own lists and the rules
+of the build file they depend on, a source the unit changes. Sixty were run,
+those 57 and three Python rules that take the sides' directory as an import
+path and name no file of it (`amd_archive_pairs_test`,
+`amd_camera_rectangles_test` and `amd_window_line_statements_test`), and
+every one passes. Among them `amd_playing_sides_test`, 6,252 checks;
 `amd_job_launch_test`, 185; `amd_sides_test`, 383, and
 `amd_sides_capture_test`, 384; `one_application_launch_test`, 917 launches of
 the built program and no failed expectation; and `amd_job_case_test`, 207
 cases: 57 plays, each of the nineteen cases by the launcher, by the one
 application and by the one application beside the launcher, and 150 faults,
 each refused by its case for the reason named. The six of the unit's own were
-run on `ripper` too, with the same counts. The other 51 rules name no source
-the unit changes and were not run.
+run on `ripper` too, with the same counts. The other 51 rules were not run.
 
 *For NVIDIA.* No build file changes, so the target kinds are the ones [unit
 31g](#unit-31g-measure) counted. `amd_job_case_test` by the build tool in a
@@ -41770,6 +41772,17 @@ comparison's lines.
   loaded the scoreboard's corners. [Unit
   30d](#unit-30d-the-scoreboards-selection)'s `select_first` reads a chosen
   board from an archive's pictures, on the line without the flag.
+- A job into the four archives of a game without corners, with neither
+  variable, is opened, by a row, and was played by no case. With the stitched
+  archive on the line that archive opens at the first panorama, ahead of the
+  cropper, and takes panoramas while Program's first picture stands at the
+  page.
+- A stop at a job's page was not played. On a card, as master stands, the
+  application reads no command while a first picture's page is open into
+  archives alone, which [unit 30d](#unit-30d-the-scoreboards-selection)
+  lists; what ends such a job is a signal its finalizer hands on, and an
+  interrupt there can end the process with the game claimed, until the
+  archives' sinks wait for no picture.
 - Both variables at once are a detached run by the code, which the cropper
   asks first: no row and no case.
 - A job that reads a board at corners its operator saves at the page is
