@@ -389,8 +389,8 @@ bool HeldForPublication(const NvDsSrcParentBin* bin) {
 // alone. A source that nothing holds for a publication is not waited for.
 //
 // A thread that has ended ends the wait too, and at once. One that failed says so itself, as its element's
-// error, which is on the pipeline's bus when this returns: the application ends the run on it where it
-// next looks at its bus, which is at the publication. One whose waits the application ended (it ends them
+// error, which its thread posts right behind the wake that ends this wait: the application ends the run on
+// it where it next looks at its bus, at the publication. One whose waits the application ended (it ends them
 // on the thread that posts any error, and at a stop) reports nothing: the application knows what it
 // stopped for. Neither is this step's failure. The step fails where the bound passes and the source still
 // does not stand.

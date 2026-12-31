@@ -1501,7 +1501,9 @@ first](#a-calibration-in-the-one-application). From [unit
 benchmark](#the-one-applications-benchmarks). From [unit
 31f](gpu-backend-one-application-plan.md#unit-31f-the-player-scan) it runs
 [the player scan of Stitching
-Experiments](#the-player-scan-in-the-one-application).
+Experiments](#the-player-scan-in-the-one-application). From [unit
+31g](gpu-backend-one-application-plan.md#unit-31g-the-exported-job) it runs
+[the job `hstream-job` exports](#an-exported-job-in-the-one-application).
 
 ```sh
 bazelisk build --config=opt --config=rocm //src/apps/hstream-cli:hstream-cli-one
@@ -1542,9 +1544,10 @@ names no GStreamer registry it leaves the directory the selection makes,
 
 `//src/apps/hstream-cli:configurator_guard_one` is the same sources and sides
 compiled to capture the configurator's resolved document, AMD-only and manual.
-Of the two programs it alone lets a launch go on to the configurator, and only
-a launch that is given the place for the document and that does not ask for
-the game to be configured anew. The configurator then runs
+Of the two programs it alone lets a launch go on to the configurator whatever
+the start-up makes of the line, and only a launch that is given the place for
+the document and that does not ask for the game to be configured anew. The
+configurator then runs
 on AMD as it does on NVIDIA. From [unit
 25](gpu-backend-one-application-plan.md#unit-25-detector-mask-tracker) model
 preparation compiles the detector of a launch that plays Program and keeps it
@@ -1598,7 +1601,11 @@ only into `FAKE` alone or under a window
 where both programs
 would read the same structural file, which `HM_CONFIG_ROOT` naming another
 directory undoes, and only in an environment that asks for no managed run
-and names no runner of the launcher's (`HSTREAM_AMD_PROGRAM_RUNNER`). A game
+and names no runner of the launcher's (`HSTREAM_AMD_PROGRAM_RUNNER`). The
+stitched-only job ([below](#an-exported-job-in-the-one-application)) is the
+one exception to three of these: it holds the job's flag, which the
+launcher's table does not read, goes into the stitched archive alone, and
+is a managed run. A game
 the application has to calibrate first is calibrated, from [unit
 30a](gpu-backend-one-application-plan.md#unit-30a-calibration-the-stages)
 on: [a calibration in the one
@@ -1670,9 +1677,14 @@ model the application's
 asset stage fetches into a home that lacks it, the settings file the
 application writes again with the same document at every playback, and a
 termination, which the application does not take: it dies by SIGTERM with
-its claim left on the game, where the launcher releases it. A window, sound
-and every other sink are still refused by name, and a stage that runs a
-model is part of [Program](#the-one-applications-program) alone.
+its claim left on the game, where the launcher releases it. The line also
+plays under a window, with the recorded sound
+([below](#stitched-playback-under-a-window-in-the-one-application)): there an
+archive beside the window is refused by name, and any other set of sinks is no
+line the start-up opens. A stage that runs a model is part of
+[Program](#the-one-applications-program), but for the detector under the
+detection benchmark, which runs behind this line's graph ([the
+benchmarks](#the-one-applications-benchmarks)).
 
 The stitcher's output buffers are the launcher's, and its workspace is a
 launch's own choice. The application's configurator resolves
@@ -1799,25 +1811,49 @@ What differs from the launcher's Program into `FAKE`, and is kept:
 - MIOpen has to be able to write the directory it keeps its compiled kernels
   in: `MIOPEN_CUSTOM_CACHE_DIR` where it is set, else `.cache/miopen` below
   the home. Where it cannot, a detector runs and its results are wrong, with
-  status 0: on the RX 9060 XT the reference minute gave 92,911 detections
-  where the same compiled detector gives 205,821. The launcher runs such a
-  launch. The one application refuses it before it compiles, with the
-  directory. It also refuses a `MIOPEN_CUSTOM_CACHE_DIR` that holds a `~`:
+  status 0: on the RX 9060 XT the launcher's reference minute from one
+  compiled entry gave 205,825 detections where MIOpen could write and 92,916
+  where it could not, one launch each, and an entry that was compiled while
+  MIOpen could not write gave 205,831 in a launch where it could. The launcher
+  runs such a launch. The one application refuses it before its detector is
+  made, with the directory. The look is of whether the directory can be
+  written, and a launch that names `MIOPEN_CUSTOM_CACHE_DIR` has another key
+  in the model cache and compiles its detector anew. It also refuses a
+  `MIOPEN_CUSTOM_CACHE_DIR` that holds a `~`:
   MIOpen reads each `~` of the name as the home, so the directory it keeps
   its kernels in is not the one that was looked at.
 - A detector's interval is its section's, `pipeline.primary-gie.interval`,
   bounded as the launcher's admission bounds it
   ([below](#the-rink-map-rink-framing-an-interval-and-the-launchers-bitrate-in-the-one-application)).
-  An interval that only the inference file names is refused at model
-  preparation; the bundled structural file's section names an interval, so
-  no launch has one.
+  An interval that only the inference file names is refused in model
+  preparation's words, which the start-up asks before the claim; the bundled
+  structural file's section names an interval, so no launch of the one
+  application has one.
 - The application's configurator writes the play tracker's generated
   configuration into the game, as on NVIDIA
   (`_hockeymon/hstream-runtime/play_tracker_config-<digest>.yaml`). The
   launcher resolves it in memory and writes no such file.
+- Four settings that no launch here names are taken differently by the two
+  programs, by their lines and in no launch.
+  `pipeline.primary-gie.gie-unique-id`: the application takes the section's
+  number and puts it in the inference file's place, the launcher takes the
+  file's own; a section's 0 ends the application at model preparation where
+  the launcher plays. The mask's two ratios: a layer's native
+  `pipeline.ds-fieldmask.properties.raise-bbox-center-by-height-ratio` or
+  `lower-...` stands over the canonical key for the application, and the
+  launcher reads `ice_boundaries.*` alone. A relative
+  `pipeline.primary-gie.config-file`: the application starts it at the
+  structural file's directory, the launcher at the naming layer's own root
+  first. And a `secondary-gie*` section with no `enable`: it is on for the
+  application, which refuses it before the claim, in model preparation's
+  words, where the launcher refuses only a flag that is set.
 
 What a detector detects depends on its compiled entry. The same entry repeats
-to the bit, and another compile of the same model does not: the launcher's
+to the bit: on the RX 9060 XT in every recording compared, and on the Radeon
+780M in all but one sample of one of four recordings of a minute, two by each
+program, which differed from the other three in that sample's detections and
+tracks and in no camera rectangle. Another compile of the same model does not
+repeat: the launcher's
 own two compiles of the reference detector gave 205,840 and 205,824
 detections of the reference minute on the RX 9060 XT, 56,298 of them not equal
 to the bit, and other camera rectangles. So the two programs are compared
@@ -2230,8 +2266,8 @@ it has claimed the game, switches its detector off and puts the shared
 a replay of tracks, and says `HSTREAM_TELEMETRY_REPLAY mode=tracks run=RUN`.
 Under a replay of detections the tracker is the launcher's `hmtracker` on
 the component the recording's detector had, after the launcher's own check
-that the recording's detector did not pass more frames by than the tracker
-keeps a lost track. No detector is compiled or loaded. What a replay records
+that the recording's detector passed fewer frames by than the tracker keeps a
+lost track. No detector is compiled or loaded. What a replay records
 is the recording's own for the part it plays, to the bit, and both programs'
 replays of one recording are the same to the bit on both Radeons: no
 compiled detector stands between them there.
@@ -2828,7 +2864,8 @@ under a preview too; into archives alone that page stays refused by name. A laun
 rotation of the stitched output than the saved mask's goes on from unit 30c
 on ([a turned output in the one
 application](#a-turned-output-in-the-one-application)), and its scoreboard is
-asked the same way, because a turn retires the corners too. Three lines never
+asked the same way, because a turn retires the corners too; the page behind
+a turn is played into the sink that discards alone. Three lines never
 calibrate. The stitching benchmark
 (`--benchmark-stitching-only`) plays a saved calibration, so on a game the
 start-up sees calibrate it is refused by the game's name before the claim
@@ -3308,9 +3345,14 @@ A scoreboard that is drawn or read at corners of the stitched output is not
 refused for the turn. The turn retires the corners, and the launch is asked
 as one without them ([a scoreboard in the one
 application](#a-scoreboard-in-the-one-application)): into the sink that
-discards and under a preview it goes on and asks for its corners at its
-first picture, behind the mask; into archives alone that page stays refused
-by name, and so does a launch that page would end. With the layout's variable
+discards it goes on and asks for its corners at its first picture, behind the
+mask; with an archive or a preview on the launch that page stays refused by
+name, in a sentence of the turn's own, because no launch has played the page
+behind a turn; and so does a launch that page would end. Corners the launch's
+own layer names are not the game's, which the turn retires, and a board
+drawn or read at them is refused by name ("drawing a scoreboard at corners of
+the output a turn leaves: ..."). With the layout's
+variable
 (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) a launch that turns and calibrates
 nothing, the panorama's line alone, is refused by name.
 
@@ -3484,16 +3526,25 @@ with `HM_SCOREBOARD_ALLOW_REMOTE` and `HM_SCOREBOARD_PUBLIC_HOST`), in the
 selector's. A launch that makes the game's alignment, or turns its saved
 output, is asked the same of the launch without the corners the game has
 saved: the configurator retires them with the stitched output they were
-chosen on, and Program then asks at its first picture. That page behind a
+chosen on, and Program then asks at its first picture. Corners that such a
+launch's own layer names, which its overlay can, are not retired with the
+game's and are of no output the launch makes: where its board is drawn or
+read the launch is refused by name, for good ("drawing a scoreboard at
+corners of the output a new alignment leaves: ..."). The launcher plays it
+and draws the board at the line's corners. That page behind a
 calibration is played into the sink that discards and under a preview, alone
 or beside an archive. Where the calibration is made in passes of their own
 (a rink mask of a selected time) the page is the playing graph's. Where the
 line's own graph calibrates (a rink mask of the first frame; a completion the
 desktop asks for) the application makes that graph again once its stitcher
 says the calibration complete, and the page is the cropper's of the graph
-that replaces it: both programs ask once. Into archives alone the page behind
+that replaces it; from the recording's beginning, where the launch is not
+paced, it keeps the graph and that graph's own cropper asks. Both programs
+ask once in each. Into archives alone the page behind
 a calibration stays refused by name, until an archive's sink waits for no
-picture at a change of state. The start-up also reads
+picture at a change of state; and behind a turn of the saved output it stays
+refused wherever the launch writes an archive or shows a preview. The
+start-up also reads
 what the application's configurator
 reads of the camera's settings on every line in no handler, the camera's
 switch (`rink.scoreboard.camera.enabled`) as a boolean and, with the layout's
@@ -3734,6 +3785,125 @@ Radeon beside the launcher's own scan of the same seconds (manual).
 `amd_gated_pairs_test`, `amd_scan_graph_test` and `amd_scan_launch_test`
 hold the three new sources without a device, and `amd_scan_text_test` the
 words they share with the launcher's and the application's sources.
+
+#### An exported job in the one application
+
+From [unit 31g](gpu-backend-one-application-plan.md#unit-31g-the-exported-job)
+`hstream-cli-one` runs the job that `hstream-job` exports for a game that
+plays: the script starts `hstream-finalize`, which admits a run and starts
+the script's line under the run's manifest.
+
+```sh
+hstream-job --game-dir GAMES/GAME --runner hstream-cli-one --finalizer hstream-finalize
+bash GAMES/GAME/hstream-job.sh < /dev/null
+```
+
+The script is given the null device as its standard input: with a terminal
+there the job's program is stopped where it sets the terminal's mode for its
+keys, in a process group that is not the terminal's foreground group, and the
+finalizer waits for it without end
+([unit 31g](gpu-backend-one-application-plan.md#unit-31g-terminal)).
+
+The line is Program's line into archives with the job's flag,
+`--encode-job`, and the game's saved recipe; a game that saves none gets the
+4K copy with the recorded sound from its saved playback start to the
+recording's end. The start-up reads the line as the managed run into
+archives it already opens. The AMD launcher's parser has no word for the
+flag, so the start-up asks it about the line without the flag, and
+`amd_sides/JobLaunch.*` refuses by name, before the game is claimed, what
+would make the job another launch than that managed run: a sink that is no
+file encoder, or none; a Program archive on the panorama's line; a
+benchmark's flag, a player scan's words or the frames' materialization
+beside the flag; no manifest (`run the script hstream-job exports`); and a
+browser's watch (`export the job without --watch-program`).
+
+What the finalizer publishes of the job is what it publishes of the
+launcher's managed run of the same line without the flag: the archives are
+the same by `amd_sides/ArchivePairs.py`, each with its sidecar, and the
+run's recording is published beside them under the game's next number; the
+game is left unclaimed and the run's working directory is removed.
+
+With the baseline's settings a game that has saved its scoreboard's corners
+draws the board (`rink.scoreboard.display: real`) and reads it where its
+rink has a layout (`rink.scoreboard.readings.layout: "@rink"`). A job plays
+both, as every line into archives does: the board is in the job's archives
+of Program's picture, and a job that reads a board publishes the readings'
+timeline with them, `GAME_scoreboard-N.jsonl`, which the launcher's managed
+run does not keep. A job has nobody to choose a board's corners: where the
+launch draws or reads a board and the game has saved none, the job is
+refused by name before the game is claimed, and so is a job whose
+scoreboard has its own camera.
+
+A job is played of a game that plays. Without the flag a managed run of
+Program's line goes on where its game is calibrated first, and where the
+launch turns the saved output. With the flag the application shapes every
+stage's sinks by it and never takes the settings' pace, and no launch has
+played a job that calibrates or turns: each is refused by name before the
+game is claimed (`an encode job of a game that would be calibrated first`,
+`an encode job that would turn the saved output`), until
+[unit 31j](gpu-backend-one-application-plan.md#unit-31j-the-jobs-that-are-not-played-yet)
+plays it. A job under `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` is no line. A
+job whose recipe names the two settings the desktop's main window writes on
+every line (`stitching.sync_method`,
+`pipeline.hmstitcher.properties.high-bit-depth`) is played where its line
+without the flag is.
+
+A job whose one encoder is the stitched archive is written on the panorama's
+line (`--stitching-calibration-only` `--enable-sinks=ENCODE_STITCHED_FILE`),
+and the application plays that too, as a stitched playback into the archive:
+it publishes the archive and no recording. The launcher's parser takes no
+archive on that line, so the start-up asks it about the line without the flag
+and without the stage's word and puts the stage back on what it read; the
+outputs' settings and the rink map's that do not resolve, and a container or
+a profile that a layer names for the archive's sink and the outputs do not
+write, are refused by name, as on Program's line. The published archive is the stitched archive
+of the launcher's managed run of Program's line with the same recipe.
+
+Where the recipe turns the rink map on (`output.rink-map`) the job's archive
+has the map's panel: the archives' rink map reads the game's directory from
+the stitcher's key of the resolved document
+(`pipeline.hmstitcher.config-file`), which the configurator writes for every
+stage, the panorama's too, whose play tracker is off. The panel is the
+shared application's for a stage without a tracker: its install of the map's
+players gives every panorama a snapshot of no player, so the panel's last
+line says `NO TRACKS - TEAMS UNKNOWN`. The stitched archive of Program's
+line is taken before tracking and its frames carry no snapshot: there the
+line says `WAITING FOR TRACKS`. So with the map on the two archives are not
+the same picture, and the job's is held to the other's by a floor of 35 dB
+at the worst picture, between 41.2 dB with both panels drawn and 24.2 dB
+without the job's
+([the plan](gpu-backend-one-application-plan.md#unit-31g-rink-map)).
+
+What differs from the launcher, and is kept:
+
+- The launcher has no word for `--encode-job`: an exported script that
+  names it as its runner ends with `Unknown option --encode-job` and status
+  1 before a game is opened, and the finalizer publishes nothing. Without
+  the flag the launcher takes the panorama's line into the sink that
+  discards or a window alone (`Stitched calibration playback supports the
+  RENDER and FAKE sinks`).
+- An interrupt sent to the finalizer while a job plays: both programs end
+  the run behind the pair they have, and the finalizer counts the run failed
+  whatever its program did (status 130): nothing is published, the receipt
+  stays `admitted`, and the working directory stays.
+- A termination sent to the finalizer (status 143): the launcher cancels,
+  with nothing under its archive's name and the game unclaimed. The
+  application has no handler for the signal in a playing stage, as on
+  NVIDIA: the process dies by it, the working archive stays as far as it was
+  written, and its claim stays in the game.
+- The rink map's panel on a stitched-only job's archive ends in
+  `NO TRACKS - TEAMS UNKNOWN`, the shared application's words for a stage
+  that tracks nobody. The launcher plays no such job; the panel on the
+  stitched archive of its Program line ends in `WAITING FOR TRACKS`.
+
+`amd_job_one_test` plays the cases on a Radeon against `hstream-cli-one`
+with the launcher beside it, and `amd_job_lifecycle_test` against the
+launcher on its shared graph: its refusal of the flag, and the control, the
+same script without the flag. Both are manual and need a saved game as the
+lifecycle tests do, with the exporter, the finalizer and the clip probe,
+which the rules name. `amd_job_case_test` holds the cases to a stand-in
+program and finalizer with the real exporter and needs no device, and
+`amd_job_launch_test` holds the reading of a job's line without a device.
 
 ## Hardware evidence
 
@@ -6016,7 +6186,8 @@ checks pass after the fixes, as does the full local x86 build. The corrected
 120-frame CLI export retains 2,719 track observations, Main10/full-range BT.709
 and centered chroma. An offline 960-pixel still was inspected; that bounded
 validation readback is outside playback. The synchronized baseline companion is
-HockeyMON PR #219 at `c978e984`; existing default values remain unchanged.
+https://github.com/cjolivier01/HockeyMON/pull/219 at `c978e984`; existing
+default values remain unchanged.
 
 ## Saved scoreboard on AMD
 
@@ -7964,7 +8135,9 @@ directory. Explicit Program paths retain their requested location. No output
 name is overwritten. Program/4K simultaneous output and the desktop Stop path
 can be qualified with `HSTREAM_UI_E2E_AMD_ARCHIVES=1` alongside the existing
 `HSTREAM_UI_E2E_AMD_PROGRAM=1` desktop test. Exported `--encode-job` launch remains
-unimplemented; the native finalizer can already supervise this CLI directly.
+unimplemented in this launcher; the native finalizer can already supervise this CLI
+directly, and [the one application runs the exported
+job](#an-exported-job-in-the-one-application).
 
 Qualification processed 120 pairs into simultaneous 4096×2304 and 3840×2160
 Main10 HEVC/AAC archives. Both fully decode, start at zero, last 2.002 seconds

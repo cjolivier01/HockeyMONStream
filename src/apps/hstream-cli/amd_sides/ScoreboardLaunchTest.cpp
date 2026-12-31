@@ -857,6 +857,68 @@ void TheWholeQuestion() {
   Expect(!Whole({kShown}, turned), "a turn under an output with nobody to ask: the zeros, and no page");
   ClearEnvironment();
 
+  // Corners the launch's own layer names, on a launch that makes its alignment or turns the saved output.
+  // The game's own are retired with the output they were chosen on, and the game's null then stands over
+  // the account's settings but not over the line's: the configurator hands the cropper the line's in the
+  // graph that plays, so nobody would be asked and the board would be drawn at corners of the output the
+  // launch left. Refused by name, in one wording for whatever makes the new output.
+  const fs::path other = tree.root / "other-corners.yaml";
+  Write(other, YAML::Load("rink: {scoreboard: {perspective_polygon: [[10, 10], [200, 10], [200, 100], [10, 100]]}}"));
+  const std::string canonical = "rink.scoreboard.perspective_polygon";
+  const auto left = [](const std::string& leaves, const std::string& key, const std::string& retiring) {
+    return "drawing a scoreboard at corners of the output " + leaves +
+        " leaves: the launch's options or overlay name them (" + key + "); " + retiring +
+        " retires the corners of game's own file and leaves the line's, and nothing holds those to the stitched "
+        "output the launch makes";
+  };
+  Expect(
+      amd::DrawnAtCornersOfTheOutputLeft("a view edit", canonical, "the view framed again", "game", "why") ==
+          "drawing a scoreboard at corners of the output a view edit leaves: the launch's options or overlay name "
+          "them (rink.scoreboard.perspective_polygon); the view framed again retires the corners of game's own "
+          "file (why) and leaves the line's, and nothing holds those to the stitched output the launch makes",
+      "the words, with what the start-up saw of what makes the new output");
+  amd::ScoreboardLine turns = solves;
+  turns.turns = true;
+  Expect(
+      Whole({kShown}, solves, other) == left("a new alignment", canonical, "the new alignment"),
+      "an overlay's corners behind a new alignment: " + Text(Whole({kShown}, solves, other)));
+  Expect(
+      Whole({kShown}, turns, other) == left("a turn", canonical, "the turn"),
+      "an overlay's corners behind a turn: " + Text(Whole({kShown}, turns, other)));
+  Expect(
+      Whole({kHidden, layout_option}, solves, other) == left("a new alignment", canonical, "the new alignment"),
+      "the same for a board that is read");
+  Expect(!Whole({kHidden}, solves, other), "a board that is neither drawn nor read is drawn nowhere");
+  Expect(!Whole({kShown}, calibrates, other), "a mask alone retires no corners: the overlay's are the launch's");
+  Expect(!Whole({kShown}, plays, other), "and on a line that plays they are the launch's too");
+  Expect(
+      Whole({kShown}, written_solve, other) == left("a new alignment", canonical, "the new alignment"),
+      "into archives alone, in the corners' sentence and not the page's");
+  // The reading: by the layer that names the corners, not by what they are.
+  Expect(amd::CornersTheLaunchNames(Resolved({kShown}, other)) == canonical, "the canonical key by an overlay");
+  Expect(!amd::CornersTheLaunchNames(Resolved({kShown})), "the game's own corners are not the line's");
+  const fs::path same = tree.root / "same-corners.yaml";
+  Write(same, YAML::Load(std::string("rink: {scoreboard: {perspective_polygon: ") + kCorners + "}}"));
+  Expect(
+      amd::CornersTheLaunchNames(Resolved({kShown}, same)) == canonical,
+      "the game's own four named again by the overlay are the line's: they stay when the game's are retired");
+  const fs::path nought = tree.root / "nought-corners.yaml";
+  Write(nought, YAML::Load(std::string("rink: {scoreboard: {perspective_polygon: ") + kZeros + "}}"));
+  Expect(!amd::CornersTheLaunchNames(Resolved({kShown}, nought)), "the four zeros are no corners to draw at");
+  const fs::path native = tree.root / "native-corners.yaml";
+  Write(
+      native,
+      YAML::Load("pipeline: {hmplaycropper: {scoreboard-perspective-polygon: \"10,10,200,10,200,100,10,100\"}}"));
+  Expect(
+      amd::CornersTheLaunchNames(Resolved({kShown}, native)) ==
+          std::string("pipeline.hmplaycropper.scoreboard-perspective-polygon"),
+      "the cropper's own key by an overlay");
+  SaveCorners("~");
+  Expect(
+      amd::CornersTheLaunchNames(Resolved({kShown}, other)) == canonical,
+      "an overlay's corners over a game that has none");
+  SaveCorners(kCorners);
+
   // Whether an opened launch asks at its first picture: what the selection's watch is told.
   const auto asks = [](const std::vector<std::string>& options, amd::ScoreboardLine line = {}) {
     return amd::AsksAtTheFirstPicture(Resolved(options), line);
