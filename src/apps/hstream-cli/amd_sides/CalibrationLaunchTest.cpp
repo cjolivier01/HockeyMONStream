@@ -557,13 +557,15 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
   Expect(
       !named({"pipeline.hmstitcher.post-stitch-rotate-degrees=1.5"}, true),
       "a turn names the rotation by the option's second setting");
+  // Which of the two stitchers a launch builds: a setting a line that plays may name, and none of the table.
+  const std::string built = "stitching.use_cuda_pano_n=true";
   Expect(
-      named({turn, "stitching.blend_mode=alpha"}, true) ==
+      named({turn, built}, true) ==
           std::string(
-              "turning the stitched output: the launch's options or overlay name stitching.blend_mode, and a launch "
-              "that turns the saved output of game names only the settings the calibration's table opens "
+              "turning the stitched output: the launch's options or overlay name stitching.use_cuda_pano_n, and a "
+              "launch that turns the saved output of game names only the settings the calibration's table opens "
               "(kOpenCalibrationSettings)"),
-      "a turn that names a setting outside the table: " + Said(named({turn, "stitching.blend_mode=alpha"}, true)));
+      "a turn that names a setting outside the table: " + Said(named({turn, built}, true)));
   Expect(
       named({"stitching.stitch_rotate_degrees=1.5"}, false) ==
           std::string(
@@ -612,7 +614,7 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
       });
       Expect(!opened, "a launch that only turns is opened: " + Said(opened));
     }
-    const auto outside = amd::ResolveProgramLaunch(Launch("game", {turn, "stitching.blend_mode=alpha"}));
+    const auto outside = amd::ResolveProgramLaunch(Launch("game", {turn, built}));
     if (outside.ok()) {
       const auto refused = amd::CalibratingLaunchNotOpened(*outside, Panorama(), configs, false, true);
       Expect(

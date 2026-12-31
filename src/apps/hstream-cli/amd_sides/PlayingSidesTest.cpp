@@ -4368,9 +4368,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       "saved output of saved names only the settings the calibration's table opens (kOpenCalibrationSettings)",
       "a turn under a label");
   refused_for(
-      with({"--options=stitching.post_stitch_rotate_degrees=1.5", "--options=stitching.blend_mode=alpha"}),
-      "turning the stitched output: the launch's options or overlay name stitching.blend_mode, and a launch that "
-      "turns the saved output of saved names only the settings the calibration's table opens "
+      with({"--options=stitching.post_stitch_rotate_degrees=1.5", "--options=stitching.use_cuda_pano_n=true"}),
+      "turning the stitched output: the launch's options or overlay name stitching.use_cuda_pano_n, and a launch "
+      "that turns the saved output of saved names only the settings the calibration's table opens "
       "(kOpenCalibrationSettings)",
       "a turn that names a setting outside the table");
   refused_for(

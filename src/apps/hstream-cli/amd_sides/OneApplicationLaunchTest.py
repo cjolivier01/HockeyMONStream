@@ -1409,24 +1409,24 @@ def main():
 
     rotating = {"~/.hstream/hstream.yaml": "stitching:\n  post_stitch_rotate_degrees: 1.5\n"}
     overlay = {"~/rotating.yaml": "stitching: {post_stitch_rotate_degrees: 1.5}\n"}
-    blended = {"~/rotating.yaml": "stitching: {post_stitch_rotate_degrees: 1.5, blend_mode: alpha}\n"}
+    built = {"~/rotating.yaml": "stitching: {post_stitch_rotate_degrees: 1.5, use_cuda_pano_n: true}\n"}
     recorded = "stitching:\n  generated_field_mask_post_stitch_rotate_degrees: 1.5\n"
-    blend = "--options=stitching.blend_mode=alpha"
+    stitcher = "--options=stitching.use_cuda_pano_n=true"
     # The stitched playback, turned by the option's two settings, by an overlay, by the account's settings,
-    # and of a game whose record is of a rotation, played without one: each with the stitcher's blend named
-    # beside it, which a line that plays may name and a line that turns may not. Another spelling of the
-    # rotation is itself outside the table of a line that turns.
+    # and of a game whose record is of a rotation, played without one: each with the choice of the stitcher a
+    # launch builds named beside it, which a line that plays may name and a line that turns may not. Another
+    # spelling of the rotation is itself outside the table of a line that turns.
     for option in ("stitching.post_stitch_rotate_degrees=1.5", "pipeline.hmstitcher.post-stitch-rotate-degrees=1.5"):
-        playback_refused(["--options=" + option, blend], turned_names("stitching.blend_mode"),
+        playback_refused(["--options=" + option, stitcher], turned_names("stitching.use_cuda_pano_n"),
                          f"a stitched playback turned by {option}", complete)
     playback_refused(["--options=stitching.stitch_rotate_degrees=1.5"],
                      turned_names("stitching.stitch_rotate_degrees"),
                      "a stitched playback turned by another spelling of the rotation", complete)
-    playback_refused(["--settings-overlay=../home/rotating.yaml"], turned_names("stitching.blend_mode"),
-                     "a stitched playback turned by an overlay", dict(complete, **blended))
-    playback_refused([blend], turned_names("stitching.blend_mode"),
+    playback_refused(["--settings-overlay=../home/rotating.yaml"], turned_names("stitching.use_cuda_pano_n"),
+                     "a stitched playback turned by an overlay", dict(complete, **built))
+    playback_refused([stitcher], turned_names("stitching.use_cuda_pano_n"),
                      "a stitched playback turned by the account's settings", dict(complete, **rotating))
-    playback_refused([blend], turned_names("stitching.blend_mode"),
+    playback_refused([stitcher], turned_names("stitching.use_cuda_pano_n"),
                      "a stitched playback of a game whose mask was made for a rotation",
                      complete_game(COMPLETE_SETTINGS + recorded))
     # An angle that six digits do not hold, on either line.
