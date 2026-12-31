@@ -28,18 +28,23 @@
 #include "hstream/src/libs/media/CutFrameOffset.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
+#include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
 #include "hstream/src/libs/program/ProgramScoreboardConfig.h"
+#include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
+#include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/CalibrationPlaylists.h"
 #include "hstream/src/libs/stitching/CameraSourceStart.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/PanoramaRender.h"
+#include "hstream/src/libs/stitching/PlayerFrameInputStore.h"
+#include "hstream/src/libs/stitching/PlayerFrameSelection.h"
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 #include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
@@ -201,6 +206,28 @@ std::optional<std::string> CalibrationNamesOutsideItsTable(const ProgramLaunch& 
   return std::nullopt;
 }
 
+std::optional<std::string> DesktopConstantIsAnother(const ProgramLaunch& launch, bool calibrates) {
+  try {
+    for (const ConstantSetting& constant : kDesktopConstants) {
+      // On a line that plays the mux's five are settings outside the calibration's, named as any such one is.
+      if (!calibrates && std::string_view(constant.key) != "pipeline.hmstitcher.show")
+        continue;
+      if (!TheLaunchNames(launch.configuration, constant.key))
+        continue;
+      const auto value = get_node(launch.configuration.values, constant.key);
+      if (value && value->IsDefined() && value->IsScalar() && value->Scalar() == constant.value)
+        continue;
+      return "a constant of the desktop's lines at another value: the launch's options or overlay name " +
+          std::string(constant.key) +
+          (value && value->IsDefined() && value->IsScalar() ? " at " + value->Scalar() : " with no one value") +
+          ", and a line names it at " + constant.value + " alone";
+    }
+  } catch (const std::exception& error) {
+    return std::string("a launch whose settings do not read: ") + error.what();
+  }
+  return std::nullopt;
+}
+
 std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& launch, const CalibratingLine& line) {
   const auto unread = [](const std::string& what) { return "calibrating with a setting that does not read: " + what; };
   try {
@@ -269,8 +296,42 @@ std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& laun
       if (!reads)
         return unread(std::string(key) + " is no switch: it reads as 0, 1 or a boolean");
     }
+    // The blend, as the configurator maps it: the launcher's resolver over the launch's saved layers and its
+    // own, and the mode it gives as the live stitcher takes one.
+    if (launch.configuration.layers.size() >= 3) {
+      const auto blend = hm::program::ResolveProgramBlendSettings(
+          {launch.configuration.layers[0], launch.configuration.layers[1], launch.configuration.layers[2]},
+          launch.configuration.values,
+          launch.configuration.ranks);
+      if (!blend.ok())
+        return unread(std::string(blend.status().message()));
+      if (const auto mode = hm::stitching::ParseBlendMode(blend->settings.mode); !mode.ok())
+        return unread(std::string(mode.status().message()));
+    }
   } catch (const std::exception& error) {
     return unread(error.what());
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> ShowSwitchesAnotherSink(const ProgramLaunch& launch) {
+  try {
+    const YAML::Node pipeline = launch.configuration.values["pipeline"];
+    if (!pipeline.IsDefined() || !pipeline.IsMap())
+      return std::nullopt;
+    for (const auto& entry : pipeline) {
+      const std::string& section = entry.first.Scalar();
+      const YAML::Node sink = entry.second;
+      if (!Begins(section, "sink") || !sink.IsMap())
+        continue;
+      // A section's type as the configurator reads it there: a number, nought where it has none.
+      if (hm::get_node_value(sink, "type", 0) == hm::sink_schema::kRenderDrm)
+        return "a sink that --show would switch on: pipeline." + section +
+            " is a render sink of the type the line's RENDER does not name, and the application's --show switches "
+            "on every section of a render type";
+    }
+  } catch (const std::exception& error) {
+    return std::string("a launch whose settings do not read: ") + error.what();
   }
   return std::nullopt;
 }
@@ -1003,6 +1064,115 @@ std::optional<std::string> CalibrationVariablesConflict(const ProgramLaunch& lau
   return std::nullopt;
 }
 
+std::optional<std::string> SavedSolveInputsRefused(const ProgramLaunch& launch, const SeenCalibration& seen) {
+  if (!seen.solves)
+    return std::nullopt;
+  const std::string name = launch.game.filename().string();
+  static constexpr char kManual[] = "manual control points";
+  static constexpr char kPlan[] = "a saved frame plan";
+  static constexpr char kRetained[] = "retained frame inputs";
+  const auto refused = [&](const char* from, const absl::Status& status) {
+    return std::string("a solve from ") + from + " that the stitcher refuses where it starts: " + name + ": " +
+        std::string(status.message());
+  };
+  try {
+    // The game's file as the stitcher finds it where it starts: the saved one with the calibration's choices
+    // as the library's preparation leaves them, which the configurator publishes before any graph is made.
+    YAML::Node effective = YAML::Clone(launch.Restored().values), written = YAML::Clone(launch.saved);
+    const bool restored = hm::stitching::RestoreCalibrationBackendChoices(written);
+    const auto prepared = hm::stitching::PrepareCalibrationBackendChoices(
+        effective,
+        launch.lower,
+        written,
+        launch.saved,
+        launch.Restored().ranks,
+        restored,
+        /*reserve_generation=*/false);
+    // Choices that do not read are CalibrationValueDoesNotRead's to say.
+    if (!prepared.ok())
+      return std::nullopt;
+    const YAML::Node game = written;
+    const YAML::Node stitching = game["stitching"];
+    if (!stitching.IsDefined() || !stitching.IsMap())
+      return std::nullopt;
+    // The count the configurator gives the stitcher; one that does not read is CountIsNotTheSavedGames's.
+    const auto count = hm::stitching::saved_or_environment_stitching_calibration_frame_count(launch.Restored().values);
+    if (!count.ok())
+      return std::nullopt;
+    const auto manual = hm::stitching::manual_control_point_fingerprint(game);
+    if (!manual.ok())
+      return refused(kManual, manual.status());
+    if (!manual->empty()) {
+      const auto saved = hm::stitching::LoadCalibrationMatches(launch.game, *manual, /*verify_images=*/false);
+      if (!saved.ok())
+        return refused(kManual, saved.status());
+      if (!saved->manual)
+        return refused(
+            kManual, absl::FailedPreconditionError("Manual match reference identifies an automatic snapshot"));
+      if (const absl::Status inputs = hm::stitching::ValidateCalibrationMatchInputs(*saved, game, launch.game, *count);
+          !inputs.ok())
+        return refused(kManual, inputs);
+      const auto selection = hm::stitching::player_frame_selection_fingerprint(game);
+      if (!selection.ok())
+        return refused(kManual, selection.status());
+      if (saved->selection_fingerprint != *selection)
+        return refused(
+            kManual, absl::FailedPreconditionError("Edited matches belong to a different selected frame plan"));
+      return std::nullopt;
+    }
+    const YAML::Node marker = stitching["calibration_frame_inputs_fingerprint"];
+    if (marker.IsDefined() && !marker.IsNull() && !marker.IsScalar())
+      return refused(
+          kRetained, absl::InvalidArgumentError("Selected-frame input cache reference must be a fingerprint"));
+    const std::string required = marker.IsDefined() && !marker.IsNull() ? marker.as<std::string>() : std::string();
+    const YAML::Node selection = stitching["calibration_frame_selection"];
+    if (!selection.IsDefined() || selection.IsNull()) {
+      if (!required.empty())
+        return refused(
+            kRetained,
+            absl::FailedPreconditionError("Selected-frame input cache reference has no matching frame plan"));
+      return std::nullopt;
+    }
+    const auto plan = hm::stitching::ParsePlayerFrameSelectionPlan(selection);
+    if (!plan.ok())
+      return refused(kPlan, plan.status());
+    if (const absl::Status sources = hm::stitching::validate_player_frame_selection_sources(game); !sources.ok())
+      return refused(kPlan, sources);
+    if (plan->selected.size() != *count)
+      return refused(
+          kPlan,
+          absl::FailedPreconditionError("Selected-frame plan count differs from requested calibration-frame-count"));
+    if (!required.empty() && required != plan->fingerprint)
+      return refused(
+          kPlan, absl::FailedPreconditionError("Selected-frame input cache reference differs from the frame plan"));
+    // The store's inspection: the bundle's manifest and its thumbnails. The stitcher's own load hashes every
+    // still as well, which is seconds, and is left to it.
+    const auto retained = hm::stitching::LoadPlayerFrameInputs(
+        launch.game, *plan, hm::stitching::PlayerFrameInputValidation::kInspection);
+    if (!retained.ok())
+      return refused(kPlan, retained.status());
+    if (!*retained && !required.empty())
+      return refused(
+          kPlan,
+          absl::FailedPreconditionError("The selected frame inputs were previously retained but are now missing"));
+    if (*retained) {
+      if ((*retained)->images.size() != plan->selected.size())
+        return refused(kPlan, absl::FailedPreconditionError("Selected-frame input cache has an incomplete pair set"));
+      return std::nullopt;
+    }
+    // A plan without its retained frames: the stitcher takes the plan's pairs from the stream, by each
+    // camera frame's decoded identity or by the wrapped scan's clock.
+    return "calibrating a game that saves a frame plan without its retained frames: " + name +
+        " saves the frame pairs its calibration is solved from (stitching.calibration_frame_selection) and no "
+        "bundle of them, and the launch makes the alignment (" +
+        seen.why +
+        "); the stitcher would take the plan's pairs from the stream, which no launch of the one application "
+        "has shown";
+  } catch (const std::exception& error) {
+    return "a launch the AMD launcher refuses: Program startup configuration: " + std::string(error.what());
+  }
+}
+
 std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
@@ -1016,9 +1186,13 @@ std::optional<std::string> CalibrationOfALaterPart(
         hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "canvas")
       return "calibrating: the saved stitching calibration of " + name + " is not complete (a view edit is pending)";
     // Saved maps of another canvas width: where the alignment is kept the configurator would publish a
-    // request to frame it again, and no launch has made a calibration again at another canvas than the
-    // saved one's. Asked of every launch whose game has maps (ChoiceIsNotTheSavedCalibrations has the rule).
-    {
+    // request to frame it again, and where it is made again for another reason than a forced line's word
+    // (a game with no saved state, a missing file, a stale game) no launch has made it at another canvas
+    // than the saved one's. A forced line makes the alignment again at the launch's width (unit 30e): its
+    // clean removes the saved output first. A line whose reference is another time than the game's does
+    // not: the configurator publishes that request beside the pending calibration, and the launch solves,
+    // frames the alignment again and ends without a rink mask it can use (a launch showed it).
+    if (!line.forced) {
       hm::program::ProgramLaunchConfig read;
       read.game = launch.game;
       read.configuration = launch.configuration;
@@ -1028,61 +1202,56 @@ std::optional<std::string> CalibrationOfALaterPart(
             (line.calibration_only ? "its stitched panorama" : "Program") +
             " (the saved maps are of another canvas width)";
     }
-    // A saved frame plan, whole: a launch that solves, that names another reference, or that names a count
-    // of the command line's rank that is not the plan's number of pairs.
+    // A saved frame plan. The configurator removes the plan for a count of the command line's rank that is
+    // not the plan's number of pairs, and refuses a reference by the line that is another time than the
+    // game's: the first is refused by name, the second in the configurator's words, with the claim's own
+    // refusal first where the saved calibration is bound to a reference under the owner the line names.
     if (const auto plan = get_node(launch.saved, "stitching.calibration_frame_selection"); plan && !plan->IsNull()) {
-      std::string what;
-      if (seen.solves) {
-        what = "the launch makes the alignment (" + seen.why + ")";
-      } else if (seen.another_reference) {
-        what = "the line's reference is another time than the game's (--stitch-frame-time)";
-      } else {
-        // The last of the count's spellings, in the configurator's order, that the launch's own leaves name.
-        std::optional<std::pair<std::string, YAML::Node>> named;
-        for (const char* path :
-             {"stitching.calibration_frame_count",
-              "hstream_ui.stitching_calibration.frame_count",
-              "pipeline.hmstitcher.calibration_frame_count",
-              "pipeline.hmstitcher.calibration-frame-count"}) {
-          if (!TheLaunchNames(launch.configuration, path))
-            continue;
-          if (const auto value = get_node(launch.configuration.values, path))
-            named = std::pair<std::string, YAML::Node>(path, *value);
-        }
-        if (named) {
-          YAML::Node only;
-          only["stitching"]["calibration_frame_count"] = YAML::Clone(named->second);
-          const auto asked = hm::stitching::persisted_stitching_calibration_frame_count(only);
-          const YAML::Node selected = plan->IsMap() ? (*plan)["selected"] : YAML::Node();
-          const size_t planned = selected.IsDefined() && selected.IsSequence() ? selected.size() : 0;
-          // A count that does not read is taken for another: the configurator ends such a launch.
-          if (!asked.ok() || *asked != planned)
-            what = "the line names " + (asked.ok() ? std::to_string(*asked) + " frame pairs" : "a frame count") + " (" +
-                named->first + ") and the plan holds " + std::to_string(planned);
-        }
+      // The last of the count's spellings, in the configurator's order, that the launch's own leaves name.
+      std::optional<std::pair<std::string, YAML::Node>> named;
+      for (const char* path :
+           {"stitching.calibration_frame_count",
+            "hstream_ui.stitching_calibration.frame_count",
+            "pipeline.hmstitcher.calibration_frame_count",
+            "pipeline.hmstitcher.calibration-frame-count"}) {
+        if (!TheLaunchNames(launch.configuration, path))
+          continue;
+        if (const auto value = get_node(launch.configuration.values, path))
+          named = std::pair<std::string, YAML::Node>(path, *value);
       }
-      if (!what.empty())
-        return "calibrating a game that saves a frame plan: " + name +
-            " saves the frame pairs its calibration is solved from (stitching.calibration_frame_selection), and " +
-            what + "; no launch of the one application has solved from a plan";
+      if (named) {
+        YAML::Node only;
+        only["stitching"]["calibration_frame_count"] = YAML::Clone(named->second);
+        const auto asked = hm::stitching::persisted_stitching_calibration_frame_count(only);
+        const YAML::Node selected = plan->IsMap() ? (*plan)["selected"] : YAML::Node();
+        const size_t planned = selected.IsDefined() && selected.IsSequence() ? selected.size() : 0;
+        // A count that does not read is taken for another: the configurator ends such a launch.
+        if (!asked.ok() || *asked != planned)
+          return "calibrating a game that saves a frame plan: " + name +
+              " saves the frame pairs its calibration is solved from (stitching.calibration_frame_selection), and "
+              "the line names " +
+              (asked.ok() ? std::to_string(*asked) + " frame pairs" : "a frame count") + " (" + named->first +
+              ") and the plan holds " + std::to_string(planned) +
+              "; for another count the application's configurator removes the plan";
+      }
+      if (seen.another_reference) {
+        const std::string status =
+            hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.status", std::string());
+        if (line.reference && line.owner && status != "complete") {
+          const auto bound = hm::stitching::checked_stitch_frame_reference(launch.saved);
+          if (bound.ok() && *bound)
+            return "a launch the application's configurator refuses: Stitch-frame time differs from the reserved "
+                   "calibration reference";
+        }
+        return std::string("a launch the application's configurator refuses: ") + kPlanFixesTheReference;
+      }
     }
-    // Manual control points, and the fingerprint of retained frame inputs, on a launch that solves: the
-    // stitcher reads both from the game's own file where it starts, once the game is written.
-    if (seen.solves) {
-      const auto manual = hm::stitching::manual_control_point_fingerprint(launch.saved);
-      if (!manual.ok() || !manual->empty())
-        return "calibrating a game that saves manual control points: " + name +
-            " saves the matches its calibration is solved from (stitching.manual_control_points" +
-            (manual.ok() ? std::string() : ": " + std::string(manual.status().message())) +
-            "), and the launch makes the alignment (" + seen.why +
-            "); no launch of the one application has solved from a manual set";
-      if (const auto inputs = get_node(launch.saved, "stitching.calibration_frame_inputs_fingerprint");
-          inputs && !inputs->IsNull())
-        return "calibrating a game that saves the fingerprint of its frame inputs: " + name +
-            " names the retained frames its calibration is solved from "
-            "(stitching.calibration_frame_inputs_fingerprint), and the launch makes the alignment (" +
-            seen.why + "); no launch of the one application has solved from retained frames";
-    }
+    // What the game saves for a solve: manual control points, a frame plan with its retained frames, the
+    // fingerprint of retained frame inputs. The stitcher reads them from the game's own file where it
+    // starts, once the game is written, and its preconditions are asked here first (SavedSolveInputsRefused).
+    if (seen.solves)
+      if (const auto inputs = SavedSolveInputsRefused(launch, seen))
+        return inputs;
     if (!seen.Calibrates())
       return std::nullopt;
     // The prompts of a calibration: its leveling, its crop and its ice mask's review. The stitching library
@@ -1323,9 +1492,16 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
     const auto filtering = hm::stitching::read_control_point_filtering(document);
     if (!matcher.ok() || !filtering.ok())
       return std::nullopt;
+    // The selection's method the launch's layers resolve. The library writes it into the game's file
+    // wherever it is not the one the saved calibration was made with, so that both the claim's validation
+    // and the comparison with the canvas record see it.
+    const auto selection = hm::stitching::read_control_point_selection(document);
+    if (!selection.ok())
+      return std::nullopt;
     // The saved calibration's own: the claim of the saved state's owner, else the canvas record.
     std::optional<hm::stitching::ControlPointMatcher> saved_matcher;
     std::optional<hm::stitching::ControlPointFiltering> saved_filtering;
+    std::optional<hm::stitching::ControlPointSelection> saved_selection;
     bool claimed = false;
     const auto owner = get_node(launch.saved, "hstream_ui.stitching_calibration.invalidation_id");
     const auto claim = get_node(launch.saved, "hstream_ui.stitching_calibration.backend_generation");
@@ -1346,6 +1522,17 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
         if (epipolar.IsDefined() && epipolar.IsScalar() && homography.IsDefined() && homography.IsScalar())
           saved_filtering = hm::stitching::ControlPointFiltering{epipolar.as<bool>(), homography.as<bool>()};
       }
+      // A claim from before the selection's method was recorded was reserved with the method of then, as the
+      // library's own validation of a claim takes it. A claim that names no matcher is no whole claim, and
+      // has no method to compare either.
+      const YAML::Node method = (*claim)["control_point_selection"];
+      if (method.IsDefined() && method.IsScalar()) {
+        const auto parsed = hm::stitching::ParseControlPointSelection(method.Scalar());
+        if (parsed.ok())
+          saved_selection = *parsed;
+      } else if (saved_matcher && !method.IsDefined()) {
+        saved_selection = hm::stitching::ControlPointSelection::kLegacy;
+      }
     } else {
       const auto record = hm::stitching::HuginProject::ReadCanvasProvenanceAtDirectory(
           hm::game_storage::StateDirectory(launch.game));
@@ -1354,32 +1541,51 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
       saved_matcher = *(*record)->control_point_matcher;
       saved_filtering = (*record)->control_point_filtering.value_or(
           hm::stitching::LegacyControlPointFiltering(*saved_matcher));
+      saved_selection = (*record)->control_point_selection.value_or(hm::stitching::ControlPointSelection::kLegacy);
     }
-    // A calibration made from manual control points has no filtering to compare.
+    // A calibration made from manual control points has no filtering and no selection's method to compare.
     const auto manual = get_node(document, "stitching.manual_control_points");
-    if (manual && !manual->IsNull())
+    if (manual && !manual->IsNull()) {
       saved_filtering.reset();
-    std::string asked, saved;
+      saved_selection.reset();
+    }
+    // What a line names to play the saved calibration as it is, where one setting does that: the selection's
+    // method, which the library writes into the game's file for a launch whose layers resolve another.
+    std::string asked, saved, remedy;
     if (saved_matcher && *saved_matcher != *matcher) {
       asked = std::string("the matcher ") + hm::stitching::ControlPointMatcherName(*matcher);
       saved = std::string("the matcher ") + hm::stitching::ControlPointMatcherName(*saved_matcher);
     } else if (saved_filtering && *saved_filtering != *filtering) {
       asked = "the control points' filtering " + shown(*filtering);
       saved = "the control points' filtering " + shown(*saved_filtering);
+    } else if (saved_selection && *saved_selection != *selection) {
+      asked = std::string("the control points' selection ") + hm::stitching::ControlPointSelectionName(*selection);
+      saved =
+          std::string("the control points' selection ") + hm::stitching::ControlPointSelectionName(*saved_selection);
+      remedy = std::string("; a line that names stitching.control_point_selection=") +
+          hm::stitching::ControlPointSelectionName(*saved_selection) + " plays the saved calibration as it is";
     } else {
       return std::nullopt;
     }
-    // A forced line, and a line whose reference is another time than the game's: the configurator reserves
-    // the launch's choices under a new owner and supersedes nothing, and a forced clean removes the saved
-    // output first. The unit's own rule, in its own name.
-    if (line.forced || seen.another_reference)
-      return "calibrating again with another choice than the saved calibration's: the launch asks for " + asked +
-          " and the saved calibration of " + name + (claimed ? " was reserved with " : " was made with ") + saved +
-          ": a calibration made again with another matcher or filter than the saved one's is a later part's";
+    // A forced line: its clean removes the saved output first, and the configurator reserves the launch's
+    // choices under a new owner. The launch makes the calibration again with its own choices (unit 30e).
+    if (line.forced)
+      return std::nullopt;
+    // A line whose reference is another time than the game's: the configurator reserves the launch's choices
+    // under a new owner there too and supersedes nothing, but the launch does not end well. It solved at the
+    // new reference, framed the alignment again in a pass of its own and ended without a rink mask it could
+    // use (a launch showed it, at the saved maps' canvas width).
+    if (seen.another_reference)
+      return "calibrating again at another reference with another choice than the saved calibration's: the launch "
+             "asks for " +
+          asked + " and the saved calibration of " + name + (claimed ? " was reserved with " : " was made with ") +
+          saved +
+          ": on such a line the application solves, frames the alignment again in a pass of its own and ends "
+          "without a rink mask it can use";
     if (claimed)
       return "a launch the application's configurator refuses: Stitching backend choices were superseded for "
              "this calibration generation (the launch asks for " +
-          asked + " and the saved calibration of " + name + " was reserved with " + saved + ")";
+          asked + " and the saved calibration of " + name + " was reserved with " + saved + remedy + ")";
     // Without a claim the configurator makes the alignment again. Its rink mask is published only where
     // the game's saved output is not another complete one, or its calibration is pending.
     const auto output = get_node(launch.saved, "rink.stitched_output_generation");
@@ -1390,7 +1596,7 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
           "complete and its calibration is not pending"
         : "no launch of the one application has made a calibration again for another choice";
     return "calibrating again for another choice of the calibration: the launch asks for " + asked +
-        " and the saved calibration of " + name + " was made with " + saved + ", by its canvas record: " + why;
+        " and the saved calibration of " + name + " was made with " + saved + ", by its canvas record: " + why + remedy;
   } catch (const std::exception&) {
     // Settings that do not read are another question's to refuse.
   }
@@ -1538,6 +1744,10 @@ std::optional<std::string> CalibratingLaunchNotOpened(
   if (calibrates)
     if (const auto unread = CalibrationValueDoesNotRead(launch, line))
       return unread;
+  // The desktop's constants at the one value its source writes: all six on a line that calibrates, the
+  // stitcher's own preview on a line that plays.
+  if (const auto constant = DesktopConstantIsAnother(launch, calibrates))
+    return constant;
   if (const auto switched = LineNamesItsSinksOrSources(launch, line.benchmark))
     return switched;
   if (const auto turned_down = LauncherTurnsDown(launch, line))

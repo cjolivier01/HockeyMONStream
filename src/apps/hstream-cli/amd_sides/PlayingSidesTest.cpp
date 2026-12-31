@@ -3707,8 +3707,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "only those its table opens";
   };
   for (const char* option :
-       {"stitching.control_point_selection=legacy",
-        "stitching.projection=cylindrical",
+       {"stitching.projection=cylindrical",
         "pipeline.hmstitcher.properties.high-bit-depth=0",
         "hstream_ui.stitching_calibration.frame_count=3",
         "game.videos.left=other.mp4",
@@ -3724,12 +3723,29 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "stitching.control_point_filtering.homography_consistency=true",
         "stitching.max_output_width=4096",
         "stitching.rink_mask_frame_time=00:01:00",
-        "stitching.stitch_frame_time=00:00:00"}) {
+        "stitching.stitch_frame_time=00:00:00",
+        // The dialog's (unit 30e): the selection's method, the blend, and the desktop's constants at the
+        // values the desktop writes.
+        "stitching.control_point_selection=legacy",
+        "stitching.control_point_selection=quality-coverage",
+        "stitching.blend_mode=alpha",
+        "stitching.blend_feather_fraction=0.1",
+        "pipeline.hmstitcher.show=0",
+        "pipeline.streammux.batch-size=2",
+        "pipeline.streammux.batched-push-timeout=2147483647"}) {
     const std::string key = std::string(option).substr(0, std::string(option).find('='));
     opened(
         with({std::string("--options=") + option}),
         "a stitched playback that names " + key + ", which a line that may calibrate may name");
   }
+  refused_for(
+      with({"--options=pipeline.hmstitcher.show=1"}),
+      "a constant of the desktop's lines at another value: the launch's options or overlay name "
+      "pipeline.hmstitcher.show at 1, and a line names it at 0 alone",
+      "the stitcher's own preview switched on by the line");
+  opened(
+      with({"--options=pipeline.streammux.batch-size=4"}),
+      "a constant of the mux at another value, on a line that plays: a setting outside the calibration's");
   opened(
       with({"--options", "stitching.calibration_frame_count=4", "--start-time=1"}),
       "a frame count named in a word of its own");
@@ -4133,12 +4149,17 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
                {"--render-window-id="},
                {"--render-realtime=1"},
                {"--ui-preview-realtime"},
-               {"--show"},
                {"--show-scaled", "0.5"},
                {"--headless-render-video"},
                {"--source-render-window-ids=5"},
                {"--web-preview-run-id=4c1f6f2a-55a5-4b0c-8d0b-6a3d9f6f2b11"}})
         refused(preview("RENDER", more), "a preview's line with " + more.front());
+      // `--show` (unit 30e) is a word of a line that has the render sink among its sinks: the application
+      // switches every sink of a render type on for it, which the line's sinks have done already.
+      unprepared();
+      draws(preview("RENDER", {"--show"}), "egl - -", "a preview's line that says --show");
+      draws(preview("RENDER,FAKE", {"--show"}), "egl - -", "and beside the sink that discards");
+      unprepared();
       refused(preview("RENDER,FAKE,ENCODE_FILE"), "a preview, the sink that discards and an archive");
       refused(preview("RENDER,RENDER"), "the render sink twice");
       // What a launch has to do with a recording is played beside a preview that stands alone or beside
@@ -5166,7 +5187,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // What is no line, as it was: a window the launch asks to be shown, the desktop's windows without
     // Stitched's, a channel shown first that has no window, and windows without the channel shown first.
     unprepared();
-    refused(stitched_into("RENDER", {"--show"}), "a stitched playback into a window the launch asks to be shown");
+    draws(stitched_into("RENDER", {"--show"}), "egl - -", "a stitched playback under a window that says --show");
+    unprepared();
     refused(
         stitched_into("RENDER", {"--ui-preview-windows=source0:41943049", "--ui-preview-active=source0"}),
         "a stitched playback under channels without Stitched's window");
@@ -5480,8 +5502,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // The stitched playback's rules hold for it: of the settings the calibration is made from it names only
     // what a line may name (unit 30a), the saved calibration is complete, and no rotation is left authorized.
     refused_for(
-        measured({"--options=stitching.control_point_selection=legacy"}),
-        naming("stitching.control_point_selection"),
+        measured({"--options=stitching.sync_method=audio"}),
+        naming("stitching.sync_method"),
         "a benchmark that names a setting of the calibration no line may name");
     // A benchmark's sinks and its timer are the application's own shaping's (unit 30a): asked of the pipeline
     // as the function for that line leaves it. Its cameras are the line's, as on any line.
@@ -5967,6 +5989,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "    backend_generation:\n"
         "      invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"
         "      control_point_matcher: akaze-hamming\n"
+        "      control_point_selection: quality-coverage\n"
         "      control_point_filtering: {epipolar_ransac: true, homography_consistency: true}\n");
     WriteGame(game, claimed);
     const std::string both = "--options=stitching.control_point_filtering.epipolar_ransac=true,"
@@ -6238,18 +6261,19 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         game,
         std::string(kCompleteSettings) + "stitching:\n  calibration_frame_selection: {selected: [a pair, a pair]}\n");
     opened(with({}), "a game that saves a frame plan is played");
+    // The fixture's plan is two words and no plan the library parses: a launch that solves is refused for it
+    // by the question of the values, which the library's preparation of the choices reads the plan for.
     refused_for(
         with({"--force-reconfigure"}),
-        "calibrating a game that saves a frame plan: saved saves the frame pairs its calibration is solved from "
-        "(stitching.calibration_frame_selection), and the launch makes the alignment (--force-reconfigure); no "
-        "launch of the one application has solved from a plan",
-        "a forced line on a game with a frame plan");
+        "calibrating with a setting that does not read: Player frame selection: invalid plan YAML: missing required "
+        "map field",
+        "a forced line on a game whose frame plan does not parse");
     refused_for(
         with({"--options=stitching.calibration_frame_count=3"}),
         "calibrating a game that saves a frame plan: saved saves the frame pairs its calibration is solved from "
         "(stitching.calibration_frame_selection), and the line names 3 frame pairs "
-        "(stitching.calibration_frame_count) and the plan holds 2; no launch of the one application has solved from "
-        "a plan",
+        "(stitching.calibration_frame_count) and the plan holds 2; for another count the application's configurator "
+        "removes the plan",
         "a count by the line that is not the plan's");
     opened(with({"--options=stitching.calibration_frame_count=2"}), "the plan's own number by the line");
     // A pending state under its owner whose files are not marked as removed is a solve, whatever its stage:

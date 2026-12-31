@@ -1149,7 +1149,7 @@ def main():
                   [*PROGRAM_OF, "--enable-sinks=ENCODE_FILE,ENCODE_STITCHED_FILE,RENDER,FAKE"],
                   [*PROGRAM_OF, "--enable-sinks=RENDER", "--ui-preview-windows=program:41943047"],
                   [*PROGRAM_OF, "--enable-sinks=RENDER", "--render-window-id=0x2800006"],
-                  [*PROGRAM_OF, "--enable-sinks=RENDER", "--show"],
+                  [*PROGRAM_OF, "--enable-sinks=FAKE", "--show"],
                   ["-g", "game", "--enable-sources=URI", "--enable-sinks=FAKE"]):
         refused_at_the_start(words, game=switched_off)
     # Program with a preview (unit 28) is read as Program's line: what the AMD launcher refuses of a
@@ -1379,7 +1379,7 @@ def main():
     # What is no line of a stitched playback under a window: refused as a launch, as it was.
     stitched_under = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER",
                       "--stitching-calibration-only"]
-    for more in (["--show"], ["--show-scaled", "0.5"], ["--source-render-window-ids=41943049"],
+    for more in (["--show-scaled", "0.5"], ["--source-render-window-ids=41943049"],
                  ["--ui-preview-windows=source0:41943049", "--ui-preview-active=source0"],
                  ["--ui-preview-windows=stitched:41943048", "--ui-preview-active=source1"],
                  ["--ui-preview-windows=stitched:41943048"],
@@ -1524,8 +1524,7 @@ def main():
                 "of game is made from, and a line that may calibrate names only those its table opens")
 
     for option in ("hstream_ui.stitching_calibration.frame_count=3", "pipeline.hmstitcher.calibration_frame_count=3",
-                   "stitching.control_point_selection=legacy", "stitching.projection=cylindrical",
-                   "stitching.sync_method=audio", "pipeline.hmstitcher.show=1",
+                   "stitching.projection=cylindrical", "stitching.sync_method=audio",
                    "pipeline.hmstitcher.properties.high-bit-depth=0",
                    "hstream_ui.camera_controls.Use_10_Bit_Grading=0", "game.videos.left=other.mp4",
                    "video_in.rotate_degrees=90"):
@@ -1539,12 +1538,20 @@ def main():
     program_refused(["--options=pipeline.hmstitcher.enable=0"],
                     "what the AMD launcher's admission refuses: AMD Program currently requires "
                     "stitching.enabled=true", "Program with the stitcher switched off", switched_off)
+    # The stitcher's own preview (unit 30e) is a constant of the desktop's lines: a line names it at the value
+    # the desktop writes, nought, and at another it is refused by that, with everything as it was.
+    shown = ("a constant of the desktop's lines at another value: the launch's options or overlay name "
+             "pipeline.hmstitcher.show at 1, and a line names it at 0 alone")
+    playback_refused(["--options=pipeline.hmstitcher.show=1"], shown,
+                     "a stitched playback that switches the stitcher's own preview on", complete)
+    program_refused(["--options=pipeline.hmstitcher.show=1"], shown,
+                    "Program that switches the stitcher's own preview on", switched_off)
     # A key that is closed, by an overlay.
-    selecting = {"~/selecting.yaml": "stitching: {control_point_selection: legacy}\n"}
-    playback_refused(["--settings-overlay=../home/selecting.yaml"], naming("stitching.control_point_selection"),
-                     "a stitched playback with a closed key by an overlay", dict(complete, **selecting))
-    program_refused(["--settings-overlay=../home/selecting.yaml"], naming("stitching.control_point_selection"),
-                    "Program with a closed key by an overlay", dict(switched_off, **selecting))
+    closed = {"~/closed.yaml": "stitching: {sync_method: audio}\n"}
+    playback_refused(["--settings-overlay=../home/closed.yaml"], naming("stitching.sync_method"),
+                     "a stitched playback with a closed key by an overlay", dict(complete, **closed))
+    program_refused(["--settings-overlay=../home/closed.yaml"], naming("stitching.sync_method"),
+                    "Program with a closed key by an overlay", dict(switched_off, **closed))
     # The number of frame pairs a solve takes, where the start-up sees the launch solve (a game without its
     # cameras here): the AMD launcher reads the stitcher's own key and the application's configurator writes
     # that key over with the settings' count, so a line the two would solve from another number of pairs is
@@ -1767,10 +1774,10 @@ def main():
     # the keys are read in their own order, and the telemetry choice comes first. The saved job's other
     # keys stay refused by name.
     chosen = "--options=hstream_ui.job.capture_telemetry=false"
-    counted = "--options=stitching.control_point_selection=legacy"
-    playback_refused([chosen, counted], naming("stitching.control_point_selection"),
+    counted = "--options=stitching.sync_method=audio"
+    playback_refused([chosen, counted], naming("stitching.sync_method"),
                      "a stitched playback with the job's telemetry choice beside a closed key", complete)
-    program_refused([chosen, counted], naming("stitching.control_point_selection"),
+    program_refused([chosen, counted], naming("stitching.sync_method"),
                     "Program with the job's telemetry choice beside a closed key", switched_off)
     playback_refused(["--options=hstream_ui.job.arguments=x"], naming("hstream_ui.job.arguments"),
                      "a stitched playback that names the saved job's arguments", complete)
@@ -1779,7 +1786,7 @@ def main():
     # Unit 25's two rules above hold for an archive's line as for Program's other one (unit 26): they are
     # asked after the archives' own, of the same resolved launch.
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
-        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.control_point_selection"),
+        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.sync_method"),
                         f"Program into {sinks} that names a closed key", switched_off, line=PROGRAM_OF)
         program_refused(["--enable-sinks=" + sinks], finishing("rink.stitched_output_pending_authorization_id"),
                         f"Program into {sinks} of a game with a rotation left authorized",
@@ -1805,7 +1812,7 @@ def main():
             (["--enable-sinks=" + ARCHIVES, framing], "a camera framed by the rink map", mapped),
             (["--enable-sinks=FAKE", framing], "a camera framed by the rink map, into the sink that discards",
              mapped)):
-        program_refused([*words, counted], naming("stitching.control_point_selection"),
+        program_refused([*words, counted], naming("stitching.sync_method"),
                         f"Program with {name} and a closed setting", game, line=PROGRAM_OF)
     # A scoreboard in use on a line into archives (unit 26): saved corners at which the board is drawn are
     # played there, where the line into the sink that discards is refused for them (above). A line that goes
@@ -1814,7 +1821,7 @@ def main():
     drawn = program_game(PROGRAM_SETTINGS +
                          "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n")
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
-        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.control_point_selection"),
+        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.sync_method"),
                         f"Program into {sinks} of a game whose scoreboard is drawn, with a closed key", drawn,
                         line=PROGRAM_OF)
         program_refused(["--enable-sinks=" + sinks, "--options=rink.scoreboard.camera.enabled=true"],
@@ -1892,8 +1899,8 @@ def main():
     # rotation left authorized, settings that do not resolve. And a benchmark makes no calibration (unit 30a):
     # of a game the start-up sees calibrate, and under a completion the environment asks for, the line is
     # refused by the game's name.
-    benchmark_refused(["--options=stitching.control_point_selection=legacy"],
-                      naming("stitching.control_point_selection"),
+    benchmark_refused(["--options=stitching.sync_method=audio"],
+                      naming("stitching.sync_method"),
                       "a detection benchmark that names a setting of the calibration no line may name", complete)
 
     def calibrated_first(why):

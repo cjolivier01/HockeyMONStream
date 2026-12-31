@@ -32,9 +32,11 @@
 // (kOpenCalibrationSettings): nothing else reaches the parsers or a side from such a line. What the saved
 // game holds that the configurator decides by is read with the stitching library's own readers where it
 // publishes one, and said by name where it does not (the functions below say which). And the kinds of
-// calibration no launch of the one application has shown to finish are refused by name: a changed choice,
-// a saved frame plan, manual control points and retained frame inputs, a prompt, a solve that could not
-// replace the game's saved output.
+// calibration no launch of the one application has shown to finish are refused by name: a changed choice
+// on a line that does not make the calibration again by its own word, a saved frame plan without its
+// retained frames, a prompt, a solve that could not replace the game's saved output. A solve from what a
+// game saves for one (a frame plan with its retained frames, manual control points) is opened where the
+// stitcher's own preconditions hold, asked before the claim (unit 30e, SavedSolveInputsRefused).
 //
 // One rule, asked twice. Where a side reads the pipeline's document, its rule is asked as it is, of the
 // pipeline as the application will have shaped it when the side is asked (PipelinesOf): model
@@ -83,6 +85,14 @@ namespace hm::application::amd {
 // what the calibration's cases name beside those on a line that calibrates (AmdCalibrationCases.py): three
 // more of the launcher's test line, the test rule's own model cache, and the sound device of the case
 // that calibrates under a preview.
+//
+// The nine after those are what the Stitching Experiments dialog names on the line of a candidate's solve
+// beside its count (unit 30e; StitchingExperimentDialog.cpp, base_arguments). Six are constants of the
+// desktop's source, which are open at the one value that source writes and at no other (kDesktopConstants,
+// DesktopConstantIsAnother). The selection's method is a choice of the calibration: its value is read by the
+// library's preparation of the choices with the matcher's and the filters', and compared with the saved
+// calibration's as they are (ChoiceIsNotTheSavedCalibrations). The blend's two are the launch's that
+// renders, read as the configurator reads them before it writes anything of a calibration.
 inline constexpr OpenSetting kOpenCalibrationSettings[] = {
     {"stitching.control_point_matcher", "which matcher finds the control points of the solve this launch makes"},
     {"stitching.control_point_filtering.epipolar_ransac", "a filter of the control points of that solve"},
@@ -103,7 +113,47 @@ inline constexpr OpenSetting kOpenCalibrationSettings[] = {
      "where the compiled detector is kept: the calibration's test rule names a cache of its own"},
     {"pipeline.hmaudio.alsa-dest-device",
      "the sound device of a preview: the case that calibrates under one plays to a device that plays nothing"},
+    {"pipeline.streammux.batch-size", "the mux's batch, which the desktop writes on every line it makes"},
+    {"pipeline.streammux.sync-inputs", "whether the mux orders its inputs by time, which the desktop writes"},
+    {"pipeline.streammux.batched-push-timeout", "how long the mux waits for a batch, which the desktop writes"},
+    {"pipeline.streammux.frame-num-reset-on-stream-reset",
+     "whether the mux counts frames anew at a stream's reset, which the desktop writes"},
+    {"pipeline.streammux.frame-num-reset-on-eos",
+     "whether the mux counts frames anew at a stream's end, which the desktop writes"},
+    {"pipeline.hmstitcher.show", "the stitcher's own preview, which the desktop switches off on every line"},
+    {"stitching.control_point_selection", "how the control points of the solve this launch makes are selected"},
+    {"stitching.blend_mode", "the stitcher's blend, a choice of the launch that renders"},
+    {"stitching.blend_feather_fraction", "the alpha blend's width, with the blend"},
 };
+
+// A setting the desktop's source writes at one value on every line it makes, and that value as it is written
+// there. The six are one statement of the Stitching Experiments dialog (StitchingExperimentDialog.cpp,
+// kStitchedPreviewOptions) and one of the main window (HStreamWindow.cpp, kStitchedPreviewPipelineOptions),
+// which amd_calibration_launch_test reads from those files and holds this table to, key by key and value by
+// value. No launch of the one application has shown another value of one: on AMD the mux's five are read by
+// the application's parser and given to the cameras' mux where a seek replaces the sources, and the
+// stitcher's own preview at anything but nought asks for a sink no AMD side builds.
+struct ConstantSetting {
+  const char* key;
+  const char* value;
+};
+inline constexpr ConstantSetting kDesktopConstants[] = {
+    {"pipeline.streammux.batch-size", "2"},
+    {"pipeline.streammux.sync-inputs", "0"},
+    {"pipeline.streammux.batched-push-timeout", "2147483647"},
+    {"pipeline.streammux.frame-num-reset-on-stream-reset", "0"},
+    {"pipeline.streammux.frame-num-reset-on-eos", "0"},
+    {"pipeline.hmstitcher.show", "0"},
+};
+
+// Why a resolved launch is not opened for the value its options or its overlay give one of the desktop's
+// constants, as the words of a refusal; nothing where each it names holds the constant's value. For a launch
+// the start-up sees calibrate (`calibrates`) all six are asked: the table of such a launch is closed, and it
+// closes the values. For a line it sees play the stitcher's own preview alone is asked, which such a line
+// names by this table (CalibratingLineMayName): the mux's five are outside the calibration's settings and a
+// playing line names them as it names any such setting.
+// A value is compared as the text the document holds, which is the text the line wrote.
+std::optional<std::string> DesktopConstantIsAnother(const ProgramLaunch& launch, bool calibrates);
 
 // Whether a line the start-up sees play may name the setting at `path`, a dotted path as the
 // configuration's ranks hold it: what a playback line may name (PlaybackMayName), and what
@@ -188,7 +238,14 @@ struct CalibratingLine {
 //   - the mask's time: hm::stitching::read_rink_mask_frame_time;
 //   - the two switches (`telemetry.enabled`, the cropper's `show-scoreboard`): 0, 1 or a YAML boolean, as
 //     the configurator and the launcher's resolvers read a switch;
-//   - the detector's file, the model cache's directory and the sound device are texts: any one value.
+//   - the detector's file, the model cache's directory and the sound device are texts: any one value;
+//   - the selection's method (unit 30e): with the matcher's and the filters', in the library's preparation
+//     of the choices above, which reads it with hm::stitching::read_control_point_selection;
+//   - the blend's two: hm::program::ResolveProgramBlendSettings over the launch's layers and
+//     hm::stitching::ParseBlendMode of the mode it gives, which is the configurator's own mapping of the blend
+//     (Configurator::apply_supported_baseline_mappings: it ends a launch whose mode the live stitcher does
+//     not run, before anything of a calibration is written);
+//   - the desktop's six constants: one value each; which value is DesktopConstantIsAnother's to say.
 std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& launch, const CalibratingLine& line);
 
 // One pipeline the application makes for a launch: what it is, and the `pipeline` of the launch's document
@@ -286,6 +343,20 @@ absl::StatusOr<std::vector<LaunchPipeline>> PipelinesOf(const ProgramLaunch& lau
 // shaping's: the overlay's `config-file` of a sink is loaded before it and is asked as on any line. The
 // line's sources are asked as any line's.
 std::optional<std::string> LineNamesItsSinksOrSources(const ProgramLaunch& launch, bool benchmark = false);
+
+// Why a launch whose line says `--show` is not opened for a sink that word switches on, as the words of a
+// refusal; nothing where it switches on none the line's sinks do not name.
+//
+// The application takes `--show` for "the render sink is on": once it has made everything else of the
+// launch's pipeline it switches on every `sink*` section of a render type, and adds one where the pipeline
+// has none (configurator.cpp, ensure_render_sink_with_scale, at the end of
+// Configurator::complete_configuration). A render type is one of two: the one the line's `RENDER` names,
+// which `--enable-sinks` has switched on already, and the DRM sink's. The AMD launcher's parser takes
+// `--show` only with `RENDER` among the line's sinks, and a line it turns down is no line here; so with the
+// word the pipeline is the one without it, unless a layer below the launch's own has a section of the DRM
+// sink's type, which the word would switch on and the sinks' side refuses by name once the game is claimed.
+// The one structural file a line may name has no such section. Asked of a line that says the word.
+std::optional<std::string> ShowSwitchesAnotherSink(const ProgramLaunch& launch);
 
 // Why a resolved launch is not opened for two of its options, as the words of a refusal ("options that the
 // two programs apply in two orders: ..."); nothing where no two of them meet. For EVERY line the start-up
@@ -594,8 +665,14 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //   - a view edit that is pending (the saved request, or a calibration pending from the stage `canvas`),
 //     and saved maps of another canvas width than the launch's settings ask for, for which the
 //     configurator publishes such a request (30b). The width is asked of every launch whose game has
-//     maps, one that makes its alignment again included: no launch of the one application has made a
-//     calibration at another canvas than the saved one's (ChoiceIsNotTheSavedCalibrations has the rule);
+//     maps but a forced one, which makes the calibration again at the launch's width (unit 30e): its
+//     clean removes the saved output first. Where the alignment is made again for another reason (a game
+//     with no saved state, a missing file) no launch has made it at another canvas than the saved one's.
+//     And on a line whose reference is another time than the game's the configurator publishes the
+//     request to frame the saved alignment again beside the pending calibration: a launch of the one
+//     application solved at the new reference, framed the alignment again in a pass of its own and ended
+//     with status 10 ("Rink mask preparation did not produce a reusable mask"). The width stays refused
+//     on every line that is not forced;
 //   - an archive or a preview on a launch that calibrates in the graph it asks for (30b): the passes of a
 //     mask of a selected time discard, and the launch's own graph is then a saved game's playback;
 //   - a scoreboard that is drawn or read at saved corners on a launch that makes the alignment (30d): a new
@@ -609,24 +686,17 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     over it: a replay is played on a game whose calibration is complete (RecordingLaunch.h), and no launch
 //     of the one application has played a calibration under one. A selection that does not read is the
 //     playing line's to refuse, in the launcher's words.
-//   - A SAVED FRAME PLAN (`stitching.calibration_frame_selection`), whole: a launch that solves, that
-//     names a reference by its line that is another time than the game's, or that names a frame count of
-//     the command line's rank that is not the plan's number of pairs, on a game that saves a plan. The
-//     configurator solves such a game from the plan's retained frames, refuses another reference for it,
-//     and for another count removes the plan and publishes the game as pending
-//     (Configurator::reconcile_stitch_frame_time_override, reconcile_selected_frame_count_override; the
-//     stitcher's own checks of a plan's count and of its retained inputs); no launch of the one application
-//     has solved from a plan. One rule, asked of every line the start-up opens, a playing one included:
-//     the count's part is no solve the start-up sees. Of the count's four spellings the last one in the
-//     configurator's order that the line names counts, as there.
-//   - MANUAL CONTROL POINTS (`stitching.manual_control_points` in the game's own file) and the fingerprint
-//     of retained frame inputs (`stitching.calibration_frame_inputs_fingerprint`), on a launch that solves:
-//     the stitcher reads both from the game's file where it starts, once the game is written, and then
-//     needs the manual set, that it is a manual one, its inputs for the launch's count and that it belongs
-//     to the saved plan, or a plan for the fingerprint (stitcher.cpp, where a calibration's frames are
-//     prepared). No launch of the one application has solved from a manual set or from retained frames.
-//     The reference to a manual set is read with the library's own reader
-//     (hm::stitching::manual_control_point_fingerprint): one that does not read is refused in its words.
+//   - A SAVED FRAME PLAN (`stitching.calibration_frame_selection`) on a line that names a frame count of
+//     the command line's rank that is not the plan's number of pairs, or a reference that is another time
+//     than the game's. For another count the configurator removes the plan and publishes the game as
+//     pending (Configurator::reconcile_selected_frame_count_override): refused by name. Another reference
+//     it refuses before it writes (Configurator::reconcile_stitch_frame_time_override): said here first in
+//     its words (kPlanFixesTheReference), behind the claim's own refusal where the saved calibration is
+//     bound to a reference under the owner the line names (SavedCalibrationBindsAnother has that rule).
+//     Asked of every line the start-up opens, a playing one included: neither is a solve the start-up
+//     sees. Of the count's four spellings the last one in the configurator's order that the line names
+//     counts, as there.
+//   - What a game saves for a solve, on a launch that solves: SavedSolveInputsRefused, below.
 //   - the prompts of a calibration (30b): a launch that calibrates with HSTREAM_RINK_LEVELING_FLOW,
 //     HSTREAM_PROJECTION_CROP_FLOW or HSTREAM_RINK_MASK_PAINT_FLOW asking for one, which the stitching
 //     library takes each to do where its value is 1. Under them a solve waits for its operator's answer
@@ -643,6 +713,60 @@ std::optional<std::string> CalibrationOfALaterPart(
     const SeenCalibration& seen,
     bool writes_or_shows,
     bool managed = false);
+
+// The configurator's refusal of a line's reference that is another time than the one a game with a saved
+// frame plan has, as it stands in configurator.cpp (Configurator::reconcile_stitch_frame_time_override):
+// amd_calibration_launch_test holds it to standing there once.
+inline constexpr char kPlanFixesTheReference[] =
+    "The saved player-rich frames fix the reference time. Restore that time or explicitly change the frame count "
+    "to replace the selection; the saved frames have been preserved.";
+
+// Why a launch that makes the alignment is not opened for what the game saves for a solve, as the words of a
+// refusal; nothing where the game saves none of it, and nothing where the stitcher would take what it saves.
+//
+// A game can save what its calibration is solved from: MANUAL CONTROL POINTS
+// (`stitching.manual_control_points`: an edited match set with its retained frames), A FRAME PLAN
+// (`stitching.calibration_frame_selection`) and THE FINGERPRINT OF ITS RETAINED FRAME INPUTS
+// (`stitching.calibration_frame_inputs_fingerprint`). The stitcher reads them from the game's own file
+// where it starts, once the game is written, and a precondition that fails ends the launch there
+// (stitcher.cpp, StitcherPriv::initialize_calibration_frame_selection). Its preconditions are asked here
+// first, in its order and its words, each with the stitching library's own reader:
+//   - a manual set: the reference reads (hm::stitching::manual_control_point_fingerprint), the set loads
+//     (hm::stitching::LoadCalibrationMatches), is an edited one, belongs to the game's cameras, their
+//     synchronization, the reference, the count and the matcher
+//     (hm::stitching::ValidateCalibrationMatchInputs), and to the saved plan
+//     (hm::stitching::player_frame_selection_fingerprint);
+//   - the fingerprint of retained inputs: one value, and a plan beside it;
+//   - a plan: it parses (hm::stitching::ParsePlayerFrameSelectionPlan), its recordings and their context
+//     are the game's (hm::stitching::validate_player_frame_selection_sources), its number of pairs is the
+//     count the configurator gives the stitcher, the fingerprint beside it is its own, and its retained
+//     frames are there and whole (hm::stitching::LoadPlayerFrameInputs).
+// Eight of those are tests the stitcher states itself, between its calls of the library, and are written
+// here a second time with its words: that a set is an edited one and of the saved plan, that the fingerprint
+// is one value, has a plan and is the plan's, that the plan's count is the stitcher's, and that the frames
+// a fingerprint names are there and whole. No test holds them to the stitcher's source, which is the shared
+// plugin's, in a package whose build file names no source by itself; the rows of amd_calibration_launch_test
+// hold each of them here, on a plan and a set the library's own writers made.
+//
+// THE FILE IT IS ASKED OF. The stitcher reads the game's file after the configurator has published the
+// launch's choices into it, and a manual set is bound to the matcher that file names then. So the readers
+// are given the saved file with the calibration's choices as the library's preparation leaves them
+// (hm::stitching::PrepareCalibrationBackendChoices, on copies), and the count is the one the configurator
+// writes into the stitcher's own key (hm::stitching::saved_or_environment_stitching_calibration_frame_count
+// of the document it resolves), not the line's.
+//
+// WHAT IS NOT ASKED. The stitcher loads a manual set and a plan's retained frames with every still's bytes
+// verified (the matches' images, and the store's full validation, which hashes every PNG: seconds for a few
+// pairs). Here the set is loaded without its images and the store is asked for its inspection validation
+// (hm::stitching::PlayerFrameInputValidation::kInspection: the bundle's manifest and its thumbnails), so a
+// still that was changed or removed since it was retained ends the launch behind the claim. A game whose
+// own file spells its reference in a way the stitcher's strict reader does not take ends there too ("Invalid
+// first calibration frame"), with a plan as without one.
+//
+// A PLAN WITHOUT ITS RETAINED FRAMES is another solve and stays refused by name: the stitcher then takes
+// the plan's pairs from the stream, by each camera frame's decoded identity or, for a wrapped scan's plan,
+// by the scan's clock. No launch of the one application has shown that.
+std::optional<std::string> SavedSolveInputsRefused(const ProgramLaunch& launch, const SeenCalibration& seen);
 
 // Why a launch the start-up sees calibrate is not opened for a frame its calibration is made from, as the
 // words of a refusal; nothing where the frames are in the recording, and nothing where that cannot be known
@@ -730,9 +854,11 @@ inline constexpr const char* kCalibrationFrameStatements[] = {
 // the words of a refusal; nothing where the launch's choices are the saved ones, and nothing where the game
 // saves no calibration to compare with (a new game, a cleaned one).
 //
-// This unit opens no solve that a changed choice asks for. The choices compared are the two a line may name
-// (kOpenCalibrationSettings): the matcher (`stitching.control_point_matcher`) and the control points'
-// geometric filtering (`stitching.control_point_filtering`).
+// No solve is opened that a changed choice asks for on a line that does not make the calibration again by
+// its own word. The choices compared are the three a line may name (kOpenCalibrationSettings): the matcher
+// (`stitching.control_point_matcher`), the control points' geometric filtering
+// (`stitching.control_point_filtering`) and, from unit 30e, the selection's method
+// (`stitching.control_point_selection`).
 //
 // THE LAUNCH'S OWN are read as the configurator resolves them (ProgramLaunch::Restored). A calibration
 // writes the choices of its launch into the game's settings where the game's own layer reads otherwise,
@@ -745,13 +871,28 @@ inline constexpr const char* kCalibrationFrameStatements[] = {
 //
 // THE SAVED CALIBRATION'S OWN are read from the claim, where the saved state has one of its owner
 // (`hstream_ui.stitching_calibration.backend_generation` with the state's `invalidation_id`: its
-// `control_point_matcher` and `control_point_filtering`), and else from the canvas record of the game's
-// maps (HuginProject::ReadCanvasProvenanceAtDirectory of the state directory, read without a lock: its
-// matcher, and its filtering or, where an older record has none, the filtering that matcher had then,
-// LegacyControlPointFiltering, as the library's own comparison takes it). A calibration made from manual
-// control points has no filtering to compare (the library's comparison leaves it out), and neither has a
-// claim from before the filters were recorded. Where a claim and its record hold other choices, which no
-// writer leaves and a file made by hand can, this goes by the claim.
+// `control_point_matcher`, `control_point_filtering` and `control_point_selection`), and else from the
+// canvas record of the game's maps (HuginProject::ReadCanvasProvenanceAtDirectory of the state directory,
+// read without a lock: its matcher, its filtering or, where an older record has none, the filtering that
+// matcher had then, LegacyControlPointFiltering, and its selection's method, each as the library's own
+// comparison takes it). A claim or a record from before the selection's method was recorded was made with
+// the method of then (`legacy`), as the library's validation of a claim and its comparison with a record
+// both take it; a claim that names no matcher is no whole claim and has no method to compare.
+// A calibration made from manual control points has no filtering and no selection's method
+// to compare (the library's comparison leaves both out), and neither has a claim from before the filters
+// were recorded a filtering. Where a claim and its record hold other choices, which no writer leaves and a
+// file made by hand can, this goes by the claim.
+//
+// THE LAUNCH'S SELECTION is the method its layers resolve, as its matcher and filtering are. The library
+// writes that method into the game's file wherever it is not the one the saved calibration was made with,
+// a complete calibration's included (hm::stitching::materialize_control_point_selection: a launch of the
+// baseline's method "can still override a completed historical game"), so the claim's validation and the
+// comparison with the canvas record both see it. A game calibrated before the method was recorded is
+// therefore made again by a launch that names none, and such a launch is refused here as one that changes
+// any other choice is; a launch that names that game's own method (`legacy`) plays it, and the refusal of
+// another method says so: its words name the line that plays the saved calibration as it is. That line
+// writes the method into the game's file, marked as generated, as the configurator does for any choice a
+// launch names that the game's own layer does not; it changes no calibration.
 //
 // WHAT IS SAID. For a line that is not forced and whose reference is the game's own, what the configurator
 // does with another choice, each shown by a launch (the plan's section, unit 30a):
@@ -767,12 +908,21 @@ inline constexpr const char* kCalibrationFrameStatements[] = {
 //     name.
 // For a forced line, and for a line whose reference is another time than the game's, the configurator
 // reserves the launch's choices under a new owner and supersedes nothing, and a forced clean removes the
-// saved output first: neither sentence above is true there. Such a launch is not opened either, by the
-// unit's own rule and in its own name: a calibration made again with another matcher or filter than the
-// saved calibration's is a later part's. `line` and `seen` say which launch it is.
+// saved output first: neither sentence above is true there.
+//   - A FORCED LINE makes the calibration again with its own choices, and is opened (unit 30e, with a
+//     launch: another matcher, one filter off, the selection's other method, and another canvas width). A
+//     matcher other than the baseline's runs a model, which the solve reads from the account's model store:
+//     a model that is not there is asked for behind the claim, and the start-up does not look for it.
+//   - A LINE OF ANOTHER REFERENCE with another choice is refused by name. A launch of it by the one
+//     application, at the saved maps' canvas width, solved at the new reference, then ran a pass that framed
+//     the saved alignment again ("Reusing saved alignment to generate the edited view"), then the mask's,
+//     and ended with status 10 ("Rink mask preparation did not produce a reusable mask"). Which of the
+//     choices brings the view's pass is not found; with the saved calibration's own choices such a line
+//     solves and plays.
+// `line` and `seen` say which launch it is.
 //
-// The canvas is the same rule and is asked by CalibrationOfALaterPart, with the launcher's own comparison of
-// the saved maps' width; the count is CountIsNotTheSavedGames's.
+// The canvas is asked by CalibrationOfALaterPart, with the launcher's own comparison of the saved maps'
+// width, and is opened on a forced line alone; the count is CountIsNotTheSavedGames's.
 //
 // WHAT IS NOT COMPARED, and cannot be asked. The stitching library decides whether a game's maps have to be
 // made again by its own comparison of the game's settings with the canvas record
@@ -781,8 +931,9 @@ inline constexpr const char* kCalibrationFrameStatements[] = {
 // optics, the AKAZE lens profile, the mapping, the projection with its parameters and framing, and the
 // recordings' geometry. That function is declared in no header and reads the game's file under the
 // artifact lock, so the start-up cannot ask it, and it is not written a second time here. No line the
-// start-up opens can name one of those but the matcher and the filtering (the table of a launch that
-// calibrates is closed, and a playback's line names no setting of the calibration but its table's).
+// start-up opens can name one of those but the matcher, the filtering and the selection's method (the table
+// of a launch that calibrates is closed, and a playback's line names no setting of the calibration but its
+// table's).
 // What can change one after a game was calibrated: A LOWER LAYER (the account's settings or the baseline:
 // the selection's method, a lens profile of the baseline's catalogue, the projection), and THE GAME ITSELF
 // (a key of its settings file changed without the planner, the AKAZE lens profile its cameras resolve to,
@@ -876,7 +1027,8 @@ std::optional<std::string> SavedCalibrationBindsAnother(
 // nothing where it is: what its options and overlay name (the closed table where the start-up sees the launch
 // calibrate, `calibrates`: CalibrationNamesOutsideItsTable, and the values of its keys:
 // CalibrationValueDoesNotRead; the wider rule of a line that plays where it does not:
-// CalibratingLineNamesMore; and no sink and no source, whatever the line: LineNamesItsSinksOrSources), the
+// CalibratingLineNamesMore; then the desktop's constants at their one value: DesktopConstantIsAnother; and
+// no sink and no source, whatever the line: LineNamesItsSinksOrSources), the
 // launcher's checks before its drop (LauncherTurnsDown), and what an AMD side would refuse of each pipeline
 // the launch can make, as the application shapes it (PipelinesOf of the launch, SidesRefuse), under "what an
 // AMD side refuses once the game is claimed (WHICH PIPELINE): ".
