@@ -318,18 +318,31 @@
 //    roles and offsets and synchronize its cameras again, and the line is refused by name. The stitcher's
 //    precision (`pipeline.hmstitcher.properties.high-bit-depth`): the mode the launch resolves without the
 //    line's word, which is what the window's own Play names, the window loading its control from the saved
-//    game. Where the mode is another, eight bits by the line's own word is refused by name on every line,
-//    forced or the cameras' own under `auto`: no launch of this application has stitched at eight bits. Ten
-//    bits by another mode's word is opened where nothing is compared (the panorama alone, a mask of the first
-//    frame, a game that names no kept frame) or the frame the game's rink mask keeps is of ten bits, and
-//    refused over a frame kept at eight, for which the configurator makes that mask again. Eight bits with
+//    game. Where the mode is another, the precision the word gives is opened where nothing is compared (the
+//    panorama alone, a mask of the first frame, a game that names no kept frame) or the frame the game's rink
+//    mask keeps is of that precision, eight bits as ten (unit 30k), and refused over a kept frame of the
+//    other precision, for which the configurator makes that mask again. Eight bits with
 //    the stitched archive on the line is refused in the sinks' own words first. Both keys are refused on a
 //    launch the start-up sees calibrate, whose table is closed: the window's line that calibrates is a later
 //    part's (30i). The AMD launcher reads neither key on a line that plays: it synchronizes nothing there and
 //    stitches at ten bits whatever the line says. What else the window's line holds is the items' above;
 //    amd_sides/WindowLine.py lists it word by word, held to the window's source, in the places it reads, by a
 //    test.
-// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 30b, 30h, 31b, 31c, 31e and 31f.
+// 16. The stitch's precision, on every line (unit 30k, StitchPrecision.h). The configurator stitches at eight
+//    bits for eight-bit cameras under `auto`, for a game saved with the ten-bit box off and for a line that
+//    says so, and the application plays such a launch; the AMD launcher stitches at ten bits whatever a game
+//    says. The question is asked right behind what the launch calibrates, of every line but a benchmark's.
+//    At eight bits with the stitched archive on the line the launch is refused in the sinks' side's words:
+//    that archive is the stitcher's ten-bit panorama's, and the sinks' side would refuse the first panorama
+//    once the game is claimed. Where the line makes a rink mask of a selected time and the frame the game
+//    keeps of that mask is of another precision than the launch's (a game the launcher calibrated keeps a
+//    ten-bit frame whatever its cameras), the configurator makes the mask again and replaces the kept frame:
+//    the launch is one the start-up sees make its mask, and item 12 opens and refuses it as such. The kept
+//    frame's format is read from its manifest (KeptFrameFormat.h) and the cameras' depth under `auto` from
+//    the saved chapters' headers, only where the stitched archive or a kept frame that reads hangs on it.
+//    Left as they were: a saved mode that names no mode, a kept frame that does not read, and the line
+//    whose own word gives the precision another mode, which is item 15's.
+// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 30b, 30h, 30k, 31b, 31c, 31e and 31f.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
