@@ -63,6 +63,10 @@ REFERENCE_FIXED = "AMD playback requires --stitch-frame-time to match the saved 
 # A reference past the end of any recording that is shorter than a day, and the last the grammar takes.
 PAST_END = "23:59:59"
 
+# What a claim of a game leaves in its state directory once it is given back: the locks' files and the rink
+# journal, each empty or as the claim wrote it.
+CLAIM_LEAVES = (".game-operation.lock", ".hstream-config.lock", ".hstream-rink-journal-v1", ".hstream-rink.lock")
+
 # What each program says where the answer is the launcher's own.
 #   state          when a calibration is saved with a state of its own (`hstream_ui.stitching_calibration`:
 #                  status, owner, the mask's status): `always` for the launcher, which reserves an owner for
@@ -119,9 +123,14 @@ PAST_END = "23:59:59"
 #   layers         the layers a preview is launched with (HSTREAM_UI_PREVIEW_OVERLAYS), or nothing: the
 #                  launcher's own runner draws no Rink layer; the application's preview is launched with the
 #                  three, and says the rink mask its Rink layer loaded
+#   drawn          whether a preview that draws into no window says at the run's end how many pictures each
+#                  channel drew (HSTREAM_AMD_PREVIEW_DRAWN): the application's preview does; the launcher says
+#                  no such count, and its preview is held by the channel's first picture alone
 #   replay         the status and the words of Program's launch that replays a recording on a game that is
-#                  still to be calibrated: the launcher's own sentence; the application's start-up's, which
-#                  holds the application's own sentence, before it claims the game
+#                  still to be calibrated, and what the refusal may leave in the game's state that was not
+#                  there: the launcher's own sentence, said once it holds the game, whose claim leaves its
+#                  three lock files and the rink journal in a new game; the application's start-up's, which
+#                  holds the application's own sentence, before it claims the game, and leaves nothing
 #   framed         the status and the words of a forced launch of a game whose own settings frame the camera
 #                  by the rink map: the application's start-up's, before it claims the game. The launcher's
 #                  own runner takes no framed camera, and its case is not played
@@ -140,8 +149,9 @@ ANSWERS = {
                      completed={}, restart_edit=check_db_restart_edit,
                      reference_edit=("refuses", 1, REFERENCE_FIXED), past_end=(1, REFERENCE_FIXED),
                      choice_edit=("plays",), reference_count=(1, REFERENCE_FIXED), maps_gone=("solves",),
-                     archives="ENCODE_FILE", layers=None,
-                     replay=(1, "Historical telemetry requires its original completed calibration"), framed=None,
+                     archives="ENCODE_FILE", layers=None, drawn=False,
+                     replay=(1, "Historical telemetry requires its original completed calibration", CLAIM_LEAVES),
+                     framed=None,
                      kept=None),
     "one": dict(state="owned", stale=("calibrates",), pending_owner="kept",
                 restart=[("calibration", "complete"), ("playback-restart", "complete")],
@@ -155,9 +165,9 @@ ANSWERS = {
                                   generated="calibrating again for another choice of the calibration")),
                 reference_count=(78, "a calibration's frame count that a reference by the line would save as another"),
                 maps_gone=("refuses", 78, "calibrating a game whose saved output the solve could not replace"),
-                archives="ENCODE_FILE,ENCODE_STITCHED_FILE", layers="players,play,rink",
+                archives="ENCODE_FILE,ENCODE_STITCHED_FILE", layers="players,play,rink", drawn=True,
                 replay=(78, "a launch the application refuses once the game is claimed: Historical telemetry "
-                            "requires completed, unchanged stitching calibration"),
+                            "requires completed, unchanged stitching calibration", ()),
                 framed=(78, "a camera framed by the rink map on a launch that makes its alignment"),
                 kept=(78, "an archive, a preview or the stitched monitor on a graph that calibrates and goes on "
                           "playing")),
@@ -811,16 +821,18 @@ def desk_pending(case):
     return dict(frames=frames)
 
 
-def unplayed(case, run, status, words, before, what):
+def unplayed(case, run, status, words, before, what, leaves=()):
     """A launch that is refused and leaves the game as it was: its status and words, no record of a
-    calibration, no pair, and the game's state listed before and after and the same."""
+    calibration, no pair, and the game's state listed before and after and the same, but for the files
+    `leaves` names where they were not there before."""
     case.ended(run, status, what)
     text = text_of(run)
     assert words in text, (case.name, what, "the refusal's words", text[-3000:])
     assert not re.search(r"^HSTREAM_CALIBRATION stage=", text, re.M), (case.name, what, "a record", text[-3000:])
     assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (case.name, what, "a pair")
     after = case.listing()
-    changed = sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
+    changed = sorted(name for name in set(before) | set(after)
+                     if before.get(name) != after.get(name) and not (name in leaves and name not in before))
     assert not changed, (case.name, what, "the launch changed the game", changed)
 
 
@@ -999,14 +1011,16 @@ def unseen(case, more=None):
 
 def shown(case, run, what, channel):
     """A launch under the desktop's channels showed `channel` and no other: that channel said once that its
-    first picture was presented, no channel failed, and at the run's end the channel says how many pictures it
-    drew, more than none. A graph that is retired for its calibration shows none: a second first picture
-    would be its."""
+    first picture was presented, no channel failed, and, where the role's program says such a count, the
+    channel says at the run's end how many pictures it drew, more than none. A graph that is retired for its
+    calibration shows none: a second first picture would be its. Returns the count, or nothing."""
     text = text_of(run)
     ready = re.findall(r"^HSTREAM_PREVIEW channel=(\S+) status=ready ", text, re.M)
     assert ready == [channel], (case.name, what, "the channels that said a first picture", ready)
     assert not re.search(r"^HSTREAM_PREVIEW channel=\S+ status=failed ", text, re.M), (
         case.name, what, "a channel failed", text[-3000:])
+    if not case.context.answers["drawn"]:
+        return None
     drawn = dict((name, int(count)) for name, count in
                  re.findall(r"^HSTREAM_AMD_PREVIEW_DRAWN channel=(\S+) pictures=(\d+) ", text, re.M))
     assert drawn.get(channel, 0) > 0, (case.name, what, "the pictures the channel drew", drawn)
@@ -1156,12 +1170,13 @@ def monitor_kept(case):
 
 def replay_refused(case):
     """A recording's replay on Program's line of a game that is still to be calibrated, into an archive: both
-    programs refuse it, each in its own words, and leave the game as it was: nothing of it is listed after
-    that was not there before."""
-    status, words = case.context.answers["replay"]
+    programs refuse it, each in its own words, and make nothing of a calibration. The application refuses
+    before it claims the game: nothing of the game is listed after that was not there before. The launcher
+    refuses once it holds the game: what its claim leaves is there, and nothing else."""
+    status, words, leaves = case.context.answers["replay"]
     before = case.listing()
     run = case.launch(with_sinks(case.line(), "ENCODE_FILE") + ["--options=telemetry.reuse.mode=tracks"])
-    unplayed(case, run, status, words, before, "a replay over a game that is still to be calibrated")
+    unplayed(case, run, status, words, before, "a replay over a game that is still to be calibrated", leaves)
     assert not case.archives(), (case.name, "an archive was written", case.archives())
     return dict(frames=0, status=status)
 

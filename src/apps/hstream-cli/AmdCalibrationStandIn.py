@@ -28,16 +28,16 @@ again by the launcher, whose games have owners.
 
 Outputs. A line's archives are written and its preview is shown by the graph that plays: an archive is a text
 that says how many pictures it holds, under a name of the role's program; a preview under the desktop's
-channels says once that the channel shown first presented its first picture, and, where it draws into no
-window, says at the run's end how many pictures that channel drew; launched with the Rink layer it says the
-rink mask the layer loaded. The launcher calibrates in passes of their own, whatever the line's sinks are. The
-application calibrates in the graph the line asks for where the mask is of the first frame, where none is
-made, and where a completion is asked for: it retires that graph, with every output closed, and makes it
-again, or keeps it where the launch is not paced, begins at the recording's start and has its reference
-there. A graph it would keep with an archive, a preview or the monitor on the line it refuses before it takes
-the game. A recording's replay on Program's line of a game that is calibrated first is refused by both, each
-in its own words, the application before it takes the game; so is, by the application, a launch that makes
-the alignment of a game whose own settings frame the camera by the rink map.
+channels says once that the channel shown first presented its first picture, and, where it is the
+application's and draws into no window, says at the run's end how many pictures that channel drew; launched
+with the Rink layer it says the rink mask the layer loaded. The launcher calibrates in passes of their own,
+whatever the line's sinks are. The application calibrates in the graph the line asks for where the mask is of
+the first frame, where none is made, and where a completion is asked for: it retires that graph, with every
+output closed, and makes it again, or keeps it where the launch is not paced, begins at the recording's start
+and has its reference there. A graph it would keep with an archive, a preview or the monitor on the line it
+refuses before it takes the game. A recording's replay on Program's line of a game that is calibrated first is
+refused by both, each in its own words, the application before it takes the game; so is, by the application, a
+launch that makes the alignment of a game whose own settings frame the camera by the rink map.
 
 CALIBRATION_STAND_IN is JSON: `application` (true: the one application's role), `fault` (a name or null),
 `pace` (seconds between two records), `answers` (the role's row of the cases' table).
@@ -506,6 +506,13 @@ class Launch:
             return "Rink mask changed before playback could restart"
         return None
 
+    def leave_a_claims_files(self):
+        """What a claim of the game leaves in its state once it is given back."""
+        self.state.mkdir(parents=True, exist_ok=True)
+        for name in (".game-operation.lock", ".hstream-config.lock", ".hstream-rink-journal-v1",
+                     ".hstream-rink.lock"):
+            (self.state / name).touch()
+
     def refused_for_its_outputs(self, saved, what):
         """What both programs refuse of a launch that calibrates, by what else the launch asks for: a
         recording's replay on Program's line, each in its own words; and, the application alone, a camera
@@ -516,10 +523,15 @@ class Launch:
         if program and replays and what in ("solve", "mask") and self.fault != "replay_opens":
             mine = self.application != (self.fault == "replay_other")
             if mine:
+                # The application refuses before it claims the game, and leaves nothing.
+                if self.fault == "replay_claims":
+                    self.leave_a_claims_files()
                 return 78, ("The AMD application does not yet support a launch the application refuses once the "
                             "game is claimed: Historical telemetry requires completed, unchanged stitching "
                             "calibration (%s would be calibrated first) (hm::application::StartUp)" % self.game.name)
-            return 1, ("hstream-cli: FAILED_PRECONDITION: Historical telemetry requires its original completed "
+            # The launcher says so once it holds the game: what its claim makes in the state stays.
+            self.leave_a_claims_files()
+            return 1, ("hstream-cli: INVALID_ARGUMENT: Historical telemetry requires its original completed "
                        "calibration")
         if (self.application and program and what == "solve" and self.frames_by_the_map(saved) and
                 self.fault != "framed_opens"):
@@ -631,7 +643,8 @@ class Launch:
                     say("HSTREAM_PREVIEW_OVERLAY channel=program rink-mask=%s status=loaded" % (self.state / MASK))
             for pair in range(PAIRS):
                 say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (pair, pair * 16683333))
-            if channel and os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") == "1":
+            # The application's preview says what each channel drew into no window; the launcher says no count.
+            if channel and self.application and os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") == "1":
                 say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=0" % (
                     channel, 0 if self.fault == "no_draw" else PAIRS))
             tracks = 0 if "stitching-calibration-only" in self.flags else 247

@@ -265,7 +265,7 @@ def main():
                 ("stitched_missing", "completed_outputs", True, ("the archives written",)),
                 ("archive_short", "restart_outputs", True, ("the pictures of",)),
                 ("archive_short", "completed_outputs", False, ("the pictures of",)),
-                ("no_draw", "restart_outputs", False, ("the pictures the channel drew",)),
+                ("no_draw", "completed_outputs", True, ("the pictures the channel drew",)),
                 ("no_draw", "monitor", True, ("the pictures the channel drew",)),
                 ("layer_unloaded", "completed_outputs", True, ("the Rink layer's mask",)),
                 ("layer_unloaded", "restart_outputs", True, ("the Rink layer's mask",)),
@@ -284,6 +284,8 @@ def main():
                 ("replay_opens", "replay_refused", True, ("the status", "0")),
                 ("replay_other", "replay_refused", False, ("the status", "78")),
                 ("replay_other", "replay_refused", True, ("the status", "1")),
+                # An application that claims the game before it refuses leaves the claim's files in it.
+                ("replay_claims", "replay_refused", True, ("the launch changed the game",)),
                 # A framed camera over a new alignment: an application that calibrates it.
                 ("framed_opens", "framed_refused", True, ("the status", "0")),
                 # An output on a graph the application would keep: the application refuses it and the
