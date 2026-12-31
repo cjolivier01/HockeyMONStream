@@ -647,6 +647,8 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/ScanGraph.h",
     "amd_sides/ScanLaunch.h",
     "amd_sides/WindowLine.h",
+    "amd_sides/ScoreboardLaunch.h",
+    "amd_sides/SelectionWatch.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -4977,4 +4979,105 @@ py_test(
     ],
     data = ["//configs:baseline.yaml"],
     main = "AmdWindowLineCaseTest.py",
+)
+
+# The scoreboard of the one application for AMD (docs/gpu-backend-one-application-plan.md, unit 30d).
+
+# What the start-up reads of a launch's scoreboard before the game is claimed (amd_sides/ScoreboardLaunch.h),
+# on a game of the test's own: the use a launch makes of a board, with its corners and without them; who
+# answers the selector; what a run does at the first picture of a launch without corners, row by row, and
+# each statement of the selector's rule and of the configurator's standing once in its source; the layout's
+# variable, value by value; the timeline's directory; the whole question of both lines; whether an opened
+# launch asks at its first picture; and that no reading makes anything. No GPU is asked.
+cc_test(
+    name = "amd_scoreboard_launch_test",
+    size = "small",
+    srcs = ["amd_sides/ScoreboardLaunchTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location %s)" % file for file in HSTREAM_AMD_LAUNCH_TEST_FILES] + [
+        "$(location //src/libs/stitching:ScoreboardSelector.cpp)",
+        "$(location configurator.cpp)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    # The two sources are read for the statements the start-up writes a second time.
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES + [
+        "configurator.cpp",
+        "//src/libs/stitching:ScoreboardSelector.cpp",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# Whether the scoreboard's selection is pending in the run's pipeline (amd_sides/SelectionWatch.h), against a
+# stand-in cropper with the cropper's two properties: the page as the phase's edges say it, nested and out
+# of order; the cropper's own word before its phase is said; the first picture owed and owed no more; a
+# pipeline without a cropper, a cropper that is gone, a pipeline made again; that a request is not seen;
+# and edges and questions from several threads. No plugin is loaded and no GPU is asked.
+cc_test(
+    name = "amd_selection_watch_test",
+    size = "small",
+    srcs = ["amd_sides/SelectionWatchTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The scoreboard's cases (AmdScoreboardCases.py) by the AMD launcher asked for the shared graph, each on a
+# game of its own: a board drawn at saved corners and read with a layout, into an archive, into the sink
+# that discards and beside a preview; the generated graphic; the panorama's line with a layout in use; the
+# selector at the first picture and on request, with the operator's Save, Cancel and long look, a capture, a
+# seek, a setting, the board's place, a pause and a Stop while its page is open, a Save it refuses, a
+# detached run and one with nobody to ask; the page behind a calibration; the picture a paused run keeps for
+# the layout's editor on each set of sinks; and the board's own camera's two. The page is answered by HTTP:
+# no display and no browser. A case can be named alone.
+py_test(
+    name = "amd_scoreboard_cases_test",
+    srcs = ["AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py", "AmdScoreboardCases.py"],
+    main = "AmdScoreboardCases.py",
+    imports = ["."],
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+                   "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+                   "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR", "HM_SCOREBOARD_ONNX_MODEL"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role: what both programs are held to
+# alike, and for each answer that is the launcher's own, what the application says in its place (the cases'
+# table). The launcher beside it plays the lines whose readings and pictures the two are compared by. The
+# board's own camera's two cases are not the application's until the unit that plays that camera.
+py_test(
+    name = "amd_scoreboard_cases_one_test",
+    srcs = ["AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py", "AmdScoreboardCases.py"],
+    main = "AmdScoreboardCases.py",
+    imports = ["."],
+    args = ["$(location :hstream-cli-one)", "--one", "--launcher=$(location :hstream-cli)"],
+    data = [":hstream-cli", ":hstream-cli-one"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+                   "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+                   "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR", "HM_SCOREBOARD_ONNX_MODEL"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, played against a stand-in program that plays a scoreboard and serves the selector's
+# page as each of the two programs does, and against the same program doing one thing wrong: no GPU, no
+# recording and no backend.
+py_test(
+    name = "amd_scoreboard_case_test",
+    srcs = [
+        "AmdOnePassCalibrationTest.py",
+        "AmdProgramLifecycleTest.py",
+        "AmdScoreboardCaseTest.py",
+        "AmdScoreboardCases.py",
+        "AmdScoreboardStandIn.py",
+    ],
+    main = "AmdScoreboardCaseTest.py",
+    imports = ["."],
+    timeout = "long",
 )

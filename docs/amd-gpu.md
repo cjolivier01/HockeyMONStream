@@ -1767,10 +1767,10 @@ The start-up decides what it opens before the game is claimed, from a
 reading of the launch that writes nothing. A game the application has to
 calibrate first [is calibrated](#a-calibration-in-the-one-application).
 Every other Program launch is refused by what it asks for: what
-the launcher's admission refuses, a scoreboard whose corners nobody has
-chosen, a scoreboard in use
-(the board's own camera, a reading layout, saved corners at which the board
-is drawn), a size that the launcher's layers and the resolved settings give
+the launcher's admission refuses, a scoreboard from the board's own camera
+(a scoreboard in use is otherwise played, and the selector opened:
+[below](#a-scoreboard-in-the-one-application)), a size that the launcher's
+layers and the resolved settings give
 two ways, and a setting of the calibration named on the line (as for the
 stitched playback, above). Program of a game whose saved output is rotated,
 played at that rotation, is opened: the admission is asked as of a runner
@@ -2014,9 +2014,10 @@ with `RENDER` among its sinks, from
 on: Program's preview line says the same pairs and the same last record with
 the word and without it. Refused as a launch:
 `--show-scaled`, `--source-render-window-ids`, `--web-preview-run-id` and
-`--headless-render-video`, the desktop's channels without a window for
-Program, and a launch that is to leave a paused picture for the scoreboard's
-layout. A seek under a preview is
+`--headless-render-video`, and the desktop's channels without a window for
+Program. A launch that is to leave a paused picture for the scoreboard's
+layout is [the scoreboard's](#a-scoreboard-in-the-one-application). A seek
+under a preview is
 [unit 29](gpu-backend-one-application-plan.md#unit-29-seek)'s, and a stitched
 playback under a window
 [unit 29b](gpu-backend-one-application-plan.md#unit-29b-stitched-playback-under-a-window)'s:
@@ -2571,7 +2572,8 @@ hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE \
 
 On a game that holds its two cameras and nothing else, that line makes the
 alignment and the rink mask and then plays a quarter of a second of Program;
-a new game has no scoreboard corners, so the line switches the board off.
+a new game has no scoreboard corners, so the line switches the board off:
+with the board on, the selector's page would open at Program's first picture.
 
 Either line calibrates, the stitched panorama's or Program's, into the sink
 that discards. Where the rink mask is of a selected time, the baseline's
@@ -2805,8 +2807,7 @@ Refused by name before the claim, each a later part of the plan's [unit
 30](gpu-backend-one-application-plan.md#unit-30-calibration): a view edit
 that is pending; saved maps of another canvas width, on every launch of
 such a game but a forced one; a saved frame plan without its retained frames
-on a line that solves from it; a scoreboard whose saved corners a new
-alignment would retire; and a calibration that is asked a prompt in the
+on a line that solves from it; and a calibration that is asked a prompt in the
 line's own graph under an archive or a preview, or in a managed run (30g:
 each unit plays one of the two alone). A calibration under a
 prompt's variable that has no owner is refused too, and that refusal is
@@ -2818,11 +2819,15 @@ requires completed, unchanged stitching calibration`), which the application
 says once it holds the game; and a camera framed by the rink map on a launch
 that makes its alignment, because the reviewed map is of the alignment the
 launch replaces. A managed run of the panorama's line stays no line: it
-writes no archive and records nothing. A launch at another rotation of the
-stitched output than the saved mask's goes on from unit 30c on ([a turned
-output in the one application](#a-turned-output-in-the-one-application)).
-Three lines never calibrate.
-The stitching benchmark
+writes no archive and records nothing. A scoreboard whose saved corners a new
+alignment retires is played into the sink that discards: the page comes
+behind the calibration ([below](#a-scoreboard-in-the-one-application)); under
+an archive or a preview that page stays refused by name. A launch at another
+rotation of the stitched output than the saved mask's goes on from unit 30c
+on ([a turned output in the one
+application](#a-turned-output-in-the-one-application)), and its scoreboard is
+asked the same way, because a turn retires the corners too. Three lines never
+calibrate. The stitching benchmark
 (`--benchmark-stitching-only`) plays a saved calibration, so on a game the
 start-up sees calibrate it is refused by the game's name before the claim
 (`the stitching benchmark of a game that would be calibrated first: ...`);
@@ -2869,12 +2874,11 @@ desktop's sources in the places it reads (`amd_window_line_statements_test`),
 and `AmdWindowLineCases.py` plays nine of the window's lines by either
 program in its role (`amd_window_line_lifecycle_test`,
 `amd_window_line_one_test`, manual on a Radeon; `amd_window_line_case_test`
-with a stand-in). A case's line leaves out four things the window writes:
-`--show`, the stitched group's show key and the stitched line's reference
-word, which other units open, and the scoreboard layout's variable, which
-the start-up still refuses. The lines a desktop writes for a calibration,
-the scoreboard layout's frame and a rotation on the window's line are other
-units'.
+with a stand-in). A case's line leaves out four things the window writes,
+which other units open: `--show`, the stitched group's show key, the
+stitched line's reference word and the scoreboard layout's variable, which a
+line that plays keeps from unit 30d on. The lines a desktop writes for a
+calibration and a rotation on the window's line are other units'.
 
 The run's two records are the playback's. The launcher says them of the
 playback that follows a calibration and never of the calibration, and the
@@ -3277,9 +3281,6 @@ by name before the claim, with status 78 and the game as it was:
   that is another angle than the launch's, in the launcher's words;
 - a recording's replay on a launch that turns: the recording is of the
   output the launch leaves;
-- a scoreboard that is drawn or read at corners of the stitched output on a
-  launch that turns: the turn retires the corners, and the selector is unit
-  30d. With the board off the launch goes on;
 - the detection benchmark of a game whose record or saved output is of
   another rotation than the launch's: its configurator would drop the mask,
   the still and the corners for a measurement. The stitching benchmark of
@@ -3297,6 +3298,16 @@ by name before the claim, with status 78 and the game as it was:
   authorization keeps a saved output of another rotation: the mask the line
   needs is its own output's, and the panorama's line without its mask
   plays.
+
+A scoreboard that is drawn or read at corners of the stitched output is not
+refused for the turn. The turn retires the corners, and the launch is asked
+as one without them ([a scoreboard in the one
+application](#a-scoreboard-in-the-one-application)): into the sink that
+discards it goes on and asks for its corners at its first picture, behind the
+mask; under an archive or a preview that page stays refused by name, and so
+does a launch that page would end. With the layout's variable
+(`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) a launch that turns is refused by
+name, as one that calibrates is.
 
 A rotation that was authorized while the game played and neither published
 nor taken back, whose process is gone, is settled by the configurator when
@@ -3420,7 +3431,141 @@ with `--launcher=LAUNCHER`. They need what the calibration's cases need.
 configurator's own function, `amd_turned_output_test` the watch to a
 stand-in stitcher, and `amd_preview_rink_masks_test` the Rink layer's masks.
 The seven cases that open or answer the scoreboard's selector, and the
-launches with the overlay on, are the launcher's own tests' until unit 30d.
+launches with the overlay on, are still the launcher's own tests': the one
+application opens the selector from unit 30d on, and those cases are to join
+these.
+
+#### A scoreboard in the one application
+
+`hstream-cli-one` draws and reads a scoreboard on every line it plays, from
+[unit 30d](gpu-backend-one-application-plan.md#unit-30d-the-scoreboards-selection)
+on: a board drawn at saved corners, a board read with a layout and the
+generated graphic, into the sink that discards, into archives and beside a
+preview. And it chooses the corners: the shared cropper opens the scoreboard's
+selector at the first picture of a game that has none, and again when a
+running game asks for it.
+
+```sh
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE \
+  --start-time=60 -t=20
+# while it plays, on its standard input:
+@set-property playcropper0 scoreboard-reselect=1
+@set-property playcropper0 scoreboard-position=upper-center
+```
+
+A scoreboard asks no seam. The application's own lines give the cropper its
+corners, its reader and its timeline's directory, hand selected corners to
+the stitcher and record the selection, as on NVIDIA; the selector is the
+cropper's (`stitching/ScoreboardSelector`), and its page is answered over
+HTTP on the loopback address. What the AMD sides add is two things: what the
+start-up asks before the game is claimed, and one refusal of a seek.
+
+**Before the claim** (`amd_sides/ScoreboardLaunch.h`). What a launch does at
+its first picture is what its cropper finds. The configurator hands the
+cropper a launch's corners where they are four points that are not all
+nought, the game's saved ones or a layer's: such a launch asks nobody and is
+opened. For a null and for the four zeros, whichever layer they are of, it
+hands none, and the cropper reads the game's own file: four points there are
+drawn at, the zeros there switch the board off, and a file with neither is
+asked for. A launch that draws or reads a board whose cropper would find no
+corners is opened where an operator can answer: the cropper asks at Program's
+first picture. With nobody to ask, the cropper saves the four zeros that
+switch the board off (`HM_NO_SCOREBOARD=1`) or asks nobody and saves nothing
+(a detached run, `HSTREAM_PROGRAM_BATCH=1`), and both are played. Two
+launches would end at that picture, behind the claim, and are refused by name
+instead: a reading layout in use with either variable, in the cropper's
+sentence, and a bind host the selector turns down (`HM_SCOREBOARD_BIND_HOST`,
+with `HM_SCOREBOARD_ALLOW_REMOTE` and `HM_SCOREBOARD_PUBLIC_HOST`), in the
+selector's. A launch that makes the game's alignment, or turns its saved
+output, is asked the same of the launch without the corners the game has
+saved: the configurator retires them with the stitched output they were
+chosen on, and Program then asks at its first picture. That page behind a
+calibration is played into the sink that discards; where the launch writes an
+archive or shows a preview it stays refused by name. The start-up also reads
+what the application's configurator
+reads of the camera's settings on every line in no handler, the camera's
+switch (`rink.scoreboard.camera.enabled`) as a boolean and, with the layout's
+variable, the layout preview's size
+(`rink.scoreboard.camera.preview_max_dimension`) as a whole number, and
+refuses by name a value that does not read: behind the claim it would end the
+process with the game left claimed. What else the configurator's mapping
+refuses of a scoreboard's settings (a size that is no scalar, a scale that is
+not positive, a position it does not know, a flip that is no boolean, corners
+that are not four points of whole numbers) it refuses in order once the game
+is claimed; where the board is drawn or read the launcher's resolvers refuse
+such a setting first, before the claim. The board's own camera stays refused
+on every line of Program's; the panorama's line, which draws and reads no
+board, is opened with the camera's switch on.
+
+**The layout's frame.** With `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` the
+application pauses its pipeline at a pause of the process and keeps the board
+of the picture its preview presents (`frame.json`, `frame.png`), and takes a
+layout the editor writes there at the resume. The start-up keeps the variable
+on a line it sees play, Program's or the panorama's, where its value is an
+absolute path of a directory. Any other value is refused by name, though the
+application would take one that does not begin with `/` for no request. The
+application's own test of the directory, where it publishes a frame, is the
+stricter one: it follows no link and wants the user's own directory with no
+bit for anybody else, so a launch whose variable names a link, another user's
+directory or one that others may enter is opened, pauses, and keeps no frame; a
+launch the start-up sees calibrate or turn the saved output is refused too,
+and a benchmark's line, a player scan's and a materialization's with the
+variable are no line.
+
+**A seek while a selection is pending** is not taken
+(`amd_sides/SelectionWatch.h`). The cropper holds its process lock for as long
+as its operator takes; a seek's flush would wait for that lock, the
+application would say that the seek failed when its own time ran out, and the
+run would end once the operator had answered. So `sink_type_admits_seek`
+answers no while the selector's page is open, which the application says at
+the sources' seam, and before the first picture of a launch that asks there:
+`HSTREAM_SEEK status=rejected generation=N reason=nonlocal-output-active`,
+with a line that says why. The watch does not see a request: the cropper's
+`scoreboard-reselect` is a write-only property and the cropper keeps a
+request to itself until the next picture reaches it, so a seek read in that
+window, one picture's time and longer where the cropper saves a snapshot
+first, is taken and meets the page.
+
+**Where the two programs answer differently.** Each is a change of AMD
+behaviour at the cutover. Both programs' launches show the seek while a
+selection is pending, the setting while the page is open, the restart's
+record, the pause with the layout's variable, the overlay that names another
+output, the launch that would end at its first picture, the Stop with the page
+open into an archive, an overlay's zeros over a game with corners and the
+mapping's refusal of a scale; the other rows hold the application's answer by
+the code, and the launcher's refusal of the footer's commands is its default
+runner's, which the scoreboard's cases do not launch.
+
+| | The AMD launcher's shared graph | `hstream-cli-one` |
+| --- | --- | --- |
+| A seek while a selection is pending | `HSTREAM_SEEK status=failed ... reason=scoreboard-selection` | `status=rejected ... reason=nonlocal-output-active`, and its line |
+| A seek between an accepted request and its page | refused, as above | taken: it meets the page |
+| A setting of the cropper while the page is open (`@set-property`, `@set-player-drawing`, the Pipeline tab) | refused: `the scoreboard selector is open`; the players' drawing is held | the application's main thread waits in the cropper for the operator: no command and no Stop is read until the page is answered |
+| An output epoch while a page is open; a request while an output is turned | refused by name | set: a Save under it is refused by the selector, which ends the run; a cancel plays on |
+| `playback-restart status=complete` behind a calibration, and the page | said when the page opens | said when the pipeline plays: before the page into the sink that discards |
+| A pause with the layout's variable, into archives alone, with a page on request open | prepared at once; the run plays on behind the page | the pipeline's pause comes first and does not arrive in its five seconds: `runtime process pause failed: paced pipeline did not quiesce`. It completes when the page is answered, and nothing plays the pipeline again: a run with a limit is ended a minute later by the watch of its position, short of its pairs, with status 0; a run without one stands paused until a Stop |
+| Corners by an overlay that names another stitched output | refused: `belongs to another stitched output` | no such check: the game's saved name decides |
+| The footer's two commands in a run that needs no selector | the default runner refuses both | taken in every run |
+| A launch that would end at its first picture | plays to that picture and ends there, with status 1 | refused before the claim with status 78, in the same sentence |
+| The four zeros for the corners by an overlay or by the account's settings | handed to the cropper: the board is off and nobody is asked | the cropper is handed none and reads the game's own file: the game's board over a game with corners; a page at the first picture over a game without, or the refusal before the claim of a launch that page would end |
+| A setting the configurator's mapping refuses of every scoreboard, on a launch whose board is neither drawn nor read (a scale that is not positive; a size, a position, a flip or corners that do not read) | not asked: the launch plays | ends once the game is claimed, with the mapping's status and sentence and the claim given back; corners with a fraction or as one scalar in the canonical key differ so for a board in use too |
+| A first picture's page into archives alone, on a card that is no APU's graphics | reads its commands while the page is open | runs no main loop until the page is answered: no command is read; an interrupt ends the launch as cancelled where the picture reaches the archive's sink within five seconds, and otherwise ends the process with status 130 and the game left claimed |
+| A Stop with the page open in a run that writes | drains | the pairs behind the cropper have the application's five seconds: in the case's launches the archive was whole and the last record said 0.73 s behind the Stop on the Radeon RX 9060 XT and 0.79 s behind it on the Radeon 780M |
+
+`amd_scoreboard_cases_test` plays the cases on a Radeon with the launcher
+asked for its shared graph, and `amd_scoreboard_cases_one_test` with
+`hstream-cli-one` and the launcher beside it (both manual): the forms, the
+generated graphic at saved corners, the panorama's line with a layout in use,
+a setting the configurator refuses of a hidden board, the selector at a first
+picture and on request, a Stop with the page open into an archive, the
+unattended launches, the page behind a calibration, and the layout's frame on
+each set of sinks. The
+selector's page is answered over HTTP: no display and no browser. The
+proposal's model is named by `HM_SCOREBOARD_ONNX_MODEL`, so that a launch
+with a home of its own fetches none. `amd_scoreboard_case_test` holds the
+cases to a stand-in (`AmdScoreboardStandIn.py`) and to the same stand-in
+doing one thing wrong, `amd_scoreboard_launch_test` what the start-up reads,
+and `amd_selection_watch_test` the watch; none of the three needs a device.
 
 #### The player scan in the one application
 

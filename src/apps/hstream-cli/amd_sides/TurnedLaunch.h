@@ -191,19 +191,6 @@ std::optional<std::string> RotationInProgress(
 // replay's selection does not read, in the reader's words.
 absl::StatusOr<std::optional<std::string>> TurnBeforeAReplay(const ProgramLaunch& launch, const Seen& seen);
 
-// Whether a Program launch draws or reads a scoreboard at corners of the stitched output, with no camera
-// of the board's own: the launcher's own question for the selector
-// (hm::program::ProgramScoreboardUnselected), asked of the launch with its corners taken out, as a turn
-// leaves them. An error in that question's words.
-absl::StatusOr<bool> BoardNeedsCorners(const ProgramLaunch& launch);
-
-// Why a Program launch that turns the saved output is not opened for its scoreboard, as the words of a
-// refusal; nothing where it turns nothing, or draws and reads no board at corners. The turn retires the
-// corners with the output they were chosen on, and the launch's cropper then asks for them at its first
-// picture: "selecting the scoreboard's corners behind a turn: ..." with the game's name. Asked of
-// Program's line alone: the panorama's has no cropper. An error where the board's settings do not read.
-absl::StatusOr<std::optional<std::string>> TurnRetiresCornersInUse(const ProgramLaunch& launch, const Seen& seen);
-
 // The rotation a stitched output's name holds, as the configurator reads a saved one: the name's Hugin
 // generation is stepped over by its length and handed to the library's reader
 // (hm::stitching::stitched_output_generation_rotation) as the generation to expect. Nothing for a name

@@ -807,7 +807,7 @@ std::optional<std::string> PipelineMadeAgainOnATimer(
 std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& launch);
 
 // Why a launch is not opened for the calibration the start-up sees it make, as the words of a refusal;
-// nothing where it is opened. A bullet that names a part (30c, 30d, 30g) is that later part's of the
+// nothing where it is opened. A bullet that names a part (30c, 30g) is that later part's of the
 // plan's unit 30; what a saved frame plan and a manual set are refused for is no later part's, and a
 // bullet that is final says so:
 //   - a view edit that is pending (the saved request, or a calibration pending from the stage `canvas`),
@@ -824,10 +824,6 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     refused on every line that is not forced, and on a forced line whose reference is another time than
 //     the game's: the forcing word does not reach the pass that frames again, and no launch has played
 //     that line;
-//   - a scoreboard that is drawn or read at saved corners on a launch that makes the alignment (30d): a new
-//     alignment is a new stitched output, the configurator retires the corners saved for the one it
-//     replaces, and the launch would wait for its operator at the selector. A game without corners is
-//     refused by the question a playing line is asked (ProgramNotPlayedWhateverItsCalibration).
 //   - A SAVED FRAME PLAN (`stitching.calibration_frame_selection`) on a line that names a frame count of
 //     the command line's rank that is not the plan's number of pairs, or a reference that is another time
 //     than the game's. For another count the configurator removes the plan and publishes the game as

@@ -12,7 +12,6 @@
 #include "hstream/src/apps/apps-common/HmStitcherRotation.h"
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
-#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -283,44 +282,6 @@ absl::StatusOr<std::optional<std::string>> TurnBeforeAReplay(const ProgramLaunch
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what());
   }
-}
-
-absl::StatusOr<bool> BoardNeedsCorners(const ProgramLaunch& launch) {
-  try {
-    // The launch with its corners taken out: the canonical polygon null, and none under the cropper's own
-    // keys, in either spelling and in either of its maps. On a copy of the document of its own: an assignment
-    // to the copied handle would give the launch's own document the copy's content, and the corners taken
-    // out below would be gone from the launch.
-    hm::config::ProgramConfiguration retired = launch.configuration;
-    retired.values.reset(YAML::Clone(launch.configuration.values));
-    retired.values["rink"]["scoreboard"]["perspective_polygon"] = YAML::Node(YAML::NodeType::Null);
-    if (YAML::Node cropper = retired.values["pipeline"]["hmplaycropper"]; cropper.IsMap()) {
-      for (const char* spelling : {"scoreboard-perspective-polygon", "scoreboard_perspective_polygon"}) {
-        cropper.remove(spelling);
-        for (const char* bag : {"properties", "private-properties"})
-          if (YAML::Node entries = cropper[bag]; entries.IsMap())
-            entries.remove(spelling);
-      }
-    }
-    return hm::program::ProgramScoreboardUnselected(retired);
-  } catch (const std::exception& error) {
-    return absl::InvalidArgumentError(std::string("Invalid Program scoreboard configuration: ") + error.what());
-  }
-}
-
-absl::StatusOr<std::optional<std::string>> TurnRetiresCornersInUse(const ProgramLaunch& launch, const Seen& seen) {
-  if (!seen.Drops())
-    return std::optional<std::string>();
-  const auto needs = BoardNeedsCorners(launch);
-  if (!needs.ok())
-    return needs.status();
-  if (!*needs)
-    return std::optional<std::string>();
-  return std::optional<std::string>(
-      "selecting the scoreboard's corners behind a turn: the launch's rotation is " + Degrees(seen.angle.configured) +
-      " degrees, the scoreboard corners of " + Game(launch) +
-      " would be retired with the saved output, and the launch draws or reads a scoreboard and would ask for them "
-      "again at its first picture");
 }
 
 } // namespace hm::application::amd::turned

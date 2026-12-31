@@ -1,0 +1,321 @@
+// What the AMD start-up reads of a launch's scoreboard before the game is claimed (ScoreboardLaunch.h).
+// docs/gpu-backend-one-application-plan.md, unit 30d.
+#include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
+
+#include <cctype>
+#include <cstdlib>
+#include <exception>
+#include <filesystem>
+#include <system_error>
+
+#include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/common/UserConfig.h"
+#include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
+#include "hstream/src/libs/publication/Publication.h"
+#include "hstream/src/libs/scoreboard/PausedLayoutFrame.h"
+#include "hstream/src/libs/scoreboard/Reading.h"
+
+namespace hm::application::amd {
+namespace {
+namespace fs = std::filesystem;
+
+constexpr char kLayoutFrameVariable[] = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR";
+constexpr char kLaunchers[] = "a Program launch the AMD launcher refuses: ";
+constexpr char kApplications[] = "a launch the application refuses once the game is claimed: ";
+
+std::optional<std::string> Variable(const char* name) {
+  const char* value = std::getenv(name);
+  return value ? std::optional<std::string>(value) : std::nullopt;
+}
+
+// The selector's own test of the host a browser is told (ScoreboardSelector.cpp, valid_public_host).
+bool ValidPublicHost(const std::string& host) {
+  if (host.empty() || host.size() > 253 || host == "0.0.0.0" || host == "127.0.0.1" || host == "localhost" ||
+      host.front() == '.' || host.back() == '.') {
+    return false;
+  }
+  size_t label_length = 0;
+  bool label_starts_with_hyphen = false;
+  char previous = '\0';
+  for (unsigned char character : host) {
+    if (character == '.') {
+      if (label_length == 0 || label_length > 63 || label_starts_with_hyphen || previous == '-')
+        return false;
+      label_length = 0;
+      label_starts_with_hyphen = false;
+    } else if (std::isalnum(character) || character == '-') {
+      if (label_length == 0)
+        label_starts_with_hyphen = character == '-';
+      ++label_length;
+    } else {
+      return false;
+    }
+    previous = static_cast<char>(character);
+  }
+  return label_length > 0 && label_length <= 63 && !label_starts_with_hyphen && previous != '-';
+}
+
+// `game_holds_corners`: the game's own file holds corners as the cropper reads them there, once the line has
+// done with them what it does (a new alignment retires them).
+absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& configuration, bool game_holds_corners) {
+  ScoreboardUse use;
+  // The board's own camera first: it supplies the picture and needs no corners, and nothing else is read
+  // of a launch that has it. A switch that does not read is the launcher's own readers' to refuse, below.
+  try {
+    const auto camera = get_node(configuration.values, "rink.scoreboard.camera");
+    use.camera = camera && (*camera)["enabled"].as<bool>();
+  } catch (const std::exception&) {
+  }
+  if (use.camera)
+    return use;
+  try {
+    const auto unselected = hm::program::ProgramScoreboardUnselected(configuration);
+    if (!unselected.ok())
+      return unselected.status();
+    use.unselected = *unselected;
+    const auto readings = hm::scoreboard::ResolveReadingSettings(configuration.values);
+    if (!readings.ok())
+      return readings.status();
+    use.read = !readings->profile.empty();
+    // Program's size, as the launcher resolves it by the layers that name it: the board's placement is
+    // resolved against it. The placement is resolved for what the launcher refuses of it and nothing else.
+    const auto size = hm::program::ResolveProgramOutputConfig(configuration);
+    if (!size.ok())
+      return size.status();
+    const auto board = hm::program::ResolveProgramScoreboardConfig(
+        configuration, size->width, size->height, hm::program::ScoreboardSizes::kSharedCropper, &*readings);
+    if (!board.ok())
+      return board.status();
+    // What the cropper will find decides. The configurator hands it the launch's corners where they are four
+    // points that are not all nought. For a null and for the four zeros, whichever layer they are of, it
+    // hands none, and the cropper then reads the game's own file: four points there, the zeros among them,
+    // and nobody is asked; none there, and the cropper asks.
+    if (*board && (*board)->corners != hm::program::ScoreboardCorners::kSaved)
+      use.unselected = !game_holds_corners;
+    return use;
+  } catch (const std::exception& error) {
+    // What the loader makes of a document it cannot read a key of.
+    return absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what());
+  }
+}
+
+// The use of a line's launch: without its corners where the line retires them.
+absl::StatusOr<ScoreboardUse> UseOn(const ProgramLaunch& launch, const ScoreboardLine& line) {
+  return line.retires_corners ? ReadScoreboardUseWithoutCorners(launch) : ReadScoreboardUse(launch);
+}
+
+} // namespace
+
+bool GameHoldsCorners(const ProgramLaunch& launch) {
+  try {
+    const auto polygon = get_node(launch.saved, "rink.scoreboard.perspective_polygon");
+    return polygon && polygon->IsSequence() && polygon->size() == 4;
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+absl::StatusOr<ScoreboardUse> ReadScoreboardUse(const ProgramLaunch& launch) {
+  return UseOf(launch.configuration, GameHoldsCorners(launch));
+}
+
+std::optional<std::string> CameraSettingsNotRead(const ProgramLaunch& launch, bool editor) {
+  const std::string what =
+      "a launch whose scoreboard camera's settings the application cannot read once the game is claimed: ";
+  // The configurator's own reads, in its order (Configurator::apply_scoreboard_perspective).
+  try {
+    const auto camera = get_node(launch.Restored().values, "rink.scoreboard.camera");
+    if (!camera || !camera->IsMap() || !(*camera)["enabled"].IsScalar())
+      return kApplications + std::string("Effective baseline is missing rink.scoreboard.camera.enabled");
+    if (editor) {
+      try {
+        (void)(*camera)["preview_max_dimension"].as<int>();
+      } catch (const std::exception& failure) {
+        return what + "rink.scoreboard.camera.preview_max_dimension is no whole number (" + failure.what() + ")";
+      }
+    }
+    try {
+      (void)(*camera)["enabled"].as<bool>();
+    } catch (const std::exception& failure) {
+      return what + "rink.scoreboard.camera.enabled is no boolean (" + failure.what() + ")";
+    }
+  } catch (const std::exception& failure) {
+    return what + failure.what();
+  }
+  return std::nullopt;
+}
+
+hm::config::ProgramConfiguration WithoutCorners(const ProgramLaunch& launch) {
+  // A copy of the document of its own: an assignment to the copied handle would give the launch's own
+  // document the copy's content, and what is taken out below would be gone from the launch.
+  hm::config::ProgramConfiguration bare = launch.configuration;
+  bare.values.reset(YAML::Clone(launch.configuration.values));
+  // In a resolved document neither section is left empty by this, so neither is taken away.
+  hm::remove_yaml_key_path(bare.values, {"rink", "scoreboard", "perspective_polygon"});
+  hm::remove_yaml_key_path(bare.values, {"pipeline", "hmplaycropper", "scoreboard-perspective-polygon"});
+  return bare;
+}
+
+absl::StatusOr<ScoreboardUse> ReadScoreboardUseWithoutCorners(const ProgramLaunch& launch) {
+  try {
+    // The corners are retired in the game's own file too.
+    return UseOf(WithoutCorners(launch), false);
+  } catch (const std::exception& error) {
+    return absl::InvalidArgumentError(std::string("Program startup configuration: ") + error.what());
+  }
+}
+
+SelectorEnvironment ReadSelectorEnvironment() {
+  SelectorEnvironment environment;
+  environment.prompts_disabled = Variable("HM_NO_SCOREBOARD") == std::string("1");
+  environment.detached = Variable("HSTREAM_PROGRAM_BATCH") == std::string("1");
+  environment.bind_host = Variable("HM_SCOREBOARD_BIND_HOST");
+  environment.allow_remote = Variable("HM_SCOREBOARD_ALLOW_REMOTE");
+  environment.public_host = Variable("HM_SCOREBOARD_PUBLIC_HOST");
+  return environment;
+}
+
+FirstPictureAnswer AtTheFirstPicture(bool read, const SelectorEnvironment& environment) {
+  // The cropper, where it would ask (PlayCropperPriv::EnsureScoreboardPerspectiveConfigured): a run that
+  // reads its board needs corners, and has nobody to ask for them.
+  if (read && (environment.detached || environment.prompts_disabled))
+    return {
+        FirstPicture::kEnds,
+        "Scoreboard readings require saved scoreboard corners. Select the board before running with prompts "
+        "disabled."};
+  if (environment.detached)
+    return {FirstPicture::kAsksNobody, {}};
+  // The selector (ScoreboardSelector::Run), asked by the cropper and not by a request.
+  if (environment.prompts_disabled)
+    return {FirstPicture::kSavesTheZeros, {}};
+  std::string bind_host = "127.0.0.1";
+  if (environment.bind_host && !environment.bind_host->empty())
+    bind_host = *environment.bind_host;
+  if (bind_host != "127.0.0.1" && bind_host != "0.0.0.0")
+    return {FirstPicture::kEnds, "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"};
+  if (bind_host != "127.0.0.1") {
+    if (!environment.allow_remote || *environment.allow_remote != "1")
+      return {FirstPicture::kEnds, "Non-loopback scoreboard binding requires HM_SCOREBOARD_ALLOW_REMOTE=1"};
+  }
+  if (bind_host == "0.0.0.0") {
+    if (!environment.public_host || !ValidPublicHost(*environment.public_host))
+      return {
+          FirstPicture::kEnds,
+          "Remote scoreboard binding requires a valid, non-loopback HM_SCOREBOARD_PUBLIC_HOST hostname or IPv4 "
+          "address"};
+  }
+  return {FirstPicture::kAsks, {}};
+}
+
+std::optional<std::string> FirstPictureEndsTheLaunch(
+    const ScoreboardUse& use,
+    const SelectorEnvironment& environment,
+    const std::string& game) {
+  // A board from its own camera needs no corners, and a launch whose board has them asks for none.
+  if (use.camera || !use.unselected)
+    return std::nullopt;
+  const FirstPictureAnswer answer = AtTheFirstPicture(use.read, environment);
+  if (answer.does != FirstPicture::kEnds)
+    return std::nullopt;
+  return "a launch that would end at its first picture: the launch draws or reads a scoreboard, " + game +
+      " has no corners for it, and the scoreboard's selection would end there (" + answer.sentence + ")";
+}
+
+std::optional<std::string> ReadLayoutFrameVariable() {
+  return Variable(kLayoutFrameVariable);
+}
+
+std::optional<std::string> LayoutFrameNotKept(
+    const std::optional<std::string>& variable, bool calibrates, bool turns) {
+  if (!variable)
+    return std::nullopt;
+  const std::string what =
+      std::string("the picture a paused run keeps for the scoreboard's layout (") + kLayoutFrameVariable + ")";
+  // The application takes the variable for a request where its value begins with `/`, and for none
+  // otherwise; here any value that is no absolute path of a directory is refused.
+  std::error_code error;
+  if (variable->empty() || variable->front() != '/' || !fs::is_directory(*variable, error))
+    return what + ": its value is no absolute path of a directory";
+  if (calibrates)
+    return what + " on a launch that calibrates first";
+  if (turns)
+    return what + " on a launch that turns the saved output";
+  return std::nullopt;
+}
+
+std::optional<std::string> TimelineDirectoryNotResolved(const ProgramLaunch& launch, bool editor) {
+  const std::string what = "a launch whose scoreboard timeline's directory does not resolve: ";
+  try {
+    const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
+    if (!readings.ok())
+      return std::nullopt;
+    const std::string game_id = launch.game.filename().string();
+    if (!((!readings->profile.empty() || editor) && readings->record_timeline && !game_id.empty()))
+      return std::nullopt;
+    // The timeline is written where the run's telemetry goes: the managed run's directory, or the game's
+    // working output.
+    const auto root = hm::user_config::output_root(launch.configuration.values);
+    if (!root.ok())
+      return what + std::string(root.status().message());
+    // The confinement makes the game's state directory where the work lies inside the game: asked only of
+    // a game that has one.
+    std::error_code error;
+    if (!fs::is_directory(hm::game_storage::StateDirectory(launch.game), error))
+      return std::nullopt;
+    const auto managed_work = hm::publication::EnvironmentWorkingDirectory();
+    const auto confined = hm::game_storage::ConfineWorkDirectory(
+        launch.game, managed_work.empty() ? (*root / game_id).string() : managed_work.string());
+    if (!confined.ok())
+      return what + std::string(confined.status().message());
+  } catch (const std::exception& failure) {
+    return what + failure.what();
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch, const ScoreboardLine& line) {
+  // What the configurator reads of the camera's settings on every line, whatever the board's use.
+  if (const auto unread = CameraSettingsNotRead(launch, hm::scoreboard::PausedLayoutFrame::Requested()))
+    return *unread;
+  if (!line.calibration_only) {
+    const auto use = UseOn(launch, line);
+    if (!use.ok())
+      return kLaunchers + std::string(use.status().message());
+    if (use->camera)
+      return std::string(
+          "what the one application does not play yet: a scoreboard from its own camera "
+          "(rink.scoreboard.camera.enabled)");
+    const SelectorEnvironment environment = ReadSelectorEnvironment();
+    const std::string game = launch.game.filename().string();
+    if (const auto ends = FirstPictureEndsTheLaunch(*use, environment, game))
+      return *ends;
+    // The selector's page behind a calibration, under an archive or a preview: no launch of the one
+    // application has played one. Behind a calibration the page is played into the sink that discards.
+    if (line.calibrates && line.outputs && use->unselected &&
+        AtTheFirstPicture(use->read, environment).does == FirstPicture::kAsks)
+      return "selecting the scoreboard's corners behind a calibration, with an archive or a preview on the "
+             "launch: the launch draws or reads a scoreboard, and Program of " +
+          game + " would ask for its corners at its first picture once the game is calibrated";
+  } else if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
+             !readings.ok()) {
+    // A stitched playback reads no board, and the configurator resolves the reading settings of every line.
+    return kApplications + std::string(readings.status().message());
+  }
+  // A launch that retires the corners and calibrates nothing turns the saved output and makes no mask: the
+  // panorama's line alone at another rotation.
+  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.calibrates, line.retires_corners))
+    return *frame;
+  return TimelineDirectoryNotResolved(launch, hm::scoreboard::PausedLayoutFrame::Requested());
+}
+
+bool AsksAtTheFirstPicture(const ProgramLaunch& launch, const ScoreboardLine& line) {
+  if (line.calibration_only)
+    return false;
+  const auto use = UseOn(launch, line);
+  return use.ok() && !use->camera && use->unselected &&
+      AtTheFirstPicture(use->read, ReadSelectorEnvironment()).does == FirstPicture::kAsks;
+}
+
+} // namespace hm::application::amd
