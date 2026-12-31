@@ -20634,32 +20634,40 @@ NVIDIA's build compiles. x86-64 was read once by a CUDA build and compared
 by hash, because the unit changes scripts that portable tests run (the two
 cases' files, their stand-ins and the two tests that hold the cases to them,
 each a `py_test` of every configuration): on the x86-64 host, unit 24b's
-head from nothing and then this unit's, in one output root with no cache,
-`//...` with the manual rules of the package that are not AMD-only: 9,934
-outputs at each, every one the same bytes, the 2,104 compile command lines
-identical, and the kinds of the CUDA configuration without a problem (of
-1,562 rules a CUDA build has 1,308 and leaves out 253 as AMD-only and one by
-a constraint of its own). Both builds end with one manual rule that does not
-link at either commit, `configurator_scoreboard_uri_test`. The two C++ files
-the unit changes, `amd_sides/Sources.cpp` and
-`amd_sides/PlayingSidesTest.cpp`, are named by AMD-only rules alone; no
-build file changes. The Jetson: no build; the two tests that hold the cases
-to their stand-ins were run there once by `python3`, in the container that
-has no GPU, at the head's files: the calibration's, 137 cases played and no
-failed expectation; the pause's, 117 and none.
+head as its pull request was opened from nothing and then this unit's last
+commit of sources on it, in one output root with no cache, `//...` with the
+manual rules of the package that are not AMD-only: 9,934 outputs at each,
+every one the same bytes, the 2,104 compile command lines identical, and the
+kinds of the CUDA configuration without a problem (of 1,562 rules a CUDA
+build has 1,308 and leaves out 253 as AMD-only and one by a constraint of
+its own). Both builds end with one manual rule that does not link at either
+commit, `configurator_scoreboard_uri_test`. The two C++ files the unit
+changes, `amd_sides/Sources.cpp` and `amd_sides/PlayingSidesTest.cpp`, are
+named by AMD-only rules alone; no build file changes. The Jetson: no build;
+the two tests that hold the cases to their stand-ins were run there once by
+`python3`, in the container that has no GPU, at the head's files: the
+calibration's, 137 cases played and no failed expectation; the pause's, 117
+and none. The branch then took unit 24b's answer by a merge, and with it
+master's units 31f and 31d: the six scripts are the same files at the merged
+tree as at the commit that was compared, this unit changes no build file,
+and at the merged tree the kinds of the CUDA configuration have no problem
+again (of 1,575 rules a CUDA build has 1,310 and leaves out 264 as AMD-only
+and one by a constraint of its own).
 
 **For AMD the launcher keeps its bytes.** Under ROCm, in the output root
-unit 24b's pair was made in (master `576b9d4c3` from nothing, no cache),
-`//...`, the launcher's streaming program and the manual rules that link the
-sides, at this unit's last commit of sources: the AMD launcher's two
-programs, `hstream-cli` and `hstream-cli-streaming`, and the eight objects
-of their own sources are the same bytes as at master. Against unit 24b's
-last commit of sources, of 10,825 outputs 10,807 are the same bytes and 18
-differ, none new and none gone: the sides' library (4 files), the objects of
-`Sources.cpp` in the four builds of the sides and of `PlayingSidesTest.cpp`
-(5), four programs, `hstream-cli-one`, `configurator_guard_one`,
-`amd_sides_capture_test` and `amd_playing_sides_test`, and five records of
-test runs. What changes is the one application, `hstream-cli-one`, which no
+unit 24b's pairs were made in (no cache), `//...`, the launcher's streaming
+program and the manual rules that link the sides, at the tree this branch
+holds: the master that has unit 24b, with this unit merged into it (the
+snapshot's commit differs from the branch's head in the plan alone). Against
+the master before unit 24b, the AMD launcher's two programs, `hstream-cli`
+and `hstream-cli-streaming`, and the eight objects of their own sources are
+the same bytes. Against unit 24b's answer, which master now holds, of 10,942
+outputs 10,795 are the same bytes and 147 differ, none gone: the sides'
+library (4 files), the objects of `Sources.cpp` in the four builds of the
+sides and of `PlayingSidesTest.cpp` (5), four programs, `hstream-cli-one`,
+`configurator_guard_one`, `amd_sides_capture_test` and
+`amd_playing_sides_test`, and 134 records of test runs; three records are
+new. What changes is the one application, `hstream-cli-one`, which no
 package ships.
 
 **A stop behind a pause of the pipeline.** The application tells the
@@ -20759,37 +20767,48 @@ blanks alone are refused as before.
 | The case of a kept graph with four pairs | Accepted of a program that plays as each role does; refused of one that refuses the kept graph, leaves a number out of its records, says its last record twice, or begins its records as the other program does | `amd_calibration_case_test` |
 | The case of a stop behind the pause key | Accepted in both roles; refused of an application whose key plays on, whose key is refused, or that ends badly at the stop | `amd_pause_commands_case_test` |
 
-**The check, once.**
+**The check.** The unit was checked on unit 24b's head as its pull request
+was opened, and then again at the tree that holds unit 24b's answer and the
+master with units 31f and 31d, which changed `amd_sides/Sources.cpp` around
+this unit's lines.
 
 - *Without a device*, under ROCm on the Radeon 780M's host, by the build
-  tool, at the unit's last commit of sources: the package's test rules that
-  are not manual: 91 run and every one passes, 46 are NVIDIA's and are left
-  out; `amd_playing_sides_test` has 4,715 checks. The kinds of the ROCm
-  configuration: no problem. The two tests that hold the cases to their
-  stand-ins, run by `python3`: the calibration's, 137 cases played and no
-  failed expectation; the pause's, 117 and none.
+  tool, at the merged tree: the package's test rules that are not manual: 97
+  run and every one passes, 46 are NVIDIA's and are left out;
+  `amd_playing_sides_test` has 5,031 checks, and the two tests that hold the
+  cases to their stand-ins play 137 cases and 117 with no failed
+  expectation. The kinds of the ROCm configuration: no problem. On the RX's
+  host, in a container that reaches no GPU, the tree merged with unit 24b's
+  answer passes `amd_playing_sides_test`, `amd_sides_test` and
+  `amd_chapter_lengths_ahead_test` in four workers; that was before unit 31d
+  came into the answer, which changes no source of a program.
 - *On the Radeon RX 9060 XT*, each rule by the build tool with the case as
-  its argument, once by each program: `kept_four`, at the commit that first
-  held the case and again at the last, where the case holds each program to
-  its own first pair: both programs pass each time, with the numbers of the
-  table above. And `key_pause_quit`: the application's run ends by 0, with
-  its last record said once, 29 pairs said and none while it is paused; the
-  launcher refuses the key, plays on, 36 pairs, and ends by 0 at its `q`. In
-  every launch no claim is left, no `MIOpen Error` line is printed, and the
-  saved state of the game the rule plays from is the same 26 files by hash
-  before and after.
+  its argument. Before the merge, once by each program: `kept_four`, at the
+  commit that first held the case and again at the last, where the case
+  holds each program to its own first pair: both programs pass each time,
+  with the numbers of the table above. And `key_pause_quit`: the
+  application's run ends by 0, with its last record said once, 29 pairs said
+  and none while it is paused; the launcher refuses the key, plays on, 36
+  pairs, and ends by 0 at its `q`. At the merged tree, where the launcher's
+  two programs are the bytes they were, the two cases once more by the
+  application: `kept_four` passes with the same 22 records, from the fourth
+  pair on, and `key_pause_quit` ends by 0 with its last record said once, 28
+  pairs said and none while it is paused. In every launch no claim is left,
+  no `MIOpen Error` line is printed, and the saved state of the game the
+  rule plays from is the same 26 files by hash before and after.
 
 **Single edits.** Four, by hand, each one change of one place in
 `amd_sides/Sources.cpp`, run against `amd_playing_sides_test`,
 `amd_sides_test` and `amd_chapter_lengths_ahead_test` in a container that
 reaches no GPU, where the tree without an edit passes all three in four
-workers. Each fails a new row: a kept graph that counts its pictures alone
-(the review's edit: the count is chosen for a graph that plays, and for no
-other) fails "a graph that calibrates and is kept, with a stand-in stitcher:
-the two batches the stitcher took and will not hand on count as out"; the
-stop's new line removed fails "the source's clock runs behind a stop of the
-paused pipeline"; and each of the two statements that drop a value's blanks,
-removed, fails the switch's rows.
+workers; they were run on unit 24b's head and again at that merge, for which
+the list was made again, with the same outcome. Each fails a new row: a kept
+graph that counts its pictures alone (the review's edit: the count is chosen
+for a graph that plays, and for no other) fails "a graph that calibrates and
+is kept, with a stand-in stitcher: the two batches the stitcher took and
+will not hand on count as out"; the stop's new line removed fails "the
+source's clock runs behind a stop of the paused pipeline"; and each of the
+two statements that drop a value's blanks, removed, fails the switch's rows.
 
 **What no check holds.**
 
@@ -20818,19 +20837,22 @@ case reads one, and a case now reads the records' numbers and times. The
 pause's cases that cannot fail in three places, and the step that stops a
 process which may have ended, are in cases this unit does not touch.
 
-**The logs.** **The logs.** The kept graph and the stop behind the pause key
-on the card, `card-ripper.txt` with each rule's `rule-ripper-NAME.log`, its
-own `rule-ripper-NAME.test.log` and each launch's log beside them
+**The logs.** The kept graph and the stop behind the pause key on the card,
+`card-ripper.txt` with each rule's `rule-ripper-NAME.log`, its own
+`rule-ripper-NAME.test.log` and each launch's log beside them
 (`kept4-one-t1`, `kept4-launcher-t1`, `kept4-one-t2`, `kept4-launcher-t2`,
-`keyq-one-t1`, `keyq-launcher-t1`); the builds for them,
-`build-ripper-b1.txt` and `build-ripper-b3.txt`; the hand edits,
-`sweep/hand.tsv` with `sweep/results-hand.tsv` and `tests-ripper.log`; the
-pair and the tests without a device, under `rocky/`, `check-rocky-d24.txt`
-and `final-rocky-d24.txt` with `shacmp-rocky-rocm-base-d24.txt`,
-`shacmp-rocky-rocm-final-d24.txt`, `launcher-rocky-base-d24.txt`,
-`dev-rocky-set-d24.log` and `kinds-rocky-rocm-d24.log`; x86-64,
-`monster-chain.txt` with `shacmp-monster-x86-base-head.txt`,
-`cmdcmp-monster-x86-base-head.txt` and `kinds-monster-cuda-head.log`; the
+`keyq-one-t1`, `keyq-launcher-t1`, and at the merged tree `kept4-one-m1` and
+`keyq-one-m1`); the builds for them, `build-ripper-b1.txt`,
+`build-ripper-b3.txt` and `build-ripper-m1.txt`; the hand edits,
+`sweep/hand.tsv` with `sweep/results-hand.tsv` and, at the merged tree,
+`sweep/hand-m.tsv` with `sweep/results-hand-m.tsv`; the pair and the tests
+without a device at the merged tree, under `rocky/`, `m24-m24c.txt` with
+`shacmp-rocky-rocm-m3-m24c.txt`, `shacmp-rocky-rocm-a3-m24c.txt`,
+`launcher-rocky-m3-m24c.txt`, `dev-rocky-set-m24c.log` and
+`kinds-rocky-rocm-m24c.log`, and on unit 24b's head `check-rocky-d24.txt`
+and `final-rocky-d24.txt`; x86-64, `monster-chain.txt` with
+`shacmp-monster-x86-base-head.txt`, `cmdcmp-monster-x86-base-head.txt`,
+`kinds-monster-cuda-head.log` and `kinds-monster-cuda-merged.log`; the
 Jetson, `jetson-twins.txt` with a log a test.
 
 ### Unit 25: detector, mask, tracker
