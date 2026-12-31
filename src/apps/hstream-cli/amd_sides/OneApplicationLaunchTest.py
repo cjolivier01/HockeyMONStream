@@ -2310,6 +2310,29 @@ def main():
     refused_at_the_start(["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE",
                           "--encode-job=1"], game=running, **under)
     refused_at_the_start(job_of("ENCODE_FILE,ENCODE_FILE"), game=running, **under)
+    # Nor does a line's form that the application does not take change with the flag (unit 31h): a letter one
+    # of the two tables does not have, an option of the NVIDIA application's, the launcher's own benchmark, a
+    # question among the words and a line without its sources are each refused by the form's name, on the
+    # job's line as on the same line without the flag; and the flag's own word in a value's place is a value
+    # that begins with a dash.
+    managed_run = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"]
+    for more in (["-p", "playback.realtime=false"], ["-o", "playback.realtime=false"], ["-e", "URI-MULTIPLE"],
+                 ["-k", "ENCODE_FILE"], ["-x", "0"], ["-d", "graph.dot"], ["-i", "file:///a.mp4"],
+                 ["--gpu-id", "0"], ["--benchmark-stitching", "-t=5"], ["--version"]):
+        for line in ([*managed_run, "--encode-job", *more], [*managed_run, *more]):
+            expect(FORMS.named(line) is not None, f"{' '.join(line)}: the reading names a form of the line")
+            refused_at_the_start(line, game=running, **under)
+    for line in (["-g", "game", "--enable-sinks=ENCODE_FILE", "--encode-job"],
+                 [*managed_run, "--label", "--encode-job"]):
+        expect(FORMS.named(line) is not None, f"{' '.join(line)}: the reading names a form of the line")
+        refused_at_the_start(line, game=running, **under)
+    # A job's line that is a benchmark's without a time limit is a playback's line: the job's own refusal
+    # answers, where the same line without the flag is refused by the form of a benchmark without a limit.
+    for flag in ("--benchmark-detection", "--benchmark-stitching-only"):
+        job_refused([*managed_run, "--encode-job", flag], JOB_BENCHMARK % (flag, NEEDS_MORE[flag]),
+                    f"{flag} without a time limit, with the job's flag", running, **under)
+        expect(FORMS.named([*managed_run, flag]) is not None, f"{flag} without a limit: the reading names the form")
+        refused_at_the_start([*managed_run, flag], game=running, **under)
     # The refusals of the managed run a job's line is read as.
     for state, words, name in (
             ("state: running\ntelemetry_only: true\n", "Telemetry-only publication cannot start a video archive",

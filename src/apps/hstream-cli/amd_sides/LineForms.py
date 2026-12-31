@@ -7,6 +7,11 @@ words, what the two tables do not read alike, a line without its sources, a benc
 How the two tables take a long option is the start-up's to say (Startup.cpp, KindOf), and the three sets
 below say it again.
 
+The start-up comes to this reading for a line it reads no playback of. A line whose every word is a playback's
+is asked the playback's questions first, the job's among them (JobLaunch.h): a job's line that is a benchmark's
+is refused there by the job's name, with a time limit or without, and never reaches the form of a benchmark
+without one.
+
 This is that reading for the tests that launch a program. `read(words)` gives the options a line holds, or
 raises NotTaken with the form's name and what to write; `sentence(what, write)` is the line the start-up says
 for one. one_application_launch_test holds it to the built program: every line that test sees refused at the

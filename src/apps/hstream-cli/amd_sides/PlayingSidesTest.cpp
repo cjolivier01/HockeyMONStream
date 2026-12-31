@@ -10850,6 +10850,20 @@ void TheLinesRemainingForms(const fs::path& games) {
     opened(stitching, "the stitching benchmark of such a game, which gathers its cameras without a writer");
     not_taken(detection, "a detection benchmark" + no_record, play, "a detection benchmark of such a game");
     not_taken(scan, "a player scan" + no_record, play, "a player scan of such a game");
+    {
+      // A job of such a game goes on as its line without the flag does (unit 31g): a job is none of the
+      // lines that read saved cameras and prepare none, and the application finds the cameras again before
+      // any graph of the job.
+      const fs::path manifest = games.parent_path() / "cams-run.yaml";
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      const std::vector<std::string> managed{
+          "p", "-g", "cams", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"};
+      opened(managed, "a managed run into an archive, of a game whose cameras the application would find again");
+      opened(with(managed, {"--encode-job"}), "a job of such a game");
+      unsetenv("HSTREAM_JOB_MANIFEST");
+      fs::remove(manifest);
+    }
     Expect(Listing(cams) == listing, "the start-up made nothing of a game whose cameras it looked at");
 
     // WITH A RECORD THAT DESCRIBES THE LAUNCH the roles are kept.
@@ -10890,6 +10904,244 @@ void TheLinesRemainingForms(const fs::path& games) {
     fs::remove_all(cams);
   }
   WriteMaskedGame(game);
+}
+
+// A job's line with each of the line's remaining forms (units 31g and 31h): which answers, the form's
+// refusal or the job's own. A job's line is a line, so a form is asked of it as of the same line without the
+// flag, and answers in the same words:
+// - a form that makes the line no playback's (a word of the launcher's own or of the NVIDIA application's, a
+//   letter, a question among the words, what the two tables do not read alike, a line without its sources):
+//   the job's questions are asked of a playback's line alone;
+// - a form asked of the line's own words ahead of the job's (a configuration root, the scaled window);
+// - what the application would end the launch for itself, and the cropper's own maps, which are asked of the
+//   launch as it resolves, ahead of the job's questions of a game.
+// The job's own refusal answers where it is asked of the line's words and the form behind the launcher's
+// reading (the sink that discards beside archives, a benchmark without a time limit), where the start-up
+// sees a forced job calibrate (`-f`), and for the rink map's settings of the stitched-only job, which draws
+// the map on its archive. A job under the launcher's runner variable is played (TheExportedJob), and a job
+// of a game whose cameras the application would find again goes on as its line without the flag does
+// (TheLinesRemainingForms, the cameras).
+void TheJobsLineWithTheForms(const fs::path& games) {
+  for (const char* name :
+       {"HSTREAM_JOB_MANIFEST",
+        "HSTREAM_BATCH_PREVIEW_DIR",
+        "HSTREAM_CALIBRATION_PENDING",
+        "HSTREAM_CALIBRATION_INVALIDATION_ID",
+        "HSTREAM_AMD_PROGRAM_RUNNER",
+        "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR",
+        "HM_CONFIG_ROOT"})
+    unsetenv(name);
+  const fs::path game = games / "saved";
+  WriteMaskedGame(game);
+  const fs::path manifest = games.parent_path() / "job-forms-run.yaml";
+  std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+  setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+  const auto job = [](const std::string& sinks, std::vector<std::string> more = {}) {
+    std::vector<std::string> line{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks, "--encode-job"};
+    line.insert(line.end(), more.begin(), more.end());
+    return line;
+  };
+  // The stitched-only job as the exporter writes it, which chooses not to record.
+  const auto stitched_only = [&](std::vector<std::string> more = {}) {
+    more.insert(more.begin(), {"--stitching-calibration-only", "--options=hstream_ui.job.capture_telemetry=false"});
+    return job("ENCODE_STITCHED_FILE", more);
+  };
+  const auto without_the_flag = [](std::vector<std::string> line) {
+    line.erase(std::remove(line.begin(), line.end(), std::string("--encode-job")), line.end());
+    return line;
+  };
+  const std::string does_not_take = "The AMD application does not take ";
+  const auto opened = [&](const std::vector<std::string>& line, const std::string& why) {
+    std::optional<int> finished = 1;
+    Silent(why, [&] { finished = Start(line); });
+    Expect(!finished, why + ": the launch goes on");
+  };
+  // The form answers: the job's line is refused by a form's name, in the words the same line without the flag
+  // is refused in, and the game is as it was.
+  const auto the_forms = [&](const std::vector<std::string>& line, const std::string& why) {
+    const std::string before = Listing(game);
+    std::optional<int> with, without;
+    const std::string said = Says(why, [&] { with = Start(line); });
+    const std::string flagless = Says(why + ", without the flag", [&] { without = Start(without_the_flag(line)); });
+    Expect(with && *with == 78 && without && *without == 78, why + ": refused with 78, with the flag and without");
+    Expect(said.rfind(does_not_take, 0) == 0, why + ": by a form's name: " + said);
+    Expect(said == flagless, why + ": in the words of the same line without the flag: " + said + " and " + flagless);
+    Expect(Listing(game) == before, why + ": the game is as it was");
+  };
+  // The job's own refusal answers, where the same line without the flag is refused by the form's name.
+  const auto the_jobs = [&](const std::vector<std::string>& line, const std::string& words, const std::string& why) {
+    std::optional<int> with, without;
+    const std::string said = Says(why, [&] { with = Start(line); });
+    const std::string flagless = Says(why + ", without the flag", [&] { without = Start(without_the_flag(line)); });
+    Expect(with && *with == 78, why + ": refused with 78");
+    Expect(said == Refusal("hm::application::StartUp", words.c_str()), why + ": the job's own words: " + said);
+    Expect(
+        without && *without == 78 && flagless.rfind(does_not_take, 0) == 0,
+        why + ": and the same line without the flag by the form's name: " + flagless);
+  };
+  opened(job("ENCODE_FILE"), "a job of the game");
+  opened(stitched_only(), "the stitched-only job of the game");
+
+  // A FORM THAT MAKES THE LINE NO PLAYBACK'S: the form's name, with the flag as without.
+  for (const std::vector<std::string>& more : std::vector<std::vector<std::string>>{
+           {"--benchmark-stitching", "-t=5"},
+           {"--gpu-id", "0"},
+           {"--show-stitching=0.5"},
+           {"--headless-render-video"},
+           {"--int8-sample-count=64"},
+           {"--input-uri=file:///a.mp4"},
+           {"-o", "playback.realtime=false"},
+           {"-p", "playback.realtime=false"},
+           {"-e", "URI-MULTIPLE"},
+           {"-k", "ENCODE_FILE"},
+           {"-x", "0"},
+           {"-d", "graph.dot"},
+           {"-i", "file:///a.mp4"},
+           {"--version"},
+           {"--"},
+           {"word"},
+           {"-ft=0.25"},
+           {"--label", "-v"},
+           {"--force-reconfigure=1"},
+           {"--progress-ui-lines=02"},
+           {"-g", "saved"},
+           {"--enable-sinks=ENCODE_FILE"},
+           {"--enable-sources=URI-MULTIPLE"}}) {
+    std::string words;
+    for (const std::string& word : more)
+      words += " " + word;
+    the_forms(job("ENCODE_FILE", more), "a job's line with" + words);
+  }
+  the_forms({"p", "-g", "saved", "--enable-sinks=ENCODE_FILE", "--encode-job"}, "a job's line that names no sources");
+  // The flag's own word in two forms the tables do not read alike: given a value, and in a value's place.
+  for (const std::vector<std::string>& line : std::vector<std::vector<std::string>>{
+           {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE", "--encode-job=1"},
+           {"p",
+            "-g",
+            "saved",
+            "--enable-sources=URI-MULTIPLE",
+            "--enable-sinks=ENCODE_FILE",
+            "--label",
+            "--encode-job"}}) {
+    std::optional<int> finished;
+    const std::string why = "the job's flag as " + line.back();
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(said.rfind(does_not_take, 0) == 0 && said == RefusedAsALaunch(line), why + ": by the form's name: " + said);
+  }
+
+  // A FORM ASKED OF THE LINE'S OWN WORDS AHEAD OF THE JOB'S: the scaled window, and a configuration root.
+  the_forms(job("ENCODE_FILE", {"--show-scaled=0.5"}), "a job with the scaled window on Program's line");
+  the_forms(stitched_only({"--show-scaled=0.5"}), "the stitched-only job with the scaled window");
+  the_forms(job("ENCODE_FILE", {"--show-scaled=0"}), "a job with a window scaled to nought");
+  {
+    const auto bundled = hm::baseline_config::resolve_root();
+    Expect(bundled.ok(), "the configuration's directory is found");
+    if (bundled.ok()) {
+      const fs::path linked = games.parent_path() / "job-linked-configs";
+      fs::remove_all(linked);
+      fs::create_directories(linked);
+      for (const char* name : {"baseline.yaml", "ds_hockey_app_config.yaml"})
+        fs::create_symlink(*bundled / name, linked / name);
+      setenv("HM_CONFIG_ROOT", linked.c_str(), 1);
+      the_forms(job("ENCODE_FILE"), "a job under a configuration root that links the program's own structural file");
+      the_forms(stitched_only(), "the stitched-only job under such a root");
+      unsetenv("HM_CONFIG_ROOT");
+      fs::remove_all(linked);
+    }
+  }
+
+  // WHAT THE APPLICATION WOULD END THE LAUNCH FOR ITSELF, and the cropper's own maps: asked of the launch as
+  // it resolves, ahead of the job's questions of a game.
+  for (const std::vector<std::string>& more : std::vector<std::vector<std::string>>{
+           {"--options=pipeline.application.complete-configuration=0"},
+           {"--options=runtime.gpu_memory_profile=tiny"},
+           {"--options=pipeline.primary-gie.tiled-inference.enable=1", "--options=pipeline.primary-gie.batch-size=4"},
+           {"--options=runtime.video_converter=nvvideoconvert"},
+           {"--start-time=10", "--clip-end-time=5"},
+           {"--start-time=10", "--clip-end-time=20", "-t=5"},
+           {"--options=playback.realtime=1"},
+           {"--options=pipeline.tiled-display.enable=1"},
+           {"--options=pipeline.hmplaycropper.properties.no-crop=1"},
+           {"--options=pipeline.hmplaycropper.private-properties.output-width=1280"}}) {
+    std::string words;
+    for (const std::string& word : more)
+      words += " " + word;
+    the_forms(job("ENCODE_FILE", more), "a job with" + words);
+  }
+  // The stitched-only job, whose line without the flag the launcher's parser turns down: the form's name.
+  {
+    const std::string why = "the stitched-only job whose configuration is not completed";
+    const std::string before = Listing(game);
+    std::optional<int> finished;
+    const std::string said = Says(
+        why, [&] { finished = Start(stitched_only({"--options=pipeline.application.complete-configuration=0"})); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(
+        said.rfind(does_not_take + "a launch whose configuration is not completed", 0) == 0,
+        why + ": by the form's name: " + said);
+    Expect(Listing(game) == before, why + ": the game is as it was");
+  }
+
+  // THE JOB'S OWN REFUSAL ANSWERS.
+  const std::string publishes_nothing =
+      " needs a time limit and cannot run calibration, cleanup, scans, previews, pacing or publication";
+  // The sink that discards beside archives: a job's sinks are asked of the line's words, ahead of the
+  // launcher's reading, which the form is asked of.
+  the_jobs(
+      job("ENCODE_FILE,FAKE"),
+      "an encode job's line that names a sink that is no file encoder (FAKE): a job writes archives alone "
+      "(ENCODE_FILE, ENCODE_PROGRAM_4K_FILE, ENCODE_PROGRAM_MOBILE_FILE, ENCODE_STITCHED_FILE)",
+      "a job with the sink that discards beside its archive");
+  // A benchmark without a time limit: the job's line is a playback's, and is asked the job's questions.
+  the_jobs(
+      job("ENCODE_FILE", {"--benchmark-stitching-only"}),
+      "an encode job that is a benchmark (--encode-job with --benchmark-stitching-only): The stitching benchmark" +
+          publishes_nothing,
+      "a job that is the stitching benchmark without a time limit");
+  the_jobs(
+      job("ENCODE_FILE", {"--benchmark-detection"}),
+      "an encode job that is a benchmark (--encode-job with --benchmark-detection): The detection benchmark" +
+          publishes_nothing,
+      "a job that is the detection benchmark without a time limit");
+  // The forced calibration's letter, which the unit opens as a word of its own: a forced job calibrates, and
+  // is refused by the job's name as with the long word.
+  for (const char* forced : {"-f", "--force-reconfigure"}) {
+    for (const auto& line : {job("ENCODE_FILE", {forced}), stitched_only({forced})}) {
+      std::optional<int> finished;
+      const std::string why = std::string("a job with ") + forced +
+          (line[4].find("STITCHED") != std::string::npos ? ", the stitched-only job" : "");
+      const std::string said = Says(why, [&] { finished = Start(line); });
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(
+          said ==
+              Refusal(
+                  "hm::application::StartUp",
+                  "an encode job of a game that would be calibrated first: saved (--force-reconfigure): a job plays "
+                  "a saved calibration"),
+          why + ": " + said);
+    }
+  }
+  // The rink map's settings of the stitched-only job, which draws the map on its archive: the job's own
+  // question, in the resolver's words, ahead of the form of a line that is not Program's.
+  {
+    std::optional<int> finished;
+    const std::string why = "the stitched-only job with the map's pool frames its resolver does not take";
+    const std::string said =
+        Says(why, [&] { finished = Start(stitched_only({"--options=output.rink-map.pool-frames=1"})); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(
+        said ==
+            Refusal(
+                "hm::application::StartUp",
+                "a stitched-only job whose rink map's settings do not resolve: Invalid output.rink-map size, "
+                "position or pool-frames (2..32)"),
+        why + ": " + said);
+  }
+  WriteMaskedGame(game);
+  fs::remove(manifest);
+  unsetenv("HSTREAM_JOB_MANIFEST");
 }
 
 // The arithmetic the offsets are read back by is the configurator's own: the statement stands in its
@@ -11152,6 +11404,8 @@ int main(int argc, char** argv) {
   TheLinesRemainingForms(games);
   // The exported job's line (unit 31g), behind the lines it is read as.
   TheExportedJob(games);
+  // And a job's line with each of the line's remaining forms (units 31g and 31h).
+  TheJobsLineWithTheForms(games);
   // And after it: from here on the process is a detection benchmark's launch.
   TheDeviceRecordOfABenchmark(games, chapters);
   std::error_code ignored;
