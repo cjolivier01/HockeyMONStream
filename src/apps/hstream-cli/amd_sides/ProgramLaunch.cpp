@@ -295,8 +295,8 @@ std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramL
     // reading layout and saved corners at which the board is drawn, and so is a launch whose board has no
     // corners: the shared cropper asks for them at its first picture, and what such a launch would do there
     // is the start-up's own question (ScoreboardLaunchNotOpened). Asked here: the board's own camera, which
-    // stays refused on every line until the unit that plays it, and what the launcher's resolvers refuse of a
-    // scoreboard's settings, in the launcher's words.
+    // stays refused on every line of Program's until the unit that plays it, and what the launcher's
+    // resolvers refuse of a scoreboard's settings, in the launcher's words.
     const auto board = ReadScoreboardUse(launch);
     if (!board.ok())
       return refused(board.status());

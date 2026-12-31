@@ -1032,21 +1032,12 @@ def main():
                     "Program with the four zeros by an overlay, of a game whose own file has no corners", program,
                     **unserved)
     # What the configurator's mapping refuses of a scoreboard's settings for a board that is neither drawn nor
-    # read, where the AMD launcher asks nothing of them and plays: the two sizes, the scale, the position, the
-    # two flips and the corners' shape. The start-up does not ask them. Such a launch ends once the game is
-    # claimed, in order: the configurator's sentence, a failing status, the claim given back and the game as
-    # it was. One of the nine, by the built program: a scale that is not positive.
-    run = launch(*PROGRAM, hidden, "--options=rink.scoreboard.scoreboard_scale=-1", "--start-time=1", "-t=0.251",
-                 game=program)
-    name = "a hidden, unread board with a scale that is not positive"
-    said = run.err + run.out
-    expect(run.status not in (0, 78), f"{name}: ends with a failing status of its own, not {run.status}")
-    expect("Scoreboard scale must be finite and positive" in said,
-           f"{name}: the configurator's sentence: {said[-1500:]!r}")
-    expect("does not yet support" not in said, f"{name}: the start-up opened the launch: {said[:600]!r}")
-    left = [path for path in run.made if path.startswith("home/Videos") and not path.endswith(".lock")]
-    expect(left == [], f"{name}: the game is as it was, but for its locks' files: {left}")
-    expect(not any(path.endswith("game-operation.yaml") for path in run.made), f"{name}: no claim is left")
+    # read (the two sizes, the scale, the position, the two flips, the corners' shape) the start-up does not
+    # ask: such a launch goes on and ends once the game is claimed, in the configurator's sentence. No launch
+    # of it is made here: a launch that goes on comes first to the stage that looks for the models, before the
+    # claim, and in this test's empty home it would end there. The scoreboard's cases launch one on a device
+    # (`hidden_scale`), amd_playing_sides_test holds that the start-up opens the line, and
+    # amd_resolved_document_test the mapping's nine sentences.
     # The stitching benchmark plays a saved calibration and makes none. Of a game the start-up sees calibrate
     # its line is refused by the game's name before the game is claimed, with nothing made in the game; the
     # configurator's own refusal, behind the claim and before it writes, stands behind that for what the
@@ -1590,9 +1581,10 @@ def main():
                                      "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
                                      recorded), line=PROGRAM_OF)
 
-    # A scoreboard in use on Program's line: the board's own camera is refused on every line. Saved corners
-    # at which the board is drawn are played from unit 30d on: such a launch goes on and needs a device, and
-    # its rows are below, with a closed key beside the board. Four corners at nought are no scoreboard.
+    # A scoreboard in use on Program's line: the board's own camera is refused on every line of Program's.
+    # Saved corners at which the board is drawn are played from unit 30d on: such a launch goes on and needs
+    # a device, and its rows are below, with a closed key beside the board. Four corners at nought are no
+    # scoreboard.
     not_yet = "what the one application does not play yet: "
     program_refused(["--options=rink.scoreboard.camera.enabled=true"],
                     not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",

@@ -88,10 +88,12 @@ absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& conf
         configuration, size->width, size->height, hm::program::ScoreboardSizes::kSharedCropper, &*readings);
     if (!board.ok())
       return board.status();
-    // The four zeros by a layer: the configurator hands the cropper no corners for them, and the cropper
-    // then reads the game's own file. A game whose own file holds none is asked for them.
-    if (*board && (*board)->corners == hm::program::ScoreboardCorners::kSwitchedOff && !game_holds_corners)
-      use.unselected = true;
+    // What the cropper will find decides. The configurator hands it the launch's corners where they are four
+    // points that are not all nought. For a null and for the four zeros, whichever layer they are of, it
+    // hands none, and the cropper then reads the game's own file: four points there, the zeros among them,
+    // and nobody is asked; none there, and the cropper asks.
+    if (*board && (*board)->corners != hm::program::ScoreboardCorners::kSaved)
+      use.unselected = !game_holds_corners;
     return use;
   } catch (const std::exception& error) {
     // What the loader makes of a document it cannot read a key of.

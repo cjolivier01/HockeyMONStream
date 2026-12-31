@@ -575,6 +575,48 @@ void TheZerosByALayer() {
   // A line that retires the game's corners leaves its file without them.
   SaveCorners(kCorners);
   Expect(Use({kShown}, true, zeros) == "unselected", "and where a new alignment retires the game's corners");
+
+  // THE CONVERSE: a null by a layer above a game whose own file holds corners. The configurator takes the
+  // cropper's key out for a null as for the zeros, the cropper reads the game's own file, finds its four
+  // points and asks nobody: such a launch is played, with nobody to ask and under any bind host.
+  const fs::path none = tree.root / "no-corners.yaml";
+  Write(none, YAML::Load("rink: {scoreboard: {perspective_polygon: ~}}"));
+  SaveCorners(kCorners);
+  Expect(
+      Use({kShown}, false, none) == "",
+      "drawn, a null by an overlay over a game's corners: " + Use({kShown}, false, none));
+  Expect(
+      Use({kHidden, layout_option}, false, none) == "read ",
+      "read, a null by an overlay over a game's corners: " + Use({kHidden, layout_option}, false, none));
+  Expect(!amd::AsksAtTheFirstPicture(Resolved({kShown}, none), plays), "such a launch asks nobody");
+  for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+    Set(unattended, "1");
+    Expect(
+        !Whole({kShown, layout_option}, plays, none),
+        std::string("a layout with nobody to ask, a null by an overlay over a game's corners, is played: ") +
+            unattended + ": " + Text(Whole({kShown, layout_option}, plays, none)));
+    ClearEnvironment();
+  }
+  Set("HM_SCOREBOARD_BIND_HOST", "192.0.2.1");
+  Expect(
+      !Whole({kShown}, plays, none),
+      "a bind host the selector turns down, a null by an overlay over a game's corners, is played: " +
+          Text(Whole({kShown}, plays, none)));
+  ClearEnvironment();
+  // Over the game's own zeros the board is off, and over a game without corners the cropper asks.
+  SaveCorners(kZeros);
+  Expect(
+      Use({kShown}, false, none) == "",
+      "a null by an overlay over the game's zeros: " + Use({kShown}, false, none));
+  SaveCorners("~");
+  Expect(
+      Use({kShown}, false, none) == "unselected",
+      "a null by an overlay over a game without corners: " + Use({kShown}, false, none));
+  // And where a new alignment retires the game's corners the launch asks, whatever the overlay names.
+  SaveCorners(kCorners);
+  Expect(
+      Use({kShown}, true, none) == "unselected",
+      "a null by an overlay where a new alignment retires the corners");
   SaveCorners(kCorners);
 }
 

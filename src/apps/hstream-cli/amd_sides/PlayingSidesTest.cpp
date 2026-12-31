@@ -4917,7 +4917,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       unsetenv("HSTREAM_JOB_MANIFEST");
     }
     // A scoreboard in use: this game's four corners at nought are none. The board's own camera is refused
-    // on every line; saved corners at which the board is drawn are played (unit 30d).
+    // on every line of Program's; saved corners at which the board is drawn are played (unit 30d).
     const std::string not_yet = "what the one application does not play yet: ";
     refused_for(
         program_with("--options=rink.scoreboard.camera.enabled=true"),
@@ -7322,6 +7322,15 @@ void TheScoreboardsOtherDoors(const fs::path& games) {
   }
   opened(with(program, {hidden, "--options=rink.scoreboard.camera.enabled=false"}), "a switch that reads");
 
+  // WHAT THE CONFIGURATOR'S MAPPING REFUSES of a board that is neither drawn nor read (the two sizes, the
+  // scale, the position, the two flips, the corners' shape) the start-up does not ask: the launcher asks
+  // nothing of those settings there and plays, and the application's configurator ends such a launch in
+  // order once the game is claimed (amd_resolved_document_test holds its nine sentences; the scoreboard's
+  // case `hidden_scale` launches one).
+  opened(
+      with(program, {hidden, "--options=rink.scoreboard.scoreboard_scale=-1"}),
+      "a hidden, unread board with a scale that is not positive");
+
   // THE LAYOUT PREVIEW'S SIZE is read so where the layout's variable asks for a paused run's picture.
   {
     const std::string sized = "--options=rink.scoreboard.camera.preview_max_dimension=wide";
@@ -7395,6 +7404,37 @@ void TheScoreboardsOtherDoors(const fs::path& games) {
     setenv("HM_NO_SCOREBOARD", "1", 1);
     opened(with(overlaid, {read}), "the zeros by an overlay over the game's own zeros, with nobody to ask");
     unsetenv("HM_NO_SCOREBOARD");
+    Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "such a launch asks nobody");
+
+    // THE CONVERSE: A NULL BY A LAYER ABOVE A GAME WHOSE OWN FILE HOLDS CORNERS. The configurator takes the
+    // cropper's key out for a null as for the zeros, the cropper reads the game's own file, finds its four
+    // points and asks nobody: each of the three lines is played.
+    const fs::path none = games.parent_path() / "no-corners-by-an-overlay.yaml";
+    std::ofstream(none) << "rink:\n  scoreboard: {perspective_polygon: ~}\n";
+    const std::vector<std::string> nulled = with(program, {"--settings-overlay", none.string()});
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n" +
+            std::string(kMaskFrame) +
+            "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+      setenv(unattended, "1", 1);
+      opened(
+          with(nulled, {read}),
+          std::string("a null by an overlay over a game's corners, a layout and nobody to ask: ") + unattended);
+      unsetenv(unattended);
+      Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "such a launch asks nobody");
+    }
+    setenv("HM_SCOREBOARD_BIND_HOST", "192.0.2.1", 1);
+    opened(nulled, "a null by an overlay over a game's corners, under a bind host the selector turns down");
+    unsetenv("HM_SCOREBOARD_BIND_HOST");
     Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "such a launch asks nobody");
   }
   WriteMaskedGame(game);

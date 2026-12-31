@@ -44,7 +44,8 @@
 // claimed, for a launch that reads a board and for one the editor may give a layout: it is asked here first,
 // with the configurator's own two functions.
 //
-// The board's own camera stays refused on every line until the unit that plays it.
+// The board's own camera stays refused on every line of Program's until the unit that plays it; the
+// panorama's line, which draws and reads no board, is opened with the camera's switch on.
 // docs/gpu-backend-one-application-plan.md, unit 30d.
 namespace hm::application::amd {
 
@@ -59,11 +60,12 @@ struct ScoreboardUse {
   bool read = false;
   // The launch draws or reads a board, and its cropper finds no corners for it: the cropper asks at its
   // first picture. The configurator hands the cropper the corners the launch resolves where they are four
-  // points that are not all nought, the game's or a layer's. For anything else, the four zeros among it,
-  // it hands none, and a cropper without corners reads the game's own file at its first picture: four
-  // points there are drawn at, the four zeros there switch the board off, and a file with neither is asked
-  // for. So a launch asks where it resolves no corners, and where it resolves the four zeros by a layer that
-  // is not the game's own file, over a game whose own file holds none.
+  // points that are not all nought, the game's or a layer's. For anything else, a null and the four zeros
+  // among it, whichever layer it is of, it hands none, and a cropper without corners reads the game's own
+  // file at its first picture: four points there are drawn at, the four zeros there switch the board off,
+  // and a file with neither is asked for. So a launch asks where it resolves no four points that are not
+  // all nought and the game's own file holds none: a null by a layer over a game with corners asks nobody,
+  // and the zeros by a layer over a game without corners ask.
   bool unselected = false;
 };
 
