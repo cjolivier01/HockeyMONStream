@@ -110,7 +110,8 @@ into the repository.
 ## What is built
 
 One entry for each of the 34 units, one for unit 21b, a cut that was
-added after unit 21, one for unit 25c, which was added after unit 25 on
+added after unit 21, one for unit 24b, which was added after unit 24 on
+December 30, 2026, one for unit 25c, which was added after unit 25 on
 December 29, 2026, one for unit 26c, which was added after unit 26 on
 December 30, 2026, one for unit 28b, which was added after unit 28 on the
 same day, one for unit 29b, a unit that was added after unit 29,
@@ -379,6 +380,16 @@ hand.
   opens that launch for a game whose saved calibration is complete and
   refuses every other, a calibration among them. The four AMD scripts that
   stop a run by its input send `q`.
+
+- **Unit 24b** ([the chapters' lengths read
+  ahead](#unit-24b-the-chapters-lengths-read-ahead)) is built. On AMD the
+  sources' side has every chapter's length asked ahead of the application
+  (`amd_sides/ChapterLengthsAhead.*`): on a thread of its own, beside a
+  launch's first sources, by the paths the playback horizon asks them by.
+  The application's first progress call read them all on its main loop, and
+  a run of `hstream-cli-one` stood for a third to two thirds of a second
+  between two pairs, once a launch; where a seek came first, that seek
+  waited. It is no cut and has no seam.
 
 - **Unit 25** ([detector, mask, tracker](#unit-25-detector-mask-tracker))
   is built. `hstream-cli-one` plays Program of a saved game on AMD into the
@@ -1650,6 +1661,9 @@ again, which GStreamer's bin needs after a pause.
 Row 28b is of the same day, the day its unit was added:
 [unit 28](#unit-28-preview)'s channel left a sink in the stream that the
 launcher's output had ended.
+Row 24b is of December 30, 2026, the day its unit was added:
+[unit 24](#unit-24-sources)'s sources left the first ask of the chapters'
+lengths to the application, which makes it on its main loop.
 
 Rows 30a to 30d are of December 28, 2026: unit 30 became four units that
 day, each a pull request of its own, and its row of December 25 ("30.
@@ -1721,6 +1735,7 @@ whole on both Radeons are [unit 32](#unit-32-cutover)'s gate.
 | 22. The application links for AMD | `hstream-cli-one`, AMD-only and manual: the application's sources with AMD sides that refuse by name | Deliverables hash-equal, as for every unit from here | Builds on `rocky` with no NVIDIA SDK. `--version`, `--help`; each of the 58 options accepted or refused by name | 23 |
 | 23. Configuration | The configurator runs on AMD to its resolved document. The cleans stay the launcher's `CleanStitching`, behind the start-up call | The same | The configurator comparison against NVIDIA's document for the reference game, every difference named; the launcher's clean cases | 24 |
 | 24. Sources | The self-driving stereo source behind the source functions; a sink side for `FAKE`, because every processing instance adds a sink bin; the launcher's two records; the AMD test scripts send `q` where they sent `@quit` | The same | Stitched playback of a saved game into `FAKE` on both Radeons; bounded runs hold `ceil(length × rate)` pairs | 25 |
+| 24b. The chapters' lengths read ahead | The sources' side reads every chapter's length beside the launch's first sources, so that the progress callback's first line and a launch's first seek find them remembered | The same | The wait at the first progress line gone, by stamped launches on a Radeon; the cases by role | 32 |
 | 25. Detector, mask, tracker | The three bin builders and model preparation on AMD | The same | Program into `FAKE`; the 3,596 camera rectangles of the reference recording equal the launcher's | 26 |
 | 25b. The launcher's settings in model preparation | The one application asks the model cache as the launcher does, with the launch's VA display open, and takes the launcher's stitcher pool and workspace where no layer names them | The same | On both Radeons: a plain launch and a launch that calibrated both find the launcher's compiled detector; the reference minute's camera rectangles equal the launcher's to the bit with no entry copied; Program's rate no slower than the launcher's and its memory no more | 32 |
 | 25c. The converter's pass-through, completed | The HIP `dsxvideoconvert` takes caps that differ only in the fields it adds itself as no conversion | The same | A converter given such caps after a first negotiation passes pictures through, on both Radeons; the launcher's reference pair holds on both | 30 |
@@ -19983,10 +19998,12 @@ cannot be given to the application by an option and stay as they are: the
 stitcher's ten-bit output, which the application's bin sets for a stitched
 archive alone, and a playback record for each pair.
 
-Every run of the application also stands still once, between two pairs,
+Every run of the application also stood still once, between two pairs,
 where it prints its first playback record, some three seconds after its
 first pair: for 0.29 to 0.39 seconds on the RX 9060 XT and 0.19 to 0.32 on
-the 780M. No run of the launcher does at that place. What it rests on is the
+the 780M ([unit 24b](#unit-24b-the-chapters-lengths-read-ahead) takes that
+wait away on AMD). No run of the launcher does at that place. What it
+rests on is the
 records, for the gap and its place, and a reading of the shared file for its
 cause, not a trace: the application's performance callback asks every
 chapter's duration for the record's horizon (`PipelineApplication::perf_cb`,
@@ -20152,6 +20169,445 @@ which no source of the application reads, are with [unit
 31](#unit-31-the-rest-of-what-the-launcher-has) or the unit that gives each
 a graph. The launcher still ships and the desktop still starts it: the
 cutover is [unit 32](#unit-32-cutover).
+
+### Unit 24b: the chapters' lengths read ahead
+
+Built. It is not one of the plan's 34 units: it was added on December 30,
+2026, under a number that lets 25 to 34 keep theirs, and its row in
+[the order](#the-order) is of that day. It mends what
+[unit 24](#unit-24-sources)'s sources left to the application: the first
+ask of the recording's chapters' lengths, which the application made on its
+main loop while the stream waited. It is no cut and has no seam. Files, all
+of `src/apps/hstream-cli`: `amd_sides/ChapterLengthsAhead.h` and
+`ChapterLengthsAhead.cpp`, both new; `amd_sides/ChapterLengthsAheadTest.cpp`,
+new, with its rule in `BUILD.bazel` and the header's line in the list of the
+sides' headers there; two statements, an include and a paragraph of comment
+in `amd_sides/Sources.cpp`; and rows of `amd_sides/PlayingSidesTest.cpp`.
+
+**For NVIDIA nothing changes, and nothing was built for it.** The unit
+changes no line of the application's four shared files, of a seam's header,
+of `ChapterLengths.h` or `ChapterLengths.cpp`, or of a source only NVIDIA's
+build compiles. Each of the five C++ files it adds or changes is named by
+AMD-only rules alone, asked of the build tool for every file
+(`rdeps(//src/..., FILE, 1)`, which reads every branch of every `select`):
+`amd_sides/ChapterLengthsAhead.cpp` and `amd_sides/Sources.cpp` by three
+(the sides' library `amd_sides`, the capture program
+`configurator_guard_one` and `amd_sides_capture_test`),
+`amd_sides/ChapterLengthsAhead.h` by those three and by every test that
+takes the sides' headers, 52 rules in all,
+`amd_sides/ChapterLengthsAheadTest.cpp` by `amd_chapter_lengths_ahead_test`
+alone and `amd_sides/PlayingSidesTest.cpp` by `amd_playing_sides_test`
+alone. The package's
+build file changes in two places: one line more in the list of the sides'
+headers, which those rules alone read, and one rule more, the unit's test,
+of the kind `amd-only`. That rule names `PipelineApp.cpp` as the file its
+test reads; the file itself is as it was. So a CUDA build of `//...`
+compiles and links what it did, on x86-64 and on the Jetson, and no pair by
+hash was made for either.
+
+**For AMD the launcher keeps its bytes.** Under ROCm, master `576b9d4c3`
+from nothing and then the unit's commits in one output root with no cache,
+`//...`, the launcher's streaming program and the manual rules that link the
+sides: the AMD launcher's two programs, `hstream-cli` and
+`hstream-cli-streaming`, and the eight objects of their own sources are the
+same bytes. Of the base's 10,529 outputs 10,456 are the same bytes at the
+unit's last commit of sources, 73 differ and none is gone. The 73 are the
+sides' library (4 files), the objects of `Sources.cpp` in the four builds of
+the sides and of `PlayingSidesTest.cpp` with their dependency files (10),
+the licence check's stamps of the 51 rules that took the sides' headers
+before, and eight programs: `hstream-cli-one`, `configurator_guard_one` and
+six tests of the sides. 23 outputs of the build are new: the new source's
+objects in the four builds and the new test's five, each with its dependency
+file, and the new test's program with the four files its rule makes beside
+it. What changes is the one application, `hstream-cli-one`, which no package
+ships.
+
+**What was so.** The application's progress is a timer on its main loop,
+five seconds after a pipeline is made and every five seconds from then on
+(`perf_cb`). Its first call for a pipeline asks the playback horizon
+(`collect_progress_metrics`, `playback_horizon_ns`), which adds up every
+chapter of both cameras (`duration_for_source_ns`), and a chapter's length
+is read from its file, once a process since [unit
+29c](#unit-29c-the-seeks-horizon) (`ChapterLengths.h`). The callback holds
+two locks meanwhile, and the streaming thread's two callbacks, which run for
+every batch, wait for the first of them. So the first progress line of a
+launch stood between two pairs for as long as fourteen chapters take to
+open: on the Radeon RX 9060 XT's host, in four launches of [unit
+31e](#unit-31e-managed-runs-and-recordings-under-a-preview) whose output was
+read line by line, 341, 354, 582 and 568 ms between two pairs that are 27 ms
+apart at the median (those launches' logs, read again by this unit's
+reader). Where a launch's first seek came before its first progress line,
+that seek's admission asked the horizon first and read the chapters instead:
+by master's program a launch's first seek is 472 ms from its command to the
+stop of its sources, where the two behind it are 50 and 81 (the measure
+below). The AMD launcher has no such read: its horizon is its reader's,
+which has every chapter's header from its opening. A launch that asks a
+length before its pipeline has none either: a replay of a recording, a mask
+of a selected time, and a start-up that read the recording's length, where
+it spells a chapter's path as the application does: the start-up joins the
+game's directory and the saved name (`amd_sides/CalibrationLaunch.cpp`), the
+application decodes the configurator's entry, and a length is remembered
+under the path it was asked by, so where the two strings differ the thread
+opens that chapter once more, the open the first progress call made before.
+The plan
+has this wait where it was found, in [unit 24](#unit-24-sources)'s section
+and in [unit 29b](#unit-29b-stitched-playback-under-a-window)'s ("A gap at
+the first playback record"); each of the two sentences is put into the past
+there and points here, and nothing else of those sections changes.
+
+**What is built.** Where the sources' side makes sources
+(`create_multi_source_bin`'s `MakeSources`, `amd_sides/Sources.cpp`), it
+asks for the process's reading of the chapters' lengths
+(`amd_sides/ChapterLengthsAhead.h`): one thread (`common/RunAhead.h`) asks
+`hm::application::RecordedChapterLength` for every chapter of both cameras,
+so that the application's own ask, the progress's or a first seek's, finds
+each remembered and costs a look at its file. The application's lines are
+as they were, and so is every answer of theirs.
+
+- *The paths are the application's.* A length is remembered under the path
+  it was asked by, so a chapter asked by another spelling of its path would
+  be read for nothing. `ChapterPathsAsAsked` forms each as `PipelineApp.cpp`
+  does: for an enabled source of recorded files, the entries of its list,
+  split at `;`, with the blanks at an entry's two ends dropped and an entry
+  that is empty then left out, or the source's `uri` as it stands where the
+  list has no entry (`split_uri_list`, `duration_for_source_ns`); of each
+  entry that begins `file://`, the path `g_filename_from_uri` gives
+  (`file_uri_to_path`); and nothing behind the first entry that has no such
+  path, where the application's sum of the source ends. That is not how the
+  side names a chapter's file for its reader (`ChapterFile` in
+  `Sources.cpp`), which takes an entry's plain path where that names a file:
+  for an entry written with an escape the two are different strings.
+- *From the last chapter to the first.* `ChapterLengths` holds no lock while
+  a chapter is read, so the thread and the application can each be in a read
+  at once. But the read is OpenCV's (`hm::getVideoInfo`), and OpenCV's opens
+  take turns. A probe that opens the reference recording's fourteen chapters
+  as that reader does, six rounds on each host: on the Radeon 780M's host
+  (OpenCV 4.10.0) 110 to 160 ms on one thread, 89 to 103 ms split between
+  two threads, and 169 to 226 ms where two threads each open all fourteen;
+  on the Radeon RX 9060 XT's (OpenCV 4.6.0) 222 to 287 ms, 195 to 259 ms and
+  363 to 405 ms. Two threads are hardly faster than one, and two askers in
+  one order would each open every chapter the other opens, one behind the
+  other: up to twice the time the application's ask took alone. So the
+  thread asks from the last chapter of the last source to the first, and
+  the application, as before, from the first: where they do meet they share
+  the chapters between them. In the stamped launches they do not meet: the
+  application's first ask is the progress's first call, about five seconds
+  behind the sources' making, or a first seek that is sent, which needs a
+  pair, about three seconds behind it, and fourteen reads took 0.3 to 0.66 s
+  there. A seek that is in the launch's input needs no pair: the application
+  reads its input once its pipeline plays, 1.1 to 1.5 s behind the sources'
+  making in five of the six stamped launches, and takes the seek before the
+  first pair. No stamped launch is of that kind; the case `seek_at_launch`
+  is (below).
+- *One reading at a time, and none once one has run to its end.* What a
+  reading asked is remembered for the process, and a launch has one
+  recording. Every making of sources asks for the reading; a launch's first
+  begins it. A graph that is retired while the thread still reads ends the
+  reading at its release, and the next graph's sources begin it again, with
+  a look in place of a read for what the first one read. A seek's sources
+  ask too and begin none: the reading their pipeline's first sources began
+  stands, or one has run to its end.
+- *A reading belongs to the bin whose sources began it, and ends with
+  them.* `release_uri_playlist_generation_state` ends it for its bin: the
+  thread is asked to stop, which it does before its next chapter (a read is
+  not interrupted), and is waited for, behind the side's own release and
+  under no lock of the side. The application releases a bin's state at the
+  start of every `create_pipeline` as well, before the bin has sources;
+  that ends nothing.
+- *The process's end waits for the read under way.* A launch that a builder
+  behind the sources turns down ends with the reading standing: the
+  application leaves a pipeline that could not be made as it is, and
+  nothing releases the bin. So the process's reading is one of the
+  process's statics: where they are destroyed it asks its thread to stop
+  and waits for the read under way, and the thread is in no read while
+  what the process made before the reading goes. The wait is needed. A
+  probe whose thread opens captures while its process ends, with nothing
+  that waits for it, ended by a signal in 118 of 300 runs, and in 75 of
+  300 under the C library's setting that overwrites freed blocks
+  (`MALLOC_PERTURB_`; OpenCV 4.10.0); behind an object made
+  before the thread's first open, which asks the thread to stop and waits,
+  in none of 600. The lengths' own memory is never destroyed
+  (`ChapterLengths.cpp`); the reading must not be made so.
+
+**The rows.** Without a device.
+
+| What | What it holds | Its test |
+| --- | --- | --- |
+| The paths a source is asked by | 44 sources, each to the paths it is asked by: a list of one and of two; blanks at an entry's ends, a line's end among them, and inside an entry; empty entries and entries of blanks; an escaped blank, percent sign, semicolon and bytes; an entry that names a host; slashes kept; a plain path, another scheme, the scheme in capitals or with one slash, an escape that is none, an escaped slash and NUL, the scheme alone, each ending the source's paths where it stands; the `uri` where the list has no entry, not split and not trimmed; a list with an entry beside a `uri`; a source that is off, and each other kind of source; a pipeline's sources by their count | `amd_chapter_lengths_ahead_test` |
+| The application's own text | `split_uri_list`, `file_uri_to_path`, `duration_for_file_uri_ns` and `duration_for_source_ns` of `PipelineApp.cpp`, each whole and without its blanks, are the text the side was written against, and the loop of `playback_horizon_ns` asks each enabled source of recorded files by `duration_for_source_ns`, in that one place | `amd_chapter_lengths_ahead_test`, which is given the file |
+| A reading | Every path from the last to the first, whatever a chapter answers; then it is done, stands until its owner ends it, and nothing is begun again, for its owner or another; nothing is begun where no source has a path, and one source with a path is enough | `amd_chapter_lengths_ahead_test` |
+| An end between two chapters | The read under way is not interrupted, the end returns when it has ended and not before, no further chapter is asked, another owner's end is nothing, and the reading is not done: the next one asks from its beginning | `amd_chapter_lengths_ahead_test` |
+| A reading begun behind an end | It runs to its end while the ended one's thread is still in its read, and that thread asks nothing more | `amd_chapter_lengths_ahead_test` |
+| An object that goes while its thread reads | It goes when the read has ended, and the thread asks nothing more | `amd_chapter_lengths_ahead_test` |
+| Two askers at once | Over one `ChapterLengths`, with the thread held in its read of the last chapter: another asker reads the first chapter and has its answer, then reads the last one itself and has that answer; what either read is remembered behind it | `amd_chapter_lengths_ahead_test` |
+| A process that ends with its thread in a read | A copy of the test begins the process's own reading, of a pipe that nobody writes to, which the reader cannot open until it has a writer, and ends as a process does: it is still there half a second later, and ends by 0 once the pipe has had its writers. The copy keeps the reader to its first backend, by OpenCV's own switches, and ignores a write to a test that has given up | `amd_chapter_lengths_ahead_test` |
+| The sources' two calls | Before any other source of the process is made: a making that is refused begins no reading; the first sources begin it; with the right camera's entry written as a URI whose literal name is a file too and which decodes to a file no other entry names, the reading reads the three files the application asks, of both cameras, and not the file the side's reader takes; the application's asks then read nothing; the reading ends with the bin's sources; sources made once it has run to its end begin none | `amd_playing_sides_test` |
+
+**The measure.** On the Radeon RX 9060 XT, by stamped launches: every line a
+launch prints is given the time it was read at, and a pair is a frame
+record. Master's program and the unit's each played unit 31e's lines in one
+job of the card, on a private copy of the reference game, twenty seconds
+from second 60, then a stitched playback of forty and one launch that is
+given three seeks; the unit's program played the stitched playback once more
+in a job of its own. Waits of 0.1 to 0.5 s with nothing printed in them
+stand elsewhere in a launch on both sides, as they do in unit 31e's.
+
+| Launch | Master's program: the two pairs the first progress record stands between | The unit's |
+| --- | --- | --- |
+| Program into the sink that discards | 299 ms apart (pairs 51 and 52), the record at the wait's end | 32 ms (60 and 61) |
+| Program under a preview that is not paced | No reading: the first pair came behind the progress's first call, 5.66 s behind the pipeline's making | 35 ms (78 and 79) |
+| The preview fitted by the nearest pixel | Not played (unit 31e's launch: 582 ms) | 95 ms (61 and 62) |
+| The preview under GStreamer's scheduling log | Not played (unit 31e's launch: 568 ms) | 59 ms (73 and 74) |
+| A stitched playback into the sink that discards | 657 ms (53 and 54), the launch's longest wait; its next is 78 ms | 50 ms (115 and 116), in a second launch; the first has no reading, its first pair came behind the progress's first call |
+| The median between two pairs of a launch | 26 and 27 ms; 17 ms in the stitched playback | 27 to 29 ms; 17 ms |
+| A launch's first seek, sent after thirty pairs and before any progress record: from the command to the line that says the sources are being stopped | 472 ms; the two seeks behind it 50 and 81 ms | 62 ms; the two behind it 34 and 72 ms |
+
+What stays between the two pairs at the first progress record is 32 to 95 ms
+against a median of 27 to 29, and 50 ms against 17 in the stitched playback.
+By the code it is the call itself: fourteen looks, an open and a close of
+each chapter, and its lines; no log times the looks. No rate was read. The
+unit's program on the card is the build of the unit's two code commits; the
+commits behind them change tests, comment lines and documents, and the
+program is the same bytes at the last that changes a source (below).
+
+*What a first seek changes of the pairs.* In a launch without a seek no
+record and no pair changes: the stamped launches have the same frame records
+on both sides, 1,199 and 2,398. Behind a first seek that comes before the
+first progress record the sources stop about 0.4 s sooner, so fewer pairs of
+the old place come out and are counted: in the launch that is given seeks
+master's program says 99 pairs and the unit's 83, 61 against 46 of them
+before the second seek's command. That is the gain, seen from the pairs. The
+case `seek_then_quit` has it as well: its sources stop behind pair 31 where
+they stopped behind pair 32 to 65 in the launches kept of earlier units.
+
+*A first source stopped while it opens its chapters.* A seek that is in the
+launch's input is taken once the pipeline plays, and its admission no longer
+reads the chapters' lengths first: it reaches the stop of the sources 0.3 to
+0.66 s sooner, while the first source is still opening its chapters. That
+source's reader is then interrupted in a header's read, which its stop is
+made for, and libavformat says so on standard error: "error reading header",
+with "stream 1, contradictionary STSC and STCO" before it where the read was
+cut inside those tables. The seek is answered and the new place's pairs come
+as before. The case `seek_at_launch` was played by the application six times
+at the unit's head on the Radeon RX 9060 XT, once with the two other cases
+and five times by itself: it passes each time, the seek answered
+(`HSTREAM_SEEK status=ok`) and the run played to its end with its last
+record (46 pairs four times, 47 twice), no error of the graph and no claim
+left. The first line stands in all six, the second in five. The 46 logs of
+that case's launches by the application that earlier units kept have neither
+line.
+
+*A chapter the reader cannot open.* The reader says its line ("Error: Could
+not open video file") at every open that fails, nothing is remembered of a
+chapter that does not read, and the thread asks every path, also those
+behind the chapter that ends the application's sum: a launch with such
+chapters says that line once more for each, from the thread, where the
+reader's other backends are tried as they were on the main loop. No record
+changes.
+
+**The check, once.**
+
+- *Without a device*, under ROCm on the Radeon 780M's host, by the build
+  tool, in the output root the pair was made in. At the second of the unit's
+  two commits of code, whose program the card played, the package's test
+  rules that are not manual: 91 run and every one passes, and 46 are
+  NVIDIA's and are left out. At the last commit of sources, the unit's two
+  tests again: `amd_chapter_lengths_ahead_test` 124 checks,
+  `amd_playing_sides_test` 4,645. Between the two commits six files differ,
+  the unit's test's own object, dependency file and program and three
+  records of test runs: `hstream-cli-one`, the sides' library and every
+  other test's program are the same bytes, so the other 89 runs stand for
+  that commit. The one commit behind it changes these documents and two
+  comment lines over the test's rule in the package's build file.
+- *On the Radeon RX 9060 XT*, by the application, by the build tool as the
+  rule is written: `amd_seek_one_test` with the three cases of the seek's
+  that stop or seek before a first pair as its arguments, `quit_at_launch`,
+  `seek_then_quit` and `seek_at_launch`. It passes in 108 s: the three cases
+  are said, the game's saved state is the same 26 files by hash before and
+  after, no claim is left and no `MIOpen Error` line was printed. The
+  launcher's side of the three was not played: no source the launcher is
+  built from changes, and its two programs are the same bytes.
+- *The kinds* of the ROCm configuration:
+  `scripts/check_target_kinds.py rocm` finds no problem; of 1,562 rules a
+  ROCm build has 1,201 and leaves out 361 as NVIDIA's.
+
+**Single edits.** The shared tool makes 88 single edits of the unit's code,
+each one change of one place by rule: 85 of `ChapterLengthsAhead.cpp`, one
+of its header and two of the two calls in `Sources.cpp`. 41 were run, at
+`9b34bf498`, against
+the unit's two tests, chosen before any ran: some of every function (the
+paths 21, the object's going 2, `Begin` 6, `End` 6, the thread's loop 4, the
+two calls 2), without the five that only time ends. 34 fail a test, five of
+them by a test that does not end. Seven pass, the seven that were named
+before the run:
+
+- an entry's check for its end where its leading blanks go
+  (`!item.empty() &&`): an entry of blanks is then read one character past
+  its end, which is the list's `;` or its terminator and no blank;
+- an empty list and an empty `uri`, each taken as if it had a text
+  (`&& *source.uri_list`, `&& *source.uri`): an empty list has no entry and
+  an empty `uri` no path, either way;
+- the release of a path's text (`g_free`): a leak, which no test of the
+  package sees;
+- the wait in the object's going (`reading_ = std::future<void>();`): that
+  member is declared last, so it goes first of the members and waits there
+  as well;
+- what `End` clears of an ended reading (`stop_.reset();`,
+  `owner_ = nullptr;`): neither is read again, `Begin` writes both anew, and
+  an `End` behind it returns at the reading that no longer stands.
+
+Two rows were written before the run for edits that would have passed
+without them, a first source with a path where the last has none, and an end
+by nobody where nothing is begun or a reading has ended: both edits fail.
+One edit more was made by hand, at the last commit of sources: the process's
+reading made an object that is never destroyed, as the lengths' own memory
+is. It fails the test of the process's end; the tree without the edit passes
+both tests there in four workers, on the Radeon RX 9060 XT's host, inside
+the container that has no GPU.
+
+**The review's round.** Two commits of tests and comments, `adceb5905` and
+`819a2c23b`, a merge of master, and these documents' changes. The row of the
+sources' two calls gave the right camera an entry that decodes to the left
+camera's first chapter, so a reading of the first camera alone passed it;
+the entry now decodes to a file of its own, and the edit that asks the first
+camera alone fails the row ("the chapters of both cameras are read, each
+once: 2"). The unit's test is a medium test, since each of its waits is a
+minute at most. Its copy that reads a pipe went on, behind FFmpeg, to
+OpenCV's other backends, which start GStreamer with the caller's registry
+and look at the USB bus: the copy now keeps the reader to its first backend,
+by OpenCV's own switches, and it ignores a write to a test that has given up
+waiting, so that a failing run's own line tells what failed. The header's
+line names the one lock the streaming thread's callbacks wait for. No source
+of a program changes in the two commits: the header changes in a comment's
+words, its lines as many as before, and on the RX's host the build at
+`819a2c23b` gives, by hash, the `hstream-cli-one` and the launcher of the
+build at `969482e1e`, whose program played the six launches of
+`seek_at_launch`. The answer then merges the master that holds [unit
+31f](#unit-31f-the-player-scan), by hand. That unit's change of
+`amd_sides/Sources.cpp` is around this unit's two calls and in neither, and
+no line of the thread changes: a graph that plays counts its pairs and
+watches nothing as before, so those launches stand; the program of the
+merged tree is other bytes, by that unit's sources. A player scan's graph
+makes its sources as every graph does, so it begins the reading too. On the
+merged tree the unit's two tests pass on both hosts' OpenCV: by the build
+tool on the Radeon 780M's host (4.10.0), `amd_chapter_lengths_ahead_test`
+with 124 checks and `amd_playing_sides_test` with 4,961, among the package's
+device-free tests, of which 96 run and pass and 46 are NVIDIA's; and in four
+workers on the RX's (4.6.0), in a container that reaches no GPU, where the
+edit that asks the first camera alone and the one that makes the process's
+reading an object that is never destroyed each fail a test. The launcher's
+two programs and the eight objects of its own sources are the same bytes at
+the merge as at the master it holds. The build file is a file a CUDA build
+loads: the kinds of the CUDA configuration were checked on the x86-64 host
+at `969482e1e` and again at the merge, where the file holds both units'
+rules, with no problem (at the merge, of 1,570 rules a CUDA build has 1,309
+and leaves out 260 as AMD-only and one by a constraint of its own). A second
+merge takes the master that holds [unit
+31d](#unit-31d-both-lifecycle-lists), which changes no source of a program:
+`AGENTS.md`'s paragraph met again and is master's with this unit's
+insertion, and the build file merged by itself. At that merge the launcher's
+ten files are again the same bytes as at the master it holds, the package's
+device-free tests pass by the build tool on the 780M's host (97 run and
+pass, 46 are NVIDIA's), and the kinds of both configurations have no problem
+(of 1,575 rules a CUDA build has 1,310 and leaves out 264 as AMD-only and
+one by a constraint of its own).
+
+**What no check holds.**
+
+- *That the thread and the application do not meet at a launch.* In every
+  launch that was stamped the reading has seconds: fourteen reads took 0.3
+  to 0.66 s on this card's host, and the application's first ask is the
+  progress's first call, 5.1 to 5.45 s behind the pipeline's making, or a
+  first seek that is sent, which needs a pair; a seek in the launch's input
+  is taken once the pipeline plays. On a host whose reads take seconds they
+  meet. What they do then is held with two askers of one `ChapterLengths`,
+  and OpenCV's own turns by the probe's times alone.
+- *The gain.* No test of the repository reads a wait between two pairs: the
+  stamped launches were made once, on one card.
+- *A later application.* `amd_chapter_lengths_ahead_test` holds the text of
+  the four functions that form a path and of the horizon's loop over the
+  sources. A new asker of a length by another spelling of a path, or a
+  change of what `ChapterLengths` keeps a length under, passes it.
+- *The process's end on a recording.* The test ends a process whose thread
+  is in the open of a pipe. Where the thread's read is the process's first
+  open of a capture, OpenCV makes two objects of its own in it (two
+  registrations of a destructor from its library, by the debugger, on
+  OpenCV 4.10.0), behind
+  the unit's object: they are destroyed before the unit's object asks the
+  stop, and a read that began in that instant would meet them destroyed. A
+  probe that puts 60 ms into that instant began 504 opens there, on both
+  hosts' OpenCV (4.6.0 and 4.10.0), 247 of them under the C library's
+  setting that overwrites freed blocks (`MALLOC_PERTURB_`): every one
+  opened, and no run ended otherwise than by 0. That setting does not reach
+  a small block that the freeing thread's cache takes, so a late open may
+  have read OpenCV's two objects as they were left: the probe shows such an
+  open harmless on memory that still holds what was freed, not on memory
+  another use has taken. A
+  launch that writes an archive at an automatic bitrate has opened its
+  chapters in the configurator before any source is made, and has those two
+  objects before the unit's.
+- *What the test's copy starts.* The copy of
+  `amd_chapter_lengths_ahead_test` that reads a pipe keeps OpenCV to its first
+  backend by six switches of OpenCV's own, set before the reading begins. By a
+  trace of the test's opens and program starts on both hosts' OpenCV (4.6.0,
+  inside a container that reaches no GPU, and 4.10.0), the copy's reader opens
+  the pipe twice, the look at the file and FFmpeg's try, and the test starts
+  no program and opens neither GStreamer's registry nor one of its plugins, a
+  camera driver or the USB bus. No test reads what the copy starts. OpenCV on
+  both hosts lists one more backend for a file, Intel's Media SDK, which the
+  six switches do not name and which opened the pipe in neither trace: on a
+  host where it can be loaded the reader would go on to it behind the pipe, as
+  it would to any backend those switches do not name. On the RX's host the
+  test and its copy also look for the HIP runtime's device files as they end
+  (`/dev/kfd` and the accelerator's nodes): the runtime that the sides'
+  library links does that, and no case of the test; on the 780M's host the
+  trace has no such open.
+- *A stop inside the first source's open.* Six launches of one case on one
+  card show that such a stop is taken well there; they do not show it on the
+  Radeon 780M, under a preview or with an archive's outputs, or for a stop
+  that lands at another place of the open than a header's read. What a stop
+  finds there is the source's own interrupt, unit 24's, which this unit does
+  not change; the unit only makes a launch reach it.
+- *A leak.* The single edit that drops the release of a path's text passes:
+  no test of the package runs under a sanitizer.
+- *NVIDIA.* Nothing was built and no test was run.
+
+**Left as it is.** The progress forgets its horizon at every replacement of
+the sources and asks it again at its next call, under both locks: fourteen
+looks, an open and a close of each chapter, at every seek. A seek asks the
+horizon where it is admitted and where it completes, on the main loop. And
+the configurator opens every chapter up to three times where a launch that
+writes an archive is configured, for its bitrates and for the mobile copy's
+frame rate. Each is a shared line, and none is changed here. NVIDIA's
+application makes the same first ask on its main loop, since the callback
+is the shared file's: this unit is AMD's side and leaves it there.
+
+**Where the row says less.** [The row](#the-order) has the reading "beside
+the launch's first sources". It is begun there. Sources that are made later
+begin it again where the reading before them was ended before its last
+chapter, which the row does not say. The row's "gone" is the read: 32 to
+95 ms still stand between the two pairs at the first progress record,
+against 27 to 29 at the median, which is the call's own looks and lines.
+The row's measure for NVIDIA, "The same", is the sentence above: no pair by
+hash was made.
+
+**The logs.** The stamped launches, `runs/before-t1/`, `runs/after-t1/` and
+`runs/after2-t1/`, each with its reading `measure.log`; the card's jobs,
+`card-ripper.txt`, with a hold's `amd-ripper-NAME.log`; the cases,
+`rule-ripper-cases-t1.log` with the rule's own
+`rule-ripper-cases-t1.test.log`; the pair, `snap-rocky-rocm-base.log` and
+`snap-rocky-rocm-final.log` with `shacmp-rocky-rocm-base-final.txt`,
+`shacmp-rocky-rocm-head-final.txt` and `launcher-rocky-base-final.txt`; the
+tests without a device, `dev-rocky-set-head.log` and
+`final-rocky-final.txt`; the kinds, `kinds-rocky-rocm-final.log`; the rules
+that name each file, `names-ripper-final.txt`; the single edits, under
+`sweep/`, the list `mutants.tsv`, the 41 that were chosen `chosen.txt`,
+their results `results.tsv`, the edit by hand `hand.tsv` with
+`results-hand.tsv`, and the runs' own `sweep-ripper.log`,
+`sweep-summary.txt` and `tests-ripper.log`; the probes,
+`probe-opens-rocky.txt`, `probe-opens-ripper.txt`, `probe-exit-rocky.txt`,
+`probe-exit-widen-rocky.txt`, `probe-exit-widen-ripper.txt`,
+`probe-fifo-rocky.txt` and `probe-fifo-ripper.txt`.
 
 ### Unit 25: detector, mask, tracker
 
@@ -28942,8 +29398,10 @@ settings' and the sound's rows hold without a device.
 
 **A gap at the first playback record.** [Unit
 25](#unit-25-detector-mask-tracker)'s section has it for the sink that
-discards: a run of the application stands still once, between two pairs,
-where it prints its first playback record, because the application's
+discards: a run of the application stood still once, between two pairs,
+where it prints its first playback record
+([unit 24b](#unit-24b-the-chapters-lengths-read-ahead) takes that wait
+away on AMD), because the application's
 performance callback asks every chapter's length for the record's horizon
 under the lock each picture's probe takes (`PipelineApplication::perf_cb`,
 `playback_horizon_ns`; the shared file's, NVIDIA's application does the
