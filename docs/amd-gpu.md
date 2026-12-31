@@ -2731,7 +2731,12 @@ be the settings' numbers; and for a game whose cameras are saved where two
 of the calibration's frames are in the recording: the reference pair,
 whether its time is counted from the recording's end or from its beginning
 (with the launch's start, for a reference at the beginning), and the frame
-of a rink mask of a selected time.
+of a rink mask of a selected time. For a reference counted from the
+beginning and for the mask's frame the chapters' lengths are read only as
+far as the place needs them (`amd_sides/RecordingLength.*`,
+[unit 30j](gpu-backend-one-application-plan.md#unit-30j-the-recordings-length-as-far-as-it-decides)):
+the place is inside once the chapters read so far, from each camera's first
+on, pass it by a second, and every chapter is read only where they do not.
 Each refusal ends the launch with status 78 and leaves the game as it was.
 
 No solve is opened that a changed choice asks for, but on a forced line. A

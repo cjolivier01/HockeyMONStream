@@ -129,6 +129,7 @@ unit 31f, the player scan, which was cut from unit 31c on December 30, 2026.
 Unit 25d, whose row was added on December 30, 2026, has one as well.
 Units 31g, the exported job, 31i and 31j, whose rows were added on December
 31, 2026, have one each.
+Unit 30j, whose row was added on the same day, has one as well.
 This list says which units are built, and nothing
 else is kept up to date with them: `AGENTS.md`,
 [the parity design](gpu-backend-parity-design.md) and
@@ -650,6 +651,16 @@ hand.
 
 - **Unit 30i** ([the desktop's line that
   calibrates](#unit-30i-the-desktops-line-that-calibrates)) is not built.
+- **Unit 30j** ([the recording's length, as far as it
+  decides](#unit-30j-the-recordings-length-as-far-as-it-decides)) is built.
+  On AMD the start-up asks, before a game is claimed, whether a
+  calibration's reference frame or the frame of a rink mask of a selected
+  time lies inside the saved recording, and read every chapter of both
+  cameras for it. It now reads as many chapters as the place needs
+  (`amd_sides/RecordingLength.*`): the place is inside once the chapters
+  read so far pass it by a second, and every chapter is read only where
+  they do not, so that a refusal has the test and the words it had. It is
+  no cut and has no seam.
 
 - **Unit 31a** ([recordings](#unit-31a-recordings)) is built. On AMD
   `hstream-cli-one` replays a recording's detections or tracks, plans its
@@ -1919,6 +1930,7 @@ behind a play by both roles.
 | 30g. The view edit | A saved request; a view's choice that a layer changed; a review that is left pending | The same | The saved-view edits | 30h |
 | 30h. The desktop's line that plays | The main window's keys on a line that plays | The same | The desktop's line as a case, by role | 30i |
 | 30i. The desktop's line that calibrates | The main window's keys on a line that calibrates; a solve from a saved frame plan without its retained frames, which is the Stitching Experiments dialog's own first solve of a Players candidate | The same | The desktop's calibration commands as a case | 31 |
+| 30j. The start-up reads the recording's length as far as it decides | On a line that calibrates a saved game the start-up asked every chapter of both cameras for its length before the claim, to tell whether the reference frame or a timed mask's frame lies inside the recording; it asks as many chapters as the place needs | The same | The count of chapters the start-up reads, held by rows; every refusal in the words it had | 32 |
 | 31a. Recordings | A recording's detections or tracks replayed; the look-ahead camera's plan; a managed run for the telemetry alone | The same | The telemetry, replay and look-ahead cases by role on both Radeons; the managed telemetry test by role | 31d |
 | 31e. Managed runs and recordings under a preview | Under a preview: a managed run into archives; a managed run for the telemetry alone; a recording the launch makes; a recording's replay, and a camera planned over it; a camera framed by the rink map, a detector that passes frames by, the rink map on an archive, and an archive at the launcher's bitrate key | The same | Their cases by role on both Radeons, the four settings' among them; the managed telemetry test's run under a window's sink by the one application | 31d |
 | 31b. The rink map, rink framing, the detector's interval | The rink map on an archive; a camera framed by the rink map; a detector that passes frames by; the launcher's bitrate key | The same | Their cases by role; the archives against the launcher's | 31d |
@@ -35856,6 +35868,188 @@ the window's but for the four things the cases' lines leave out.
 ### Unit 30i: the desktop's line that calibrates
 
 Not built. Its row is in [the order](#the-order).
+
+### Unit 30j: the recording's length, as far as it decides
+
+Built. It is not one of the plan's 34 units: its row in
+[the order](#the-order) was added on December 31, 2026, from a reading of
+what the start-up opens before a game is claimed. It is no cut and has no
+seam. Files, all of `src/apps/hstream-cli`: `amd_sides/RecordingLength.h`
+and `RecordingLength.cpp`, both new; `amd_sides/RecordingLengthTest.cpp`,
+new, with its rule in `BUILD.bazel` and the header's line in the list of
+the sides' headers there; the one question of
+`amd_sides/CalibrationLaunch.cpp` that opens a recording, with its account
+in `amd_sides/CalibrationLaunch.h`; and rows of
+`amd_sides/CalibrationLaunchTest.cpp`. The runs told here are of
+`4bc1395a0`, the unit merged with the master that holds
+[unit 31g](#unit-31g-the-exported-job), but the single edits, which are of
+`4171eeda8`, the unit merged with the master before it. The branch's
+commits behind `4bc1395a0` take a master that changes documents alone and
+add the unit's own documents.
+
+**For NVIDIA nothing changes, and nothing was built for it.** The unit
+changes no line of the application's four shared files, of a seam's header,
+of `ChapterLengths.h` or `ChapterLengths.cpp`, or of a source only NVIDIA's
+build compiles. Each of the six C++ files it adds or changes is named by
+AMD-only rules alone, asked of the build tool for every file
+(`rdeps(//src/..., FILE, 1)`, which reads every branch of every `select`),
+with one exception: `amd_sides/CalibrationLaunch.h` is also read, as text,
+by the portable `amd_window_line_statements_test`, which takes the two
+tables' lines from it; the unit changes a comment of that header and no
+line of a table, and that test passes by the build tool under the CUDA
+build and by `python3` on the Jetson (`logs/monster-portable-j2.txt`,
+`logs/jetson-portable-j2.txt`). The package's build file changes in two
+places: one line more in the list of the sides' headers, which AMD-only
+rules alone read, and one rule more, the unit's test, of the kind
+`amd-only`. The kinds under CUDA exit 0 (1,602 rules, of which a CUDA build
+has 1,316 and leaves out 285 as AMD-only and one by a constraint of its
+own; `logs/monster-kinds-j2.txt`).
+
+**The launcher keeps its bytes.** Built under ROCm on the Radeon RX 9060
+XT's host at master and at the unit merged with it, the AMD launcher's ten
+files (`hstream-cli`, `hstream-cli-streaming` and the objects of their own
+four sources) are the same bytes (`logs/ripper-launcher-pair-j2.txt`).
+The kinds under ROCm exit 0 (1,602 rules, of which a ROCm build has 1,241
+and leaves out 361 as NVIDIA-only; `logs/kinds-ripper-rocm-j2.log`).
+
+**What was so.** On a line the start-up sees calibrate a saved game it
+asks, before the game is claimed, whether the calibration's reference
+frame and the frame of a rink mask of a selected time lie inside the
+recording (`CalibrationFrameOutsideRecording`, from
+[unit 30a](#unit-30a-calibration-the-stages)): a launch whose frame is
+outside ends in the application once the game is claimed and partly
+calibrated, and the start-up refuses it first. What decides is the cameras'
+common length behind their offsets, the least over the cameras of a
+camera's chapters' lengths less its offset. The question read that number
+whole: every chapter of both cameras, one open of a container each, with
+the application's own reader. The reference game has fourteen chapters.
+
+**The rule.** No place needs the number. A place counted from the
+beginning is inside once the length passes it, and a time counted from the
+end once the length reaches its size. The chapters read so far give a bound
+from below: a camera's first chapters, less its offset, are no more than
+all of its chapters less its offset, and the least of the cameras' bounds
+is no more than the common length. `RecordingLength` reads one chapter more
+at a time, of the camera that holds the bound back, the lower camera first
+where two are level, and answers "inside" as soon as the bound passes the
+place by a second. Where it does not, because a camera has no chapter left
+or a chapter does not read, every chapter is read and the place is answered
+from the whole length as before: the same reader, the same sum in the same
+order, so a refusal has the test it had and names the length it named. A
+chapter is asked of the reader once for a launch's questions, and the
+application's later ask of every chapter finds what was read here
+remembered ([unit 29c](#unit-29c-the-seeks-horizon)'s `ChapterLengths`).
+
+A reference counted from the beginning and a mask's time counted from
+either end get the bound. A reference counted from the end keeps its own
+reader: its place is taken from the containers' window
+(`CameraRecordingWindowAt`), whose number is not the frames' sum, so a bound
+of that sum is not a bound of it.
+
+**What changes.** Fewer chapters are opened before the claim, and one
+answer of the question: where the first chapters decide, a later chapter is
+not opened, and one that would not read is not met. The question then
+says that the place is inside, where it said nothing before. Neither is a
+refusal, and the application says what it says of such a chapter once the
+game is claimed. No refusal's test or words change.
+
+**Looked at, and not built.** Two more things were weighed for this row,
+each by a traced launch of the unedited programs with no device, once on
+each Radeon's host (every `execve`, `openat` and `read` with its time; the
+counts are exact, and the times are of a traced program on a host that
+builds beside it). *One launch's files read once*: the start-up opens the
+account's file and the game's settings twice and the baseline twice. The
+repeated reads came to 10 to 15 ms of a launch on either host, and nothing
+was changed for them. *The rest of the chapters read ahead*, on a thread
+begun behind the start-up, so that the application's own ask of every
+chapter found them remembered: the application's sweep of the reference
+game's fourteen chapters took 96 to 199 ms on the RX 9060 XT's host under
+the trace and 41 to 45 ms on the Radeon 780M's, and it is on the
+application's own thread before a pipeline on one kind of line alone, a
+launch whose first pipeline is a timed mask's pass. On every other
+calibrating line the first sources are the solve's,
+[unit 24b](#unit-24b-the-chapters-lengths-read-ahead)'s reading begins
+beside them, and the mask's pass finds every length remembered; on a line
+that plays the start-up reads no chapter at all. A tenth to a fifth of a
+second of a launch that makes a mask in tens of seconds is below what two
+timed launches differ by, and it does not pay for a thread before the
+claim. The same traces show what the start-up cannot change: every launch
+executes the program twice, and on the RX 9060 XT's host the runtime's
+selection reads the SDK's MIGraphX core, 78 MB, whole in each execution,
+0.28 to 0.40 s each under the trace, by the launcher alike; on the 780M's
+host no core is read.
+
+**The measure is the count.** How many chapters the start-up opens before
+the claim is exact, and rows hold it by the application's own counter of
+its reader's opens (`RecordedChapterReads`). On a game made for the test,
+three chapters of three seconds for one camera and two for the other: a
+reference a tenth of a second in reads the first chapter of each camera,
+two of five; asked again, none; the baseline's mask, a second before the
+end, none more; a reference four seconds in, the two second chapters and
+not the third; a reference within a second of the end, the last chapter,
+and the whole length answers; a reference past the end and a mask before
+the beginning are refused in the words they had, with the whole length in
+them, and read nothing more. With a later chapter that is no recording, a
+place the first chapters decide reads nothing of it, and a place that needs
+it says nothing, as before, and asks the reader for it each time.
+
+On the reference game, fourteen chapters, a launch that makes its timed
+mask (Program's line into the sink that discards, on a copy of the game
+without its rink mask's file), traced with no device in reach, opens
+fourteen chapters before the diagnostics' first file by master's program
+and two by the unit's, the first chapter of each camera
+(`logs/count-ripper-j2-base.txt`, `logs/count-ripper-j2-head.txt`). The same
+two counts were read one merge earlier, at `4171eeda8` and at the master it
+holds (`logs/count-ripper-c3-base.txt`, `logs/count-ripper-c3-head.txt`).
+
+No time is claimed. No case's line changes, so no case was played and no
+launch of the unit's program was made on a device. What the start-up's own
+record (`HSTREAM_TIMING scope=startup step=process`) said of calibrating
+lines before the unit stands in
+[unit 30a](#unit-30a-calibration-the-stages)'s and
+[unit 30c](#unit-30c-a-turned-output)'s sections, from their launches, and
+nothing of this unit's stands beside it.
+
+**The tests.** `amd_recording_length_test` (7,922 checks) holds the
+class over a reader that counts: which chapters a need is answered from
+and in which order, where the bound decides and where it does not, a
+chapter that does not read, an offset past a camera's chapters, a sum that
+does not fit, the whole length as the application's own sum gives it, and a
+thousand recordings made from a fixed seed, each held to that sum.
+`amd_calibration_launch_test` (4,562 checks) holds the question
+through the start-up's own reading of a launch: the rows above, beside the
+rows it had, which are of a recording of a fifth of a second and read every
+chapter as before. The build tool's query names fifty-seven test rules of
+the package, not manual and not NVIDIA's, that depend on a file the unit
+changes, these two among them. Each was run by hand, as the build tool
+starts it, in a container that reaches no GPU: all fifty-seven exit 0
+(`logs/ripper-set-j2.txt`; the list is `logs/ripper-set-j2.rules.txt`).
+
+**Single edits.** Thirty-five, made by hand at `4171eeda8`, each built
+under ROCm and run in a container that reaches no GPU. Behind that commit
+the masters merged change one comment of `amd_sides/CalibrationLaunch.cpp`,
+in another function than the question, and no line of
+`amd_sides/RecordingLength.cpp` or of the two tests' sources, so the edits
+were not made again. Twenty are of `amd_sides/RecordingLength.cpp`,
+nineteen of the class against `amd_recording_length_test` and one of its
+reader against `amd_calibration_launch_test`, and fifteen of the wiring,
+against `amd_calibration_launch_test`. Thirty-four fail a test. One passes every
+test, and no row can tell it: the reader taking a chapter without frames
+for one that has a length. Such a chapter's length comes out as nought, and
+the reader's next statement refuses a length that is not above nought;
+both are the application's statements, written a second time
+(`sweep/hand-results.tsv`; the list is `tools/hand-edits87.py`).
+
+**What no check holds.**
+
+- *A chapter that stops reading between two launches' questions.* A chapter
+  is asked of the reader once for a launch; the application's own memory of
+  a chapter's length follows the file's identity
+  ([unit 29c](#unit-29c-the-seeks-horizon)), and is not this unit's.
+- *A reference counted from the end.* It reads every chapter by the
+  containers' window, as before; the unit changes nothing of it.
+- *A time.* The count is the measure. What a chapter's open costs is in the
+  traces told above, of a traced program.
 
 ### Unit 31: the rest of what the launcher has
 
