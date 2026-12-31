@@ -845,8 +845,12 @@ and cleanup pass; capture and candidate-only reports remain explicitly partial.
 
 The browser counterpart is HockeyMOMWeb's
 `tests/test_webapp_stream_native_manual_matches_browser.py`. Its `failed` route
-uses Prepare manual calibration on an immutable failed native run; this differs
-from the desktop Add candidate → failure → Inspect/Edit entry route. Use the
+follows the desktop's entry route
+(https://github.com/cjolivier01/HockeyMONWeb/pull/360): it adds one candidate,
+starts the batch, waits for its genuine failure, inspects the failed row and
+prepares an editable copy (Add candidate → failure → Inspect → Prepare editable
+copy…). The page has no picker of failed runs. That route is written from the
+sources and has not been run on hardware. Use the
 same frozen native products, full configuration root, camera bytes/order,
 synchronization, sampling time and pair count. Compare the ordered original PNG
 hashes and source times before sharing reviewed coordinates. Hash differences
@@ -854,6 +858,102 @@ require separate review; filenames or path-based source identities do not prove
 that captured pixels match. The browser test can compare this directory directly
 with `HM_STREAM_MANUAL_QT_EVIDENCE`; retain the common frozen-build provenance
 alongside both reports.
+
+### Words the web contract carries
+
+The generated web contract carries this dialog's sentences, as
+`stitching_experiment_text`: the status line's sentences and refusals, the
+candidate table's cell words and their help, the questions before a removal, a
+discard and a close, the frames window's title and edit button, the match
+editor's status line and image errors, the Workflow tab's sentences and stage
+names, what the main window answers to the Stitching experiments button and
+logs for the dialog, and the camera group's tab names, status texts and notes.
+No page of the browser reads the new keys yet: HockeyMONWeb's requests that
+follow this one make its dialog say them. Until then a sentence reworded
+here changes the contract, and what the browser shows stays as it is.
+
+`scripts/sync_stream_contract.py` reads each sentence from the statement that
+says it, together with the test written in that statement, and stops when the
+statement moves or its test changes. Reword a sentence in the source and
+regenerate the contract; when a rule changes, change the generator's form in
+the same change. A value's place is written `{}`: `%1`, `%2`… have to stand
+in the order they are given, and a sentence put together around a value is
+joined as its statement writes it.
+
+A sentence said through `show_status` is named `refusal` where the call passes
+the error flag and `status` where it does not, and changing the flag stops the
+generator. The refusals of Add's four fields are written by the field readers
+and shown by one call; the generator holds that call for its flag, and
+`show_status` for its two colours. The line's first text (`status.idle`) is
+the label's own: no call says it, and the label has no colour of its own
+until the first message.
+
+The fixed label, help or name of a control that has an object name goes to the
+contract's sections for such words, under that name, from the same readers:
+the camera group's titles, the buttons of the questions before a removal, a
+discard and a close, the fixed label of every other named control of the
+dialog, of its Workflow tab, of the calibration frames window and of the
+match editor, the lens group's help, a match editor view's help, the fixed
+help of the setup button, of Retry failed and of the stage graph, the help
+of the frames window's pictures and of the four buttons over each with
+those buttons' names, the Seam blend selector's name and the saved image's
+name and help,
+and, by state, the help of Inspect calibration frames and of the frames
+window's edit button. A question's title and texts stay with the dialog's
+sentences, as does a button without an object name. A fixed label that the
+sections which go by object name do not carry stays there too, under a
+group that says what it is: `dialog` the dialog's own title (a window's
+title is the dialog's own text though the window is named, and its form
+holds the name), `table.header` the candidate table's
+headers, `tab` its two view tabs, `group` the title over controls that has
+no object name, `choice` a selector's own entry; the calibration frames
+window, the match editor and the camera group keep theirs under `frames`,
+`editor` and `camera`. These words are read as
+strictly as the sections read their own: a label or a group's title by the
+sections' reader where it sees the control built, a label as Qt draws it
+(`&` marks a mnemonic), no name
+twice, and a title, a label, a name or a help that a second statement sets
+stops the generator. Give such a control its words in one statement.
+The count is of the name the code gives the widget (`EXPERIMENT_SET_TIMES`
+in the generator): the same control under another name, an alias or the
+variable of a loop over several, is not counted, and another variable of
+that name anywhere in the file is, which stops the generator though the
+control did not change.
+
+A list is closed. Its form names the statement that follows the last entry,
+and the same table counts the statements that give it entries: a new view
+tab, entry of Match selection or of a lens selector, button over a picture
+of the frames window or under a view of the match editor, caller of
+`add_image_navigation` or message of a picture stops the generator until a
+form reads it.
+
+The dialog's own runner has one occasion the browser shares. The row that
+Save & recalibrate or Prepare editable copy makes always runs through that
+runner, alone, and the browser has that solve; what such a row can say is
+carried: the status line from the batch's start to its end, the bar's
+percentage, Preparing saved frames…, Calibrating… and Cancelled in the Status
+cell, and Calibration failed, the word a run's end keeps for a failure without
+a reason. Such a row has no baseline and follows no frame owner, so the player
+scan's two texts and the failures of a baseline and of a shared frame
+selection are what only a batch of several rows says.
+The browser's batches are workflows, and those texts are not carried; the
+generator holds the rules that keep them from a one-row batch.
+
+Not carried either: what only this application has an occasion for (the local
+experiment store, process ownership and cleanup receipts, the file dialogs,
+the workflow controller's command failures), and the first words of an
+error whose text is a status object's or an exception's where the browser
+has no occasion for them.
+
+The generator holds statements, not the program: a rule one step from the
+statement (a function its test calls, the branch that chooses a batch's
+runner), an `else` put before a held `if`, an `#ifdef` put around a statement
+and a second place that says the same sentence pass unseen unless a reader
+names them.
+
+HockeyMONWeb's `docs/stitching-experiment-sentences.md` lists every key with
+its sentence, the line it stands on here, the rule it is said under and the
+browser's occasion for it, then what was left out and why.
 
 ### Saved calibration preview
 

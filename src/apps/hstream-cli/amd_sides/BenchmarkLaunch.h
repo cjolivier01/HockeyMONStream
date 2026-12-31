@@ -19,16 +19,16 @@
 // the sink that discards: `--benchmark-detection` on a line that is otherwise a playback's, with a time
 // limit and without the stage's flag, which the application sets for itself. The start-up reads such a
 // line as the stitched playback's from its table of options on, and so opens it under the stitched
-// playback's rules for the line's words, its environment and its game (a saved calibration that is
-// complete, the saved output's rotation, the saved maps' canvas, no rotation left authorized, no setting
-// of the calibration named) and refuses it in the stitched playback's words (settings that do not resolve
+// playback's rules for the line's words, its environment and its game (the saved output's rotation, the saved
+// maps' canvas, no rotation left authorized, of the calibration's settings only what a line may name; a game it
+// would calibrate is refused by name) and refuses it in the stitched playback's words (settings that do not resolve
 // are "a stitched playback whose settings do not resolve"). Of what the AMD launcher's own benchmark ends a
 // launch for, three things are refused here before the claim, in the launcher's words, read from the
 // resolved launch: a stitched output that is rotated, a launch whose stitching is off, and a launch that
 // replays a recording, which has no detector to measure.
 //
 // What the start-up does not see meets model preparation, behind the claim: a detector the AMD build does
-// not prepare (a prebuilt precision) and what the detector's section asks that AMD's detector does not do.
+// not prepare (a prebuilt precision). What the detector's section asks is asked before the claim (unit 30a).
 // Such a launch leaves its game as a playback leaves it, and no claim. The detector's interval is not among
 // these: the application writes the section's interval as 0 for a benchmark's pipeline before the models
 // are prepared (DetectionBenchmark.h of the application), and the section's number stands in the inference

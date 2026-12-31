@@ -48,9 +48,9 @@ that passes frames by and an archive at the AMD launcher's own bitrate key. Thos
 What is made here is what stays refused of each, in the launcher's words (a detector's interval the launcher's
 admission refuses, what the launcher's resolver refuses of the framing's settings, a framed launch of a game
 that has no rink map, what the launcher's resolver of its archives refuses of a line that names the key), and
-each opened line with a frame count named beside it, which is refused for the frame count: the last thing the
-start-up asks, so nothing before it refused the line. On a line with the render sink each of the four is
-refused by its name, as no launch has played one beside a preview.
+each opened line with a setting of the calibration named beside it that no line may name, which is refused
+for that setting: the start-up asks it behind them, so nothing before it refused the line. On a line with the
+render sink each of the four is refused by its name, as no launch has played one beside a preview.
 
 From unit 31c the start-up opens the detection benchmark's line and finishes the decode benchmark itself, as
 the launcher's main does. The first needs a device; what is made here is what stays refused beside it, on a
@@ -58,6 +58,15 @@ game that is complete, in the launcher's words where the launcher's own benchmar
 The decode benchmark is launched: it selects its runtime, starts its diagnostics and GStreamer, and in this
 environment, where GStreamer has no plugin to load, ends at the check of the VA plugin, with the launcher's
 line and status and the game as it was. LAUNCHER is asked the same and has to answer the same.
+
+From unit 30a the start-up opens a launch of a game the application calibrates first: a new game, one whose
+saved calibration is pending or short of a file or of its mask, and a line that asks for a calibration
+(`--force-reconfigure`, `--stitching-calibration-with-ice-mask`, `--stitch-frame-time`,
+`--clean-expected-invalidation-id`, eight settings of the calibration). Those launches need a device too
+(amd_playing_sides_test asks the start-up for them, the calibration's cases play them). What is made here is
+what stays refused beside them, and no launch here may go on: each is given a proxy that is not there, and the
+test ends at a launch that reaches the application's stages. A benchmark makes no calibration: either
+benchmark's line of a game the start-up sees calibrate is refused by the game's name.
 """
 import hashlib
 import os
@@ -151,6 +160,10 @@ COMPLETE_SETTINGS = ("game:\n"
 ALIGNMENT = ["hm_project.pto", "autooptimiser_out.pto", "mapping_0000.tif", "mapping_0000_x.tif",
              "mapping_0000_y.tif", "mapping_0001.tif", "mapping_0001_x.tif", "mapping_0001_y.tif", "left.png",
              "right.png", "stitching_canvas_provenance", "seam_file.png"]
+# What a stitched playback under a window is refused with where its line holds an option of a calibration
+# (units 29b and 30a): the option's name in it.
+UNDER_THE_MONITOR = ("calibrating under the stitched monitor: %s on a stitched playback's line with the render sink, "
+                     "and the monitor plays a saved calibration")
 # The line the start-up opens for such a game, and the options such a line may hold, with whether each
 # takes a value: twenty-two names, four of them with a letter. A rotation is not among them: the application
 # would drop a game's saved mask and corners for one that is not the saved output's.
@@ -169,6 +182,14 @@ PLAYBACK_OPTIONS = {"--game-id": True, "--enable-sources": True, "--enable-sinks
                     # The detection benchmark's flag (unit 31c).
                     "--benchmark-detection": False}
 PLAYBACK_LETTERS = {"-g": "--game-id", "-s": "--start-time", "-t": "--time-limit", "-c": "--cfg-file"}
+# Unit 30a: what a line that calibrates may hold beside those, with whether each takes a value. One of them
+# has a letter both tables share, `-f`, which no line takes: a line's letters are the four above.
+CALIBRATION_OPTIONS = {"--stitching-calibration-with-ice-mask": False, "--force-reconfigure": False,
+                       "--stitch-frame-time": True, "--clean-expected-invalidation-id": True}
+# Hugin's tools, each named by its variable as a program every host has: a launch the start-up sees solving is
+# asked for the tools a solve runs, and this test does not depend on Hugin being installed.
+TOOLS = {name: "/bin/true" for name in ("HM_PTO_GEN", "HM_AUTOOPTIMISER", "HM_PANO_MODIFY", "HM_PANO_TRAFO",
+                                        "HM_NONA", "HM_ENBLEND")}
 # Unit 25: Program into the sink that discards is the playback's line without the stage's flag, for a game
 # that also has its rink mask, the frame the mask was made from and a record of its maps that reads.
 PROGRAM = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"]
@@ -176,10 +197,17 @@ PROGRAM = ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"]
 PROGRAM_OF = ["-g", "game", "--enable-sources=URI-MULTIPLE"]
 ARCHIVES = "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE,ENCODE_PROGRAM_MOBILE_FILE"
 STITCHED = "ENCODE_STITCHED_FILE"
+# A calibrated game as a calibration leaves one (unit 30a: the start-up decides by the mask's record whether the
+# application would play the mask): the stitched output the mask is of, the time of the mask's frame, each
+# camera's frame and the frame it keeps, which program_game puts into the store.
+KEPT_FRAME = "a" * 64
 PROGRAM_SETTINGS = (COMPLETE_SETTINGS +
                     "    rink_mask_status: complete\n"
                     "rink:\n"
-                    "  mask_frame: {selection: '-00:00:01'}\n")
+                    "  stitched_output_generation: an-output\n"
+                    "  mask_frame: {selection: '-00:00:01', recording_time_ns: 100000000, sources: [{video: "
+                    "GX010107.MP4, seconds: 0.1}, {video: GX010106.MP4, seconds: 0.1}], input_id: " +
+                    KEPT_FRAME + "}\n")
 CANVAS = ("version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
           "max-canvas-dimension-applied=0\n")
@@ -196,6 +224,11 @@ def program_game(settings=PROGRAM_SETTINGS, without=(), canvas=CANVAS):
     files = complete_game(settings, without)
     if "rink_mask_0.png" not in without:
         files["_hockeymon/rink_mask_0.png"] = "a mask\n"
+    # The frame a mask of a selected time keeps, as the stitching library's store holds one.
+    kept = "_hockeymon/rink-mask-input/%s/" % KEPT_FRAME
+    files[kept + "manifest.yaml"] = "a manifest\n"
+    files[kept + "input.tiff"] = "a frame\n"
+    files[kept + ".rink-mask-input"] = "hstream-rink-mask-input-v1\n"
     if "stitching_canvas_provenance" not in without:
         files["_hockeymon/stitching_canvas_provenance"] = canvas
     return files
@@ -306,6 +339,11 @@ class Launch:
                                                        "ALL_PROXY")},
             "no_proxy": "127.0.0.1,localhost",
         }
+        # A proxy that is not there: a launch that goes further than this test expects fetches no model into
+        # its empty home.
+        environment.update({name: "http://127.0.0.1:9"
+                            for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")})
+        environment["no_proxy"] = "127.0.0.1,localhost"
         environment.update(more or {})
         # A variable given as None is one the launch does not have.
         environment = {name: value for name, value in environment.items() if value is not None}
@@ -313,6 +351,12 @@ class Launch:
         done = subprocess.run([cli, *arguments], cwd=places["work"], env=environment, capture_output=True,
                               text=True, timeout=120)
         self.status, self.out = done.returncode, done.stdout
+        # No launch of this test goes on into the application's stages: one that did would need a device, and
+        # its first stage looks for the models. The test ends at such a launch, so that a row which lets a
+        # line through is found at its first launch and not at every one after it.
+        if any(sign in done.stdout + done.stderr for sign in
+               ("HSTREAM_TIMING scope=startup step=assets", "Downloading pretrained asset")):
+            raise SystemExit("a launch of this test went on into the application: " + " ".join(arguments))
         # The line that says where the diagnostics of a launch that has them are kept is the application's,
         # and the lines of the runtime's selection are the start-up's record, said once diagnostics run.
         lines = done.stderr.splitlines(keepends=True)
@@ -490,6 +534,25 @@ def main():
             # does for any launch that fails. Here the manifest that is named is none, and it says so.
             cleaned(arguments, more_words="hstream-cli could not record failed publication: ",
                     HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
+        elif "--stitching-calibration-with-ice-mask" in arguments:
+            # The desktop's calibration under a window (unit 30a reads the mask's flag as part of a line): the
+            # stitched monitor plays a saved calibration (unit 29b), and the line is refused by the option's
+            # name whatever the game.
+            run = launch(*arguments)
+            expect((run.status, run.out, run.made, run.notes, run.diagnostics) == (78, "", [], [], 0) and
+                   run.err == refusal("hm::application::StartUp",
+                                      UNDER_THE_MONITOR % "--stitching-calibration-with-ice-mask"),
+                   f"the desktop's calibration under a window: {run.status} {run.err!r} {run.made}")
+        elif "-c" in arguments:
+            # The desktop's Play into archives is a line since its two more words are a line's (the calibration's
+            # owner, unit 30a; the structural file's letter, unit 31a): refused by name for the structural file
+            # it names, which is the bundled one only where a launch starts beside it.
+            run = launch(*arguments)
+            expect((run.status, run.out, run.made, run.notes, run.diagnostics) == (78, "", [], [], 0) and
+                   run.err == refusal("hm::application::StartUp", "a structural file of the launch's own (--cfg-file "
+                                      "ds_hockey_app_config.yaml): the one application for AMD reads the bundled "
+                                      "ds_hockey_app_config.yaml alone"),
+                   f"the desktop's Play into archives: {run.status} {run.err!r} {run.made}")
         else:
             refused_at_the_start(arguments)
     # A cleanup the launcher's parser turns down ends with the parser's words and never reaches the
@@ -683,7 +746,7 @@ def main():
     # long name and by its letter, and the flag is read without one.
     tables = [option_table(launch("--help", program=program).out) for program in (cli, launcher)]
     expect(all(len(table) > 40 for table in tables), f"both programs list their options: {[len(t) for t in tables]}")
-    for name, takes_value in PLAYBACK_OPTIONS.items():
+    for name, takes_value in {**PLAYBACK_OPTIONS, **CALIBRATION_OPTIONS}.items():
         expect(all(name in table for table in tables), f"{name} is in both tables")
         kind = tables[1].get(name, (None, None))[1]
         expect(kind == takes_value, f"{name} takes a value in the launcher's table, or is a flag there: {kind}")
@@ -708,6 +771,13 @@ def main():
             expect(letters[0] != letters[1] or letters == [None, None],
                    f"{name} has no letter both tables share: {letters}")
     expect(len(PLAYBACK_OPTIONS) == 22, "twenty-two options")
+    # Of the four a line that calibrates may hold beside them, one has a letter in both tables, which no
+    # line takes; the others have none both share.
+    for name in CALIBRATION_OPTIONS:
+        letters = [table.get(name, (None, None))[0] for table in tables]
+        expect(letters == (["-f", "-f"] if name == "--force-reconfigure" else [None, None]),
+               f"{name}: its letter in each table: {letters}")
+    expect(len(CALIBRATION_OPTIONS) == 4 and not set(CALIBRATION_OPTIONS) & set(PLAYBACK_OPTIONS), "four more")
 
     complete = complete_game()
 
@@ -762,9 +832,10 @@ def main():
                   [*PLAYBACK, "--stitch-rotate-degrees=0"],
                   [*PLAYBACK, "-s", "-1"]):
         refused_at_the_start(words, game=complete)
-    # Every option of the application's table that a playback's line may not hold, beside the playback.
+    # Every option of the application's table that a playback's line may not hold, beside the playback. The
+    # four of a line that calibrates are read further down (unit 30a).
     for option in OPTIONS:
-        if option[0] not in PLAYBACK_OPTIONS and option[0] not in CLEANUPS:
+        if option[0] not in PLAYBACK_OPTIONS and option[0] not in CALIBRATION_OPTIONS and option[0] not in CLEANUPS:
             refused_at_the_start([*PLAYBACK, *option], game=complete)
     # The terminal progress screen. Its line is opened in the forms both tables read alike: with an
     # overlay that is not there the start-up says so of a stitched playback, which it says only of a line it
@@ -806,9 +877,17 @@ def main():
     # leaves for the scoreboard's layout, which is a preview's to hold.
     refused_at_the_start(PLAYBACK, game=complete, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR=os.path.join(root, "frames"))
     refused_at_the_start([*PLAYBACK, "--progress-ui"], game=complete, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="")
-    refused_at_the_start(PLAYBACK, game=complete, HSTREAM_CALIBRATION_PENDING="1")
+    # A calibration a desktop left pending is completed where the variable says 1 (unit 30a: such a launch
+    # goes on, and needs a device). Any other value but 0 is one the two programs read differently, and is no
+    # line. The owner in the environment is the launcher's fence alone: without the option that names the
+    # same owner the line is none, and so it is with an option that names another.
+    for value in ("2", "yes", "true"):
+        refused_at_the_start(PLAYBACK, game=complete, HSTREAM_CALIBRATION_PENDING=value)
     refused_at_the_start(PLAYBACK, game=complete,
                          HSTREAM_CALIBRATION_INVALIDATION_ID="8829c680-ca2d-4a48-90ac-4c39669a597e")
+    refused_at_the_start(PLAYBACK, game=complete, HSTREAM_CALIBRATION_INVALIDATION_ID="")
+    refused_at_the_start([*PLAYBACK, "--clean-expected-invalidation-id=8829c680-ca2d-4a48-90ac-4c39669a597e"],
+                         game=complete, HSTREAM_CALIBRATION_INVALIDATION_ID="another-owner")
     refused_at_the_start(PLAYBACK, game=complete, HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
     refused_at_the_start(PLAYBACK, game=complete, HSTREAM_AMD_PROGRAM_RUNNER="streaming")
     refused_at_the_start(PLAYBACK, game=complete, HSTREAM_AMD_PROGRAM_RUNNER="no-such-runner")
@@ -826,45 +905,51 @@ def main():
             (other / name).write_bytes((bundled / name).read_bytes())
         refused_at_the_start(PLAYBACK, game=complete, HM_CONFIG_ROOT=str(other))
 
-    # The playback, on a game the application would calibrate first: refused for that, by the game's name,
-    # with the game and everything else as it was and no claim taken.
-    def uncalibrated(files, reason, name, **more):
+    # The playback, on a game whose saved state the start-up does not open: refused by name, with the game
+    # and everything else as it was and no claim taken. A game the application calibrates first (one that is
+    # new, or whose saved calibration is pending, has no status, lacks its cameras or a file of its
+    # alignment) is opened from unit 30a on: such a launch needs a device and is not made here.
+    def unopened(files, words, name, **more):
         run = launch(*PLAYBACK, "--start-time=1", "-t=0.251", game=files, **more)
-        words = refusal("hm::application::StartUp",
-                        f"calibrating: the saved stitching calibration of game is not complete ({reason})")
         expect(run.status == 78, f"{name}: refused with 78, not {run.status}")
-        expect(run.err == words, f"{name}: refused for the calibration, by name: {run.err!r}")
+        expect(run.err == refusal("hm::application::StartUp", words), f"{name}: refused by name: {run.err!r}")
         expect(run.out == "", f"{name}: a refused launch prints nothing: {run.out!r}")
         expect(run.made == [], f"{name}: the game and everything else are as they were: {run.made}")
         expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
+
+    def uncalibrated(files, reason, name, **more):
+        unopened(files, f"calibrating: the saved stitching calibration of game is not complete ({reason})", name,
+                 **more)
 
     def settings(old, new):
         expect(old in COMPLETE_SETTINGS, f"the test's settings have {old!r}")
         return COMPLETE_SETTINGS.replace(old, new)
 
-    uncalibrated(complete_game(settings("status: complete", "status: pending")), "status pending",
-                 "a calibration that is pending")
-    uncalibrated(complete_game(settings("    status: complete\n", "")), "status none", "no status")
-    uncalibrated(complete_game("game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n"), "no saved calibration",
-                 "no calibration saved")
+    # A calibration that says it is complete and names no owner; a view edit that is pending, which is a
+    # later part's of the unit; settings that do not read.
     uncalibrated(complete_game(settings("    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n", "")),
                  "no owner", "no owner")
     uncalibrated(complete_game(COMPLETE_SETTINGS + "    reframe: {requested: true}\n"), "a view edit is pending",
                  "a view edit that is pending")
-    uncalibrated(complete_game(settings("    right: [GX010106.MP4]\n", "    right: []\n")), "no saved cameras",
-                 "no right camera")
-    uncalibrated(complete_game(settings("{left: 1.062687, right: 0}", "{right: 0}")), "no saved cameras",
-                 "an offset that is not saved")
+    uncalibrated(complete_game(settings("status: complete", "status: pending") + "    stale_from: canvas\n"),
+                 "a view edit is pending", "a calibration that is pending from its canvas")
     uncalibrated(complete_game("not: [a, map"), "settings that cannot be read", "settings that are no YAML")
     uncalibrated(complete_game(COMPLETE_SETTINGS + "# " + "x" * (5 << 20) + "\n"), "settings that cannot be read",
                  "settings of five megabytes")
-    uncalibrated(complete_game(None), "no saved settings", "a game without settings")
-    uncalibrated(False, "no saved settings", "no game")
-    for name in ALIGNMENT:
-        uncalibrated(complete_game(without=(name,)), "a file of the alignment is missing", f"without {name}")
-    # The game's root is the application's: a complete game under the home is not the game of a launch
-    # whose root is elsewhere.
-    uncalibrated(complete, "no saved settings", "a root that is elsewhere", HM_GAME_DIR=os.path.join(root, "nowhere"))
+    # A game that is not there: no directory of that name under the games' root. The game's root is the
+    # application's: a complete game under the home is not the game of a launch whose root is elsewhere.
+    absent = "a game that is not there: game is no directory under the games' root"
+    unopened(False, absent, "no game")
+    unopened(complete, absent, "a root that is elsewhere", HM_GAME_DIR=os.path.join(root, "nowhere"))
+    # A saved state that is no text where the start-up reads it is refused for the launch's settings.
+    for broken, name in (("    status: [complete]\n", "a status that is a list"),
+                         ("    stale_from: {a: 1}\n", "a stage that is a map")):
+        run = launch(*PLAYBACK, game=complete_game(settings("    status: complete\n", broken)))
+        expect(run.status == 78 and run.out == "" and run.made == [] and
+               run.err.startswith("The AMD application does not yet support a stitched playback whose settings do "
+                                  "not resolve: hstream_ui.stitching_calibration.") and
+               run.err.endswith(" must be text (hm::application::StartUp)\n"),
+               f"{name}: {run.status} {run.err!r} {run.made}")
 
     # Unit 25: Program into the sink that discards. The start-up reads the launch as the AMD launcher
     # would resolve it and writes nothing while it does: every case below is refused before the game is
@@ -887,28 +972,56 @@ def main():
         return PROGRAM_SETTINGS.replace(old, new)
 
     program = program_game()
-    # The saved calibration first, as for the stitched playback.
-    program_refused([], "calibrating: the saved stitching calibration of game is not complete (no saved settings)",
-                    "Program of no game", False)
-    program_refused([], "calibrating: the saved stitching calibration of game is not complete (status pending)",
-                    "Program of a pending calibration",
+    # A game that is not there, as for the stitched playback.
+    program_refused([], absent, "Program of no game", False)
+    # A game the application calibrates first (unit 30a): one whose calibration is pending, or that lacks its
+    # rink mask, or has one that is pending, omitted or of another frame time. The start-up opens such a
+    # launch where everything else of it is played. Here that is not so: the games of this test draw a
+    # scoreboard and have no saved corners, so each is refused for the scoreboard's selector, which is what
+    # it would wait at once it was calibrated. The reading ran as far as that question: the rotation's, the
+    # tools', the variables', the sides', the choices', the claim's and the frames' come behind it.
+    selector = ("selecting the scoreboard's corners: the launch draws or reads a scoreboard and game has no saved "
+                "corners")
+    program_refused([], selector, "Program of a pending calibration",
                     program_game(program_settings("    status: complete\n", "    status: pending\n")))
-    # What the launcher would calibrate first.
-    program_refused([], calibrating("no saved rink mask"), "Program without a rink mask", complete)
-    program_refused([], calibrating("no saved rink mask"), "Program without the mask's file",
-                    program_game(without=("rink_mask_0.png",)))
+    # The stitching benchmark plays a saved calibration and makes none. Of a game the start-up sees calibrate
+    # its line is refused by the game's name before the game is claimed, with nothing made in the game; the
+    # configurator's own refusal, behind the claim and before it writes, stands behind that for what the
+    # start-up does not see.
+    # The game's pending state has an owner and no mark that its files are removed: the configurator removes
+    # them and solves from the input. With the mark the stage decides, here the input's.
+    program_refused(["--benchmark-stitching-only", "-t=1"],
+                    "the stitching benchmark of a game that would be calibrated first: game (the calibration is "
+                    "pending under its owner and its files are not yet removed (stage input)): the benchmark plays "
+                    "a saved calibration",
+                    "the stitching benchmark of a pending calibration",
+                    program_game(program_settings("    status: complete\n", "    status: pending\n")))
+    program_refused(["--benchmark-stitching-only", "-t=1"],
+                    "the stitching benchmark of a game that would be calibrated first: game (the calibration is "
+                    "pending from the stage input): the benchmark plays a saved calibration",
+                    "the stitching benchmark of a pending calibration whose files are marked as removed",
+                    program_game(program_settings("    status: complete\n",
+                                                  "    status: pending\n    artifacts_invalidated: true\n")))
+    program_refused([], selector, "Program without a rink mask", complete)
+    program_refused([], selector, "Program without the mask's file", program_game(without=("rink_mask_0.png",)))
     for state in ("pending", "omitted"):
-        program_refused([], calibrating(f"the rink mask is {state}"), f"Program with a mask that is {state}",
+        program_refused([], selector, f"Program with a mask that is {state}",
                         program_game(program_settings("rink_mask_status: complete", f"rink_mask_status: {state}")))
+    program_refused(["--options=stitching.rink_mask_frame_time=-2"], selector, "Program with a mask of another time",
+                    program)
+    # A mask of the first frame is made in the launch's own graph, which the application keeps for the
+    # playback where the launch plays unpaced from the recording's beginning and makes again from elsewhere:
+    # either launch would go on to the selector.
+    program_refused(["--options=stitching.rink_mask_frame_time=auto"], selector,
+                    "Program with a mask of the first frame, from the recording's beginning", program)
+    program_refused(["--options=stitching.rink_mask_frame_time=auto", "--start-time=1"], selector,
+                    "the same from a second into the recording", program)
+    # Saved maps of another canvas width than the launch asks for: the configurator would ask for the saved
+    # alignment to be framed again, which is a later part's of the unit.
     program_refused(["--options=stitching.max_output_width=1024"],
                     calibrating("the saved maps are of another canvas width"), "Program at another canvas width",
                     program)
-    program_refused(["--options=stitching.rink_mask_frame_time=auto"],
-                    calibrating("the saved rink mask is of another frame time"), "Program with a mask of another time",
-                    program)
-    # A launch the launcher would play, which the one application does not yet: the whole reading ran.
-    selector = ("selecting the scoreboard's corners: the launch draws or reads a scoreboard and game has no saved "
-                "corners")
+    # A launch the launcher would play, which the one application does not yet.
     program_refused([], selector, "Program that needs the scoreboard's selector", program)
     program_refused(["--start-time=60", "-t", "60", "--label=x", "--options=rink.camera.zoom_in_aggressiveness=40"],
                     selector, "the same with a window, a label and an option", program)
@@ -1053,8 +1166,7 @@ def main():
                     refuses + "HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1",
                     "a preview whose environment says neither 0 nor 1", switched_off, line=preview,
                     HSTREAM_AMD_PREVIEW_OFFSCREEN="2")
-    program_refused([], calibrating("no saved rink mask"), "a preview of a game without a rink mask", complete,
-                    line=preview)
+    program_refused([], selector, "a preview of a game without a rink mask", complete, line=preview)
     # A render sink's own size, clock or lateness, named by a layer: the AMD preview has each by another
     # rule, and the launch is refused by name before the game is claimed, with everything as it was.
     for key, what in (("width", "size"), ("height", "size"), ("sync", "clock"), ("qos", "lateness")):
@@ -1141,7 +1253,15 @@ def main():
         program_refused(["--options=output.rink-map.pool-frames=1"], unmapped,
                         f"{where} with a count of the map's pool frames that its resolver does not take, the map "
                         "off", mapped, line=line)
-    refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="1")
+    # A calibration a desktop left pending is completed in the launch's own graph (unit 30a): into the sink
+    # that discards the launch goes on, and needs a device; with a preview or an archive on that graph it is a
+    # later part's, refused by name.
+    in_its_graph = ("calibrating in the graph that plays, with an archive or a preview on it: game would be "
+                    "calibrated in the launch's own graph (a completion the environment asks for "
+                    "(HSTREAM_CALIBRATION_PENDING))")
+    program_refused([], in_its_graph, "a preview of a calibration left pending", switched_off, line=preview,
+                    HSTREAM_CALIBRATION_PENDING="1")
+    refused_at_the_start(PROGRAM, game=switched_off, HSTREAM_CALIBRATION_PENDING="2")
 
     # A rotation of the stitched output that is not the one the game's saved output is of, for both lines.
     # The application's configurator would drop the game's rink mask, stitched still and scoreboard corners
@@ -1163,11 +1283,11 @@ def main():
     # The stitched playback under a window (unit 29b): its line with the render sink, alone or beside the sink
     # that discards, is opened for a game whose calibration is complete. That launch needs a device and is not
     # made here; what is made here is what stays refused next to it, each by its name, with everything as it
-    # was: a game that is not complete, what the launcher refuses of a preview's environment, the render
-    # sink's own section, a setting of the calibration, and what such a line may not hold (StitchedLaunch.h):
-    # an archive beside the window, a window for Program, a managed run, and the stitching benchmark with
-    # the render sink. Until this unit each line with the render sink was refused by one name, a stitched
-    # playback into a preview, whatever the game.
+    # was: a game that is not there or would be calibrated, what the launcher refuses of a preview's
+    # environment, the render sink's own section, a setting of the calibration, and what such a line may not
+    # hold (StitchedLaunch.h): an archive beside the window, a window for Program, a managed run, and the
+    # stitching benchmark with the render sink. Until this unit each line with the render sink was refused by
+    # one name, a stitched playback into a preview, whatever the game.
     def stitched_refused(sinks, more, words, name, game, **environment):
         run = launch("-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
                      "--stitching-calibration-only", *more, game=game, **environment)
@@ -1178,13 +1298,35 @@ def main():
         expect((run.notes, run.diagnostics) == ([], 0), f"{name}: a refused launch has no log: {run.notes}")
 
     desktop = ["--ui-preview-windows=stitched:41943048,source0:41943049", "--ui-preview-active=stitched"]
-    incomplete = "calibrating: the saved stitching calibration of game is not complete (no saved settings)"
     for sinks, more, name in (
             ("RENDER", [], "a stitched playback into a window of no game"),
             ("RENDER,FAKE", [], "a stitched playback into a window and the sink that discards, of no game"),
             ("RENDER", ["--render-realtime"], "a stitched playback at the source's pace, of no game"),
             ("RENDER", desktop, "a stitched playback under the desktop's channels, of no game")):
-        stitched_refused(sinks, more, incomplete, name, False)
+        stitched_refused(sinks, more, absent, name, False)
+    # The stitched monitor plays a saved calibration (unit 30a). A calibration the start-up sees on its line is
+    # made in the launch's own graph and is refused as a preview on such a graph is: a game that is new or
+    # pending, and a completion the environment asks for. With one of the four options of a line that
+    # calibrates the line is refused by the option's name.
+    def calibrated_under_a_window(why):
+        return ("calibrating in the graph that plays, with an archive or a preview on it: game would be calibrated "
+                f"in the launch's own graph ({why})")
+
+    for sinks in ("RENDER", "RENDER,FAKE"):
+        stitched_refused(sinks, [], calibrated_under_a_window("no saved cameras"),
+                         f"a stitched playback under a window of a new game: {sinks}", complete_game("game: {}\n"))
+    stitched_refused("RENDER", desktop, calibrated_under_a_window("the calibration is pending under its owner and "
+                                                                  "its files are not yet removed (stage input)"),
+                     "a stitched playback under a window of a game whose calibration is pending",
+                     complete_game(COMPLETE_SETTINGS.replace("status: complete", "status: pending")))
+    stitched_refused("RENDER", [], in_its_graph, "a stitched playback under a window with a completion asked",
+                     complete, HSTREAM_CALIBRATION_PENDING="1")
+    for option in ("--stitching-calibration-with-ice-mask", "--force-reconfigure", "--stitch-frame-time=00:00:00",
+                   "--clean-expected-invalidation-id=8829c680-ca2d-4a48-90ac-4c39669a597e"):
+        for sinks in ("RENDER", "RENDER,FAKE"):
+            for game in (complete, False):
+                stitched_refused(sinks, [option], UNDER_THE_MONITOR % option.split("=")[0],
+                                 f"a stitched playback under a window with {option}: {sinks}", game)
     stitching = "a stitched playback the AMD launcher refuses: "
     stitched_refused("RENDER", [], stitching + "AMD Program preview requires GST_GL_PLATFORM=egl",
                      "a stitched playback under a GL platform that is not EGL", complete, GST_GL_PLATFORM="glx")
@@ -1199,10 +1341,11 @@ def main():
         stitched_refused("RENDER", [f"--options=pipeline.sink1.{key}=1"],
                          f"a render sink's {what} by its own section (pipeline.sink1.{key})",
                          f"a stitched playback whose line names its sink's {key}", complete)
-    stitched_refused("RENDER", ["--options=stitching.calibration_frame_count=3"],
-                     "calibrating: the launch's options or overlay name stitching.calibration_frame_count, a "
-                     "setting the stitching's calibration of game is made from, and a playback line names none of "
-                     "them", "a stitched playback under a window that names a setting of the calibration", complete)
+    stitched_refused("RENDER", ["--options=stitching.projection=cylindrical"],
+                     "calibrating: the launch's options or overlay name stitching.projection, a setting the "
+                     "stitching's calibration of game is made from, and a line that may calibrate names only those "
+                     "its table opens", "a stitched playback under a window that names a setting of the calibration",
+                     complete)
     for sinks, archive in (("RENDER,ENCODE_FILE", "ENCODE_FILE"),
                            ("ENCODE_STITCHED_FILE,RENDER", "ENCODE_STITCHED_FILE"),
                            ("RENDER,FAKE,ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_4K_FILE")):
@@ -1287,8 +1430,7 @@ def main():
     for sinks in ("ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", ARCHIVES, STITCHED,
                   ARCHIVES + "," + STITCHED):
         line = ["--enable-sinks=" + sinks]
-        program_refused(line, calibrating("no saved rink mask"), f"Program into {sinks} without a rink mask",
-                        complete, line=PROGRAM_OF)
+        program_refused(line, selector, f"Program into {sinks} without a rink mask", complete, line=PROGRAM_OF)
     program_refused(["--enable-sinks=" + ARCHIVES, "--options=output.rink-map.size=huge"],
                     "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
                     "pool-frames (2..32)", "Program into its archives with a rink map that does not resolve",
@@ -1329,11 +1471,16 @@ def main():
     # What refuses either playback line refuses an archive's: a calibration left pending, the calibration's
     # revision a launch is given to expect, a runner of the launcher's by name; a rotation as an option of
     # the line, a structural file of the line's own, and a line without its sources.
-    for more in ({"HSTREAM_CALIBRATION_PENDING": "1"},
+    for more in ({"HSTREAM_CALIBRATION_PENDING": "2"},
                  {"HSTREAM_CALIBRATION_INVALIDATION_ID": "8829c680-ca2d-4a48-90ac-4c39669a597e"},
                  {"HSTREAM_AMD_PROGRAM_RUNNER": "streaming"}, {"HSTREAM_AMD_PROGRAM_RUNNER": "no-such-runner"}):
         refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + ARCHIVES], game=switched_off, **more)
         refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + STITCHED], game=switched_off, **more)
+    # A calibration left pending for a line into archives: completed in the launch's own graph, which has
+    # the archives on it (a later part's of unit 30).
+    for sinks in (ARCHIVES, STITCHED):
+        program_refused(["--enable-sinks=" + sinks], in_its_graph, f"a calibration left pending for {sinks}",
+                        switched_off, line=PROGRAM_OF, HSTREAM_CALIBRATION_PENDING="1")
     for words in (["--stitch-rotate-degrees=1.5"], ["--stitch-rotate-degrees=0"], ["-c"]):
         refused_at_the_start([*PROGRAM_OF, "--enable-sinks=" + ARCHIVES, *words], game=switched_off)
     refused_at_the_start(["-g", "game", "--enable-sinks=" + ARCHIVES], game=switched_off)
@@ -1364,23 +1511,21 @@ def main():
                     "Program with the scoreboard's own camera", switched_off)
     program_refused([], not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
                     "Program of a game whose scoreboard is drawn at saved corners",
-                    program_game(PROGRAM_SETTINGS + "  stitched_output_generation: an-output\n"
+                    program_game(PROGRAM_SETTINGS +
                                  "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n"))
 
-    # A setting of the stitching's calibration that the options or the overlay name, for both lines. For a
-    # frame count of the command line's rank that is not the saved frame plan's the application's
-    # configurator replaces the plan and deletes the calibration's files, and for another view, another
-    # calibration choice or another bit depth of the stitcher it publishes the game as pending, each before
-    # an AMD side refuses to calibrate. A playback line names none of them, whatever value it gives: the
-    # line is refused by the key, with everything as it was.
+    # A setting of the stitching's calibration that the options or the overlay name, for both lines. The
+    # application's configurator decides what a launch does to a game's calibration by such settings, by
+    # their rank as well as by their value. A line may name the ones a table opens (unit 30a: eight of the
+    # calibration's own, beside what a playback reads): a launch that names one of those and is opened needs
+    # a device. Every other one is refused by the key, whatever value it gives, with everything as it was.
     def naming(key):
         return (f"calibrating: the launch's options or overlay name {key}, a setting the stitching's calibration "
-                "of game is made from, and a playback line names none of them")
+                "of game is made from, and a line that may calibrate names only those its table opens")
 
-    for option in ("stitching.calibration_frame_count=3", "hstream_ui.stitching_calibration.frame_count=3",
-                   "pipeline.hmstitcher.calibration_frame_count=3", "pipeline.hmstitcher.calibration-frame-count=3",
-                   "stitching.calibration_frame_count=4", "stitching.control_point_matcher=superpoint-lightglue",
+    for option in ("hstream_ui.stitching_calibration.frame_count=3", "pipeline.hmstitcher.calibration_frame_count=3",
                    "stitching.control_point_selection=legacy", "stitching.projection=cylindrical",
+                   "stitching.sync_method=audio", "pipeline.hmstitcher.show=1",
                    "pipeline.hmstitcher.properties.high-bit-depth=0",
                    "hstream_ui.camera_controls.Use_10_Bit_Grading=0", "game.videos.left=other.mp4",
                    "video_in.rotate_degrees=90"):
@@ -1394,24 +1539,201 @@ def main():
     program_refused(["--options=pipeline.hmstitcher.enable=0"],
                     "what the AMD launcher's admission refuses: AMD Program currently requires "
                     "stitching.enabled=true", "Program with the stitcher switched off", switched_off)
-    # The width: the stitched playback is refused by the key; Program by its saved maps where they are of
-    # another width, as before, and by the key where they fit.
-    playback_refused(["--options=stitching.max_output_width=1024"], naming("stitching.max_output_width"),
-                     "a stitched playback at another canvas width", complete)
-    program_refused(["--options=stitching.max_output_width=4096"], naming("stitching.max_output_width"),
-                    "Program at a canvas width its saved maps fit", switched_off)
-    # The rink mask's frame time: a stitched playback, which has no mask stage, is refused by the key (its
-    # configurator writes a time the line names into the game's settings); Program is refused by the saved
-    # mask where the time is another, as before, and by the key where it is the mask's own.
-    playback_refused(["--options=stitching.rink_mask_frame_time=00:01:00"], naming("stitching.rink_mask_frame_time"),
-                     "a stitched playback that names a frame time of the mask", complete)
-    program_refused(["--options=stitching.rink_mask_frame_time=-1"], naming("stitching.rink_mask_frame_time"),
-                    "Program that names the mask's own frame time", switched_off)
-    counting = {"~/counting.yaml": "stitching: {calibration_frame_count: 3}\n"}
-    playback_refused(["--settings-overlay=../home/counting.yaml"], naming("stitching.calibration_frame_count"),
-                     "a stitched playback with a frame count by an overlay", dict(complete, **counting))
-    program_refused(["--settings-overlay=../home/counting.yaml"], naming("stitching.calibration_frame_count"),
-                    "Program with a frame count by an overlay", dict(switched_off, **counting))
+    # A key that is closed, by an overlay.
+    selecting = {"~/selecting.yaml": "stitching: {control_point_selection: legacy}\n"}
+    playback_refused(["--settings-overlay=../home/selecting.yaml"], naming("stitching.control_point_selection"),
+                     "a stitched playback with a closed key by an overlay", dict(complete, **selecting))
+    program_refused(["--settings-overlay=../home/selecting.yaml"], naming("stitching.control_point_selection"),
+                    "Program with a closed key by an overlay", dict(switched_off, **selecting))
+    # The number of frame pairs a solve takes, where the start-up sees the launch solve (a game without its
+    # cameras here): the AMD launcher reads the stitcher's own key and the application's configurator writes
+    # that key over with the settings' count, so a line the two would solve from another number of pairs is
+    # refused by both numbers. The baseline's count is 4.
+    new_game = complete_game("game: {}\n")
+    def counted_twice(theirs, ours):
+        return ("a calibration's frame count that the two programs read differently: the AMD launcher takes "
+                f"{theirs} and the application {ours} (the application takes the count from "
+                "stitching.calibration_frame_count or the game's saved one, and the stitcher's own key only "
+                "against a saved frame plan)")
+    playback_refused(["--options=pipeline.hmstitcher.calibration-frame-count=1"], counted_twice(1, 4),
+                     "a new game solved from the stitcher's own count", new_game, **TOOLS)
+    playback_refused(["--options=pipeline.hmstitcher.calibration-frame-count=2,stitching.calibration_frame_count=3"],
+                     counted_twice(2, 3), "a new game with two counts", new_game, **TOOLS)
+    # A tool of Hugin's that a solve runs and that is no program: refused before the game is claimed.
+    for tool in ("HM_PTO_GEN", "HM_AUTOOPTIMISER", "HM_PANO_MODIFY", "HM_PANO_TRAFO"):
+        run = launch(*PLAYBACK, game=dict(new_game, **{"~/no-tool": "#!/bin/sh\n"}),
+                     **dict(TOOLS, **{tool: "../home/no-tool"}))
+        words = refusal("hm::application::StartUp", "calibrating without Hugin's tools: " + tool +
+                        " is not executable: ../home/no-tool")
+        expect((run.status, run.out, run.made) == (78, "", []) and run.err == words,
+               f"a new game without {tool}: {run.status} {run.err!r} {run.made}")
+    # One of the two variables a desktop sets for a calibration, where it is not the number the settings give:
+    # both programs end such a launch, and the start-up says so in the launcher's words.
+    conflicts = "a launch the AMD launcher refuses: {} conflicts with the calibration settings"
+    playback_refused([], conflicts.format("HM_STITCH_CALIBRATION_FRAME_COUNT"),
+                     "a new game with another frame count in the environment", new_game,
+                     HM_STITCH_CALIBRATION_FRAME_COUNT="2", **TOOLS)
+    playback_refused([], conflicts.format("HM_MAX_CONTROL_POINTS"),
+                     "a new game with another number of control points in the environment", new_game,
+                     HM_MAX_CONTROL_POINTS="7", **TOOLS)
+    # No solve is opened that a changed choice asks for (unit 30a). A calibration saved under a claim of its
+    # owner, made with the control points' two filters on: a line that names neither asks for the baseline's,
+    # which the application's configurator refuses once the game is written. Said before the claim, in its
+    # words; a line that names the claim's own filters is opened, and that needs a device.
+    claimed = complete_game(COMPLETE_SETTINGS +
+                            "    backend_generation:\n"
+                            "      invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"
+                            "      control_point_matcher: akaze-hamming\n"
+                            "      control_point_filtering: {epipolar_ransac: true, homography_consistency: true}\n")
+    superseded = ("a launch the application's configurator refuses: Stitching backend choices were superseded for "
+                  "this calibration generation (the launch asks for {} and the saved calibration of game was "
+                  "reserved with {})")
+    filtering = "the control points' filtering {{epipolar-ransac={}, homography-consistency={}}}"
+    playback_refused([], superseded.format(filtering.format("false", "false"), filtering.format("true", "true")),
+                     "a line that names no filter, on a calibration reserved with both", claimed)
+    playback_refused(["--options=stitching.control_point_filtering.epipolar_ransac=true"],
+                     superseded.format(filtering.format("true", "false"), filtering.format("true", "true")),
+                     "a line that names one of the claim's two filters", claimed)
+    playback_refused(["--options=stitching.control_point_filtering.epipolar_ransac=true,"
+                      "stitching.control_point_filtering.homography_consistency=true,"
+                      "stitching.control_point_matcher=loftr"],
+                     superseded.format("the matcher loftr", "the matcher akaze-hamming"),
+                     "another matcher than the claim's", claimed)
+    # The four options of a line that calibrates (unit 30a). A reference that is no time and an owner that is
+    # not the saved calibration's are refused by name before anything is claimed; so is a calibration the
+    # line forces of a game whose view edit is pending, which is a later part's. (A line with one of the
+    # four that the start-up opens needs a device.)
+    for words in (["--stitch-frame-time", "x"], ["--stitch-frame-time=soon"]):
+        playback_refused(words, "a calibration's reference that is no time (--stitch-frame-time " +
+                         words[-1].split("=")[-1] + ")", "a reference that is no time: " + " ".join(words), complete)
+    held = ("a calibration another owner holds: the line names the owner {} and the saved calibration of game {} "
+            "(Stitching invalidation was superseded)")
+    playback_refused(["--clean-expected-invalidation-id", "x"],
+                     held.format("x", "has 8829c680-ca2d-4a48-90ac-4c39669a597e"),
+                     "an owner that is not the saved calibration's", complete)
+    playback_refused(["--clean-expected-invalidation-id=x"], held.format("x", "has none"),
+                     "an owner named for a game that has none", new_game)
+    program_refused(["--clean-expected-invalidation-id=x", "--force-reconfigure"],
+                    held.format("x", "has 8829c680-ca2d-4a48-90ac-4c39669a597e"),
+                    "Program forced under an owner that is not the game's", switched_off)
+    playback_refused(["--force-reconfigure"],
+                     "calibrating: the saved stitching calibration of game is not complete (a view edit is pending)",
+                     "a forced calibration of a game whose view edit is pending",
+                     complete_game(COMPLETE_SETTINGS + "    reframe: {requested: true}\n"))
+    # An archive or a preview on a graph that itself calibrates is a later part's: a forced calibration of
+    # the panorama's line makes its alignment in that line's own graph.
+    program_refused(["--enable-sinks=" + ARCHIVES, "--force-reconfigure", "--options=stitching.rink_mask_frame_time=auto"],
+                    "calibrating in the graph that plays, with an archive or a preview on it: game would be "
+                    "calibrated in the launch's own graph (--force-reconfigure)",
+                    "a forced calibration with a first-frame mask into archives", switched_off, line=PROGRAM_OF)
+
+    # The kind closed by construction (unit 30a, CalibrationLaunch.h), by the built programs. A launch the
+    # start-up sees calibrate names only the settings its table opens: a forced line that names a section's
+    # switch is refused by the key. The sample application's timed remake is refused on every line. And a
+    # game under no owner that has lost every mapping file, whose settings still name a stitched output: the
+    # solve could not replace it. Each with everything as it was.
+    playback_refused(["--force-reconfigure", "--options=pipeline.hmaudio.enable=0"],
+                     "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that "
+                     "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+                     "a forced calibration that names a section's switch", complete)
+    # A line's sinks and sources are named by its two options alone: the application applies a line's other
+    # options after it has switched the pipeline's sinks and sources by those two, so one that names a sink's
+    # or a source's switch or type would make a sink or a source the start-up never saw. Refused by its name
+    # on every kind of line, with everything as it was.
+    def switched(key, why="the application applies an option after it has switched those sections by the two, so "
+                          "the section would be as the option says"):
+        return ("a sink or a source that a setting of the launch's own names: the launch's options name " + key +
+                ", and a line's sinks and sources are named by --enable-sinks and --enable-sources alone (" + why +
+                ")")
+    archive_on = "--options=pipeline.sink5.enable=1"
+    playback_refused([archive_on], switched("pipeline.sink5.enable"),
+                     "a stitched playback that switches an archive on by an option", complete)
+    playback_refused(["--force-reconfigure", archive_on], switched("pipeline.sink5.enable"),
+                     "a forced calibration that switches an archive on by an option", complete)
+    program_refused([archive_on], switched("pipeline.sink5.enable"),
+                    "Program into the sink that discards that switches an archive on by an option", switched_off)
+    program_refused(["--enable-sinks=RENDER", archive_on], switched("pipeline.sink5.enable"),
+                    "Program under a preview that switches an archive on by an option", switched_off,
+                    line=PROGRAM_OF)
+    program_refused(["--enable-sinks=" + ARCHIVES, "--options=pipeline.sink1.type=3"],
+                    switched("pipeline.sink1.type"),
+                    "Program into its archives that gives another sink a file's type", switched_off,
+                    line=PROGRAM_OF)
+    playback_refused(["--options=pipeline.source1.enable=0"], switched("pipeline.source1.enable"),
+                     "a stitched playback that switches a camera off", complete)
+    # The table of a launch that calibrates names leaves and closes the values too: three lines that would end
+    # behind the game's writes are refused before the game is claimed, with everything as it was. A table
+    # key made a map on a forced line; a filter that is no YAML boolean on a line of another reference; a
+    # reference that is no time on a forced line.
+    playback_refused(["--force-reconfigure", "--options=pipeline.hmaudio.alsa-dest-device.x=1"],
+                     "calibrating: the launch's options or overlay name pipeline.hmaudio.alsa-dest-device.x, and a "
+                     "launch that calibrates game names only the settings its table opens "
+                     "(kOpenCalibrationSettings)",
+                     "a forced calibration that makes the sound device a map", complete)
+    for arguments, part, name in (
+            (["--stitch-frame-time=00:00:05", "--options=stitching.control_point_filtering.epipolar_ransac=1"],
+             "Invalid stitching.control_point_filtering: ", "a filter spelled 1 on a line of another reference"),
+            (["--force-reconfigure", "--options=stitching.stitch_frame_time=no-time"],
+             "stitching.stitch_frame_time: ", "a reference that is no time on a forced line"),
+            # A time to the claim's reader and none to the application's strict one, which it asks once the
+            # game is cleaned and claimed.
+            (["--force-reconfigure", "--options=stitching.stitch_frame_time=5"],
+             "Invalid stitching.stitch_frame_time: ", "a reference of 5 on a forced line")):
+        run = launch(*PLAYBACK, *arguments, game=complete)
+        said = "The AMD application does not yet support calibrating with a setting that does not read: " + part
+        expect(run.status == 78 and run.err.startswith(said) and
+               run.err.endswith(" (hm::application::StartUp)\n"),
+               f"{name}: refused by name with 78: {run.status} {run.err!r}")
+        expect(run.out == "" and run.made == [] and (run.notes, run.diagnostics) == ([], 0),
+               f"{name}: everything is as it was: {run.out!r} {run.made} {run.notes}")
+    # The review of a saved ice mask is a later part's (the prompts): where the environment asks for it as the
+    # stitching library reads the request and the saved mask is not marked reviewed, the application's
+    # configurator makes the mask again under the prompt and the AMD launcher opens the saved mask's review.
+    # The start-up sees the launch calibrate and refuses it by name as every calibration under a prompt's
+    # variable, on Program's line and on the panorama's line with its mask, with everything as it was.
+    unreviewed = ("calibrating with a prompt: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and game would be calibrated "
+                  "(the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
+                  "(rink.mask_frame.manually_reviewed)) with its operator's leveling, crop or ice-mask review")
+    program_refused([], unreviewed, "Program under the review's variable, its saved mask not marked reviewed",
+                    switched_off, HSTREAM_RINK_MASK_PAINT_FLOW="1")
+    playback_refused(["--stitching-calibration-with-ice-mask"], unreviewed,
+                     "the panorama with its mask under the review's variable, the saved mask not marked reviewed",
+                     switched_off, HSTREAM_RINK_MASK_PAINT_FLOW="1")
+    # A key as it is written is not the setting: the resolver's setter and the application's drop an empty
+    # component of a key, so this is the archive's switch, refused as the plain spelling is.
+    playback_refused(["--options=pipeline..sink5.enable=1"], switched("pipeline.sink5.enable"),
+                     "a stitched playback that switches an archive on by a key with an empty component", complete)
+    program_refused(["--options=.pipeline.source1.enable.=0"], switched("pipeline.source1.enable"),
+                    "Program that switches a camera off by a key with empty components", switched_off)
+    # Two options that name a setting and one below it: the launcher's resolver applies a line's option groups
+    # in the line's order and the application every option in the order of its key. The sound device, a value
+    # by the second group, would be a map to the application, once the forced clean has removed the calibration.
+    device = "pipeline.hmaudio.alsa-dest-device"
+    playback_refused(["--force-reconfigure", f"--options={device}.x=1", f"--options={device}=null"],
+                     f"options that the two programs apply in two orders: the line's options name {device} and "
+                     f"{device}.x, of which one is the other's setting or a setting below it; the AMD launcher "
+                     "applies a line's option groups in the line's order and the application applies every option "
+                     "in the order of its key, so the two would not read one document",
+                     "a forced calibration whose options make the sound device a value and a map", complete)
+    program_refused(["--options=pipeline.application.use-nvmultiurisrcbin=1"],
+                    switched("pipeline.application.use-nvmultiurisrcbin",
+                             "the setting brings sources of another kind than the recorded cameras"),
+                    "Program with sources of another kind", switched_off)
+    playback_refused(["--options=pipeline.tests.pipeline-recreate-sec=5"],
+                     "a pipeline that is made again on a timer (pipeline.tests.pipeline-recreate-sec 5): the "
+                     "application would destroy its pipeline and make it again while game plays, which no launch of "
+                     "the one application has done",
+                     "a stitched playback that asks for the timed remake", complete)
+    unowned = (COMPLETE_SETTINGS[:COMPLETE_SETTINGS.index("hstream_ui:")] +
+               "rink:\n  stitched_output_generation: an-output\n")
+    playback_refused([],
+                     "calibrating a game whose saved output the solve could not replace: game has none of its "
+                     "mapping files left and its settings still name a stitched output "
+                     "(rink.stitched_output_generation) under no owner: the application's configurator would make "
+                     "the alignment again with nothing removed (a file of the alignment is missing), and the rink "
+                     "mask of that alignment could not be published",
+                     "a stitched playback of a game under no owner without its mapping files",
+                     complete_game(unowned, without=tuple(name for name in ALIGNMENT if name.startswith("mapping_"))))
 
     # The saved maps against the canvas the launch's settings ask for, on the stitched line as on Program's:
     # an account's settings name a width where the line cannot, and the launcher makes the calibration
@@ -1445,11 +1767,11 @@ def main():
     # the keys are read in their own order, and the telemetry choice comes first. The saved job's other
     # keys stay refused by name.
     chosen = "--options=hstream_ui.job.capture_telemetry=false"
-    counted = "--options=stitching.calibration_frame_count=3"
-    playback_refused([chosen, counted], naming("stitching.calibration_frame_count"),
-                     "a stitched playback with the job's telemetry choice beside a frame count", complete)
-    program_refused([chosen, counted], naming("stitching.calibration_frame_count"),
-                    "Program with the job's telemetry choice beside a frame count", switched_off)
+    counted = "--options=stitching.control_point_selection=legacy"
+    playback_refused([chosen, counted], naming("stitching.control_point_selection"),
+                     "a stitched playback with the job's telemetry choice beside a closed key", complete)
+    program_refused([chosen, counted], naming("stitching.control_point_selection"),
+                    "Program with the job's telemetry choice beside a closed key", switched_off)
     playback_refused(["--options=hstream_ui.job.arguments=x"], naming("hstream_ui.job.arguments"),
                      "a stitched playback that names the saved job's arguments", complete)
     program_refused(["--options=hstream_ui.job.arguments=x", chosen], naming("hstream_ui.job.arguments"),
@@ -1457,16 +1779,17 @@ def main():
     # Unit 25's two rules above hold for an archive's line as for Program's other one (unit 26): they are
     # asked after the archives' own, of the same resolved launch.
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
-        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.calibration_frame_count"),
-                        f"Program into {sinks} that names a frame count", switched_off, line=PROGRAM_OF)
+        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.control_point_selection"),
+                        f"Program into {sinks} that names a closed key", switched_off, line=PROGRAM_OF)
         program_refused(["--enable-sinks=" + sinks], finishing("rink.stitched_output_pending_authorization_id"),
                         f"Program into {sinks} of a game with a rotation left authorized",
                         program_game(PROGRAM_SETTINGS +
                                      "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
                                      "  stitched_output_pending_authorization_id: one\n"), line=PROGRAM_OF)
-    # What unit 31b opens, each with a frame count named beside it: the line is refused for the frame count,
-    # which the start-up asks last, so the rink map on an archive, the launcher's own bitrate, a detector that
-    # passes frames by and a camera framed by the rink map of a game that has its map's file refuse no line.
+    # What unit 31b opens, each with a closed setting of the calibration named beside it: the line is refused
+    # for that setting, which the start-up asks behind them, so the rink map on an archive, the launcher's own
+    # bitrate, a detector that passes frames by and a camera framed by the rink map of a game that has its
+    # map's file refuse no line.
     mapped = dict(switched_off)
     mapped["_hockeymon/rink-map.yaml"] = "a map\n"
     for words, name, game in (
@@ -1482,17 +1805,17 @@ def main():
             (["--enable-sinks=" + ARCHIVES, framing], "a camera framed by the rink map", mapped),
             (["--enable-sinks=FAKE", framing], "a camera framed by the rink map, into the sink that discards",
              mapped)):
-        program_refused([*words, counted], naming("stitching.calibration_frame_count"),
-                        f"Program with {name} and a frame count", game, line=PROGRAM_OF)
+        program_refused([*words, counted], naming("stitching.control_point_selection"),
+                        f"Program with {name} and a closed setting", game, line=PROGRAM_OF)
     # A scoreboard in use on a line into archives (unit 26): saved corners at which the board is drawn are
     # played there, where the line into the sink that discards is refused for them (above). A line that goes
-    # on needs a device, so here it also names a frame count, and the refusal names the frame count: the
+    # on needs a device, so here it also names a closed key, and the refusal names that key: the
     # board is not what refuses it. The board's own camera is refused into archives too.
-    drawn = program_game(PROGRAM_SETTINGS + "  stitched_output_generation: an-output\n"
+    drawn = program_game(PROGRAM_SETTINGS +
                          "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n")
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
-        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.calibration_frame_count"),
-                        f"Program into {sinks} of a game whose scoreboard is drawn, with a frame count", drawn,
+        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.control_point_selection"),
+                        f"Program into {sinks} of a game whose scoreboard is drawn, with a closed key", drawn,
                         line=PROGRAM_OF)
         program_refused(["--enable-sinks=" + sinks, "--options=rink.scoreboard.camera.enabled=true"],
                         not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
@@ -1521,7 +1844,7 @@ def main():
                   [*benchmark, "--gpu-id", "0"],
                   [*benchmark, "--render-realtime"]):
         refused_at_the_start(words, game=complete)
-    refused_at_the_start(benchmark, game=complete, HSTREAM_CALIBRATION_PENDING="1")
+    refused_at_the_start(benchmark, game=complete, HSTREAM_CALIBRATION_PENDING="2")
     refused_at_the_start(benchmark, game=complete, HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
     refused_at_the_start(benchmark, game=complete, HSTREAM_AMD_PROGRAM_RUNNER="streaming")
     # With the render sink the benchmark's line is no line either, alone or beside the sink that discards
@@ -1565,15 +1888,25 @@ def main():
     benchmark_refused(["--options=telemetry.reuse.mode=sometimes"],
                       launchers + "Telemetry replay: unknown reuse mode: sometimes",
                       "a detection benchmark whose replay's selection does not read", complete)
-    # The stitched playback's rules hold for the line: a setting of the calibration named, a game the
-    # application would calibrate first, a rotation left authorized, settings that do not resolve.
-    benchmark_refused(["--options=stitching.calibration_frame_count=3"],
-                      "calibrating: the launch's options or overlay name stitching.calibration_frame_count, a "
-                      "setting the stitching's calibration of game is made from, and a playback line names none "
-                      "of them", "a detection benchmark that names a setting of the calibration", complete)
-    benchmark_refused([], "calibrating: the saved stitching calibration of game is not complete (status pending)",
+    # The stitched playback's rules hold for the line: a setting of the calibration that no line may name, a
+    # rotation left authorized, settings that do not resolve. And a benchmark makes no calibration (unit 30a):
+    # of a game the start-up sees calibrate, and under a completion the environment asks for, the line is
+    # refused by the game's name.
+    benchmark_refused(["--options=stitching.control_point_selection=legacy"],
+                      naming("stitching.control_point_selection"),
+                      "a detection benchmark that names a setting of the calibration no line may name", complete)
+
+    def calibrated_first(why):
+        return (f"the detection benchmark of a game that would be calibrated first: game ({why}): the benchmark "
+                "plays a saved calibration")
+
+    benchmark_refused([], calibrated_first("the calibration is pending under its owner and its files are not yet "
+                                           "removed (stage input)"),
                       "a detection benchmark of a game whose calibration is pending",
                       complete_game(COMPLETE_SETTINGS.replace("status: complete", "status: pending")))
+    benchmark_refused([], calibrated_first("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
+                      "a detection benchmark under a completion the environment asks for", complete,
+                      HSTREAM_CALIBRATION_PENDING="1")
     benchmark_refused([], "finishing a rotation of the stitched output: the saved settings of game hold "
                       "rink.stitched_output_pending_generation, a rotation that was authorized while the game "
                       "played and neither published nor taken back",

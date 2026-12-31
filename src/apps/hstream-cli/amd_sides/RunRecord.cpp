@@ -1,5 +1,5 @@
 // The run's record of the AMD sides (RunRecord.h).
-// docs/gpu-backend-one-application-plan.md, units 24 and 29.
+// docs/gpu-backend-one-application-plan.md, units 24, 29 and 30a.
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 
 #include <atomic>
@@ -21,12 +21,15 @@ std::atomic<uint64_t> earlier{0};
 std::atomic<uint64_t> observations{0};
 std::atomic<uint64_t> detections{0};
 std::atomic<bool> ended{false};
+// Whether the run's records are said: not for a graph that prepares a calibration and is retired for it.
+std::atomic<bool> said{true};
 // The launch's, not a run's: no run's beginning takes it back.
 std::atomic<bool> detections_reported{false};
 } // namespace
 
-void Begin(std::function<std::optional<FirstPair>()> asked) {
+void Begin(std::function<std::optional<FirstPair>()> asked, bool says) {
   std::lock_guard lock(mutex);
+  said.store(says);
   first_pair = std::move(asked);
   first.reset();
   positions.reset();
@@ -87,14 +90,16 @@ std::optional<Recordings> Recording() {
 }
 
 void PictureOut(GstClockTime timestamp) {
-  // A picture's time is the first pair's and its buffer's timestamp; a source that names no first pair
-  // leaves the timestamp alone.
-  const auto pair = First();
-  const GstClockTime from = pair ? pair->time : 0;
   // The record first: a source that waits for this picture ends the stream once it is counted.
   const uint64_t sequence = pictures.load();
-  g_print(
-      "HSTREAM_AMD_FRAME sequence=%" G_GUINT64_FORMAT " time-ns=%" G_GUINT64_FORMAT "\n", sequence, from + timestamp);
+  if (said.load()) {
+    // A picture's time is the first pair's and its buffer's timestamp; a source that names no first pair
+    // leaves the timestamp alone.
+    const auto pair = First();
+    const GstClockTime from = pair ? pair->time : 0;
+    g_print(
+        "HSTREAM_AMD_FRAME sequence=%" G_GUINT64_FORMAT " time-ns=%" G_GUINT64_FORMAT "\n", sequence, from + timestamp);
+  }
   pictures.store(sequence + 1);
 }
 
@@ -123,7 +128,7 @@ bool DetectionsReported() {
 }
 
 void SayComplete(bool ended_well) {
-  if (ended.exchange(false) && ended_well) {
+  if (ended.exchange(false) && ended_well && said.load()) {
     g_print(
         "HSTREAM_AMD_COMPLETE frames=%" G_GUINT64_FORMAT " track-observations=%" G_GUINT64_FORMAT "\n",
         earlier.load() + pictures.load(),
