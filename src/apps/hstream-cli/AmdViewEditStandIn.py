@@ -10,10 +10,20 @@ project, the provenance and the identity written anew, with the input project, b
 points as they were; the calibration saved as complete under the request's owner, the request gone; the mask
 made where the line makes one; and the playback. A stop or a failing tool leaves everything as it was.
 
-Another canvas width by the line than the one the saved maps were made for, on a game that is calibrated:
-the launcher calibrates again under a new owner; the application stages a request itself, under a new owner
-or the line's, and frames the saved alignment again, where the game's calibration is saved as complete; on a
-game with no saved state it makes the alignment again at that width.
+The canvas width by the line, on a game whose calibration is saved complete with no request. The launcher
+goes by the maps: where they are of another width it calibrates again under a new owner, and else it plays.
+The application's configurator goes by the layers below the line: where the line's two filters are the
+game's own (the settings' where they name them, else both off, as the baseline has them) and its width is
+not the game's own settings' (none: 0) or not the maps', it stages a request itself, under a new owner or the
+line's, frames the saved alignment again and writes the width into the game's settings, so that the same
+line then plays; where the filters are not the game's own and the maps do not fit the launch, the
+application's start-up refuses the launch by name. The two programs ask two questions of the saved maps: the
+launcher whether they fit the launch's limit (`fits`), the configurator whether their record names the
+launch's number; a line that names no width over maps made under a limit that narrowed nothing is played by
+the one and framed again, once, by the other. On a game with no saved state the application makes the
+alignment again at that width. A calibration writes the filters its line named into the game's settings
+only where they are not the ones a game's file reads by itself (both on): so the launcher's own test line's
+are not written, and the game's own layers then give both off; the base's line's (both off) are written.
 
 `told` (VIEW_STAND_IN, JSON) is the prompts' stand-in's with `views`, the cases' own table for the role, and
 a `fault` of this file's or of the two below it.
@@ -36,6 +46,9 @@ OPTIMIZED = "autooptimiser_out.pto"
 REMADE = ["mapping_0000.tif", "mapping_0001.tif", "mapping_0000_x.tif", "mapping_0000_y.tif", "mapping_0001_x.tif",
           "mapping_0001_y.tif", "seam_file.png", "panorama.tif", "stitching_canvas_provenance"]
 IDENTITY = "stitching_generation_id"
+# The width of this stand-in's whole canvas, the reference game's on the cases' line: a width limit at or above
+# it narrows no maps.
+SOURCE = 1892
 
 
 class Launch(prompted.Launch):
@@ -43,6 +56,7 @@ class Launch(prompted.Launch):
         super().__init__(arguments, told)
         self.views = told["views"]
         self.reframed = False
+        self.cancelled = False
 
     def calibration(self, saved):
         return (saved.get("hstream_ui") or {}).get("stitching_calibration") or {}
@@ -57,9 +71,32 @@ class Launch(prompted.Launch):
                 return line.partition("=")[2]
         return None
 
+    def own_filters(self, saved):
+        """The two filters as the layers below the line give them: the game's own settings', else the
+        baseline's, which has both off."""
+        own = (saved.get("stitching") or {}).get("control_point_filtering")
+        return list(own) if own is not None else [False, False]
+
+    def fits(self, width, made):
+        """Whether maps made under the limit `made` fit a launch whose limit is `width`, as the launcher asks
+        it: the canvas is no wider than the launch's limit, and where the maps' own limit narrowed them the
+        launch's is that limit. This stand-in's whole canvas is SOURCE wide: a limit at or above it narrows
+        nothing."""
+        width, made = int(width), int(made)
+        narrowed = 0 < made < SOURCE
+        canvas = made if narrowed else SOURCE
+        if self.fault == "fit_by_number":
+            return width == made
+        return (width == 0 or canvas <= width) and (not narrowed or width == made)
+
     def plan(self, saved):
         calibration = self.calibration(saved)
         request = calibration.get("reframe")
+        if request and "force-reconfigure" in self.flags:
+            # A forced line cancels the request first and makes the alignment again whole.
+            if not self.cancelled:
+                return "cancel", None
+            request = None
         if request:
             # Whose the request is: the line's owner, else the pending state's own.
             owner = self.expected_owner() or (
@@ -71,18 +108,45 @@ class Launch(prompted.Launch):
                                           "edit is pending: %s (hm::application::StartUp)" % words)
                 return "refuse", (1, "hstream-cli: ABORTED: " + words)
             return "reframe", request["desired_owner"]
-        width, made = self.options.get("stitching.max_output_width"), self.made_width()
+        width, made = self.options.get("stitching.max_output_width", "0"), self.made_width()
         present = all((self.state / name).exists() for name in ALIGNMENT)
-        if (width and made and width != made and present and "force-reconfigure" not in self.flags and
-                calibration.get("status") in (None, "complete") and self.named_reference() is None):
-            answer = self.views["width"] if calibration else self.views["width_own"]
-            reframes = bool(answer) and answer[0] == "reframes"
-            if self.fault == "width_other":
-                reframes = not reframes
-            if reframes and calibration.get("status") == "complete":
-                return "restage", self.expected_owner() or str(uuid.uuid4())
-            # A game with a saved state is calibrated again under a new owner; one without, under none.
-            return "solve", (str(uuid.uuid4()) if calibration else None)
+        plain = "force-reconfigure" not in self.flags and self.named_reference() is None
+        if made is not None and present and plain and calibration.get("status") in (None, "complete"):
+            # The launcher, and the configurator where it stages nothing, ask whether the maps fit the
+            # launch; the configurator stages a view edit by the record's number.
+            other = not self.fits(width, made)
+            limits = width != made
+            if self.fault == "limits_by_fit":
+                limits = other
+            if not self.application:
+                # The launcher goes by the maps: another width is a calibration under a new owner, whatever
+                # the line's choices. A faulty one frames the saved alignment again.
+                if other:
+                    if self.fault == "width_other" and calibration.get("status") == "complete":
+                        return "restage", str(uuid.uuid4())
+                    return "solve", str(uuid.uuid4())
+            elif not calibration:
+                # A game with no saved state: the configurator stages nothing, and the maps are not the launch's.
+                if other:
+                    return "solve", None
+            else:
+                # The configurator goes by the layers below the line: the solve's choices, then the view.
+                same = self.asks_as_the_layers() == self.own_filters(saved)
+                own = str((saved.get("stitching") or {}).get("max_output_width") or 0)
+                frames = same and (width != own or limits)
+                if self.fault == "same_plays":
+                    frames = same and limits
+                if frames:
+                    if self.fault == "width_other":
+                        return "solve", str(uuid.uuid4())
+                    return "restage", self.expected_owner() or str(uuid.uuid4())
+                if other:
+                    if self.fault == "choice_solves":
+                        return "solve", str(uuid.uuid4())
+                    return "refuse", (78, "The AMD application does not yet support calibrating: the AMD launcher "
+                                          "would calibrate %s before it plays Program (the saved maps are of "
+                                          "another canvas width), and a choice of the solve is not the game's own "
+                                          "(hm::application::StartUp)" % self.game.name)
         return super().plan(saved)
 
     def tool(self):
@@ -158,13 +222,22 @@ class Launch(prompted.Launch):
             calibration.pop(key, None)
         if self.fault != "request_left":
             calibration.pop("reframe")
-        saved.setdefault("stitching", {})["max_output_width"] = int(width)
+        if self.fault != "width_unsaved":
+            saved.setdefault("stitching", {})["max_output_width"] = int(width)
         self.write(saved)
         return None
 
     def run(self):
         saved = self.saved()
         what, owner = self.plan(saved)
+        if what == "cancel":
+            calibration = saved["hstream_ui"]["stitching_calibration"]
+            if self.fault != "forced_keeps_request":
+                calibration.pop("reframe")
+            calibration["artifacts_invalidated"] = False
+            self.write(saved)
+            self.cancelled = True
+            return super().run()
         if what not in ("reframe", "restage"):
             return super().run()
         self.take()
@@ -178,7 +251,7 @@ class Launch(prompted.Launch):
                     version=1, source_generation=(self.state / IDENTITY).read_text(),
                     source_owner=(calibration.get("backend_generation") or {}).get("invalidation_id", "solve"),
                     desired_owner=owner, source_diagnostics="",
-                    desired_view=dict(max_output_width=int(self.options["stitching.max_output_width"])))
+                    desired_view=dict(max_output_width=int(self.options.get("stitching.max_output_width", 0))))
                 self.write(saved)
             failed = self.reframe(saved, owner)
             if failed is not None:

@@ -5,8 +5,9 @@
 
 CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build) or, with `--one`, the one
 application (`hstream-cli-one`). SNAPSHOT, LAUNCHER and the environment are the calibration's cases' own
-(AmdCalibrationCases.py), with one variable more: HSTREAM_AMD_TEST_STAGED, a directory that holds the saved
-requests the desktop staged, each as PLAN/_hockeymon.
+(AmdCalibrationCases.py), with two variables more: HSTREAM_AMD_TEST_STAGED, a directory that holds the saved
+requests the desktop staged, each as PLAN/_hockeymon, and HSTREAM_AMD_TEST_CONTROL, a file of the lines the
+launcher's run of these cases printed.
 
 A view is the panorama's projection, its framing and its width limit. On a completed calibration whose
 mapping is Hugin's, a change of the view alone is saved as a request beside the calibration
@@ -15,22 +16,49 @@ frames the saved alignment again: the projection, the maps, the seam and the pan
 `pano_modify`, the control points and the lenses are kept, and neither `pto_gen` nor `autooptimiser` runs
 (docs/preserve-stitching-alignment-design.md).
 
-A request is staged by the desktop's own Save and by nothing here: the desktop's opt-in case
-(SavedViewEditE2E.h) makes one edit through the Stitched controls of a copy of the reference game, offscreen
-and with no play, and what Save leaves is a staged state. A case copies one into a game of its own, with its
-files' times, and plays it by the desktop's line: the completion a desktop asks for, the stage, the owner by
-the line and in the environment, and the two numbers the desktop holds the calibration to. Such a line names
-no matcher, no filter, no count and no width: a saved request is played as it was saved. The staged plans are
-the classes of the saved-view edits (docs/amd-gpu.md): `width`, `in_process` (a projection the in-process
-renderer takes), `tools` (one it declines, which `nona` and `enblend` render), `crop` and `leveling`.
+A request is staged by the desktop's own Save and by nothing here. The games it is staged on begin from one
+base: a game the AMD launcher calibrated under an owner, by its own test line less the two filters of the
+control points (`--base=DIRECTORY` makes it: the calibration cases' game, calibrated, its saved state copied
+to DIRECTORY/_hockeymon). The line is without the filters because a view edit has a source only where the
+saved calibration's claim is what the game's own settings give: a calibration writes the filters its line
+named into the game's settings only where they are not the ones a game's file reads by itself (both on), so
+the test line's are not written, the layers then give the baseline's (both off), and the claim says on. The
+desktop's
+opt-in case (SavedViewEditE2E.h) then makes one edit through the Stitched controls of a copy of that game,
+offscreen and with no play, and what Save leaves is a staged state: the view's request, and the calibration's
+choices as the game's own settings, which the window writes with every Save. A case copies a staged state
+into a game of its own, with its files' times, and plays it by the desktop's line: the completion a desktop
+asks for, the stage, the owner by the line and in the environment, and the two numbers the desktop holds the
+calibration to. Such a line names no matcher, no filter, no count and no width: a saved request is played as
+it was saved. The staged plans are the classes of the saved-view edits (docs/amd-gpu.md): `width`,
+`in_process` (a projection the in-process renderer takes), `tools` (one it declines, which `nona` and
+`enblend` render), `crop` and `leveling`.
 
 The canvas width by an option is the one setting of a view a calibrating line may name, and it needs no
-desktop: on a game calibrated in the case, the launcher's own test line with another width.
+desktop. What the application's configurator makes of it is decided by two comparisons with the layers below
+the line (the baseline, the account, the game's own file), not with the saved maps: whether the launch's
+choices of the SOLVE are theirs, and whether its WIDTH is. The base has no width of its own (the launcher
+made its maps at the width its line named and wrote none into the game's settings). So, on the base: the
+base's line with another width is a view edit for the application and a calibration for the launcher
+(`view_width`, and `view_width_kept` in the graph that goes on playing); the base's own line, the maps' own
+width, is a view edit for the application once, and a playback after it, and a playback for the launcher
+(`view_width_same`); the launcher's test line with its two filters and another width, on a game calibrated
+with them, is no view edit: the application would make the alignment again from its input, which it refuses
+by name, and the launcher calibrates again (`view_width_choice`); and a game the application calibrated
+itself, which saves no state, is solved again at the new width (`view_width_own`). A width's case reads from
+the launch's records what the launch made, says it, holds it to the rules of that kind, and compares it with
+the table last.
+
+The games the width's cases begin from are copies of staged states where the staged directory holds them
+(`base`, the base; `base_filters`, a game the launcher calibrated by its test line with the filters), and
+are calibrated in the case by the launcher where it does not.
 
 What both programs are held to alike is written once. Where the answer is each program's own, the case names
 what each says (ANSWERS): those are the differences between the two, and nothing else is. In the one
-application's role a case that plays a staged request also plays a copy of it by the launcher and compares
-what the two published.
+application's role a case that plays a staged request compares what it published with what the launcher
+published for the same staged state: from the launcher's own run of the cases where its output is named
+(HSTREAM_AMD_TEST_CONTROL, the lines the launcher's cases printed), else from a copy of the request it plays
+by the launcher there and then.
 
 amd_view_edit_case_test plays every case against a stand-in program (AmdViewEditStandIn.py): no GPU.
 """
@@ -56,10 +84,14 @@ from AmdCalibrationCases import MASK, SOLVE, text_of
 from AmdPromptCases import CROP, CROPPED, KEEP, LEVEL, LEVELED, Operator
 
 CASES = ["view_saved", "class_in_process", "class_tools", "class_crop", "class_leveling", "view_stop",
-         "view_tool_fails", "view_review", "view_width", "view_width_kept"]
+         "view_tool_fails", "view_review", "view_forced", "view_width", "view_width_same", "view_width_unnamed", "view_width_kept",
+         "view_width_choice", "view_width_own"]
 
-# The cases a role does not play, each with why.
-NOT_PLAYED = {}
+# The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
+NOT_PLAYED = {
+    "launcher": dict(view_width_own="every calibration of the launcher's saves its state: it has no game without "
+                                    "one"),
+}
 
 # The stages a reframe says, and the ones it may not: everything of a solve before its projection.
 REFRAME = {"projection", "canvas"}
@@ -85,15 +117,29 @@ TOOL_FAILED = "Command failed with exit code 1"
 #   tool_fails   the status of a launch whose `pano_modify` fails, and whether it says a failed record
 #   mask_after   what the saved state says of the rink mask once a request was played on the panorama's line
 #                with no mask asked: `omitted` by the launcher, `pending` by the application, as on NVIDIA
-#   width        another canvas width by the line on a game calibrated under an owner: the launcher
-#                calibrates again under a new owner (`solves`); the application's configurator stages a
-#                request itself, under a new owner, and frames the saved alignment again (`reframes`)
-#   width_own    the same line on a game the program calibrated itself, which saves no state: nothing for the
-#                launcher, whose every calibration has one; the application makes the alignment again at
-#                that width (`solves`)
+#   width        the base's line with another canvas width, on the base: the launcher calibrates again under a
+#                new owner (`solves`); the application's configurator stages a request itself, under a new
+#                owner, and frames the saved alignment again (`reframes`)
+#   width_same   the base's own line, the maps' own width, on the base, whose settings name no width: the
+#                launcher `plays`; the application's configurator compares the line's width with the game's
+#                own layers', finds a view's choice changed, and frames the alignment again at the width the
+#                maps already have (`reframes`)
+#   width_again  that line once more: both `plays` (the configurator wrote the width into the game's settings)
+#   width_choice the launcher's test line, both filters on, with another width, on a game the launcher
+#                calibrated by that line: the launcher `solves`; the application `refuses` before it claims the
+#                game, with a status and words (its configurator would stage no view edit, because the filters
+#                are not the game's own layers', and its stitcher would make the alignment again from the
+#                input under an owner it reserves)
+#   width_own    the base's line with another width on a game the program calibrated itself, which saves no
+#                state: nothing for the launcher, whose every calibration has one; the application makes the
+#                alignment again at that width (`solves`)
 ANSWERS = {
-    "launcher": dict(tool_fails=(1, True), mask_after="omitted", width=("solves",), width_own=None),
-    "one": dict(tool_fails=(13, True), mask_after="pending", width=("reframes",), width_own=("solves",)),
+    "launcher": dict(tool_fails=(1, True), mask_after="omitted", width=("solves",), width_same=("plays",),
+                     width_unnamed=("plays",), width_again=("plays",), width_choice=("solves",), width_own=None),
+    "one": dict(tool_fails=(13, True), mask_after="pending", width=("reframes",), width_same=("reframes",),
+                width_unnamed=("reframes",), width_again=("plays",),
+                width_choice=("refuses", 78, "the saved maps are of another canvas width"),
+                width_own=("solves",)),
 }
 
 
@@ -103,6 +149,16 @@ def digest(path):
         for block in iter(lambda: stream.read(1 << 20), b""):
             hashed.update(block)
     return hashed.hexdigest()
+
+
+def generation(path):
+    """The generation a game's identity file names: its token. The file binds each published file by its
+    place on the disk and its times beside the token, and a launch that only loads a copied game writes those
+    again; so a generation is told by its token, and by the file's bytes where it holds no token."""
+    for line in Path(path).read_text(errors="replace").splitlines():
+        if line.startswith("token="):
+            return line
+    return digest(path)
 
 
 def alignment(path):
@@ -118,16 +174,74 @@ def alignment(path):
     return points, lenses
 
 
+def control_of(path):
+    """What the launcher's cases published, by case: the lines its run printed (a case's result is one line of
+    JSON; the launcher's hold `published`, each file's hash)."""
+    control = {}
+    for line in Path(path).read_text(errors="replace").splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            found = json.loads(line)
+        except ValueError:
+            continue
+        if found.get("role") == "launcher" and found.get("published"):
+            control[found["case"]] = found["published"]
+    return control
+
+
 class Context(prompts.Context):
-    def __init__(self, *arguments, staged=None, **named):
+    def __init__(self, *arguments, staged=None, control=None, **named):
         super().__init__(*arguments, **named)
         self.views = ANSWERS[self.role]
         self.staged = Path(staged) if staged else None
+        # What the launcher's own run of the cases published, by case, where one is named.
+        self.control = control or {}
 
 
 class Case(prompts.Case):
-    """One case's game. A staged game is the reference game's saved state with a request; a game calibrated
-    in the case is the calibration cases' own."""
+    """One case's game: one calibrated in the case, as the calibration cases' is, or one given a staged state,
+    which is the base's calibration with a request, or the base itself."""
+
+    def base_line(self, *extra, start=None, width=2048, mask_time="-00:00:01"):
+        """The base's line: the launcher's own test line (AmdOnePassCalibrationTest.py, `launch`) less its two
+        filters of the control points, with the count as the application reads it and the test's model cache,
+        as the calibration cases' line has them. Every choice of a solve it names is the baseline's or is
+        saved with the game the launcher calibrates by it; the width is a view's."""
+        cache = os.environ.get("HSTREAM_AMD_TEST_MODEL_CACHE")
+        named = ["--options=runtime.amd.model_cache.directory=" + cache] if cache else []
+        return [self.context.cli, "-g", self.game.name, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+                "--start-time=" + (self.context.start if start is None else start), "-t=0.25",
+                "--options=stitching.control_point_matcher=akaze-hamming,pipeline.hmstitcher.calibration-frame-count=1,"
+                "%sstitching.rink_mask_frame_time=%s,telemetry.enabled=0,"
+                "pipeline.hmplaycropper.show-scoreboard=0" % (
+                    "" if width is None else "stitching.max_output_width=%d," % width, mask_time),
+                "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hockey.yaml",
+                "--options=stitching.calibration_frame_count=1", *named, *extra]
+
+    def based(self, which="base", **line):
+        """This case's game given a calibration the AMD launcher saved complete under an owner. `which` is
+        `base`, by the base's line, or `base_filters`, by the launcher's own test line, both filters on. A copy
+        of the staged state of that name, with its files' times, where the staged directory holds one and
+        `line` asks for nothing of its own (another start, another mask's time); else calibrated here, by the
+        launcher. Returns the owner."""
+        staged = self.context.staged / which / "_hockeymon" if self.context.staged else None
+        if staged and (staged / "config.yaml").is_file() and not line:
+            shutil.copytree(staged, self.state, symlinks=True)
+        else:
+            program = self.context.cli if self.context.answers["state"] == "always" else self.context.launcher
+            assert program, (self.name, "this case begins from a calibration the AMD launcher saved: name the "
+                             "launcher with --launcher=PATH")
+            args = self.line() if which == "base_filters" else self.base_line(**line)
+            what = "the calibration the case begins from"
+            run = self.launch([program] + args[1:])
+            self.ended_well(run, what)
+            self.played(run, what, answers=calibration.ANSWERS["launcher"])
+        state = self.state_saved() or {}
+        assert state.get("status") == "complete" and state.get("invalidation_id") and not state.get("reframe"), (
+            self.name, "the game the case begins from is not a calibration saved complete under an owner", which,
+            state.get("status"))
+        return state["invalidation_id"]
 
     def stage(self, plan):
         """This case's game given the saved state the desktop staged for `plan`, with its files' times. Returns
@@ -147,8 +261,11 @@ class Case(prompts.Case):
         return (self.state_saved() or {}).get("reframe")
 
     def published(self):
-        """The published files as they stand: each one's hash."""
-        return {name: digest(self.state / name) for name in PUBLISHED + [IDENTITY] if (self.state / name).is_file()}
+        """The published files as they stand: each one's hash, and the generation the identity names."""
+        found = {name: digest(self.state / name) for name in PUBLISHED if (self.state / name).is_file()}
+        if (self.state / IDENTITY).is_file():
+            found[IDENTITY] = generation(self.state / IDENTITY)
+        return found
 
     def view_line(self, *extra, start=None, panorama=False):
         """The line a staged game is played by: Program into the sink that discards for a quarter of a second,
@@ -188,12 +305,14 @@ class Case(prompts.Case):
         tool.chmod(0o755)
         return dict(HM_PTO_GEN=str(tool), HM_AUTOOPTIMISER=str(tool)), called
 
-    def reframed(self, run, what, before, kept, owner, mask=True, answers=None, review=False):
+    def reframed(self, run, what, before, kept, owner, mask=True, answers=None, review=False, same_view=False):
         """A launch that framed the saved alignment again and played: a reframe's stages and none of a
         solver's, each complete and once, and the mask's after them where one is made; the alignment kept (the
         control points and the lenses of the optimized project, the input project and both stills, byte for
         byte); the view made again (every map, the seam, the panorama, the provenance and the identity are
-        new); and a calibration saved as complete under `owner`, with no request left. Returns the pairs."""
+        other bytes; not asked where the view framed is the one the game had, `same_view`: the same alignment
+        framed the same way can give the same bytes, and the caller holds the maps' times instead); and a
+        calibration saved as complete under `owner`, with no request left. Returns the pairs."""
         self.ended_well(run, what)
         panorama = "--stitching-calibration-only" in self.line_played
         frames = self.played(run, what, tracks=not panorama, answers=answers)
@@ -208,7 +327,7 @@ class Case(prompts.Case):
             assert after.get(name) == before.get(name), (self.name, what, "the reframe changed", name)
         changed = [name for name in COORDINATES + PICTURES + [PROVENANCE, IDENTITY, OPTIMIZED]
                    if name in before and after.get(name) == before[name]]
-        assert not changed, (self.name, what, "the reframe did not make again", changed)
+        assert same_view or not changed, (self.name, what, "the reframe did not make again", changed)
         # (A game that held no optimized project, as a stand-in's does, has nothing to compare.)
         assert kept is None or alignment(self.state / OPTIMIZED) == kept, (
             self.name, what, "the control points or the lenses changed")
@@ -253,21 +372,37 @@ def play_saved(case, plan, what, panorama=False, extra_env=None):
 
 
 def compared(case, plan, what, same, panorama=False):
-    """A staged request played by the program under test and, where that is the one application, a copy of
-    it by the launcher: `same` are the published files the two have to agree on, byte for byte."""
+    """A staged request played by the program under test; where that is the one application, what it
+    published is held to what the launcher published for the same staged state: `same` are the files the two
+    have to agree on, byte for byte. The launcher's are read from its own run of the cases where that is
+    named (the context's control), else a copy of the request is played by the launcher here. Every result
+    says what was published, each file by the first sixteen digits of its hash, which is what a later run of
+    the other program reads."""
+    began = time.monotonic()
     found = play_saved(case, plan, what, panorama=panorama)
-    result = dict(frames=found["frames"], canvas=found["canvas"], mask=found["mask"])
-    if case.context.application and case.context.launcher:
+    result = dict(frames=found["frames"], canvas=found["canvas"], mask=found["mask"],
+                  seconds=round(time.monotonic() - began, 1),
+                  published={name: found["published"][name][:16] for name in PUBLISHED if name in found["published"]})
+    if not case.context.application:
+        return result
+    theirs = case.context.control.get(case.name)
+    by = "its own run of the cases"
+    if theirs is None and case.context.launcher:
         other = Case(case.context, case.name + "_launcher")
         role = Context(case.context.launcher, False, case.context.source, case.context.start, case.context.directory,
                        case.context.snapshot, launcher=case.context.launcher, staged=case.context.staged)
         role.kept = case.context.kept
         other.context = role
-        theirs = play_saved(other, plan, what + ", by the launcher", panorama=panorama)
+        played = play_saved(other, plan, what + ", by the launcher", panorama=panorama)
         case.context.kept = role.kept
-        differ = sorted(name for name in same if found["published"].get(name) != theirs["published"].get(name))
+        theirs = {name: digits[:16] for name, digits in played["published"].items()}
+        by = "a copy played here"
+    if theirs is not None:
+        missing = sorted(name for name in same if name not in theirs or name not in result["published"])
+        assert not missing, (case.name, what, "a published file is not there to compare", missing)
+        differ = sorted(name for name in same if result["published"][name] != theirs[name])
         assert not differ, (case.name, what, "the two programs published other bytes", differ)
-        result.update(launcher_canvas=theirs["canvas"], same=len(same), of=len(PUBLISHED))
+        result.update(same=len(same), of=len(PUBLISHED), launcher_by=by)
     return result
 
 
@@ -431,65 +566,211 @@ def view_review(case):
     return dict(frames=frames, prompts=operator.prompts())
 
 
-def other_width(case, start, mask_time, what):
-    """The launcher's own test line with another canvas width than the one the game was calibrated at, on a
-    game calibrated in the case under an owner, and on one the program calibrated itself."""
-    answers = case.context.views
-    found = {}
-    for kind in ("owned", "own"):
-        answer_ = answers["width"] if kind == "owned" else answers["width_own"]
-        if answer_ is None:
-            continue
-        game = case if kind == "owned" else Case(case.context, case.name + "_own")
-        more = [] if mask_time is None else ["--options=stitching.rink_mask_frame_time=" + mask_time]
-        # The game the case begins from: calibrated by the program under test, or by the launcher where the
-        # game is to have an owner and the program saves none for a solve of its own.
-        premise = game.line(*more, start=start)
-        if kind == "owned" and case.context.answers["state"] != "always":
-            assert case.context.launcher, (game.name, "this case begins from a calibration saved under an owner: "
-                                           "name the AMD launcher with --launcher=PATH")
-            premise = [case.context.launcher] + premise[1:]
-        first = game.launch(premise)
-        game.ended_well(first, what + ": the calibration the case begins from")
-        owner, maps = game.owner(), game.maps()
-        assert bool(owner) == (kind == "owned"), (game.name, what, "the premise's owner", owner)
-        before = game.published()
-        kept = alignment(game.state / OPTIMIZED) if (game.state / OPTIMIZED).is_file() else None
-        unsolving, called = game.unsolving()
-        line = game.line(*more, start=start, width=1536)
-        if answer_[0] == "reframes":
-            run = game.launch(line, env=unsolving)
-            frames = game.reframed(run, what, before, kept, None)
-            assert not called.exists(), (game.name, what, "pto_gen or autooptimiser was called")
-            assert game.owner() and game.owner() != owner, (
-                game.name, what, "the owner of the view", owner, game.owner())
-        else:
-            run = game.launch(line)
-            game.ended_well(run, what)
-            frames = game.played(run, what)
-            game.solved(run, what)
-            assert game.maps() != maps, (game.name, what, "the maps were not made again")
-            assert bool(game.owner()) == (kind == "owned") and (kind == "own" or game.owner() != owner), (
-                game.name, what, "the owner after the calibration", owner, game.owner())
-        made = game.provenance()
-        assert made.get("max-output-width") == "1536", (game.name, what, "the width the maps are of", made)
-        found[kind] = dict(answer=answer_[0], frames=frames, canvas=made.get("canvas-width"))
-    return dict(frames=sum(entry["frames"] for entry in found.values()),
-                **{kind: entry["answer"] for kind, entry in found.items()},
-                canvas={kind: entry["canvas"] for kind, entry in found.items()})
+def view_forced(case):
+    """A forced line of a game whose view edit is pending: `--force-reconfigure` as a command line gives it,
+    with no owner. The request is cancelled first and the alignment is made again whole; the game then holds
+    no request and no pending calibration, and plays. The request is one whose width limit is the maps'
+    own (the plan `in_process`): a forced line at another width than the maps' is a solve at another canvas,
+    which stays refused. (A forced line that names the request's own owner is no replacement: the launcher
+    ends it with "A replacement calibration requires a new generation". A desktop's Restart Stage cancels the
+    request itself, when it plans, and its line then meets a game without one. The game saves no frame plan:
+    a solve from a saved plan is another unit's.)"""
+    what = "a forced line of a game whose view edit is pending"
+    request = case.stage("in_process")
+    owner = request["desired_owner"]
+    assert "calibration_frame_selection" not in (case.saved().get("stitching") or {}), (
+        case.name, what, "the staged game saves a frame plan")
+    maps = case.maps()
+    began = time.monotonic()
+    run = case.launch(case.view_line("--force-reconfigure"))
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved(run, what)
+    assert not case.request(), (case.name, what, "the request is still there")
+    assert case.maps() != maps, (case.name, what, "the maps were not made again")
+    # What the saved state then says is each program's own, as after every forced calibration (the calibration
+    # cases' `forced`): it is said, and held to be no pending calibration and no view's.
+    state = case.state_saved() or {}
+    assert state.get("status") in (None, "complete") and not state.get("stale_from"), (
+        case.name, what, "the saved state", state.get("status"), state.get("stale_from"))
+    made = case.provenance()
+    return dict(frames=frames, canvas="%sx%s" % (made.get("canvas-width"), made.get("canvas-height")),
+                state=state.get("status"),
+                owner=("none" if not state.get("invalidation_id") else
+                       "the request's" if state["invalidation_id"] == owner else "another"),
+                seconds=round(time.monotonic() - began, 1))
+
+
+def observed(case, run):
+    """What a launch made of its game's calibration, by its records: `solves` where a stage of a solver is
+    said, `reframes` where the canvas's or the projection's is and none of a solver's, `masks` where the mask's
+    alone is, `plays` where no stage is said and the game was played, `refuses` where nothing was made and the
+    status is not zero."""
+    said = set(case.stages(run))
+    if said & set(SOLVER):
+        return "solves"
+    if said & REFRAME:
+        return "reframes"
+    if MASK in said:
+        return "masks"
+    if re.search(r"^HSTREAM_AMD_COMPLETE frames=", text_of(run), re.M):
+        return "plays"
+    return "refuses" if run.code else "nothing"
+
+
+def launch_at(case, what, line, key, width, same_view=None):
+    """One launch of `line`, whose width limit is `width` (0: it names none), on this case's game, which holds a
+    calibration. `same_view` says that a reframe frames the view the game had (its maps are then the same bytes,
+    written again); where it is not given, that is so where the line's width is the saved record's. What the launch made of it is read from its records and said first (a line `=== observed`),
+    whatever it is; then it is held to the rules of what it made; and to the table's answer for `key` last.
+    Returns what was found."""
+    answer_ = case.context.views[key]
+    owner, maps = case.owner(), case.maps()
+    before, listing = case.published(), case.listing()
+    kept = alignment(case.state / OPTIMIZED) if (case.state / OPTIMIZED).is_file() else None
+    width_before = case.provenance().get("max-output-width") if (case.state / PROVENANCE).is_file() else None
+    began = time.monotonic()
+    run = case.launch(line)
+    did = observed(case, run)
+    state = case.state_saved() or {}
+    found = dict(case=case.name, what=what, did=did, status=run.code, seconds=round(time.monotonic() - began, 1),
+                 stages=case.stages(run), owner=("none" if not state.get("invalidation_id") else
+                                                 "kept" if state.get("invalidation_id") == owner else "new"),
+                 state=state.get("status"), stale_from=state.get("stale_from"), request=bool(state.get("reframe")),
+                 mask=state.get("rink_mask_status"),
+                 width=(case.provenance().get("max-output-width") if (case.state / PROVENANCE).is_file() else None),
+                 canvas=(case.provenance().get("canvas-width") if (case.state / PROVENANCE).is_file() else None),
+                 own_width=(case.saved().get("stitching") or {}).get("max_output_width"))
+    print("=== observed: " + json.dumps(found), flush=True)
+    frames = 0
+    if did == "refuses":
+        assert answer_[0] == "refuses", (case.name, what, "the launch is refused; the table says " + answer_[0],
+                                         run.code, text_of(run)[-3000:])
+        calibration.unplayed(case, run, answer_[1], answer_[2], listing, what)
+    elif did == "reframes":
+        # The view framed is the one the game had where the line's width is the maps' own: the maps are then
+        # held to be written again by their times, and not by their bytes.
+        frames = case.reframed(run, what, before, kept, None,
+                               same_view=str(width) == width_before if same_view is None else same_view)
+        assert case.maps() != maps, (case.name, what, "the maps were not written again")
+        assert state.get("invalidation_id") and state.get("invalidation_id") != owner, (
+            case.name, what, "the owner of a view the configurator staged", owner, state.get("invalidation_id"))
+        assert found["width"] == str(width), (case.name, what, "the width the maps are of", found["width"])
+    elif did == "solves":
+        case.ended_well(run, what)
+        frames = case.played(run, what)
+        case.solved(run, what)
+        assert case.maps() != maps, (case.name, what, "the maps were not made again")
+        assert bool(state.get("invalidation_id")) == bool(owner) and (not owner or state["invalidation_id"] != owner), (
+            case.name, what, "the owner after the calibration", owner, state.get("invalidation_id"))
+        assert found["width"] == str(width), (case.name, what, "the width the maps are of", found["width"])
+    elif did == "plays":
+        case.ended_well(run, what)
+        text = text_of(run)
+        assert not re.search(r"^HSTREAM_CALIBRATION stage=", text, re.M), (case.name, what, "a record", text[-3000:])
+        frames = int(re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+)", text, re.M)[1])
+        assert frames > 0, (case.name, what, "the game was not played", text[-3000:])
+        changed = sorted(name for name, digits in case.published().items() if before.get(name) != digits)
+        assert not changed and case.owner() == owner, (case.name, what, "a playback changed the calibration", changed)
+    else:
+        raise AssertionError((case.name, what, "the launch made neither a calibration nor a playback", did, run.code,
+                              text_of(run)[-3000:]))
+    assert did == answer_[0], (case.name, what, "the launch %s; the table says %s" % (did, answer_[0]), found)
+    return dict(did=did, frames=frames, canvas=found["canvas"], seconds=found["seconds"])
 
 
 def view_width(case):
-    """A view's choice a layer changed: the canvas width by an option, on a calibrated game, with a rink mask
-    of a selected time, so whatever the launch makes it makes in passes of their own."""
-    return other_width(case, None, None, "another canvas width by the line")
+    """A view's choice a layer changed: the base's line with another canvas width, on the base, with a rink
+    mask of a selected time, so whatever the launch makes it makes in passes of their own."""
+    case.based()
+    found = launch_at(case, "another canvas width by the line", case.base_line(width=1536), "width", 1536)
+    return dict(frames=found["frames"], width=found["did"], canvas=found["canvas"], seconds=found["seconds"])
+
+
+def view_width_same(case):
+    """The base's own line on the base: the width the maps were made at, which the game's own settings do not
+    name. And that line once more."""
+    case.based()
+    first = launch_at(case, "the base's own line, the maps' own width", case.base_line(), "width_same", 2048)
+    again = launch_at(case, "that line once more", case.base_line(), "width_again", 2048)
+    return dict(frames=first["frames"] + again["frames"], same=first["did"], again=again["did"],
+                canvas=first["canvas"], seconds=first["seconds"], seconds_again=again["seconds"])
+
+
+def view_width_unnamed(case):
+    """The base's line without its width, on the base: no layer names a width and neither does the line, so the
+    view is the layers' own; the saved maps' record names the limit they were made under, which did not narrow
+    them. The application's configurator compares that number with the launch's and frames again once, to the
+    canvas the game had; the launcher asks whether the maps fit the launch, and plays. And that line once
+    more."""
+    case.based()
+    first = launch_at(case, "the base's line without its width, over maps made under a limit",
+                      case.base_line(width=None), "width_unnamed", 0, same_view=True)
+    again = launch_at(case, "that line once more", case.base_line(width=None), "width_again", 0)
+    return dict(frames=first["frames"] + again["frames"], unnamed=first["did"], again=again["did"],
+                canvas=first["canvas"], seconds=first["seconds"], seconds_again=again["seconds"])
 
 
 def view_width_kept(case):
-    """The same where the launch begins at the recording's start with a mask of the first frame: what the
+    """Another width where the launch begins at the recording's start with a mask of the first frame: what the
     application makes it makes in the graph the launch asks for, which it then keeps; a reframe there sizes
-    its canvas while the graph stands. Into the sink that discards."""
-    return other_width(case, "0", "auto", "another canvas width by the line, in the graph that goes on playing")
+    its canvas while the graph stands. Into the sink that discards. The game is calibrated in the case, by
+    the launcher, at that start and with that mask."""
+    case.based(start="0", mask_time="auto")
+    found = launch_at(case, "another canvas width by the line, in the graph that goes on playing",
+                      case.base_line(start="0", mask_time="auto", width=1536), "width", 1536)
+    return dict(frames=found["frames"], width=found["did"], canvas=found["canvas"], seconds=found["seconds"])
+
+
+def view_width_choice(case):
+    """Another width by a line whose choices of the solve are not the game's own layers': the launcher's own
+    test line, both filters on, on a game the launcher calibrated by that line (which wrote no filter into
+    the game's settings, both on being what a game's file reads by itself; the layers below the line then
+    give the baseline's, both off)."""
+    case.based("base_filters")
+    found = launch_at(case, "another canvas width by a line whose filters are not the game's own",
+                      case.line(width=1536), "width_choice", 1536)
+    return dict(frames=found["frames"], choice=found["did"], canvas=found["canvas"], seconds=found["seconds"])
+
+
+def view_width_own(case):
+    """Another width on a game the program calibrated itself, which saves no state: the configurator stages
+    nothing for a game without one, the maps are not the launch's, and the alignment is made again at the new
+    width."""
+    what = "the calibration the case begins from"
+    first = case.launch(case.base_line())
+    case.ended_well(first, what)
+    case.played(first, what)
+    case.solved(first, what)
+    assert case.state_saved() is None, (case.name, what, "the program saved a state for its own solve")
+    found = launch_at(case, "another canvas width on a game with no saved state", case.base_line(width=1536),
+                      "width_own", 1536)
+    return dict(frames=found["frames"], own=found["did"], canvas=found["canvas"], seconds=found["seconds"])
+
+
+def make_base(context, directory):
+    """The game every staged request begins from: the calibration cases' game, calibrated by the AMD launcher
+    under an owner by the base's line, its saved state copied to `directory`/_hockeymon with its files' times.
+    Returns what was made."""
+    case = Case(context, "base")
+    # The base's line is the launcher's test line without its two filters of the control points: the launcher
+    # saves the calibration's claim with the filters its line named and does not write them into the game's
+    # settings, and the desktop then reads the baseline's, which has both off: Save refuses to stage a view
+    # edit of a calibration whose claim is not what the game's settings give ("Stitching backend choices were
+    # superseded for this calibration generation: filtering expected ..., reserved ..."). Every other choice
+    # of that line is the baseline's or is saved with the game.
+    program = context.cli if context.answers["state"] == "always" else context.launcher
+    assert program, ("the base is calibrated by the AMD launcher: name it with --launcher=PATH",)
+    run = case.launch([program] + case.base_line()[1:])
+    case.ended_well(run, "the base's calibration")
+    case.played(run, "the base's calibration", answers=calibration.ANSWERS["launcher"])
+    state = case.state_saved() or {}
+    assert state.get("status") == "complete" and state.get("invalidation_id"), (
+        "the base is not a calibration saved complete under an owner", state.get("status"))
+    place = Path(directory)
+    place.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(case.state, place / "_hockeymon", symlinks=True)
+    return dict(base=str(place), owner=state["invalidation_id"], maps=sorted(case.published()))
 
 
 def play_case(context, name):
@@ -512,16 +793,22 @@ def main():
     arguments = sys.argv[1:]
     application = "--one" in arguments
     launcher = next((a.split("=", 1)[1] for a in arguments if a.startswith("--launcher=")), None)
-    arguments = [a for a in arguments if a != "--one" and not a.startswith("--launcher=")]
+    base = next((a.split("=", 1)[1] for a in arguments if a.startswith("--base=")), None)
+    arguments = [a for a in arguments if a != "--one" and not a.startswith(("--launcher=", "--base="))]
     cli, snapshot = (str(Path(argument).resolve()) for argument in arguments[:2])
     role = "one" if application else "launcher"
     names = arguments[2:] or [name for name in CASES if name not in NOT_PLAYED.get(role, {})]
     source = Path(os.environ["HM_GAME_DIR"]) / os.environ["HSTREAM_AMD_TEST_GAME_ID"]
+    control = os.environ.get("HSTREAM_AMD_TEST_CONTROL")
     failures = []
     with tempfile.TemporaryDirectory(prefix="amd-view-edit-cases-") as scratch:
         context = Context(cli, application, source, os.environ["HSTREAM_AMD_TEST_START_SECONDS"], scratch, snapshot,
                           launcher=str(Path(launcher).resolve()) if launcher else None,
-                          staged=os.environ.get("HSTREAM_AMD_TEST_STAGED"))
+                          staged=os.environ.get("HSTREAM_AMD_TEST_STAGED"),
+                          control=control_of(control) if control else None)
+        if base:
+            print(json.dumps(make_base(context, base)), flush=True)
+            return 0
         for name in names:
             try:
                 play_case(context, name)

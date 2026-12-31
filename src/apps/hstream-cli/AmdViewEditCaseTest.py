@@ -123,24 +123,25 @@ def main():
         def answers_of(role):
             return {key: calibration.ANSWERS[role][key] for key in read}
 
-        def play(case, application, fault=None):
+        def play(case, application, fault=None, control=None):
             count[0] += 1
             role = "one" if application else "launcher"
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers_of(role),
                           module.ANSWERS[role], application, fault)
             # The one application's cases are given the launcher: for a game that begins from a calibration
-            # saved under an owner, and for the copy of a staged request the launcher plays. The stand-in in
+            # the launcher saved, and for the copy of a staged request the launcher plays. The stand-in in
             # the launcher's role, which does nothing wrong.
             launcher = (program(programs, "premise-%d" % count[0], answers_of("launcher"), module.ANSWERS["launcher"],
                                 False) if application else None)
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
-                                     str(snapshot), patience=60, launcher=launcher, staged=str(staged))
+                                     str(snapshot), patience=60, launcher=launcher, staged=str(staged),
+                                     control=control)
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
 
-        def accepted(case, application, what, fault=None):
+        def accepted(case, application, what, fault=None, control=None):
             try:
-                return play(case, application, fault)
+                return play(case, application, fault, control)
             except AssertionError as refused:
                 expect(False, "%s: %s is accepted: %s" % (what, case, str(refused)[:1200]))
             return None
@@ -156,30 +157,95 @@ def main():
             else:
                 expect(False, "%s in %s's role: %s refuses it" % (fault, role, case))
 
-        # A program that frames as each of the two does is accepted by every case, in both roles.
+        # A program that frames as each of the two does is accepted by every case, in the roles that play it.
         found = {}
         for case in module.CASES:
             for application in (False, True):
                 role = "one" if application else "launcher"
+                if case in module.NOT_PLAYED.get(role, {}):
+                    continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 10, "ten cases")
-        expect(module.NOT_PLAYED == {}, "every case is played by both roles")
+        expect(len(module.CASES) == 14, "fourteen cases")
+        expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
+               "one case is the application's alone")
+        try:
+            play("view_width_own", False)
+        except AssertionError as error:
+            expect("not played by this program" in str(error) and "saves its state" in str(error),
+                   "a case a role does not play is refused with its sentence")
+        else:
+            expect(False, "a case a role does not play is refused")
+
         # What a case found is each program's own where the table says so.
-        for case, role, key, value in (
-                ("class_leveling", "launcher", "mask", "omitted"), ("class_leveling", "one", "mask", "pending"),
-                ("view_width", "launcher", "owned", "solves"), ("view_width", "one", "owned", "reframes"),
-                ("view_width", "one", "own", "solves"), ("view_width_kept", "one", "owned", "reframes"),
-                ("view_stop", "launcher", "stopped", 130), ("view_stop", "one", "stopped", 1),
-                ("view_tool_fails", "launcher", "failed", 1), ("view_tool_fails", "one", "failed", 13),
-                ("view_review", "one", "prompts", ["leveling", "crop"]),
-                ("view_saved", "one", "same", 13), ("class_tools", "one", "same", 9)):
-            got = (found.get((case, role)) or {}).get(key)
-            expect(got == value, "%s by the %s: %s is %r, expected %r" % (case, role, key, got, value))
-        expect("own" not in (found.get(("view_width", "launcher")) or {}),
-               "the launcher has no game without a saved state")
+        def held(rows, which):
+            for case, role, key, value in rows:
+                got = (which.get((case, role)) or {}).get(key)
+                expect(got == value, "%s by the %s: %s is %r, expected %r" % (case, role, key, got, value))
+
+        widths = (("view_width", "launcher", "width", "solves"), ("view_width", "one", "width", "reframes"),
+                  ("view_width_same", "launcher", "same", "plays"), ("view_width_same", "launcher", "again", "plays"),
+                  ("view_width_same", "one", "same", "reframes"), ("view_width_same", "one", "again", "plays"),
+                  ("view_width_unnamed", "launcher", "unnamed", "plays"),
+                  ("view_width_unnamed", "launcher", "again", "plays"),
+                  ("view_width_unnamed", "one", "unnamed", "reframes"), ("view_width_unnamed", "one", "again", "plays"),
+                  ("view_width_choice", "launcher", "choice", "solves"),
+                  ("view_width_choice", "one", "choice", "refuses"))
+        held((("class_leveling", "launcher", "mask", "omitted"), ("class_leveling", "one", "mask", "pending"),
+              ("view_width_kept", "launcher", "width", "solves"), ("view_width_kept", "one", "width", "reframes"),
+              ("view_width_own", "one", "own", "solves"),
+              ("view_stop", "launcher", "stopped", 130), ("view_stop", "one", "stopped", 1),
+              ("view_tool_fails", "launcher", "failed", 1), ("view_tool_fails", "one", "failed", 13),
+              ("view_review", "one", "prompts", ["leveling", "crop"]),
+              ("view_forced", "launcher", "frames", 15), ("view_forced", "one", "frames", 15),
+              ("view_saved", "one", "same", 13), ("class_tools", "one", "same", 9),
+              ("view_saved", "one", "launcher_by", "a copy played here")) + widths, found)
         for case in ("view_saved", "class_in_process", "class_tools", "class_crop", "class_leveling"):
             for role in ("launcher", "one"):
                 expect((found.get((case, role)) or {}).get("frames") == 15, "%s by the %s plays" % (case, role))
+            expect(len((found.get((case, "launcher")) or {}).get("published", {})) == 13,
+                   "%s by the launcher says what it published" % case)
+        # The base every staged request begins from, as the launcher's stand-in calibrates it: made into the
+        # staged directory, where the width's cases then find it and begin from a copy.
+        count[0] += 1
+        context = module.Context(
+            program(programs, "base-%d" % count[0], answers_of("launcher"), module.ANSWERS["launcher"], False), False,
+            source, START, scratch / ("run-%d" % count[0]), str(snapshot), patience=60, staged=str(staged))
+        with contextlib.redirect_stdout(io.StringIO()):
+            made = module.make_base(context, staged / "base")
+        saved = yaml.safe_load((staged / "base" / "_hockeymon" / "config.yaml").read_text())
+        state = saved["hstream_ui"]["stitching_calibration"]
+        expect(state["status"] == "complete" and state["invalidation_id"] == made["owner"],
+               "the base is saved complete under its owner")
+        expect((staged / "base" / "_hockeymon" / "mapping_0000.tif").is_file(), "the base holds its maps")
+        expect((saved.get("stitching") or {}).get("control_point_filtering") == [False, False] and
+               "max_output_width" not in (saved.get("stitching") or {}),
+               "the base's settings name its two filters, both off, and no width")
+        again = {}
+        for case in ("view_width", "view_width_same", "view_width_unnamed", "view_width_choice"):
+            for application in (False, True):
+                again[case, "one" if application else "launcher"] = accepted(
+                    case, application, "from the staged base, the %s's role" % ("one" if application else "launcher"))
+        held(widths, again)
+        # What the launcher published, read from its own run's lines in place of a copy played beside the
+        # application: the same staged state, the same bytes; and a line whose bytes are others is refused.
+        theirs = accepted("view_saved", False, "the launcher's run for the control")
+        lines = scratch / "launcher-lines.txt"
+        lines.write_text("=== not a result\n%s\n{not json\n" % json.dumps(theirs))
+        control = module.control_of(lines)
+        expect(sorted(control) == ["view_saved"] and len(control["view_saved"]) == 13,
+               "the launcher's lines give what each case published")
+        before = count[0]
+        mine = accepted("view_saved", True, "against the launcher's own run", control=control)
+        expect((mine or {}).get("launcher_by") == "its own run of the cases" and (mine or {}).get("same") == 13,
+               "the application is compared with the launcher's own run")
+        tampered = {"view_saved": dict(control["view_saved"], **{"seam_file.png": "0" * 16})}
+        try:
+            play("view_saved", True, control=tampered)
+        except AssertionError as error:
+            expect("the two programs published other bytes" in str(error) and "seam_file.png" in str(error),
+                   "other bytes than the launcher's own run's are refused by the file's name")
+        else:
+            expect(False, "other bytes than the launcher's own run's are refused")
         # A case named by hand that is none.
         try:
             play("view_nothing", False)
@@ -203,9 +269,15 @@ def main():
                 ("failed_on_stop", "view_stop", both, ("a failed record",)),
                 ("claim_left", "view_stop", both, ("claimed",)),
                 ("tool_ignored", "view_tool_fails", both, ("the tool's failure is not said",)),
-                ("width_other", "view_width", both, ("the stages",)),
-                ("width_other", "view_width_kept", both, ("the stages",)),
+                ("width_other", "view_width", both, ("the table says",)),
+                ("width_other", "view_width_kept", both, ("the table says",)),
+                ("same_plays", "view_width_same", (True,), ("the launch plays; the table says reframes",)),
+                ("width_unsaved", "view_width_same", (True,), ("the launch reframes; the table says plays",)),
+                ("limits_by_fit", "view_width_unnamed", (True,), ("the launch plays; the table says reframes",)),
+                ("fit_by_number", "view_width_unnamed", (False,), ("the launch solves; the table says plays",)),
+                ("choice_solves", "view_width_choice", (True,), ("the table says refuses",)),
                 ("review_unasked", "view_review", both, ("the prompts asked",)),
+                ("forced_keeps_request", "view_forced", both, ("the request is still there",)),
                 ("mask_after_other", "class_leveling", both, ("the mask's state after a reframe",)),
                 ("programs_differ", "view_saved", (True,), ("the two programs published other bytes",)),
                 ("fewer_pairs", "class_leveling", both, ("the pairs",)),
