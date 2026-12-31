@@ -25,7 +25,8 @@
 //   the claim, as on NVIDIA and as the launcher does, and a recording that does not fit the launch is
 //   refused there by the shared reader. Before the claim: a selection that does not read, and a replay that
 //   the line requires (`--require-telemetry-replay`) where the settings select none, each in the launcher's
-//   words. A game whose calibration is not complete is refused before either, as for every line.
+//   words. On a launch that calibrates its game first no replay is played: a selection that reads is
+//   refused there by name, as a later part's of unit 30 (CalibrationLaunch.h, CalibrationOfALaterPart).
 // - A CAMERA PLANNED over the recording (`rink.camera.look_ahead.enabled`) is the one thing the application
 //   plays that the AMD launcher does not: the launcher's admission refuses the key. The start-up asks the
 //   shared hm::tracking::ResolveLookAheadLaunch on its own reading, so a plan without a replay of tracks,
