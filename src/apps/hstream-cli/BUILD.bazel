@@ -4304,6 +4304,25 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
+# The same cases by the one application: `hstream-cli-one` scans the baseline the AMD launcher calibrated,
+# and where a report can be compared (a scan from a place in the recording, a scan that wraps) the launcher
+# scans beside it, the same line into a report of its own, and the two reports are the same bytes. What each
+# program answers for itself is the cases' own table (ANSWERS). Both programs have to be given one model
+# cache and one kernel cache of MIOpen's: a report names the compiled detector.
+py_test(
+    name = "amd_player_scan_one_test",
+    srcs = ["AmdPlayerScanCases.py"],
+    main = "AmdPlayerScanCases.py",
+    args = ["$(location :hstream-cli-one)", "--one", "--launcher=$(location :hstream-cli)"],
+    data = [":hstream-cli", ":hstream-cli-one"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+        "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+        "HSTREAM_AMD_TEST_LOGS", "HSTREAM_AMD_TEST_KEEP", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
 # Those cases themselves, played against a stand-in program that calibrates and scans as each of the two
 # programs does, against the same program doing one thing wrong, and against a program that answers as the
 # other role's does; and the cases' own start, with a directory that is kept: no GPU, no game and no backend.
@@ -4316,8 +4335,9 @@ py_test(
 # The player scan's graph of the one application on a device, on a game's recordings: the stereo source
 # element, the application's stitcher bin, the detector's bin and the mask's bin of AMD's sides, the batch
 # demux and a sink that discards, with the scan both applications share attached through the side's adapter
-# and the source told by the test how many of its pairs have left the graph (the pictures at the sink and
-# the pairs the detector's bin did not hand on). A timed scan, and a scan that wraps at the recording's end
+# and the source told how many of its pairs have left the graph by the rule the sources' side asks for a
+# scan's graph (the pictures at the sink and the pairs the detector's bin did not hand on:
+# CalibrationRecord.h). A timed scan, and a scan that wraps at the recording's end
 # in two passes, each beside the AMD launcher's own scan of the same seconds in the same process, report
 # against report; and as a control the timed pass with a source that counts the sink's pictures alone, whose
 # stream does not end. It needs HM_GAME_DIR, HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for

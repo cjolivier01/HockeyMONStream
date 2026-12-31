@@ -6979,6 +6979,27 @@ void ThePlayerScansLines(const fs::path& games) {
   // And what no materialization's line holds.
   no_line(with(materializes, {"--label=x"}), "a materialization with a label");
   no_line(with(materializes, {"--progress-ui"}), "a materialization with the progress screen");
+  // The two words of the workflow task's line that this line does not hold (ExperimentTaskRuntime.cpp): the
+  // device by NVIDIA's option, which no line the start-up opens names, and the control points' selection, a
+  // setting of the calibration's that no line which calibrates may name.
+  no_line(with(materializes, {"--gpu-id=0"}), "a materialization with NVIDIA's option for the device");
+  // A setting the line may not name is refused as one the calibration's table does not open. A sink's switch
+  // and the timed remake among them: the application's function for a materialization writes both after the
+  // options, as a scan's does, so neither is refused as a sink the line names or as a remake on a timer.
+  for (const char* setting :
+       {"stitching.control_point_selection=quality-coverage",
+        "pipeline.sink5.enable=1",
+        "pipeline.tests.pipeline-recreate-sec=5"}) {
+    const std::string key(setting, std::strchr(setting, '=') - setting);
+    const std::string why = "a materialization that names " + key;
+    std::optional<int> finished;
+    const std::string said =
+        Says(why, [&] { finished = Start(with(materializes, {std::string("--options=") + setting})); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(
+        said.find("calibrating: the launch's options or overlay name " + key + ",") != std::string::npos,
+        why + ": " + said);
+  }
   for (const char* variable :
        {"HSTREAM_CALIBRATION_PENDING",
         "HSTREAM_CALIBRATION_START_STAGE",

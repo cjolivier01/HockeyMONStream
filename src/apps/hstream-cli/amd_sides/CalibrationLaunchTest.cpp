@@ -4783,6 +4783,25 @@ void TheMaterializationsLine(const fs::path& configs) {
             Said(asking::SidesRefuse(launch->configuration.values, pipeline, configs)));
   }
 
+  // A sink's switch that an option names: the application's function for a materialization writes the sinks
+  // after the options, as a scan's does, so the question of a line's sinks is asked of the line as shaped. (A
+  // launch the start-up sees calibrate, as it sees every materialization, is refused such a name before
+  // that question, by the calibration's table; asked here of a line it does not see calibrate.)
+  {
+    const auto named = amd::ResolveProgramLaunch(Launch("game", {"pipeline.sink5.enable=1"}));
+    Expect(named.ok(), "the game resolves with an archive's sink switched on: " + named.status().ToString());
+    if (named.ok()) {
+      const std::string of_the_panorama = Said(asking::CalibratingLaunchNotOpened(*named, Panorama(), configs));
+      const std::string of_a_materialization = Said(asking::CalibratingLaunchNotOpened(*named, materializes, configs));
+      Expect(
+          of_the_panorama.rfind("a sink or a source that a setting of the launch's own names: ", 0) == 0,
+          "the panorama's line whose option switches an archive's sink on is refused for it: " + of_the_panorama);
+      Expect(
+          of_a_materialization == "nothing",
+          "a materialization's line is not, its shaping writes the sinks: " + of_a_materialization);
+    }
+  }
+
   // A SAVED FRAME PLAN on a launch the start-up sees solve: refused for every line but a materialization's,
   // which is what retains the plan's frames. The plan's count and reference stay asked of it.
   amd::SeenCalibration solves, renamed;
