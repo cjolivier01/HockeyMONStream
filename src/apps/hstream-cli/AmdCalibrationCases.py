@@ -1570,11 +1570,22 @@ def outputs(case, what, *extra, start=None, env=None, calibrated=False, kept=Fal
         against_the_limit(case, what, line, run, frames)
     names = written(case, what, frames, sinks)
     drew = shown(case, run, what, "program")
-    if answers["layers"]:
-        # The Rink layer says the mask it loaded: the game's own, which this launch made.
-        mask = "HSTREAM_PREVIEW_OVERLAY channel=program rink-mask=%s status=loaded" % (case.state / "rink_mask_0.png")
-        assert text_of(run).count(mask + "\n") == 1, (case.name, what, "the Rink layer's mask", text_of(run)[-3000:])
+    layered(case, run, what, "program")
     return run, frames, names, drew
+
+
+def layered(case, run, what, channel):
+    """A preview that is launched with the Rink layer says once the mask the layer of the channel it shows
+    loaded, the game's own as the launch leaves it, and says of no mask that it could not be read: a graph
+    the application keeps is built before its calibration, and its layer asks for no mask until a frame of
+    that graph names its output."""
+    if not case.context.answers["layers"]:
+        return
+    text = text_of(run)
+    mask = "HSTREAM_PREVIEW_OVERLAY channel=%s rink-mask=%s status=loaded" % (channel, case.state / "rink_mask_0.png")
+    assert text.count(mask + "\n") == 1, (case.name, what, "the Rink layer's mask", text[-3000:])
+    unread = re.findall(r"^HSTREAM_PREVIEW_OVERLAY .* status=(?:validation-failed|texture-upload-failed).*$", text, re.M)
+    assert not unread, (case.name, what, "the Rink layer says a mask it could not read", unread)
 
 
 def restart_outputs(case):

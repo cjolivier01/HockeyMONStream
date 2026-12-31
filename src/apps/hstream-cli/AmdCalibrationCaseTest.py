@@ -430,6 +430,10 @@ def main():
                 ("stitched_missing", "kept_owed", True, ("the archives written",)),
                 ("archive_short", "kept_owed", False, ("the pictures of",)),
                 ("layer_unloaded", "kept_completed", True, ("the Rink layer's mask",)),
+                # The Rink layer of a graph the application keeps asks for no mask where the graph is built,
+                # which is before its calibration: an application whose layer reads the game there says of
+                # the mask the launch is about to make again that it cannot be read.
+                ("layer_early", "kept_owed", True, ("the Rink layer says a mask it could not read",)),
                 ("no_draw", "kept_monitor", True, ("the pictures the channel drew",)),
                 ("monitor_archives", "kept_monitor", False, ("an archive was written",)),
                 ("completion_masks", "kept_completed", True, ("the launch replaced the mask",)),

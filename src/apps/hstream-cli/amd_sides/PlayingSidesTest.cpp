@@ -3708,6 +3708,85 @@ void ThePreviewOfAGraphThatFollowsNone(const fs::path& games, const Chapters& ch
   application.stage_contexts[0].clear();
 }
 
+// The preview of a graph that calibrates and is kept (unit 30m), beside the same build of a graph that plays.
+// A kept graph is built before its calibration: what the game's saved settings name then is the output
+// whose mask the launch is about to make again, or none. So its Rink layer asks for no mask at the build and
+// says nothing of one, where a graph that plays reads the output its document names. The game's saved
+// settings name an output that holds no size: a layer that asked for its mask would say that it cannot be
+// read.
+void ThePreviewOfAGraphThatIsKept(const fs::path& games, const Chapters& chapters) {
+  using namespace hm::application::amd;
+  for (const bool kept : {true, false}) {
+    const std::string what = kept ? "a graph that calibrates and is kept" : "a graph that plays";
+    const std::string name = kept ? "kept-preview" : "played-preview";
+    Application application;
+    gchar* game = g_strdup(name.c_str());
+    application.game = &game;
+    const auto preview = application.MakePreview();
+    const auto context = Context(games, name, chapters, "rink:\n  stitched_output_generation: an-output\n");
+    OfProgramsStage(*context);
+    application.stage_contexts[0] = {context};
+    const std::vector<std::shared_ptr<HmApp>> contexts{context};
+    NvDsConfig& config = context->config;
+    NvDsPipeline& pipeline = context->pipeline;
+    NvDsSinkBin& sinks = pipeline.instance_bins[0].sink_bin;
+    pipeline.pipeline = gst_pipeline_new(name.c_str());
+    config.num_sink_sub_bins = 1;
+    config.sink_bin_sub_bin_config[0].enable = TRUE;
+    config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
+    ArchiveLaunch launch;
+    launch.program = {3840, 2160, 25, 1};
+    launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
+    launch.pending_events = 16;
+    launch.default_keyframe_interval = 60;
+    application.windows["program"] = 41943047;
+    Expect(application.routes.initialize_selection("program", 1), what + ": the launch's channel is the selection");
+    calibration::GraphBegan(kept ? calibration::Record::kKept : calibration::Record::kPlays);
+    absl::Status made;
+    Silent(what + ": the open sinks with a render sink", [&] {
+      made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
+    });
+    Expect(made.ok(), what + ": the sinks are made, open: " + made.ToString());
+    if (made.ok()) {
+      gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+      absl::Status built;
+      std::string printed;
+      const std::string said = Written(STDERR_FILENO, [&] {
+        printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); });
+      });
+      Expect(built.ok(), what + ": the preview is built: " + built.ToString() + said);
+      Expect(
+          printed.find("HSTREAM_PREVIEW_OVERLAY") == std::string::npos,
+          what + ": the build says nothing of a mask: " + printed);
+      const auto program = application.channels.find("program");
+      Expect(built.ok() && program != application.channels.end(), what + ": with Program's channel");
+      if (built.ok() && program != application.channels.end()) {
+        // The Rink layer, asked for as the application asks at the build.
+        const std::string layered =
+            Written(STDOUT_FILENO, [&] { g_object_set(program->second.sink, "show-rink-mask", TRUE, nullptr); });
+        const bool reads = layered.find("HSTREAM_PREVIEW_OVERLAY channel=program rink-mask=") != std::string::npos &&
+            layered.find(" status=validation-failed ") != std::string::npos;
+        if (kept)
+          Expect(
+              layered.find("HSTREAM_PREVIEW_OVERLAY") == std::string::npos,
+              what + ": its Rink layer asks for no mask at the build, whatever the game names: " + layered);
+        else
+          Expect(reads, what + ": its Rink layer reads the mask of the output its document names: " + layered);
+      }
+      Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
+    }
+    application.routes.forget_routes();
+    application.channels.clear();
+    Silent(what + ": the launch's sinks go", [&] { ForgetLaunchArchiveSinks(); });
+    gst_object_unref(pipeline.pipeline);
+    pipeline.pipeline = nullptr;
+    application.stage_contexts[0].clear();
+    application.game = nullptr;
+    g_free(game);
+  }
+  calibration::GraphBegan(calibration::Record::kPlays);
+}
+
 // The preview's builder on a stage's pipeline, as far as nothing stands in the graph: what it refuses by
 // name before it attaches anything, in the order it asks, and that a refusal leaves no channel.
 void ThePreviewOfAStage(const fs::path& games, const Chapters& chapters) {
@@ -10262,6 +10341,7 @@ int main(int argc, char** argv) {
   TheSinksReadTheGraphsRecord(games, chapters);
   ThePreviewOfAGraphACalibrationRetires(games, chapters);
   ThePreviewOfAGraphThatFollowsNone(games, chapters);
+  ThePreviewOfAGraphThatIsKept(games, chapters);
   ThePreviewOfAStage(games, chapters);
   TheStitchedMonitorOfAStage(games, chapters);
   TheLastRecordOfAStage(games, chapters);

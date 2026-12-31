@@ -634,12 +634,22 @@ class AmdPreview final : public hm::application::Preview {
         mask.canvas_height = static_cast<int>(size->second);
       }
     } else {
-      // The document is not the game's any more, or not yet (unit 30b). A graph the application keeps makes
-      // its calibration itself, behind this build; a graph that replaces a retired one is made with the
-      // document the launch resolved before the calibration. In both the document's output is the one the
-      // calibration replaces, or none. The output is named by the game's saved settings where the layer is
-      // asked for: nothing while they name none, and the mask of the output they name from then on.
-      mask.generation_as_saved = [directory] { return SavedStitchedOutput(directory); };
+      // The document is not the game's any more, or not yet (unit 30b). A graph that replaces a retired one
+      // is made with the document the launch resolved before the calibration: the output is named by the
+      // game's saved settings where the layer is asked for, nothing while they name none, and the mask of
+      // the output they name from then on.
+      //
+      // A graph the application keeps makes its calibration itself, behind this build, and the layers are
+      // first asked for at this build. What the game names then is no output, or, for a calibrated game
+      // whose rink mask the launch makes again, the output whose mask the calibration replaces: so the
+      // launch names none, there is no mask, and nothing is said of one (unit 30m). The first frame that
+      // leaves the graph's stitcher names its output, and the layer's reader takes that name from the run's
+      // watch (PreviewRinkMasks.h) where the layer is asked again: where an output opens, at the graph's
+      // first picture.
+      if (outputs.calibrated_when_made)
+        mask.generation_as_saved = [directory] { return SavedStitchedOutput(directory); };
+      else
+        mask.generation_as_saved = [] { return std::string(); };
     }
     if (const char* owner = std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID"))
       mask.invalidation = owner;

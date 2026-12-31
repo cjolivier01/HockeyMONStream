@@ -738,6 +738,17 @@ class Launch:
             say("MIOpen Error: unable to open database file")
         self.take()
         try:
+            # A graph the application keeps is built before its calibration, and its Rink layer asks for no
+            # mask there. A faulty application's asks the game at the build, where the mask is the one the
+            # launch is about to make again, or none: each channel of Program's line says that it cannot be
+            # read.
+            if (self.fault == "layer_early" and self.application and what in ("solve", "mask") and
+                    self.makes_mask() and all(self.own_graph(what)) and self.shown_first() and
+                    "rink" in os.environ.get("HSTREAM_UI_PREVIEW_OVERLAYS", "").split(",")):
+                for channel in ("program", "stitched"):
+                    say("HSTREAM_PREVIEW_OVERLAY channel=%s rink-mask=%s status=validation-failed "
+                        "message=FAILED_PRECONDITION: Field mask was generated with a different rink mask "
+                        "frame time" % (channel, self.state / MASK))
             if what == "stuck":
                 # The alignment is made again with nothing removed; its rink mask is not published.
                 self.solve(saved, None)
