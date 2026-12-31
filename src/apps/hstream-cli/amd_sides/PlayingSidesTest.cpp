@@ -9928,12 +9928,13 @@ void WriteFramedGame(const fs::path& game, const std::string& more = "", const s
          "max-canvas-dimension-applied=0\n";
 }
 
-// What the start-up makes of a launch it sees frame a saved alignment again: opened into the sink that
-// discards with the board switched off, and refused by name under an output, in a managed run, on a launch
-// that turns the saved output, with a camera framed by the rink map, before a board without corners, for a
-// switch of the stitching library's it does not know, and for a frame plan the game does not keep; and of a
-// saved request, the line that names the request's own width. Asked after ThePlayerScansLines, in the
-// environment it leaves.
+// What the start-up makes of a launch it sees frame a saved alignment again: opened with the board switched
+// off, into the sink that discards, under an archive and in a managed run (unit 30g's second part: the view
+// is framed in passes of its own before the graph that writes), and refused by name on a launch that turns
+// the saved output, with a camera framed by the rink map, before a board without corners, for a switch of
+// the stitching library's it does not know, and for a frame plan the game does not keep; and of a saved
+// request, the line that names the request's own width. Asked after ThePlayerScansLines, in the environment
+// it leaves.
 void TheViewFramedAgain(const fs::path& games) {
   const fs::path game = games / "saved";
   const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
@@ -9966,24 +9967,20 @@ void TheViewFramedAgain(const fs::path& games) {
     opened(with(program, {narrower, "--stitching-calibration-only"}), "a view edit on the panorama's line");
     Expect(Listing(game) == listed, "a launch that frames again is opened with the game as it was");
   }
-  // EACH REFUSAL OF A VIEW FRAMED AGAIN, by name.
-  refused_for(
+  // UNDER AN OUTPUT AND UNDER A MANIFEST (the second part): the game's mask is of a selected time, so the
+  // view is framed in a pass of its own, and the launch that writes or is published is opened.
+  opened(
       with({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"}, {narrower, undrawn}),
-      "framing a saved alignment again with an archive or a preview on the line: " + again +
-          " before the launch that writes or shows; no launch of the one application has framed a view under outputs",
       "a view edit under an archive");
   {
     const fs::path manifest = games.parent_path() / "framed-run.yaml";
     setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
     std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
-    refused_for(
-        with(program, {narrower, undrawn}),
-        "framing a saved alignment again in a managed run: " + again +
-            " before the run that is published; no launch of the one application has framed a view under a manifest",
-        "a view edit in a managed run");
+    opened(with(program, {narrower, undrawn}), "a view edit in a managed run");
     fs::remove(manifest);
     unsetenv("HSTREAM_JOB_MANIFEST");
   }
+  // EACH REFUSAL OF A VIEW FRAMED AGAIN, by name.
   refused_for(
       with(program, {narrower, undrawn, "--options=stitching.post_stitch_rotate_degrees=1.5"}),
       "framing a saved alignment again on a launch that turns the saved output: " + again +

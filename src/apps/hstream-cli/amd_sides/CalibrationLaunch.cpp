@@ -1445,7 +1445,6 @@ std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
     const SeenCalibration& seen,
-    bool /* writes_or_shows: nothing is asked of a line's outputs here since unit 30g's second part */,
     bool managed) {
   const std::string name = launch.game.filename().string();
   try {

@@ -1290,8 +1290,8 @@ std::optional<std::string> Playback(
   // A managed run is one whose manifest is named: a name that is empty is none, as the launcher and the
   // publication read it (RecordingLaunch.h).
   const char* manifest = std::getenv("HSTREAM_JOB_MANIFEST");
-  if (const auto later = hm::application::amd::CalibrationOfALaterPart(
-          *resolved, calibrating, *seen, renders || archives || stitched_job, manifest && *manifest))
+  if (const auto later =
+          hm::application::amd::CalibrationOfALaterPart(*resolved, calibrating, *seen, manifest && *manifest))
     return *later;
   if (scans) {
     // A scan's line (unit 31f): what its options and overlay name, the settings the two programs read in

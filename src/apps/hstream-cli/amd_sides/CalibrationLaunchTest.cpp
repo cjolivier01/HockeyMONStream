@@ -223,11 +223,9 @@ std::optional<std::string> CalibrationOfALaterPart(
     const amd::ProgramLaunch& launch,
     const amd::CalibratingLine& line,
     const amd::SeenCalibration& seen,
-    bool writes_or_shows,
     bool managed) {
-  return OfALaunch(launch, "CalibrationOfALaterPart", [&] {
-    return amd::CalibrationOfALaterPart(launch, line, seen, writes_or_shows, managed);
-  });
+  return OfALaunch(
+      launch, "CalibrationOfALaterPart", [&] { return amd::CalibrationOfALaterPart(launch, line, seen, managed); });
 }
 std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
     const amd::ProgramLaunch& launch,
@@ -553,7 +551,7 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
     const auto seen = asking::SeeCalibration(*launch, line, false);
     if (!seen.ok())
       return std::optional<std::string>("unseen: " + std::string(seen.status().message()));
-    return asking::CalibrationOfALaterPart(*launch, line, *seen, false, false);
+    return asking::CalibrationOfALaterPart(*launch, line, *seen, false);
   };
   const std::string hidden = "pipeline.hmplaycropper.show-scoreboard=0";
   Expect(
@@ -3295,7 +3293,6 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
   // What is a later part's of the unit.
   const auto later = [&](const std::vector<std::string>& options,
                          const amd::CalibratingLine& line,
-                         bool writes_or_shows,
                          bool asked = false,
                          bool managed = false) -> std::string {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
@@ -3304,48 +3301,44 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     const auto seen = asking::SeeCalibration(*launch, line, asked);
     if (!seen.ok())
       return "unseen: " + std::string(seen.status().message());
-    return Said(asking::CalibrationOfALaterPart(*launch, line, *seen, writes_or_shows, managed));
+    return Said(asking::CalibrationOfALaterPart(*launch, line, *seen, managed));
   };
   // The fixture's game switches its scoreboard off, and a launch of the baseline draws one. These rows name
   // the launch's own switch: until unit 30d a line that solves was refused here for the corners it retires.
   const std::string undrawn = "pipeline.hmplaycropper.show-scoreboard=0";
-  row(later({}, Program(), false), "nothing", "a calibrated game into the sink that discards");
-  row(later({}, Program({"ENCODE_FILE"}), true), "nothing", "a calibrated game into an archive");
-  row(later({undrawn}, forced(Program()), false), "nothing", "a forced launch into the sink that discards");
-  row(later({undrawn}, forced(Program({"ENCODE_FILE"})), true),
-      "nothing",
-      "a forced launch in passes, into an archive");
+  row(later({}, Program()), "nothing", "a calibrated game into the sink that discards");
+  row(later({}, Program({"ENCODE_FILE"})), "nothing", "a calibrated game into an archive");
+  row(later({undrawn}, forced(Program())), "nothing", "a forced launch into the sink that discards");
+  row(later({undrawn}, forced(Program({"ENCODE_FILE"}))), "nothing", "a forced launch in passes, into an archive");
   // An archive or a preview on a launch that calibrates in the graph it asks for (unit 30b): the question
   // says nothing of it, whichever way the launch calibrates there.
-  row(later({first_frame}, Program({"ENCODE_FILE"}), true), "nothing", "a mask of the first frame, into an archive");
-  row(later({first_frame}, Program(), false), "nothing", "the same into the sink that discards");
-  row(later({undrawn, first_frame}, forced(Program({"RENDER"})), true),
+  row(later({first_frame}, Program({"ENCODE_FILE"})), "nothing", "a mask of the first frame, into an archive");
+  row(later({first_frame}, Program()), "nothing", "the same into the sink that discards");
+  row(later({undrawn, first_frame}, forced(Program({"RENDER"}))),
       "nothing",
       "a forced launch with a mask of the first frame, into a preview");
-  row(later({}, Program({"ENCODE_FILE"}), true, true),
-      "nothing",
-      "a completion asked of a calibrated game, into an archive");
+  row(later({}, Program({"ENCODE_FILE"}), true), "nothing", "a completion asked of a calibrated game, into an archive");
   {
     amd::CalibratingLine monitor = forced(Panorama());
     monitor.sinks = {"RENDER"};
-    row(later({undrawn}, monitor, true), "nothing", "a forced panorama under the monitor");
+    row(later({undrawn}, monitor), "nothing", "a forced panorama under the monitor");
   }
   // A managed run of Program's line that calibrates, in passes or in its own graph (unit 30b): nothing. Of
   // the panorama's line it is refused: that line writes no archive and records nothing.
-  row(later({"stitching.rink_mask_frame_time=-2"}, Program({"ENCODE_FILE"}), true, false, true),
+  row(later({"stitching.rink_mask_frame_time=-2"}, Program({"ENCODE_FILE"}), false, true),
       "nothing",
       "a managed run whose mask is made again, in passes, into an archive");
-  row(later({first_frame}, Program({"ENCODE_FILE"}), true, false, true),
+  row(later({first_frame}, Program({"ENCODE_FILE"}), false, true),
       "nothing",
       "a managed run whose mask is made again in the launch's own graph");
-  row(later({undrawn}, forced(Program({"ENCODE_FILE"})), true, false, true),
+  row(later({undrawn}, forced(Program({"ENCODE_FILE"})), false, true),
       "nothing",
       "a managed run of a forced calibration of Program");
-  row(later({undrawn}, forced(Panorama()), false, false, true),
+  row(later({undrawn}, forced(Panorama()), false, true),
       "calibrating in a managed run: game would be calibrated before the run that is published (--force-reconfigure)",
       "a managed run of a forced calibration of the panorama");
-  row(later({}, Panorama(), false, false, true), "nothing", "a managed run of a calibrated game's panorama");
-  row(later({}, Program({"ENCODE_FILE"}), true, false, true), "nothing", "a managed run of a calibrated game");
+  row(later({}, Panorama(), false, true), "nothing", "a managed run of a calibrated game's panorama");
+  row(later({}, Program({"ENCODE_FILE"}), false, true), "nothing", "a managed run of a calibrated game");
   // A recording's replay on a launch of Program that calibrates, in passes or in its own graph, is refused
   // in the application's own sentence; not on one that calibrates nothing, not where the replay is switched
   // off, and not on the panorama's line, which replays nothing. A selection that does not read is the
@@ -3358,31 +3351,31 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     Expect(
         replays.find(amd::kReplayNeedsCalibration) != std::string::npos,
         "the refusal holds the application's sentence");
-    row(later({again, "telemetry.reuse.mode=tracks"}, Program(), false),
+    row(later({again, "telemetry.reuse.mode=tracks"}, Program()),
         replays + other_time + ")",
         "a replay of tracks on a launch whose mask is made again");
-    row(later({again, "telemetry.reuse.mode=detections"}, Program(), false),
+    row(later({again, "telemetry.reuse.mode=detections"}, Program()),
         replays + other_time + ")",
         "a replay of detections on the same");
-    row(later({undrawn, "telemetry.reuse.mode=tracks"}, forced(Program()), false),
+    row(later({undrawn, "telemetry.reuse.mode=tracks"}, forced(Program())),
         replays + "--force-reconfigure)",
         "a replay on a forced launch");
-    row(later({first_frame, "telemetry.reuse.mode=tracks", "rink.camera.look_ahead.enabled=true"}, Program(), false),
+    row(later({first_frame, "telemetry.reuse.mode=tracks", "rink.camera.look_ahead.enabled=true"}, Program()),
         replays + other_time + ")",
         "a camera planned over a replay, on a launch that calibrates in its own graph");
-    row(later({"telemetry.reuse.mode=tracks"}, Program(), false), "nothing", "a replay on a calibrated game");
-    row(later({again, "telemetry.reuse.mode=off"}, Program(), false), "nothing", "a replay that is switched off");
-    row(later({undrawn, "telemetry.reuse.mode=tracks"}, forced(Panorama()), false),
+    row(later({"telemetry.reuse.mode=tracks"}, Program()), "nothing", "a replay on a calibrated game");
+    row(later({again, "telemetry.reuse.mode=off"}, Program()), "nothing", "a replay that is switched off");
+    row(later({undrawn, "telemetry.reuse.mode=tracks"}, forced(Panorama())),
         "nothing",
         "the panorama's line replays nothing");
-    row(later({again, "telemetry.reuse.mode=perhaps"}, Program(), false),
+    row(later({again, "telemetry.reuse.mode=perhaps"}, Program()),
         "nothing",
         "a selection that does not read is the playing line's to refuse");
     // Under outputs and in a managed run the same sentence: nothing is said before it.
-    row(later({again, "telemetry.reuse.mode=tracks"}, Program({"ENCODE_FILE"}), true, false, true),
+    row(later({again, "telemetry.reuse.mode=tracks"}, Program({"ENCODE_FILE"}), false, true),
         replays + other_time + ")",
         "a managed run that replays and calibrates");
-    row(later({first_frame, "telemetry.reuse.mode=tracks"}, Program({"RENDER"}), true),
+    row(later({first_frame, "telemetry.reuse.mode=tracks"}, Program({"RENDER"})),
         replays + other_time + ")",
         "a replay on a launch that calibrates in its own graph under a preview");
   }
@@ -3479,14 +3472,14 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     YAML::Node requested = YAML::Clone(saved);
     requested["hstream_ui"]["stitching_calibration"]["reframe"]["requested"] = true;
     write(requested);
-    row(later({}, Program(), false),
+    row(later({}, Program()),
         "calibrating a game whose view edit is pending: game saves a request to frame its alignment again "
         "(hstream_ui.stitching_calibration.reframe), and the request does not read: Invalid or unsupported stitching "
         "reframe intent",
         "a saved request that does not read");
-    row(later({undrawn}, forced(Panorama()), false), "nothing", "which a forced launch cancels and does not play");
+    row(later({undrawn}, forced(Panorama())), "nothing", "which a forced launch cancels and does not play");
     write(stated("pending", "canvas", "pending"));
-    row(later({}, Program(), false),
+    row(later({}, Program()),
         "calibrating: the saved stitching calibration of game is not complete (it is pending from the stage that "
         "frames, with no request to frame its alignment again)",
         "a calibration pending from the stage that frames, with no request");
@@ -3506,10 +3499,10 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         "give (the control points' selection: the launch's quality-coverage, the layers' legacy), so the configurator "
         "stages no view edit and the stitcher would make the alignment again from its input, under an owner it "
         "reserves: a solve, not a view edit";
-    row(later({}, Program(), false),
+    row(later({}, Program()),
         "calibrating: the AMD launcher would calibrate game before it plays Program" + solved,
         "a narrower canvas for Program, on a calibration made with another selection: a solve, not a view edit");
-    row(later({}, Panorama(), false),
+    row(later({}, Panorama()),
         "calibrating: the AMD launcher would calibrate game before it plays its stitched panorama" + solved,
         "and for the panorama");
     // A forced line makes the alignment again at the launch's width: its clean removes the saved output
@@ -3517,25 +3510,25 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     // request to frame the saved alignment again beside the pending calibration, and the launch then solves,
     // frames again, makes its mask and ends at the application's count of preparation passes. A line that
     // names the game's own reference is asked as one that names none.
-    row(later({undrawn}, forced(Program()), false), "nothing", "a forced line makes its alignment at that width");
-    row(later({undrawn}, named(Program(), "00:00:05"), false),
+    row(later({undrawn}, forced(Program())), "nothing", "a forced line makes its alignment at that width");
+    row(later({undrawn}, named(Program(), "00:00:05")),
         "calibrating: the AMD launcher would calibrate game before it plays Program (the saved maps are of "
         "another canvas width)",
         "a line that names another reference is refused for the width");
-    row(later({undrawn}, named(Program(), "00:00:00"), false),
+    row(later({undrawn}, named(Program(), "00:00:00")),
         "calibrating: the AMD launcher would calibrate game before it plays Program" + solved,
         "a line that names the game's own reference is refused as one that names none");
     // A forced line whose reference is another time is a line of another reference too: the forcing word
     // does not reach the pass that frames again. One that names the game's own reference is a forced line.
-    row(later({undrawn}, named(forced(Program()), "00:00:05"), false),
+    row(later({undrawn}, named(forced(Program()), "00:00:05")),
         "calibrating: the AMD launcher would calibrate game before it plays Program (the saved maps are of "
         "another canvas width)",
         "a forced line of another reference is refused for the width");
-    row(later({undrawn}, named(forced(Panorama()), "00:00:05"), false),
+    row(later({undrawn}, named(forced(Panorama()), "00:00:05")),
         "calibrating: the AMD launcher would calibrate game before it plays its stitched panorama (the saved maps "
         "are of another canvas width)",
         "and the panorama's forced line of another reference");
-    row(later({undrawn}, named(forced(Program()), "00:00:00"), false),
+    row(later({undrawn}, named(forced(Program()), "00:00:00")),
         "nothing",
         "a forced line that names the game's own reference makes its alignment at that width");
     // The same calibration with its claim: a view edit the configurator stages.
@@ -3547,7 +3540,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     calibration["backend_generation"] =
         YAML::Load("{invalidation_id: solve, control_point_selection: quality-coverage}");
     write(claimed);
-    row(later({}, Program(), false),
+    row(later({}, Program()),
         framed + "Reframe requires the saved positive control-point budget and frame count",
         "a calibration that saves neither of its solve's two numbers is no source of a view edit");
     calibration["control_points"] = 1500;
@@ -3560,14 +3553,12 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       kept[tool] = value ? std::optional<std::string>(value) : std::nullopt;
       setenv(tool, "/bin/sh", 1);
     }
-    row(later({undrawn}, Program(), false),
-        "nothing",
-        "a view edit the configurator stages of a source, its tools there");
-    row(later({}, Panorama(), false), "nothing", "and on the panorama's line");
+    row(later({undrawn}, Program()), "nothing", "a view edit the configurator stages of a source, its tools there");
+    row(later({}, Panorama()), "nothing", "and on the panorama's line");
     // A view framed again is a new stitched output, as a new alignment is: the corners the game has saved are
     // retired, the four at nought among them, and a launch that draws or reads the board would find none at
     // its first picture. Unit 30d plays that behind a new alignment; behind a view edit it is not played yet.
-    row(later({}, Program(), false),
+    row(later({}, Program()),
         "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, and "
         "Program of game would find no corners for it at its first picture once its view is framed again (a view "
         "edit the configurator stages: the saved maps are of other limits than the launch's); no launch of the one "
@@ -3582,12 +3573,10 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
           "view edit the configurator stages: the saved maps are of other limits than the launch's), and the game's "
           "record of the rotation its rink mask was made for is none and the launch's stitched output is rotated by "
           "1.5; no launch of the one application has framed a view at another rotation than its saved output's";
-      row(later({undrawn, "stitching.post_stitch_rotate_degrees=1.5"}, Program(), false),
+      row(later({undrawn, "stitching.post_stitch_rotate_degrees=1.5"}, Program()),
           turned,
           "a view edit on a launch that turns the saved output");
-      row(later({"stitching.post_stitch_rotate_degrees=1.5"}, Panorama(), false),
-          turned,
-          "and on the panorama's line");
+      row(later({"stitching.post_stitch_rotate_degrees=1.5"}, Panorama()), turned, "and on the panorama's line");
     }
     // A camera framed by the rink map behind a view framed again: the reviewed map is of the view the launch
     // replaces, and no load of it succeeds on such a launch. The panorama's line frames nothing.
@@ -3595,12 +3584,12 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       YAML::Node framing = YAML::Clone(claimed);
       framing["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-enable"] = 1;
       write(framing);
-      row(later({undrawn}, Program(), false),
+      row(later({undrawn}, Program()),
           "a camera framed by the rink map on a launch that frames its alignment again: the reviewed rink map of "
           "game is of the view the launch replaces (a view edit the configurator stages: the saved maps are of "
           "other limits than the launch's), and rink-aware framing could not start behind the view edit",
           "a view edit of a game whose settings frame the camera by the rink map");
-      row(later({}, Panorama(), false), "nothing", "and the panorama's line of that game, which frames nothing");
+      row(later({}, Panorama()), "nothing", "and the panorama's line of that game, which frames nothing");
       write(claimed);
     }
     // Under outputs and under a manifest a view edit is played (the unit's second part), in passes and in the
@@ -3611,20 +3600,20 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         "Program of game would find no corners for it at its first picture once its view is framed again (a view "
         "edit the configurator stages: the saved maps are of other limits than the launch's); no launch of the one "
         "application has played a scoreboard without corners behind a view edit";
-    row(later({undrawn}, Program({"ENCODE_FILE"}), true), "nothing", "a view edit in passes, into an archive");
-    row(later({undrawn}, Program({"RENDER", "ENCODE_FILE"}), true), "nothing", "and under a preview beside it");
-    row(later({undrawn}, Program(), false, false, true), "nothing", "a view edit in a managed run");
-    row(later({undrawn}, Program({"ENCODE_FILE"}), true, false, true), "nothing", "and into the run's archive");
-    row(later({first_frame, undrawn}, Program({"RENDER"}), true),
+    row(later({undrawn}, Program({"ENCODE_FILE"})), "nothing", "a view edit in passes, into an archive");
+    row(later({undrawn}, Program({"RENDER", "ENCODE_FILE"})), "nothing", "and under a preview beside it");
+    row(later({undrawn}, Program(), false, true), "nothing", "a view edit in a managed run");
+    row(later({undrawn}, Program({"ENCODE_FILE"}), false, true), "nothing", "and into the run's archive");
+    row(later({first_frame, undrawn}, Program({"RENDER"})),
         "nothing",
         "a view edit in the launch's own graph, under a preview");
     {
       amd::CalibratingLine monitor = Panorama(true);
       monitor.sinks = {"RENDER"};
-      row(later({}, monitor, true), "nothing", "a view edit on the panorama's line under the stitched monitor");
+      row(later({}, monitor), "nothing", "a view edit on the panorama's line under the stitched monitor");
     }
-    row(later({}, Program({"ENCODE_FILE"}), true), no_corners, "the board is asked under an archive too");
-    row(later({first_frame}, Program({"RENDER"}), true), no_corners, "and in the launch's own graph");
+    row(later({}, Program({"ENCODE_FILE"})), no_corners, "the board is asked under an archive too");
+    row(later({first_frame}, Program({"RENDER"})), no_corners, "and in the launch's own graph");
     // Corners the edit does not retire: four points that the launch's own layer names, here its overlay (a
     // line's option cannot hold them: a comma ends an option's value). The commit writes none into the
     // game's own file, which stands under the line's layer: the configurator hands the cropper the line's,
@@ -3644,7 +3633,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         const auto seen = asking::SeeCalibration(*launch, line, false);
         if (!seen.ok())
           return "unseen: " + std::string(seen.status().message());
-        return Said(asking::CalibrationOfALaterPart(*launch, line, *seen, false, false));
+        return Said(asking::CalibrationOfALaterPart(*launch, line, *seen, false));
       };
       const auto of_another_output = [](const std::string& key) {
         return "drawing a scoreboard at corners of the output a view edit leaves: the launch's options or overlay "
@@ -3708,7 +3697,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       row(laid(canonical, {}, Program()),
           of_another_output(canonical_key),
           "an overlay that names the corners the game's own file holds");
-      row(later({}, Program(), false), no_corners, "the game's own corners alone are retired, and asked for");
+      row(later({}, Program()), no_corners, "the game's own corners alone are retired, and asked for");
       write(claimed);
       // The account's settings are under the game's file, where the commit writes that there are none: its
       // corners, under either key, are not handed to a cropper behind the edit, and the board is asked for.
@@ -3716,29 +3705,29 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       YAML::Node unnamed = YAML::Clone(claimed);
       unnamed["rink"]["scoreboard"].remove("perspective_polygon");
       write(unnamed);
-      row(later({}, Program(), false), no_corners, "a view edit of a game whose own file names no corners");
+      row(later({}, Program()), no_corners, "a view edit of a game whose own file names no corners");
       std::ofstream(account)
           << "stitching: {max_output_width: 1024}\n"
              "rink: {scoreboard: {perspective_polygon: [[10, 10], [100, 10], [100, 60], [10, 60]]}}\n";
-      row(later({}, Program(), false), no_corners, "a view edit of a launch whose account's settings name corners");
+      row(later({}, Program()), no_corners, "a view edit of a launch whose account's settings name corners");
       std::ofstream(account)
           << "stitching: {max_output_width: 1024}\n"
              "pipeline: {hmplaycropper: {scoreboard-perspective-polygon: '10,10,100,10,100,60,10,60'}}\n";
-      row(later({}, Program(), false), no_corners, "and by the cropper's key there");
-      row(later({undrawn}, Program(), false), "nothing", "and with the board switched off by the line");
+      row(later({}, Program()), no_corners, "and by the cropper's key there");
+      row(later({undrawn}, Program()), "nothing", "and with the board switched off by the line");
       write(claimed);
       std::ofstream(account) << "stitching: {max_output_width: 1024}\n";
     }
-    row(later({first_frame, undrawn}, Program(), false),
+    row(later({first_frame, undrawn}, Program()),
         "nothing",
         "a view edit in the launch's own graph, into the sink that discards");
-    row(later({"telemetry.reuse.mode=tracks"}, Program(), false),
+    row(later({"telemetry.reuse.mode=tracks"}, Program()),
         "a launch the application refuses once the game is claimed: Historical telemetry requires completed, "
         "unchanged stitching calibration (game would be calibrated first: a view edit the configurator stages: the "
         "saved maps are of other limits than the launch's)",
         "a view edit before a recording's replay");
     setenv("HM_PANO_MODIFY", "/no/such/tool", 1);
-    row(later({}, Program(), false),
+    row(later({}, Program()),
         "framing a saved alignment again without Hugin's tools: HM_PANO_MODIFY is not executable: /no/such/tool",
         "a view edit the configurator stages where pano_modify is not there");
     setenv("HM_PANO_MODIFY", "/bin/sh", 1);
@@ -3746,7 +3735,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     {
       const fs::path seam = settings.parent_path() / "seam_file.png";
       fs::rename(seam, seam.string() + ".away");
-      row(later({}, Program(), false),
+      row(later({}, Program()),
           framed + "its saved cameras or a file of that alignment are missing",
           "a view edit the configurator stages of a calibration that has lost a file");
       fs::rename(seam.string() + ".away", seam);
@@ -3756,7 +3745,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       YAML::Node other = YAML::Clone(claimed);
       other["stitching"]["mapping_backend"] = "opencv-magsac";
       write(other);
-      row(later({}, Program(), false),
+      row(later({}, Program()),
           framed + "Reframing requires an optimized NONA alignment; explicitly recalibrate to change the solver",
           "a view edit the configurator stages under a mapping that has none");
       write(claimed);
@@ -3780,17 +3769,17 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       if (at != std::string::npos)
         limited.replace(at, none.size(), "max-output-width=2048\n");
       std::ofstream(record) << limited;
-      row(later({undrawn}, Program(), false),
+      row(later({undrawn}, Program()),
           "nothing",
           "no width by the line over maps made under a limit that did not narrow them: a view edit, opened");
-      row(later({"stitching.max_output_width=2048", undrawn}, Program(), false),
+      row(later({"stitching.max_output_width=2048", undrawn}, Program()),
           "nothing",
           "the maps' own width by the line, which the game's layers do not name: a view edit, opened");
-      row(later({"stitching.max_output_width=1536", undrawn}, Program(), false),
+      row(later({"stitching.max_output_width=1536", undrawn}, Program()),
           "nothing",
           "another width by the line: opened");
       setenv("HM_PANO_TRAFO", "/no/such/tool", 1);
-      row(later({"stitching.max_output_width=2048"}, Program(), false),
+      row(later({"stitching.max_output_width=2048"}, Program()),
           "framing a saved alignment again without Hugin's tools: HM_PANO_TRAFO is not executable: /no/such/tool",
           "the maps' own width by the line where the in-process renderer's tool is not there");
       setenv("HM_PANO_TRAFO", "/bin/sh", 1);
@@ -3798,12 +3787,12 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       std::ofstream(record) << "version=2\nmax-output-width=1024\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
                                "source-canvas-height=1024\ncanvas-width=1024\ncanvas-height=512\n"
                                "max-output-width-applied=1\nmax-canvas-dimension-applied=0\n";
-      row(later({undrawn}, Program(), false), "nothing", "a view edit to no width limit, over maps a limit narrowed");
-      row(later({}, Panorama(), false), "nothing", "and on the panorama's line");
-      row(later({"stitching.max_output_width=1024", undrawn}, Program(), false),
+      row(later({undrawn}, Program()), "nothing", "a view edit to no width limit, over maps a limit narrowed");
+      row(later({}, Panorama()), "nothing", "and on the panorama's line");
+      row(later({"stitching.max_output_width=1024", undrawn}, Program()),
           "nothing",
           "the narrowed maps' own width by the line: a view edit, opened");
-      row(later({"stitching.max_output_width=1536", undrawn}, Program(), false),
+      row(later({"stitching.max_output_width=1536", undrawn}, Program()),
           "nothing",
           "another width than the narrowed maps': a view edit, opened");
       std::ofstream(record) << before;
@@ -3812,12 +3801,12 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       // the question on a plan the library made). Here the record names a plan and the game's settings
       // none: the library's staging would refuse the source once the configurator has the game.
       const std::vector<std::string> narrower{"stitching.max_output_width=1536", undrawn};
-      row(later(narrower, Program(), false), "nothing", "a view edit by the line's width, the record naming no plan");
+      row(later(narrower, Program()), "nothing", "a view edit by the line's width, the record naming no plan");
       std::ofstream(record) << RecordOfAPlan("none");
-      row(later(narrower, Program(), false), "nothing", "the same over a record of the form that names a plan");
+      row(later(narrower, Program()), "nothing", "the same over a record of the form that names a plan");
       std::ofstream(record) << RecordOfAPlan(std::string(64, 'a'));
       {
-        const std::string said = later(narrower, Program(), false);
+        const std::string said = later(narrower, Program());
         Expect(
             said.rfind(
                 "calibrating for a view that is not the game's own: the saved alignment of game would be "
@@ -3855,19 +3844,17 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
           "alignment again";
       {
         // The same record still names a plan: the library's validation of the request would refuse it.
-        const std::string said = later({undrawn}, Program(), false);
+        const std::string said = later({undrawn}, Program());
         Expect(
             said == pending + ", and Player frame selection: invalid plan YAML: expected a map",
             "a saved request of an alignment solved from a plan the game does not keep: " + said);
-        row(later({undrawn}, forced(Program()), false),
-            "nothing",
-            "which a forced line, playing no request, is not asked");
+        row(later({undrawn}, forced(Program())), "nothing", "which a forced line, playing no request, is not asked");
       }
       std::ofstream(record) << before;
-      row(later({undrawn}, Program(), false), "nothing", "a saved request that reads, its alignment's files there");
+      row(later({undrawn}, Program()), "nothing", "a saved request that reads, its alignment's files there");
       // The request's own width by the line is the request's own line: opened. Another width is refused.
-      row(later(narrower, Program(), false), "nothing", "a saved request on a line that names the width it asks for");
-      row(later({"stitching.max_output_width=1024", undrawn}, Program(), false),
+      row(later(narrower, Program()), "nothing", "a saved request on a line that names the width it asks for");
+      row(later({"stitching.max_output_width=1024", undrawn}, Program()),
           pending +
               " (hstream_ui.stitching_calibration.reframe), and the launch's options or overlay name another canvas "
               "width than the request's (stitching.max_output_width: 1024, the request's 1536), for which the "
@@ -3877,10 +3864,10 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       {
         const fs::path seam = settings.parent_path() / "seam_file.png";
         fs::rename(seam, seam.string() + ".away");
-        row(later({undrawn}, Program(), false),
+        row(later({undrawn}, Program()),
             pending + ", and its saved cameras or a file of that alignment are missing",
             "a saved request one file of whose alignment is not there");
-        row(later({undrawn}, forced(Program()), false), "nothing", "which a forced line is not asked either");
+        row(later({undrawn}, forced(Program())), "nothing", "which a forced line is not asked either");
         fs::rename(seam.string() + ".away", seam);
       }
       write(claimed);
@@ -3897,22 +3884,20 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
   // corners the game has saved, the four at nought among them, and what the launch then does at its first
   // picture is the scoreboard's own question, asked of the launch without those corners
   // (ScoreboardLaunch.h, which amd_scoreboard_launch_test holds). This question says nothing of a board.
-  row(later({}, forced(Program()), false), "nothing", "a forced launch of a game whose board is switched off");
-  row(later({}, forced(Panorama()), false), "nothing", "the panorama alone draws no board");
-  row(later({"stitching.rink_mask_frame_time=-2"}, Program(), false), "nothing", "a mask alone retires no corners");
+  row(later({}, forced(Program())), "nothing", "a forced launch of a game whose board is switched off");
+  row(later({}, forced(Panorama())), "nothing", "the panorama alone draws no board");
+  row(later({"stitching.rink_mask_frame_time=-2"}, Program()), "nothing", "a mask alone retires no corners");
   {
     YAML::Node drawn = YAML::Clone(saved);
     drawn["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[100, 50], [400, 50], [400, 150], [100, 150]]");
     drawn["rink"]["stitched_output_generation"] = "an-output";
     write(drawn);
-    row(later({}, forced(Program()), false),
-        "nothing",
-        "a forced launch of a game whose board is drawn at its corners");
+    row(later({}, forced(Program())), "nothing", "a forced launch of a game whose board is drawn at its corners");
     // A game that has no corners.
     YAML::Node unselected = YAML::Clone(saved);
     unselected["rink"]["scoreboard"].remove("perspective_polygon");
     write(unselected);
-    row(later({}, forced(Program()), false), "nothing", "a forced launch of a game that has no corners");
+    row(later({}, forced(Program())), "nothing", "a forced launch of a game that has no corners");
     write(saved);
   }
   // A saved stage that is a list is no stage the question reads.
@@ -3920,7 +3905,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     const auto launch = Edited([](amd::ProgramLaunch& edited) {
       edited.saved["hstream_ui"]["stitching_calibration"]["stale_from"] = YAML::Load("[canvas]");
     });
-    const auto said = launch ? asking::CalibrationOfALaterPart(*launch, Program(), amd::SeenCalibration(), false, false)
+    const auto said = launch ? asking::CalibrationOfALaterPart(*launch, Program(), amd::SeenCalibration(), false)
                              : std::optional<std::string>();
     Expect(
         said && said->rfind("a launch the AMD launcher refuses: Program startup configuration: ", 0) == 0,
@@ -4434,7 +4419,7 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
       for (int pair = 0; pair < pairs; ++pair)
         plan["selected"].push_back("a pair");
     }
-    return Said(amd::CalibrationOfALaterPart(*launch, Program(), seen, false, false));
+    return Said(amd::CalibrationOfALaterPart(*launch, Program(), seen, false));
   };
   const auto planned = [](const std::string& what) {
     return "calibrating a game that saves a frame plan: game saves the frame pairs its calibration is solved from "
@@ -4500,7 +4485,7 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
       line.reference = "00:00:05";
       if (owner)
         line.owner = "solve";
-      return Said(amd::CalibrationOfALaterPart(*launch, line, renamed, false, false));
+      return Said(amd::CalibrationOfALaterPart(*launch, line, renamed, false));
     };
     row(of_a_line(true),
         "a launch the application's configurator refuses: Stitch-frame time differs from the reserved calibration "
@@ -4516,11 +4501,11 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
     auto launch = amd::ResolveProgramLaunch(Launch("game", {one, no_board}));
     if (launch.ok()) {
       launch->saved["stitching"]["calibration_frame_selection"] = "a plan";
-      row(Said(amd::CalibrationOfALaterPart(*launch, Program(), plays, false, false)),
+      row(Said(amd::CalibrationOfALaterPart(*launch, Program(), plays, false)),
           counts("1 frame pairs", "stitching.calibration_frame_count", 0),
           "a plan that is no map holds no pairs");
       launch->saved["stitching"]["calibration_frame_selection"] = YAML::Node();
-      row(Said(amd::CalibrationOfALaterPart(*launch, Program(), solves, false, false)),
+      row(Said(amd::CalibrationOfALaterPart(*launch, Program(), solves, false)),
           "nothing",
           "a plan that is null is none");
     } else {
@@ -4556,9 +4541,9 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
   // refused by name, whichever variable asks (PromptLaunch.h; amd_prompt_launch_test has each question's
   // rows). The fixture's game saves its calibration under an owner; `unowned` is that game as the application
   // leaves one it calibrated itself, with no saved state.
-  const auto prompted = [&](const amd::SeenCalibration& seen, bool shows = false, bool managed = false) {
+  const auto prompted = [&](const amd::SeenCalibration& seen, bool managed = false) {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
-    return launch.ok() ? Said(amd::CalibrationOfALaterPart(*launch, Program(), seen, shows, managed))
+    return launch.ok() ? Said(amd::CalibrationOfALaterPart(*launch, Program(), seen, managed))
                        : "unresolved: " + launch.status().ToString();
   };
   YAML::Node unowned = YAML::Clone(saved);
@@ -4603,20 +4588,19 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
     // is played: the leveling and the crop are asked of a solve, and the review of a mask that is made.
     amd::SeenCalibration own_and_masks = own;
     own_and_masks.masks = true;
-    row(prompted(own, true), "nothing", name + " in the line's own graph under an archive");
-    row(prompted(own_and_masks, true), "nothing", "and where a mask is made too, whichever variable asks");
-    row(prompted(solves, true), "nothing", "in passes of their own the prompt is answered where nothing is shown");
-    row(prompted(solves, false, true), "nothing", name + " in a managed run");
-    row(prompted(masks, false, true), "nothing", "and of a mask alone there");
+    row(prompted(own), "nothing", name + " in the line's own graph, as a line with an archive asks it");
+    row(prompted(own_and_masks), "nothing", "and where a mask is made too, whichever variable asks");
+    row(prompted(solves, true), "nothing", name + " in a managed run");
+    row(prompted(masks, true), "nothing", "and of a mask alone there");
     write(unowned);
     row(prompted(solves),
         no_owner(name, "--force-reconfigure", prompt.of_a_solve),
         name + " on a solve of a game that saves no owner");
     row(prompted(masks), no_owner(name, "no saved rink mask", unplayed), "and on a mask alone of such a game");
     row(prompted(plays), "nothing", "a launch that plays such a game is asked for no prompt");
-    row(prompted(own, true),
+    row(prompted(own),
         no_owner(name, "--force-reconfigure", prompt.of_a_solve),
-        "the owner is said before the archive");
+        "the owner is said in the line's own graph too");
     for (const char* other : {"0", "", "true", "yes", "2"}) {
       setenv(prompt.variable, other, 1);
       row(prompted(solves), "nothing", name + " as `" + other + "` asks for nothing");
@@ -6564,12 +6548,10 @@ void TheSavedSolveInputs(const fs::path& settings, const fs::path& game, const Y
     const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
     Expect(launch.ok(), "the game resolves");
     if (launch.ok()) {
-      row(Said(amd::CalibrationOfALaterPart(*launch, Program(), solves, false, false)),
+      row(Said(amd::CalibrationOfALaterPart(*launch, Program(), solves, false)),
           refused(kPlan, "Selected-frame plan count differs from requested calibration-frame-count"),
           "a launch that solves is asked through the later part's question");
-      row(Said(amd::CalibrationOfALaterPart(*launch, Program(), plays, false, false)),
-          "nothing",
-          "and one that plays is not");
+      row(Said(amd::CalibrationOfALaterPart(*launch, Program(), plays, false)), "nothing", "and one that plays is not");
     }
   }
   // A LINE WHOSE REFERENCE IS ANOTHER TIME THAN THE GAME'S, on a game that saves an edited set: the
@@ -6590,7 +6572,7 @@ void TheSavedSolveInputs(const fs::path& settings, const fs::path& game, const Y
           "another";
       for (amd::CalibratingLine line : {Program(), Panorama()}) {
         const std::string which = line.calibration_only ? "the panorama's line" : "Program's line";
-        row(Said(amd::CalibrationOfALaterPart(*launch, line, solves, false, false)),
+        row(Said(amd::CalibrationOfALaterPart(*launch, line, solves, false)),
             "nothing",
             which + " that solves from the edited set at the game's own reference");
         line.reference = "00:00:30";
@@ -6600,7 +6582,7 @@ void TheSavedSolveInputs(const fs::path& settings, const fs::path& game, const Y
           continue;
         Expect(
             seen->solves && seen->another_reference, which + " of another reference solves, by the start-up's sight");
-        row(Said(amd::CalibrationOfALaterPart(*launch, line, *seen, false, false)),
+        row(Said(amd::CalibrationOfALaterPart(*launch, line, *seen, false)),
             words,
             which + " of another reference, on a game that saves an edited set");
         row(Said(amd::SavedSolveInputsRefused(*launch, *seen)),
@@ -6621,7 +6603,7 @@ void TheSavedSolveInputs(const fs::path& settings, const fs::path& game, const Y
       const auto seen = amd::SeeCalibration(*alone, line, false);
       Expect(seen.ok() && seen->another_reference, "a line of another reference is seen on it");
       if (seen.ok())
-        row(Said(amd::CalibrationOfALaterPart(*alone, line, *seen, false, false)),
+        row(Said(amd::CalibrationOfALaterPart(*alone, line, *seen, false)),
             refused(kRetained, "Selected-frame input cache reference has no matching frame plan"),
             "a fingerprint and no plan, on a line of another reference");
     }
@@ -7375,7 +7357,7 @@ void TheMaterializationsLine(const fs::path& configs) {
         plan["selected"] = YAML::Node(YAML::NodeType::Sequence);
         for (int pair = 0; pair < 2; ++pair)
           plan["selected"].push_back("a pair");
-        return Said(amd::CalibrationOfALaterPart(*planned, line, seen, false, false));
+        return Said(amd::CalibrationOfALaterPart(*planned, line, seen, false));
       };
   const std::string plans =
       "calibrating a game that saves a frame plan: game saves the frame pairs its calibration is solved from "
@@ -7412,7 +7394,7 @@ void TheMaterializationsLine(const fs::path& configs) {
     Expect(kept.ok(), "the game resolves: " + kept.status().ToString());
     if (kept.ok()) {
       kept->saved["stitching"]["calibration_frame_inputs_fingerprint"] = std::string(64, 'a');
-      const std::string said = Said(amd::CalibrationOfALaterPart(*kept, materializes, solves, false, false));
+      const std::string said = Said(amd::CalibrationOfALaterPart(*kept, materializes, solves, false));
       Expect(
           said.rfind("calibrating a game that saves the fingerprint of its frame inputs: ", 0) == 0,
           "a materialization of a game whose frames are retained already: " + said);

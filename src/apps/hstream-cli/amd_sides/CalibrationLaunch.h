@@ -927,9 +927,6 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 // refused by a question of its own (OutputsOnAGraphTheCalibrationKeeps). What a line's outputs ask of its
 // settings is asked of every Program line, a calibrating one included, by the questions of the outputs
 // themselves (Startup.cpp).
-// `writes_or_shows` says that the line has an archive or a render sink. It decides nothing here since unit
-// 30g's second part: a view edit and a prompted calibration are played under outputs, and an output on a
-// graph the calibration keeps is the next question's (OutputsOnAGraphTheCalibrationKeeps).
 // `managed` says that the launch is a managed run (HSTREAM_JOB_MANIFEST): refused of the panorama's line.
 // Without the job's flag that line writes no archive and records nothing, so that a run of it has nothing
 // to publish, and the start-up takes it under a manifest for no line before it asks this. With the flag it
@@ -940,7 +937,6 @@ std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
     const SeenCalibration& seen,
-    bool writes_or_shows,
     bool managed = false);
 
 // The configurator's refusal of a line's reference that is another time than the one a game with a saved
