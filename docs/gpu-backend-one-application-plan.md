@@ -30968,7 +30968,7 @@ a benchmark's line with the variable is no line.
 | A setting of the cropper while the page is open (`@set-property`, `@set-properties`, `@set-player-drawing`, the Pipeline tab's edit) | `runtime command failed: playcropper0 NAME: the scoreboard selector is open`; the players' drawing is held | the application sets the property on the element, and the cropper takes its lock for every setting but the position, the request and the cancellation: the main context waits there for the operator, no command and no Stop is read meanwhile, and an interrupt is not acted on |
 | An output epoch while a page is open; a request while an output is turned | refused by name | set: a Save under it is refused by the selector, which ends the run; a cancel plays on |
 | `playback-restart status=complete` and the page behind a calibration | said when the page opens | said when the pipeline plays: into the sink that discards before the page |
-| A pause with the layout's variable, into archives alone, with the page open | prepared at once | the pipeline's pause comes first and does not arrive: `runtime process pause failed` |
+| A pause with the layout's variable, into archives alone, with a page on request open | prepared at once; the run plays on behind the page | the pipeline's pause comes first and does not arrive in its five seconds: `runtime process pause failed: paced pipeline did not quiesce`. It completes when the page is answered, and nothing plays the pipeline again: a run with a limit is ended a minute later by the watch of its position, short of its pairs, with status 0; a run without one stands paused until a Stop |
 | Corners by an overlay that names another stitched output | refused: `belongs to another stitched output` | no such check: the game's saved name decides |
 | The footer's two commands | the default runner refuses both; the shared graph takes the position and refuses corners as a command | taken in every run |
 | A launch that would end at its first picture | plays to that picture and ends there, with status 1 | refused before the claim with status 78, in the same sentence |
@@ -30981,11 +30981,37 @@ launcher saves for the same answers. Every difference is a row of the table
 above. A launch that would end at its first picture behind the claim is
 refused before it. A Stop, a declined page, a refused Save and an expired
 page leave the game as said above. Named and not closed: a setting of the
-cropper while the page is open makes the application wait for its operator;
-a Stop with the page open in a run that writes has the application's five
-seconds; and the request's window. The first and the third are closed by
-one question asked before a runtime property is set, which is a line of the
-shared application and no AMD unit's.
+cropper while the page is open makes the application wait for its operator; a
+Stop with the page open in a run that writes has the application's five
+seconds; the request's window; and a pause with the layout's variable, into
+archives alone, while a page on request is open, which leaves the run paused.
+The first and the third are closed by one question asked before a runtime
+property is set, which is a line of the shared application and no AMD unit's.
+
+**A pause with the layout's variable, into archives alone, with a page on
+request open.** The variable makes a pause of the process first pause the
+pipeline. An archive's sink waits for a picture at a change of state, and the
+cropper holds the picture while its page stands: the pause does not arrive in
+the application's five seconds, the application says `runtime process pause
+failed: paced pipeline did not quiesce`, and the change of state stays
+pending. When the page is answered the pending pause completes (`Pipeline
+paused`), and nothing plays the pipeline again. A run with a limit is ended
+by the watch of its position a minute later (`Timed run saw no video-time
+progress for 60 wall-clock seconds; stopping`), with status 0 and an archive
+of the pairs it had handed on: 14 of a second's 60 in the case's run. A run
+without a limit stands paused until a Stop. On the desktop, by the code and
+not run: a Pause pressed while the scoreboard's dialog is open, on a Play
+with Render off, ends the Play ten seconds later. The desktop reads no
+failure line; after five seconds it finds its pause unacknowledged and sends
+a resume, which the application answers as stale; at ten it stops the
+playback. Only a page on request meets this: at a first picture's page the
+pipeline does not play yet, and the pause is prepared. It is not NVIDIA's
+answer either: NVIDIA's file sink does not wait for a picture, so its pause
+arrives with the page open. The AMD launcher pauses no pipeline, says the
+pause prepared and plays the run's pairs behind the page. What closes it is
+an archive's sink that does not wait for a picture at a change of state, as
+the sinks of a bin with a render sink do not: the sinks' side's, in the unit
+that follows this one there.
 
 **The cases.** `AmdScoreboardCases.py` plays twenty-nine cases against either
 program by its role, each on a private copy of a game, with `ANSWERS` where
@@ -31011,7 +31037,7 @@ with a home of its own fetches none.
 | `reselect_open`, `reselect_capture`, `reselect_setting` | While the page is open: a seek is refused in each program's word, the position is taken, a pause is prepared and resumed, a Stop ends the run; a capture of the preview is answered with the picture the window shows; and a setting of the cropper is each program's own answer |
 | `after_calibration` | The page behind a calibration, into the sink that discards, on a game of the two cameras alone: behind a new game's alignment and mask, behind a mask alone, and behind a forced calibration, which retires the corners the game had saved. The restart's records are each program's own |
 | `layout_discard`, `layout_preview`, `layout_preview_discard`, `layout_archive`, `layout_preview_archive`, `layout_panorama`, `layout_panorama_preview` | The layout's frame on each set of sinks, Program's line and the panorama's: a pause leaves `frame.json` and `frame.png`, the stitched picture inside the corners; Program's line takes a first layout the editor saves while the run is paused and says readings from the resume on; on the panorama's line, with no layout in use, the kept board has under the largest exposure the exposure's gain in both programs: the stitcher is given no corners to leave untoned |
-| `layout_pause_page` | A pause with the layout's variable into an archive alone while the page is open: each program's own answer |
+| `layout_pause_page` | A pause with the layout's variable into an archive alone while a page on request is open, in a run of one second: each program's own answer, and the pairs behind it: the launcher's whole second, the application's short run that the watch of its position ends |
 
 The board's own camera has two cases more, `camera_drawn` and `camera_read`:
 the lists' `scoreboard_camera` and `scoreboard_readings`, which reads a board
@@ -31060,21 +31086,23 @@ same bytes at each.
 
 **The application's cases.** `hstream-cli-one`, with the launcher beside it
 where a case compares the two programs' archives, played the cases on the
-same card, each once. After each piece the game's saved state was the same
-by every file's hash, no claim was left and no process. What it answered
-where the launcher answers otherwise is the table above: a seek while the
-page is open is turned down by the sinks' side ("A seek is not taken while
-the scoreboard's corners are being chosen: the selector is open") and
-rejected; a setting of the cropper sent while the page is open is answered
-once the page is, five seconds later in the case that sends one; a refused
-Save ends the run as an error of the cropper ("ERROR from playcropper0:
-Video preparation failed: ABORTED: Stitched snapshot changed while the
-scoreboard selector was open; reopen it on the current canvas"); an overlay
-that names another stitched output is played; each launch that would end at
-its first picture is refused with status 78, before the claim; and a pause
-with the layout's variable, into an archive alone, while the page is open
-says `runtime process pause failed`, after which the page is declined and
-the archive is whole. The page came 47.7 s after the launch began where the
+same card, each once. After each piece the game's saved state was the same by
+every file's hash, no claim was left and no process. What it answered where
+the launcher answers otherwise is the table above: a seek while the page is
+open is turned down by the sinks' side ("A seek is not taken while the
+scoreboard's corners are being chosen: the selector is open") and rejected; a
+setting of the cropper sent while the page is open is answered once the page
+is, five seconds later in the case that sends one; a refused Save ends the
+run as an error of the cropper ("ERROR from playcropper0: Video preparation
+failed: ABORTED: Stitched snapshot changed while the scoreboard selector was
+open; reopen it on the current canvas"); an overlay that names another
+stitched output is played; each launch that would end at its first picture is
+refused with status 78, before the claim; and a pause with the layout's
+variable, into an archive alone, while the page is open says `runtime process
+pause failed: paced pipeline did not quiesce`; when the page is then declined
+the pipeline pauses, no pair follows, and a minute later the timed run ends
+itself with status 0, 14 pairs of the second's 60 in its archive, where the
+launcher played all 60. The page came 47.7 s after the launch began where the
 launcher's came after 58.5 s, with the same proposal. All twenty-nine pass:
 twenty-seven at `8fbfa677b`, and the two of the panorama's kept board at
 `6eda6a200`, with `panorama_layout`, `saved_archive` and `reselect_capture`
