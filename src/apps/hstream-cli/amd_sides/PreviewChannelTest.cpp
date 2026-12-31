@@ -3724,13 +3724,22 @@ void TestWhatTheEntryAnswers() {
 // children's names: the first error of the sink the output reads, which holds the output's own words. The
 // error of another child, and a picture's refusal, can come before it and leave the reason open to it; a
 // second error of the sink's does not take the first one's place; and an error with nothing added to it is
-// said by its words alone.
+// said by its words alone, as is one whose place ends its line with nothing behind it. A message that
+// carries no error at all, which GStreamer's own macro never makes, is still the channel's failure, in
+// words of the channel's.
 void TestWhichErrorSaysWhy() {
-  enum class First { kAnotherChildsError, kARefusal, kTheSinksErrorBare };
-  for (const First first : {First::kAnotherChildsError, First::kARefusal, First::kTheSinksErrorBare}) {
+  enum class First { kAnotherChildsError, kARefusal, kTheSinksErrorBare, kNothingBehindTheLine, kNoErrorInIt };
+  for (const First first :
+       {First::kAnotherChildsError,
+        First::kARefusal,
+        First::kTheSinksErrorBare,
+        First::kNothingBehindTheLine,
+        First::kNoErrorInIt}) {
     const std::string name = first == First::kAnotherChildsError ? "an error of the channel's queue first"
         : first == First::kARefusal                              ? "a picture's refusal first"
-                                                                 : "an error of the sink's with nothing added";
+        : first == First::kTheSinksErrorBare                     ? "an error of the sink's with nothing added"
+        : first == First::kNothingBehindTheLine                  ? "an error with nothing behind its place's line"
+                                                                 : "an error message that carries no error";
     std::atomic<int> pictures_read{0};
     Graph graph;
     RouteOwner owner;
@@ -3764,13 +3773,24 @@ void TestWhichErrorSaysWhy() {
       if (first == First::kAnotherChildsError)
         GST_ELEMENT_ERROR(queue, STREAM, FAILED, ("the queue's own words"), ("%s", "its reason"));
     }
-    if (first != First::kTheSinksErrorBare) {
+    const bool one_message = first != First::kAnotherChildsError && first != First::kARefusal;
+    if (!one_message) {
       Expect(!PreviewChannelRoute(graph.channel).active(), name + ": the channel has failed by it");
       GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's own words"), ("%s", "what the output could not take"));
       GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's later words"), ("%s", "what followed"));
     } else {
-      GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's own words"), (nullptr));
       expected = "the sink's own words";
+      if (first == First::kTheSinksErrorBare) {
+        GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's own words"), (nullptr));
+      } else if (first == First::kNothingBehindTheLine) {
+        GError* error = g_error_new_literal(GST_STREAM_ERROR, GST_STREAM_ERROR_FAILED, "the sink's own words");
+        gst_element_post_message(
+            handoff, gst_message_new_error(GST_OBJECT(handoff), error, "somewhere (): its name:\n"));
+        g_error_free(error);
+      } else {
+        gst_element_post_message(handoff, gst_message_new_error(GST_OBJECT(handoff), nullptr, nullptr));
+        expected = "its branch failed";
+      }
       Expect(!PreviewChannelRoute(graph.channel).active(), name + ": the channel has failed by it");
     }
     Expect(!LookAtPreviewChannel(graph.channel), name + ": a failed channel owes nothing");
@@ -3780,7 +3800,8 @@ void TestWhichErrorSaysWhy() {
         name + ": the sink's first error says why: " + Joined(records));
     int foreign = 0;
     const std::string said = SaidWithin(graph, 200, &foreign);
-    const std::string by_hand = first == First::kTheSinksErrorBare
+    const std::string by_hand = first == First::kNoErrorInIt ? "[stitched_gpu_preview_handoff: ]"
+        : one_message
         ? "[stitched_gpu_preview_handoff: the sink's own words]"
         : std::string(
               first == First::kAnotherChildsError ? "[stitched_gpu_preview_queue: the queue's own words]" : "") +
@@ -3840,8 +3861,53 @@ void TestABranchThatFailsBeforeAnOutputOpens() {
       "its failure is said under the request it is shown under, in the error's words");
   Expect(
       graph.Message(GST_MESSAGE_ERROR, 1000) == "the sink's own words", "the error went on to the pipeline as it came");
+  // A second pause of the process: a picture of a channel that has failed does not wait for the resume, as
+  // one that could still open an output would.
+  const auto again = PausePreviewChannel(graph.channel, true);
+  Expect(again.ok() && *again, "a second pause of the process");
+  graph.Push();
+  Expect(
+      Until([&] { return graph.freed == graph.pushed; }, 2000),
+      "a picture that comes to a failed channel while the process is paused is taken at the entry at once");
+  Expect(PausePreviewChannel(graph.channel, false).ok(), "the process goes on again");
   graph.End();
   Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "and the stream's end reaches the pipeline");
+  owner.forget_routes();
+}
+
+// An end that passed the entry while the output read, a flush that took it back, and a branch that fails
+// behind the flush (unit 28b): the channel has failed, and has no end to answer: the one that had passed its
+// entry went with the flush.
+void TestAFailureBehindAFlushThatTookTheEndBack() {
+  Graph graph;
+  RouteOwner owner;
+  owner.initialize_selection("stitched", 1);
+  owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+  ShowPreviewChannelFromTheStart(graph.channel, 1);
+  graph.Play();
+  graph.Push();
+  Expect(Until([&] { return graph.controls->pictures == 1; }), "a picture is taken");
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end passes the entry and reaches the pipeline");
+  // The flush is pushed on the source's pad: sent to the source, which has ended, it would start the source's
+  // task again, and the source would say its end once more.
+  GstPad* out = gst_element_get_static_pad(graph.source, "src");
+  Expect(
+      gst_pad_push_event(out, gst_event_new_flush_start()) && gst_pad_push_event(out, gst_event_new_flush_stop(TRUE)),
+      "a flush behind the end");
+  gst_object_unref(out);
+  GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+  Expect(handoff != nullptr, "the element the output read");
+  if (!handoff)
+    return;
+  GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's own words"), ("%s", "behind the flush"));
+  gst_object_unref(handoff);
+  Expect(
+      !PreviewChannelRoute(graph.channel).active(), "an error of its branch behind the flush: the channel has failed");
+  Expect(graph.Message(GST_MESSAGE_ERROR, 1000) == "the sink's own words", "the error went on to the pipeline");
+  Expect(
+      graph.Message(GST_MESSAGE_EOS, 500).empty(),
+      "the channel answers no end: the flush had taken back the one that passed its entry");
   owner.forget_routes();
 }
 
@@ -4210,6 +4276,40 @@ void TestGoingDownDuringAnOpening() {
     destroyed = graph.controls->destroyed;
   }
   Expect(destroyed, "and it is gone when the element is down");
+
+  // An opening that fails while its element goes down: no output was opened, so there is none to give up.
+  Graph failing;
+  std::mutex door;
+  std::condition_variable let_out;
+  bool out = false;
+  std::atomic<bool> at_its_opening{false};
+  failing.opening = [&] {
+    at_its_opening = true;
+    std::unique_lock<std::mutex> lock(door);
+    let_out.wait(lock, [&] { return out; });
+    failing.cannot_open = absl::UnavailableError("no display");
+  };
+  ShowPreviewChannelFromTheStart(failing.channel, 1);
+  failing.Play();
+  failing.Push();
+  Expect(Until([&] { return at_its_opening.load(); }), "the first picture's opening is under way");
+  std::atomic<bool> is_down{false};
+  std::thread taking([&] {
+    gst_element_set_state(failing.pipeline, GST_STATE_NULL);
+    is_down = true;
+  });
+  g_usleep(200000);
+  {
+    std::lock_guard<std::mutex> lock(door);
+    out = true;
+  }
+  let_out.notify_all();
+  Expect(Until([&] { return is_down.load(); }, 5000), "the element comes down behind an opening that failed meanwhile");
+  taking.join();
+  Expect(
+      failing.opened == 1 && failing.controls->Calls().empty(),
+      "the opener was asked once, and nothing was asked of an output that never stood: " +
+          Joined(failing.controls->Calls()));
 }
 
 // A seek that begins before a channel has an output (unit 29), which is before its first picture. Until
@@ -4742,6 +4842,7 @@ int main(int argc, char** argv) {
   TestWhatTheEntryAnswers();
   TestWhichErrorSaysWhy();
   TestABranchThatFailsBeforeAnOutputOpens();
+  TestAFailureBehindAFlushThatTookTheEndBack();
   TestAnErrorFromTheOutputsThreadDuringACall();
   TestAnErrorInProgramsBranch();
   TestTheEndSaidAgainAfterAWait();
