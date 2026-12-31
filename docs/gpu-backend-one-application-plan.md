@@ -32147,8 +32147,10 @@ reference is then the game's own, the same time.
 sets `HSTREAM_PROJECTION_CROP_FLOW=1` on every line. The start-up asks a
 prompt's variable only of a launch it sees calibrate, so a line it sees
 play is passed with the variable, and the cases carry it as the window
-does. A game that only the configurator finds stale would then calibrate
-under it. Closing that is the prompts' unit's (30f), not this one's.
+does. A game that only the configurator finds stale then calibrates under
+it once the game is claimed: [unit 30f](#unit-30f-the-prompts) names that
+end ("What the start-up cannot see"), holds it by a case and does not
+close it, and says why a desktop does not come to it.
 
 *The desktop's claim.* The window hands its runner its own claim of the
 game, through the guard's permit (above). No case is a desktop, so none
@@ -32399,10 +32401,10 @@ keys on it, the window's calibration options and variables, and the
 desktop's calibration commands as a case. `--show` and the group's key
 (30e); the layout's variable and a scoreboard in use
 ([30d](#unit-30d-the-scoreboards-selection)); a rotation
-([30c](#unit-30c-a-turned-output)); a prompt's variable on a line that
-plays (30f); `--show-scaled` (31h); a stitch at eight bits, by the game
-or by the line (30k). The desktop against the one application, its guard
-and its working directory with it, is [unit 32](#unit-32-cutover)'s.
+([30c](#unit-30c-a-turned-output)); `--show-scaled` (31h); a stitch at
+eight bits, by the game or by the line (30k). The desktop against the one
+application, its guard and its working directory with it, is
+[unit 32](#unit-32-cutover)'s.
 
 **Where the row was wrong.** [The row](#the-order) is this unit's own,
 written with it, and three things in it are short. "A line the start-up
