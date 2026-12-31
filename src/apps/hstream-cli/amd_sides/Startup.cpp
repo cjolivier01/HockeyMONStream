@@ -89,19 +89,34 @@
 // 7. Program of a saved game into a sink that discards goes on (unit 25): the same line without the stage's
 //    flag, under the same rules for its words and its environment, and only where the launch as the AMD
 //    launcher would resolve it, read here without writing anything (ProgramLaunch.h), replays no
-//    recording, passes the launcher's admission, has no scoreboard in use (its own camera, a reading
-//    layout, saved corners at which it is drawn: no launch of the application has played one) and needs
-//    no selector, is sized by its settings as the launcher sizes it, is of the saved output's rotation,
+//    recording, passes the launcher's admission, has no scoreboard from its own camera, is sized by its
+//    settings as the launcher sizes it, is of the saved output's rotation,
 //    finds no rotation left authorized and names no setting of the calibration that its table does not
 //    open, as for the stitched playback. Each of those is refused by name. What the start-up cannot see
 //    meets model preparation and the builders: what the application's own configurator makes of the
 //    options (a section that runs a model AMD prepares none for), and a game that changes before it is
 //    claimed.
+//    A scoreboard in use is played on every line Program has (unit 30d, ScoreboardLaunch.h): a board
+//    drawn at saved corners, one read with a layout, the generated graphic, and a board whose corners
+//    nobody has chosen, for which the shared cropper opens the selector at its first picture. Refused by
+//    name is a launch that would end at that picture behind the claim: a layout in use with nobody to ask
+//    (`HM_NO_SCOREBOARD=1`, or a detached run, `HSTREAM_PROGRAM_BATCH=1`), in the cropper's sentence, and
+//    a bind host the selector turns down, in the selector's. With nobody to ask and no layout the cropper
+//    saves the four zeros that switch the board off, or, detached, asks nobody: both are played. On a
+//    launch the start-up sees make its alignment the question is asked of the launch without the corners
+//    the game has saved, which the configurator retires with the output they were chosen on. The page
+//    behind a calibration is played into the sink that discards; where such a launch writes an archive or
+//    shows a preview it is refused by name until a launch has played it. The picture
+//    a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) is kept on a line
+//    the start-up sees play, Program's or the panorama's, where the variable's value is an absolute path
+//    of a directory; any other value and a launch the start-up sees calibrate are refused by name, and a
+//    benchmark's line with the variable is no line. The directory the readings' timeline is written to is
+//    asked on both lines. The record keeps whether the launch asks at its first picture (StartUpRecord.h),
+//    which the selection's watch is told (SelectionWatch.h).
 // 8. Program of a saved game into its archives goes on (unit 26): Program's line with the sinks named as
 //    the Program archive, the 4K copy, the mobile copy and the stitched archive, any of them and no
-//    other, under item 7's rules for the game and the launch, with two differences (ProgramLaunch.h). A
-//    scoreboard that is read with a layout or drawn at saved corners is played on such a line, whose run
-//    keeps the readings' timeline; its own camera is not. And what the outputs do not do as the launcher
+//    other, under item 7's rules for the game and the launch (ProgramLaunch.h). A run that reads a
+//    scoreboard and writes an archive keeps the readings' timeline. What the outputs do not do as the launcher
 //    does is refused by name: a container or a profile the outputs do not write. The game's rink map on
 //    the archives and the launcher's own bitrate key are played (unit 31b). Such a launch may be a managed
 //    run's: the application registers each archive and its supervisor publishes them. What the start-up
@@ -115,8 +130,7 @@
 //    `--ui-preview-active`), the launch's own window (`--render-window-id`) and the pace
 //    (`--render-realtime`). The launcher's parser takes none of them without the render sink, the
 //    desktop's windows only with a window for Program and with the channel shown first, and not beside
-//    the launch's own window; a line it turns down is no line here. A scoreboard in use is not played on
-//    a line with a preview, with archives beside it or without. What a launch asks of a recording, and
+//    the launch's own window; a line it turns down is no line here. What a launch asks of a recording, and
 //    the four settings a line without a preview plays since unit 31b, are played beside a preview that
 //    stands alone or beside archives (unit 31e); beside a preview and the sink that discards each kind
 //    of recording, a camera framed by the rink map and a detector that passes frames by are refused by
@@ -180,8 +194,8 @@
 //    programs read alike, a calibration for the two variables a desktop sets. And what of a calibration is
 //    not played yet is refused by name: a view edit that is pending and saved maps of another canvas; an
 //    archive or a preview on a launch that calibrates in the graph it asks for; a managed run and a
-//    recording's replay on a launch that calibrates; and a scoreboard whose saved corners a new alignment
-//    retires; a game that saves a frame plan, where the launch solves, names another reference or another
+//    recording's replay on a launch that calibrates;
+//    a game that saves a frame plan, where the launch solves, names another reference or another
 //    count; a game that saves manual control points or the fingerprint of retained frame inputs, where the
 //    launch solves; and a calibration under a prompt's variable, a saved ice mask that is not marked
 //    reviewed among them: under the variable of the mask's review the configurator makes such a mask again
@@ -232,7 +246,7 @@
 //    GStreamer's registry under the account's cache where it is not there yet.
 //    Nothing thrown leaves the start-up's reading of a playback: whatever a reader throws before the game
 //    is claimed is a refusal by name with the refusal's status (PlaybackRead).
-// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 31b, 31c and 31e.
+// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 30d, 31b, 31c and 31e.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -289,6 +303,7 @@
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
+#include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/SettingsBesideAPreview.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedLaunch.h"
@@ -809,13 +824,12 @@ std::optional<std::string> Playback(
     return std::nullopt;
   if (std::getenv("HSTREAM_JOB_MANIFEST") && launch.calibration_only)
     return std::nullopt;
-  // Nor one that is to leave the picture a paused run shows for the scoreboard's layout: for that the
-  // application pauses its pipeline at a pause of the process and holds the frame its preview presents, and
-  // no launch of the one application for AMD has played that (unit 30d). This is the stricter test: the application
-  // takes the variable for a request only where its value begins with `/` (PausedLayoutFrame::Requested,
-  // and the reader's EditorLayoutPath), so an empty or a relative value asks it for nothing; here the
-  // variable is refused whatever it holds.
-  if (std::getenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"))
+  // Nor a benchmark's line that is to leave the picture a paused run shows for the scoreboard's layout: for
+  // that the application pauses its pipeline at a pause of the process and holds the frame its preview
+  // presents, and no benchmark has been played so. On a playback's line the variable is read below, behind
+  // what the start-up sees of the calibration (ScoreboardLaunch.h, unit 30d).
+  if (hm::application::amd::ReadLayoutFrameVariable() &&
+      (AsksForTheStitchingBenchmark(argc, argv) || read->benchmark_detection))
     return std::nullopt;
   if (const auto runner = hm::program::StreamingRunnerRequested(std::getenv(hm::program::kProgramRunnerVariable));
       !runner.ok() || *runner)
@@ -882,7 +896,7 @@ std::optional<std::string> Playback(
   // What the start-up sees of the calibration the launch makes (unit 30a): the application calibrates a
   // game that is new, pending, short of a file or of its mask, and one the line asks it to. What is a later
   // part's of that unit is refused by name: a view edit, another canvas, an archive or a preview on a graph
-  // that itself calibrates, a scoreboard that a calibration would leave without its corners.
+  // that itself calibrates.
   const hm::application::amd::CalibratingLine calibrating{
       launch.calibration_only,
       launch.calibration_with_mask,
@@ -915,11 +929,8 @@ std::optional<std::string> Playback(
           *resolved, calibrating, *seen, renders || archives, manifest && *manifest))
     return *later;
   if (!launch.calibration_only) {
-    // What is refused of a Program launch whatever the state of its calibration. The two forms of a
-    // scoreboard that a line into archives plays are played into archives alone: with a preview beside
-    // them no launch has.
-    if (const auto refused =
-            hm::application::amd::ProgramNotPlayedWhateverItsCalibration(*resolved, archives && !renders))
+    // What is refused of a Program launch whatever the state of its calibration.
+    if (const auto refused = hm::application::amd::ProgramNotPlayedWhateverItsCalibration(*resolved))
       return *refused;
     if (archives)
       if (const auto refused = hm::application::amd::ProgramArchivesNotWritten(*resolved, launch.sinks))
@@ -953,6 +964,16 @@ std::optional<std::string> Playback(
   if (renders && launch.calibration_only)
     if (const auto refused = hm::application::amd::StitchedPreviewNotShown(*resolved))
       return *refused;
+  // A scoreboard (unit 30d, ScoreboardLaunch.h), on both lines: a launch that would end at its first
+  // picture behind the claim, the selector's page behind a calibration under an archive or a preview, the
+  // picture a paused run keeps for the layout's editor, and the directory of the readings' timeline. A
+  // launch the start-up sees make its alignment is asked without the corners the game has saved: the
+  // configurator retires them with the output they were chosen on, and Program then asks for them at its
+  // first picture.
+  const hm::application::amd::ScoreboardLine board{
+      launch.calibration_only, seen->Calibrates(), seen->solves && !launch.calibration_only, renders || archives};
+  if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
+    return *refused;
   // The launch's rotation against the game's saved output, for both lines: the application's configurator
   // would drop the saved output of another rotation after the game is claimed. A turned output is a later
   // part's of the unit (30c), on a new game too, which has no record of a rotation.
@@ -1010,6 +1031,9 @@ std::optional<std::string> Playback(
   if (renders)
     if (const auto unprepared = PreviewNotPrepared(launch))
       return *unprepared;
+  // The launch goes on. Whether it asks for its scoreboard's corners at its first picture is kept for the
+  // selection's watch (SelectionWatch.h).
+  record.asks_at_first_picture = hm::application::amd::AsksAtTheFirstPicture(*resolved, board);
   return std::string();
 }
 

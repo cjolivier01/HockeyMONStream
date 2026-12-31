@@ -20,7 +20,9 @@
 //   `HM_SCOREBOARD_ALLOW_REMOTE` and `HM_SCOREBOARD_PUBLIC_HOST`), in the selector's sentences.
 // Everything else of a selection is played: an attended launch opens the page; with nobody to ask and no
 // layout the cropper saves the four zeros that switch the scoreboard off (`HM_NO_SCOREBOARD=1`) or asks
-// nobody and saves nothing (a detached run).
+// nobody and saves nothing (a detached run). One page is not played yet and stays refused by name: the page
+// behind a calibration where the launch writes an archive or shows a preview. Behind a calibration the
+// page is played into the sink that discards.
 //
 // The cropper's and the selector's tests are written here a second time. The selector's stand, each once,
 // in ScoreboardSelector.cpp: kSelectorFirstPictureStatements names them, and amd_scoreboard_launch_test
@@ -177,13 +179,19 @@ struct ScoreboardLine {
   // The start-up sees the launch make its alignment: the corners the game has saved are retired with the
   // output they were chosen on, and the launch is asked as one without them.
   bool retires_corners = false;
+  // The launch writes an archive or shows a preview.
+  bool outputs = false;
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
 // refusal; nothing where it is. Program's line, in this order: the board's own camera ("what the one
 // application does not play yet: a scoreboard from its own camera (rink.scoreboard.camera.enabled)"); what
 // the launcher's resolvers refuse of the scoreboard's settings, in the launcher's words ("a Program launch
-// the AMD launcher refuses: ..."); a launch that would end at its first picture; the layout's variable; and
+// the AMD launcher refuses: ..."); a launch that would end at its first picture; the selector's page behind
+// a calibration where the launch writes an archive or shows a preview ("selecting the scoreboard's corners
+// behind a calibration, with an archive or a preview on the launch: ..."), which no launch of the one
+// application has played: behind a calibration the page is played into the sink that discards; the
+// layout's variable; and
 // the timeline's directory. The panorama's line has no cropper, draws no board and opens no selector, and
 // the configurator reads its reading settings all the same: reading settings that do not resolve ("a launch
 // the application refuses once the game is claimed: ..."), the layout's variable, and the timeline's

@@ -36,13 +36,15 @@
 // as what the wider rule is held against; each says so. Refused by name whatever the calibration's state
 // is a launch that replays a recording, one the launcher's
 // admission refuses, one that asks for what the launcher's shared graph plays and the one application has
-// not been shown to play yet (a rotated stitched output), one that needs the scoreboard's selector, and one
-// whose scoreboard is in use at all: no launch of the one application has played a scoreboard. A launch's
+// not been shown to play yet (a rotated stitched output), and one whose scoreboard comes from its own
+// camera. A scoreboard in use is played on every line (unit 30d): a reading layout, saved corners at which
+// the board is drawn, and a board without corners, which the shared cropper asks for; what the start-up
+// asks of such a launch before the claim is ScoreboardLaunch.h's. A launch's
 // diagnostic drawings are played (unit 28): the players' boxes, the play tracker's drawing and the
 // cropper's play tracking. A camera framed by the rink map and a detector that passes frames by are played
 // (unit 31b): the launcher's admission bounds the detector's interval, and what the launcher refuses of a
 // framed launch is refused in its words (RinkFramingLaunch.h).
-// docs/gpu-backend-one-application-plan.md, units 25, 28, 30a and 31b.
+// docs/gpu-backend-one-application-plan.md, units 25, 28, 30a, 30d and 31b.
 namespace hm::application::amd {
 
 // A Program launch as the start-up resolved it.
@@ -103,27 +105,24 @@ absl::StatusOr<ProgramLaunch> ResolveProgramLaunch(const hm::program::AmdPipelin
 // the launch (a record of the maps that does not read, a rotation its settings do not resolve); the
 // admission's sentence, under "what the AMD launcher's admission refuses: " or, for what only the one
 // application does not play yet, under "what the one application does not play yet: "; a replay; the
-// scoreboard's selector; a scoreboard in use, under "what the one application does not play yet: ", by
-// its form: the scoreboard's own camera, a reading layout in use, saved corners at which the board is
-// drawn (the launcher's resolvers say which: hm::scoreboard::ResolveReadingSettings, which reads the
-// layout's file, and hm::program::ResolveProgramScoreboardConfig; four corners at nought with no layout
-// are no scoreboard); and "sizing Program as the AMD launcher does: ..." where the launcher's size of
+// scoreboard's own camera, under "what the one application does not play yet: ", and what the launcher's
+// resolvers refuse of a scoreboard's settings, in the launcher's words (ScoreboardLaunch.h,
+// ReadScoreboardUse: hm::scoreboard::ResolveReadingSettings, which reads the layout's file,
+// hm::program::ProgramScoreboardUnselected and hm::program::ResolveProgramScoreboardConfig); and "sizing
+// Program as the AMD launcher does: ..." where the launcher's size of
 // Program, by its own resolver and the launch's layers, is not the one the application's step gives from
 // the resolved document (ProgramSize.h). Last, what the launcher's resolver refuses of the rink map's settings
 // (`output.rink-map`), in the launcher's words: the launcher resolves them for every Program launch, whatever
 // its sinks and with the map off too, so every Program line is asked it: here, and by the start-up's reading below.
 //
-// `into_archives` says that the line writes archives (unit 26). Two forms of a scoreboard in use are played
-// there, each and both: a reading layout in use, and saved corners at which the board is drawn. A run that
-// writes an archive keeps the readings' timeline, in the application's own lines, and the launches that
-// play the two are the timeline's managed run and the comparison of such a line's archive with the AMD
-// launcher's. Into the sink that discards both stay refused, and the scoreboard's own camera stays refused
-// on every line.
+// A scoreboard in use is played on every line from unit 30d: a reading layout, saved corners at which the
+// board is drawn, both, and a board whose corners nobody has chosen, which the shared cropper asks for at
+// its first picture. Units 25 and 26 refused the last on every line and the first two but into archives.
 //
 // From unit 30a the start-up does not ask this: it is kept as the reading of what the AMD launcher would
 // play of the same line, which amd_program_launch_test holds to the launcher's own loader and the tests
 // hold the one application's readings against.
-std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch, bool into_archives = false);
+std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch);
 
 // Whether the game's saved rink mask is the one the launch asks for: of the frame time the launch's settings
 // name. The launcher's loader decides this before it chooses the launch's stages (ProgramLaunchConfig.cpp,
@@ -142,9 +141,10 @@ absl::StatusOr<bool> SavedMaskIsTheLaunchs(const ProgramLaunch& launch);
 // launch: a record of the maps that does not read, a rotation its settings do not resolve.
 absl::StatusOr<std::optional<std::string>> WhyProgramCalibratesFirst(const ProgramLaunch& launch);
 // What is refused of a Program launch whatever the state of its calibration: a replay, what the launcher's
-// admission refuses, what the one application does not play yet, the scoreboard's selector, a scoreboard in
-// use, Program's size and the rink map's settings. ProgramLaunchNotPlayed is "calibrating: ...", and then this.
-std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramLaunch& launch, bool into_archives);
+// admission refuses, what the one application does not play yet, the scoreboard's own camera and what the
+// launcher's resolvers refuse of a scoreboard's settings, Program's size and the rink map's settings.
+// ProgramLaunchNotPlayed is "calibrating: ...", and then this.
+std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramLaunch& launch);
 
 // Why a resolved launch of either playback line, the stitched panorama's or Program's, is not opened for its
 // rotation of the stitched output; nothing where it is.

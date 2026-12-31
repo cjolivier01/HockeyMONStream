@@ -598,10 +598,6 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     calibration at another canvas than the saved one's (ChoiceIsNotTheSavedCalibrations has the rule);
 //   - an archive or a preview on a launch that calibrates in the graph it asks for (30b): the passes of a
 //     mask of a selected time discard, and the launch's own graph is then a saved game's playback;
-//   - a scoreboard that is drawn or read at saved corners on a launch that makes the alignment (30d): a new
-//     alignment is a new stitched output, the configurator retires the corners saved for the one it
-//     replaces, and the launch would wait for its operator at the selector. A game without corners is
-//     refused by the question a playing line is asked (ProgramNotPlayedWhateverItsCalibration).
 //   - a managed run on a launch that calibrates (30b): a managed run publishes what its launch wrote, and
 //     the desktop's Play of a game it has still to calibrate is one; no launch of the one application has
 //     played a calibration under one.

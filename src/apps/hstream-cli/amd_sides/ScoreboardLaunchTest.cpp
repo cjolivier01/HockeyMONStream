@@ -123,6 +123,11 @@ void TheUse() {
   Expect(Use({kShown, camera}) == "camera ", "the board's own camera, corners saved: " + Use({kShown, camera}));
   Expect(Use({kShown, camera}, true) == "camera ", "and without them: " + Use({kShown, camera}, true));
 
+  // A camera's switch that does not read is the launcher's own refusal, in its words.
+  const std::string perhaps = Use({kShown, "rink.scoreboard.camera.enabled=perhaps"});
+  Expect(
+      perhaps.rfind("refused: Invalid Program scoreboard configuration: ", 0) == 0,
+      "a camera's switch that is a word: " + perhaps);
   // What the launcher's resolvers refuse, in their words: the readings', and the board's own.
   const std::string unread = Use({kShown, "rink.scoreboard.readings.per_second=0"});
   Expect(
@@ -557,6 +562,33 @@ void TheWholeQuestion() {
   Expect(!Whole({kShown}, solves), "a solve, the board drawn: the zeros");
   ClearEnvironment();
   Expect(!Whole({kShown, layout_option}, solves), "a solve, attended: the page behind the calibration");
+
+  // The page behind a calibration is played into the sink that discards. Where the launch writes an archive
+  // or shows a preview it is refused by name: no launch has played that.
+  amd::ScoreboardLine written = plays, written_mask = calibrates, written_solve = solves;
+  written.outputs = written_mask.outputs = written_solve.outputs = true;
+  const std::string behind =
+      "selecting the scoreboard's corners behind a calibration, with an archive or a preview on the launch: the "
+      "launch draws or reads a scoreboard, and Program of game would ask for its corners at its first picture once "
+      "the game is calibrated";
+  Expect(!Whole({kShown, layout_option}, written), "saved corners, under outputs, on a line that plays");
+  Expect(!Whole({kShown, layout_option}, written_mask), "a mask alone keeps the corners, under outputs too");
+  Expect(
+      Whole({kShown}, written_solve) == behind,
+      "a solve retires them, under outputs: " + Text(Whole({kShown}, written_solve)));
+  Expect(Whole({kHidden, layout_option}, written_solve) == behind, "the same for a board that is read");
+  Expect(!Whole({kHidden}, written_solve), "a solve under outputs, of a launch without a board");
+  Set("HM_NO_SCOREBOARD", "1");
+  Expect(!Whole({kShown}, written_solve), "a solve under outputs with nobody to ask: the zeros, and no page");
+  ClearEnvironment();
+  Set("HSTREAM_PROGRAM_BATCH", "1");
+  Expect(!Whole({kShown}, written_solve), "a detached run: nobody is asked");
+  ClearEnvironment();
+  SaveCorners("~");
+  Expect(!Whole({kShown}, written), "no corners, under outputs, on a line that plays: the page at the first picture");
+  Expect(Whole({kShown}, written_mask) == behind, "no corners, behind a mask alone, under outputs");
+  Expect(!Whole({kShown}, calibrates), "and into the sink that discards: the page behind the mask");
+  SaveCorners(kCorners);
 
   // Whether an opened launch asks at its first picture: what the selection's watch is told.
   const auto asks = [](const std::vector<std::string>& options, amd::ScoreboardLine line = {}) {

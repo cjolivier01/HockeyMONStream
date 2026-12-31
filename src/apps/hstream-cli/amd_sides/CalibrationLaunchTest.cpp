@@ -38,7 +38,6 @@
 #include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
-#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
@@ -2880,8 +2879,8 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       return "unseen: " + std::string(seen.status().message());
     return Said(asking::CalibrationOfALaterPart(*launch, line, *seen, writes_or_shows, managed));
   };
-  // The fixture's game switches its scoreboard off, and a launch of the baseline draws one: a line that
-  // solves would leave the game without that, so these rows name the launch's own switch.
+  // The fixture's game switches its scoreboard off, and a launch of the baseline draws one. These rows name
+  // the launch's own switch: until unit 30d a line that solves was refused here for the corners it retires.
   const std::string undrawn = "pipeline.hmplaycropper.show-scoreboard=0";
   row(later({}, Program(), false), "nothing", "a calibrated game into the sink that discards");
   row(later({}, Program({"ENCODE_FILE"}), true), "nothing", "a calibrated game into an archive");
@@ -2978,12 +2977,11 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         "and for a launch that makes its alignment again: no solve is opened that another canvas asks for");
     fs::remove(account);
   }
-  // The scoreboard: a launch of Program that makes the alignment retires the corners the game has saved,
-  // the four at nought among them, and one that draws or reads the board would then ask for them.
-  const std::string retired =
-      "selecting the scoreboard's corners: the launch draws or reads a scoreboard, and the "
-      "new alignment of game retires the corners the game has saved (--force-reconfigure)";
-  row(later({}, forced(Program()), false), retired, "a forced launch of a game whose board is switched off");
+  // The scoreboard is no later part's (unit 30d): a launch of Program that makes the alignment retires the
+  // corners the game has saved, the four at nought among them, and what the launch then does at its first
+  // picture is the scoreboard's own question, asked of the launch without those corners
+  // (ScoreboardLaunch.h, which amd_scoreboard_launch_test holds). This question says nothing of a board.
+  row(later({}, forced(Program()), false), "nothing", "a forced launch of a game whose board is switched off");
   row(later({}, forced(Panorama()), false), "nothing", "the panorama alone draws no board");
   row(later({"stitching.rink_mask_frame_time=-2"}, Program(), false), "nothing", "a mask alone retires no corners");
   {
@@ -2991,32 +2989,10 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     drawn["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[100, 50], [400, 50], [400, 150], [100, 150]]");
     drawn["rink"]["stitched_output_generation"] = "an-output";
     write(drawn);
-    row(later({}, forced(Program()), false), retired, "a forced launch of a game whose board is drawn at its corners");
-    row(later({undrawn}, forced(Program()), false), "nothing", "and with the board switched off by the launch");
-    // A scoreboard's settings the launcher's question does not read: its own words.
-    {
-      const auto launch = Edited([](amd::ProgramLaunch& edited) {
-        edited.configuration.values["rink"]["scoreboard"]["camera"]["enabled"] = "maybe";
-      });
-      amd::SeenCalibration solving;
-      solving.solves = solving.masks = true;
-      solving.why = "--force-reconfigure";
-      if (launch) {
-        const auto unselected = hm::program::ProgramScoreboardUnselected(launch->configuration);
-        Expect(!unselected.ok(), "the launcher's question does not read a camera's switch that is a word");
-        row(Said(asking::CalibrationOfALaterPart(*launch, forced(Program()), solving, false, false)),
-            "a Program launch the AMD launcher refuses: " + std::string(unselected.status().message()),
-            "a scoreboard's settings the launcher's question does not read");
-      }
-    }
-    // The corners as the cropper's own setting in the game, the other key the configurator retires.
-    YAML::Node native = YAML::Clone(saved);
-    native["rink"]["scoreboard"].remove("perspective_polygon");
-    native["rink"]["stitched_output_generation"] = "an-output";
-    native["pipeline"]["hmplaycropper"]["scoreboard-perspective-polygon"] = "100,50,400,50,400,150,100,150";
-    write(native);
-    row(later({}, forced(Program()), false), retired, "a forced launch of a game whose corners are the cropper's own");
-    // A game that has no corners: the question a playing line is asked refuses it, and this one says nothing.
+    row(later({}, forced(Program()), false),
+        "nothing",
+        "a forced launch of a game whose board is drawn at its corners");
+    // A game that has no corners.
     YAML::Node unselected = YAML::Clone(saved);
     unselected["rink"]["scoreboard"].remove("perspective_polygon");
     write(unselected);

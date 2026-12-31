@@ -58,23 +58,25 @@ bool ValidPublicHost(const std::string& host) {
 }
 
 absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& configuration) {
+  ScoreboardUse use;
+  // The board's own camera first: it supplies the picture and needs no corners, and nothing else is read
+  // of a launch that has it. A switch that does not read is the launcher's own readers' to refuse, below.
   try {
-    ScoreboardUse use;
-    // The board's own camera first: it supplies the picture and needs no corners, and nothing else is read
-    // of a launch that has it.
-    if (const auto camera = get_node(configuration.values, "rink.scoreboard.camera");
-        camera && (*camera)["enabled"].as<bool>()) {
-      use.camera = true;
-      return use;
-    }
-    const auto readings = hm::scoreboard::ResolveReadingSettings(configuration.values);
-    if (!readings.ok())
-      return readings.status();
-    use.read = !readings->profile.empty();
+    const auto camera = get_node(configuration.values, "rink.scoreboard.camera");
+    use.camera = camera && (*camera)["enabled"].as<bool>();
+  } catch (const std::exception&) {
+  }
+  if (use.camera)
+    return use;
+  try {
     const auto unselected = hm::program::ProgramScoreboardUnselected(configuration);
     if (!unselected.ok())
       return unselected.status();
     use.unselected = *unselected;
+    const auto readings = hm::scoreboard::ResolveReadingSettings(configuration.values);
+    if (!readings.ok())
+      return readings.status();
+    use.read = !readings->profile.empty();
     // Program's size, as the launcher resolves it by the layers that name it: the board's placement is
     // resolved against it. The placement is resolved for what the launcher refuses of it and nothing else.
     const auto size = hm::program::ResolveProgramOutputConfig(configuration);
@@ -235,8 +237,17 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
       return std::string(
           "what the one application does not play yet: a scoreboard from its own camera "
           "(rink.scoreboard.camera.enabled)");
-    if (const auto ends = FirstPictureEndsTheLaunch(*use, ReadSelectorEnvironment(), launch.game.filename().string()))
+    const SelectorEnvironment environment = ReadSelectorEnvironment();
+    const std::string game = launch.game.filename().string();
+    if (const auto ends = FirstPictureEndsTheLaunch(*use, environment, game))
       return *ends;
+    // The selector's page behind a calibration, under an archive or a preview: no launch of the one
+    // application has played one. Behind a calibration the page is played into the sink that discards.
+    if (line.calibrates && line.outputs && use->unselected &&
+        AtTheFirstPicture(use->read, environment).does == FirstPicture::kAsks)
+      return "selecting the scoreboard's corners behind a calibration, with an archive or a preview on the "
+             "launch: the launch draws or reads a scoreboard, and Program of " +
+          game + " would ask for its corners at its first picture once the game is calibrated";
   } else if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
              !readings.ok()) {
     // A stitched playback reads no board, and the configurator resolves the reading settings of every line.

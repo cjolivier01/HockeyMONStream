@@ -873,10 +873,8 @@ def main():
                   ["--progress-ui", "--progress-ui-graph", "--progress-ui-no-graph"]):
         refused_at_the_start([*PLAYBACK, *words], game=complete)
     # The environment asks for a calibration to be completed, names the calibration's revision the launch
-    # expects, asks for a managed run, names a runner of the launcher's, or asks for the picture a paused run
-    # leaves for the scoreboard's layout, which is a preview's to hold.
-    refused_at_the_start(PLAYBACK, game=complete, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR=os.path.join(root, "frames"))
-    refused_at_the_start([*PLAYBACK, "--progress-ui"], game=complete, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="")
+    # expects, asks for a managed run or names a runner of the launcher's. The picture a paused run keeps for
+    # the scoreboard's layout is no such line from unit 30d on: its rows are below, by name.
     # A calibration a desktop left pending is completed where the variable says 1 (unit 30a: such a launch
     # goes on, and needs a device). Any other value but 0 is one the two programs read differently, and is no
     # line. The owner in the environment is the launcher's fence alone: without the option that names the
@@ -940,6 +938,13 @@ def main():
     # application's: a complete game under the home is not the game of a launch whose root is elsewhere.
     absent = "a game that is not there: game is no directory under the games' root"
     unopened(False, absent, "no game")
+    # The picture a paused run keeps for the scoreboard's layout (unit 30d): kept where the variable's value
+    # is an absolute path of a directory, on a launch that then goes on and needs a device. Any other value
+    # is refused by name, with everything as it was.
+    frame = ("the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR): its "
+             "value is no absolute path of a directory")
+    for value in (os.path.join(root, "no-such-frames"), "", "frames"):
+        unopened(complete, frame, f"the layout's variable set to {value!r}", HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR=value)
     unopened(complete, absent, "a root that is elsewhere", HM_GAME_DIR=os.path.join(root, "nowhere"))
     # A saved state that is no text where the start-up reads it is refused for the launch's settings.
     for broken, name in (("    status: [complete]\n", "a status that is a list"),
@@ -976,14 +981,18 @@ def main():
     program_refused([], absent, "Program of no game", False)
     # A game the application calibrates first (unit 30a): one whose calibration is pending, or that lacks its
     # rink mask, or has one that is pending, omitted or of another frame time. The start-up opens such a
-    # launch where everything else of it is played. Here that is not so: the games of this test draw a
-    # scoreboard and have no saved corners, so each is refused for the scoreboard's selector, which is what
-    # it would wait at once it was calibrated. The reading ran as far as that question: the rotation's, the
-    # tools', the variables', the sides', the choices', the claim's and the frames' come behind it.
-    selector = ("selecting the scoreboard's corners: the launch draws or reads a scoreboard and game has no saved "
-                "corners")
+    # launch where everything else of it is played. The games of this test draw a scoreboard and have no
+    # saved corners: from unit 30d such a launch is opened too, and its cropper asks for the corners at its
+    # first picture. Here each of these launches is given a bind host the selector turns down, so that it
+    # is refused for the page it could not serve, which is what it would end at once it was calibrated. The
+    # reading ran as far as that question: the rotation's, the tools', the variables', the sides', the
+    # choices', the claim's and the frames' come behind it.
+    unserved = {"HM_SCOREBOARD_BIND_HOST": "192.0.2.1"}
+    selector = ("a launch that would end at its first picture: the launch draws or reads a scoreboard, game has no "
+                "corners for it, and the scoreboard's selection would end there (HM_SCOREBOARD_BIND_HOST must be "
+                "127.0.0.1 or 0.0.0.0)")
     program_refused([], selector, "Program of a pending calibration",
-                    program_game(program_settings("    status: complete\n", "    status: pending\n")))
+                    program_game(program_settings("    status: complete\n", "    status: pending\n")), **unserved)
     # The stitching benchmark plays a saved calibration and makes none. Of a game the start-up sees calibrate
     # its line is refused by the game's name before the game is claimed, with nothing made in the game; the
     # configurator's own refusal, behind the claim and before it writes, stands behind that for what the
@@ -1002,29 +1011,44 @@ def main():
                     "the stitching benchmark of a pending calibration whose files are marked as removed",
                     program_game(program_settings("    status: complete\n",
                                                   "    status: pending\n    artifacts_invalidated: true\n")))
-    program_refused([], selector, "Program without a rink mask", complete)
-    program_refused([], selector, "Program without the mask's file", program_game(without=("rink_mask_0.png",)))
+    program_refused([], selector, "Program without a rink mask", complete, **unserved)
+    program_refused([], selector, "Program without the mask's file", program_game(without=("rink_mask_0.png",)),
+                    **unserved)
     for state in ("pending", "omitted"):
         program_refused([], selector, f"Program with a mask that is {state}",
-                        program_game(program_settings("rink_mask_status: complete", f"rink_mask_status: {state}")))
+                        program_game(program_settings("rink_mask_status: complete", f"rink_mask_status: {state}")),
+                        **unserved)
     program_refused(["--options=stitching.rink_mask_frame_time=-2"], selector, "Program with a mask of another time",
-                    program)
+                    program, **unserved)
     # A mask of the first frame is made in the launch's own graph, which the application keeps for the
     # playback where the launch plays unpaced from the recording's beginning and makes again from elsewhere:
     # either launch would go on to the selector.
     program_refused(["--options=stitching.rink_mask_frame_time=auto"], selector,
-                    "Program with a mask of the first frame, from the recording's beginning", program)
+                    "Program with a mask of the first frame, from the recording's beginning", program, **unserved)
     program_refused(["--options=stitching.rink_mask_frame_time=auto", "--start-time=1"], selector,
-                    "the same from a second into the recording", program)
+                    "the same from a second into the recording", program, **unserved)
     # Saved maps of another canvas width than the launch asks for: the configurator would ask for the saved
     # alignment to be framed again, which is a later part's of the unit.
     program_refused(["--options=stitching.max_output_width=1024"],
                     calibrating("the saved maps are of another canvas width"), "Program at another canvas width",
                     program)
-    # A launch the launcher would play, which the one application does not yet.
-    program_refused([], selector, "Program that needs the scoreboard's selector", program)
+    # A launch the launcher would play, and the one application too from unit 30d on: here with the page
+    # it could not serve.
+    program_refused([], selector, "Program that needs the scoreboard's selector", program, **unserved)
     program_refused(["--start-time=60", "-t", "60", "--label=x", "--options=rink.camera.zoom_in_aggressiveness=40"],
-                    selector, "the same with a window, a label and an option", program)
+                    selector, "the same with a window, a label and an option", program, **unserved)
+    # With nobody to ask and a layout in use the cropper would end the run at its first picture: refused
+    # before the claim, in the cropper's sentence.
+    layout = os.path.join(root, "reader.json")
+    with open(layout, "w") as reader:
+        reader.write('{"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [639, 320], '
+                     '"fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}}')
+    unasked = ("a launch that would end at its first picture: the launch draws or reads a scoreboard, game has no "
+               "corners for it, and the scoreboard's selection would end there (Scoreboard readings require saved "
+               "scoreboard corners. Select the board before running with prompts disabled.)")
+    for variable in ("HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"):
+        program_refused(["--options=rink.scoreboard.readings.layout=" + layout], unasked,
+                        f"Program that reads a board without corners, under {variable}", program, **{variable: "1"})
     switched_off = program_game(
         PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n")
     # A recording (unit 31a): a replay that is required and that no setting selects, in the launcher's
@@ -1166,7 +1190,14 @@ def main():
                     refuses + "HSTREAM_AMD_PREVIEW_OFFSCREEN is 0 or 1",
                     "a preview whose environment says neither 0 nor 1", switched_off, line=preview,
                     HSTREAM_AMD_PREVIEW_OFFSCREEN="2")
-    program_refused([], selector, "a preview of a game without a rink mask", complete, line=preview)
+    program_refused([], selector, "a preview of a game without a rink mask", complete, line=preview, **unserved)
+    # With an operator to ask, the page behind a calibration under a preview or an archive is refused by
+    # name: behind a calibration the page is played into the sink that discards.
+    behind = ("selecting the scoreboard's corners behind a calibration, with an archive or a preview on the launch: "
+              "the launch draws or reads a scoreboard, and Program of game would ask for its corners at its first "
+              "picture once the game is calibrated")
+    program_refused([], behind, "a preview of a game without a rink mask, with an operator to ask", complete,
+                    line=preview)
     # A render sink's own size, clock or lateness, named by a layer: the AMD preview has each by another
     # rule, and the launch is refused by name before the game is claimed, with everything as it was.
     for key, what in (("width", "size"), ("height", "size"), ("sync", "clock"), ("qos", "lateness")):
@@ -1430,7 +1461,10 @@ def main():
     for sinks in ("ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", ARCHIVES, STITCHED,
                   ARCHIVES + "," + STITCHED):
         line = ["--enable-sinks=" + sinks]
-        program_refused(line, selector, f"Program into {sinks} without a rink mask", complete, line=PROGRAM_OF)
+        program_refused(line, selector, f"Program into {sinks} without a rink mask", complete, line=PROGRAM_OF,
+                        **unserved)
+        program_refused(line, behind, f"Program into {sinks} without a rink mask, with an operator to ask", complete,
+                        line=PROGRAM_OF)
     program_refused(["--enable-sinks=" + ARCHIVES, "--options=output.rink-map.size=huge"],
                     "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
                     "pool-frames (2..32)", "Program into its archives with a rink map that does not resolve",
@@ -1502,17 +1536,13 @@ def main():
                                      "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
                                      recorded), line=PROGRAM_OF)
 
-    # A scoreboard in use on Program's line: no launch of the one application has played one, and the
-    # application does more with one than its cropper draws. Refused by its form: the board's own camera,
-    # and saved corners at which the board is drawn. Four corners at nought are no scoreboard.
+    # A scoreboard in use on Program's line: the board's own camera is refused on every line. Saved corners
+    # at which the board is drawn are played from unit 30d on: such a launch goes on and needs a device, and
+    # its rows are below, with a closed key beside the board. Four corners at nought are no scoreboard.
     not_yet = "what the one application does not play yet: "
     program_refused(["--options=rink.scoreboard.camera.enabled=true"],
                     not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
                     "Program with the scoreboard's own camera", switched_off)
-    program_refused([], not_yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)",
-                    "Program of a game whose scoreboard is drawn at saved corners",
-                    program_game(PROGRAM_SETTINGS +
-                                 "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n"))
 
     # A setting of the stitching's calibration that the options or the overlay name, for both lines. The
     # application's configurator decides what a launch does to a game's calibration by such settings, by
@@ -1807,12 +1837,16 @@ def main():
              mapped)):
         program_refused([*words, counted], naming("stitching.control_point_selection"),
                         f"Program with {name} and a closed setting", game, line=PROGRAM_OF)
-    # A scoreboard in use on a line into archives (unit 26): saved corners at which the board is drawn are
-    # played there, where the line into the sink that discards is refused for them (above). A line that goes
-    # on needs a device, so here it also names a closed key, and the refusal names that key: the
-    # board is not what refuses it. The board's own camera is refused into archives too.
+    # A scoreboard in use (units 26 and 30d): saved corners at which the board is drawn are played into
+    # archives, into the sink that discards and beside a preview. A line that goes on needs a device, so here
+    # it also names a closed key, and the refusal names that key: the board is not what refuses it. The
+    # board's own camera is refused into archives too.
     drawn = program_game(PROGRAM_SETTINGS +
                          "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n")
+    for sinks in ("FAKE", "RENDER", "RENDER,FAKE", ARCHIVES + ",RENDER"):
+        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.control_point_selection"),
+                        f"Program into {sinks} of a game whose scoreboard is drawn, with a closed key", drawn,
+                        line=PROGRAM_OF)
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
         program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.control_point_selection"),
                         f"Program into {sinks} of a game whose scoreboard is drawn, with a closed key", drawn,

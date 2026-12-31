@@ -19,11 +19,9 @@
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
-#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/RuntimeSettingsOverlay.h"
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
-#include "hstream/src/libs/scoreboard/Reading.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/TransactionState.h"
@@ -32,6 +30,7 @@
 #include "src/apps/hstream-cli/amd_sides/ProgramSize.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 
 namespace hm::application::amd {
 namespace {
@@ -241,18 +240,17 @@ absl::StatusOr<std::optional<std::string>> WhyProgramCalibratesFirst(const Progr
   return std::optional<std::string>();
 }
 
-std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch, bool into_archives) {
+std::optional<std::string> ProgramLaunchNotPlayed(const ProgramLaunch& launch) {
   const auto why = WhyProgramCalibratesFirst(launch);
   if (!why.ok())
     return "a Program launch the AMD launcher refuses: " + std::string(why.status().message());
   if (*why)
     return "calibrating: the AMD launcher would calibrate " + launch.game.filename().string() +
         " before it plays Program (" + **why + ")";
-  return ProgramNotPlayedWhateverItsCalibration(launch, into_archives);
+  return ProgramNotPlayedWhateverItsCalibration(launch);
 }
 
-std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramLaunch& launch, bool into_archives) {
-  const std::string name = launch.game.filename().string();
+std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramLaunch& launch) {
   // What the launcher itself ends a launch for, in its own words.
   const auto refused = [](const absl::Status& status) {
     return "a Program launch the AMD launcher refuses: " + std::string(status.message());
@@ -288,38 +286,24 @@ std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramL
     // that has no saved map (RinkFramingLaunch.h, unit 31b).
     if (const auto framed = RinkFramingNotPlayed(launch))
       return *framed;
-    const auto unselected = hm::program::ProgramScoreboardUnselected(launch.configuration);
-    if (!unselected.ok())
-      return refused(unselected.status());
-    if (*unselected)
-      return std::string("selecting the scoreboard's corners: the launch draws or reads a scoreboard and ") + name +
-          " has no saved corners";
     // Program's size, as the launcher resolves it by the layers that name it. What the launcher ends a
     // launch for ends this one.
     const auto size = hm::program::ResolveProgramOutputConfig(launch.configuration);
     if (!size.ok())
       return refused(size.status());
-    // A scoreboard in use, by the launcher's own resolvers. The reference launches have none: four corners
-    // at nought, and no reading layout. With one, the application does more than its shared cropper draws:
-    // its own lines hand the corners to the stitcher, keep the readings' timeline and write it when the run
-    // ends, and no launch of the one application has played any of it. Each form is refused by its name
-    // until a unit plays it: the scoreboard's own camera, a reading layout in use (whatever the corners),
-    // and saved corners at which the board is drawn. A line into archives plays the last two (unit 26).
-    const std::string yet = "what the one application does not play yet: ";
-    if (const auto camera = get_node(launch.configuration.values, "rink.scoreboard.camera");
-        camera && (*camera)["enabled"].as<bool>())
-      return yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)";
-    const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
-    if (!readings.ok())
-      return refused(readings.status());
-    if (!readings->profile.empty() && !into_archives)
-      return yet + "a scoreboard read with a layout (rink.scoreboard.readings.layout)";
-    const auto board = hm::program::ResolveProgramScoreboardConfig(
-        launch.configuration, size->width, size->height, hm::program::ScoreboardSizes::kSharedCropper, &*readings);
+    // A scoreboard (ScoreboardLaunch.h, unit 30d). Both forms of a board in use are played on every line, a
+    // reading layout and saved corners at which the board is drawn, and so is a launch whose board has no
+    // corners: the shared cropper asks for them at its first picture, and what such a launch would do there
+    // is the start-up's own question (ScoreboardLaunchNotOpened). Asked here: the board's own camera, which
+    // stays refused on every line until the unit that plays it, and what the launcher's resolvers refuse of a
+    // scoreboard's settings, in the launcher's words.
+    const auto board = ReadScoreboardUse(launch);
     if (!board.ok())
       return refused(board.status());
-    if (*board && (*board)->corners == hm::program::ScoreboardCorners::kSaved && !into_archives)
-      return yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)";
+    if (board->camera)
+      return std::string(
+          "what the one application does not play yet: a scoreboard from its own camera "
+          "(rink.scoreboard.camera.enabled)");
     // The size again, against the one application's step, which has the resolved document alone
     // (ProgramSize.h): where the two do not give one size the line is not one the application plays as the
     // launcher does.
