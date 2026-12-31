@@ -9529,7 +9529,12 @@ void TheExportedJob(const fs::path& games) {
         "HSTREAM_AMD_PROGRAM_RUNNER",
         "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR",
         "HSTREAM_UI_PARENT_PID",
-        "HSTREAM_UI_PREVIEW_OVERLAYS"})
+        "HSTREAM_UI_PREVIEW_OVERLAYS",
+        "HM_NO_SCOREBOARD",
+        "HSTREAM_PROGRAM_BATCH",
+        "HM_SCOREBOARD_BIND_HOST",
+        "HM_SCOREBOARD_ALLOW_REMOTE",
+        "HM_SCOREBOARD_PUBLIC_HOST"})
     unsetenv(name);
   const fs::path game = games / "saved";
   // A game that plays Program: its calibration complete, its rink mask with the frame it was made from, a
@@ -9960,12 +9965,13 @@ void TheExportedJob(const fs::path& games) {
     opened(desktop, "the stitched-only job with the window's two settings of the calibration");
   }
   opened(bare, "the job of the game that plays, once more");
-  // A job's scoreboard (JobsScoreboardNotPlayed). A board that is drawn at saved corners is played by a job
-  // as by every line into archives (unit 26), and so is one that is read with a layout, whose run keeps the
-  // readings' timeline. A job has nobody to choose a board's corners and plays no scoreboard's camera: each
-  // is refused by the job's name, ahead of what the same line without the flag is answered: the camera's own
-  // refusal, and for corners nobody chose the selector's page at its first picture (unit 30d). The panorama's
-  // line draws and reads no board, and the stitched-only job is asked for none.
+  // A job's scoreboard. A board that is drawn at saved corners is played by a job as by every line into
+  // archives (unit 26), and so is one that is read with a layout, whose run keeps the readings' timeline. A
+  // job plays no scoreboard's camera, which is refused by the job's name (JobsScoreboardNotPlayed), ahead of
+  // the camera's own refusal of the line without the flag. Corners nobody has chosen are the line's own
+  // question (unit 31j; ScoreboardLaunch.h, unit 30d): the job is answered as the same line without the
+  // flag, by the environment it runs in. The panorama's line draws and reads no board, and the
+  // stitched-only job is asked for none.
   {
     const auto with_board = [&](const std::string& scoreboard) {
       WriteGame(
@@ -10000,20 +10006,71 @@ void TheExportedJob(const fs::path& games) {
         "what the one application does not play yet: a scoreboard from its own camera "
         "(rink.scoreboard.camera.enabled)",
         "and the same line without the flag, in its line's own words");
-    // No corners saved: the baseline draws the board, and the cropper would ask for them at its first picture.
+    // No corners saved: the baseline draws the board, and the cropper asks for them at its first picture,
+    // or does what its environment says. The exported script sets neither of the two variables: a job runs
+    // with its caller's, and each answer is the one of the same line without the flag.
     with_board("");
-    refused_for(
-        bare,
-        "an encode job that would ask for its scoreboard's corners (--encode-job; the launch draws or reads a "
-        "scoreboard and saved has no saved corners): a job runs with nobody to choose them",
-        "a job of a game whose scoreboard's corners nobody has chosen");
+    // Neither variable: the selector's page opens at the job's first picture, under the finalizer.
+    opened(bare, "a job of a game whose scoreboard's corners nobody has chosen: the page at its first picture");
+    Expect(
+        hm::application::amd::StartUpKept().asks_at_first_picture,
+        "a job of a game without corners, with an operator to ask: the launch asks at its first picture");
     opened(
         without_the_flag(bare),
         "and the same line without the flag goes on: the cropper asks for the corners at its first picture");
+    Expect(hm::application::amd::StartUpKept().asks_at_first_picture, "and that launch asks at its first picture");
+    opened(job(four), "a job into the four archives, of a game without corners: the page at its first picture");
+    // Nobody to ask and no layout: a detached run asks nobody and saves nothing; with prompts disabled the
+    // selector saves the four zeros. Either way the job goes on and asks nobody.
+    for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+      setenv(unattended, "1", 1);
+      opened(bare, std::string("a job of a game without corners, with nobody to ask: ") + unattended);
+      Expect(
+          !hm::application::amd::StartUpKept().asks_at_first_picture,
+          std::string("such a job asks nobody: ") + unattended);
+      opened(
+          without_the_flag(bare), std::string("and the same line without the flag, with nobody to ask: ") + unattended);
+      unsetenv(unattended);
+    }
+    // Nobody to ask and a layout in use: the cropper would end the run at its first picture, and the launch is
+    // refused before the claim in the cropper's sentence, the job as the line without the flag.
+    {
+      std::vector<std::string> reads_it = bare;
+      reads_it.push_back("--options=rink.scoreboard.readings.layout=vallco");
+      const std::string ends_there =
+          "a launch that would end at its first picture: the launch draws or reads a scoreboard, saved has no "
+          "corners for it, and the scoreboard's selection would end there (";
+      const std::string unselected =
+          "Scoreboard readings require saved scoreboard corners. Select the board before running with prompts "
+          "disabled.)";
+      for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+        setenv(unattended, "1", 1);
+        refused_for(
+            reads_it,
+            ends_there + unselected,
+            std::string("a job of a game without corners, a layout in use and nobody to ask: ") + unattended);
+        refused_for(
+            without_the_flag(reads_it),
+            ends_there + unselected,
+            std::string("and the same line without the flag, in the same sentence: ") + unattended);
+        unsetenv(unattended);
+      }
+      // With an operator to ask, the same job goes on: its page opens, and the readings follow the corners.
+      opened(reads_it, "a job of a game without corners and a layout in use, with an operator to ask");
+      // A bind host the selector turns down ends the selection where the page would open.
+      setenv("HM_SCOREBOARD_BIND_HOST", "192.0.2.1", 1);
+      refused_for(
+          bare,
+          ends_there + "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0)",
+          "a job of a game without corners under a bind host the selector turns down");
+      unsetenv("HM_SCOREBOARD_BIND_HOST");
+    }
     opened(stitched_only, "the stitched-only job of a game without corners: the panorama's line asks for none");
+    Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "the stitched-only job asks nobody");
     std::vector<std::string> hidden = bare;
     hidden.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
     opened(hidden, "a job of the same game with the board switched off by the launch");
+    Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "and that job asks nobody");
     plays(true);
   }
   fs::remove(manifest);
