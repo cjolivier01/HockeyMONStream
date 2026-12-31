@@ -1588,7 +1588,8 @@ there, so the stitcher's bin has no converter of its own. The sink is a
 The start-up lets the launch on only in a form both programs' option tables
 read alike (the playback's own options; a value that is a word of its own
 may not begin with a dash; the game, the sinks and the sources each named
-once; no rotation named), only into `FAKE` alone or under a window
+once; the stitched output's rotation at most once, as a plain decimal),
+only into `FAKE` alone or under a window
 ([below](#stitched-playback-under-a-window-in-the-one-application)), only
 where both programs
 would read the same structural file, which `HM_CONFIG_ROOT` naming another
@@ -1607,21 +1608,19 @@ and stitched still, and is calibrated like any other. The launcher's
 stitched playback refuses such a game and changes nothing in it but three
 times, the state directory's and the two journals'.
 
-A rotation is refused on the line (`--stitch-rotate-degrees`) until the one
-application turns an output on AMD ([unit
-30c](gpu-backend-one-application-plan.md#unit-30c-a-turned-output)): where
-the rotation is not the saved
-output's, the application's configurator drops the game's saved rink mask,
-its stitched still and the scoreboard's corners, as on NVIDIA, and the
-launcher's stitched playback of the same line leaves them. A rotation that
+A rotation may be named on the line (`--stitch-rotate-degrees`), and
 `--options`, a settings overlay, the account's settings or the game's own
-give is caught as well, from [unit
-25](gpu-backend-one-application-plan.md#unit-25-a-rotation): the start-up
-resolves the launch's settings as the launcher would, without writing
-anything, and refuses a line whose rotation is not the one the game's saved
-output is of, by the output's name and by the configurator's record
-(`turning the stitched output: ...`), and a line whose settings do not
-resolve, which a line on an account whose settings cannot be read is.
+can give one. The start-up resolves the launch's settings as the launcher
+would, without writing anything, and refuses a line whose settings do not
+resolve, which a line on an account whose settings cannot be read is. Where
+the rotation is not the one the game's saved output is of, the application's
+configurator drops the game's saved rink mask, its stitched still and the
+scoreboard's corners, as on NVIDIA, where the launcher's stitched playback
+of the same line leaves them. Such a launch goes on from [unit
+30c](gpu-backend-one-application-plan.md#unit-30c-a-turned-output) on: [a
+turned output in the one
+application](#a-turned-output-in-the-one-application) has what the start-up
+asks of it before the game is claimed.
 
 A line, this one or Program's, names of the settings the stitching's
 calibration is made from only what its tables open, from [unit
@@ -1638,15 +1637,17 @@ calibration](#a-calibration-in-the-one-application). What a playback reads
 among them stays open:
 `stitching.blend_mode` and `stitching.blend_feather_fraction`,
 `stitching.use_cuda_pano_n`, `stitching.canvas_renderer`, the stitched
-output's rotation, and the stitcher's `gpu-id` and `num-output-buffers`. Two
-games are refused by what their saved state holds: one whose settings keep
-a rotation that was authorized during Play and never finished (`finishing a
-rotation of the stitched output: ...`), and one whose saved maps are of
+output's rotation, and the stitcher's `gpu-id` and `num-output-buffers`. One
+game is refused by what its saved state holds: one whose saved maps are of
 another canvas width than the launch's settings ask for where the alignment
 is kept, which an account's settings can name (`calibrating: the AMD
 launcher would calibrate GAME before it plays its stitched panorama (...)`):
 the configurator would ask for the alignment to be framed again, a view
-edit.
+edit. A game whose settings keep a rotation that was authorized during Play
+and never finished is opened where nobody holds the authorization, which the
+configurator settles when it loads the game, and refused where the
+authorization's process still runs and the launch would write the game (`a
+rotation of the stitched output that is in progress: ...`).
 
 The saved configuration's converter name is served by the build's one
 converter: a game or a baseline that says `nvvideoconvert` plays through
@@ -2478,7 +2479,7 @@ only where the line's option names the same.
 What a launch that calibrates may name is one closed table
 (`kOpenCalibrationSettings` in `amd_sides/CalibrationLaunch.h`). Where the
 start-up sees the launch calibrate, a forced one included, its options and
-its overlay name these thirteen settings and no other, and a key below one
+its overlay name these fifteen settings and no other, and a key below one
 of them is none: the matcher (`stitching.control_point_matcher`), its two
 filters (`stitching.control_point_filtering.epipolar_ransac` and
 `.homography_consistency`), the number of frame pairs by both keys
@@ -2486,8 +2487,11 @@ filters (`stitching.control_point_filtering.epipolar_ransac` and
 and `stitching.calibration_frame_count`, as the application does: a line the
 two would read as two numbers is refused), the canvas width
 (`stitching.max_output_width`), the rink mask's frame time and the reference
-(`stitching.rink_mask_frame_time`, `stitching.stitch_frame_time`), and five
-that the calibration's cases name on such a line: `telemetry.enabled`, the
+(`stitching.rink_mask_frame_time`, `stitching.stitch_frame_time`), the
+stitched output's rotation by the two settings `--stitch-rotate-degrees`
+writes (`stitching.post_stitch_rotate_degrees`,
+`pipeline.hmstitcher.post-stitch-rotate-degrees`), and five that the
+calibration's cases name on such a line: `telemetry.enabled`, the
 cropper's `show-scoreboard`, the detector's inference file, the model
 cache's directory and the sound device of a preview. Each value is read
 before the game is claimed with the reader the application reads it with: a
@@ -2585,8 +2589,11 @@ variable (`HSTREAM_RINK_LEVELING_FLOW`, `HSTREAM_PROJECTION_CROP_FLOW`,
 `HSTREAM_RINK_MASK_PAINT_FLOW` at 1), which includes a saved rink mask that
 is not marked reviewed under the last of them: the application would make
 that mask again under the review's prompt, and the launcher opens its
-review; a scoreboard whose saved corners a new alignment would retire; and a
-turned output. Three lines never calibrate. The stitching benchmark
+review; and a scoreboard whose saved corners a new alignment would retire.
+A launch at another rotation of the stitched output than the saved mask's
+goes on from unit 30c on ([a turned output in the one
+application](#a-turned-output-in-the-one-application)). Three lines never
+calibrate. The stitching benchmark
 (`--benchmark-stitching-only`) plays a saved calibration, so on a game the
 start-up sees calibrate it is refused by the game's name before the claim
 (`the stitching benchmark of a game that would be calibrated first: ...`);
@@ -2681,6 +2688,164 @@ source element on a Radeon, each stopped first as the application stops a
 graph that calibrates (manual). `amd_calibration_launch_test`,
 `amd_calibration_record_test` and `amd_calibration_pairs_test` hold the
 three new sources without a device.
+
+#### A turned output in the one application
+
+`hstream-cli-one` plays a game at another rotation of its stitched output
+than the game's saved rink mask is of, and takes the desktop's Rotation
+control while it plays, from [unit
+30c](gpu-backend-one-application-plan.md#unit-30c-a-turned-output) on.
+[Saved post-stitch rotation](#saved-post-stitch-rotation) and [Rotation
+during Play](#rotation-during-play) describe the AMD launcher. What the one
+application does is the NVIDIA application's own way with a rotation, with
+AMD's sides behind it, and the two programs answer several launches
+differently: the end of this section lists them.
+
+```sh
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE \
+  --stitch-rotate-degrees=4 --options=pipeline.hmplaycropper.show-scoreboard=0
+```
+
+**At a launch.** A game's rink mask, its stitched still and its scoreboard
+corners are of one stitched output, and that output's rotation is part of
+its name. At a launch of another rotation the application's configurator
+drops them once the game is claimed, as on NVIDIA
+(`Configurator::invalidate_rotation_dependent_cache_if_needed`): by its
+record of the rotation the last mask was made for
+(`stitching.generated_field_mask_post_stitch_rotate_degrees`) first, and
+then by the saved output's own name. Program's line, and the panorama's with
+its mask, then make the mask for the launch's output with the alignment
+kept, as a launch that makes a mask alone does ([a calibration in the one
+application](#a-calibration-in-the-one-application)), and play. The launch's
+angle is not saved. The panorama's line without its mask calibrates nothing:
+it plays the turned panorama and leaves the game without its mask, its still
+and its corners, for the next Program launch to make the mask.
+
+The start-up reads the turn before the game is claimed, by the
+configurator's rule (`amd_sides/TurnedLaunch.h`, `SeeTurn`), and because such
+a launch writes its game it is asked what a launch that calibrates is asked.
+The closed table has the two settings `--stitch-rotate-degrees` writes among
+its keys (`stitching.post_stitch_rotate_degrees`,
+`pipeline.hmstitcher.post-stitch-rotate-degrees`), fifteen keys in all, and
+a launch that only turns is refused another setting in the turn's own name.
+The option may stand on a playback's line, once, as a plain decimal. Refused
+by name before the claim, with status 78 and the game as it was:
+
+- an angle that six significant digits do not hold, on every line. The
+  application's stitcher is given the angle as a float at six digits, as
+  NVIDIA's is, and names its output by that: 12.345678 degrees would be
+  played as 12.3457, and the refusal says so;
+- a rotation under the stitcher's own `properties` or `private-properties`
+  that is another angle than the launch's, in the launcher's words;
+- a recording's replay on a launch that turns: the recording is of the
+  output the launch leaves;
+- a scoreboard that is drawn or read at corners of the stitched output on a
+  launch that turns: the turn retires the corners, and the selector is unit
+  30d. With the board off the launch goes on;
+- a benchmark of a game whose saved output it would turn;
+- a launch that would write a game whose saved settings hold the
+  authorization of a rotation whose process still runs: a desktop is turning
+  that game now.
+
+A rotation that was authorized while the game played and neither published
+nor taken back, whose process is gone, is settled by the configurator when
+it loads the game, as on NVIDIA: it puts back the corners the authorization
+set aside and takes the authorization out. Such a game is opened.
+
+**During Play.** The application sets the stitcher's
+`stitched-output-epoch` where the desktop's command names it and asks
+nothing of it first, as on NVIDIA. Given an epoch of another output, the
+stitcher's worker makes that output's rink mask before a frame of it leaves,
+and publishes it under the epoch's authorization. The AMD sides learn of a
+turn from a watch at the stitcher (`amd_sides/TurnedOutput.h`), which the
+sources' side makes at its source's first event, behind unit 30a's count at
+the stitcher's two pads, and keeps for the run across a seek:
+
+- A mask whose publication a newer authorization superseded makes the
+  stitcher pass over the batches it holds until the newer epoch reaches it.
+  From the first epoch that carried an authorization those batches count as
+  out for the source, which keeps its cameras open until every pair it took
+  has come out, and a bounded run's pairs are answered less them. Ahead of
+  the first frame behind them the watch ends the tracker's stream and starts
+  it again, as a seek does. The run says them before its last record:
+  `HSTREAM_AMD_ROTATION status=dropped pairs=N`.
+- No seek is taken while a turn is pending, from an epoch of another output
+  until the first frame that names it has left the stitcher: the sinks' side
+  says why on the standard error ("A seek is not taken while the stitched
+  output is being turned: ...") and the application answers
+  `HSTREAM_SEEK status=rejected ... reason=nonlocal-output-active`.
+- A run that replays a recording is held to the output the recording was
+  made on. An epoch of another angle ends that run by name ("The stitched
+  output is not turned while a recording is replayed: ..."), and the watch
+  first gives the stitcher back the epoch it had, in the notification of the
+  application's own set, so that no mask is begun and the game is left as it
+  was once the desktop has taken its authorization back, which it does when
+  its run ends.
+- The preview's Rink layer reads its mask by the output the frames name
+  (`amd_sides/PreviewRinkMasks.h`): the launch's, and the turned output's
+  from that output's first frame on.
+
+What differs from the launcher, and is kept:
+
+- A Stop while a rotation's mask is made: the launcher lets the mask finish,
+  publishes it, counts the pairs behind it as dropped and ends in order. The
+  application gives the stream's end its five seconds, as on NVIDIA, and
+  ends the run with an error where the mask outlasts them; the stitcher's
+  worker can still publish the mask before the process ends, and the game is
+  then left on the turned output.
+- The stitched panorama alone at another rotation: the launcher plays it and
+  leaves the game as it was; the application's configurator drops the saved
+  mask, still and corners for it.
+- An angle of more than six digits: the launcher refuses it where a mask
+  would be made and plays the panorama at it; the application refuses it on
+  every line.
+- An epoch as the run starts: the launcher holds it until the run's first
+  frame has its mask; the application sets it when its graph plays and it
+  reads the command, with no gate.
+- An epoch the game does not back, one during a pause of the process and one
+  that is not the last assignment of its command: the launcher refuses each
+  by name; the application sets what its command names.
+- A seek while a turn is pending: the launcher says `HSTREAM_SEEK
+  status=failed ... reason=rotation-pending`; the application rejects it as
+  above.
+- A pause of the process while a rotation's mask is made: the launcher
+  acknowledges it once every pair the cameras gave has come out, and takes
+  no pair before the resume; the application acknowledges the pause at
+  once, as for any pause, and where Program's picture has no output the
+  pairs under way come out during the pause, the ones past the stitcher at
+  once and the ones behind its worker behind the mask.
+- A rotation in a run that replays a recording: the launcher refuses the
+  epoch and plays on; the application ends the run by name.
+- A launch at the rotation a rotation during Play left the mask at: the
+  launcher goes by the saved output's name and plays; the application's
+  configurator goes by its record first, drops the mask and the launch makes
+  it again.
+- A game whose saved calibration names no owner, at another rotation: the
+  launcher refuses the launch; the application's configurator asks for no
+  owner and turns it.
+- A launch at another rotation that is stopped in its mask's pass: the
+  launcher marks the mask pending; the application leaves the saved state
+  saying complete, beside its record and no mask, and the next launch makes
+  the mask.
+- The launcher says `HSTREAM_AMD_ROTATION status=admitted ...` for each
+  epoch it gives its stitcher, and `status=ending` behind a Stop in a mask;
+  the application says neither.
+- The recorded camera of a seek once the output is turned: the launcher
+  passes a recording of the launch's output over; the application holds a
+  recording to the launch's own output and takes it.
+
+`AmdRotationCases.py` plays the rotation's cases against either program by
+its role, thirty-one of them, with what each program answers where the two
+differ: `amd_rotation_cases_test` runs it against the launcher and
+`amd_rotation_cases_one_test` against `hstream-cli-one`, both manual, on a
+Radeon, with the desktop's side of a rotation played by
+`//src/libs/program:live_rotation_desk`. They need what the calibration's
+cases need. `amd_rotation_case_test` holds the cases to a stand-in and needs
+no device. `amd_turned_launch_test` holds the start-up's reading of a turn
+to the configurator's own function, `amd_turned_output_test` the watch to a
+stand-in stitcher, and `amd_preview_rink_masks_test` the Rink layer's masks.
+The seven cases that open or answer the scoreboard's selector, and the
+launches with the overlay on, are the launcher's own tests' until unit 30d.
 
 ## Hardware evidence
 
