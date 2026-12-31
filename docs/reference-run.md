@@ -404,9 +404,9 @@ AMD, `hstream-cli-one`'s sources and its AMD sides, compiled to capture as
 `configurator_guard` is NVIDIA's: it runs the application through its normal
 configuration calls and stops before a streaming pipeline is created. It is
 AMD-only and manual. Of the two AMD programs it alone lets a launch go on to the
-configurator, and only a launch that is given
-`HSTREAM_CONFIGURATOR_GUARD_OUTPUT`; `hstream-cli-one` refuses the same launch
-at its start-up whatever the variable says.
+configurator whatever the start-up makes of the line, and only a launch that is
+given `HSTREAM_CONFIGURATOR_GUARD_OUTPUT`; `hstream-cli-one` lets a launch go on
+only where its start-up opens the line, whatever the variable says.
 
 `scripts/configurator_guard.py` captures either program. It asks the program
 which backend it is built for (`--benchmark-backend`), requires the base and the
