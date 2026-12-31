@@ -630,6 +630,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/StitchedMonitor.h",
     "amd_sides/StitchedLaunch.h",
     "amd_sides/LaunchForms.h",
+    "amd_sides/CameraRoles.h",
     "amd_sides/ArchiveRinkMap.h",
     "amd_sides/RinkFramingLaunch.h",
     "amd_sides/DetectorInterval.h",
@@ -4553,6 +4554,33 @@ cc_test(
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# Whether the application keeps the camera roles a game saves (amd_sides/CameraRoles.h), on games of the
+# test's own: a game of camera directories whose record describes it, and with each thing the record holds
+# changed in turn; roles the desktop chose; a forced line; games whose recordings stand in the root; a rink
+# model that is named by hand or is not on the host; every answer against the stitching library's own; what
+# a Stitching Experiments candidate is to the question, made by the experiments' own backend; and the words
+# for the three lines that read saved cameras. No GPU is asked.
+cc_test(
+    name = "amd_camera_roles_test",
+    size = "small",
+    srcs = ["amd_sides/CameraRolesTest.cpp", "amd_sides/LaunchTestGame.h"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location //configs:baseline.yaml)",
+        "$(location //configs:ds_hockey_app_config.yaml)",
+        "$(location //configs:play_tracker_config.yaml)",
+        "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    data = HSTREAM_AMD_LAUNCH_TEST_FILES + ["//configs:scoreboard_layouts"],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_sides",
+        ":player_frame_scan",
+        "//src/apps/hstream-ui:stitching_experiment_backend",
+    ] + HSTREAM_CLI_ONE_DEPS,
 )
 
 # The cases of a line's remaining forms (AmdLineFormCases.py), by the AMD launcher: each form of a launch's
