@@ -127,7 +127,8 @@
 //    run's: the application registers each archive and its supervisor publishes them. What the start-up
 //    cannot see meets the sinks' builder: what the application's own parse makes of a sink's settings (an
 //    encoder AMD has not, a size of its own), and a stitched archive whose stitch turns out not to be
-//    ten-bit.
+//    ten-bit where the cameras' depth is not known before the claim (item 18 refuses that archive wherever
+//    the stitch's precision is known here).
 // 9. Program of a saved game with a preview goes on (unit 28): Program's line with a render sink among its
 //    sinks, which is Program's preview: alone, with the sink that discards beside it, or with archives
 //    beside it, under items 7 and 8's rules. Four more options may stand on such a line, each read alike
