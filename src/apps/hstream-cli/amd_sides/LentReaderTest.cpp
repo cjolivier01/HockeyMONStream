@@ -1,15 +1,18 @@
 // The slot of a lent reader (LentReader.h), with things in the place of readers: what is put stays until
 // it is taken, replaced or let go; what leaves without being handed on ends on the thread that made it
-// leave, with the slot's lock free, so that an end may ask the slot; two threads; and the process's slot is
-// one, which the end of a pass empties. No device, no reader and no GStreamer.
+// leave, with the slot's lock free, so that an end may ask the slot; four threads at once, with every
+// thing told by its name; and the process's slot is one, which the end of a pass empties. No device, no
+// reader and no GStreamer.
 // docs/gpu-backend-one-application-plan.md, unit 29d.
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <future>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -142,39 +145,75 @@ void TestOneThread() {
 }
 
 void TestTwoThreads() {
-  // Two threads put, one takes and one lets go, a thousand times each: every thing ends once, or is taken
-  // once, and none is lost.
+  // Two threads put, twenty thousand things each, while a third takes and a fourth lets go, all four from
+  // one start and with nothing between two calls. Every thing has a name, so what became of each is told:
+  // it ended once; what the third thread took was a thing that was put, was taken once and ended with that
+  // thread; and that thread ended nothing it did not take. The slot's lock is what this holds, and it holds
+  // it as far as the threads meet: how often an exchange without the lock fails it is in the plan's section.
   Ends ends;
   LentSlot<Thing> slot;
-  constexpr int kEach = 1000;
-  std::atomic<int> taken{0};
+  constexpr int kEach = 20000;
+  std::atomic<bool> go{false};
+  std::atomic<int> putting{2};
+  std::vector<std::string> taken;
+  std::atomic<int> let_go{0};
+  std::thread::id taker;
   std::vector<std::thread> threads;
   for (int putter = 0; putter < 2; ++putter)
     threads.emplace_back([&, putter] {
+      while (!go.load())
+        std::this_thread::yield();
       for (int i = 0; i < kEach; ++i)
         slot.Put(Thing(std::to_string(putter) + ":" + std::to_string(i), &ends, nullptr));
+      putting.fetch_sub(1);
     });
   threads.emplace_back([&] {
-    for (int i = 0; i < kEach; ++i) {
+    while (!go.load())
+      std::this_thread::yield();
+    while (putting.load() > 0)
       if (auto thing = slot.Take())
-        taken.fetch_add(1);
-      std::this_thread::yield();
-    }
+        taken.push_back(thing->name());
   });
+  taker = threads.back().get_id();
   threads.emplace_back([&] {
-    for (int i = 0; i < kEach; ++i) {
-      slot.LetGo();
+    while (!go.load())
       std::this_thread::yield();
-    }
+    while (putting.load() > 0)
+      if (slot.LetGo())
+        let_go.fetch_add(1);
   });
+  go.store(true);
   for (auto& thread : threads)
     thread.join();
   slot.LetGo();
   Expect(!slot.Holds(), "the slot is empty when every thread is done");
+  // Each thing's ends by its name, and the names that ended with the thread that takes.
+  std::map<std::string, int> ended;
+  std::set<std::string> with_the_taker;
+  for (const auto& end : ends.all) {
+    ++ended[end.name];
+    if (end.thread == taker)
+      with_the_taker.insert(end.name);
+  }
+  bool each_once = static_cast<int>(ended.size()) == 2 * kEach;
+  for (int putter = 0; each_once && putter < 2; ++putter)
+    for (int i = 0; each_once && i < kEach; ++i) {
+      const auto found = ended.find(std::to_string(putter) + ":" + std::to_string(i));
+      each_once = found != ended.end() && found->second == 1;
+    }
   Expect(
-      ends.count == 2 * kEach && static_cast<int>(ends.all.size()) == 2 * kEach,
-      "every thing two threads put ended once: " + std::to_string(ends.count.load()));
-  Expect(taken.load() <= 2 * kEach, "and none was taken twice: " + std::to_string(taken.load()));
+      ends.count == 2 * kEach && static_cast<int>(ends.all.size()) == 2 * kEach && each_once,
+      "every thing two threads put ended once, by its name: " + std::to_string(ends.count.load()) + " ends of " +
+          std::to_string(ended.size()) + " names");
+  const std::set<std::string> names(taken.begin(), taken.end());
+  Expect(
+      names.size() == taken.size() && names == with_the_taker,
+      "what was taken was a thing that was put, taken once, and ended with the thread that took it and nowhere "
+      "else; and that thread ended nothing more: " +
+          std::to_string(taken.size()) + " taken, " + std::to_string(names.size()) + " names, " +
+          std::to_string(with_the_taker.size()) + " ended with that thread");
+  std::cout << "two threads put " << 2 * kEach << " things: " << taken.size() << " were taken, " << let_go.load()
+            << " let go, and the others ended where the next was put or with the last" << std::endl;
 }
 
 void TestTheProcesssSlot() {
