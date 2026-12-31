@@ -44,30 +44,40 @@ either is read. What both programs are held to
 alike is written once (`played`, `published`); where the answer is one program's own, the case names what each
 says (ANSWERS).
 
-A case's line is the window's whole line for its state, with every word, key and variable the window writes:
-`--show` on a line with a preview and the stitched preview's whole group on the stitched line (unit 30e), the
-reference's word (`--stitch-frame-time`) on every line of a game whose reference is not the baseline's, the
-stitched line among them (unit 30b), and the variable of the scoreboard layout's frame at a directory of the
-case's own, as the window names one of its own (unit 30d); a launch that is never paused keeps no picture
-there, and the case holds the directory empty. No case is a desktop, so none hands the launch a claim of the
-game.
+A case's line has what the window writes for its state, but for three things. On it are `--show` on a line
+with a preview and the stitched preview's whole group on the stitched line (unit 30e), the reference's word
+(`--stitch-frame-time`) on every line of a game whose reference is not the baseline's, the stitched line among
+them (unit 30b), and the variable of the scoreboard layout's frame at a directory of the case's own, as the
+window names one of its own (unit 30d); a launch that is never paused keeps no picture there, and the case
+holds the directory empty. Not on it, though the window writes each on a line that plays: the calibration's
+owner, which the window reserves in the game's settings before every Play and names by a word
+(`--clean-expected-invalidation-id`) and a variable; the failure analysis' binding, a variable of every launch;
+and the output root's variable of a managed run, of whose four variables a case's supervisor, the finalizer,
+gives three. And no case is a desktop, so none hands the launch a claim of the game.
 
-With the variable the application gives its cropper the reading property, tells a ten-bit stitcher to leave a
-board's corners untoned and resolves the directory of a scoreboard timeline, where the launcher gives its
-stitcher corners under a reading layout alone. The game of these cases has no board in use, and what that leaves
+With the layout's variable the application gives its cropper the reading property and the size of the layout's
+preview, resolves the directory of a scoreboard timeline, prepares the recording's clock for the layout's
+capture, with the cropper's timeline and origin, and on a line without a cropper configures the stitcher for
+that capture. A board's corners are given to a stitcher at the launch only where a reading layout is in use, by
+either program, with the variable or without. The game of these cases has no board in use, and what that leaves
 of the variable is held three ways. The directory it names is empty behind every launch. No launch writes a
 scoreboard timeline: a Play of Program without an archive is told to keep none, and a line that keeps one has no
 reading to keep. And with `--one --launcher=PATH --probe=PATH` the line that writes the Program archive by both
 programs (`exports_alone`) is launched twice more, by the launcher and by the application without the variable,
 and the archive comparer (amd_sides/ArchivePairs.py) says what the application's archive differs by from each
-(`BESIDE`): from its own without the variable in nothing that both archives hold; from the launcher's in what
-the two programs' own bit rates make of the same pictures, which is listed with both rates.
+(`BESIDE`): from its own without the variable in no picture that both archives hold, whatever rate either
+launch says; from the launcher's in what the two programs' own bit rates make of the same pictures, which is
+listed with both rates. Of either, the sound samples are held where the two archives decode the same count of
+them.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR whose scoreboard is switched off and that has a reviewed rink map, the finalizer
-(`--finalizer=PATH`, `hstream-finalize`) for the managed runs, ffprobe, and PyYAML. Every case plays a private
-copy of the game. Every preview draws into no window, and the default sound device of a launch is one that
-plays nothing. With HSTREAM_AMD_TEST_LOGS, a directory, what each launch printed is kept there.
+(`--finalizer=PATH`, `hstream-finalize`) for the managed runs, ffprobe, and PyYAML; with the launcher beside
+the application the comparer runs ffmpeg as well. The reference's word is the game's saved text as PyYAML reads
+it, which is the window's spelling for a reference of whole seconds; a reference with a fraction of a second
+reads as a number and is not built. Every case plays a private copy of the game. Every preview draws into no
+window, and the default sound device of a launch is one that plays nothing. With HSTREAM_AMD_TEST_LOGS, a
+directory, what each launch printed is kept there.
 
 amd_window_line_case_test plays every case against a stand-in program (AmdWindowLineStandIn.py): no GPU.
 """
@@ -169,10 +179,11 @@ ARCHIVE_RATE = re.compile(r"^HSTREAM_AMD_ARCHIVE sink=\d+ width=\d+ height=\d+ b
 # What the archive comparer may say of two launches of one line (the names of its differences, and the facts of
 # a track and of the video's stream): each launch is stopped by the window's `q` at a pair of its own, so one
 # archive can be the longer, and the comparer then compares the pictures and the samples both hold. The last
-# samples of the shorter are an encoder's end and need not be the longer's there. Whether the pictures both
-# hold are the same pictures is asked apart, by the rates. The rules an archive answers by itself are no
-# difference of two launches: one that a stopped launch's archive breaks is said with the pair, and not held
-# here (they are held of bounded runs, by the archives' own cases).
+# samples of the shorter are an encoder's end and need not be the longer's there: the samples are asked apart,
+# where the two archives decode the same count of them. Whether the pictures both hold are the same pictures
+# is asked apart as well, by the rates. The rules an archive answers by itself are no difference of two
+# launches: one that a stopped launch's archive breaks is said with the pair, and not held here (they are held
+# of bounded runs, by the archives' own cases).
 MAY_DIFFER = ("track", "video", "times", "pictures", "sound samples")
 LENGTH_FACTS = {"track": ("frames", "video_duration_ns", "audio_end_sample", "audio_frames"),
                 "video": ("avg_frame_rate",)}
@@ -309,6 +320,9 @@ def started(line, play, args, steps=()):
     env = case.environment(context.application, line.environment(play))
     if play.calibration_mode:
         env.pop("HSTREAM_AMD_PROGRAM_RUNNER", None)
+    if line.without_the_variable:
+        # Whatever the caller's own environment holds: a case's environment is the caller's with the window's.
+        env.pop(window.LAYOUT_FRAMES, None)
     run = launches().play(args, env, steps, context.patience)
     case.roles[id(run)] = context.role
     case.keep(text_of(run), context.role)
@@ -473,13 +487,15 @@ def archive_pairs(context, one, other, kind):
         return json.loads(told.read_text())
 
 
-def held_beside(name, what, told, one_rate):
+def held_beside(name, what, told, same_pictures):
     """What the comparer's account (`told`) of the Program archive of two launches of one line is held to.
     Nothing differs but what a stop at another pair explains (MAY_DIFFER; of a track the length of its pictures
     and of its sound alone, and of the video's facts the rate the container works out from that length).
-    The pictures both archives hold are each at the same time. Where the two launches encode at one rate
-    (`one_rate`) those pictures are the same pictures, each of them: at two rates they are not asked.
-    Returns what is said of the pair."""
+    The pictures both archives hold are each at the same time. With `same_pictures` those pictures are the
+    same pictures, each of them: the application's own pair always, and the launcher's where the two programs
+    say one rate; at two programs' two rates they are not asked. Where the two archives decode the same count
+    of sound samples, each sample is the same; where a stop at another pair makes one the longer, the samples
+    are said with the pair and not held. Returns what is said of the pair."""
     numbers = told["kinds"]["program"]
     stems = tuple("DIFFERS program %s: " % kind for kind in MAY_DIFFER + OWN_RULES)
     others = [entry for entry in told["differences"] if not entry.startswith(stems)]
@@ -495,11 +511,18 @@ def held_beside(name, what, told, one_rate):
     assert shared >= STOPPED_AFTER and numbers["times_apart"] == 0, (
         name, "the pictures both archives hold are at other times", what,
         numbers["pictures_a"], numbers["pictures_b"], numbers["times_apart"])
-    if one_rate:
+    if same_pictures:
         assert numbers["pictures_the_same"] == shared, (
             name, "the pictures both archives hold are not the same pictures", what, numbers["pictures_the_same"],
             shared, numbers.get("psnr_least"))
     said = dict(pictures=[numbers["pictures_a"], numbers["pictures_b"]], the_same=numbers["pictures_the_same"])
+    if numbers.get("samples_a") is not None:
+        said["samples"] = [numbers["samples_a"], numbers["samples_b"]]
+        said["samples_apart"] = numbers["samples_apart"]
+        if numbers["samples_a"] == numbers["samples_b"]:
+            assert numbers["samples_apart"] == 0, (
+                name, "the sound samples both archives hold are not the same samples", what,
+                numbers["samples_apart"], numbers["samples_a"], numbers.get("samples_apart_most"))
     if numbers.get("psnr_least") is not None:
         said["least_db"] = round(numbers["psnr_least"], 2)
     rules = [entry for entry in told["differences"]
@@ -587,9 +610,9 @@ def beside_case(line, **switched):
     beside it: the application's launch as every case's, then two more launches of the line, each on a copy
     of the game of its own, and the archive comparer's account of the application's archive against each.
 
-    The application's own without the layout's variable, which is no line of the window's: one program at one
-    rate, so every picture both archives hold has to be the same picture. That is what the variable changes of
-    the application's pictures on a game with no board in use: nothing.
+    The application's own without the layout's variable, which is no line of the window's: one program, so
+    every picture both archives hold has to be the same picture, whatever rate either launch says. That is what
+    the variable changes of the application's pictures on a game with no board in use: nothing.
 
     The launcher's of the same line, with the variable: the two programs encode the window's line, which names
     no rate, at rates of their own, so their pictures are not asked to be the same; each rate is said, and what
@@ -614,7 +637,7 @@ def beside_case(line, **switched):
         told = compare(archives / "one", directory, "program")
         rates = [ours.get("archive_kbps"), launch.get("archive_kbps")]
         assert all(rate and len(rate) == 1 for rate in rates), (name, "the rate each launch encodes at", what, rates)
-        pair = held_beside(name, what, told, rates[0] == rates[1])
+        pair = held_beside(name, what, told, other is without or rates[0] == rates[1])
         pair["kbps"] = [rates[0][0], rates[1][0]]
         said[what] = pair
     print(json.dumps(said), flush=True)

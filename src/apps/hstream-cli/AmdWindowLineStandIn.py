@@ -34,8 +34,9 @@ a launch that is no managed run has a runtime cache; a line with a preview says 
 the stitched line names the stitched preview's whole group; a game whose reference is not the baseline's has
 the reference's word on every line; and every launch has the scoreboard layout's variable. It says the rate
 each archive of its line is encoded at, a rate of each role's own, as the two programs encode the window's
-line, which names none; an archive it writes holds its pairs, that rate and which pictures they are. It
-writes no scoreboard timeline.
+line, which names none; an archive it writes holds its pairs, that rate, which pictures they are, and its
+sound: which samples, and how many, a count that is the same whatever pair a launch stops at, so that two
+archives of one line decode the same count, as a device's did. It writes no scoreboard timeline.
 
 The one application's role. A line under a runner's name is refused as a launch. The scoreboard layout's
 variable, which the window sets for every native launch, is kept on a line that plays where its value is an
@@ -87,6 +88,9 @@ TELEMETRY = "pipeline.ds-playtracker.private-properties.telemetry-db-dir"
 # The rate each role encodes an archive at where the line names none, in kilobits a second: the two programs
 # read the cameras' rate their own ways.
 KBPS = {True: 29506, False: 29372}
+# A rate that is neither role's, and how many samples an archive's sound decodes to.
+ANOTHER_KBPS = 31000
+SAMPLES = 59392
 TIMELINE = "rink.scoreboard.readings.record"
 NO_FILTER = ("hstream-cli: INVALID_ARGUMENT: The stitched archive needs a scaling filter: "
              "pipeline.sink5.interpolation-method")
@@ -344,11 +348,22 @@ def program(words):
     played, pending, stopped = 0, "", False
     # The rate each archive is encoded at, said as it is opened, and which pictures the archives hold.
     kbps = KBPS[application != (fault == "the_others_rate")]
+    with_the_variable = os.environ.get(window.LAYOUT_FRAMES) is not None
+    if fault == "variable_changes_the_rate" and with_the_variable:
+        kbps = ANOTHER_KBPS
     for number, sink in enumerate(archives if fault != "no_rate" else []):
         print("HSTREAM_AMD_ARCHIVE sink=%d width=3840 height=2160 bitrate-kbps=%d" % (number + 2, kbps), flush=True)
-    pictures = dict(kbps=kbps, picture="the line's", times="the pairs'", codec="hevc")
-    if fault == "variable_changes_the_picture" and os.environ.get(window.LAYOUT_FRAMES) is not None:
-        pictures["picture"] = "the line's with a board left untoned"
+    pictures = dict(kbps=kbps, picture="the line's", times="the pairs'", codec="hevc", sound="the line's",
+                    samples=SAMPLES)
+    if fault == "variable_changes_the_picture" and with_the_variable:
+        pictures["picture"] = "the line's as the variable changes them"
+    if fault == "variable_changes_the_rate" and with_the_variable:
+        pictures["picture"] = "the line's as another rate encodes them"
+    if fault == "variable_changes_the_sound" and with_the_variable or fault == "other_sound":
+        pictures["sound"] = "other samples"
+    if fault == "longer_sound":
+        # A stop at another pair: more samples, and the shorter archive's last are not the longer's there.
+        pictures.update(sound="the line's to another end", samples=SAMPLES + 2048)
     if fault == "the_others_rate":
         pictures["picture"] = "the line's as the other program encodes them"
     if fault == "other_times":
@@ -405,6 +420,11 @@ def program(words):
             Path(manifest).write_text(json.dumps(run) + "\n")
     if fault == "leaves_a_timeline":
         (root / (game + "_scoreboard-1.jsonl")).write_text("{}\n")
+    if fault == "timeline_under_the_output_root" and databases:
+        # A timeline's file under the case's output root: in the game's directory there, which is the first
+        # directory the line names for the database.
+        Path(databases[0]).mkdir(parents=True, exist_ok=True)
+        (Path(databases[0]) / (game + "_scoreboard-1.jsonl")).write_text("{}\n")
     if fault == "keeps_a_picture":
         (Path(os.environ[window.LAYOUT_FRAMES]) / "frame.png").write_text("a picture nobody paused for\n")
     if manifest:

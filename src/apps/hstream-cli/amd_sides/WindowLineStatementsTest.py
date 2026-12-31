@@ -459,8 +459,9 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
     expect(len(typed) >= 14, "the list's typed words are read: %s" % [literal for literal, _ in typed])
     for literal, plays in typed:
         if literal in window.STARTUP_LETTERS:
-            expect('} else if (word == "%s") {' % literal in lists
-                   and 'name = "%s";' % window.STARTUP_LETTERS[literal] in lists,
+            # The letter's branch with the option's name as the statement behind it: one pattern over both.
+            expect(re.search(r'\} else if \(word == "%s"\) \{\s*name = "%s";' % (
+                       re.escape(literal), re.escape(window.STARTUP_LETTERS[literal])), lists),
                    "the letter %s is the start-up's, for %s" % (literal, window.STARTUP_LETTERS[literal]))
             continue
         name = literal[2:].split("=", 1)[0]
@@ -478,7 +479,7 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
                for literal, key in window.TYPED_KEYS.items()),
            "a typed word that is a setting is a word of the list, and no setting of the calibration's")
 
-    # The cases' lines: listed words alone, in the window's order, whole.
+    # The lines the list's builder makes: listed words alone, each in the window's order.
     import yaml
     baseline = yaml.safe_load(open(baseline_file))
     stems = [unescaped(word.literal).split("%1")[0] for word in window.WORDS]
@@ -519,7 +520,7 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
             expect(known or switch or replayed, "%s: the word %s is a word of the list" % (name, word))
             if known and not switch and not replayed:
                 best = max(known, key=lambda index: len(stems[index]))
-                expect(best >= position or word == "--show", "%s: %s stands in the window's order" % (name, word))
+                expect(best >= position, "%s: %s stands in the window's order" % (name, word))
                 position = max(position, best)
         # Every setting the line names, by an option or by the typed word both parsers make one of: where it
         # is a setting of the calibration's it is a line of a table, at whatever value; any other is asked

@@ -60,8 +60,9 @@ def program(directory, name, application, structural, fault=None, mode=None, con
 def pairs(one, other, kind):
     """What the archive comparer says of two launches' archives of one kind (amd_sides/ArchivePairs.py --json),
     made for the stand-in's archives: each holds its pairs, the rate it is encoded at, which pictures they are,
-    their times and the codec. Pictures are the same pictures where the rate and the pictures are; the pictures
-    and the times that are compared are the ones both archives hold."""
+    their times, the codec, and its sound, which samples and how many. Pictures are the same pictures where the
+    rate and the pictures are; the pictures, the times and the samples that are compared are the ones both
+    archives hold."""
     def read(directory):
         found = [path for path in Path(directory).iterdir() if "program_8k_output" in path.name]
         assert kind == "program" and len(found) == 1, ("the twin's comparer", kind, str(directory), found)
@@ -80,6 +81,8 @@ def pairs(one, other, kind):
     if a["frames"] != b["frames"]:
         track.append("frames A=%d B=%d; video_duration_ns A=%d B=%d" % (
             a["frames"], b["frames"], a["frames"] * 16683333, b["frames"] * 16683333))
+    if a["samples"] != b["samples"]:
+        track.append("audio_end_sample A=%d B=%d" % (a["samples"], b["samples"]))
     if track:
         differences.append("DIFFERS %s track: %s" % (kind, "; ".join(track)))
     if a["frames"] != b["frames"]:
@@ -95,6 +98,16 @@ def pairs(one, other, kind):
     numbers = dict(pictures_a=a["frames"], pictures_b=b["frames"], times_apart=apart, pictures_the_same=same)
     if same != shared:
         numbers["psnr_least"] = 41.5
+    # The sound, as the comparer says it: the samples both archives decode, one by one.
+    heard = min(a["samples"], b["samples"])
+    other = 0 if a["sound"] == b["sound"] else heard
+    if other or a["samples"] != b["samples"]:
+        found = "%d of %d samples differ, by %d of 32768 at most" % (other, heard, 9 if other else 0)
+        if a["samples"] != b["samples"]:
+            found = "A decodes %d samples and B %d; of the first %d, " % (a["samples"], b["samples"], heard) + found
+        differences.append("DIFFERS %s sound samples: %s" % (kind, found))
+    numbers.update(samples_a=a["samples"], samples_b=b["samples"], samples_apart=other,
+                   samples_apart_most=9 if other else 0)
     return dict(differences=differences, kinds={kind: numbers})
 
 
@@ -185,10 +198,10 @@ def main():
             accepted(case, True, "the one application's role")
         expect(len(module.CASES) == 9, "nine cases")
 
-        # The lines the cases build are the window's for the twin's game, whole: the game's own method, its
-        # reference behind the method's word on Program's line and on the stitched line, `--show` on a line with
-        # a preview, the stitched preview's whole group, the layout's variable, the older control's value, and
-        # the kept frame's precision read.
+        # The lines the cases build for the twin's game have: the game's own method, its reference behind the
+        # method's word on Program's line and on the stitched line, `--show` on a line with a preview, the
+        # stitched preview's whole group, the layout's variable, the older control's value, and the kept
+        # frame's precision read.
         context = module.rest.Context(
             program(programs, "read", True, structural), True, "twin", START, scratch / "read", rate=RATE,
             structural=structural)
@@ -266,11 +279,18 @@ def main():
                 ("writes_a_timeline", "nothing", both, ("a scoreboard timeline was written",)),
                 ("writes_a_timeline", "stitched", both, ("a scoreboard timeline was written",)),
                 ("leaves_a_timeline", "render_off", both, ("a scoreboard timeline was written",)),
+                ("timeline_under_the_output_root", "default_play", both, ("a scoreboard timeline was written",)),
                 ("writes_a_timeline", "another_method", (False,), ("a scoreboard timeline was published",)),
                 # The Program archive beside the application's own without the layout's variable: the same
-                # pictures; and no launch without the rate its archive is encoded at.
+                # pictures, also where the variable moves the rate the launch says, and the same sound; and no
+                # launch without the rate its archive is encoded at.
                 ("variable_changes_the_picture", "exports_alone", (True,),
                  ("the pictures both archives hold are not the same pictures", "without the layout's variable")),
+                ("variable_changes_the_rate", "exports_alone", (True,),
+                 ("the pictures both archives hold are not the same pictures", "without the layout's variable")),
+                ("variable_changes_the_sound", "exports_alone", (True,),
+                 ("the sound samples both archives hold are not the same samples",
+                  "without the layout's variable")),
                 ("no_rate", "exports_alone", (True,), ("the rate each launch encodes at",)),
                 # A line the application refuses and the launcher plays.
                 ("launcher_refuses", "another_method", (False,), ("the line was refused",)),
@@ -304,23 +324,37 @@ def main():
             for application in roles:
                 refused(fault, case, application, *named)
         # The Program archive beside the launcher's of the same line: nothing differs that no stop explains, the
-        # pictures both archives hold are at the same times, and at one rate they are the same pictures.
+        # pictures both archives hold are at the same times, at one rate they are the same pictures, and where
+        # the two decode the same count of samples the sound is the same.
         for fault, named in (
                 ("other_times", ("the pictures both archives hold are at other times", "the launcher's")),
                 ("another_codec", ("the archives differ in what no stop explains", "the launcher's")),
-                ("the_others_rate", ("the pictures both archives hold are not the same pictures", "the launcher's"))):
+                ("the_others_rate", ("the pictures both archives hold are not the same pictures", "the launcher's")),
+                ("other_sound", ("the sound samples both archives hold are not the same samples", "the launcher's"))):
             refused(None, "exports_alone", True, *named, launcher_fault=fault)
         # A rule that an archive breaks by itself is no difference of two launches: it is said, not refused.
+        # Neither is a sound that a stop at another pair made the longer, whose samples are said and not held.
         # And without the launcher beside it the application plays that line as any other.
         for what, more in (("with an archive of the launcher's that breaks a rule of its own",
                             dict(launcher_fault="breaks_a_rule")),
+                           ("with a sound of the launcher's that is the longer and ends otherwise",
+                            dict(launcher_fault="longer_sound")),
                            ("alone", dict(alone=True))):
             try:
                 play("exports_alone", True, **more)
             except AssertionError as error:
                 expect(False, "the application %s plays exports_alone: %s" % (what, str(error)[:600]))
+        # The launch a case makes without the layout's variable is without it whatever the caller's own
+        # environment holds: the stand-in's program of that launch plays no line with the variable.
+        os.environ[module.window.LAYOUT_FRAMES] = str(scratch)
+        try:
+            accepted("exports_alone", True, "the one application's role, under a caller whose own environment "
+                                            "holds the layout's variable")
+        finally:
+            del os.environ[module.window.LAYOUT_FRAMES]
         # A line that lacks a word the window writes in its state is no line of the window's, and neither is one
-        # with `--show` where the window writes none: the stand-in plays none, in either role.
+        # with a word where the window writes none or with another value than the window's: the stand-in plays
+        # none, in either role.
         builder = module.window
         group = "--options=" + builder.CONSTANT_GROUP
         short = "--options=" + ",".join(
@@ -337,12 +371,20 @@ def main():
                      word for word in made(play, settings) if word != "--show"], "default_play"),
                 ("a preview and with `--show` all the same", builder, "words",
                  lambda play, settings, made=builder.words: made(play, settings) + ["--show"], "nothing"),
+                ("the stitched line's own word and with a key of the stitched preview's group all the same",
+                 builder, "words",
+                 lambda play, settings, made=builder.words: made(play, settings) + [
+                     "--options=" + builder.CONSTANT_GROUP.split(",")[0]], "nothing"),
                 ("the group's one setting of the calibration", builder, "words",
                  lambda play, settings, made=builder.words: [
                      short if word == group else word for word in made(play, settings)], "stitched"),
                 ("the reference's word", module.Line, "words",
                  lambda self, play, made=module.Line.words: [
                      word for word in made(self, play) if not word.startswith("--stitch-frame-time=")], "stitched"),
+                ("the game's own reference in the reference's word", module.Line, "words",
+                 lambda self, play, made=module.Line.words: [
+                     "--stitch-frame-time=00:04:31" if word.startswith("--stitch-frame-time=") else word
+                     for word in made(self, play)], "default_play"),
                 ("the runtime cache", builder, "environment",
                  lambda *given, made=builder.environment, **named: {
                      key: value for key, value in made(*given, **named).items()

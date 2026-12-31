@@ -379,12 +379,13 @@ Variable = namedtuple("Variable", "name inserted removed when plays by")
 # HStreamWindow::startPipeline, from the process's environment to the launch.
 VARIABLES = [
     Variable("hm::stitching::failure::kBindingEnvironment", 1, 1, "always: the failure analysis' binding", PLAYED,
-             "the shared configurator's context record"),
+             "the shared configurator's context record; no case sets it"),
     Variable("HM_GAME_DIR", 1, 0, "always", PLAYED, "unit 24"),
     Variable("HM_CONFIG_ROOT", 1, 0, "where the window has a configuration root", PLAYED,
              "unit 24, where it gives the program's own structural file"),
     Variable("HM_OUTPUT_WORK_DIR", 2, 0, "an archive or the DriveGPT database is asked for", PLAYED,
-             "a managed run: units 26, 31a, 31e"),
+             "a managed run: units 26, 31a, 31e; a case's supervisor, the finalizer, does not give it, and no "
+             "case sets it"),
     Variable("HSTREAM_ARCHIVE_RUN_ID", 1, 1, "the same", PLAYED, "a managed run: units 26, 31a, 31e"),
     Variable("HSTREAM_JOB_MANIFEST", 1, 1, "the same", PLAYED,
              "a managed run: units 26, 31a, 31e; on the stitched line refused by both programs"),
@@ -672,9 +673,12 @@ def environment(play, games, configuration, parent, run=1, runtime_cache=None, l
     """What the window gives the launch's process beside what it inherits, for `play`: the games' root, the
     window's configuration root, the launching process's number, the window's count of its runs, the directory
     of the window's own that a paused run keeps the scoreboard layout's picture in (`layout_frames`) and, for a
-    launch that is no managed run, a runtime cache (`runtime_cache`, a directory). A managed run's four
-    variables, its runtime cache among them, are its supervisor's to give, and the desktop's claim of the game
-    is no case's."""
+    launch that is no managed run, a runtime cache (`runtime_cache`, a directory). Of a managed run's four
+    variables its supervisor gives three, the manifest, the run's number and the runtime cache: a case's
+    supervisor is the finalizer, which does not give the output root's (HM_OUTPUT_WORK_DIR), and neither does
+    this. Nor does this give the failure analysis' binding, which the window sets for every launch, or the
+    calibration's owner, which the window reserves in the game's settings before every Play and names in a
+    variable and by a word; and the desktop's claim of the game is no case's."""
     env = {
         "HM_GAME_DIR": str(games),
         "HM_CONFIG_ROOT": str(configuration),
