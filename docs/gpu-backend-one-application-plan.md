@@ -126,6 +126,8 @@ unit 31e, whose row was added on December 29, 2026, has one too, and so has
 unit 31f, the player scan, which was cut from unit 31c on December 30, 2026.
 Unit 25d, whose row was added on December 30, 2026, has one as well, and
 so has unit 30h, the desktop's line that plays, whose row is of that day too.
+Unit 30k, eight bits, whose row was added on December 31, 2026, has one
+too.
 This list says which units are built, and nothing
 else is kept up to date with them: `AGENTS.md`,
 [the parity design](gpu-backend-parity-design.md) and
@@ -545,10 +547,11 @@ hand.
   precision on every line it writes, and on AMD the start-up
   (`ApplicationStartup.h`; `amd_sides/WindowLine.*`) now opens each on a
   line it sees play: the method where it is the one the launch resolves
-  without the line's word; the precision where its mode is, or where the
-  line gives ten bits and no kept frame is of eight. Another method, eight
-  bits by the line's own word and ten bits over a frame kept at eight are
-  refused by name before the claim. That is not yet the window's whole
+  without the line's word; the precision where its mode is, or where no
+  kept frame is of another precision than the line gives, eight bits as ten
+  since [unit 30k](#unit-30k-eight-bits). Another method, and a precision
+  that is not the kept frame's, are refused by name before the claim. That
+  is not yet the window's whole
   line: the start-up still refuses a launch with the scoreboard layout's
   variable, which the window sets for every Play
   ([unit 30d](#unit-30d-the-scoreboards-selection)), and `--show`, which
@@ -558,6 +561,25 @@ hand.
   playback. A list of the window's words, keys and variables is held to
   the desktop's sources by a test, in the places it reads, and the cases
   write their lines from it. It is no cut and has no seam.
+
+- **Unit 30k** ([eight bits](#unit-30k-eight-bits)) is built. The
+  application's configurator stitches at eight bits for eight-bit cameras
+  under the baseline's `auto`, for a game saved with the ten-bit box off and
+  for a line that says so, and on AMD `hstream-cli-one` plays such a
+  launch: the stitched playback, Program into the sink that discards, into
+  its archive and under a preview, with the launcher's pairs, times and last
+  record and another picture than the launcher's, which stitches at ten
+  bits whatever a game says. The start-up (`ApplicationStartup.h`;
+  `amd_sides/StitchPrecision.*`) asks the precision of every line before
+  the game is claimed: at eight bits with the stitched archive the launch
+  is refused in the sinks' side's words; and where the game keeps the frame
+  of its rink mask at another precision than the launch's, which is so for
+  every game of eight-bit cameras the launcher calibrated, the launch is
+  one the start-up sees make its mask, as the configurator makes it again.
+  The kept frame's format is read from its manifest
+  (`amd_sides/KeptFrameFormat.*`), with no byte of the frame read. The
+  cases play a game that resolves to eight bits by either program in its
+  role. It is no cut and has no seam.
 
 - **Unit 31a** ([recordings](#unit-31a-recordings)) is built. On AMD
   `hstream-cli-one` replays a recording's detections or tracks, plans its
@@ -1784,6 +1806,7 @@ whole on both Radeons are [unit 32](#unit-32-cutover)'s gate.
 | 30c. A turned output | The rotation at the launch and by settings, a rotation left authorized, the epoch during Play | The same | The saved rotation's test and the rotation cases, by role | 30d |
 | 30d. The scoreboard's selection | The selector at the first picture and on request; the layout's frame | The same | The selection cases and the rotation's seven that need the selector | 31 |
 | 30h. The desktop's line that plays | The main window's words, keys and environment on a line the start-up sees play | The same | The desktop's literal lines by role | 30i |
+| 30k. Eight bits | A launch the configurator resolves to an eight-bit stitch (eight-bit cameras under `auto`; a game saved with the ten-bit box off; the line's own word) is played by the one application, or refused by name before the game is claimed | The same | A stitched playback, Program into the sink that discards, into an archive and under a preview at eight bits, by role; a game whose kept frame is of another precision | 32 |
 | 31a. Recordings | A recording's detections or tracks replayed; the look-ahead camera's plan; a managed run for the telemetry alone | The same | The telemetry, replay and look-ahead cases by role on both Radeons; the managed telemetry test by role | 31d |
 | 31e. Managed runs and recordings under a preview | Under a preview: a managed run into archives; a managed run for the telemetry alone; a recording the launch makes; a recording's replay, and a camera planned over it; a camera framed by the rink map, a detector that passes frames by, the rink map on an archive, and an archive at the launcher's bitrate key | The same | Their cases by role on both Radeons, the four settings' among them; the managed telemetry test's run under a window's sink by the one application | 31d |
 | 31b. The rink map, rink framing, the detector's interval | The rink map on an archive; a camera framed by the rink map; a detector that passes frames by; the launcher's bitrate key | The same | Their cases by role; the archives against the launcher's | 31d |
@@ -31890,6 +31913,13 @@ two lines of `amd_sides/ProgramLaunch.h` and one question in
 `AmdWindowLineCaseTest.py`); five rules of the package's build file; and
 one statement of `src/apps/hstream-ui/BUILD.bazel`, whose list exports
 three more sources of the desktop to the test that reads them.
+
+Since [unit 30k](#unit-30k-eight-bits) the one application plays a stitch at
+eight bits, and eight bits by the line's own word is held to the frame the
+game's rink mask keeps as ten bits is. What this section says of eight bits
+by the line's own word, of its sentence and of the case `another_precision`
+is of the unit as it was built; what the start-up and the cases do now is
+in that unit's section.
 
 **For NVIDIA nothing that is built changes.** The unit changes no line of a
 shared file, of a seam's header or of a source an NVIDIA build compiles, and
