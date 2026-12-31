@@ -46,6 +46,9 @@ struct Branch {
   std::unique_ptr<ArchiveOutput> output;
   // Its end has been seen and its output is being finished; its end has gone on.
   bool finishing = false, ended = false;
+  // It has ended and its first end is still on its way to the bin, behind the run's own end where this
+  // branch was the last: an end it says again meanwhile is dropped, because the one on its way stands for it.
+  bool handing = false;
   // Its output was paused for a pause of the process, and is to be resumed.
   bool paused = false;
   // The end's message while the output is finished, and the thread that finishes it.
@@ -307,6 +310,7 @@ class Sinks {
   // first, on a thread of its own, which hands the message on or says an error in its place.
   bool EndSeen(GstObject* source, GstMessage* message) {
     bool all = false;
+    size_t at = 0;
     std::string broken;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -316,7 +320,7 @@ class Sinks {
       });
       if (found == branches_.end())
         return false;
-      const size_t at = static_cast<size_t>(found - branches_.begin());
+      at = static_cast<size_t>(found - branches_.begin());
       if (seeking_) {
         // Between a seek's beginning and the end of its flush: the old place's end, which reached the
         // branch behind the seek's beginning. The flush takes back what the branch holds, and the output,
@@ -326,10 +330,20 @@ class Sinks {
         gst_message_unref(message);
         return true;
       }
-      if (branches_[at].ended || branches_[at].finishing) {
-        // The branch's end said again. It goes on once: while the output is finished the message kept
-        // back stands for it, and handed on now it would be this branch's end to the bin with the file
-        // not whole yet; after that the bin has had this branch's end.
+      if (branches_[at].ended) {
+        // The branch has ended and says its end again. A sink at its end does when a paused pipeline plays
+        // again, and the bin, which let go of every end it kept on its way to PAUSED, needs this one again
+        // before it can say its own (GstBaseSink and GstBin, the same in GStreamer 1.24 and 1.28). It goes
+        // on: nothing is finished and nothing is said out a second time. Not while the branch's first end
+        // is on its way: that one is handed on next and stands for it.
+        if (!branches_[at].handing)
+          return false;
+        gst_message_unref(message);
+        return true;
+      }
+      if (branches_[at].finishing) {
+        // The branch's end said again while its output is finished: the message kept back stands for it,
+        // and handed on now it would be this branch's end to the bin with the file not whole yet.
         gst_message_unref(message);
         return true;
       }
@@ -347,6 +361,7 @@ class Sinks {
       } else {
         // No output: nothing was written here, and nothing is to finish.
         branch.ended = true;
+        branch.handing = true;
         all = AllOut();
       }
     }
@@ -357,7 +372,14 @@ class Sinks {
     }
     if (all && outputs_.end_out)
       outputs_.end_out();
+    Handed(at);
     return false;
+  }
+
+  // The branch's first end is about to go on to the bin: from here an end it says again goes on as well.
+  void Handed(size_t at) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    branches_[at].handing = false;
   }
 
   // Going down. Every output that is not whole is given up; a thread that finishes one then drops the
@@ -684,6 +706,7 @@ class Sinks {
         // The pipeline is going down without this end: nobody waits for it.
       } else if (whole.ok()) {
         branch.ended = true;
+        branch.handing = true;
         forward = true;
         all = AllOut();
       } else {
@@ -696,6 +719,7 @@ class Sinks {
     if (forward) {
       if (all && outputs_.end_out)
         outputs_.end_out();
+      Handed(at);
       HandOn(bin_, held);
       return;
     }

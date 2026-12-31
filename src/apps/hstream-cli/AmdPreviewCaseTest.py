@@ -97,6 +97,9 @@ def main():
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), application, fault, **more)
             context = module.preview_context(cli, application, "twin", START, scratch / f"run-{count[0]}", rate=RATE,
                                              patience=60, archive=archive, reads=reads)
+            # The waits of the case that plays to the recording's end, short: the stand-in's recording ends
+            # half a second on, and a run that has to be told to end is told after two seconds.
+            context.pace = context.pace._replace(tail=0.5, end_wait=2.0)
             # A case prints what it found: the test prints its own lines.
             with contextlib.redirect_stdout(io.StringIO()):
                 module.play_case(context, case)
@@ -126,7 +129,7 @@ def main():
         for case in module.CASES:
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
-        expect(len(module.CASES) == 12, "twelve cases")
+        expect(len(module.CASES) == 13, "thirteen cases")
         # An application that reads its input before its first pair is accepted as one that reads it later.
         accepted("preview_window", True, "an application that reads its input before its first pair", plays_first=0)
         # An application whose Program output says its map before the launch's channel is armed, or after.
@@ -144,6 +147,14 @@ def main():
         stopped = "the preview stopped answering at step"
         answers = "the channels' answers are not the steps' own"
         for fault, case, application, named in (
+                # The keys between two branches' ends under a preview with the sink that discards. A bin that
+                # drops the end a branch says again never says its own: the run has to be told to end, and
+                # fails. Branches that end at once leave the keys nothing to fall between, and so does a run
+                # that does not say what its bin is given.
+                ("end_lost", "key_pause_at_end", True, ("did not end by the stream's end",)),
+                ("ends_at_once", "key_pause_at_end", True, ("did not fall between two ends",)),
+                ("no_bin_lines", "key_pause_at_end", True, ("did not fall between two ends",)),
+                ("no_complete", "key_pause_at_end", False, ("the last record",)),
                 # The selection's answers: an answer that comes before the one it follows, one that is
                 # missing, one under another request, and one too many.
                 ("ready_first", "preview_protocol", False, (stopped,)),
