@@ -3845,6 +3845,71 @@ void TestABranchThatFailsBeforeAnOutputOpens() {
   owner.forget_routes();
 }
 
+// An error that the output's own thread says while a call into the output waits for that thread
+// (unit 28b). The process's pause waits for an output that draws what it holds behind its stream's end; the
+// output's thread, on its way out, says an error under the name of the element it reads. The channel takes
+// that failure on the output's thread without the lock that is held across the pause's call into the
+// output, so the output's thread goes on, the output finishes, and the pause is made. With that lock the
+// two would wait for each other: the test says so and ends there, where it would stand for ever.
+void TestAnErrorFromTheOutputsThreadDuringACall() {
+  std::atomic<bool> pausing{false};
+  Graph graph;
+  RouteOwner owner;
+  owner.initialize_selection("stitched", 1);
+  owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+  ShowPreviewChannelFromTheStart(graph.channel, 1);
+  GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+  Expect(handoff != nullptr, "the element the output reads");
+  if (!handoff)
+    return;
+  {
+    std::lock_guard<std::mutex> lock(graph.controls->mutex);
+    graph.controls->when_at_end = [&] {
+      // Once the pause is inside its call into the output, which waits for this thread.
+      Until([&] { return pausing.load(); }, 10000);
+      g_usleep(200 * G_TIME_SPAN_MILLISECOND);
+      GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's own words"), ("%s", "while its output finished"));
+    };
+  }
+  graph.Play();
+  graph.Push(2);
+  Expect(Until([&] { return graph.controls->pictures == 2; }), "two pictures are taken");
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end reaches the pipeline");
+  // As an output that has read its end answers a pause: it has nothing to pause.
+  graph.controls->paused = false;
+  std::atomic<bool> answered{false};
+  absl::StatusOr<bool> paused = false;
+  std::thread pauser([&] {
+    pausing = true;
+    paused = PausePreviewChannel(graph.channel, true);
+    answered = true;
+  });
+  const bool made = Until([&] { return answered.load(); }, 8000);
+  Expect(made, "the pause is made though the output's thread said an error while the pause waited for it");
+  if (!made) {
+    // The output's thread and the pause wait for each other: nothing here can be taken down.
+    std::cout << checks << " checks, " << failures << " failed" << std::endl;
+    std::_Exit(1);
+  }
+  pauser.join();
+  Expect(paused.ok() && *paused, "and it answers as a pause that was made");
+  Expect(!PreviewChannelRoute(graph.channel).active(), "the channel has failed by that error");
+  Expect(!LookAtPreviewChannel(graph.channel), "a failed channel owes nothing");
+  Expect(
+      graph.records.Take() ==
+          std::vector<std::string>{Failed(
+              "stitched", 1, "The preview of stitched has failed: the sink's own words: while its output finished")},
+      "its failure is said under the request it is shown under, in the error's words");
+  Expect(
+      graph.Message(GST_MESSAGE_ERROR, 1000) == "the sink's own words", "the error went on to the pipeline as it came");
+  (void)PausePreviewChannel(graph.channel, false);
+  gst_object_unref(handoff);
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(graph.controls->finished, "the output was let finish by the pause");
+  owner.forget_routes();
+}
+
 // An error in the branch of Program's channel, the render sink's (unit 28b): none of it is the channel's.
 // The error reaches the pipeline as it came, under a name the application does not take for a preview's
 // own, so it ends the run by name as before; the channel has not failed, says nothing, and asks nothing of
@@ -4677,6 +4742,7 @@ int main(int argc, char** argv) {
   TestWhatTheEntryAnswers();
   TestWhichErrorSaysWhy();
   TestABranchThatFailsBeforeAnOutputOpens();
+  TestAnErrorFromTheOutputsThreadDuringACall();
   TestAnErrorInProgramsBranch();
   TestTheEndSaidAgainAfterAWait();
   TestAPauseBehindTheEnd();
