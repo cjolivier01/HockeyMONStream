@@ -27,15 +27,23 @@
 // first free place. The encoders and the window are not in the graph: each branch ends where an output of the AMD
 // launcher's takes its pictures on a thread of its own.
 //
-// In a bin with a render sink no branch's sink waits for a picture when the pipeline changes its state
-// (`async` off). Program's preview keeps the source's pace where the launch asks for normal speed, and so
-// holds the whole graph to that pace: every other branch has then taken all that reached it. A pipeline that
-// is asked for PAUSED, as the application's pause key asks, has arrived when every sink that waits for a
-// picture has one, and at those branches the next picture stands behind the preview's: the pipeline would
-// never arrive. Without a render sink an archive's own element waits for its first picture, as GStreamer's
-// sinks do. Two kinds of sink never wait, in any bin: a sink that drops Program's pictures, and every sink
-// of the element the stitched archive's output brings (below). So a launch into the stitched archive alone
-// has no sink that waits, and its pipeline, asked for PAUSED, has arrived with no picture.
+// No sink of the bin waits for a picture when the pipeline changes its state (`async` off), in any bin: the
+// sink a Program archive's or the preview's output reads from, a sink that drops Program's pictures, and
+// every sink of the element the stitched archive's output brings (below). NVIDIA's file sinks are made so
+// (deepstream_sink_bin.cpp). A pipeline that is asked for PAUSED has arrived when every sink that waits for
+// a picture has one, and three things keep a picture from a sink for longer than the asker waits. Beside
+// Program's preview, which keeps the source's pace where the launch asks for normal speed and so holds the
+// whole graph to it, the next picture of every other branch stands behind the preview's. At the start, the
+// first picture comes behind the models' preparation, and the application, on a device that is no
+// integrated one, starts its main loop only when its pipeline has arrived in PAUSED: with a sink that
+// waited it read no command until then, and an interrupt there was the preroll's. And while a page of the
+// scoreboard's selector is open the picture stands in the cropper for as long as the operator takes. At a
+// first picture's page into archives alone the application then had no main loop: a Stop was not read, and
+// a Save the selector refused, which ends the cropper's work, ended the launch as a start that failed. At
+// a page on request a pause of the process, which first asks the pipeline for PAUSED where the scoreboard's
+// layout is asked for, did not arrive, and the run that the page's answer set going again stayed paused.
+// So a pipeline of this bin, asked for PAUSED, has arrived in the call with no picture; a picture that
+// comes while it waits there stands at its sink until the pipeline plays, as at any sink of GStreamer's.
 //
 // What is the bin's own, and why it is a class of its own:
 //

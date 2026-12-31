@@ -1090,16 +1090,11 @@ absl::Status MakeArchiveSinks(
     GstElement* handoff = program::NewProgramHandoffSink(outputs.pending_events);
     // An archive's `sync`, as NVIDIA's file sink takes it: whether the branch keeps the pipeline's clock.
     // The preview's branch never does: its output keeps the run's pace itself.
-    // Beside a render sink no branch's sink waits for a picture at a change of state (ArchiveSinks.h): a
-    // preview that keeps the source's pace holds the graph to that pace, and a pipeline that is asked for
-    // PAUSED would wait at every other branch for a picture that stands behind the preview's.
+    // No branch's sink waits for a picture at a change of state, in any bin (ArchiveSinks.h), as NVIDIA's
+    // file sinks do not: a pipeline that is asked for PAUSED arrives in the call, whatever stands in the
+    // graph before the sink.
     g_object_set(
-        G_OBJECT(handoff),
-        "sync",
-        kind == BranchKind::kProgram && configs[place].sync != 0,
-        "async",
-        preview < 0,
-        nullptr);
+        G_OBJECT(handoff), "sync", kind == BranchKind::kProgram && configs[place].sync != 0, "async", FALSE, nullptr);
     const Made branch = kind == BranchKind::kPreview
         ? MakeBranch(
               parent,
