@@ -157,15 +157,19 @@ def copy_of(context, name, how):
     The copy's rink mask keeps one frame, of ten bits."""
     case = lists().Case(context, name)
     if how == "box":
+        import yaml
         settings = case.game / "_hockeymon" / "config.yaml"
         text = settings.read_text()
-        assert "high-bit-depth" not in text and "\n  hmstitcher:" not in text and text.count("\npipeline:\n") <= 1, (
-            name, "the game's settings name the stitcher already")
+        saved = (yaml.safe_load(text) or {}).get("pipeline") or {}
+        assert "hmstitcher" not in saved and text.count("\npipeline:\n") <= 1, (
+            name, "the game's settings have a section of the stitcher's already", sorted(saved))
         if "\npipeline:\n" in text:
             text = text.replace("\npipeline:\n", "\n" + BOX_OFF, 1)
         else:
             text += ("" if text.endswith("\n") else "\n") + BOX_OFF
         settings.write_text(text)
+        written = ((yaml.safe_load(text).get("pipeline") or {}).get("hmstitcher") or {}).get("properties") or {}
+        assert written.get("high-bit-depth") is False, (name, "the box off is not what the settings now say", written)
     kept = kept_frame(case)
     assert kept["format"] == TEN_BITS and kept["held"] == [kept["name"]], (
         name, "the cases need a game whose rink mask keeps one frame, of ten bits", kept)

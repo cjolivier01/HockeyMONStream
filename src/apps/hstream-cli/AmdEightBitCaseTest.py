@@ -76,6 +76,9 @@ def main():
         (state / "config.yaml").write_text(
             "game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n"
             "hstream_ui:\n  stitching_calibration:\n    status: complete\n    rink_mask_status: complete\n"
+            # A line a desktop recorded names the precision's key as text, as a real game's settings do: it
+            # is no setting of the stitcher's.
+            "  recorded_line:\n    - --options=pipeline.hmstitcher.properties.high-bit-depth=auto\n"
             "pipeline:\n  hmplaycropper:\n    show-scoreboard: 0\n"
             "rink:\n  mask_frame: {selection: '-00:00:01', input_id: %s}\n" % kept)
         (state / "manifest.json").write_text("{}\n")
