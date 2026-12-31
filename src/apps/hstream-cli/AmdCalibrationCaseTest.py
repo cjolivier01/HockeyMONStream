@@ -164,7 +164,7 @@ def main():
                {"one": ["restart_edit"], "launcher": ["framed_refused"]}, "one case is not played by each role")
         refused(None, "restart_edit", True, "not played by this program")
         refused(None, "framed_refused", False, "not played by this program")
-        expect(len(module.CASES) == 34, "thirty-four cases")
+        expect(len(module.CASES) == 35, "thirty-five cases")
         # The case that solves from an edited match set needs the program that makes one, and says so.
         count[0] += 1
         bare = module.Context(program(programs, "one-bare", answers_of("one"), True), True, source, START,
@@ -248,6 +248,27 @@ def main():
                 # A calibration in the graph that goes on playing is played by both programs.
                 ("kept_refused", "kept", False, ("the status",)),
                 ("kept_refused", "kept", True, ("the status",)),
+                # The same with the baseline's four calibration pairs: played by both, its records counted
+                # from nought with no number left out, and its last record said once.
+                ("kept_refused", "kept_four", False, ("the status",)),
+                ("kept_refused", "kept_four", True, ("the status",)),
+                ("pair_skipped", "kept_four", False, ("the sequences",)),
+                ("pair_skipped", "kept_four", True, ("the sequences",)),
+                ("last_twice", "kept_four", True, ("the last record, once",)),
+                # Which pair its records begin with is each program's own: the other's is refused.
+                ("kept_from_first", "kept_four", True, ("the pair the records begin with",)),
+                ("kept_from_last", "kept_four", False, ("the pair the records begin with",)),
+                # And so is how many they are against the line's limit: the launcher the limit's pairs, the
+                # application more.
+                ("kept_at_limit", "kept_four", True, ("the pairs against the line's limit",)),
+                ("kept_past_limit", "kept_four", False, ("the pairs against the line's limit",)),
+                # The calibration takes the four pairs the line names, by the stitcher's own line of the
+                # fourth, and each record is a period behind the one before.
+                ("one_pair_taken", "kept_four", False, ("the stitcher's line of the fourth calibration pair",)),
+                ("one_pair_taken", "kept_four", True, ("the stitcher's line of the fourth calibration pair",)),
+                ("period_off", "kept_four", False, ("a period between two records",)),
+                ("period_off", "kept_four", True, ("a period between two records",)),
+                ("last_twice", "kept", False, ("the last record, once",)),
                 # An archive or a preview on the line of a game that is calibrated in passes first.
                 ("archive_missing", "archive", False, ("the archives written",)),
                 ("archive_missing", "archive", True, ("the archives written",)),
