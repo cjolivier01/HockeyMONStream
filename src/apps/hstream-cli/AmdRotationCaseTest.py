@@ -40,6 +40,9 @@ FAULTS = (
     ("seek_taken_pending", "turned", "launcher", ("stopped at step",), 3),
     ("seek_taken_pending", "turned", "one", ("stopped at step",), 3),
     ("pause_waits_for_mask", "turned", "launcher", ("The pause waited for the mask",), None),
+    # A mask that ends by itself before the case's seek is answered: the cases hold a stand-in's mask until
+    # what has to land in it has (AmdRotationCases.py, mask_stands), and a stand-in that does not stand fails.
+    ("mask_ends_early", "turned", "launcher", ("a committed rotation", "stopped at step"), 3),
     ("paused_takes_frame", "turned", "launcher", ("A paused output took a frame",), None),
     # The launcher's pause settles: the pairs under way are no launcher's to say during a pause.
     ("pause_unsettled", "turned", "launcher", ("A paused output took a frame",), None),
@@ -190,7 +193,7 @@ def main():
             faulty = program(programs, "%s-%s-%d" % (role, fault, count[0]), plays, fault) if fault else good
             launcher = program(programs, "calibrates-%d" % count[0], "launcher") if role == "saved" else None
             run = module.Run(good, plays == "one", desk, source, START, scratch / ("run-%d" % count[0]),
-                             str(snapshot), reads=reads, patience=120, quiet=quiet, launcher=launcher)
+                             str(snapshot), reads=reads, patience=120, quiet=quiet, launcher=launcher, marks=True)
             return run, faulty
 
         def quietly(function):
