@@ -2710,28 +2710,36 @@ The desktop's main window names two settings of the calibration on every
 line it writes: the cameras' synchronization method (`stitching.sync_method`)
 and the stitcher's precision (`pipeline.hmstitcher.properties.high-bit-depth`,
 as `auto`, `1` or `0`). On a line the start-up sees play, the one application
-opens each where naming it changes nothing its configurator decides
-(`amd_sides/WindowLine.*`,
+opens each where naming it changes nothing of the game that its configurator
+decides (`amd_sides/WindowLine.*`,
 [unit 30h](gpu-backend-one-application-plan.md#unit-30h-the-desktops-line-that-plays)).
 The method is open where it is the method the launch resolves without the
 line's own word. The precision is open where its mode is the mode the launch
-resolves without the line's word, which is what the window's own Play names,
-or else where the precision it gives is the one of the frame the game's rink
-mask keeps. Another method is refused by name before the game is claimed
-(`synchronizing the cameras again: ...`), and so is another precision
-(`making the rink mask again at another precision: ...`): the configurator
-would drop a game's saved camera roles, or make its rink mask again. Eight
-bits with the stitched archive on the line are refused in the sinks' words.
+resolves without the line's word, which is what the window's own Play names.
+Where the operator moved the box, ten bits is open where nothing compares it
+(the panorama alone, a mask of the first frame, a game that names no kept
+frame) or the frame the game's rink mask keeps is of ten bits. Refused by
+name before the game is claimed: another method (`synchronizing the cameras
+again: ...`), for which the configurator can drop a game's saved camera
+roles and offsets and synchronize its cameras again; eight bits by the
+line's own word, forced or the cameras' own, on every line (`stitching at
+eight bits by the launch's own word: ...`), because no launch of the one
+application has stitched at eight bits; and ten bits over a frame kept at
+eight (`making the rink mask again at another precision: ...`), for which
+the configurator makes the rink mask again. Eight bits with the stitched
+archive on the line are refused in the sinks' words. Eight bits that a
+game's own settings give is asked nothing by this question.
 The AMD launcher reads neither key on a line that plays: it stitches at ten
 bits whatever the line says and plays a line with another method as it plays
 any. `amd_sides/WindowLine.py` lists the window's words, keys and variables
 with what the application makes of each, a test holds that list to the
-desktop's sources (`amd_window_line_statements_test`), and
-`AmdWindowLineCases.py` plays nine of the window's lines by either program in
-its role (`amd_window_line_lifecycle_test`, `amd_window_line_one_test`,
-manual on a Radeon; `amd_window_line_case_test` with a stand-in). The lines
-a desktop writes for a calibration, `--show`, the scoreboard layout's frame
-and a rotation on the window's line are other units'.
+desktop's sources in the places it reads (`amd_window_line_statements_test`),
+and `AmdWindowLineCases.py` plays nine of the window's lines by either
+program in its role (`amd_window_line_lifecycle_test`,
+`amd_window_line_one_test`, manual on a Radeon; `amd_window_line_case_test`
+with a stand-in). The lines a desktop writes for a calibration, `--show`, the
+scoreboard layout's frame and a rotation on the window's line are other
+units'.
 
 The run's two records are the playback's. The launcher says them of the
 playback that follows a calibration and never of the calibration, and the
