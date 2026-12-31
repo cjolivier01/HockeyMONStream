@@ -41,7 +41,6 @@
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
-#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
@@ -333,6 +332,11 @@ void TheTable() {
       "runtime.amd.model_cache.directory",
       "pipeline.hmaudio.alsa-dest-device",
       "hstream_ui.job.capture_telemetry"};
+  // The two settings the rotation's option writes (unit 30c): of the calibration's own settings, and open
+  // on a playback's line too, which names the rotation by every spelling its table has.
+  const std::set<std::string> rotations(
+      std::begin(amd::turned::kRotationOptionSettings), std::end(amd::turned::kRotationOptionSettings));
+  Expect(rotations.size() == 2, "the rotation's option writes two settings");
   // What else the Stitching Experiments dialog names on the line of a candidate's solve (unit 30e): the mux's
   // five constants and the blend's two. A playback line names each of them by its own rule: the mux's are
   // outside the calibration's settings, and the blend's two are lines of the playback's own table.
@@ -349,7 +353,9 @@ void TheTable() {
     const std::string key = open.key;
     Expect(keys.insert(key).second, key + " is in the table once");
     Expect(std::string(open.why).size() > 10, key + " says why it is open");
-    Expect(calibrations.count(key) + others.count(key) + dialogs.count(key) == 1, key + " is one of the twenty-three");
+    Expect(
+        calibrations.count(key) + others.count(key) + rotations.count(key) + dialogs.count(key) == 1,
+        key + " is one of the twenty-five");
     // The closed table of a launch that calibrates, and the wider rule of a line that plays.
     Expect(amd::CalibrationMayName(key), "a launch that calibrates may name " + key);
     // The table names leaves: a key below one of its keys is none of it, and neither is a key that only
@@ -365,10 +371,10 @@ void TheTable() {
         (calibrations.count(key) ? "a playback line may not name " : "a playback line may name ") + key);
   }
   Expect(
-      keys.size() == 23,
+      keys.size() == 25,
       "the table has the seven of the AMD launcher's test line, the count as the application reads it, the "
-      "five others the calibration's cases name, the job's switch of a managed run's line, and the nine of the "
-      "dialog's line: " +
+      "five others the calibration's cases name, the job's switch of a managed run's line, the two the "
+      "rotation's option writes and the nine of the dialog's line: " +
           std::to_string(keys.size()));
   // The desktop's constants are lines of the table, each once, with the value the desktop's source writes.
   {
@@ -383,28 +389,29 @@ void TheTable() {
   // A line that plays may name what a playback line may, and anything outside the calibration's settings.
   for (const amd::OpenSetting& open : amd::kOpenPlaybackSettings) {
     Expect(amd::CalibratingLineMayName(open.key), std::string("what a playback line may name: ") + open.key);
-    // The table of a launch that calibrates is closed: a playback's setting is not thereby in it. Three
-    // are, by lines of the table's own: the blend's two, and the job's switch of its recording, which a
-    // managed run's line names.
-    const bool named = dialogs.count(open.key) == 1 || others.count(open.key) == 1;
+    // The table of a launch that calibrates is closed: a playback's setting is not thereby in it. Five
+    // are, by lines of the table's own: the blend's two, the job's switch of its recording, which a managed
+    // run's line names, and of the rotation's sixteen spellings the two the option writes.
+    const bool named = dialogs.count(open.key) == 1 || others.count(open.key) == 1 || rotations.count(open.key) == 1;
     Expect(
         amd::CalibrationMayName(open.key) == named,
         std::string(named ? "a launch that calibrates may name " : "a launch that calibrates may not name ") + open.key);
   }
   for (const char* key : {"playback.start_seconds", "video_out.output_width", "pipeline.source1.enable"})
     Expect(amd::CalibratingLineMayName(key), std::string("a setting outside the calibration's: ") + key);
-  // Every other setting of the calibration stays closed for both: the desktop's four among them, a key
-  // that holds open ones below it, and a key that holds the calibration's settings below it.
+  // Every other setting of the calibration stays closed for both: a key beside each of the desktop's four
+  // that is not one of them (two of the four are lines of the playback's table since unit 30h, and two of
+  // the calibration's since unit 30e), a key that holds open ones below it, and a key that holds the
+  // calibration's settings below it.
   for (const char* key :
-       {"stitching.sync_method",
-        "stitching.control_point_selections",
+       {"stitching.control_point_selections",
         "stitching.control_point_filtering",
         "stitching.control_point_resolution",
         "stitching.mapping_backend",
         "stitching.rink_mask_input.max_raw_bytes",
         "stitching.input_cameras",
         "pipeline.hmstitcher.shows",
-        "pipeline.hmstitcher.properties.high-bit-depth",
+        "pipeline.hmstitcher.properties.high_bit_depth",
         "pipeline.hmstitcher.calibration-frame-counts",
         "pipeline.hmstitcher.private-properties.calibration-frame-count",
         "hstream_ui.stitching_calibration.status",
@@ -449,6 +456,241 @@ void TheTable() {
         "telemetry",
         "runtime"})
     Expect(!amd::CalibrationMayName(key), std::string("a launch that calibrates may not name ") + key);
+}
+
+// A launch that turns the saved output (unit 30c, TurnedLaunch.h): what the start-up sees of it as a member
+// of what it sees of the calibration, and what it is asked in the turn's own name.
+void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node& saved) {
+  // A reading as text: what is made, whether in the launch's own graph, whether the launch turns and
+  // writes, and why.
+  const auto told = [](const absl::StatusOr<amd::SeenCalibration>& seen) {
+    if (!seen.ok())
+      return "error: " + std::string(seen.status().message());
+    return std::string(seen->solves ? "solves " : "") + (seen->masks ? "masks " : "") +
+        (seen->in_its_own_graph ? "own " : "") + (seen->turns ? "turns " : "") + (seen->Writes() ? "writes " : "") +
+        "[" + seen->why + "]";
+  };
+  const auto see = [&](const std::vector<std::string>& options, const amd::CalibratingLine& line) {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    return launch.ok() ? told(asking::SeeCalibration(*launch, line, false))
+                       : "unresolved: " + launch.status().ToString();
+  };
+  const auto row = [&](const std::string& got, const std::string& expected, const std::string& what) {
+    Expect(got == expected, what + ": " + got);
+  };
+  const auto write = [&](const YAML::Node& game) { std::ofstream(settings) << game << '\n'; };
+  const auto output_of = [](double degrees) {
+    const auto name =
+        hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", degrees, 2048, 1024);
+    return name.ok() ? *name : std::string();
+  };
+  const std::string turn = "stitching.post_stitch_rotate_degrees=1.5";
+  const std::string first_frame = "stitching.rink_mask_frame_time=auto";
+  const std::string by_record =
+      "the game's record of the rotation its rink mask was made for is none and the launch's stitched output is "
+      "rotated by 1.5";
+
+  // The game as it is saved has no record and no rotation: an unrotated launch turns nothing.
+  for (const auto& line : {Program(), Panorama(), Panorama(true)})
+    row(see({}, line), "[]", "an unrotated launch of a game without a rotation");
+  // A rotated launch turns it. A line that makes a mask makes the mask alone, in passes of its own where the
+  // mask is of a selected time and in the launch's own graph where it is the first frame's; the panorama
+  // alone makes nothing, and has written its game all the same.
+  row(see({turn}, Program()), "masks turns writes [" + by_record + "]", "Program at another rotation");
+  row(see({turn}, Panorama(true)), "masks turns writes [" + by_record + "]", "the panorama with its mask");
+  row(see({turn}, Panorama()), "turns writes [" + by_record + "]", "the panorama alone at another rotation");
+  // The mask's time decides the graph by the time that is saved and asked for: with the first frame's, on a
+  // game whose saved mask is of a selected time, the mask is made for its time first, and the turn has its
+  // reason no longer.
+  row(see({turn, first_frame}, Program()),
+      "masks own turns writes [the saved rink mask is of another frame time]",
+      "a turn with a mask of the first frame over a timed one");
+  // A launch that makes its alignment turns too, by the rule: the solve's reason stands.
+  {
+    amd::CalibratingLine forced = Program();
+    forced.forced = true;
+    row(see({turn}, forced), "solves masks turns writes [--force-reconfigure]", "a forced launch at another rotation");
+  }
+  // A game whose mask was made for a rotation, by its record and its saved output's name: a launch of that
+  // rotation plays, one without it turns by the record, and one of another rotation turns by the record too.
+  {
+    YAML::Node rotated = YAML::Clone(saved);
+    rotated["stitching"]["post_stitch_rotate_degrees"] = 1.5;
+    rotated["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = 1.5;
+    rotated["rink"]["stitched_output_generation"] = output_of(1.5);
+    write(rotated);
+    row(see({}, Program()), "[]", "a game of a rotation, played at it");
+    row(see({"stitching.post_stitch_rotate_degrees=0"}, Program()),
+        "masks turns writes [the game's record of the rotation its rink mask was made for is of 1.5 degrees and the "
+        "launch's stitched output is rotated by 0]",
+        "the same game with the rotation taken back");
+    // The record agrees and the saved output's own name does not: the name decides, and says both angles.
+    rotated["rink"]["stitched_output_generation"] = output_of(5.);
+    write(rotated);
+    row(see({}, Panorama()),
+        "turns writes [the saved output is rotated by 5 degrees and the launch's by 1.5]",
+        "a saved output of another rotation than its record's");
+    write(saved);
+  }
+  // A record that is no number ends the reading: the configurator would end the launch on it.
+  {
+    YAML::Node unread = YAML::Clone(saved);
+    unread["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = "sideways";
+    write(unread);
+    const std::string said = see({}, Program());
+    Expect(said.rfind("error: ", 0) == 0, "a record that is no number is the reading's error: " + said);
+    write(saved);
+  }
+
+  // What a launch that turns is asked in the turn's own name, on Program's line.
+  const auto later = [&](const std::vector<std::string>& options, const amd::CalibratingLine& line) {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    if (!launch.ok())
+      return std::optional<std::string>("unresolved: " + launch.status().ToString());
+    const auto seen = asking::SeeCalibration(*launch, line, false);
+    if (!seen.ok())
+      return std::optional<std::string>("unseen: " + std::string(seen.status().message()));
+    return asking::CalibrationOfALaterPart(*launch, line, *seen, false, false);
+  };
+  const std::string hidden = "pipeline.hmplaycropper.show-scoreboard=0";
+  Expect(
+      !later({turn, hidden}, Program()),
+      "a turn with the board off is opened: " + Said(later({turn, hidden}, Program())));
+  Expect(!later({turn}, Panorama()), "the panorama alone at another rotation is opened");
+  {
+    // A board that is drawn at corners: the turn retires them, and the cropper asks for them again at its
+    // first picture. That is the scoreboard's own question, asked of the launch without the corners
+    // (ScoreboardLaunch.h, unit 30d), and nothing of this one.
+    YAML::Node cornered = YAML::Clone(saved);
+    cornered["rink"]["scoreboard"]["perspective_polygon"] =
+        YAML::Load("[[100, 50], [400, 50], [400, 150], [100, 150]]");
+    write(cornered);
+    const auto said = later({turn}, Program());
+    Expect(!said, "a turn of a game whose board is drawn at saved corners is not refused here: " + Said(said));
+    Expect(!later({turn, hidden}, Program()), "the same game with the board switched off by the launch");
+    Expect(!later({}, Program()), "and at the saved rotation, where nothing is retired");
+    write(saved);
+  }
+  {
+    // A replay: refused in the turn's own name, ahead of the refusal of a calibration before a replay.
+    const auto said = later({turn, hidden, "telemetry.reuse.mode=tracks"}, Program());
+    Expect(
+        said &&
+            said->rfind(
+                "turning the stitched output before a recording's replay: the launch's rotation is 1.5 degrees, the "
+                "saved output of game would be dropped for it, and a recording's tracks are of the output the "
+                "recording was made on",
+                0) == 0,
+        "a turn before a replay of tracks: " + Said(said));
+    const auto plain = later({"stitching.rink_mask_frame_time=-2", hidden, "telemetry.reuse.mode=tracks"}, Program());
+    Expect(
+        plain &&
+            plain->rfind(
+                "a launch the application refuses once the game is claimed: Historical telemetry requires completed, "
+                "unchanged stitching calibration (game would be calibrated first: ",
+                0) == 0,
+        "a mask alone before a replay keeps the calibration's refusal: " + Said(plain));
+  }
+
+  // The closed table, in the turn's own name where the launch calibrates nothing; and the rotation's value,
+  // read as the configurator's own reader reads it.
+  const auto named = [&](const std::vector<std::string>& options, bool turns_alone) {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    return launch.ok() ? amd::CalibrationNamesOutsideItsTable(*launch, turns_alone)
+                       : std::optional<std::string>("unresolved: " + launch.status().ToString());
+  };
+  Expect(!named({turn}, true), "a turn names the rotation by the option's first setting");
+  Expect(
+      !named({"pipeline.hmstitcher.post-stitch-rotate-degrees=1.5"}, true),
+      "a turn names the rotation by the option's second setting");
+  // Which of the two stitchers a launch builds: a setting a line that plays may name, and none of the table.
+  const std::string built = "stitching.use_cuda_pano_n=true";
+  Expect(
+      named({turn, built}, true) ==
+          std::string(
+              "turning the stitched output: the launch's options or overlay name stitching.use_cuda_pano_n, and a "
+              "launch that turns the saved output of game names only the settings the calibration's table opens "
+              "(kOpenCalibrationSettings)"),
+      "a turn that names a setting outside the table: " + Said(named({turn, built}, true)));
+  Expect(
+      named({"stitching.stitch_rotate_degrees=1.5"}, false) ==
+          std::string(
+              "calibrating: the launch's options or overlay name stitching.stitch_rotate_degrees, and a launch that "
+              "calibrates game names only the settings its table opens (kOpenCalibrationSettings)"),
+      "another spelling of the rotation on a launch that calibrates: " +
+          Said(named({"stitching.stitch_rotate_degrees=1.5"}, false)));
+  const auto valued = [&](const std::vector<std::string>& options) {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    return launch.ok() ? amd::CalibrationValueDoesNotRead(*launch, Panorama())
+                       : std::optional<std::string>("unresolved: " + launch.status().ToString());
+  };
+  Expect(!valued({turn}), "a rotation that is a number reads: " + Said(valued({turn})));
+  for (const char* unread :
+       {"stitching.post_stitch_rotate_degrees=sideways",
+        "pipeline.hmstitcher.post-stitch-rotate-degrees=sideways",
+        "stitching.post_stitch_rotate_degrees=.inf",
+        "stitching.post_stitch_rotate_degrees.x=1"}) {
+    const auto said = valued({unread});
+    Expect(
+        said && said->rfind("calibrating with a setting that does not read: ", 0) == 0,
+        std::string("a rotation that does not read: ") + unread + ": " + Said(said));
+  }
+  // An option's `null` or `~` at either of the two keys: a rotation that is cleared to the launcher's
+  // resolver, and a text that is no number to the configurator, which keeps an option's value as text and
+  // ends the launch behind the claim. Refused in the configurator's words; nought reads.
+  for (const char* key : {"stitching.post_stitch_rotate_degrees", "pipeline.hmstitcher.post-stitch-rotate-degrees"}) {
+    for (const char* text : {"null", "~"}) {
+      const std::string said = Said(valued({std::string(key) + "=" + text}));
+      Expect(
+          said.rfind("calibrating with a setting that does not read: Invalid " + std::string(key) + ": ", 0) == 0 &&
+              said.find("bad conversion") != std::string::npos,
+          std::string("an option's ") + text + " at " + key + " is no number to the application: " + said);
+    }
+    Expect(
+        !valued({std::string(key) + "=0"}),
+        std::string("an option's nought at ") + key + " reads: " + Said(valued({std::string(key) + "=0"})));
+  }
+  // The whole question of a launch that only turns: its table and its values, then everything a line is asked.
+  {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", {turn}));
+    Expect(launch.ok(), "the turned launch resolves");
+    if (launch.ok()) {
+      const auto opened = asking::OfALaunch(*launch, "CalibratingLaunchNotOpened", [&] {
+        return amd::CalibratingLaunchNotOpened(*launch, Panorama(), configs, false, true);
+      });
+      Expect(!opened, "a launch that only turns is opened: " + Said(opened));
+    }
+    const auto outside = amd::ResolveProgramLaunch(Launch("game", {turn, built}));
+    if (outside.ok()) {
+      const auto refused = amd::CalibratingLaunchNotOpened(*outside, Panorama(), configs, false, true);
+      Expect(
+          refused && refused->rfind("turning the stitched output: the launch's options or overlay name ", 0) == 0,
+          "and refused in the turn's name for a setting outside the table: " + Said(refused));
+      const auto played = amd::CalibratingLaunchNotOpened(*outside, Panorama(), configs, false, false);
+      Expect(!played, "which a line that plays may name: " + Said(played));
+    }
+    // A line that only turns is given the closed table, so it is held to the desktop's constants at the one
+    // value the desktop's source writes, as a line that calibrates is (unit 30e): the mux's batch size at
+    // another value is refused in the constant's sentence, and at its own value the launch is opened. A line
+    // that plays names the mux's settings as any setting outside the calibration's.
+    const auto batched = [&](const char* size, bool turns_alone) {
+      const auto launch =
+          amd::ResolveProgramLaunch(Launch("game", {turn, std::string("pipeline.streammux.batch-size=") + size}));
+      return launch.ok() ? amd::CalibratingLaunchNotOpened(*launch, Panorama(), configs, false, turns_alone)
+                         : std::optional<std::string>("unresolved: " + launch.status().ToString());
+    };
+    Expect(
+        Said(batched("3", true)) ==
+            "a constant of the desktop's lines at another value: the launch's options or overlay name "
+            "pipeline.streammux.batch-size at 3, and a line names it at 2 alone",
+        "a launch that only turns names a constant of the desktop's lines at another value: " +
+            Said(batched("3", true)));
+    Expect(!batched("2", true), "and at its one value it is opened: " + Said(batched("2", true)));
+    const std::string playing = Said(batched("3", false));
+    Expect(
+        playing.find("a constant of the desktop's lines at another value") == std::string::npos,
+        "a line that plays is not held to the mux's constants: " + playing);
+  }
 }
 
 // The builders' rules for the application's parsed settings, by themselves.
@@ -1161,10 +1403,10 @@ void TheSides(const fs::path& configs, const fs::path& root) {
   }
   // A setting of the calibration that the table does not open.
   Expect(
-      Said(asked({"stitching.sync_method=audio"}, Program())) ==
-          "calibrating: the launch's options or overlay name stitching.sync_method, a setting the stitching's "
+      Said(asked({"stitching.mapping_backend=nona"}, Program())) ==
+          "calibrating: the launch's options or overlay name stitching.mapping_backend, a setting the stitching's "
           "calibration of game is made from, and a line that may calibrate names only those its table opens",
-      "a setting the table does not open: " + Said(asked({"stitching.sync_method=audio"}, Program())));
+      "a setting the table does not open: " + Said(asked({"stitching.mapping_backend=nona"}, Program())));
 
   // Program's size is the launcher's own box of it, asked where the cropper is in the graph: on Program's
   // line and not on the panorama's, and not where the line switches the cropper off. The switch reads as
@@ -3024,8 +3266,8 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       return "unseen: " + std::string(seen.status().message());
     return Said(asking::CalibrationOfALaterPart(*launch, line, *seen, writes_or_shows, managed));
   };
-  // The fixture's game switches its scoreboard off, and a launch of the baseline draws one: a line that
-  // solves would leave the game without that, so these rows name the launch's own switch.
+  // The fixture's game switches its scoreboard off, and a launch of the baseline draws one. These rows name
+  // the launch's own switch: until unit 30d a line that solves was refused here for the corners it retires.
   const std::string undrawn = "pipeline.hmplaycropper.show-scoreboard=0";
   row(later({}, Program(), false), "nothing", "a calibrated game into the sink that discards");
   row(later({}, Program({"ENCODE_FILE"}), true), "nothing", "a calibrated game into an archive");
@@ -3242,12 +3484,11 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         "a forced line that names the game's own reference makes its alignment at that width");
     fs::remove(account);
   }
-  // The scoreboard: a launch of Program that makes the alignment retires the corners the game has saved,
-  // the four at nought among them, and one that draws or reads the board would then ask for them.
-  const std::string retired =
-      "selecting the scoreboard's corners: the launch draws or reads a scoreboard, and the "
-      "new alignment of game retires the corners the game has saved (--force-reconfigure)";
-  row(later({}, forced(Program()), false), retired, "a forced launch of a game whose board is switched off");
+  // The scoreboard is no later part's (unit 30d): a launch of Program that makes the alignment retires the
+  // corners the game has saved, the four at nought among them, and what the launch then does at its first
+  // picture is the scoreboard's own question, asked of the launch without those corners
+  // (ScoreboardLaunch.h, which amd_scoreboard_launch_test holds). This question says nothing of a board.
+  row(later({}, forced(Program()), false), "nothing", "a forced launch of a game whose board is switched off");
   row(later({}, forced(Panorama()), false), "nothing", "the panorama alone draws no board");
   row(later({"stitching.rink_mask_frame_time=-2"}, Program(), false), "nothing", "a mask alone retires no corners");
   {
@@ -3255,32 +3496,10 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     drawn["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[100, 50], [400, 50], [400, 150], [100, 150]]");
     drawn["rink"]["stitched_output_generation"] = "an-output";
     write(drawn);
-    row(later({}, forced(Program()), false), retired, "a forced launch of a game whose board is drawn at its corners");
-    row(later({undrawn}, forced(Program()), false), "nothing", "and with the board switched off by the launch");
-    // A scoreboard's settings the launcher's question does not read: its own words.
-    {
-      const auto launch = Edited([](amd::ProgramLaunch& edited) {
-        edited.configuration.values["rink"]["scoreboard"]["camera"]["enabled"] = "maybe";
-      });
-      amd::SeenCalibration solving;
-      solving.solves = solving.masks = true;
-      solving.why = "--force-reconfigure";
-      if (launch) {
-        const auto unselected = hm::program::ProgramScoreboardUnselected(launch->configuration);
-        Expect(!unselected.ok(), "the launcher's question does not read a camera's switch that is a word");
-        row(Said(asking::CalibrationOfALaterPart(*launch, forced(Program()), solving, false, false)),
-            "a Program launch the AMD launcher refuses: " + std::string(unselected.status().message()),
-            "a scoreboard's settings the launcher's question does not read");
-      }
-    }
-    // The corners as the cropper's own setting in the game, the other key the configurator retires.
-    YAML::Node native = YAML::Clone(saved);
-    native["rink"]["scoreboard"].remove("perspective_polygon");
-    native["rink"]["stitched_output_generation"] = "an-output";
-    native["pipeline"]["hmplaycropper"]["scoreboard-perspective-polygon"] = "100,50,400,50,400,150,100,150";
-    write(native);
-    row(later({}, forced(Program()), false), retired, "a forced launch of a game whose corners are the cropper's own");
-    // A game that has no corners: the question a playing line is asked refuses it, and this one says nothing.
+    row(later({}, forced(Program()), false),
+        "nothing",
+        "a forced launch of a game whose board is drawn at its corners");
+    // A game that has no corners.
     YAML::Node unselected = YAML::Clone(saved);
     unselected["rink"]["scoreboard"].remove("perspective_polygon");
     write(unselected);
@@ -6680,6 +6899,7 @@ int main(int argc, char** argv) {
   TheTracker();
   TheLaunchersChecks(settings, saved);
   TheSight(settings, state, home, saved);
+  TheTurn(settings, configs, saved);
   TheSavedOutput(settings, state, saved);
   ThePlansAndThePrompts(settings, saved);
   TheSavedSolveInputs(settings, games / "game", saved);
