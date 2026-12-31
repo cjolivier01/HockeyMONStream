@@ -25,11 +25,12 @@ private folder.
 In the browser the dialog works on the recording, as this one works on the
 open game, and offers no source to choose
 (https://github.com/cjolivier01/HockeyMONWeb/pull/381). Where the recording's
-selected calibration is complete and its saved settings wait for no Play,
-candidates are made from that calibration and take its retained inputs: its
-cameras, its saved leveling and its saved frames. In every other case they are
-made from the selected uploads and the main form, without requiring a previous
-calibration. Opening the dialog on a recording nobody saved stores the
+selected calibration is complete and no saved change of a calibration input
+waits for a Play, candidates are made from that calibration and take its
+retained inputs: its cameras, its saved leveling and its saved frames. In every
+other case they are made from the selected uploads and the main form, without
+requiring a previous calibration. Opening the dialog on a recording nobody
+saved stores the
 displayed controls as its first preset there too, and says so; once a preset
 exists the dialog stays closed over unsaved controls until **Save Preset**.
 Each admitted candidate freezes its inputs; later main-window or Defaults
@@ -46,11 +47,13 @@ first; for a recording without saved settings it saves the displayed ones; and
 the dialog is window-modal, so the main window cannot be edited under it. Only
 where Save Preset cannot save, as for a game another operation owns, does the
 dialog open over unsaved changes, and a choice that was changed and never saved
-then reaches no candidate. A browser candidate takes it from the configuration
-it is made from instead: the recording's selected calibration's, with the
-renderer that calibration's launch recorded, where the dialog works on that
-calibration, or the form's choice when the candidate is made from the current
-recordings. **Use selected in main Program** republishes
+then reaches no candidate. A browser candidate takes the renderer that Add
+froze for it: the saved preset's where the dialog works on the recording's
+selected calibration, which the service writes over the candidate's private
+copy of that calibration's configuration, whatever renderer the calibration's
+own launch recorded, and the main form's choice where the candidate is made
+from the current recordings. A preset changed after Add reaches no candidate
+that was added before. **Use selected in main Program** republishes
 the candidate's maps as they are, without rendering, and leaves the game's own
 renderer setting alone. See `docs/dynamic-one-pass-stitching.md`.
 
@@ -824,8 +827,8 @@ completed game with only root `left.png`/`right.png` does not establish retained
 multi-pair diagnostics; use Add candidate to capture them. The shell wrapper
 copies inputs for a new candidate, not a complete retained-Main workspace.
 `HSTREAM_MATCH_EDITOR_CONTROL_POINTS` sets the positive automatic control-point
-budget (100 when omitted); match the browser source's budget when comparing
-captures. This is independent of the reviewed manual point count.
+budget (100 when omitted); match the budget of the browser's candidate when
+comparing captures. This is independent of the reviewed manual point count.
 
 Capture mode writes each actual `pair-N-camera-M.png` and `review-template.yaml`.
 Its empty match arrays are deliberately not runnable. Review each captured pair
@@ -874,7 +877,7 @@ editor's status line and image errors, the Workflow tab's sentences and stage
 names, what the main window answers to the Stitching experiments button and
 logs for the dialog, and the camera group's tab names, status texts and notes.
 The browser's dialog says them from the contract, each under the rule its
-statement has here: the main dialog
+statement has here and only where the page has that occasion: the main dialog
 (https://github.com/cjolivier01/HockeyMONWeb/pull/367), its Workflow tab
 (https://github.com/cjolivier01/HockeyMONWeb/pull/370), the calibration frames
 window and the match editor
@@ -883,7 +886,12 @@ solve (https://github.com/cjolivier01/HockeyMONWeb/pull/381) and the camera
 group (https://github.com/cjolivier01/HockeyMONWeb/pull/375). A sentence
 reworded here is therefore reworded in the browser once HockeyMONWeb's
 contract is regenerated, and the service compares contracts before it admits
-a run: the native package and the web service are deployed together.
+a run: the native package and the web service are deployed together. Two kinds
+of words are the web service's own, equal to the ones here and written there:
+the names of the Workflow tab's stages (`experiment_workflows.stage_label`,
+sealed into each plan) and the row word Cancelled. A rewording of one of those
+here moves the contract and not what the browser shows, until the service's
+word is changed with it.
 
 `scripts/sync_stream_contract.py` reads each sentence from the statement that
 says it, together with the test written in that statement, and stops when the
@@ -940,7 +948,7 @@ of the frames window or under a view of the match editor, caller of
 `add_image_navigation` or message of a picture stops the generator until a
 form reads it.
 
-The dialog's own runner has one occasion the browser shares. The row that
+The dialog's own runner has one kind of row the browser shares. The row that
 Save & recalibrate or Prepare editable copy makes always runs through that
 runner, alone, and the browser has that solve; what such a row can say is
 carried: the status line from the batch's start to its end, the bar's
@@ -948,9 +956,14 @@ percentage, Preparing saved frames…, Calibrating… and Cancelled in the Statu
 cell, and Calibration failed, the word a run's end keeps for a failure without
 a reason. Such a row has no baseline and follows no frame owner, so the player
 scan's two texts and the failures of a baseline and of a shared frame
-selection are what only a batch of several rows says.
-The browser's batches are workflows, and those texts are not carried; the
-generator holds the rules that keep them from a one-row batch.
+selection are what only a batch of candidates says.
+The browser's batches of candidates are workflows, and those texts are not
+carried; the generator holds the rules that keep them from a one-row batch.
+Since https://github.com/cjolivier01/HockeyMONWeb/pull/381 the browser runs
+such rows as its session's own batch: the one new row, and at a Start batch
+the failed ones again, one after another. That batch can hold several rows,
+each still without a baseline and a frame owner, and the page says the carried
+sentences for it with the table's counts.
 
 Not carried either: what only this application has an occasion for (the local
 experiment store, process ownership and cleanup receipts, the file dialogs,
