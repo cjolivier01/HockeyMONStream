@@ -217,6 +217,19 @@ void TestTheTurnedOutputsSize(const std::filesystem::path& directory) {
   Expect(
       mask.image != nullptr && mask.generation == *named && run.said.empty(),
       "a turned output's mask is checked against the size the output's own name holds");
+  // The name's width and its height are each taken in its place: an output that is wider than it is high,
+  // whose mask is of that width and that height.
+  const auto wide = hm::stitching::stitched_output_generation_id("the test's alignment\n", 7., 64, 32);
+  Expect(wide.ok(), "a wide output's name: " + wide.status().ToString());
+  if (wide.ok()) {
+    Mask(directory, "wide.png", 64, 32);
+    run.masks.push_back({*wide, "wide.png"});
+    run.played = {*wide, "a3", false};
+    mask = reads();
+    Expect(
+        mask.image != nullptr && mask.generation == *wide && run.said.empty(),
+        "a turned output that is wider than high is checked against its own width and height, each in its place");
+  }
   // A name that does not read keeps the launch's size, against which the same mask is of another size.
   run.played = {"small", "a2", false};
   mask = reads();

@@ -374,6 +374,11 @@ void TestTheCount() {
   Expect(
       graph.Left() == "end" && watch->NotComing() == 5 && watch->Dropped() == 11,
       "the batches the stream's end leaves inside are counted");
+  // A second flush: the run keeps what it dropped before each of its flushes.
+  graph.Flush(0);
+  Expect(
+      watch->NotComing() == 0 && watch->Dropped() == 11,
+      "a second flush keeps the pairs dropped before the first: " + std::to_string(watch->Dropped()));
 }
 
 void TestAFlushInATurn() {

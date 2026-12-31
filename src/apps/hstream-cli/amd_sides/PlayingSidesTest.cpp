@@ -755,6 +755,13 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
         Expect(
             pairs_out() == hm::application::amd::run::PicturesOut() && watch->Dropped() == 2,
             what + ": the new source's count begins again, and the run keeps what it dropped");
+        // A bound given to the seek's source is answered less what the stitcher passes over behind the seek
+        // alone: the pairs the run dropped before it were the pairs of the source the seek replaced.
+        Expect(set_uri_playlist_frame_limit(&bin, 100), what + ": the seek's source is bounded at a hundred pairs");
+        Expect(
+            bound() == 100,
+            what + ": the seek's source's bound is answered whole while nothing is passed over behind the seek: " +
+                std::to_string(bound()));
         first_event();
         Expect(turned::OfTheRun() == watch, what + ": the new source's first event makes no second watch");
         // The new source counts with the watch it found: a batch the stitcher passes over behind the seek,
@@ -769,6 +776,10 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
             pairs_out() == hm::application::amd::run::PicturesOut() + 1 && watch->Dropped() == 3,
             what + ": a batch passed over behind the seek counts for the new source: " +
                 std::to_string(pairs_out() - hm::application::amd::run::PicturesOut()));
+        Expect(
+            bound() == 99,
+            what + ": the seek's source's bound is answered less the batch passed over behind the seek alone: " +
+                std::to_string(bound()));
         // The run's last record has the dropped pairs before it.
         const std::string records = Written(STDOUT_FILENO, [] {
           hm::application::amd::run::EndOut();
@@ -4205,6 +4216,32 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "Program of a game with an authorization and no output for it");
     masked("");
     opened(program, "and the same game without it");
+    // A rotation left authorized that set the game's corners aside (unit 30c): the configurator gives them
+    // back when it settles the authorization, behind the claim. The start-up reads the settings as they
+    // stand, without corners: a launch that draws the board is refused for the selector, and one with its
+    // board off goes on.
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n" +
+            std::string(kMaskFrame) +
+            "  scoreboard: {perspective_polygon: null}\n"
+            "  stitched_output_pending_generation: another-output\n"
+            "  stitched_output_pending_completed_scoreboard_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    refused_for(
+        program,
+        selecting,
+        "Program with its board drawn, of a game whose corners a rotation left authorized set aside");
+    opened(
+        program_with("--options=pipeline.hmplaycropper.show-scoreboard=0"),
+        "and the same game with its board off, which the configurator settles");
+    masked("");
     // A calibration a desktop left pending is completed in the launch's own graph, and the start-up hands
     // the request on to what it sees of the calibration: of this game, which has its mask, the line into an
     // archive calibrates under the request alone, and that is a later part's.
@@ -6349,6 +6386,16 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that calibrates "
         "saved names only the settings its table opens (kOpenCalibrationSettings)",
         "a forced line that names a section's switch");
+    // A forced line that also turns the saved output calibrates: it is asked in the calibration's name, and
+    // the turn's own name is for a launch that turns and calibrates nothing.
+    refused_for(
+        with(
+            {"--force-reconfigure",
+             "--options=stitching.post_stitch_rotate_degrees=1.5",
+             "--options=pipeline.hmaudio.enable=0"}),
+        "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that calibrates "
+        "saved names only the settings its table opens (kOpenCalibrationSettings)",
+        "a forced line that turns and names a section's switch");
     opened(with({"--options=pipeline.hmaudio.enable=0"}), "the same option on a line that plays");
     // The table names leaves and closes the values too: a key below one of its keys is no key of it, and
     // each key's value is read as the application reads it before the game is claimed. Three lines that
