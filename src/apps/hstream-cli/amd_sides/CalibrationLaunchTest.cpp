@@ -587,6 +587,21 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
         said && said->rfind("calibrating with a setting that does not read: ", 0) == 0,
         std::string("a rotation that does not read: ") + unread + ": " + Said(said));
   }
+  // An option's `null` or `~` at either of the two keys: a rotation that is cleared to the launcher's
+  // resolver, and a text that is no number to the configurator, which keeps an option's value as text and
+  // ends the launch behind the claim. Refused in the configurator's words; nought reads.
+  for (const char* key : {"stitching.post_stitch_rotate_degrees", "pipeline.hmstitcher.post-stitch-rotate-degrees"}) {
+    for (const char* text : {"null", "~"}) {
+      const std::string said = Said(valued({std::string(key) + "=" + text}));
+      Expect(
+          said.rfind("calibrating with a setting that does not read: Invalid " + std::string(key) + ": ", 0) == 0 &&
+              said.find("bad conversion") != std::string::npos,
+          std::string("an option's ") + text + " at " + key + " is no number to the application: " + said);
+    }
+    Expect(
+        !valued({std::string(key) + "=0"}),
+        std::string("an option's nought at ") + key + " reads: " + Said(valued({std::string(key) + "=0"})));
+  }
   // The whole question of a launch that only turns: its table and its values, then everything a line is asked.
   {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", {turn}));

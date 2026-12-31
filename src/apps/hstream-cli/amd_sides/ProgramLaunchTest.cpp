@@ -1443,8 +1443,7 @@ int main(int argc, char** argv) {
       } else {
         said = seen->state == amd::turned::Authorization::kNone
             ? "none"
-            : std::string(seen->state == amd::turned::Authorization::kLive ? "live" : "left") + " by " + seen->key +
-                (seen->retired_corners ? " with corners" : "");
+            : std::string(seen->state == amd::turned::Authorization::kLive ? "live" : "left") + " by " + seen->key;
       }
       Write(settings, saved);
       return said;
@@ -1459,10 +1458,12 @@ int main(int argc, char** argv) {
     Expect(
         authorized_of(rink) == "left by rink.stitched_output_pending_generation",
         "an authorization that names no process is nobody's: " + authorized_of(rink));
+    // The corners it set aside are no part of that reading: the configurator gives them back when it settles
+    // the authorization, and the start-up reads the settings as they stand.
     rink["stitched_output_pending_completed_scoreboard_polygon"] = YAML::Load("[[1, 2], [3, 4], [5, 6], [7, 8]]");
     Expect(
-        authorized_of(rink) == "left by rink.stitched_output_pending_generation with corners",
-        "the corners it retired are seen: " + authorized_of(rink));
+        authorized_of(rink) == "left by rink.stitched_output_pending_generation",
+        "the corners it set aside change nothing of the reading: " + authorized_of(rink));
     rink.remove("stitched_output_pending_completed_scoreboard_polygon");
     // What the settling ends a launch for, in its words: an authorization without its output, and a key
     // that holds nothing.

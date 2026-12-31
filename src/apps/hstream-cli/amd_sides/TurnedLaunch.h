@@ -68,6 +68,20 @@ struct Angle {
 // is no number, a rotation among the stitcher's own maps that is another angle), in its words.
 absl::StatusOr<Angle> AngleOf(const ProgramLaunch& launch);
 
+// What the application's own reader of the rotation ends a launch with where an option of the line gives
+// one of the rotation's two keys (kRotationOptionSettings) a text that is no number, `null` and `~` among
+// them; nothing where the line's options name neither key, or the key the application reads holds a number.
+// The launcher's resolver, which AngleOf asks, takes those two words for a rotation that is cleared: no
+// rotation at the canonical key, and at the stitcher's own key the canonical one's.
+// The application keeps an option's value as the text it is (Configurator::apply_config_options), and its
+// reader of the rotation takes a text that is no number for an error: its mapping where an option names the
+// canonical key alone (Configurator::map_common_config_keys), and behind it the reader of the stitcher's own
+// key (configurator_internal::effective_stitch_output_rotation), which a line's option at that key leaves
+// the only one read. The launch ends behind its claim. "Invalid KEY: ..." with the conversion's own words,
+// as that reader says it, for the key the application converts: the stitcher's where an option names it,
+// else the canonical one.
+std::optional<std::string> RotationOptionIsNoNumber(const ProgramLaunch& launch);
+
 // Why a launch is not opened for an angle that six digits do not hold, as the words of a refusal; nothing
 // where they hold it. The application's stitcher is given the six digits and names the output it makes by
 // them, where the launch's settings name the output of the angle itself: what an NVIDIA launch makes of
@@ -96,7 +110,10 @@ struct Seen {
   // The rotation of the saved output, where the saved settings name one in a form that reads.
   std::optional<double> saved;
   // The saved output is of another rotation, and a rotation of the running game that is authorized keeps it:
-  // the configurator leaves the output of a rotation in progress to the process that authorized it.
+  // the configurator leaves the output of a rotation in progress to the process that authorized it. Its
+  // mask is that output's and not the launch's: a line that makes a mask then needs one, which the start-up
+  // counts among the masks the launch makes (CalibrationLaunch.h, SeeCalibration), so that such a launch
+  // is one that writes its game and is refused for the rotation in progress.
   bool kept_for_a_rotation_in_progress = false;
 
   bool Drops() const {
@@ -115,9 +132,11 @@ struct Seen {
 // launch's angle is AngleOf's; the record and the game's own rotation are read as its get_optional_double
 // reads them (absent or null is none; anything else has to convert to a number); the saved output's
 // rotation is hm::stitching::stitched_output_generation_rotation over the name's own Hugin generation,
-// stepped over by its length, as its saved_mask_output_rotation reads it; a rotation in progress is
-// hm::stitching::live_stitched_output_authorization_is_active. amd_turned_launch_test holds every row to the
-// configurator's own function on the same game.
+// stepped over by its length, as its saved_mask_output_rotation reads it; a rotation in progress is an
+// authorization whose process runs, read as SeeAuthorization reads the saved settings: the configurator's
+// load settles what nobody holds before its rule asks, a pending generation with no authorization beside it
+// among that, so such a game's output is dropped by its name. amd_turned_launch_test holds every row to
+// the configurator's own function on the same game.
 //
 // An error where the launch's angle does not resolve, where the record or the game's own rotation is no
 // number, or where the saved authorization does not read: the configurator ends such a launch.
@@ -141,12 +160,9 @@ enum class Authorization {
 // What the start-up sees of it.
 struct SeenAuthorization {
   Authorization state = Authorization::kNone;
-  // The first key the saved settings hold of it, for a refusal's words; empty for none.
+  // The key the saved settings hold of it (`rink.stitched_output_pending_generation`: settings that name an
+  // authorization without it do not read), for a refusal's words; empty for none.
   std::string key;
-  // The settings hold corners the authorization retired
-  // (`rink.stitched_output_pending_completed_scoreboard_polygon`), which the configurator puts back when it
-  // settles an authorization nobody holds: the launch then has corners its settings did not show.
-  bool retired_corners = false;
 };
 
 // Reads it as the configurator's settling reads the saved settings

@@ -280,9 +280,12 @@ std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& laun
         return unread(std::string(key) + " is no switch: it reads as 0, 1 or a boolean");
     }
     // The rotation, by the two keys its option writes: the launcher's resolver reads each value as the
-    // configurator's own reader does, one finite number.
+    // configurator's own reader does, one finite number, but for an option's text that is one of YAML's
+    // nulls, which is nothing to the resolver and a text that is no number to the configurator.
     if (const auto rotation = hm::program::ResolveCalibrationRotation(launch.configuration); !rotation.ok())
       return unread(std::string(rotation.status().message()));
+    if (const auto text = turned::RotationOptionIsNoNumber(launch))
+      return unread(*text);
   } catch (const std::exception& error) {
     return unread(error.what());
   }
@@ -904,6 +907,15 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
       else if (seen.why.empty())
         seen.why = why;
     }
+    // A saved output of another rotation that a rotation in progress keeps: the configurator leaves it, and
+    // its mask with it, to the process that authorized it. That mask is not the launch's output's: the
+    // configurator's mask preflight compares the saved output's whole name with the launch's, so a line that
+    // makes a mask is asked for one, and its claim marks the saved state's mask pending before the pass.
+    // The launch makes a mask, then, and writes its game: it is refused for the rotation in progress.
+    if (turn->kept_for_a_rotation_in_progress && makes_mask && !seen.solves && !seen.masks)
+      mask(
+          "the saved output is rotated by " + turned::Degrees(turn->saved.value()) +
+          " degrees, kept for a rotation in progress, and the launch's by " + turned::Degrees(turn->angle.configured));
     // A mask of a selected time is made in passes of their own, and so is the alignment before it.
     const bool passes = seen.masks && *time != "auto";
     seen.in_its_own_graph = seen.solves || seen.masks ? !passes : completion_asked;

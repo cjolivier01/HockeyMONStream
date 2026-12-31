@@ -224,7 +224,9 @@ struct CalibratingLine {
 //     configurator's own reader does (Configurator's effective_stitch_output_rotation: one finite number,
 //     nothing for a null) and takes the stitcher's key before the canonical one in a layer, as the
 //     configurator's mapping does; amd_turned_launch_test holds the angle to the configurator's own on the
-//     same game.
+//     same game. One text the two read apart: an option's `null` or `~`, a null to the resolver and a text
+//     that is no number to the configurator, which keeps an option's value as text: refused in the
+//     configurator's words (turned::RotationOptionIsNoNumber).
 std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& launch, const CalibratingLine& line);
 
 // One pipeline the application makes for a launch: what it is, and the `pipeline` of the launch's document

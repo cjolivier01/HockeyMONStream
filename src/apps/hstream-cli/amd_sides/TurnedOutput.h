@@ -22,7 +22,8 @@
 // reads three things and no picture:
 //   - the epochs the stitcher is given, at the property's own notification, which runs on the thread that
 //     sets the property and takes the watch's lock for a moment. In a run that replays a recording it sets
-//     the property itself there, once, to give back the epoch the stitcher had (Parts::replays_at);
+//     the property itself there, to give back the epoch the stitcher had (Parts::replays_at): for the epoch
+//     that ends the run, and for every other epoch behind it until the pipeline stops;
 //   - each frame that leaves the stitcher, at its pad `src`, on the stitcher's worker: the output the
 //     frame names and the authorization it was turned under
 //     (stitching::find_stitched_output_generation_meta);
@@ -70,14 +71,16 @@ class TurnedOutput {
     // with the watch's lock held. None: no batch is ever counted.
     std::function<uint64_t()> not_handed_on;
     // The run replays a recording, whose detections and tracks are of the output it was recorded from, the
-    // one the launch plays: the angle the launch's stitcher applies (hm::gst::HmStitcherRotationGiven of
-    // its typed rotation). An epoch of another angle is not that run's to take. The application has set it
-    // on the stitcher by then and asks no side first, so the watch, in the property's own notification and
-    // so before that set returns, gives the stitcher back the epoch it had (the one before, or the launch's
-    // angle under no authorization where it had none): the stitcher's worker reads its epoch at each pair,
-    // and from its next pair on finds no other output to make a mask for. Then the watch ends the run by
-    // name, as an error of the stitcher's, said from another thread than the one that set the epoch, and
-    // follows no epoch from then on: the run is ending. None: the run replays nothing.
+    // one the launch plays: the angle the launch gave its stitcher (hm::gst::HmStitcherRotationGiven of the
+    // rotation its configuration holds; the element's own typed rotation is written over by an epoch's
+    // set). An epoch of another angle is not that run's to take. The application has set it on the stitcher
+    // by then and asks no side first, so the watch, in the property's own notification and so before that
+    // set returns, gives the stitcher back the epoch it had (the one before, or the launch's angle under no
+    // authorization where it had none): the stitcher's worker reads its epoch at each pair, and from its
+    // next pair on finds no other output to make a mask for. Then the watch ends the run by name, as an
+    // error of the stitcher's, said from another thread than the one that set the epoch, and follows no
+    // epoch from then on: the run is ending. An epoch that comes behind that one, while the run ends, is
+    // given back the same way, and the run's end is not said again. None: the run replays nothing.
     std::optional<double> replays_at;
     // Said on the stitcher's worker, with no lock held, when a frame names another output than the frame
     // before it, the run's first frame included: the output the run is on from that frame.

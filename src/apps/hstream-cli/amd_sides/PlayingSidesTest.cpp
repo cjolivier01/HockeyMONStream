@@ -69,6 +69,7 @@
 #include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScanTestDetector.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
+#include "src/apps/hstream-cli/amd_sides/TurnedLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/TurnedOutput.h"
 #include "src/apps/hstream-cli/amd_sides/TurnedTestStitcher.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
@@ -831,7 +832,9 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
       auto* stand = reinterpret_cast<turned_test::Stand*>(
           gst_object_ref_sink(g_object_new(turned_test::stand_get_type(), nullptr)));
       GstElement* stitcher = GST_ELEMENT(stand);
-      // The launch's angle is a tenth of a degree: the bin gives the element that float, widened.
+      // The launch's angle is a tenth of a degree: the pipeline's configuration holds that float, and the
+      // bin gives the element the float, widened.
+      context->config.hmsticher_config.post_stitch_rotate_degrees = 0.1f;
       const double typed = static_cast<double>(0.1f);
       g_object_set(stitcher, "post-stitch-rotate-degrees", typed, nullptr);
       GstBus* bus = gst_bus_new();
@@ -917,6 +920,89 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
       gst_element_set_bus(stitcher, nullptr);
       gst_object_unref(bus);
       gst_object_unref(taker);
+      gst_object_unref(stitcher);
+      application.stage_contexts[0].clear();
+    }
+    // A run that replays whose stitcher was given an epoch of another angle BEFORE its source's first event,
+    // a command that waited while the graph was made: the watch begins behind that epoch. The angle the
+    // recording is replayed at is the one the launch gave its stitcher, not the element's typed rotation,
+    // which the epoch's set has written over: the watch gives the launch's angle back and ends the run by
+    // name, as for a turn it saw.
+    {
+      namespace turned = hm::application::amd::turned;
+      using turned_test::Epoch;
+      const std::string what = "a graph that replays, turned before its watch begins";
+      set_render_playback_realtime(FALSE, FALSE);
+      const fs::path directory = games / "turned-before-the-watch";
+      fs::create_directories(directory);
+      YAML::Node configuration = hm::recording::testing::Configuration();
+      hm::recording::testing::Fixture(directory / "recording.db", configuration);
+      const auto replay = hm::recording::TelemetryReplay::Open(
+          {{hm::recording::ReplayMode::kTracks, "recording.db", "run"},
+           directory,
+           "game",
+           configuration,
+           1000000000,
+           {}});
+      Expect(replay.ok(), what + ": the fixture's recording opens: " + replay.status().ToString());
+      const auto context = Context(games, "refused", chapters);
+      if (replay.ok())
+        context->telemetry_replay = *replay;
+      application.stage_contexts[0] = {context};
+      auto* stand = reinterpret_cast<turned_test::Stand*>(
+          gst_object_ref_sink(g_object_new(turned_test::stand_get_type(), nullptr)));
+      GstElement* stitcher = GST_ELEMENT(stand);
+      context->config.hmsticher_config.post_stitch_rotate_degrees = 0.1f;
+      g_object_set(stitcher, "post-stitch-rotate-degrees", static_cast<double>(0.1f), nullptr);
+      GstBus* bus = gst_bus_new();
+      gst_element_set_bus(stitcher, bus);
+      Expect(
+          gst_element_set_state(stitcher, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS,
+          what + ": the stand-in plays");
+      context->pipeline.hmstitcher_bin.elem_hmstitcher = stitcher;
+      NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+      SilentButForTheMux(what, [&] {
+        Expect(create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
+      });
+      GstElement* pipeline = gst_pipeline_new(nullptr);
+      Expect(gst_bin_add(GST_BIN(pipeline), hm::sources::Element(&bin)), what + ": the pipeline takes the source");
+      const auto has = [&] {
+        gchar* text = nullptr;
+        g_object_get(stitcher, "stitched-output-epoch", &text, nullptr);
+        const std::string value = text ? text : "";
+        g_free(text);
+        return value;
+      };
+      // No event has left the source: nothing watches the stitcher, and the turn's epoch stands.
+      Expect(!turned::OfTheRun(), what + ": nothing watches the stitcher before the source's first event");
+      g_object_set(stitcher, "stitched-output-epoch", Epoch(5, "turn").c_str(), nullptr);
+      Expect(has() == Epoch(5, "turn"), what + ": the stitcher has the turn's epoch: " + has());
+      GstPad* pad = gst_element_get_static_pad(hm::sources::Element(&bin), "src");
+      gst_pad_set_active(pad, TRUE);
+      gst_pad_push_event(pad, gst_event_new_stream_start("stand-in"));
+      gst_pad_set_active(pad, FALSE);
+      gst_object_unref(pad);
+      const auto watch = turned::OfTheRun();
+      Expect(watch != nullptr, what + ": the source's first event begins the watch");
+      Expect(has() == Epoch(0.1, ""), what + ": the watch gives the launch's angle back: " + has());
+      Expect(watch && !watch->Pending(), what + ": and no turn is pending");
+      GstMessage* message = gst_bus_timed_pop_filtered(bus, 10 * GST_SECOND, GST_MESSAGE_ERROR);
+      Expect(message != nullptr, what + ": the run is ended with the stitcher's error");
+      if (message) {
+        GError* error = nullptr;
+        gst_message_parse_error(message, &error, nullptr);
+        Expect(
+            error && std::string(error->message) == turned::TurnedOutput::kTurnedUnderAReplay,
+            what + ": in the launcher's words: " + (error ? error->message : "no error"));
+        g_clear_error(&error);
+        gst_message_unref(message);
+      }
+      Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
+      gst_object_unref(pipeline);
+      context->pipeline.hmstitcher_bin.elem_hmstitcher = nullptr;
+      gst_element_set_state(stitcher, GST_STATE_NULL);
+      gst_element_set_bus(stitcher, nullptr);
+      gst_object_unref(bus);
       gst_object_unref(stitcher);
       application.stage_contexts[0].clear();
     }
@@ -4576,6 +4662,121 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "Program of a game with an authorization and no output for it");
     masked("");
     opened(program, "and the same game without it");
+    // A saved output of another rotation that a rotation in progress keeps (unit 30c). The configurator
+    // leaves that output and its mask to the process that authorized the rotation; a line that makes a rink
+    // mask needs its own output's, so it is a launch that writes its game and is refused for the rotation
+    // in progress: Program's line, and the panorama's with its mask. The panorama's line alone writes
+    // nothing and goes on. With that process gone the output is nobody's, and the launch turns it.
+    {
+      const auto owner = hm::stitching::current_live_stitched_output_owner_process();
+      Expect(owner.ok(), "the test's process has an identity an authorization can name");
+      const auto kept_output = [&](bool live) {
+        masked("");
+        YAML::Node saved = YAML::LoadFile((game / "_hockeymon" / "config.yaml").string());
+        saved["rink"]["stitched_output_generation"] = turned_test::OutputOf(5);
+        saved["rink"]["stitched_output_pending_generation"] = turned_test::OutputOf(7);
+        saved["rink"]["stitched_output_pending_authorization_id"] = "kept";
+        saved["rink"]["stitched_output_pending_owner_process"] =
+            live && owner.ok() ? *owner : std::string("1:1:another-boot");
+        std::ofstream(game / "_hockeymon" / "config.yaml") << YAML::Dump(saved) << "\n";
+      };
+      const std::vector<std::string> masked_panorama{
+          "p",
+          "-g",
+          "saved",
+          "--enable-sources=URI-MULTIPLE",
+          "--enable-sinks=FAKE",
+          "--stitching-calibration-only",
+          "--stitching-calibration-with-ice-mask"};
+      const std::vector<std::string> panorama{
+          "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"};
+      const std::string in_progress =
+          "a rotation of the stitched output that is in progress: the saved settings of saved hold "
+          "rink.stitched_output_pending_generation, an authorization whose process runs, and this launch would "
+          "replace the output it is of";
+      kept_output(true);
+      const std::string listed = Listing(game);
+      refused_for(program, in_progress, "Program of a game whose saved output a rotation in progress keeps");
+      refused_for(masked_panorama, in_progress, "the panorama with its mask of that game");
+      opened(panorama, "the panorama alone of that game, which writes nothing");
+      Expect(Listing(game) == listed, "each leaves that game as it was");
+      kept_output(false);
+      refused_for(
+          program,
+          "selecting the scoreboard's corners behind a turn: the launch's rotation is 0 degrees, the scoreboard "
+          "corners of saved would be retired with the saved output, and the launch draws or reads a scoreboard and "
+          "would ask for them again at its first picture",
+          "Program of the same game with the rotation's process gone: the launch turns it");
+      opened(masked_panorama, "the panorama with its mask, the rotation's process gone");
+      opened(panorama, "the panorama alone, the rotation's process gone");
+    }
+    // A benchmark of a game whose record is of another rotation than the launch's (unit 30c), at no rotation
+    // of its own. The detection benchmark's configurator would drop the game's mask, still and corners for a
+    // measurement. The stitching benchmark's would drop nothing, and the benchmark would play the saved maps
+    // at the launch's angle, which the one application does not measure yet: each is refused in its own words.
+    {
+      const std::vector<std::string> detection{
+          "p",
+          "--benchmark-detection",
+          "-g",
+          "saved",
+          "--enable-sources=URI-MULTIPLE",
+          "--enable-sinks=FAKE",
+          "--time-limit=86400"};
+      const std::vector<std::string> stitching{
+          "p",
+          "-g",
+          "saved",
+          "--enable-sources=URI-MULTIPLE",
+          "--enable-sinks=FAKE",
+          "--benchmark-stitching-only",
+          "-t=1"};
+      const std::string why =
+          "saved (the game's record of the rotation its rink mask was made for is of 1.5 degrees and the launch's "
+          "stitched output is rotated by 0)";
+      masked("stitching: {generated_field_mask_post_stitch_rotate_degrees: 1.5}\n");
+      const std::string listed = Listing(game);
+      refused_for(
+          detection,
+          "the detection benchmark of a game whose saved output it would turn: " + why +
+              ": the benchmark plays a saved calibration and leaves its game as it is",
+          "the detection benchmark, at no rotation, of a game whose record is of a rotation");
+      refused_for(
+          stitching,
+          "the stitching benchmark of a game whose record or saved output is of another rotation than the launch's: " +
+              why + ": the one application does not measure such a game yet",
+          "the stitching benchmark, at no rotation, of a game whose record is of a rotation");
+      Expect(Listing(game) == listed, "a benchmark that is refused for a rotation leaves the game as it was");
+      masked("");
+      opened(detection, "the detection benchmark of the same game without that record");
+      opened(stitching, "the stitching benchmark of the same game without that record");
+    }
+    // An option's text at one of the rotation's two keys that is no number to the application, `null` or `~`
+    // (unit 30c): the launcher's resolver reads the two words as no rotation named, and the application keeps
+    // an option's value as the text it is and ends the launch behind the claim. Refused before it, in the
+    // application's reader's words, on a line that plays.
+    {
+      // The conversion's words, of a copy of a node as the application's merged layers hold an option's.
+      std::string conversion;
+      try {
+        (void)YAML::Clone(YAML::Node(std::string("null"))).as<double>();
+      } catch (const std::exception& error) {
+        conversion = error.what();
+      }
+      Expect(conversion.find("bad conversion") != std::string::npos, "a text that is no number: " + conversion);
+      const std::string listed = Listing(game);
+      for (const char* key : hm::application::amd::turned::kRotationOptionSettings) {
+        for (const char* text : {"null", "~"})
+          refused_for(
+              program_with(std::string("--options=") + key + "=" + text),
+              std::string("a launch the application refuses once the game is claimed: Invalid ") + key + ": " +
+                  conversion,
+              std::string("Program with the option ") + key + "=" + text);
+        opened(
+            program_with(std::string("--options=") + key + "=0"), std::string("Program with the option ") + key + "=0");
+      }
+      Expect(Listing(game) == listed, "an option's text that is no number leaves the game as it was");
+    }
     // A rotation left authorized that set the game's corners aside (unit 30c): the configurator gives them
     // back when it settles the authorization, behind the claim. The start-up reads the settings as they
     // stand, without corners: a launch that draws the board is refused for the selector, and one with its

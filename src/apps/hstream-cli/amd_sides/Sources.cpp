@@ -147,8 +147,13 @@ struct Kept {
   std::shared_ptr<StitcherPairs> stitcher;
   std::shared_ptr<TurnedOutput> turned;
   // The run replays a recording, whose detections and tracks are of the output the launch plays: the watch
-  // ends such a run at an epoch of another angle.
+  // ends such a run at an epoch of another angle. The angle that output is of is the one the launch gave
+  // its stitcher: the rotation the pipeline's configuration holds, as a float, at the six digits the bin
+  // writes it with (apps-common/HmStitcherRotation.h). It is not read from the stitcher's element, whose
+  // typed rotation an epoch's set writes over: a watch that begins behind an epoch would take the turn's
+  // angle for the recording's.
   bool replays = false;
+  double replays_at = 0;
   // For a player scan's graph (unit 31f): where its detector's bin is, the context's own, which holds the
   // bin once the graph is built; and the count the scan began at that bin's two pads (GatedPairs.h), from
   // the source's first event on.
@@ -226,12 +231,14 @@ GstPadProbeReturn WatchTheStitcher(GstPad*, GstPadProbeInfo*, gpointer data) {
   const auto* bin = static_cast<const NvDsSrcParentBin*>(data);
   const HmStitcherBin* where = nullptr;
   bool replays = false;
+  double replays_at = 0;
   {
     std::lock_guard lock(kept_mutex);
     const auto found = kept.find(bin);
     if (found != kept.end() && !found->second.stitcher) {
       where = found->second.stitcher_bin;
       replays = found->second.replays;
+      replays_at = found->second.replays_at;
     }
   }
   // Made with no lock held: each adds its probes. A graph without a stitcher's element has none to watch.
@@ -241,14 +248,9 @@ GstPadProbeReturn WatchTheStitcher(GstPad*, GstPadProbeInfo*, gpointer data) {
   if (count) {
     TurnedOutput::Parts parts;
     parts.not_handed_on = [count] { return count->NotHandedOn(); };
-    if (replays) {
-      // The output the recording is replayed on: the angle the launch's stitcher applies. The element's typed
-      // rotation is the launch's angle as a float; its stitcher is given that float's six digits, and names
-      // its output by them (apps-common/HmStitcherRotation.h).
-      gdouble degrees = 0;
-      g_object_get(element, "post-stitch-rotate-degrees", &degrees, nullptr);
-      parts.replays_at = hm::gst::HmStitcherRotationGiven(degrees);
-    }
+    // The output the recording is replayed on: the angle the launch gave its stitcher.
+    if (replays)
+      parts.replays_at = replays_at;
     // A frame of another output than the one before it: the preview's Rink layer follows it.
     parts.played = [](const hm::application::amd::turned::Output&) { hm::application::amd::PreviewOutputTurned(); };
     turned = TurnedOutput::Watch(element, std::move(parts));
@@ -673,6 +675,7 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
       record.turned = std::move(turned);
     }
     record.replays = static_cast<bool>(context->telemetry_replay);
+    record.replays_at = hm::gst::HmStitcherRotationGiven(context->config.hmsticher_config.post_stitch_rotate_degrees);
     watched = static_cast<bool>(record.stitcher);
   }
   // What a pipeline before this one left ends here, with no lock held: the watch, then the count, each
@@ -756,6 +759,7 @@ void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
       stays.stitcher = std::move(found->second.stitcher);
       stays.turned = std::move(found->second.turned);
       stays.replays = found->second.replays;
+      stays.replays_at = found->second.replays_at;
       found->second = std::move(stays);
     } else {
       unwatched = std::move(found->second.stitcher);

@@ -444,14 +444,27 @@ void TestAReplay() {
     graph.Drop(kLaunch, 2);
     Expect(watch->NotComing() == 0 && watch->Dropped() == 0, "and its authorization counts no batch");
     Expect(graph.Push(kLaunch) == "frame", "nor starts the tracker's stream again");
-    // The run is ending: an epoch behind that one is not followed, the stitcher is given nothing more and
-    // nothing is said a second time.
+    // The run is ending, and until its pipeline stops the stitcher's worker reads its epoch at every pair:
+    // an epoch behind the one that ended the run is given back too. It is not followed, and nothing is said
+    // a second time.
     graph.stand->asked = 0;
     graph.Give(Epoch(7, "a2"));
     Expect(
-        graph.stand->asked == 1 && graph.Has() == Epoch(7, "a2") && !watch->Pending(),
-        "an epoch behind the run's end is not followed: " + graph.Has());
+        graph.stand->asked == 2 && graph.Has() == Epoch(2, "") && !watch->Pending(),
+        "an epoch behind the one that ended the run is given back too: " + graph.Has());
     Expect(graph.Errors(200 * GST_MSECOND).empty(), "and ends nothing a second time");
+    // So is the same epoch sent once more, and one more of another angle.
+    graph.stand->asked = 0;
+    graph.Give(Epoch(7, "a2"));
+    graph.Give(Epoch(9, "a3"));
+    Expect(
+        graph.stand->asked == 4 && graph.Has() == Epoch(2, "") && !watch->Pending(),
+        "each epoch behind the run's end is given back: " + graph.Has());
+    // The recording's own angle, sent while the run ends, is what the stitcher was given back: nothing is set.
+    graph.stand->asked = 0;
+    graph.Give(Epoch(2, ""));
+    Expect(graph.stand->asked == 1 && graph.Has() == Epoch(2, ""), "the epoch it was given back, sent again, stays");
+    Expect(graph.Errors(200 * GST_MSECOND).empty(), "and no epoch behind the run's end ends anything");
   }
   {
     // A stitcher that was given no epoch before the turn has the launch's angle under no authorization again.
@@ -507,6 +520,12 @@ void TestAReplay() {
     Expect(graph.stand->asked == 2, "the watch asks the stitcher once: " + std::to_string(graph.stand->asked));
     Expect(graph.Has() == Epoch(5, "a1"), "the stitcher kept the turn's epoch");
     Expect(graph.Errors() == once, "and the run is ended once");
+    // The epoch it kept, sent again while the run ends, is not asked back a second time in a row.
+    graph.stand->asked = 0;
+    graph.Give(Epoch(5, "a1"));
+    Expect(
+        graph.stand->asked == 1 && graph.Has() == Epoch(5, "a1"),
+        "an epoch the stitcher kept against the watch is not asked back without end");
   }
   // A run that replays nothing is never ended for a turn, and its stitcher keeps the epoch it was given.
   Graph plain;
@@ -568,6 +587,21 @@ void TestTheWatchsLife() {
     Expect(
         second && second->Pending() && second->NotComing() == 0,
         "a second watch begins with the epoch the stitcher has");
+  }
+  // Its notification too: behind a watch of a run that replays that has ended, an epoch of another angle
+  // stays with the stitcher, given back by nobody, and nothing is said.
+  {
+    Graph graph;
+    TurnedOutput::Parts parts = graph.Parts();
+    parts.replays_at = 2;
+    auto watch = TurnedOutput::Watch(GST_ELEMENT(graph.stand), std::move(parts));
+    watch.reset();
+    graph.stand->asked = 0;
+    graph.Give(Epoch(5, "a1"));
+    Expect(
+        graph.stand->asked == 1 && graph.Has() == Epoch(5, "a1"),
+        "behind an ended watch of a run that replays an epoch is not given back: " + graph.Has());
+    Expect(graph.Errors(200 * GST_MSECOND).empty(), "and ends nothing");
   }
   // An element that goes while it is watched: the watch keeps it until the watch ends.
   {

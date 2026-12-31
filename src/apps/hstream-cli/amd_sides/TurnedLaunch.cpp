@@ -29,7 +29,6 @@ constexpr double kRotationEpsilon = 1e-6;
 // The two keys of an authorization, and the corners it retired.
 constexpr char kPendingGeneration[] = "stitched_output_pending_generation";
 constexpr char kPendingAuthorization[] = "stitched_output_pending_authorization_id";
-constexpr char kRetiredCorners[] = "stitched_output_pending_completed_scoreboard_polygon";
 
 bool IsDigit(char character) {
   return character >= '0' && character <= '9';
@@ -137,6 +136,32 @@ absl::StatusOr<Angle> AngleOf(const ProgramLaunch& launch) {
   }
 }
 
+std::optional<std::string> RotationOptionIsNoNumber(const ProgramLaunch& launch) {
+  // The stitcher's own key before the canonical one. Where an option names it, the application's mapping
+  // leaves the canonical key as it is, a stitcher's key winning over its canonical one in a layer, and the
+  // application's reader converts the stitcher's alone: the first of the two an option names decides.
+  for (const char* key : {kRotationOptionSettings[1], kRotationOptionSettings[0]}) {
+    if (!launch.option_keys.count(key))
+      continue;
+    // An option's value is text in the launch's layers as in the application's. The launcher's resolver
+    // takes `null` and `~` there for a rotation that is cleared (program/CalibrationGraphSettings.cpp) and
+    // refuses any other text that is no number itself; the application's reader converts the text, and says
+    // so where it cannot. It converts a copy of the option's node, as its layers are merged, and the
+    // conversion's words name where in a document such a copy stands: the text is converted as a copy here.
+    try {
+      const auto value = hm::get_node(launch.configuration.values, key);
+      if (value && value->IsDefined() && value->IsScalar())
+        (void)YAML::Clone(YAML::Node(value->Scalar())).as<double>();
+    } catch (const YAML::Exception& error) {
+      return "Invalid " + std::string(key) + ": " + error.what();
+    } catch (const std::exception&) {
+      // A document that does not let the key be read is the resolver's to refuse, which AngleOf asks.
+    }
+    return std::nullopt;
+  }
+  return std::nullopt;
+}
+
 std::optional<std::string> AngleNotNamed(const Angle& angle) {
   if (angle.Named())
     return std::nullopt;
@@ -175,12 +200,14 @@ absl::StatusOr<Seen> SeeTurn(const ProgramLaunch& launch) {
       return seen;
     }
     // The name's half: a saved output of either of the launch's two angles is the launch's, each compared
-    // exactly, and a rotation in progress owns its output.
+    // exactly, and a rotation in progress owns its output: an authorization whose process runs. What nobody
+    // holds, a pending generation with no authorization among it, the configurator's load has settled by
+    // the time its rule asks.
     if (seen.saved && *seen.saved != desired && *seen.saved != seen.angle.given) {
-      const auto live = hm::stitching::live_stitched_output_authorization_is_active(launch.saved);
-      if (!live.ok())
-        return live.status();
-      if (*live)
+      const auto held = SeeAuthorization(launch);
+      if (!held.ok())
+        return held.status();
+      if (held->state == Authorization::kLive)
         seen.kept_for_a_rotation_in_progress = true;
       else
         seen.turn = Turn::kDropsByName;
@@ -206,9 +233,9 @@ absl::StatusOr<SeenAuthorization> SeeAuthorization(const ProgramLaunch& launch) 
     const bool has_generation = generation.IsDefined(), has_authorization = authorization.IsDefined();
     if (!has_generation && !has_authorization)
       return seen;
-    seen.key = std::string("rink.") + (has_generation ? kPendingGeneration : kPendingAuthorization);
     if (!has_generation || !generation.IsScalar() || generation.Scalar().empty())
       return absl::InvalidArgumentError("Pending stitched-output generation must be a nonempty scalar");
+    seen.key = std::string("rink.") + kPendingGeneration;
     if (has_authorization && (!authorization.IsScalar() || authorization.Scalar().empty()))
       return absl::InvalidArgumentError("Pending stitched-output authorization ID must be a nonempty scalar");
     // A generation without an authorization is nobody's: the settling asks about a process only where the
@@ -221,7 +248,6 @@ absl::StatusOr<SeenAuthorization> SeeAuthorization(const ProgramLaunch& launch) 
       active = *live;
     }
     seen.state = active ? Authorization::kLive : Authorization::kLeft;
-    seen.retired_corners = rink[kRetiredCorners].IsDefined();
   } catch (const std::exception& error) {
     return absl::InvalidArgumentError(
         std::string("Unable to reconcile inactive live stitched-output authorization: ") + error.what());

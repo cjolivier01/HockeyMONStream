@@ -289,13 +289,20 @@
 //    - a recording's replay on a launch that turns, whose recording is of the output the launch leaves;
 //    - a scoreboard that is drawn or read at corners of the stitched output, which the turn retires: the
 //      cropper would ask for them at its first picture, and the selector is a later part's (30d);
-//    - a benchmark, which plays a saved calibration and leaves its game as it is.
+//    - the detection benchmark, which plays a saved calibration and whose configurator would drop the
+//      game's mask, still and corners for a measurement; and the stitching benchmark of such a game, whose
+//      configurator would drop nothing: it would play the saved maps at the launch's angle, which no launch
+//      of the one application has measured and the AMD launcher's benchmark does.
 //    A rotation that was authorized while the game played, and neither published nor taken back, is read
 //    as the configurator's settling reads the saved settings (SeeAuthorization). One nobody holds, its
 //    process gone, is settled by the configurator when it loads the game, which gives back the corners the
 //    authorization retired and takes the authorization out: such a game is opened. One whose process runs
 //    is a desktop's that is turning the game now: a launch that would write that game is refused by name
-//    (RotationInProgress). Settings the settling would end the launch for are refused in its words.
+//    (RotationInProgress). A line that makes a rink mask is such a launch where the saved output is of
+//    another rotation and that rotation in progress keeps it: the mask the launch needs is its own
+//    output's. Settings the settling would end the launch for are refused in its words. And an option's
+//    text at one of the rotation's two keys that is no number to the application (`null`, `~`), which the
+//    launcher's resolver reads as no rotation named, is refused in the application's reader's words.
 // docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 30c, 31b, 31c, 31e and 31f.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
@@ -949,6 +956,11 @@ std::optional<std::string> Playback(
       return "a launch the AMD launcher refuses: " + std::string(angle.status().message());
     if (const auto unnamed = hm::application::amd::turned::AngleNotNamed(*angle))
       return *unnamed;
+    // An option's text at one of the rotation's two keys that is no number to the application, `null` or
+    // `~`: the launcher's resolver has read it as no rotation named, and the application's reader ends the
+    // launch for it behind the claim, on a line that plays as on one that turns.
+    if (const auto text = hm::application::amd::turned::RotationOptionIsNoNumber(*resolved))
+      return "a launch the application refuses once the game is claimed: " + *text;
   }
   // Two options of the line that name one setting, or of which one names a setting below the other's: the
   // launcher's resolver, which every reading here is made with, and the application apply a line's options
@@ -1025,12 +1037,21 @@ std::optional<std::string> Playback(
     return std::string(read->benchmark_detection ? "the detection benchmark" : "the stitching benchmark") +
         " of a game that would be calibrated first: " + launch.game + " (" + seen->why +
         "): the benchmark plays a saved calibration";
-  // Nor does a benchmark turn a game's saved output: the configurator would drop the saved rink mask, the
-  // stitched still and the corners for a measurement (unit 30c).
-  if (seen->turns && benchmark)
-    return std::string(read->benchmark_detection ? "the detection benchmark" : "the stitching benchmark") +
-        " of a game whose saved output it would turn: " + launch.game + " (" + seen->why +
-        "): the benchmark plays a saved calibration and leaves its game as it is";
+  // Nor is a benchmark opened where the game's record or its saved output's name is of another rotation
+  // than the launch's (unit 30c). The detection benchmark is the stitched playback's stage: its
+  // configurator would drop the saved rink mask, the stitched still and the corners for a measurement. The
+  // stitching benchmark's configurator asks for the saved stitching and its rule of the rotation is not
+  // called (Configurator::prepare_stitching_benchmark): it would drop nothing, and the benchmark would play
+  // the saved maps at the launch's angle, which no launch of the one application has measured; the AMD
+  // launcher measures such a game.
+  if (seen->turns && benchmark) {
+    if (read->benchmark_detection)
+      return "the detection benchmark of a game whose saved output it would turn: " + launch.game + " (" + seen->why +
+          "): the benchmark plays a saved calibration and leaves its game as it is";
+    return "the stitching benchmark of a game whose record or saved output is of another rotation than the "
+           "launch's: " +
+        launch.game + " (" + seen->why + "): the one application does not measure such a game yet";
+  }
   // A scan reads a saved calibration too, and makes none (unit 31f): where the start-up sees the launch
   // calibrate, as Program's line of the same game would, or the saved maps are of another canvas, the scan
   // is refused here by the game's name and in the application's own sentence, which the application says

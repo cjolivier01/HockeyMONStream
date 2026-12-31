@@ -32,8 +32,11 @@ struct TurnedOutput::State {
   std::string authorization;
   std::string text;
   // The watch gave the stitcher back the epoch it had and ended the run for a turn under a replay. No epoch
-  // is followed from then on: the next notification is of the watch's own set.
+  // is followed from then on: the notification of the watch's own set says nothing, and another epoch
+  // behind it is given back as the first was, with the epoch `back`. `returned` is the epoch the watch gave
+  // back for last, until the stitcher is seen to hold `back`: it is not given back for twice in a row.
   bool ended = false;
+  std::string back, returned;
   // The output of the last frame that left, and the rotation its name holds.
   bool any_frame = false;
   Output played;
@@ -131,28 +134,45 @@ void OnEpoch(GObject* stitcher, GParamSpec* notified, gpointer data) {
   if (!notified && epoch->authorization_id.empty())
     return;
   const uint64_t count = state.Count();
-  // The epoch to give the stitcher back, where this one turns a run that replays a recording.
+  // The epoch to give the stitcher back, where this one turns a run that replays a recording; and whether
+  // the run's end was said for an epoch before it.
   std::optional<std::string> back;
+  bool again = false;
   {
     std::lock_guard<std::mutex> lock(state.mutex);
-    // The run was ended for a turn under a replay, and the stitcher given back the epoch it had. The
-    // notification of that set comes here: GObject raises a property's notification that is asked for inside
-    // its own handler by starting the handlers again once this one has returned (the signal does not
-    // recurse), and an element that kept the turn's epoch would be given the other one without end.
-    if (state.ended)
-      return;
-    // The epoch it has, given again: with other corners at most, which make no other output.
-    if (state.given && state.degrees == epoch->post_stitch_rotate_degrees &&
+    if (state.ended) {
+      // The run was ended for a turn under a replay, and the stitcher given back the epoch it had. The
+      // notification of that set comes here: GObject raises a property's notification that is asked for
+      // inside its own handler by starting the handlers again once this one has returned (the signal does
+      // not recurse). The stitcher has what it was given back: nothing to do.
+      if (value == state.back) {
+        state.returned.clear();
+        return;
+      }
+      // An element that kept an epoch against the watch is not given the other one without end: the epoch
+      // the watch gave back for last is not given back for a second time in a row.
+      if (value == state.returned)
+        return;
+      // Another epoch behind the one that ended the run, a second command inside the run's end: until the
+      // pipeline stops the stitcher's worker reads its epoch at every pair, so this one is given back too.
+      // The run's end has been said.
+      state.returned = value;
+      back = state.back;
+      again = true;
+    } else if (
+        state.given && state.degrees == epoch->post_stitch_rotate_degrees &&
         state.authorization == epoch->authorization_id) {
+      // The epoch it has, given again: with other corners at most, which make no other output.
       state.text = value;
       return;
-    }
-    if (state.parts.replays_at && *state.parts.replays_at != epoch->post_stitch_rotate_degrees) {
+    } else if (state.parts.replays_at && *state.parts.replays_at != epoch->post_stitch_rotate_degrees) {
       // A turn in a run that replays: the stitcher is to have, again, the epoch it had before this one, or
       // the launch's angle under no authorization where it had none. What the watch knows of the stitcher's
       // epoch stays as it was: this one is not taken.
       back = state.given ? state.text
                          : hm::stitching::serialize_live_output_epoch({*state.parts.replays_at, std::string(), {}});
+      state.back = *back;
+      state.returned = value;
       state.ended = true;
     } else {
       state.given = true;
@@ -170,7 +190,8 @@ void OnEpoch(GObject* stitcher, GParamSpec* notified, gpointer data) {
   // Given back here, on the thread that set the epoch and before that set returns: the stitcher's worker
   // reads its epoch at each pair, and finds no other output at its next one. Then the run's end, by name.
   g_object_set(stitcher, "stitched-output-epoch", back->c_str(), nullptr);
-  SayStreamErrorFromAnotherThread(GST_ELEMENT(stitcher), TurnedOutput::kTurnedUnderAReplay);
+  if (!again)
+    SayStreamErrorFromAnotherThread(GST_ELEMENT(stitcher), TurnedOutput::kTurnedUnderAReplay);
 }
 
 // A frame leaves the stitcher.

@@ -2,7 +2,8 @@
 // this test's own, files that hold nothing: the option's value against both option tables; the launch's
 // angle against the configurator's own; the turn, row by row, against the configurator's own function on a
 // copy of the same game; a rotation left authorized against what the configurator's load makes of the same
-// game; a turn before a replay; a board whose corners a turn retires; and that the readings make nothing.
+// game; an option's text that is no number against the configurator's own reading of that option; a turn
+// before a replay; a board whose corners a turn retires; and that the readings make nothing.
 // No launch is made and no GPU is asked.
 // docs/gpu-backend-one-application-plan.md, unit 30c.
 #include <unistd.h>
@@ -247,6 +248,8 @@ struct Rule {
   bool abandoned = false;
   // The reading fails: the configurator ends the launch.
   bool fails = false;
+  // The settings hold a pending generation with no authorization beside it, as an older writer left one.
+  bool generation_alone = false;
 };
 
 const char* Name(turned::Turn turn) {
@@ -313,10 +316,15 @@ void TestTheRule(const Tree& tree) {
       {"live-rotation-in-progress", "3", "3", OutputOf(5), nullptr, 3, true, Turn::kKeeps},
       // One whose process is gone owns nothing.
       {"abandoned-rotation", "3", "3", OutputOf(5), nullptr, 3, false, Turn::kDropsByName, true},
+      // Nor does a pending generation that names no authorization: the configurator's load settles it as
+      // nobody's, and its rule then drops the output by its name.
+      {"pending-generation-alone", "3", "3", OutputOf(5), nullptr, 3, false, Turn::kDropsByName, false, false, true},
       // The record's own comparison: a record of another rotation is stale beside an output that agrees.
       {"record-disagrees-output-agrees", "3", "1.5", OutputOf(3), nullptr, 3, false, Turn::kDropsByRecord},
       // And it does not look for a rotation in progress.
       {"record-disagrees-rotation-in-progress", "3", "1.5", OutputOf(5), nullptr, 3, true, Turn::kDropsByRecord},
+      // The record is compared with its sign: a launch the other way round is another rotation.
+      {"record-of-the-other-sign", "3", "3", OutputOf(3), "-3.000000", -3, false, Turn::kDropsByRecord},
       // Within the record's tolerance the record agrees.
       {"record-within-tolerance", "3", "3.0000005", OutputOf(3), nullptr, 3, false, Turn::kKeeps},
       {"record-beyond-tolerance", "3", "3.000002", OutputOf(3), nullptr, 3, false, Turn::kDropsByRecord},
@@ -326,6 +334,8 @@ void TestTheRule(const Tree& tree) {
       {"null-record-rotated-launch", "3", "~", OutputOf(3), nullptr, 3, false, Turn::kDropsByRecord},
       // Without a record an unrotated launch does where the game's own setting is a rotation.
       {"no-record-own-rotation", "3", nullptr, OutputOf(0), "0.000000", 0, false, Turn::kDropsByRecord},
+      // And does not where the game's own setting is written and is nought.
+      {"no-record-own-rotation-nought", "0", nullptr, OutputOf(0), nullptr, 0, false, Turn::kKeeps},
       // And a new game, which holds nothing, where the launch turns it.
       {"new-game-turned", "~", nullptr, "", "4.000000", 4, false, Turn::kDropsByRecord},
       {"new-game-unrotated", "~", nullptr, "", nullptr, 0, false, Turn::kKeeps},
@@ -352,6 +362,8 @@ void TestTheRule(const Tree& tree) {
       // A process of another boot is gone.
       saved["rink"]["stitched_output_pending_owner_process"] = row.live ? *owner : std::string("1:1:another-boot");
     }
+    if (row.generation_alone)
+      saved["rink"]["stitched_output_pending_generation"] = OutputOf(row.launch);
     Write(state / "config.yaml", saved);
     std::ofstream(state / "rink_mask_0.png") << "saved output mask";
     std::ofstream(state / "s.png") << "saved output still";
@@ -458,34 +470,30 @@ void TestTheAuthorization(const Tree& tree) {
     std::string rink;
     Authorization state;
     const char* key;
-    bool retired_corners;
     // Where the reading fails, the words it fails with; the configurator's load fails with them too.
     const char* error;
   };
   const std::string output = "stitched_output_generation: \"" + std::string("an-output") + "\"";
   const std::string live = "stitched_output_pending_owner_process: \"" + *owner + "\"";
   const std::vector<Row> rows = {
-      {"none", "{" + output + "}", Authorization::kNone, "", false, nullptr},
-      {"a-null-rink", "~", Authorization::kNone, "", false, nullptr},
+      {"none", "{" + output + "}", Authorization::kNone, "", nullptr},
+      {"a-null-rink", "~", Authorization::kNone, "", nullptr},
       {"left-by-a-process-of-another-boot",
        "{" + output +
            ", stitched_output_pending_generation: turned, stitched_output_pending_authorization_id: a1, "
            "stitched_output_pending_owner_process: \"1:1:another-boot\"}",
        Authorization::kLeft,
        "rink.stitched_output_pending_generation",
-       false,
        nullptr},
       {"left-with-no-owner",
        "{" + output + ", stitched_output_pending_generation: turned, stitched_output_pending_authorization_id: a1}",
        Authorization::kLeft,
        "rink.stitched_output_pending_generation",
-       false,
        nullptr},
       {"a-generation-alone",
        "{" + output + ", stitched_output_pending_generation: turned}",
        Authorization::kLeft,
        "rink.stitched_output_pending_generation",
-       false,
        nullptr},
       {"left-with-retired-corners",
        "{" + output +
@@ -494,38 +502,32 @@ void TestTheAuthorization(const Tree& tree) {
            "scoreboard: {perspective_polygon: ~}}",
        Authorization::kLeft,
        "rink.stitched_output_pending_generation",
-       true,
        nullptr},
       {"live",
        "{" + output + ", stitched_output_pending_generation: turned, stitched_output_pending_authorization_id: a1, " +
            live + "}",
        Authorization::kLive,
        "rink.stitched_output_pending_generation",
-       false,
        nullptr},
       {"an-authorization-alone",
        "{" + output + ", stitched_output_pending_authorization_id: a1}",
        Authorization::kNone,
        "",
-       false,
        "Pending stitched-output generation must be a nonempty scalar"},
       {"a-null-generation",
        "{" + output + ", stitched_output_pending_generation: ~, stitched_output_pending_authorization_id: a1}",
        Authorization::kNone,
        "",
-       false,
        "Pending stitched-output generation must be a nonempty scalar"},
       {"an-empty-generation",
        "{" + output + ", stitched_output_pending_generation: \"\", stitched_output_pending_authorization_id: a1}",
        Authorization::kNone,
        "",
-       false,
        "Pending stitched-output generation must be a nonempty scalar"},
       {"an-authorization-that-is-a-map",
        "{" + output + ", stitched_output_pending_generation: turned, stitched_output_pending_authorization_id: {a: 1}}",
        Authorization::kNone,
        "",
-       false,
        "Pending stitched-output authorization ID must be a nonempty scalar"},
       {"an-owner-that-does-not-read",
        "{" + output +
@@ -533,7 +535,6 @@ void TestTheAuthorization(const Tree& tree) {
            "stitched_output_pending_owner_process: {a: 1}}",
        Authorization::kNone,
        "",
-       false,
        "Pending stitched-output owner process must be a nonempty scalar"},
   };
   for (const Row& row : rows) {
@@ -559,9 +560,7 @@ void TestTheAuthorization(const Tree& tree) {
     } else {
       Expect(seen.ok(), what + " reads: " + seen.status().ToString());
       if (seen.ok()) {
-        Expect(
-            seen->state == row.state && seen->key == row.key && seen->retired_corners == row.retired_corners,
-            what + ": its state, its key and its corners");
+        Expect(seen->state == row.state && seen->key == row.key, what + ": its state and its key");
         // Refused only for an authorization whose process runs, on a launch that turns or solves.
         const auto turning = turned::RotationInProgress(*launch, *seen, true);
         Expect(
@@ -613,6 +612,120 @@ void TestTheAuthorization(const Tree& tree) {
 }
 
 // ---- A replay, and the board's corners ----
+
+// ---- An option's text that is no number ----
+
+// `null` and `~` by an option at either of the rotation's two keys: a rotation that is cleared to the
+// launcher's resolver, and a text that is no number to the configurator, which keeps an option's value as
+// text. The start-up's reading says what the configurator's own reading of the same option says.
+void TestAnOptionThatIsNoNumber(const Tree& tree) {
+  const std::string game = "option-no-number";
+  const fs::path state = tree.games / game / "_hockeymon";
+  fs::create_directories(state);
+  YAML::Node saved(YAML::NodeType::Map);
+  saved["stitching"]["enabled"] = true;
+  saved["stitching"]["post_stitch_rotate_degrees"] = 3;
+  saved["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = 3;
+  saved["rink"]["stitched_output_generation"] = OutputOf(3);
+  Write(state / "config.yaml", saved);
+  for (const char* key : turned::kRotationOptionSettings) {
+    for (const char* text : {"null", "~", "0", "2.5"}) {
+      const bool number = std::string(text) == "0" || std::string(text) == "2.5";
+      const std::string option = std::string(key) + "=" + text;
+      const std::string what = "the option " + option;
+      const auto launch = amd::ResolveProgramLaunch(LineOf(game, {option}));
+      Expect(launch.ok(), what + " resolves: " + launch.status().ToString());
+      if (!launch.ok())
+        continue;
+      // The launcher's resolver takes the two words for a rotation that is cleared, and reads a number.
+      Expect(turned::AngleOf(*launch).ok(), what + ": the launcher's resolver reads the launch's angle");
+      const auto unread = turned::RotationOptionIsNoNumber(*launch);
+      Expect(unread.has_value() == !number, what + ": whether the application's reader takes the text for a number");
+      const std::string invalid = "Invalid " + std::string(key) + ": ";
+      if (unread)
+        Expect(
+            unread->rfind(invalid, 0) == 0 && unread->find("bad conversion") != std::string::npos,
+            what + " is refused in the reader's words: " + *unread);
+      // The configurator's own reading of the same option, as the application gives it a line's option: its
+      // mapping, then the angle it resolves.
+      hm::Configurator configurator(game, tree.configs.string(), hm::Configurator::kUseConfigFileGpu);
+      absl::Status status = configurator.configure();
+      if (status.ok() &&
+          !configurator.underlay_config("pipeline", (tree.configs / "ds_hockey_app_config.yaml").string()))
+        status = absl::InternalError("the structural file did not load");
+      Expect(status.ok(), what + ": the configurator loads the game: " + status.ToString());
+      if (!status.ok())
+        continue;
+      status = configurator.apply_config_item(key, text);
+      if (status.ok())
+        status = configurator.apply_supported_baseline_mappings();
+      std::string says = status.ok() ? std::string() : std::string(status.message());
+      if (status.ok()) {
+        const auto rotation = hm::configurator_internal::effective_stitch_output_rotation(configurator.config());
+        if (!rotation.ok())
+          says = std::string(rotation.status().message());
+      }
+      Expect(says.empty() == number, what + ": the configurator reads a number, or ends the launch: " + says);
+      if (!number)
+        Expect(
+            unread && says == *unread,
+            what + ": the configurator ends the launch in the words the start-up refuses it with: " + says +
+                " against " + (unread ? *unread : std::string("nothing")));
+    }
+  }
+  // Both keys on one line. The application's mapping leaves the canonical key as it is where an option names
+  // the stitcher's own, and its reader converts the stitcher's alone: a number there plays whatever the
+  // canonical key's text is, and a text that is no number there ends the launch by the stitcher's key.
+  struct Both {
+    const char* canonical;
+    const char* stitcher;
+    // The key the configurator ends the launch for; nothing where it reads a number.
+    const char* refused;
+  };
+  const char* canonical = turned::kRotationOptionSettings[0];
+  const char* stitcher = turned::kRotationOptionSettings[1];
+  for (const Both& row : {Both{"null", "2.5", nullptr}, Both{"2.5", "null", stitcher}, Both{"~", "null", stitcher}}) {
+    const std::string what =
+        std::string("the options ") + canonical + "=" + row.canonical + " and " + stitcher + "=" + row.stitcher;
+    const auto launch = amd::ResolveProgramLaunch(
+        LineOf(game, {std::string(canonical) + "=" + row.canonical, std::string(stitcher) + "=" + row.stitcher}));
+    Expect(launch.ok(), what + " resolve: " + launch.status().ToString());
+    if (!launch.ok())
+      continue;
+    Expect(turned::AngleOf(*launch).ok(), what + ": the launcher's resolver reads the launch's angle");
+    const auto unread = turned::RotationOptionIsNoNumber(*launch);
+    const std::string invalid = row.refused ? "Invalid " + std::string(row.refused) + ": " : std::string();
+    Expect(
+        unread.has_value() == (row.refused != nullptr) && (!unread || unread->rfind(invalid, 0) == 0),
+        what + ": the key the application converts decides: " + (unread ? *unread : std::string("a number")));
+    hm::Configurator configurator(game, tree.configs.string(), hm::Configurator::kUseConfigFileGpu);
+    absl::Status status = configurator.configure();
+    if (status.ok() && !configurator.underlay_config("pipeline", (tree.configs / "ds_hockey_app_config.yaml").string()))
+      status = absl::InternalError("the structural file did not load");
+    Expect(status.ok(), what + ": the configurator loads the game: " + status.ToString());
+    if (!status.ok())
+      continue;
+    status = configurator.apply_config_options({{canonical, row.canonical}, {stitcher, row.stitcher}});
+    if (status.ok())
+      status = configurator.apply_supported_baseline_mappings();
+    std::string says = status.ok() ? std::string() : std::string(status.message());
+    if (status.ok()) {
+      const auto rotation = hm::configurator_internal::effective_stitch_output_rotation(configurator.config());
+      if (!rotation.ok())
+        says = std::string(rotation.status().message());
+      else
+        Expect(*rotation == 2.5, what + ": the configurator reads the stitcher's own number");
+    }
+    Expect(
+        says.empty() == (row.refused == nullptr) && (says.empty() || (unread && says == *unread)),
+        what + ": the configurator reads a number, or ends the launch in the same words: " + says);
+  }
+  // A launch whose options name neither key has nothing for this reading, whatever the game's settings hold.
+  const auto plain = amd::ResolveProgramLaunch(LineOf(game, {}));
+  Expect(
+      plain.ok() && !turned::RotationOptionIsNoNumber(*plain),
+      "a launch whose options name no rotation has no text to refuse");
+}
 
 void TestWhatATurnMeets(const Tree& tree) {
   using turned::Turn;
@@ -752,6 +865,7 @@ int main(int argc, char** argv) {
   TestTheAngle(tree);
   TestTheRule(tree);
   TestTheAuthorization(tree);
+  TestAnOptionThatIsNoNumber(tree);
   TestWhatATurnMeets(tree);
   // The rule the reading is written from stands in the configurator's source, statement for statement.
   const std::string configurator = TextOf(argv[6]);
