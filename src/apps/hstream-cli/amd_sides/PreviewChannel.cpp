@@ -30,7 +30,9 @@ struct Layers {
 // every question as an output that has failed.
 class Failed final : public PreviewOutput {
  public:
-  explicit Failed(absl::Status why) : why_(std::move(why)) {}
+  // `lead` stands before the reason in what is refused: the words an output of the launcher's refuses with
+  // once it has failed, for a reason that does not say so itself.
+  explicit Failed(absl::Status why, std::string lead = {}) : lead_(std::move(lead)), why_(std::move(why)) {}
 
   // Why, said more exactly: by the error of the element that failed, which can come a moment after a
   // picture's refusal or after another element's error (Channel::ChildFailed).
@@ -96,9 +98,10 @@ class Failed final : public PreviewOutput {
  private:
   absl::Status Refusal() const {
     std::lock_guard<std::mutex> lock(mutex_);
-    return absl::FailedPreconditionError("The preview has failed: " + std::string(why_.message()));
+    return absl::FailedPreconditionError(lead_ + std::string(why_.message()));
   }
 
+  const std::string lead_;
   mutable std::mutex mutex_;
   absl::Status why_;
 };
@@ -270,11 +273,12 @@ class Channel {
     // capture's test (AmdPreviewCaptureTest.py, `capture_behind_seek_ns`): a capture sent with a seek is
     // made, of the new place, within a second of its timeline's start.
     //
-    // A channel whose output could not be opened takes no picture, of the new place or of any: its capture
-    // has none to wait for, and says at once that the preview has failed.
-    if (Output() && !Unread()) {
+    // A channel that has failed takes no picture, of the new place or of any: its capture has none to wait
+    // for, and says at once that the preview has failed, whether the capture came behind the failure or
+    // was waiting when the branch failed.
+    if (Output()) {
       const gint64 until = g_get_monotonic_time() + static_cast<gint64>(wait / GST_USECOND);
-      while (awaited_.load() && g_get_monotonic_time() < until)
+      while (awaited_.load() && !Unread() && g_get_monotonic_time() < until)
         g_usleep(2 * G_TIME_SPAN_MILLISECOND);
     }
     std::lock_guard<std::mutex> calls(calls_);
@@ -554,7 +558,7 @@ class Channel {
       // takes no event either, so the stream's end would never be said, and a pipeline waits for the end
       // of every sink it has.
       unread_.store(true, std::memory_order_release);
-      output = std::make_unique<Failed>(absl::Status(opened.status().code(), failure));
+      output = std::make_unique<Failed>(absl::Status(opened.status().code(), failure), "The preview has failed: ");
     }
     // The output that opened, where one did.
     PreviewOutput* const made = failure.empty() ? output.get() : nullptr;
@@ -1286,19 +1290,23 @@ void hm_amd_preview_channel_init(HmAmdPreviewChannel* element) {
 }
 
 GstPadProbeReturn AtEntry(GstPad* pad, GstPadProbeInfo* info, gpointer channel) {
-  if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_FLUSH) {
-    static_cast<Channel*>(channel)->Flushed(GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_FLUSH_STOP);
-    return GST_PAD_PROBE_OK;
-  }
   Channel* const state = static_cast<Channel*>(channel);
-  if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+  if (!(GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_BUFFER)) {
+    GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
+    // A flush's two events, told by the event's own type. The probe's type does not tell them: GStreamer
+    // gives it the flush's type for both where a peer pushes them, and for the start alone where they are
+    // sent to the pad (gst_pad_push_event_unchecked, gst_pad_send_event_unchecked), so a stop that was sent
+    // would be taken for an event of the stream and the flush would never be over.
+    if (GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_START || GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP) {
+      state->Flushed(GST_EVENT_TYPE(event) == GST_EVENT_FLUSH_STOP);
+      return GST_PAD_PROBE_OK;
+    }
     // An event of the stream goes on to the sink, for the output to read. Where nobody reads, it is
     // dropped here, and the pad answers that it was taken: the sink keeps what it is given for a reader
     // only up to its bound, and one that was ended takes nothing. The channel then answers the stream's
     // end itself; it is told of every end, the ones that go on among them (AtEnd). The pad keeps an event
     // that stays with a stream (its start, its segment) as it keeps one it has handed on: GStreamer looks
     // for both when a picture comes.
-    GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
     if (GST_EVENT_TYPE(event) == GST_EVENT_EOS ? !state->AtEnd(event) : !state->Unread())
       return GST_PAD_PROBE_OK;
     if (GST_EVENT_IS_STICKY(event))

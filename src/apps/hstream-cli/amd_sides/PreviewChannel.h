@@ -96,7 +96,9 @@
 // that flag and then waits for the pad's stream lock (gst_pad_send_event_unchecked), which whoever pushed
 // the picture holds until the answer has gone up, so the flag can read clear while the answer of that very
 // flush is still on its way. By the same lock a flush that began while a picture was inside is still under
-// way when that picture's answer comes.
+// way when that picture's answer comes. The channel tells a flush's two events by the events' own type:
+// GStreamer gives a pad's probes the flush's type for both where a peer pushes them, and for the start alone
+// where they are sent to the pad.
 //
 // Going down, the element lets its output finish only where the sink the output reads from has handed it
 // the stream's end, which the element learns from that sink's own end-of-stream message. The output then
@@ -285,7 +287,8 @@ struct PreviewChannelCapture {
 // Not found where the channel has no output yet or shows no picture; the output's own words otherwise.
 // Behind a seek the window has nothing of the new place until the channel's output has taken a picture
 // there: a capture that comes before that waits for the picture, for at most `wait`, and then asks. A
-// channel whose output could not be opened takes no picture: its capture does not wait.
+// channel that has failed takes no picture: its capture does not wait, and one that is waiting when the
+// channel's branch fails waits no longer.
 absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(
     GstElement* channel,
     size_t maximum_bytes,

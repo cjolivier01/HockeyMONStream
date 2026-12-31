@@ -3447,8 +3447,9 @@ void TestABranchThatFailsBehindAnOpenOutput() {
     Expect(graph.records.Take().empty(), name + ": and says its failure once");
     const auto captured = CapturePreviewChannel(graph.channel, 100);
     Expect(
-        !captured.ok() && captured.status().message().find("The preview has failed") == 0,
-        name + ": a capture of it says that the preview has failed: " + captured.status().ToString());
+        absl::IsFailedPrecondition(captured.status()) && captured.status().message() == failure,
+        name + ": a capture of it is refused in the failure's words, which say once that the preview has failed: " +
+            captured.status().ToString());
     Set(graph.channel, true, true, true);
     Expect(Are(graph.channel, true, true, true), name + ": it keeps the layers it is asked for");
     const auto paused = PausePreviewChannel(graph.channel, true);
@@ -3681,6 +3682,75 @@ void TestWhatTheEntryAnswers() {
     Expect(Until([&] { return graph.freed == graph.pushed; }), name + ": every picture was let go of");
     owner.forget_routes();
   }
+  // A whole flush of the stream's that has passed the entry is over: a flushing answer that the branch makes
+  // by itself behind it is the branch's own. By both ways a flush comes to a pad: pushed by the element
+  // before the channel, as a tee pushes a seek's, and sent to the entry's pad, where GStreamer gives the
+  // pad's probes the flush's type for the start alone (gst_pad_send_event_unchecked).
+  for (const bool pushed : {true, false}) {
+    const std::string name = pushed ? "a sink ended with no error behind a flush that the source pushed"
+                                    : "a sink ended with no error behind a flush that was sent to the entry";
+    std::atomic<bool> behind_the_flush{false};
+    Graph graph;
+    RouteOwner owner;
+    owner.initialize_selection("stitched", 1);
+    owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+    ShowPreviewChannelFromTheStart(graph.channel, 1);
+    graph.controls->when_read = [&](GstMiniObject* item) -> absl::Status {
+      return GST_IS_BUFFER(item) && behind_the_flush
+          ? absl::CancelledError("as a cancelled output ends the element it reads")
+          : absl::OkStatus();
+    };
+    graph.Play();
+    graph.Push();
+    Expect(Until([&] { return graph.controls->pictures == 1; }), name + ": the output takes the first picture");
+    GstPad* entry = gst_element_get_static_pad(graph.channel, "sink");
+    if (pushed) {
+      Expect(graph.Flush(), name + ": a whole flush of the stream's passes the entry");
+    } else {
+      GstSegment segment;
+      gst_segment_init(&segment, GST_FORMAT_TIME);
+      Expect(
+          gst_pad_send_event(entry, gst_event_new_flush_start()) &&
+              gst_pad_send_event(entry, gst_event_new_flush_stop(TRUE)) &&
+              gst_pad_send_event(entry, gst_event_new_segment(&segment)),
+          name + ": a whole flush of the stream's passes the entry, and the stream's segment after it");
+    }
+    Expect(Until([&] { return graph.freed == 1; }, 3000), name + ": the flush takes back the picture the sink held");
+    behind_the_flush = true;
+    // The picture the output cannot take: from the source where the source flushed, behind its segment.
+    if (pushed)
+      graph.Push();
+    else
+      Expect(gst_pad_chain(entry, graph.Picture()) == GST_FLOW_OK, name + ": a picture behind the flush is taken");
+    Expect(
+        Until([&] { return graph.controls->ended_its_sink.load(); }),
+        name + ": the output's thread ends the element it reads");
+    Expect(gst_pad_chain(entry, graph.Picture()) == GST_FLOW_OK, name + ": the next picture is taken by the queue");
+    Expect(Until([&] { return graph.freed == 3; }, 3000), name + ": and refused behind it");
+    Expect(TheChannelsQueueHasStopped(graph), name + ": the channel's queue has kept that answer");
+    const std::string answer = gst_flow_get_name(gst_pad_chain(entry, graph.Picture()));
+    int foreign = 0;
+    const std::string said = SaidWithin(graph, 200, &foreign);
+    (void)LookAtPreviewChannel(graph.channel);
+    const std::vector<std::string> records = graph.records.Take();
+    Expect(
+        answer == "ok",
+        name +
+            ": whoever pushes the one after it reads that it was taken: the flush is over, and the flushing "
+            "answer was the branch's own: " +
+            answer);
+    Expect(
+        !PreviewChannelRoute(graph.channel).active() &&
+            records ==
+                std::vector<std::string>{Failed(
+                    "stitched", 1, "The preview of stitched has failed: its branch refused a picture: flushing")} &&
+            said.empty(),
+        name + ": the channel has failed, in its own words, and nothing is said on the bus: " + said + Joined(records));
+    gst_object_unref(entry);
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(Until([&] { return graph.freed == graph.pushed; }), name + ": every picture was let go of");
+    owner.forget_routes();
+  }
   {
     const std::string name = "an element that goes down with a picture waiting at it";
     Graph graph;
@@ -3872,6 +3942,19 @@ void TestABranchThatFailsBeforeAnOutputOpens() {
   Expect(PausePreviewChannel(graph.channel, false).ok(), "the process goes on again");
   graph.End();
   Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "and the stream's end reaches the pipeline");
+  // Gone down, the answer that stood in an output's place has gone with the element, and the channel names
+  // it no more: the launch's watch still looks at a channel whose pipeline is gone (PreviewChannel.h).
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(
+      !LookAtPreviewChannel(graph.channel) && graph.records.Take().empty(),
+      "gone down, the channel owes nothing and says nothing");
+  const auto captured = CapturePreviewChannel(graph.channel, 100);
+  Expect(
+      absl::IsNotFound(captured.status()) && captured.status().message() == "GPU preview has not presented a frame",
+      "a capture of it finds no output, as of any channel that has gone down: " + captured.status().ToString());
+  Set(graph.channel, true, false, true);
+  Expect(
+      Are(graph.channel, true, false, true), "and the layers it is asked for are kept, with nothing to give them to");
   owner.forget_routes();
 }
 
@@ -3979,6 +4062,139 @@ void TestAnErrorFromTheOutputsThreadDuringACall() {
   gst_object_unref(handoff);
   gst_element_set_state(graph.pipeline, GST_STATE_NULL);
   Expect(graph.controls->finished, "the output was let finish by the pause");
+  owner.forget_routes();
+}
+
+// A capture that is waiting behind a seek when its channel's branch fails (unit 28b). Behind a seek a
+// capture waits for the new place's first picture, for as long as its caller gives it. A channel whose
+// branch fails takes no picture of any place: the capture that waited is answered then, in the failure's
+// words, and does not wait its time out. The failure comes 300 ms after the capture was asked, which is
+// time enough for it to be in its wait; one that came behind the failure is answered at once all the same.
+void TestACaptureThatWaitsWhenItsBranchFails() {
+  Graph graph;
+  RouteOwner owner;
+  owner.initialize_selection("stitched", 1);
+  owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+  ShowPreviewChannelFromTheStart(graph.channel, 1);
+  graph.Play();
+  graph.Push();
+  Expect(Until([&] { return graph.controls->pictures == 1; }), "a picture is taken");
+  GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+  Expect(handoff != nullptr, "the element the output reads");
+  if (!handoff)
+    return;
+  Expect(BeginPreviewChannelSeek(graph.channel, 51).ok(), "a seek begins at the channel");
+  std::atomic<bool> asking{false};
+  std::thread fails([&] {
+    Until([&] { return asking.load(); });
+    g_usleep(300 * G_TIME_SPAN_MILLISECOND);
+    GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's own words"), ("%s", "behind a seek"));
+  });
+  const gint64 asked_at = g_get_monotonic_time();
+  asking = true;
+  const auto captured = CapturePreviewChannel(graph.channel, 100, 5 * GST_SECOND);
+  const gint64 waited = (g_get_monotonic_time() - asked_at) / 1000;
+  fails.join();
+  Expect(
+      waited < 2500,
+      "a capture that waits behind a seek is answered when the branch fails, and does not wait out its five "
+      "seconds: after " +
+          std::to_string(waited) + " ms");
+  Expect(
+      absl::IsFailedPrecondition(captured.status()) &&
+          captured.status().message() == "The preview of stitched has failed: the sink's own words: behind a seek",
+      "in the failure's words, which say once that the preview has failed: " + captured.status().ToString());
+  gst_object_unref(handoff);
+  owner.forget_routes();
+}
+
+// A channel whose branch failed with the stream's end inside it, taken down with no look in between
+// (unit 28b). The channel answered that end itself, so going down makes its last look as behind any end,
+// and the failure nobody had looked for is said then, under the request the channel is shown under.
+void TestAFailedBranchTakenDownWithNoLook() {
+  std::atomic<bool> let_go{false};
+  std::atomic<int> pictures_read{0};
+  Graph graph;
+  RouteOwner owner;
+  owner.initialize_selection("stitched", 1);
+  owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+  ShowPreviewChannelFromTheStart(graph.channel, 1);
+  graph.controls->when_read = [&](GstMiniObject* item) -> absl::Status {
+    if (!GST_IS_BUFFER(item) || pictures_read++ != 0)
+      return absl::OkStatus();
+    Until([&] { return let_go.load(); }, 10000);
+    return absl::InvalidArgumentError("Program output needs one frame's metadata");
+  };
+  graph.Play();
+  graph.Push(3);
+  graph.End();
+  // The end is inside the channel once the pad at its entry keeps the end's event: behind two pictures, the
+  // output holding the first.
+  GstPad* entry = gst_element_get_static_pad(graph.channel, "sink");
+  Expect(
+      Until(
+          [&] {
+            GstEvent* end = gst_pad_get_sticky_event(entry, GST_EVENT_EOS, 0);
+            if (end)
+              gst_event_unref(end);
+            return end != nullptr;
+          },
+          5000),
+      "the stream's end passes the channel's entry while the output holds its first picture");
+  gst_object_unref(entry);
+  let_go = true;
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the branch fails, and the channel answers the end itself");
+  // The ended element's own error, which has the last word on the reason, has been said by then.
+  Expect(
+      Until([&] { return graph.controls->ended_its_sink.load(); }),
+      "the output's thread has ended the element it read");
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  const std::vector<std::string> records = graph.records.Take();
+  Expect(
+      records ==
+          std::vector<std::string>{Failed(
+              "stitched",
+              1,
+              "The preview of stitched has failed: Program output branch failed: INVALID_ARGUMENT: Program output "
+              "needs one frame's metadata")},
+      "going down with no look before, the channel says the failure nobody had looked for: " + Joined(records));
+  owner.forget_routes();
+}
+
+// A child's error while the element goes down (unit 28b) is not the channel's failure: what the children
+// say then is the pipeline's own stop. The output says an error under its sink's name while it is let
+// finish, which is on the element's way down; the channel says no `failed` and has not failed.
+void TestAChildsErrorOnTheWayDown() {
+  Graph graph;
+  RouteOwner owner;
+  owner.initialize_selection("stitched", 1);
+  owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+  ShowPreviewChannelFromTheStart(graph.channel, 1);
+  GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+  Expect(handoff != nullptr, "the element the output reads");
+  if (!handoff)
+    return;
+  {
+    std::lock_guard<std::mutex> lock(graph.controls->mutex);
+    graph.controls->when_finished = [&] {
+      GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's own words"), ("%s", "on the way down"));
+    };
+  }
+  graph.Play();
+  graph.Push(2);
+  Expect(Until([&] { return graph.controls->pictures == 2; }), "two pictures are taken");
+  graph.End();
+  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end reaches the pipeline");
+  (void)graph.records.Take();
+  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+  Expect(graph.controls->finished, "going down, the output is let finish, and says its error on the way");
+  const std::vector<std::string> records = graph.records.Take();
+  Expect(
+      records.empty() && PreviewChannelRoute(graph.channel).active(),
+      "an error of a child on the element's way down is not the channel's failure: no `failed` is said, and the "
+      "channel has not failed: " +
+          Joined(records));
+  gst_object_unref(handoff);
   owner.forget_routes();
 }
 
@@ -4850,6 +5066,9 @@ int main(int argc, char** argv) {
   TestABranchThatFailsBeforeAnOutputOpens();
   TestAFailureBehindAFlushThatTookTheEndBack();
   TestAnErrorFromTheOutputsThreadDuringACall();
+  TestACaptureThatWaitsWhenItsBranchFails();
+  TestAFailedBranchTakenDownWithNoLook();
+  TestAChildsErrorOnTheWayDown();
   TestAnErrorInProgramsBranch();
   TestTheEndSaidAgainAfterAWait();
   TestAPauseBehindTheEnd();
