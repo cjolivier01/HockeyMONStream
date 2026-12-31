@@ -47,7 +47,8 @@ stitches at.
 
 Every launch is a quarter of a second from the cases' start. A line that the application sees calibrate names
 only what a calibrating line may, so no case names an archive's file: an archive is written where the
-program puts it, under the working output root the case gives the launch.
+program puts it, under the working output root the case gives the launch, in the container that is the
+program's own for a file it names itself (the launcher's is MP4, the application's Matroska with the sound).
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR as the game above says, whose scoreboard is switched off, ffprobe and PyYAML. Every case
@@ -131,9 +132,15 @@ MADE_AGAIN = "Preparing selected rink-mask input: resolved precision requires "
 
 
 def real_stream(path):
-    """A written archive's video stream: its pictures, its codec and its pixel format."""
-    stream = lists().lifecycle().video_stream(path)
-    return dict(frames=int(stream["nb_frames"]), codec=stream["codec_name"], pix_fmt=stream["pix_fmt"])
+    """A written archive's video stream: its pictures, each read, its codec and its pixel format."""
+    import subprocess
+    read = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_frames", "-show_entries",
+         "stream=nb_read_frames,codec_name,pix_fmt", "-of", "json", str(path)],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
+    assert read.returncode == 0, ("ffprobe", str(path), read.stderr[-500:])
+    stream = json.loads(read.stdout)["streams"][0]
+    return dict(frames=int(stream["nb_read_frames"]), codec=stream["codec_name"], pix_fmt=stream["pix_fmt"])
 
 
 def prepare(context, cameras, stream=None):
@@ -205,9 +212,9 @@ def state_of(case):
 
 def archives(case):
     """The video files the case's launches wrote: under the working output root, in the case's own directory
-    and in the game, every video that is no link to a recording."""
+    and in the game, every video, by its name, that is no link to a recording."""
     return sorted(path for root in (case.work, case.out, case.root) if root.exists() for path in root.rglob("*")
-                  if path.suffix.lower() == ".mp4" and path.is_file() and not path.is_symlink())
+                  if path.suffix.lower() in (".mp4", ".mkv") and path.is_file() and not path.is_symlink())
 
 
 def ended(case, run, what, program=True):

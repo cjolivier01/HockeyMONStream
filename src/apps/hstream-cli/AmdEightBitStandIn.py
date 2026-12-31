@@ -45,6 +45,8 @@ ANOTHER_PRECISION = (
 MADE_AGAIN = "Preparing selected rink-mask input: resolved precision requires "
 BITS = {"half4-bits": "ten bits", "rgba8": "eight bits"}
 ARCHIVES = {"ENCODE_FILE": "program_8k_output", "ENCODE_STITCHED_FILE": "stitched_output"}
+# The file a program names itself for an archive its line does not name: each program's own container.
+NAMED = {False: "%s.mp4", True: "%s-with-audio.mkv"}
 
 
 def mode_of(value):
@@ -208,7 +210,7 @@ def main(arguments):
         time.sleep(told["pace"])
     for sink in sinks:
         if sink in ARCHIVES or fault == "preview_writes" and sink == "RENDER":
-            path = work / game / ("%s-%s-with-audio-1.mp4" % (game, ARCHIVES.get(sink, "preview")))
+            path = work / game / (NAMED[application] % ARCHIVES.get(sink, "preview"))
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(dict(
                 whole=True, frames=said - (1 if fault == "archive_short" else 0), codec="hevc",
