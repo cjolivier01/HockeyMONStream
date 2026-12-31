@@ -23068,6 +23068,47 @@ the launcher is the same bytes. On a canvas where the size changes, Program
 gains two columns of 3,840, a twentieth of a percent of its pixels, and so
 do the 4K copy and the mobile copy.
 
+*The merge of master.* The branch takes master `1dae0b2f9` by one merge
+commit, `58822a224`; since the unit's base master has gained units 31c, 31e
+and 29b and changes of the deploy scripts. Two files met and are resolved by
+hand, each as both sides have it: `AGENTS.md`, whose paragraph of the one
+application takes this unit's sentence of the step for Program's size and
+whose sentence that counts this document's entries names this unit's, and
+the opening of "What is built" here. `docs/amd-gpu.md`, the package's build
+file, `ModelPreparationGraphTest.cpp` and `ProgramLaunchTest.cpp` merge by
+themselves: the two sides change other lines. Checked once, at a tree that
+differs from the merge's in two documents alone, this one and
+`docs/amd-gpu.md`:
+
+- Under ROCm on `ripper`, the tree under the merge and then the merge in
+  one output root with no cache: both build, with the launcher's streaming
+  program and the manual rules. Of 10,209 outputs 66 differ, the sides'
+  library and what links it, and none exists at one side alone. The
+  launcher's two programs and the eight objects of their own sources are
+  the same bytes.
+- The package's tests that need no device, 86 at the merge, each by hand on
+  `ripper` inside a container that has no GPU's device files, with a proxy
+  that is not there: 86 of 86 pass, and so does
+  `scripts/configurator_documents_test.py`, run the same way.
+- `amd_program_fake_one_test` by the build tool on the Radeon 780M: passed,
+  its five cases with the exits they have at the code head, the bounded
+  case with 120 frames and 2,504 tracks. On the second recording there, the
+  launcher first, both programs' Program archive is 3840 by 2160, said and
+  probed.
+- For x86-64 and the Jetson, the build tool asked again which rules name
+  each of the nine C++ files the merge has beyond the tree under it: AMD-only
+  rules alone, `ProgramSize.h` by 47 now, the units merged since having
+  added three tests of the sides; the build file's two comment lines are
+  the only lines of a build file.
+
+Not run at the merge: the Radeon RX 9060 XT, the preview's cases, the units'
+other case sets and the package's other hardware tests, the ROCm test set
+by the build tool, anything under CUDA, and any rate. The logs:
+`pairm-ripper.txt` with `shacmp-ripper-rocm-u-r1-r1.txt` and
+`launcher-ripper-u-r1-r1.txt`; `set-ripper-r1.txt` with the six
+`tests-ripper-r1-k` logs; `names-ripper-r1.txt`; `merge-rocky.txt` with
+`rule-rocky-r1-fake-fake.test.log`.
+
 **What the units' gates did not play, and what this one does.** Units 25,
 25b and 26 measured Program on one game, the reference game, whose canvas
 height happens to be a multiple of 18: the rows of the step, the launch
