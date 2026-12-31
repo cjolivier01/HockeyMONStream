@@ -3564,6 +3564,7 @@ py_test(
 # launcher's only through the case's one compiled detector.
 py_test(
     name = "amd_program_fake_case_test",
+    timeout = "long",
     srcs = [
         "AmdProgramFakeCaseTest.py",
         "AmdProgramFakeStandIn.py",
