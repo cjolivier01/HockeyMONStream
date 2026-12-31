@@ -547,18 +547,29 @@ Where an archive begins is read from the first of these that states it:
 
 1. a completed receipt of a managed run in the game's private state that
    names the archive;
-2. the run of the telemetry database the archive's name pairs it with
-   (`GAME_telemetry-3.db` for `GAME-program_4k_output-with-audio-3.mp4`, or
-   the older `hstream_telemetry-3.db`), where that database is in the game
-   directory. What the run's own launch record states comes first: the game
-   time of the run's first sample where the run recorded it, which a run of
-   the AMD application does, else the start the run was launched with, and in
-   a database of an older desktop the launch's one `--start-time` argument
+2. for a file that is named as the game's archives are
+   (`GAME-ROUTE_output[-with-audio][--LABEL][-N].mp4`,
+   `docs/output-labels.md`), the run of the telemetry database that name
+   pairs it with (`GAME_telemetry-3.db` for
+   `GAME-program_4k_output-with-audio-3.mp4`, or the older
+   `hstream_telemetry-3.db`), where that database is in the game directory.
+   What the run's own launch record states comes first: the game time of the
+   run's first sample where the run recorded it, which a run of the AMD
+   application does, else the start the run was launched with, and in a
+   database of an older desktop the launch's one `--start-time` argument
    where it is the playback start saved with it. Then a completed receipt
    that names the database, then the sidecars of that run's archives where
    they state one start between them;
 3. the archive's own sidecar, `FILE.hstream-archive.json`;
 4. `--archive-start TIME`.
+
+A file of any other name is of no run by its name, whatever number the name
+ends in, and no database is asked for it: a Highlights reel
+`GAME-highlights-program-7-1.mp4` is not a video of run 1, and another game's
+archive or a video named for a player that ends in a run's number is not that
+run's either. Such a file begins where a receipt that names it, its own
+sidecar or `--archive-start` says. `GAME` in an archive's name is the game's
+id as the import has it: the directory's name, or `--game-id`.
 
 The import's last line says which it was, and the list records it:
 `(receipt)`, `(launch.first-sample-time-ns)`, `(launch.start-time-ns)`,

@@ -1520,6 +1520,24 @@ def import_times(games):
         f"hstream-shifts import: {absent} is not in the game directory now: the list names it and its start\n")
     document = json.loads(path.read_text())
     assert document["source"]["archive"] == {"name": absent, "route": "stitched", "start_time_ms": 600000}
+    # A file that is no archive of the game is of no run, whatever its name ends in: a reel as Highlights names
+    # one, the third made of Program 7, is not run 3's, whose database stands in the game. No start is assumed
+    # for it, and the person's word is its start.
+    reel = "game-a-highlights-program-7-3.mp4"
+    before = path.read_text()
+    assert imported(archive=reel) == (
+        REFUSED, "", f"hstream-shifts import: the game time at which {reel} begins is not recorded: no completed "
+        "receipt names it and it has no sidecar that states a start; its name is not that of an archive of the game "
+        "game-a, so no run's database is asked. No start is assumed: give it with --archive-start\n"), imported(
+            archive=reel)
+    assert path.read_text() == before
+    assert imported("--archive-start", "0", archive=reel) == (
+        DONE, f"imported 3 shifts of 1 player as imported-seventeen: {path}\nits times were positions in {reel}, "
+        "which begins at 00:00:00.000 of the game (person)\n",
+        f"hstream-shifts import: {reel} is not in the game directory now: the list names it and its start\n")
+    document = json.loads(path.read_text())
+    assert document["clock"] == {"origin_ns": 0, "origin_source": "person"}, document["clock"]
+    assert document["source"]["archive"] == {"name": reel, "start_time_ms": 0}, document["source"]
     # An archive is a file of the game directory, named there or by a path that leads there.
     assert imported(archive=game / ARCHIVE)[0] == DONE
     outside = games.file("elsewhere.mp4", "video")

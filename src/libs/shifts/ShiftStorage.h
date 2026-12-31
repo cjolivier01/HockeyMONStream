@@ -142,9 +142,11 @@ struct RunOriginRequest {
 };
 absl::StatusOr<Origin> FindRunOrigin(const RunOriginRequest& request);
 
-// Game time of the first picture of an archive of the game: a completed receipt that names it; else the
-// origin of the run whose database the archive's name pairs it with; else its own sidecar; else the person's
-// word, in whole milliseconds. FailedPrecondition where none of them says: no start is assumed.
+// Game time of the first picture of a file of the game directory, by the file's name: a completed receipt that
+// names it; else, where the name is an archive's of the game (recording::ParsePublishedArchiveName), the origin
+// of the run whose database the name pairs it with; else the file's own sidecar; else the person's word, in
+// whole milliseconds. A file of any other name is of no run by its name, whatever number the name ends in: no
+// database is asked for it. FailedPrecondition where none of them says: no start is assumed.
 struct ArchiveStartRequest {
   std::filesystem::path game;
   std::string game_id;
