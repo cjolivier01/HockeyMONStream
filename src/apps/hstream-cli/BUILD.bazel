@@ -4196,8 +4196,9 @@ py_test(
 # them, read from PipelineApp.cpp; a reading's order, from the last chapter to the first; one reading at a
 # time and none once one has run to its end; an end between two chapters, waited for; an object that goes
 # while its thread reads; the thread and another asker at once; and a process that ends with its thread in
-# a read, whose chapter is a pipe. It needs no recording and no device; the reader that pipe turns away
-# goes on to its other backends, which start GStreamer. Each of its waits is a minute at most.
+# a read, whose chapter is a pipe. It needs no recording and no device: the copy that reads the pipe keeps
+# the reader to its first backend, by OpenCV's own switches, so nothing is started behind the one the
+# pipe turns away. Each of its waits is a minute at most.
 cc_test(
     name = "amd_chapter_lengths_ahead_test",
     size = "medium",
