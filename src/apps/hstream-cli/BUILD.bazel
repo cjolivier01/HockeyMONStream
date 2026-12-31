@@ -1001,8 +1001,8 @@ cc_test(
     ] + HSTREAM_CLI_ONE_DEPS,
 )
 
-# Program's size on AMD: the launcher's box as a resolved document gives it, and the configurator's size
-# fitted inside it as the cropper's section is rewritten before the application parses it. No GPU.
+# Program's size on AMD: the launcher's box as a resolved document gives it, and that box written as the
+# cropper's size, whatever the configurator wrote there, before the application parses the section. No GPU.
 cc_test(
     name = "amd_program_size_test",
     size = "small",

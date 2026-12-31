@@ -3,9 +3,6 @@
 #include <cstdint>
 #include <optional>
 #include <string>
-#include <utility>
-
-#include "hstream/src/apps/apps-common/EncoderDimensionFit.h"
 
 namespace hm::application::amd {
 namespace {
@@ -33,32 +30,18 @@ absl::StatusOr<ProgramBox> Box(const YAML::Node& width, const YAML::Node& height
   return ProgramBox{*w, *h};
 }
 
-// The pair `first`, `second` of `section` fitted inside `box`; nothing where the pair is not there.
-absl::StatusOr<std::optional<std::pair<guint, guint>>> Fitted(
-    const YAML::Node& section,
-    const char* first,
-    const char* second,
-    const ProgramBox& box) {
+// Whether the configurator wrote the pair `first`, `second` into `section`. An error where it did not write
+// the pair whole: one of the two is there without the other, or is no positive number.
+absl::StatusOr<bool> Written(const YAML::Node& section, const char* first, const char* second) {
   const YAML::Node width = section[first], height = section[second];
   if (!width.IsDefined() && !height.IsDefined())
-    return std::optional<std::pair<guint, guint>>();
-  const auto w = Number(width), h = Number(height);
-  if (!w)
+    return false;
+  if (!Number(width))
     return absl::InvalidArgumentError(std::string("pipeline.hmplaycropper.") + first + " is not a positive number");
-  if (!h)
+  if (!Number(height))
     return absl::InvalidArgumentError(std::string("pipeline.hmplaycropper.") + second + " is not a positive number");
-  EncoderDimensionLimits limits;
-  limits.max_width = static_cast<guint>(box.width);
-  limits.max_height = static_cast<guint>(box.height);
-  const auto fitted = fit_encoder_dimensions(static_cast<guint>(*w), static_cast<guint>(*h), limits);
-  if (!fitted)
-    return absl::InvalidArgumentError(
-        std::string("pipeline.hmplaycropper.") + first + " and " + second + ", " + std::to_string(*w) + " by " +
-        std::to_string(*h) + ", do not fit inside AMD's Program size of " + std::to_string(box.width) + " by " +
-        std::to_string(box.height));
-  return fitted;
+  return true;
 }
-} // namespace
 
 // Whether a setting leaves a dimension to the program: it holds nothing, or `auto` (the launcher's reading).
 bool Automatic(const YAML::Node& node) {
@@ -70,6 +53,7 @@ bool Automatic(const YAML::Node& node) {
 int InTheShape(int given, int configured, int configured_given) {
   return static_cast<int>(int64_t(given) * configured / configured_given / 2 * 2);
 }
+} // namespace
 
 absl::StatusOr<ProgramBox> LauncherProgramBox(const YAML::Node& document) {
   const YAML::Node output = Child(Child(Child(document, "runtime"), "amd"), "output");
@@ -118,22 +102,24 @@ absl::Status FitProgramSize(const YAML::Node& document, YAML::Node pipeline) {
   const auto box = LauncherProgramBox(document);
   if (!box.ok())
     return box.status();
-  // Both pairs are fitted before either is written: a document that is refused is left as it was.
+  // What the configurator wrote is read before anything is written: a document that is refused is left as
+  // it was.
   const YAML::Node& read = cropper;
-  const auto size = Fitted(read, "output-width", "output-height", *box);
+  const auto size = Written(read, "output-width", "output-height");
   if (!size.ok())
     return size.status();
-  const auto ceiling = Fitted(read, "runtime-output-max-width", "runtime-output-max-height", *box);
+  const auto ceiling = Written(read, "runtime-output-max-width", "runtime-output-max-height");
   if (!ceiling.ok())
     return ceiling.status();
-  // As the configurator writes a size: as text.
-  if (*size) {
-    cropper["output-width"] = std::to_string((*size)->first);
-    cropper["output-height"] = std::to_string((*size)->second);
-  }
+  // The launcher's box is the cropper's size: over the size the configurator wrote, and where it wrote none,
+  // so that the cropper never sizes itself. As the configurator writes a size: as text.
+  const std::string width = std::to_string(box->width), height = std::to_string(box->height);
+  cropper["output-width"] = width;
+  cropper["output-height"] = height;
+  // A ceiling the configurator wrote is the box too: no number of the section stays the configurator's.
   if (*ceiling) {
-    cropper["runtime-output-max-width"] = std::to_string((*ceiling)->first);
-    cropper["runtime-output-max-height"] = std::to_string((*ceiling)->second);
+    cropper["runtime-output-max-width"] = width;
+    cropper["runtime-output-max-height"] = height;
   }
   return absl::OkStatus();
 }

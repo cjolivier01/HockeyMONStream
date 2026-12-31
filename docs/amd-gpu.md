@@ -1742,6 +1742,14 @@ once the first is gone. The cache is asked once in a pass that prepares a
 detector, which is once a launch today: every launch the one application
 plays has one such pass. The stitcher's
 output buffers are the launcher's, as in the stitched playback above.
+Program's size is the launcher's too, whatever the stitched canvas: model
+preparation writes the launcher's Program box, 3840 by 2160 as shipped, as
+the cropper's size in the place of the size the configurator made from the
+canvas, also under `no-crop` and for a box that is not 16 by 9, where the
+launcher maps the panorama, or the camera's 16 by 9 rectangle, onto the box
+each axis by itself. That holds on a line that names nothing in the
+cropper's own property maps, which the application's builder reads and
+the launcher does not read for a size.
 
 The start-up lets such a launch on only where the AMD launcher would play it
 without calibrating first, and decides that before the game is claimed, from a
@@ -1763,12 +1771,13 @@ What differs from the launcher's Program into `FAKE`, and is kept:
 - `FAKE` is a plain discard sink, as NVIDIA's is. The launcher's discard
   output converts each picture and reads the sound, so the two programs' rates
   into `FAKE` are not one measure.
-- Program's size is the configurator's fitted inside the launcher's Program
-  box, 3840 by 2160 as shipped. The box is the launcher's: a number of
-  `video_out.output_width` or `output_height` stands in for the configured
-  one where a layer above it gives one, and one of the two alone takes the
-  other from the configured shape. A line on which the launcher's layers
-  and the resolved settings give two boxes is refused.
+- A line on which the launcher's layers and the resolved settings give two
+  boxes for Program is refused, where the launcher plays it by its layers.
+  The box is the launcher's: a number of `video_out.output_width` or
+  `output_height` stands in for the configured one where a layer above it
+  gives one, and one of the two alone takes the other from the configured
+  shape; model preparation reads it from the resolved settings, which have
+  no layers.
 - The stitcher's workspace is the memory profile's unless a launch chooses
   it, as in the stitched playback above: none on a card that reports more
   than 8 GiB, where the launcher has the compact one.
