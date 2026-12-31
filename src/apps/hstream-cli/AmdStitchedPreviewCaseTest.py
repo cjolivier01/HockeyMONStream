@@ -206,6 +206,16 @@ def main():
                 ("no_drawn_record", "stitched_realtime", True, ("the draws",)),
                 ("drawn_zero", "stitched_protocol", True, ("a channel that was shown drew nothing",)),
                 ("drawn_zero", "stitched_discard", False, ("the monitor beside the sink that discards",)),
+                # A monitor that stops drawing behind its first picture.
+                ("drawn_one", "stitched_window", False, ("the window drew fewer pictures than the run's pairs",)),
+                ("drawn_one", "stitched_window", True, ("the window drew fewer pictures than the run's pairs",)),
+                ("drawn_one", "stitched_key_pause_at_end", True,
+                 ("the window drew fewer pictures than the run's pairs",)),
+                # A monitor that draws three pictures it has no pair for.
+                ("drawn_three_more", "stitched_window", True,
+                 ("the window drew more than two pictures beyond the run's pairs",)),
+                ("drawn_three_more", "stitched_key_pause_at_end", False,
+                 ("the window drew more than two pictures beyond the run's pairs",)),
                 # A paced run that plays ahead of its source, and one whose sound's device refuses a resume.
                 ("plays_ahead", "stitched_realtime", False, ("the run played ahead of the source by",)),
                 ("plays_ahead", "stitched_realtime", True, ("the run played ahead of the source by",)),

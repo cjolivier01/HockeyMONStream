@@ -599,6 +599,12 @@ def main():
         if fault == "no_drawn_record" and name == "stitched":
             continue
         drawn = 0 if fault == "drawn_zero" and name == "stitched" else channels[name]["pictures"]
+        if fault == "drawn_one" and name == "stitched":
+            # A monitor that stops drawing behind its first picture.
+            drawn = 1
+        if fault == "drawn_three_more" and name == "stitched":
+            # A monitor that draws three pictures it has no pair for.
+            drawn += 3
         cleared = channels[name]["cleared"] + (fault == "window_cleared" and name == "stitched")
         say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=%d" % (name, drawn, cleared))
     if fault == "error_line":

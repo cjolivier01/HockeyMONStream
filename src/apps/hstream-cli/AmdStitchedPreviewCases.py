@@ -192,6 +192,7 @@ def window_case(context, name):
         assert not sizes and set(draws) == {"stitched"}, (name, "the window's records", sizes, draws)
         assert draws["stitched"][0] > 0 and draws["stitched"][1] == 0, (
             name, "the window drew nothing or was cleared", draws)
+        cases.drew_its_pairs(name, run, "stitched")
         pairs = len(stretches[0])
         script = cases.Script()
         refused = said["windowless"]
@@ -213,6 +214,7 @@ def window_case(context, name):
         named = cases.draws_of(run)
         assert set(named) == {"stitched"} and named["stitched"][0] > 0 and named["stitched"][1] == 0, (
             name, "the named window drew nothing or was cleared", named)
+        cases.drew_its_pairs(name, run, "stitched")
         changed = case.close()
         print(json.dumps(dict(case=name, role=context.role, exit=run.code, pairs=pairs, draws=draws, named=named,
                               changed=changed)), flush=True)
@@ -577,6 +579,7 @@ def key_pause_at_end_case(context, name):
             draws = cases.draws_of(run)
             assert set(draws) == {"stitched"} and draws["stitched"][0] > 0 and draws["stitched"][1] == 0, (
                 name, "the monitor drew nothing or was cleared", draws)
+            cases.drew_its_pairs(name, run, "stitched")
             given = base.forgotten_between(run)
             if given or not application:
                 break

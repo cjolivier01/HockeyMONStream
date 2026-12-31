@@ -198,6 +198,20 @@ def draws_of(run):
     return draws
 
 
+def drew_its_pairs(name, run, window):
+    """A window that is shown from its launch's first pair to its last drew every pair of the run's last
+    record, and at most two pictures more. A preview that stops drawing behind its first picture fails here;
+    "more than none" let it pass. The bound is the kept launches': in each of the 83 that these cases accepted,
+    on both Radeons and by both programs, the window drew its pairs and one picture more, or two. A run that
+    says no last record has no count to hold its draws to."""
+    last = [line for _, line in run.log if line.startswith("HSTREAM_AMD_COMPLETE ") and " frames=" in line]
+    if last:
+        pairs, pictures = int(last[-1].split(" frames=", 1)[1].split()[0]), draws_of(run)[window][0]
+        assert pictures >= pairs, (name, "the window drew fewer pictures than the run's pairs", window, pictures, pairs)
+        assert pictures <= pairs + 2, (
+            name, "the window drew more than two pictures beyond the run's pairs", window, pictures, pairs)
+
+
 def pair_time(line):
     return int(next(word[8:] for word in line.split() if word.startswith("time-ns=")))
 
@@ -604,6 +618,7 @@ def window_case(context, name):
         assert not sizes and set(draws) == {"program"}, (name, "the window's records", sizes, draws)
         assert draws["program"][0] > 0 and draws["program"][1] == 0, (
             name, "the window drew nothing or was cleared", draws)
+        drew_its_pairs(name, run, "program")
         changed = case.close()
         print(json.dumps(dict(case=name, role=context.role, exit=run.code, pairs=sum(map(len, stretches)),
                               steps=len(script.steps), draws=draws, changed=changed)), flush=True)
@@ -704,6 +719,7 @@ def key_pause_at_end_case(context, name):
             draws = draws_of(run)
             assert set(draws) == {"program"} and draws["program"][0] > 0 and draws["program"][1] == 0, (
                 name, "the window drew nothing or was cleared", draws)
+            drew_its_pairs(name, run, "program")
             given = base.forgotten_between(run)
             if given or not application:
                 break

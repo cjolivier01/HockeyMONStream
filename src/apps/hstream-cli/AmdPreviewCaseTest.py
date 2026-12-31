@@ -199,6 +199,15 @@ def main():
                 ("no_drawn_record", "preview_protocol", False, ("the draws",)),
                 ("drawn_zero", "preview_protocol", True, ("a channel that was shown drew nothing",)),
                 ("drawn_zero", "preview_start", False, ("Stitched, selected, drew nothing",)),
+                # A window that stops drawing behind its first picture.
+                ("drawn_one", "preview_window", False, ("the window drew fewer pictures than the run's pairs",)),
+                ("drawn_one", "preview_window", True, ("the window drew fewer pictures than the run's pairs",)),
+                ("drawn_one", "key_pause_at_end", True, ("the window drew fewer pictures than the run's pairs",)),
+                # A window that draws three pictures it has no pair for.
+                ("drawn_three_more", "preview_window", False,
+                 ("the window drew more than two pictures beyond the run's pairs",)),
+                ("drawn_three_more", "key_pause_at_end", True,
+                 ("the window drew more than two pictures beyond the run's pairs",)),
                 # An application that answers a window without channels with the launcher's records.
                 ("window_records", "preview_window", True, (answers,)),
                 # A paced run that plays ahead of its source, and one whose sound's device refuses a resume.

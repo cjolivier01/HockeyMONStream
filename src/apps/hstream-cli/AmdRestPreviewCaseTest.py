@@ -72,6 +72,10 @@ def rows(module, accepted, refused, expect):
             ("preview_ready_twice", "telemetry_preview", both, (ready,)),
             ("preview_draws_nothing", "telemetry_preview", both, ("a channel that was shown drew nothing",)),
             ("preview_no_draws", "telemetry_preview", both, ("the windows' draws",)),
+            # A preview that stops drawing behind its first picture, and one that draws more than its pairs
+            # and two.
+            ("preview_draws_one", "telemetry_preview", both, ("a single window's draws are not its pairs",)),
+            ("preview_draws_three_more", "telemetry_preview", both, ("a single window's draws are not its pairs",)),
             # A replay beside a preview.
             ("replay_no_record", "replay_preview_tracks", both, ("the replay's record",)),
             ("replay_other_track", "replay_preview_tracks", both, (replayed, "tracks")),
@@ -79,6 +83,7 @@ def rows(module, accepted, refused, expect):
             ("replay_other_detection", "replay_preview_detections", both, (replayed, "detections")),
             ("replay_asks_cache", "replay_preview_detections", both, ("a replay asked the model cache",)),
             ("preview_no_draws", "replay_preview_detections", both, ("the windows' draws",)),
+            ("preview_draws_one", "replay_preview_detections", both, ("a single window's draws are not its pairs",)),
             ("paced_takes_no_time", "replay_preview_paced", both, ("the run played ahead of the source by",)),
             # A replay that is told to stop.
             ("stop_ignored", "replay_preview_stop", both, ("the run played on to its limit",)),
@@ -206,6 +211,7 @@ def rows(module, accepted, refused, expect):
             ("preview_other_request", "rink_map_preview", both, (ready,)),
             ("preview_draws_nothing", "rink_map_preview", both, (drew,)),
             ("preview_no_draws", "rink_map_preview", both, (windows,)),
+            ("preview_draws_one", "rink_map_preview", both, ("a single window's draws are not its pairs",)),
             ("unavailable_silent", "rink_map_unavailable_preview", both, (
                 "what is said of a map that cannot be loaded",)),
             ("preview_never_ready", "rink_map_unavailable_preview", both, (ready,)),

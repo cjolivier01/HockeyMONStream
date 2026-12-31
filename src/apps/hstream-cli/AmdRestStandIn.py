@@ -997,6 +997,12 @@ def program(words):
     if renders and fault != "preview_no_draws":
         for channel in windows:
             pictures, cleared = draws[channel]
+            # A preview that stops drawing behind its first picture, and one that draws three pictures more
+            # than its pairs.
+            if fault == "preview_draws_one" and channel == "program":
+                pictures = 1
+            if fault == "preview_draws_three_more" and channel == "program":
+                pictures += 3
             say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=%d" % (
                 channel, 0 if fault == "preview_draws_nothing" else pictures, cleared))
     if fault != "no_complete":

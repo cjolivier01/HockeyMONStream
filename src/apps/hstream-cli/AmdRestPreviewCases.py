@@ -166,7 +166,11 @@ def shown(name, lines, role, whole=True, selected=None, windows=("program",)):
     said once that its window drew a first picture, under the request the program answers the launch's own
     selection by, and each channel the launch `selected` after that, as (channel, request), said so once
     under its request; and, where the run's last lines are among them (`whole`, or the record is there), that
-    the run said what each of its `windows` drew, and that each channel that was shown drew pictures. Returns
+    the run said what each of its `windows` drew, and that each channel that was shown drew pictures. Program's
+    window, where no other channel was selected, was shown from the launch's first pair to its last: it drew
+    every pair of the run's last record and at most two pictures more, which is what every kept launch of these
+    cases drew on both Radeons, by both programs (the pairs and one more, or two). A preview that stops drawing
+    behind its first picture fails there; "more than none" let it pass. Returns
     what Program's draws did, how many drew a picture and how many cleared the window instead; nothing where
     the run's last lines were not read."""
     view = previews()
@@ -184,6 +188,11 @@ def shown(name, lines, role, whole=True, selected=None, windows=("program",)):
         assert set(draws) == set(windows), (name, "the windows' draws", draws)
         for channel in {"program"} | {channel for channel, _ in selected or []}:
             assert draws[channel][0] > 0, (name, "a channel that was shown drew nothing", channel, draws)
+        last = [line for line in lines if line.startswith("HSTREAM_AMD_COMPLETE ") and " frames=" in line]
+        if last and not selected:
+            pairs = int(last[-1].split(" frames=", 1)[1].split()[0])
+            assert pairs <= draws["program"][0] <= pairs + 2, (
+                name, "a single window's draws are not its pairs and at most two more", draws["program"], pairs)
     return draws.get("program")
 
 
