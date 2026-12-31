@@ -5,11 +5,15 @@ The scan's graph (amd_sides/ScanGraph.cpp) gives the detector's model identity w
 detector's own configuration in the words the AMD launcher's scan gives it (AmdPlayerFrameScan.cpp), reads
 each of the mask's two ratios as the builder of the mask's bin reads it (amd_sides/ProgramBins.cpp), and
 refuses a detector that was compiled without the model cache in the launcher's sentence
-(amd_sides/ScanGraph.h). None of those texts can be included from the file that has it, so this test reads
-both and fails when they part: the statements token by token, and the sentence as a string of the launcher's
-source.
+(amd_sides/ScanGraph.h). The start-up's reading of a scan's line (amd_sides/ScanLaunch.h) names the options
+both option tables take for a scan and for a materialization (PipelineApp.cpp, AmdPipelineOptions.cpp), the
+three variables both programs take out of a scan's environment (PipelineApp.cpp, AmdPipelineApp.cpp), and
+the sentence both end a scan with whose game needs a calibration first. None of those texts can be included
+from the file that has it, so this test reads both and fails when they part: the statements token by token,
+each sentence as a string of the other source, each option's name as an entry of both tables.
 
-Arguments: AmdPlayerFrameScan.cpp, amd_sides/ProgramBins.cpp, amd_sides/ScanGraph.cpp, amd_sides/ScanGraph.h.
+Arguments: AmdPlayerFrameScan.cpp, amd_sides/ProgramBins.cpp, amd_sides/ScanGraph.cpp, amd_sides/ScanGraph.h,
+amd_sides/ScanLaunch.h, PipelineApp.cpp, AmdPipelineApp.cpp, AmdPipelineOptions.cpp.
 """
 import re
 import sys
@@ -62,9 +66,19 @@ def literals(text):
     return [re.sub(r"\\(.)", r"\1", found) for found in re.findall(r'"((?:\\.|[^"\\\n])*)"', joined)]
 
 
-def main(launcher_file, bins_file, graph_file, header_file):
-    launcher, bins, graph, header = (open(name, encoding="utf-8").read() for name in (
-        launcher_file, bins_file, graph_file, header_file))
+def constants(header, name):
+    """The string literals of one `inline constexpr` list or sentence of a header, in its order."""
+    found = re.search(r'inline constexpr (?:const char\* |char )%s\[\] =\s*(.*?);' % re.escape(name), code(header),
+                      re.S)
+    return re.findall(r'"((?:\\.|[^"\\\n])*)"', found[1]) if found else None
+
+
+def main(launcher_file, bins_file, graph_file, header_file, launch_file, application_file, launchers_main_file,
+         options_file):
+    launcher, bins, graph, header, launch, application, launchers_main, options = (
+        open(name, encoding="utf-8").read() for name in (
+            launcher_file, bins_file, graph_file, header_file, launch_file, application_file, launchers_main_file,
+            options_file))
 
     # What a launch adds to the detector's own configuration: the launcher's statements, which read its
     # launch's two-tile settings, and the side's, which are handed them.
@@ -110,13 +124,55 @@ def main(launcher_file, bins_file, graph_file, header_file):
         sentence = "".join(literals(text))
         expect(theirs.count(sentence) == 1, "%s is a sentence of the launcher's scan, once: %s" % (name, sentence))
 
+    # The options of a scan's line and of a materialization's: each an entry of both option tables, once.
+    names = []
+    for group in ("kScanValues", "kScanNumbers", "kMaterializationValues"):
+        found = constants(launch, group)
+        expect(found, "the start-up's reading names %s" % group)
+        names += found or []
+    flag = constants(launch, "kMaterializationFlag")
+    expect(flag is not None and len(flag) == 1, "the start-up's reading names the materialization's flag")
+    names += flag or []
+    expect(len(names) == 8 and len(set(names)) == 8, "eight options, each once: %s" % names)
+    for name in names:
+        for table, source in (("the application's", application), ("the launcher's", options)):
+            expect(len(re.findall(r'\{\s*"%s"\s*,' % re.escape(name), code(source))) == 1,
+                   "--%s is one entry of %s option table" % (name, table))
+    # The two numbers are numbers to both tables, and the materialization's flag takes no value in either.
+    for name in constants(launch, "kScanNumbers") or []:
+        entry = re.search(r'\{\s*"%s"\s*,(.*?)\}' % re.escape(name), code(application), re.S)
+        expect(entry is not None and "G_OPTION_ARG_INT" in entry[1], "--%s is a number to the application" % name)
+    for table, source in (("the application's", application), ("the launcher's", options)):
+        entry = re.search(r'\{\s*"%s"\s*,(.*?)\}' % re.escape((flag or [""])[0]), code(source), re.S)
+        expect(entry is not None and "G_OPTION_ARG_NONE" in entry[1],
+               "the materialization's flag takes no value in %s table" % table)
+
+    # The three variables a scan's launch takes out of its environment, in both programs, in one order.
+    variables = constants(launch, "kCalibrationVariables")
+    expect(variables is not None and len(variables) == 3, "the start-up's reading names three variables")
+    for what, source, call in (("the application", application, "g_unsetenv ( key )"),
+                               ("the launcher's scan", launchers_main, ": : unsetenv ( name )")):
+        loops = [found for found in re.finditer(r'for \(const char\* \w+ :\s*\{(.*?)\}\)\s*(.*?);', code(source), re.S)
+                 if " ".join(tokens(found[2])) == call]
+        taken = [re.findall(r'"((?:\\.|[^"\\\n])*)"', found[1]) for found in loops]
+        expect(variables is not None and variables in taken,
+               "%s takes those three out of its environment: %s" % (what, taken))
+
+    # The sentences: a game that needs a calibration, in both programs' words.
+    needs = constants(launch, "kScanNeedsACalibration")
+    expect(needs is not None and len(needs) == 1, "the start-up's reading has the sentence for a game to calibrate")
+    for what, source in (("the application", application), ("the launcher's scan", launchers_main)):
+        expect(needs is not None and literals(source).count(needs[0]) == 1,
+               "%s ends a scan of a game it would calibrate with that sentence, once" % what)
+
     print("%d failed" % len(failures))
     return 1 if failures else 0
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 5:
+    if len(sys.argv) != 9:
         print("usage: ScanTextTest.py AmdPlayerFrameScan.cpp amd_sides/ProgramBins.cpp amd_sides/ScanGraph.cpp "
-              "amd_sides/ScanGraph.h")
+              "amd_sides/ScanGraph.h amd_sides/ScanLaunch.h PipelineApp.cpp AmdPipelineApp.cpp "
+              "AmdPipelineOptions.cpp")
         sys.exit(2)
     sys.exit(main(*sys.argv[1:]))

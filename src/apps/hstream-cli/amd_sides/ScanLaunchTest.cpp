@@ -1,0 +1,693 @@
+// What the AMD start-up reads of a player scan's line and of a materialization's (ScanLaunch.h), on a game
+// of the test's own (LaunchTestGame.h): which lines the AMD launcher's parser reads as one scan and which it
+// turns down; the mark of a scan's pipeline on the bundled structural file as the application's own
+// functions shape it, the scan's and every other; what a scan's line may name, the control points' selection
+// against the saved calibration's, a recording that is read and not replayed, the model cache; and the
+// stitcher's preconditions for a materialization, with the frame plan's count and reference, against saved
+// settings the test writes. Every reading is of a launch as the start-up resolves it, and none writes.
+// No media is read and no GPU is asked.
+// docs/gpu-backend-one-application-plan.md, unit 31f.
+#include <functional>
+#include <string>
+#include <vector>
+
+#include "hstream/src/libs/program/AmdProgramSettings.h"
+#include "hstream/src/libs/recording/TelemetryReplay.h"
+#include "hstream/src/libs/stitching/ControlPointMatcher.h"
+#include "hstream/src/libs/stitching/GameConfig.h"
+#include "hstream/src/libs/stitching/PlayerFrameSelection.h"
+#include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
+#include "hstream/src/libs/tracking/LookAheadCamera.h"
+#include "src/apps/hstream-cli/AmdPipelineOptions.h"
+#include "src/apps/hstream-cli/DetectionBenchmark.h"
+#include "src/apps/hstream-cli/StitchingCalibrationMode.h"
+#include "src/apps/hstream-cli/amd_sides/LaunchTestGame.h"
+#include "src/apps/hstream-cli/amd_sides/ScanGraph.h"
+#include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
+
+namespace {
+using namespace launch_test;
+namespace scan = hm::application::amd::scan;
+namespace st = hm::stitching;
+using hm::program::AmdPipelineOptions;
+using Words = std::vector<std::string>;
+
+// The launcher's reading of a line for the test's game with these words behind its game and its sources.
+absl::StatusOr<AmdPipelineOptions> Parsed(const Words& words) {
+  Words arguments{"hstream-cli-one", "-g", "game", "--enable-sources=URI-MULTIPLE"};
+  arguments.insert(arguments.end(), words.begin(), words.end());
+  return hm::program::ParseAmdPipelineOptions(arguments, /*help=*/false, /*shared_application=*/true);
+}
+
+Words With(Words words, const Words& more) {
+  words.insert(words.end(), more.begin(), more.end());
+  return words;
+}
+
+const Words kDiscards{"--enable-sinks=FAKE"};
+const Words kNumbers{"--stitching-player-scan-interval-ms=500", "--stitching-player-scan-frame-count=4"};
+const Words kReport{"--stitching-player-scan-output=/reports/scan.yaml", "-t=60"};
+
+void TestTheScansLine() {
+  struct Row {
+    const char* what;
+    Words words;
+    bool one_scan;
+  };
+  // Lines the launcher's parser reads.
+  const std::vector<Row> read = {
+      {"the desktop's scan, which names a reference and Playback start",
+       With(
+           With(With(kDiscards, kReport), kNumbers),
+           {"--stitching-player-scan-reference=-00:00:02", "--stitching-player-scan-playback-start=00:00:00"}),
+       true},
+      {"a scan from where the line starts", With(With(With(kDiscards, kReport), kNumbers), {"--start-time=60"}), true},
+      {"a scan of one second, the shortest", With(With(kDiscards, kNumbers), {kReport[0], "-t=1"}), true},
+      // The AMD launcher takes a number the line leaves out from the launch's settings, and the application
+      // has one of its own: two scans.
+      {"a scan that names no interval", With(With(kDiscards, kReport), {kNumbers[1]}), false},
+      {"a scan that names no count", With(With(kDiscards, kReport), {kNumbers[0]}), false},
+      {"a scan that names neither number", With(kDiscards, kReport), false},
+      // The launcher's scan uses none of the sinks its line names; the start-up opens the one that discards.
+      {"a scan into an archive", With(With(Words{"--enable-sinks=ENCODE_FILE"}, kReport), kNumbers), false},
+      {"a scan into two sinks", With(With(Words{"--enable-sinks=FAKE,ENCODE_FILE"}, kReport), kNumbers), false},
+      {"Program's line", With(kDiscards, {"-t=60"}), false},
+      {"the panorama's line", With(kDiscards, {"--stitching-calibration-only"}), false},
+  };
+  for (const Row& row : read) {
+    const auto line = Parsed(row.words);
+    Expect(line.ok(), std::string(row.what) + " is a line of the launcher's: " + line.status().ToString());
+    if (line.ok())
+      Expect(
+          scan::IsOneScan(*line) == row.one_scan,
+          std::string(row.what) + (row.one_scan ? " is one scan" : " is no scan both programs read as one"));
+  }
+  // Lines the launcher's parser turns down: none reaches the reading of a scan's line.
+  const Words scans = With(With(kDiscards, kReport), kNumbers);
+  const std::vector<Row> refused = {
+      {"a scan with the stage's flag", With(scans, {"--stitching-calibration-only"}), false},
+      {"a scan that forces a calibration", With(scans, {"--force-reconfigure"}), false},
+      {"a scan with a calibration's owner", With(scans, {"--clean-expected-invalidation-id=solve"}), false},
+      {"a scan with a calibration's reference", With(scans, {"--stitch-frame-time=00:00:05"}), false},
+      {"a scan of a second and a half", With(With(kDiscards, kNumbers), {kReport[0], "-t=1.5"}), false},
+      {"a scan of 301 seconds", With(With(kDiscards, kNumbers), {kReport[0], "-t=301"}), false},
+      {"a scan without a duration", With(With(kDiscards, kNumbers), {kReport[0]}), false},
+      {"a scan that selects one pair",
+       With(With(kDiscards, kReport), {kNumbers[0], "--stitching-player-scan-frame-count=1"}),
+       false},
+      {"a scan that selects seventeen pairs",
+       With(With(kDiscards, kReport), {kNumbers[0], "--stitching-player-scan-frame-count=17"}),
+       false},
+      {"a scan every 99 milliseconds",
+       With(With(kDiscards, kReport), {"--stitching-player-scan-interval-ms=99", kNumbers[1]}),
+       false},
+      {"a scan with a clip's end", With(scans, {"--clip-end-time=70"}), false},
+      {"a scan that requires a replay", With(scans, {"--require-telemetry-replay"}), false},
+      {"a scan with a reference and no Playback start", With(scans, {"--stitching-player-scan-reference=5"}), false},
+      {"a scan's numbers without its report", With(With(kDiscards, {"-t=60"}), kNumbers), false},
+      {"a scan with a benchmark", With(scans, {"--benchmark-detection"}), false},
+      {"a scan with the materialization's flag", With(scans, {"--stitching-materialize-selected-frames"}), false},
+  };
+  for (const Row& row : refused) {
+    const auto line = Parsed(row.words);
+    Expect(!line.ok(), std::string(row.what) + " is turned down by the launcher's parser");
+  }
+}
+
+void TestTheMaterializationsLine() {
+  const Words materializes{
+      "--enable-sinks=FAKE",
+      "--stitching-materialize-selected-frames",
+      "--clean-expected-invalidation-id=capture",
+      "--options=pipeline.hmstitcher.calibration-frame-count=4",
+      "--stitch-frame-time=00:00:05",
+      "-t=1"};
+  const auto line = Parsed(materializes);
+  Expect(line.ok(), "the materialization's line is a line of the launcher's: " + line.status().ToString());
+  if (line.ok()) {
+    Expect(
+        line->materialize_selected_frames && line->calibration_only && line->sinks == std::set<std::string>{"FAKE"},
+        "it is the panorama's stage into the sink that discards");
+    Expect(
+        line->expected_invalidation == std::string("capture") && line->saved_stitch_time == std::string("00:00:05"),
+        "with its owner and its reference");
+    Expect(!scan::IsOneScan(*line), "and no scan");
+  }
+  struct Row {
+    const char* what;
+    Words words;
+  };
+  const Words bare{"--enable-sinks=FAKE", "--stitching-materialize-selected-frames"};
+  for (const Row& row : {
+           Row{"a materialization without its owner", bare},
+           Row{"a materialization with an owner of no text", With(bare, {"--clean-expected-invalidation-id="})},
+           Row{"a materialization into a preview",
+               {"--enable-sinks=RENDER",
+                "--stitching-materialize-selected-frames",
+                "--clean-expected-invalidation-id=capture"}},
+           Row{"a materialization that forces a calibration",
+               With(bare, {"--clean-expected-invalidation-id=capture", "--force-reconfigure"})},
+           Row{"a materialization with its mask",
+               With(bare, {"--clean-expected-invalidation-id=capture", "--stitching-calibration-with-ice-mask"})},
+       }) {
+    const auto refused = Parsed(row.words);
+    Expect(!refused.ok(), std::string(row.what) + " is turned down by the launcher's parser");
+  }
+}
+
+// The mark of a scan's pipeline, on the pipeline of the test's launch as its layers resolve it (the bundled
+// structural file's sections under the baseline's) and as the application's own functions shape it.
+void TestTheMark() {
+  namespace shaping = hm::pipeline_internal;
+  const amd::ProgramLaunch launch = Resolved();
+  const YAML::Node pipeline = launch.configuration.values["pipeline"];
+  Expect(
+      pipeline.IsMap() && pipeline["primary-gie"].IsMap() && pipeline["ds-fieldmask"].IsMap() &&
+          pipeline["sink0"].IsMap(),
+      "the launch's settings have their pipeline");
+  const std::string before = YAML::Dump(pipeline);
+  Expect(!scan::IsAScansPipeline(pipeline), "Program's own pipeline is no scan's");
+  const YAML::Node shaped = scan::ShapedForAScan(pipeline);
+  Expect(scan::IsAScansPipeline(shaped), "the pipeline the application shapes for a scan is a scan's");
+  Expect(YAML::Dump(pipeline) == before, "and the pipeline it was shaped from is as it was");
+  {
+    YAML::Node again = YAML::Clone(pipeline);
+    shaping::configure_stitching_player_scan_pipeline(again);
+    Expect(YAML::Dump(again) == YAML::Dump(shaped), "the shaping is the application's own function's");
+  }
+
+  // Every other shaping the application has, each on a copy.
+  struct Shaping {
+    const char* what;
+    std::function<void(YAML::Node)> shape;
+  };
+  for (const Shaping& other : {
+           Shaping{"the panorama's stage", [](YAML::Node p) { shaping::configure_stitching_calibration_pipeline(p); }},
+           Shaping{
+               "the panorama's stage with its mask",
+               [](YAML::Node p) { shaping::configure_stitching_calibration_pipeline(p, true); }},
+           Shaping{"the stitching benchmark", [](YAML::Node p) { shaping::configure_stitching_benchmark_pipeline(p); }},
+           Shaping{"the detection benchmark", [](YAML::Node p) { shaping::configure_detection_benchmark_pipeline(p); }},
+           Shaping{"the INT8 sampler", [](YAML::Node p) { shaping::configure_int8_sampling_pipeline(p); }},
+           Shaping{
+               "the materialization",
+               [](YAML::Node p) { shaping::configure_selected_frame_materialization_pipeline(p); }},
+           Shaping{
+               "a rink mask's preparation",
+               [](YAML::Node p) { shaping::configure_rink_mask_preparation_pipeline(p, true); }},
+       }) {
+    YAML::Node copy = YAML::Clone(pipeline);
+    other.shape(copy);
+    Expect(!scan::IsAScansPipeline(copy), std::string(other.what) + " is no scan's pipeline");
+  }
+
+  // A scan's pipeline with one thing of the mark otherwise.
+  struct Change {
+    const char* what;
+    std::function<void(YAML::Node)> change;
+    bool still_a_scans;
+  };
+  for (const Change& row : {
+           Change{"the detector off", [](YAML::Node p) { p["primary-gie"]["enable"] = 0; }, false},
+           Change{"no detector's section", [](YAML::Node p) { p.remove("primary-gie"); }, false},
+           Change{"the mask off", [](YAML::Node p) { p["ds-fieldmask"]["enable"] = 0; }, false},
+           Change{"no mask's section", [](YAML::Node p) { p.remove("ds-fieldmask"); }, false},
+           Change{
+               "a mask that is not said to require the saved one",
+               [](YAML::Node p) { p["ds-fieldmask"].remove("require-existing-mask"); },
+               false},
+           Change{
+               "a mask that is said not to require it",
+               [](YAML::Node p) { p["ds-fieldmask"]["require-existing-mask"] = 0; },
+               false},
+           Change{
+               "a mask that says so with a word",
+               [](YAML::Node p) { p["ds-fieldmask"]["require-existing-mask"] = false; },
+               false},
+           Change{
+               "a mask whose requirement is a map",
+               [](YAML::Node p) {
+                 p["ds-fieldmask"].remove("require-existing-mask");
+                 p["ds-fieldmask"]["require-existing-mask"] = YAML::Load("{on: 1}");
+               },
+               false},
+           // The mark is the section's own key: the property of the same name is the element's, and is
+           // written by the same shaping.
+           Change{
+               "a mask without the element's property",
+               [](YAML::Node p) { p["ds-fieldmask"]["properties"].remove("require-existing-mask"); },
+               true},
+           Change{
+               "a mask that requires it with a word",
+               [](YAML::Node p) { p["ds-fieldmask"]["require-existing-mask"] = true; },
+               true},
+           Change{"the tracker on", [](YAML::Node p) { p["tracker"]["enable"] = 1; }, false},
+           Change{"the play tracker on", [](YAML::Node p) { p["ds-playtracker"]["enable"] = 1; }, false},
+           Change{"the cropper on", [](YAML::Node p) { p["hmplaycropper"]["enable"] = 1; }, false},
+           Change{
+               "a second sink on",
+               [](YAML::Node p) {
+                 p["sink1"]["enable"] = 1;
+                 p["sink1"]["type"] = 1;
+               },
+               false},
+           Change{
+               "a second sink on that renders",
+               [](YAML::Node p) {
+                 p["sink1"]["enable"] = 1;
+                 p["sink1"]["type"] = 2;
+               },
+               false},
+           Change{"its one sink a renderer", [](YAML::Node p) { p["sink0"]["type"] = 2; }, false},
+           Change{"its one sink of no type", [](YAML::Node p) { p["sink0"].remove("type"); }, false},
+           Change{"its one sink off", [](YAML::Node p) { p["sink0"]["enable"] = 0; }, false},
+           // What the mark does not read: a section that is off, and a stage that takes no detection.
+           Change{
+               "a sink that is off and renders",
+               [](YAML::Node p) {
+                 p["sink7"]["enable"] = 0;
+                 p["sink7"]["type"] = 2;
+               },
+               true},
+           Change{
+               "the stitcher's own settings",
+               [](YAML::Node p) { p["hmstitcher"]["private-properties"].remove("emit-frame-pair-meta"); },
+               true},
+       }) {
+    YAML::Node copy = YAML::Clone(shaped);
+    row.change(copy);
+    Expect(
+        scan::IsAScansPipeline(copy) == row.still_a_scans,
+        std::string("a scan's pipeline with ") + row.what + (row.still_a_scans ? " is a scan's" : " is none"));
+  }
+  Expect(
+      !scan::IsAScansPipeline(YAML::Node()) && !scan::IsAScansPipeline(YAML::Load("[1, 2]")) &&
+          !scan::IsAScansPipeline(YAML::Load("a scan")) && !scan::IsAScansPipeline(YAML::Load("{}")),
+      "no pipeline, a list, a word and an empty map are no scan's");
+  // The mask's key alone does not make Program's pipeline a scan's: its stages behind the mask are on.
+  {
+    YAML::Node programs = YAML::Clone(pipeline);
+    programs["ds-fieldmask"]["require-existing-mask"] = 1;
+    Expect(!scan::IsAScansPipeline(programs), "Program's pipeline with the mask's key is no scan's");
+  }
+}
+
+void TestWhatAScansLineMayName() {
+  struct Row {
+    const char* path;
+    bool open;
+  };
+  for (const Row& row : {
+           Row{"pipeline.hmstitcher.show", true},
+           Row{"pipeline.hmstitcher.show.scale", true},
+           Row{"pipeline.hmstitcher.shown", false},
+           Row{"pipeline.hmstitcher", false},
+           Row{"stitching.control_point_selection", true},
+           Row{"stitching.control_point_selection.mode", false},
+           Row{"stitching.control_point_selections", false},
+           Row{"stitching.control_point_matcher", false},
+           Row{"stitching", false},
+           Row{"hstream_ui.stitching_calibration.frame_count", false},
+           Row{"pipeline.hmstitcher.calibration-frame-count", false},
+           // What a playback's line may name, a scan's may.
+           Row{"stitching.blend_mode", true},
+           Row{"pipeline.streammux.batch-size", true},
+           Row{"pipeline.streammux.batched-push-timeout", true},
+           Row{"runtime.amd.model_cache.enable", true},
+       }) {
+    Expect(
+        scan::ScanLineMayName(row.path) == row.open,
+        std::string("a scan's line ") + (row.open ? "may name " : "may not name ") + row.path);
+    if (row.open && std::string(row.path).rfind("pipeline.hmstitcher.show", 0) != 0 &&
+        std::string(row.path) != "stitching.control_point_selection")
+      Expect(amd::PlaybackMayName(row.path), std::string("as a playback's line may: ") + row.path);
+  }
+  Expect(
+      !amd::PlaybackMayName("pipeline.hmstitcher.show") && !amd::PlaybackMayName("stitching.control_point_selection"),
+      "the two keys are a scan's line's alone");
+}
+
+// The test's tree, for the readings below.
+const Tree* the_tree = nullptr;
+
+// What a reading answers, held to leaving the test's tree as it was: nothing made, removed or written.
+template <class Read>
+auto Unchanged(const Read& read) {
+  const std::string before = Listing(the_tree->root);
+  auto answer = read();
+  Expect(Listing(the_tree->root) == before, "a reading left the test's tree as it was");
+  return answer;
+}
+
+void Opened(const Words& options, const std::string& what, const fs::path& overlay = {}) {
+  const auto refused = Unchanged([&] { return scan::ScanNotRun(Resolved(options, overlay)); });
+  Expect(!refused, what + " is run: " + Text(refused));
+}
+void Refused(const Words& options, const std::string& words, const std::string& what, const fs::path& overlay = {}) {
+  const auto refused = Unchanged([&] { return scan::ScanNotRun(Resolved(options, overlay)); });
+  Expect(refused && *refused == words, what + " is refused: " + Text(refused));
+}
+
+void TestTheScansLaunch(const Tree& tree) {
+  // What the desktop puts on its scan's line.
+  const Words desktops{
+      "pipeline.streammux.batch-size=2",
+      "pipeline.streammux.sync-inputs=0",
+      "pipeline.streammux.batched-push-timeout=40000",
+      "pipeline.streammux.frame-num-reset-on-stream-reset=0",
+      "pipeline.streammux.frame-num-reset-on-eos=0",
+      "pipeline.hmstitcher.show=0"};
+  const std::string named = "calibrating: the launch's options or overlay name ";
+  const std::string none =
+      ", a setting the stitching's calibration of game is made from, and a scan's line names "
+      "none of them but the stitcher's show and the control points' selection";
+  Opened({}, "a scan whose line names no setting");
+  Opened(desktops, "a scan with the desktop's settings of the mux and the stitcher's show");
+  Opened(With(desktops, {"stitching.blend_mode=alpha"}), "a scan with the desktop's blend");
+
+  // The control points' selection: the saved calibration of the test's game names none, and no claim: it
+  // is a calibration from before the setting, whose selection the library reads as the legacy one.
+  const std::string selection = "stitching.control_point_selection";
+  Opened(With(desktops, {selection + "=legacy"}), "a scan that names the saved calibration's own selection");
+  Refused(
+      With(desktops, {selection + "=quality-coverage"}),
+      named + selection + " as quality-coverage, and the saved calibration of game was made with legacy",
+      "a scan that names another selection than the saved calibration's");
+  {
+    // A calibration whose claim records its selection.
+    YAML::Node claimed = YAML::Clone(tree.saved);
+    claimed["hstream_ui"]["stitching_calibration"]["backend_generation"]["invalidation_id"] = "solve";
+    claimed["hstream_ui"]["stitching_calibration"]["backend_generation"]["control_point_selection"] =
+        "quality-coverage";
+    Write(tree.settings, claimed);
+    Opened({selection + "=quality-coverage"}, "a scan that names the selection the calibration's claim records");
+    Refused(
+        {selection + "=legacy"},
+        named + selection + " as legacy, and the saved calibration of game was made with quality-coverage",
+        "a scan that names another selection than the claim's");
+    // A selection the saved calibration's own reader refuses.
+    claimed["hstream_ui"]["stitching_calibration"]["backend_generation"]["control_point_selection"] = "best";
+    Write(tree.settings, claimed);
+    Refused(
+        {selection + "=legacy"},
+        "a player scan whose control points' selection does not read: " +
+            std::string(st::ParseControlPointSelection("best").status().message()),
+        "a scan of a calibration whose selection does not read");
+    // Where the line names none, the saved one is not asked.
+    Opened({}, "a scan that names no selection, of that calibration");
+    Write(tree.settings, tree.saved);
+  }
+  Refused(
+      {selection + "=best"},
+      "a player scan whose control points' selection does not read: " +
+          std::string(st::ParseControlPointSelection("best").status().message()),
+      "a scan that names a selection that is none");
+  Expect(!st::ParseControlPointSelection("best").ok(), "the library reads no such selection");
+
+  // Any other setting of the calibration's.
+  struct Setting {
+    const char* key;
+    const char* value;
+  };
+  for (const Setting& setting : {
+           Setting{"stitching.control_point_matcher", "akaze-hamming"},
+           Setting{"stitching.max_output_width", "1536"},
+           Setting{"stitching.calibration_frame_count", "4"},
+           Setting{"pipeline.hmstitcher.calibration-frame-count", "4"},
+           Setting{"pipeline.hmstitcher.private-properties.high-bit-depth", "1"},
+           Setting{"hstream_ui.stitching_calibration.frame_count", "4"},
+           Setting{"game.stitching.frame_offsets.left", "2.5"},
+       })
+    Refused(
+        With(desktops, {std::string(setting.key) + "=" + setting.value}),
+        named + setting.key + none,
+        std::string("a scan's line that names ") + setting.key);
+
+  // A recording is read and not replayed.
+  {
+    const std::string claimed = "a player scan the application refuses once the game is claimed: ";
+    Opened({"telemetry.reuse.mode=off"}, "a scan whose settings replay nothing");
+    const auto unread =
+        hm::recording::ReadReplaySelection(Resolved({"telemetry.reuse.mode=sometimes"}).configuration.values);
+    Expect(!unread.ok(), "a replay's mode that is none does not read");
+    Refused(
+        {"telemetry.reuse.mode=sometimes"},
+        claimed + std::string(unread.status().message()),
+        "a scan whose replay's selection does not read");
+    // A selection that reads is passed over: a scan runs the detector itself.
+    const Words replays{"telemetry.reuse.mode=detections"};
+    const auto selected = hm::recording::ReadReplaySelection(Resolved(replays).configuration.values);
+    if (selected.ok()) {
+      Expect(selected->mode != hm::recording::ReplayMode::kOff, "the settings select a replay of detections");
+      Opened(replays, "a scan whose settings select a replay");
+    } else {
+      Refused(replays, claimed + std::string(selected.status().message()), "a scan whose replay names no recording");
+    }
+    // The planned camera's switch, read as of a graph that is not Program's.
+    Opened({"rink.camera.look_ahead.enabled=true"}, "a scan whose settings plan a camera");
+    // A switch that is no switch, and the play tracker's typed string with the planned camera's own switch,
+    // which an overlay can give it and an option cannot spell: each in the reader's words.
+    const Words unswitched{"rink.camera.look_ahead.enabled=perhaps"};
+    const auto unread_switch =
+        hm::tracking::ResolveLookAheadLaunch(Resolved(unswitched).configuration.values, false, false);
+    Expect(!unread_switch.ok(), "a planned camera's switch that is no switch does not read");
+    Refused(
+        unswitched,
+        claimed + std::string(unread_switch.status().message()),
+        "a scan whose planned camera's switch does not read");
+    const fs::path typed = tree.root / "typed.yaml";
+    Write(typed, YAML::Load("pipeline: {ds-playtracker: {properties: {plugin-private-config: look-ahead-camera=1}}}"));
+    const auto plans = hm::tracking::ResolveLookAheadLaunch(Resolved({}, typed).configuration.values, false, false);
+    Expect(!plans.ok(), "the play tracker's typed string with the planned camera's switch does not read");
+    Refused(
+        {},
+        claimed + std::string(plans.status().message()),
+        "a scan whose play tracker's typed string names the planned camera's switch",
+        typed);
+    fs::remove(typed);
+  }
+
+  // The model cache.
+  const std::string refuses = "a player scan the AMD launcher refuses: ";
+  Refused(
+      {"runtime.amd.model_cache.enable=false"},
+      refuses + scan::kScanNeedsTheModelCache,
+      "a scan whose settings turn the model cache off");
+  Opened({"runtime.amd.model_cache.enable=true"}, "a scan whose settings turn the model cache on");
+  {
+    const Words unresolved{"runtime.amd.operation_timeout_ms=0"};
+    const auto amd_settings = hm::program::ResolveAmdProgramSettings(Resolved(unresolved).configuration.values);
+    Expect(!amd_settings.ok(), "an operation's time of nought does not resolve");
+    Refused(
+        unresolved,
+        refuses + std::string(amd_settings.status().message()),
+        "a scan whose runtime.amd does not resolve");
+  }
+  // The first thing that is refused is what the line names.
+  Refused(
+      {"runtime.amd.model_cache.enable=false", "stitching.max_output_width=1536"},
+      named + "stitching.max_output_width" + none,
+      "a scan that names a setting and turns the cache off");
+}
+
+// A frame plan of one pair for the test's game, anchored five seconds into the recording, as a promoted
+// selection saves one (the cleanups' cases make theirs the same way).
+YAML::Node Plan(const fs::path& game) {
+  st::PlayerFrameSelectionPlan plan;
+  plan.settings.frame_count = 1;
+  for (const char* key :
+       {"source_context",
+        "baseline_generation",
+        "output_generation",
+        "detector_identity",
+        "rink_mask_sha256",
+        "rink_mask_revision",
+        "fieldmask_settings",
+        "output_rotation_degrees"})
+    plan.context[key] = "fixture";
+  plan.context["decode_anchor_ns"] = "5000000000";
+  st::PlayerFrameObservation pair;
+  for (size_t camera = 0; camera < 2; ++camera) {
+    const fs::path chapter = game / (camera ? "right.mp4" : "left.mp4");
+    plan.sources.push_back(st::BindPlayerFrameSource(chapter).value());
+    pair.pair.cameras[camera] = {chapter.string(), 0};
+  }
+  plan.selected.push_back(pair);
+  plan.fingerprint = st::PlayerFrameSelectionFingerprint(plan).value();
+  return st::PlayerFrameSelectionPlanYaml(plan);
+}
+
+void TestTheMaterialization(const Tree& tree) {
+  // The game as a promoted selection leaves it: pending under its owner, with the plan.
+  YAML::Node pending = YAML::Clone(tree.saved);
+  pending["hstream_ui"]["stitching_calibration"]["status"] = "pending";
+  pending["hstream_ui"]["stitching_calibration"]["invalidation_id"] = "capture";
+  pending["stitching"]["calibration_frame_selection"] = Plan(tree.game);
+  const auto line_of = [](const Words& options, const char* reference = nullptr) {
+    AmdPipelineOptions line = Launch(options);
+    line.sinks = {"FAKE"};
+    line.materialize_selected_frames = line.calibration_only = true;
+    line.expected_invalidation = "capture";
+    if (reference)
+      line.saved_stitch_time = reference;
+    return line;
+  };
+  const Words counted{"pipeline.hmstitcher.calibration-frame-count=1"};
+  const auto asked = [&](const YAML::Node& saved,
+                         const Words& options,
+                         const char* owner = "capture",
+                         const char* reference = nullptr) {
+    Write(tree.settings, saved);
+    const auto refused =
+        Unchanged([&] { return scan::MaterializationNotRun(Resolved(options), line_of(options, reference), owner); });
+    Write(tree.settings, tree.saved);
+    return refused;
+  };
+  const auto opened = [&](const std::optional<std::string>& refused, const std::string& what) {
+    Expect(!refused, what + " is run: " + Text(refused));
+  };
+  const auto refused_with =
+      [&](const std::optional<std::string>& refused, const std::string& words, const std::string& what) {
+        Expect(refused && *refused == words, what + " is refused: " + Text(refused));
+      };
+
+  opened(asked(pending, counted), "the materialization of a game that is pending under the line's owner");
+
+  // The owner: the stitcher's is the environment's.
+  const std::string owners =
+      "a materialization whose owner the stitcher and the application read differently: the "
+      "stitcher takes HSTREAM_CALIBRATION_INVALIDATION_ID of the environment, which ";
+  const std::string lines = ", and the application the line's --clean-expected-invalidation-id, which is capture";
+  refused_with(asked(pending, counted, nullptr), owners + "is not set" + lines, "no owner in the environment");
+  refused_with(asked(pending, counted, "solve"), owners + "is solve" + lines, "another owner in the environment");
+  refused_with(asked(pending, counted, ""), owners + "is " + lines, "an owner of no text in the environment");
+
+  // The stitcher's preconditions, in its order.
+  const std::string stitcher = "a materialization the stitcher refuses: ";
+  {
+    YAML::Node edited = YAML::Clone(pending);
+    edited["hstream_ui"]["stitching_calibration"]["reframe"]["status"] = "pending";
+    refused_with(
+        asked(edited, counted), stitcher + scan::kMaterializationNeedsASelection, "a game whose view edit is pending");
+    // And first of them: such a game is refused for it also where it is not pending.
+    edited["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+    refused_with(
+        asked(edited, counted),
+        stitcher + scan::kMaterializationNeedsASelection,
+        "a complete game whose view edit is pending");
+  }
+  {
+    YAML::Node complete = YAML::Clone(pending);
+    complete["hstream_ui"]["stitching_calibration"]["status"] = "complete";
+    refused_with(
+        asked(complete, counted),
+        stitcher + "Stitching invalidation was superseded",
+        "a game whose calibration is complete");
+    YAML::Node anothers = YAML::Clone(pending);
+    anothers["hstream_ui"]["stitching_calibration"]["invalidation_id"] = "solve";
+    refused_with(
+        asked(anothers, counted),
+        stitcher + "Stitching invalidation was superseded",
+        "a game that is pending under another owner");
+  }
+  {
+    YAML::Node planless = YAML::Clone(pending);
+    planless["stitching"].remove("calibration_frame_selection");
+    refused_with(
+        asked(planless, counted), stitcher + scan::kMaterializationNeedsAPlan, "a game that saves no frame plan");
+    YAML::Node unread = YAML::Clone(pending);
+    unread["stitching"]["calibration_frame_selection"] = "a plan";
+    const auto fingerprint = st::player_frame_selection_fingerprint(unread);
+    Expect(!fingerprint.ok(), "a frame plan that is a word does not read");
+    refused_with(
+        asked(unread, counted),
+        stitcher + std::string(fingerprint.status().message()),
+        "a game whose frame plan does not read");
+  }
+
+  // The frame count: named by the line, by one key, and the plan's number of pairs.
+  for (const char* key :
+       {"stitching.calibration_frame_count",
+        "hstream_ui.stitching_calibration.frame_count",
+        "pipeline.hmstitcher.calibration_frame_count",
+        "pipeline.hmstitcher.calibration-frame-count"}) {
+    opened(asked(pending, {std::string(key) + "=1"}), std::string("the plan's count named by ") + key);
+    refused_with(
+        asked(pending, {std::string(key) + "=2"}),
+        std::string("calibrating: the line's frame count is 2 (") + key +
+            ") and the frame plan game saves has 1 pairs: the application's configurator would replace the plan and "
+            "delete the calibration's files",
+        std::string("another count than the plan's, named by ") + key);
+  }
+  const std::string counts = "a materialization whose frame count ";
+  refused_with(
+      asked(pending, {}),
+      counts +
+          "the line does not name: it names the number of pairs of the frame plan game saves "
+          "(pipeline.hmstitcher.calibration-frame-count)",
+      "a line that names no count");
+  refused_with(
+      asked(pending, {"pipeline.hmstitcher.calibration-frame-count=1", "stitching.calibration_frame_count=1"}),
+      counts +
+          "the line names by more than one key (stitching.calibration_frame_count and "
+          "pipeline.hmstitcher.calibration-frame-count)",
+      "a line that names the count by two keys");
+  refused_with(
+      asked(pending, {"pipeline.hmstitcher.calibration-frame-count=0"}),
+      counts +
+          "does not read (pipeline.hmstitcher.calibration-frame-count): stitching.calibration_frame_count must "
+          "be in the range 1..64",
+      "a count of nought");
+  {
+    // In the library's words, which name where in the document the number stands.
+    const auto unread = asked(pending, {"pipeline.hmstitcher.calibration-frame-count=some"});
+    const std::string words = counts +
+        "does not read (pipeline.hmstitcher.calibration-frame-count): Invalid stitching.calibration_frame_count: ";
+    Expect(
+        unread && unread->size() > words.size() && unread->compare(0, words.size(), words) == 0,
+        "a count that is no number is refused: " + Text(unread));
+  }
+
+  // The reference, where the line names one: the plan's anchor.
+  opened(asked(pending, counted, "capture", "00:00:05"), "the plan's reference on the line");
+  opened(asked(pending, counted, "capture", "5"), "the plan's reference by another spelling");
+  const std::string references = "a materialization whose reference is not the one its game holds it to: ";
+  refused_with(
+      asked(pending, counted, "capture", "00:00:06"),
+      references +
+          "The saved player-rich frames fix the reference time. Restore that time or explicitly change the frame "
+          "count to replace the selection; the saved frames have been preserved.",
+      "another reference than the plan's");
+  {
+    const auto unread = st::checked_selected_frame_reference(pending, std::nullopt, YAML::Node("noon"));
+    Expect(!unread.ok(), "a reference that is no time does not read");
+    refused_with(
+        asked(pending, counted, "capture", "noon"),
+        references + std::string(unread.status().message()),
+        "a reference that is no time");
+  }
+}
+} // namespace
+
+int main(int argc, char** argv) {
+  if (argc != 5) {
+    std::cout << "expected the baseline, the application's file, the camera's and an inference file" << std::endl;
+    return 2;
+  }
+  const Tree tree = MakeTree("amd-scan-launch", argv + 1);
+  the_tree = &tree;
+  // The two recordings a frame plan binds: files that hold a word.
+  for (const char* chapter : {"left.mp4", "right.mp4"})
+    std::ofstream(tree.game / chapter) << "camera";
+
+  TestTheScansLine();
+  TestTheMaterializationsLine();
+  TestTheMark();
+  TestWhatAScansLineMayName();
+  TestTheScansLaunch(tree);
+  TestTheMaterialization(tree);
+  std::error_code ignored;
+  fs::remove_all(tree.root, ignored);
+  std::cout << checked << " checks, " << failures << " failed" << std::endl;
+  return failures == 0 ? 0 : 1;
+}
