@@ -22,7 +22,7 @@ START_UP = "hm::application::StartUp"
 BARE = {"stitching-calibration-only", "benchmark-stitching-only", "render-realtime", "show", "progress-ui",
         "progress-ui-graph", "progress-ui-no-graph", "progress-ui-no-capture",
         "stitching-calibration-with-ice-mask", "force-reconfigure", "require-telemetry-replay",
-        "benchmark-detection", "stitching-materialize-selected-frames"}
+        "benchmark-detection", "stitching-materialize-selected-frames", "encode-job"}
 NUMBERS = {"render-window-id", "progress-bar-lines", "progress-ui-lines", "progress-ui-refresh-ms",
            "progress-ui-start-threshold", "stitching-player-scan-interval-ms",
            "stitching-player-scan-frame-count"}

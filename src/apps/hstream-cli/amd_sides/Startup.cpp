@@ -36,8 +36,8 @@
 //      one of the configuration's directory), the start (`playback.start_seconds` of the launch's
 //      configuration) and a limit (none);
 //    - the launcher's parser reads the line as a stitched playback into `FAKE` alone, with no window;
-//    - the process's environment asks for no managed run and names no runner of the launcher's; what it
-//      says of a calibration is item 12's;
+//    - the process's environment asks for no managed run (but item 17's job); a runner of the launcher's
+//      that it names chooses nothing here (item 18); what it says of a calibration is item 12's;
 //    - the game is a directory under the games' root whose settings, where it has any, read as a map,
 //      looked at without a lock and without creating anything. A saved calibration that says `complete`
 //      names its owner. A game the application calibrates first is calibrated (item 12).
@@ -169,7 +169,7 @@
 //    stale game's rink masks, stitched still and canvas keys and still asks for a view edit a lower layer
 //    names; it does not check the maps for the stitcher's start and claims no calibration. None was played.
 //    With the render sink, alone or beside the sink that discards, the benchmark's line is no line (item
-//    14): it is read as a stitched playback's only into the sink that discards alone, so item 10 never
+//    15): it is read as a stitched playback's only into the sink that discards alone, so item 10 never
 //    opens it. So what item 9 refuses beside a preview and that sink is never asked of it: those readings
 //    are Program's, as the rink map's settings are (ProgramLaunch.h), which the launcher resolves in its
 //    Program launch alone and not in its benchmark or its stitched playback.
@@ -284,7 +284,8 @@
 //    application ends that launch once it holds the game, and the AMD launcher before it reserves a calibration,
 //    so it is no part's to open. And a camera framed by the rink map on a launch that makes its alignment:
 //    the map is of the alignment the launch replaces (RinkFramingLaunch.h). The panorama's line under a
-//    manifest stays no line, and a managed run under the stitched monitor stays refused by name (item 10).
+//    manifest stays no line but for the stitched-only job (item 17), and a managed run under the stitched
+//    monitor stays refused by name (item 10).
 // 13. The player scan's two lines go on (unit 31f, ScanLaunch.h). A scan's line is item 7's line into the
 //    sink that discards with the report, both numbers, the search's seconds and where the scan starts, which
 //    is said once: by `--start-time`, or by the desktop's pair of a calibration reference and Playback start.
@@ -386,7 +387,38 @@
 //    output's. Settings the settling would end the launch for are refused in its words. And an option's
 //    text at one of the rotation's two keys that is no number to the application (`null`, `~`), which the
 //    launcher's resolver reads as no rotation named, is refused in the application's reader's words.
-// 17. The line's remaining forms (unit 31h, LaunchForms.h). What no unit of the plan opens is refused by its
+// 17. An exported job goes on (unit 31g, JobLaunch.h): Program's line into archives in a managed run (item
+//    8), with the job's flag, `--encode-job`, bare, wherever it stands: the line `hstream-job` writes into
+//    a script that `hstream-finalize` runs. The AMD launcher's parser has no word for the flag, so the
+//    reading of the line that every question above asks is made of the line without it, once every word of
+//    the line is known for a playback's option or its value; the line itself is asked as main received it.
+//    Under a manifest, on a line whose sinks are file encoders alone, the flag makes the application's
+//    launch of a game that plays the managed run this call read, or narrower: it switches off sinks the
+//    line has none of, and what a layer switched on of three elements' `show`, and keeps the pace's default
+//    from a launch that has no preview. What would make the job another launch is held by the line's own
+//    words and the environment, each refused by its name before the launcher's reading is looked at
+//    (JobLineRefused): a benchmark's flag, the frames' materialization and a player scan's words beside
+//    the job's; a sink that is no file encoder, or none; a Program archive on the panorama's line; no
+//    manifest; a browser's watch.
+//    A job is played of a game that plays. A managed run that calibrates (item 12) and a launch that turns
+//    the saved output (item 16) go on without the flag. With it the application shapes every stage's
+//    sinks by the flag, the passes of a calibration among them, and never takes the settings' pace, by
+//    which a graph that calibrates is kept or made again: no launch has played either, and each is refused
+//    by the job's name, behind what the start-up sees of the calibration and before every other question
+//    of it, the turn first (JobNotPlayedYet). A job under the variable of the layout's editor is no line.
+//    A job's scoreboard is its line's (item 7): a board drawn at saved corners and a board read with a
+//    layout are played, and a job that reads a board keeps the readings' timeline, which its run publishes.
+//    A job has nobody to choose a board's corners, and plays no scoreboard's camera: each is refused by the
+//    job's name (JobsScoreboardNotPlayed). The window's two settings on a job's line are item 15's.
+//    Every other refusal of a job is its line's own without the flag.
+//    The stitched-only job goes on too: the panorama's line into the stitched archive alone, in a managed
+//    run. The launcher's parser takes no archive on that line, so its reading is made of the line without
+//    the flag and without the stage's word, and the stage is put back on what it read; the questions of a
+//    stitched playback are asked of that reading, and of Program's line's the four that an archive in a
+//    managed run owes: the outputs' settings and the rink map's, which the sinks' side resolves behind the
+//    claim, what the outputs do not write of the archive's sink, and the manifest's kind. Where a question
+//    asks whether a line writes or shows, the stitched-only job writes.
+// 18. The line's remaining forms (unit 31h, LaunchForms.h). What no unit of the plan opens is refused by its
 //    own name, with what to write in its place, in a second form of words (Refusal.h): "does not take WHAT:
 //    WRITE". At the ending, for a line the start-up reads no playback of: a word of the AMD launcher's own
 //    or of the NVIDIA application's, a letter one of the two option tables does not have, a question among
@@ -413,7 +445,7 @@
 //    benchmark, a player scan and a materialization are refused by the game's name; every other line goes
 //    on, and the places of a calibration's frames are then not asked.
 // docs/gpu-backend-one-application-plan.md, units 22 to 28, 29b, 30a, 30b, 30c, 30d, 30e, 30h, 31a, 31b, 31c,
-// 31e, 31f and 31h.
+// 31e, 31f, 31g and 31h.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -436,6 +468,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/ConfigPath.h"
@@ -467,6 +500,7 @@
 #include "src/apps/hstream-cli/amd_sides/BenchmarkLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CameraRoles.h"
+#include "src/apps/hstream-cli/amd_sides/JobLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/LaunchForms.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
@@ -766,6 +800,9 @@ bool IsAPlaybackLine(int argc, char* argv[]) {
       flag = flag || name == hm::application::amd::kDetectionBenchmarkFlag;
       // The materialization's flag, which both tables take bare (ScanLaunch.h, unit 31f).
       flag = flag || name == hm::application::amd::scan::kMaterializationFlag;
+      // The job's flag, which the application's table takes bare (JobLaunch.h, unit 31g). The launcher's
+      // table has no such word: its reading is made of the line without the flag.
+      flag = flag || name == hm::application::amd::kJobFlag;
       if (flag) {
         if (has_value)
           return false;
@@ -851,7 +888,8 @@ hm::application::amd::forms::Takes KindOf(std::string_view name) {
   };
   if (name == kPlaybackStage || name == "benchmark-stitching-only" || name == kPreviewPace || name == kPreviewShow ||
       among(kProgressFlags) || among(kCalibrationFlags) || among(hm::application::amd::kRecordingFlags) ||
-      name == hm::application::amd::kDetectionBenchmarkFlag || name == hm::application::amd::scan::kMaterializationFlag)
+      name == hm::application::amd::kDetectionBenchmarkFlag ||
+      name == hm::application::amd::scan::kMaterializationFlag || name == hm::application::amd::kJobFlag)
     return Takes::kBare;
   if (name == kPreviewWindow || among(kProgressNumbers) || among(hm::application::amd::scan::kScanNumbers))
     return Takes::kNumber;
@@ -1037,6 +1075,11 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // panorama's line with the render sink and a ratio above nought.
   if (const auto scaled = hm::application::amd::forms::ShowScaledLineRefused(argc, argv))
     return *scaled;
+  // An exported job (unit 31g): what a line with the job's flag may not hold is refused by its name, from
+  // the line's own words and the environment, before the launcher's reading, which is of the line without
+  // the flag.
+  if (const auto refused = hm::application::amd::JobLineRefused(argc, argv))
+    return *refused;
   if (!read.ok())
     return std::nullopt;
   // A detection benchmark's line is read from here on as the stitched playback's, which is the stage the
@@ -1060,6 +1103,13 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   const bool archives = !beside.empty() && !launch.calibration_only &&
       std::includes(kArchives.begin(), kArchives.end(), beside.begin(), beside.end());
   const bool alone = renders && beside.empty();
+  // The stitched-only job (unit 31g, JobLaunch.h): the panorama's line into the stitched archive alone, in a
+  // managed run. The launcher's parser takes no archive on that line, so its reading was made of the line
+  // without the stage's word, and the stage put back (StartUp).
+  const bool stitched_job = launch.calibration_only && !renders &&
+      beside == std::set<std::string>{"ENCODE_STITCHED_FILE"} && hm::application::amd::IsTheStitchedOnlyJob(argc, argv);
+  // A job's line, either of them: Program's into archives, or the stitched-only job's.
+  const bool job = hm::application::amd::LineHoldsTheJobsFlag(argc, argv);
   // A player scan's line (unit 31f, ScanLaunch.h): one scan to both programs, in a scan's line's own words,
   // read from here on as Program's line into the sink that discards is, and played as the panorama's stage
   // with the detector and the saved rink mask. A line with one of a scan's options that is no such line is
@@ -1078,7 +1128,7 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
       return *set;
   // A window, the desktop's channels and the pace are a preview's: the launcher's parser takes none of them
   // without the render sink. The four options of a line that calibrates are read below (unit 30a).
-  if ((!discards && !archives && !alone) || (launch.materialize_selected_frames && !materializes) ||
+  if ((!discards && !archives && !alone && !stitched_job) || (launch.materialize_selected_frames && !materializes) ||
       (of_a_scan && !scans) || launch.benchmark_stitching || launch.benchmark_detection)
     return std::nullopt;
   // The stitching benchmark without a time limit is no line (unit 31h): the application's own test of a
@@ -1094,12 +1144,13 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // is no line. The calibration's owner in the environment is the launcher's fence and not the
   // application's, which takes the owner from its line alone and drops an inherited one: a line with the
   // variable is one both read alike only where `--clean-expected-invalidation-id` names the same owner, as
-  // a desktop's line does. A managed run publishes what it wrote and is Program's alone, which publishes
-  // its archives or, for the telemetry alone, its database (RecordingLaunch.h reads the run's manifest for
-  // which). A runner of the launcher's that the environment names (HSTREAM_AMD_PROGRAM_RUNNER) chooses
-  // between the launcher's two Program graphs, and the launcher refuses a name that is neither
-  // (program/ProgramRunner.h). The application has one graph: the launch is played whatever the variable
-  // holds, and says one line of it with the start-up's record (unit 31h, LaunchForms.h).
+  // a desktop's line does. A managed run publishes what it wrote and is Program's, which publishes its
+  // archives or, for the telemetry alone, its database (RecordingLaunch.h reads the run's manifest for
+  // which), or the stitched-only job's (JobLaunch.h). A runner of the launcher's that the environment
+  // names (HSTREAM_AMD_PROGRAM_RUNNER) chooses between the launcher's two Program graphs, and the
+  // launcher refuses a name that is neither (program/ProgramRunner.h). The application has one graph:
+  // the launch is played whatever the variable holds, a job's among them, and says one line of it with
+  // the start-up's record (unit 31h, LaunchForms.h).
   // A scan's line is asked for neither variable (unit 31f): a scan belongs to no calibration run, and the
   // application takes the calibration's three variables out of its environment before anything reads them,
   // as the launcher's scan does (ScanLaunch.h, kCalibrationVariables). Its game is read as with none of the
@@ -1111,15 +1162,17 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   if (const char* owner = scans ? nullptr : std::getenv("HSTREAM_CALIBRATION_INVALIDATION_ID");
       owner && (!launch.expected_invalidation || *launch.expected_invalidation != owner))
     return std::nullopt;
-  if (std::getenv("HSTREAM_JOB_MANIFEST") && (launch.calibration_only || scans))
+  if (std::getenv("HSTREAM_JOB_MANIFEST") && ((launch.calibration_only && !stitched_job) || scans))
     return std::nullopt;
   // Nor a benchmark's line that is to leave the picture a paused run shows for the scoreboard's layout: for
   // that the application pauses its pipeline at a pause of the process and holds the frame its preview
   // presents, and no benchmark has been played so. Nor a player scan's line or a materialization's (unit
-  // 31f): neither has been played with the variable. On a playback's line the variable is read below,
-  // behind what the start-up sees of the calibration (ScoreboardLaunch.h, unit 30d).
+  // 31f): neither has been played with the variable. Nor a job's (unit 31g): a job has no preview whose
+  // picture to keep, the exported script does not take the variable out of its environment, and no job has
+  // been played with it. On a playback's line the variable is read below, behind what the start-up sees of
+  // the calibration (ScoreboardLaunch.h, unit 30d).
   if (hm::application::amd::ReadLayoutFrameVariable() &&
-      (AsksForTheStitchingBenchmark(argc, argv) || read->benchmark_detection || scans || materializes))
+      (AsksForTheStitchingBenchmark(argc, argv) || read->benchmark_detection || scans || materializes || job))
     return std::nullopt;
   // What the line leaves out. The start is `playback.start_seconds` of the launch's configuration for
   // both readers and a limit is none for both; the structural file has to be one file for both. A root the
@@ -1286,6 +1339,16 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
            "launch's: " +
         launch.game + " (" + seen->why + "): the one application does not measure such a game yet";
   }
+  // A job is played of a game that plays (unit 31g, JobLaunch.h). A managed run that calibrates (unit 30b)
+  // and a launch that turns the saved output (unit 30c) go on without the job's flag. With it the
+  // application's configurator shapes the sinks of every stage by the flag, the passes of a calibration
+  // among them, and the application never takes the settings' pace for a job, by which a graph that
+  // calibrates is kept or made again (OutputsOnAGraphTheCalibrationKeeps, below, reads the settings' pace
+  // for a line that is no job's). No launch has played a job that calibrates or turns: each is refused by
+  // the job's name, here, before every other question of the calibration, the turn first.
+  if (job)
+    if (const auto yet = hm::application::amd::JobNotPlayedYet(launch.game, seen->turns, seen->Calibrates(), seen->why))
+      return *yet;
   // A scan reads a saved calibration too, and makes none (unit 31f): where the start-up sees the launch
   // calibrate, as Program's line of the same game would, or the saved maps are of another canvas, the scan
   // is refused here by the game's name and in the application's own sentence, which the application says
@@ -1309,7 +1372,7 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // publication read it (RecordingLaunch.h).
   const char* manifest = std::getenv("HSTREAM_JOB_MANIFEST");
   if (const auto later = hm::application::amd::CalibrationOfALaterPart(
-          *resolved, calibrating, *seen, renders || archives, manifest && *manifest))
+          *resolved, calibrating, *seen, renders || archives || stitched_job, manifest && *manifest))
     return *later;
   if (scans) {
     // A scan's line (unit 31f): what its options and overlay name, the settings the two programs read in
@@ -1324,6 +1387,13 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
     // than its sinks take, or not at all.
     if (const auto maps = hm::application::amd::forms::CropperMapsNamed(*resolved))
       return *maps;
+    // A job's scoreboard (unit 31g, JobLaunch.h): a job has nobody to choose a board's corners and plays no
+    // scoreboard's camera, each refused by the job's name, ahead of the scoreboard's own question below,
+    // which opens the selector's page at a launch's first picture (unit 30d); a board drawn at saved corners
+    // and one read with a layout are played by a job as by every line into archives.
+    if (job)
+      if (const auto board = hm::application::amd::JobsScoreboardNotPlayed(*resolved))
+        return *board;
     // A camera framed by the rink map on a launch that makes its alignment (unit 30b): the map is of the
     // alignment the launch replaces, and no load of it succeeds behind the solve (RinkFramingLaunch.h).
     if (seen->solves)
@@ -1354,10 +1424,31 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
     if (renders)
       if (const auto refused = hm::application::amd::SettingsNotPlayedBesideAPreview(*resolved, launch.sinks))
         return *refused;
-  } else if (const auto unread = hm::application::amd::PanoramaLineReadsNoRecording(*resolved)) {
+  } else {
     // The panorama's line: the application reads the replay's selection and the planned camera's launch of
     // every line once the game is claimed, and ends the launch where one does not read.
-    return *unread;
+    if (const auto unread = hm::application::amd::PanoramaLineReadsNoRecording(*resolved))
+      return *unread;
+    // The stitched-only job writes an archive and its run publishes it. The sinks' side resolves two things
+    // when it makes the archive's sink, behind the claim: the launcher's outputs' settings
+    // (`runtime.amd.output`), which the archive's keyframe interval and bounds are read from, and the rink
+    // map's (`output.rink-map`), by which the archive's output draws the game's map where they turn it on
+    // (ArchiveRinkMap.h). Settings either resolver refuses are refused here first, in its words, as Program's
+    // line's are (ProgramLaunch.h); the outputs' are asked of every line above, as the launcher's main asks
+    // them (unit 31h, PlaybackTimesRefused), and answer there. What the outputs do not write of the
+    // archive's sink is refused as of a Program line's archives: the sinks' side reads neither a container
+    // nor a profile and relies on this question. Then the manifest's kind, as of Program's line.
+    if (stitched_job) {
+      if (const auto outputs = hm::program::ResolveProgramOutputConfig(resolved->configuration); !outputs.ok())
+        return "a stitched-only job whose outputs' settings do not resolve: " +
+            std::string(outputs.status().message());
+      if (const auto map = hm::rink_map::ResolveSettings(resolved->configuration.values); !map.ok())
+        return "a stitched-only job whose rink map's settings do not resolve: " + std::string(map.status().message());
+      if (const auto refused = hm::application::amd::ProgramArchivesNotWritten(*resolved, launch.sinks))
+        return *refused;
+      if (const auto refused = hm::application::amd::RecordingLaunchNotPlayed(*resolved, launch, true))
+        return *refused;
+    }
   }
   // The output's rink map by settings that do not resolve, on a line that is not Program's (unit 31h): the
   // launcher resolves them for Program alone, where Program's line is asked in the launcher's words; the
@@ -1378,7 +1469,10 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // Program then asks for them at its first picture. A player scan's graph (unit 31f) has no cropper
   // either: it draws no board and asks for no corners, and is asked as the panorama's line is.
   const hm::application::amd::ScoreboardLine board{
-      launch.calibration_only || scans, seen->Calibrates(), seen->solves || seen->turns, renders || archives};
+      launch.calibration_only || scans,
+      seen->Calibrates(),
+      seen->solves || seen->turns,
+      renders || archives || stitched_job};
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the
@@ -1453,7 +1547,8 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // (unit 30b): refused by name. On a graph it makes again the outputs are the second graph's, and the line
   // goes on.
   if (const auto kept =
-          hm::application::amd::OutputsOnAGraphTheCalibrationKeeps(*resolved, calibrating, *seen, renders || archives))
+          hm::application::amd::OutputsOnAGraphTheCalibrationKeeps(
+              *resolved, calibrating, *seen, renders || archives || stitched_job))
     return *kept;
   // Whether the application keeps the camera roles the game saves (unit 31h, CameraRoles.h). Where it would
   // find the cameras again once it holds the game, the lines that read saved cameras and prepare none are
@@ -1589,6 +1684,22 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
     return CleanUp(argv, std::move(options));
   if (AsksAQuestion(argc, argv))
     return std::nullopt;
+  // A job's line (unit 31g, JobLaunch.h). The launcher's parser has no word for the job's flag, so its
+  // reading above has turned the line down. Where every word of the line is a playback's option or its
+  // value, the flag is the bare word wherever it stands, and the launcher's reading, which every question
+  // of a playback asks and a launch that goes on is prepared from, is made of the line without it.
+  if (!decode_benchmark && amd::LineHoldsTheJobsFlag(argc, argv) && IsAPlaybackLine(argc, argv)) {
+    // The stitched-only job's line is the panorama's with an archive, which the launcher's parser takes on
+    // Program's line alone: it is handed that line without the stage's word, and the stage is put back on
+    // what it read.
+    const bool stitched_only = amd::IsTheStitchedOnlyJob(argc, argv);
+    options = hm::program::ParseAmdPipelineOptions(
+        stitched_only ? amd::WithoutTheJobsFlagAndTheStage(argc, argv) : amd::WithoutTheJobsFlag(argc, argv),
+        /*help=*/false,
+        /*shared_application=*/true);
+    if (stitched_only && options.ok())
+      options->calibration_only = true;
+  }
   if (!decode_benchmark) {
     if (NamesACleanup(argc, argv)) {
       // A cleanup's word in a line that is no valid cleanup: the parser's error where it has one. Where the

@@ -384,7 +384,18 @@ void StartupAndIdentity() {
            {{"p", "-g", "game", "--enable-sinks=FAKE", "-f"}, no_sources},
            {{"p", "-fg", "game", "--enable-sinks=FAKE"}, grouped("-fg")},
            {{"p", "-g", "game", "--enable-sinks=FAKE", "--force-reconfigured"}, no_sources},
-           {{"p", "-g", "game", "--enable-sinks=FAKE", "-c=configs/of.yaml"}, grouped("-c=configs/of.yaml")}}) {
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "-c=configs/of.yaml"}, grouped("-c=configs/of.yaml")},
+           // Nor does the job's flag (unit 31g) make a line of words that are none: without its sources, or
+           // with the flag's word in a value's place, the line is named by its form like any other.
+           {{"p", "-g", "game", "--enable-sinks=ENCODE_FILE", "--encode-job"}, no_sources},
+           {{"p",
+             "-g",
+             "game",
+             "--enable-sources=URI-MULTIPLE",
+             "--enable-sinks=ENCODE_FILE",
+             "--label",
+             "--encode-job"},
+            dashed("--label", "label", "--encode-job")}}) {
     const std::vector<std::string>& launch = row.launch;
     std::string asked;
     bool cleanup_word = false, anew = false;
