@@ -1,8 +1,8 @@
 // What the AMD start-up reads of the main window's line, where the line plays (WindowLine.h): the two settings
 // of the calibration the window names on every line, each held to what the launch resolves without the line's
-// own word for it, and the stitcher's precision, where the operator moved it, to the frame the game's rink
-// mask keeps. Nothing here writes anything. Rule (ii) of the precision reads the kept frame's file and, for
-// `auto`, the saved chapters' headers; nothing else opens a file.
+// own word for it; and the stitcher's precision, where the operator moved it: eight bits refused, ten bits held
+// to the frame the game's rink mask keeps. Nothing here writes anything. Rule (ii) of the precision reads the
+// kept frame's file and, for `auto`, the saved chapters' headers; nothing else opens a file.
 // docs/gpu-backend-one-application-plan.md, unit 30h.
 #include "src/apps/hstream-cli/amd_sides/WindowLine.h"
 

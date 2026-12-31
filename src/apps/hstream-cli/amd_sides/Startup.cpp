@@ -1102,9 +1102,9 @@ std::optional<std::string> Playback(
   // The desktop's main window's line (unit 30h): the two settings of the calibration that the window names on
   // every line it writes are open on a line that plays where naming them changes nothing the configurator
   // decides. The cameras' synchronization method, where it is the method the launch resolves without the
-  // line's word; the stitcher's precision, where its mode is, or, where the operator moved it, where the frame
-  // the game's rink mask keeps is of the precision the line gives (WindowLine.h). A launch the start-up sees
-  // calibrate was refused for either just above, by its closed table.
+  // line's word; the stitcher's precision, where its mode is, or, where the operator moved it to ten bits,
+  // where no kept frame is of eight. Eight bits by the line's own word is refused (WindowLine.h). A launch
+  // the start-up sees calibrate was refused for either just above, by its closed table.
   if (const auto window = hm::application::amd::WindowLineNotPlayed(*resolved, calibrating, *seen))
     return *window;
   // Behind what the line may name: this unit opens no solve that a changed choice asks for, a matcher or a
