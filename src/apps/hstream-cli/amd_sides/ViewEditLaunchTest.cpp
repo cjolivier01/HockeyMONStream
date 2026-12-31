@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <iostream>
 #include <optional>
 #include <string>
@@ -201,7 +202,7 @@ void TestWhoseItIs() {
     ViewEditLine forced;
     forced.forced = true;
     forced.another_reference = true;
-    forced.names_the_width = true;
+    forced.width = 1024;
     Expect(
         !amd::SavedViewEditNotPlayed(Saved(YAML::Node(YAML::NodeType::Undefined)), forced, "game"),
         "no request: nothing");
@@ -228,7 +229,7 @@ void TestWhoseItIs() {
         !amd::SavedViewEditNotPlayed(Saved(Request("view"), "other"), line, "game"),
         "a forced line under another owner");
     line.another_reference = true;
-    line.names_the_width = true;
+    line.width = 1024;
     Expect(!amd::SavedViewEditNotPlayed(Saved(Request()), line, "game"), "a forced line, whatever else it names");
   }
   // The lines that ask for another calibration, each before the record is read.
@@ -243,21 +244,66 @@ void TestWhoseItIs() {
                 "asks for another calibration of the game than the request's",
         "another reference: " + Said(answer));
   }
+  // A line that names the width. The configurator keeps a request where the launch asks for the view the
+  // request asks for: a line that names the request's own width is the request's own line, as after a stop
+  // inside a view edit the configurator staged from that line. Another width binds the request again.
   {
+    const std::string kept =
+        "), for which the configurator would stage the request again: a saved request is played "
+        "as it was saved";
+    const std::string other = head +
+        "the launch's options or overlay name another canvas width than the request's "
+        "(stitching.max_output_width";
     ViewEditLine line;
-    line.names_the_width = true;
-    const auto answer = amd::SavedViewEditNotPlayed(Saved(Request()), line, "game");
+    // The fixture's view names no width: no limit.
+    line.width = 0;
     Expect(
-        Said(answer) ==
-            head +
-                "the launch's options or overlay name the canvas width (stitching.max_output_width), "
-                "for which the configurator would stage the request again: a saved request is played "
-                "as it was saved",
-        "the width by the line: " + Said(answer));
+        !amd::SavedViewEditNotPlayed(Saved(Request()), line, "game"),
+        "no limit by the line, on a request that asks for none");
+    line.width = 1536;
+    auto answer = amd::SavedViewEditNotPlayed(Saved(Request()), line, "game");
+    Expect(
+        Said(answer) == other + ": 1536, the request's 0" + kept,
+        "a width by the line, none by the request: " + Said(answer));
+    YAML::Node narrowed = Request();
+    narrowed["desired_view"]["max_output_width"] = 1536;
+    Expect(
+        !amd::SavedViewEditNotPlayed(Saved(narrowed), line, "game"),
+        "the width the request asks for, by the line: the request's own line");
+    line.width = 2048;
+    answer = amd::SavedViewEditNotPlayed(Saved(narrowed), line, "game");
+    Expect(
+        Said(answer) == other + ": 2048, the request's 1536" + kept,
+        "another width than the request's: " + Said(answer));
+    line.width = 0;
+    Expect(
+        Holds(amd::SavedViewEditNotPlayed(Saved(narrowed), line, "game"), ": 0, the request's 1536"),
+        "no limit by the line, on a request that asks for one");
+    // A width that does not read, the line's or the request's, is another.
+    ViewEditLine unread;
+    unread.width_unread = true;
+    answer = amd::SavedViewEditNotPlayed(Saved(narrowed), unread, "game");
+    Expect(
+        Said(answer) == other + ", the request's 1536" + kept,
+        "a width by the line that does not read: " + Said(answer));
+    line.width = 1536;
+    for (const char* width : {"wide", "-1536", "1536.0", "[1536]"}) {
+      YAML::Node odd = Request();
+      odd["desired_view"]["max_output_width"] = YAML::Load(width);
+      answer = amd::SavedViewEditNotPlayed(Saved(odd), line, "game");
+      Expect(
+          Said(answer) == other + ": 1536" + kept,
+          std::string("a request's width that does not read (") + width + "): " + Said(answer));
+    }
+    // The reference comes first, and a record that does not read before the width.
     line.another_reference = true;
     Expect(
         Holds(amd::SavedViewEditNotPlayed(Saved(Request()), line, "game"), "--stitch-frame-time"),
         "the reference comes first");
+    line.another_reference = false;
+    Expect(
+        Holds(amd::SavedViewEditNotPlayed(Saved(YAML::Load("text")), line, "game"), "the request does not read"),
+        "a record that does not read comes before the width");
   }
   // A record that does not read.
   {
@@ -330,25 +376,22 @@ std::string Settings(
 }
 
 void TestTheSettings() {
-  const YAML::Node none(YAML::NodeType::Map);
   {
     const ViewEditSettings read =
-        amd::ReadViewEditSettings(YAML::Load(Settings("nona", "true", true, false, "native")), none);
+        amd::ReadViewEditSettings(YAML::Load(Settings("nona", "true", true, false, "native")));
     Expect(read.read, "settings that read");
     Expect(
         read.nona && read.autooptimizer && read.auto_canvas && !read.content_crop && read.in_process,
         "each as written");
-    Expect(!read.review_pending, "no review asked");
     Expect(!amd::ViewEditNotFramed(read), "a view the library frames: " + Said(amd::ViewEditNotFramed(read)));
   }
   {
-    const ViewEditSettings read =
-        amd::ReadViewEditSettings(YAML::Load(Settings("nona", "true", true, true, "hugin")), none);
+    const ViewEditSettings read = amd::ReadViewEditSettings(YAML::Load(Settings("nona", "true", true, true, "hugin")));
     Expect(read.read && read.content_crop && !read.in_process, "a crop by the content, Hugin's renderer");
   }
   {
     const ViewEditSettings read =
-        amd::ReadViewEditSettings(YAML::Load(Settings("opencv-magsac", "true", true, false, "native")), none);
+        amd::ReadViewEditSettings(YAML::Load(Settings("opencv-magsac", "true", true, false, "native")));
     Expect(read.read && !read.nona, "another mapping reads as not Hugin's");
     Expect(
         Said(amd::ViewEditNotFramed(read)) ==
@@ -357,7 +400,7 @@ void TestTheSettings() {
   }
   {
     const ViewEditSettings read =
-        amd::ReadViewEditSettings(YAML::Load(Settings("nona", "false", true, false, "native")), none);
+        amd::ReadViewEditSettings(YAML::Load(Settings("nona", "false", true, false, "native")));
     Expect(read.read && !read.autooptimizer, "the optimizer off");
     Expect(
         Holds(amd::ViewEditNotFramed(read), "Reframing requires an optimized NONA alignment"),
@@ -365,36 +408,21 @@ void TestTheSettings() {
   }
   {
     const ViewEditSettings read =
-        amd::ReadViewEditSettings(YAML::Load(Settings("nona", "true", false, false, "native")), none);
+        amd::ReadViewEditSettings(YAML::Load(Settings("nona", "true", false, false, "native")));
     Expect(read.read && !read.auto_canvas, "a canvas that is not the automatic one");
     Expect(
         Said(amd::ViewEditNotFramed(read)) ==
             "Reframing this saved alignment requires projection_framing.auto_canvas=true",
         "no automatic canvas is not framed");
-    // Under the saved review the library frames a view that did not change, whatever its canvas.
-    YAML::Node saved = Saved(Request());
-    saved["hstream_ui"]["stitching_calibration"]["review_pending"] = true;
-    const ViewEditSettings reviewed =
-        amd::ReadViewEditSettings(YAML::Load(Settings("nona", "true", false, false, "native")), saved);
-    Expect(reviewed.review_pending, "the review's flag is read");
-    Expect(!amd::ViewEditNotFramed(reviewed), "under the review the canvas is not asked");
-    saved["hstream_ui"]["stitching_calibration"]["review_pending"] = "maybe";
-    Expect(
-        !amd::ReadViewEditSettings(YAML::Load(Settings("nona", "true", false, false, "native")), saved).review_pending,
-        "a flag that is no boolean is none");
-    saved["hstream_ui"]["stitching_calibration"]["review_pending"] = false;
-    Expect(
-        !amd::ReadViewEditSettings(YAML::Load(Settings("nona", "true", false, false, "native")), saved).review_pending,
-        "a flag that says no");
   }
   // A mapping that is not named is Hugin's, by the library's rule for the name; a renderer that is not named
   // is the baseline's.
   {
     const ViewEditSettings unnamed =
-        amd::ReadViewEditSettings(YAML::Load(Settings(nullptr, "true", true, false, "native")), none);
+        amd::ReadViewEditSettings(YAML::Load(Settings(nullptr, "true", true, false, "native")));
     Expect(unnamed.read && unnamed.nona, "a mapping that is not named reads as Hugin's");
     Expect(
-        amd::ReadViewEditSettings(YAML::Load(Settings("nona", "true", true, false, nullptr)), none).read,
+        amd::ReadViewEditSettings(YAML::Load(Settings("nona", "true", true, false, nullptr))).read,
         "a renderer that is not named is the baseline's");
   }
   // Settings that do not read: nothing is refused of them here.
@@ -403,7 +431,7 @@ void TestTheSettings() {
         Settings("nona", nullptr, true, false, "native"),
         Settings("nona", "true", true, false, "fast"),
         std::string("{}")}) {
-    const ViewEditSettings read = amd::ReadViewEditSettings(YAML::Load(text), none);
+    const ViewEditSettings read = amd::ReadViewEditSettings(YAML::Load(text));
     Expect(!read.read, "settings that do not read: " + text);
     Expect(!amd::ViewEditNotFramed(read), "nothing is refused of settings that do not read");
   }
@@ -810,11 +838,43 @@ void TestTheQuestion() {
   Expect(
       Holds(amd::SavedViewEditNotOpened(Launch(framed, Saved(Request())), line, true, false), "--stitch-frame-time"),
       "another reference is refused");
-  Expect(
-      Holds(
-          amd::SavedViewEditNotOpened(Launch(framed, Saved(Request())), line, false, true),
-          "stitching.max_output_width"),
-      "the width by the line is refused");
+  {
+    // The width by the line is read from the launch's settings: the request's own is the request's line,
+    // another is refused, and so is one the settings do not hold as a whole number.
+    YAML::Node narrowed = Request();
+    narrowed["desired_view"]["max_output_width"] = 1536;
+    const auto at = [&](const char* width) {
+      YAML::Node document = YAML::Load(framed);
+      if (width)
+        document["stitching"]["max_output_width"] = YAML::Load(width);
+      return YAML::Dump(document);
+    };
+    Expect(
+        !amd::SavedViewEditNotOpened(Launch(at("1536"), Saved(narrowed)), line, false, true),
+        "the width the request asks for, by the line, is opened");
+    Expect(
+        !amd::SavedViewEditNotOpened(Launch(at("2048"), Saved(narrowed)), line, false, false),
+        "a width the line does not name is not asked");
+    Expect(
+        Holds(
+            amd::SavedViewEditNotOpened(Launch(at("2048"), Saved(narrowed)), line, false, true),
+            "(stitching.max_output_width: 2048, the request's 1536)"),
+        "another width by the line is refused");
+    Expect(
+        Holds(
+            amd::SavedViewEditNotOpened(Launch(at("0"), Saved(narrowed)), line, false, true),
+            "(stitching.max_output_width: 0, the request's 1536)"),
+        "no limit by the line is another width than the request's");
+    Expect(
+        !amd::SavedViewEditNotOpened(Launch(at("0"), Saved(Request())), line, false, true),
+        "no limit by the line on a request that asks for none is opened");
+    for (const char* width : std::initializer_list<const char*>{"wide", "-1", nullptr})
+      Expect(
+          Holds(
+              amd::SavedViewEditNotOpened(Launch(at(width), Saved(narrowed)), line, false, true),
+              "(stitching.max_output_width, the request's 1536)"),
+          std::string("a width by the line that does not read is refused: ") + (width ? width : "none"));
+  }
   // The settings.
   {
     const auto answer = amd::SavedViewEditNotOpened(
@@ -832,6 +892,24 @@ void TestTheQuestion() {
               Launch(Settings("nona", "true", false, false, "native"), Saved(Request())), line, false, false),
           "projection_framing.auto_canvas=true"),
       "no automatic canvas is refused");
+  {
+    // Under the saved review too: the library's reframe frames an unchanged view of a fixed canvas for a
+    // review, but the call the configurator makes at launch passes no review of an unchanged view, and ends
+    // such a launch once it has the game. A review of an automatic canvas is opened.
+    YAML::Node reviewed = Saved(Request());
+    reviewed["hstream_ui"]["stitching_calibration"]["review_pending"] = true;
+    const auto answer = amd::SavedViewEditNotOpened(
+        Launch(Settings("nona", "true", false, false, "native"), reviewed), line, false, false);
+    Expect(
+        Said(answer) ==
+            "calibrating a game whose view edit is pending: framed saves a request the stitching library "
+            "would not carry out under the launch's settings: Reframing this saved alignment requires "
+            "projection_framing.auto_canvas=true",
+        "no automatic canvas is refused under the saved review too: " + Said(answer));
+    Expect(
+        !amd::SavedViewEditNotOpened(Launch(framed, reviewed), line, false, false),
+        "the review of an automatic canvas is opened");
+  }
   // The settings are read as the configurator resolves them: where the game holds a generated choice, the
   // restored document decides.
   {

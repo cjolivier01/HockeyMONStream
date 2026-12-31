@@ -2751,6 +2751,22 @@ void TheTools(const fs::path& root) {
 
 // What the start-up sees of the calibration a launch makes, and what of it is a later part's, is not
 // played yet, or is refused for how the two programs read it.
+// A maps' record that names the frame plan its alignment was solved from (`plan`, sixty-four hexadecimal
+// digits, or `none`), in the first form of the record that holds one: maps of the whole canvas, 2048 by 1024,
+// under no limit, as the fixture's own record has them.
+std::string RecordOfAPlan(const std::string& plan) {
+  return "version=10\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+         "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+         "max-canvas-dimension-applied=0\nmapping-backend=nona\nprojection=general-panini\n"
+         "projection-parameters=100,0,0\nprojection-auto-fov=1\nprojection-horizontal-fov=195\n"
+         "projection-auto-canvas=1\nprojection-auto-crop=0\ncamera-configuration=auto\n"
+         "camera-horizontal-fov=125\ncamera-vertical-fov=70\ncontrol-point-matcher=akaze-hamming\n"
+         "akaze-calibration-fingerprint=absent\nprojection-rotation-0=0\nprojection-rotation-1=0\n"
+         "projection-rotation-2=0\nprojection-crop-0=0\nprojection-crop-1=1\nprojection-crop-2=0\n"
+         "projection-crop-3=1\ncontrol-point-resolution=2k\ncalibration-frame-selection=" +
+      plan + "\ncalibration-frame-diagnostics=representative=0;pooled=0;accepted=10\n";
+}
+
 void TheSight(const fs::path& settings, const fs::path& state, const fs::path& home, const YAML::Node& saved) {
   // A reading as text: what is made, whether in the launch's own graph, and why.
   const auto told = [](const absl::StatusOr<amd::SeenCalibration>& seen) {
@@ -3658,6 +3674,83 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
           "nothing",
           "another width than the narrowed maps': a view edit, opened");
       std::ofstream(record) << before;
+      // An alignment that was solved from a frame plan is framed again only where the game keeps the plan's
+      // frames (ViewEditInputsNotRetained; amd_calibration_launch_test's rows of a solve's saved inputs hold
+      // the question on a plan the library made). Here the record names a plan and the game's settings
+      // none: the library's staging would refuse the source once the configurator has the game.
+      const std::vector<std::string> narrower{"stitching.max_output_width=1536", undrawn};
+      row(later(narrower, Program(), false), "nothing", "a view edit by the line's width, the record naming no plan");
+      std::ofstream(record) << RecordOfAPlan("none");
+      row(later(narrower, Program(), false), "nothing", "the same over a record of the form that names a plan");
+      std::ofstream(record) << RecordOfAPlan(std::string(64, 'a'));
+      {
+        const std::string said = later(narrower, Program(), false);
+        Expect(
+            said.rfind(
+                "calibrating for a view that is not the game's own: the saved alignment of game would be "
+                "framed again (a view edit the configurator stages: ",
+                0) == 0 &&
+                said.find("), and Player frame selection: invalid plan YAML: expected a map") != std::string::npos,
+            "a view edit the configurator stages of an alignment solved from a plan the game does not keep: " + said);
+      }
+      // A SAVED REQUEST that reads, pending under its owner, which asks for a width of 1536.
+      YAML::Node requested = YAML::Clone(claimed);
+      // The game's own settings name the width by then: the configurator writes the view it stages.
+      requested["stitching"]["max_output_width"] = 1536;
+      {
+        YAML::Node state_of = requested["hstream_ui"]["stitching_calibration"];
+        state_of["status"] = "pending";
+        state_of["stale_from"] = "canvas";
+        state_of["invalidation_id"] = "view";
+        YAML::Node request = state_of["reframe"];
+        request["version"] = 1;
+        request["source_generation"] = "generation";
+        request["source_owner"] = "solve";
+        request["desired_owner"] = "view";
+        request["source_diagnostics"] = "";
+        request["source_solver"]["matcher"] = "akaze-hamming";
+        request["source_view"]["projection"] = "general-panini";
+        request["source_backend_generation"]["invalidation_id"] = "solve";
+        request["desired_view"]["projection"] = "general-panini";
+        request["desired_view"]["max_output_width"] = 1536;
+        request["source_image_sha256"].push_back(std::string(64, 'b'));
+        request["source_image_sha256"].push_back(std::string(64, 'b'));
+      }
+      write(requested);
+      const std::string pending =
+          "calibrating a game whose view edit is pending: game saves a request to frame its "
+          "alignment again";
+      {
+        // The same record still names a plan: the library's validation of the request would refuse it.
+        const std::string said = later({undrawn}, Program(), false);
+        Expect(
+            said == pending + ", and Player frame selection: invalid plan YAML: expected a map",
+            "a saved request of an alignment solved from a plan the game does not keep: " + said);
+        row(later({undrawn}, forced(Program()), false),
+            "nothing",
+            "which a forced line, playing no request, is not asked");
+      }
+      std::ofstream(record) << before;
+      row(later({undrawn}, Program(), false), "nothing", "a saved request that reads, its alignment's files there");
+      // The request's own width by the line is the request's own line: opened. Another width is refused.
+      row(later(narrower, Program(), false), "nothing", "a saved request on a line that names the width it asks for");
+      row(later({"stitching.max_output_width=1024", undrawn}, Program(), false),
+          pending +
+              " (hstream_ui.stitching_calibration.reframe), and the launch's options or overlay name another canvas "
+              "width than the request's (stitching.max_output_width: 1024, the request's 1536), for which the "
+              "configurator would stage the request again: a saved request is played as it was saved",
+          "a saved request on a line that names another width");
+      // A file of the request's alignment that is not there.
+      {
+        const fs::path seam = settings.parent_path() / "seam_file.png";
+        fs::rename(seam, seam.string() + ".away");
+        row(later({undrawn}, Program(), false),
+            pending + ", and its saved cameras or a file of that alignment are missing",
+            "a saved request one file of whose alignment is not there");
+        row(later({undrawn}, forced(Program()), false), "nothing", "which a forced line is not asked either");
+        fs::rename(seam.string() + ".away", seam);
+      }
+      write(claimed);
     }
     for (const char* tool : tools) {
       if (kept[tool])
@@ -6118,6 +6211,64 @@ void TheSavedSolveInputs(const fs::path& settings, const fs::path& game, const Y
         "no launch of the one application has shown",
         "a plan without its retained frames");
     fs::rename(aside, bundle);
+  }
+  // A VIEW FRAMED AGAIN asks the plan's retained frames too (ViewEditInputsNotRetained): by the plan the
+  // maps' record names, in the library's words for each test of its staging.
+  {
+    const fs::path record = game / "_hockeymon" / hm::stitching::kStitchCanvasProvenanceArtifact;
+    std::string kept;
+    {
+      std::ifstream input(record);
+      kept.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    }
+    Expect(!kept.empty(), "the fixture's game has its maps' record");
+    const auto framed = [&]() -> std::string {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
+      if (!launch.ok())
+        return "unresolved: " + launch.status().ToString();
+      return Said(asking::OfALaunch(*launch, "ViewEditInputsNotRetained", [&] {
+        return amd::ViewEditInputsNotRetained(*launch);
+      }));
+    };
+    write(with_plan(true));
+    row(framed(), "nothing", "a record that names no plan asks for no frames");
+    std::ofstream(record) << RecordOfAPlan("none");
+    row(framed(), "nothing", "nor does one of the form that names a plan, naming none");
+    std::ofstream(record) << RecordOfAPlan(plan.fingerprint);
+    row(framed(), "nothing", "the record's plan, which is the game's, with its retained frames");
+    write(with_plan(false));
+    row(framed(), "nothing", "and with no fingerprint beside the plan");
+    {
+      YAML::Node other = with_plan(true);
+      other["stitching"]["calibration_frame_inputs_fingerprint"] = std::string(64, 'a');
+      write(other);
+      row(framed(),
+          "Reframe retained input reference does not match the selected plan",
+          "a view edit where the fingerprint beside the plan is not the plan's");
+      other["stitching"].remove("calibration_frame_selection");
+      write(other);
+      row(framed(),
+          "Player frame selection: invalid plan YAML: expected a map",
+          "a view edit where the record names a plan and the game's settings none");
+    }
+    write(with_plan(true));
+    std::ofstream(record) << RecordOfAPlan(std::string(64, 'c'));
+    row(framed(), "Reframe selected input identity changed", "a view edit where the record's plan is not the game's");
+    std::ofstream(record) << RecordOfAPlan(plan.fingerprint);
+    const fs::path aside = game / "_hockeymon" / "player-frame-inputs-aside";
+    fs::rename(bundle, aside);
+    const std::string listed = Listing(game);
+    row(framed(),
+        "Reframe requires the complete retained selected PNG bundle",
+        "a view edit where the plan's frames are gone, their fingerprint named");
+    Expect(Listing(game) == listed, "and the question left the game as it was");
+    write(with_plan(false));
+    row(framed(),
+        "Reframe requires the complete retained selected PNG bundle",
+        "a view edit where the plan's frames are gone, no fingerprint named");
+    fs::rename(aside, bundle);
+    std::ofstream(record) << kept;
+    write(with_plan(true));
   }
   // A thumbnail of the bundle changed: the store's inspection reads the thumbnails.
   {

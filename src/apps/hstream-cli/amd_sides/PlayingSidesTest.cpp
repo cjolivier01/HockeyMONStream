@@ -9105,6 +9105,193 @@ void ThePlayerScansLines(const fs::path& games) {
   opened(program, "Program of the game as it was");
 }
 
+// ---- A view framed again, through the whole start-up (unit 30g) ----
+
+// The game of ThePlayerScansLines with the solve's two numbers and, under the owner its state names, the claim
+// of its solve, which names the control points' selection: a calibration the configurator frames again for
+// another canvas width (ViewEditLaunch.h); `state`, where it is given, in the place of the calibration's
+// status, owner and claim, and `more` settings of the game's own.
+void WriteFramedGame(const fs::path& game, const std::string& more = "", const std::string& state = "") {
+  const std::string head =
+      "game:\n"
+      "  videos:\n"
+      "    left: [GX010107.MP4, GX020107.MP4]\n"
+      "    right: [GX010106.MP4]\n"
+      "  stitching:\n"
+      "    frame_offsets: {left: 1.062687, right: 0}\n"
+      "hstream_ui:\n"
+      "  stitching_calibration:\n";
+  WriteGame(
+      game,
+      head +
+          (state.empty() ? std::string(
+                               "    status: complete\n"
+                               "    invalidation_id: solve\n"
+                               "    backend_generation: {invalidation_id: solve, control_point_selection: "
+                               "quality-coverage}\n")
+                         : state) +
+          "    rink_mask_status: complete\n"
+          "    control_points: 1500\n"
+          "    frame_count: 1\n"
+          "rink:\n" +
+          std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" + more);
+  std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+  std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+      << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+         "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+         "max-canvas-dimension-applied=0\n";
+}
+
+// What the start-up makes of a launch it sees frame a saved alignment again: opened into the sink that
+// discards with the board switched off, and refused by name under an output, in a managed run, on a launch
+// that turns the saved output, with a camera framed by the rink map, before a board without corners, for a
+// switch of the stitching library's it does not know, and for a frame plan the game does not keep; and of a
+// saved request, the line that names the request's own width. Asked after ThePlayerScansLines, in the
+// environment it leaves.
+void TheViewFramedAgain(const fs::path& games) {
+  const fs::path game = games / "saved";
+  const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+  const auto with = [](std::vector<std::string> line, const std::vector<std::string>& more) {
+    line.insert(line.end(), more.begin(), more.end());
+    return line;
+  };
+  const auto opened = [&](const std::vector<std::string>& line, const std::string& why) {
+    std::optional<int> finished = 1;
+    Silent(why, [&] { finished = Start(line); });
+    Expect(!finished, why + ": the launch goes on");
+  };
+  const auto refused_for = [&](const std::vector<std::string>& line, const std::string& words, const std::string& why) {
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(said == Refusal("hm::application::StartUp", words.c_str()), why + ": " + said);
+  };
+  const std::string narrower = "--options=stitching.max_output_width=1536";
+  const std::string undrawn = "--options=pipeline.hmplaycropper.show-scoreboard=0";
+  const std::string seen = "a view edit the configurator stages: the width limit: the launch's 1536, the layers' 0";
+  const std::string again = "saved would be framed again (" + seen + ")";
+
+  // SEEN AND OPENED: another width by the line, on Program's line with its board switched off and on the
+  // panorama's; and the game is as it was.
+  WriteFramedGame(game);
+  {
+    const std::string listed = Listing(game);
+    opened(with(program, {narrower, undrawn}), "a view edit by the line's width, Program's board switched off");
+    opened(with(program, {narrower, "--stitching-calibration-only"}), "a view edit on the panorama's line");
+    Expect(Listing(game) == listed, "a launch that frames again is opened with the game as it was");
+  }
+  // EACH REFUSAL OF A VIEW FRAMED AGAIN, by name.
+  refused_for(
+      with({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"}, {narrower, undrawn}),
+      "framing a saved alignment again with an archive or a preview on the line: " + again +
+          " before the launch that writes or shows; no launch of the one application has framed a view under outputs",
+      "a view edit under an archive");
+  {
+    const fs::path manifest = games.parent_path() / "framed-run.yaml";
+    setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+    std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+    refused_for(
+        with(program, {narrower, undrawn}),
+        "framing a saved alignment again in a managed run: " + again +
+            " before the run that is published; no launch of the one application has framed a view under a manifest",
+        "a view edit in a managed run");
+    fs::remove(manifest);
+    unsetenv("HSTREAM_JOB_MANIFEST");
+  }
+  refused_for(
+      with(program, {narrower, undrawn, "--options=stitching.post_stitch_rotate_degrees=1.5"}),
+      "framing a saved alignment again on a launch that turns the saved output: " + again +
+          ", and the game's record of the rotation its rink mask was made for is none and the launch's stitched "
+          "output is rotated by 1.5; no launch of the one application has framed a view at another rotation than its "
+          "saved output's",
+      "a view edit on a launch that turns the saved output");
+  refused_for(
+      with(program, {narrower}),
+      "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, and "
+      "Program of saved would find no corners for it at its first picture once its view is framed again (" +
+          seen + "); no launch of the one application has played a scoreboard without corners behind a view edit",
+      "a view edit before a scoreboard that would find no corners");
+  {
+    WriteFramedGame(game, "pipeline:\n  ds-playtracker:\n    private-properties: {rink-camera-enable: 1}\n");
+    std::ofstream(game / "_hockeymon" / "rink-map.yaml") << "a map\n";
+    refused_for(
+        with(program, {narrower, undrawn}),
+        "a camera framed by the rink map on a launch that frames its alignment again: the reviewed rink map of saved "
+        "is of the view the launch replaces (" +
+            seen + "), and rink-aware framing could not start behind the view edit",
+        "a view edit of a game whose camera is framed by the rink map");
+    opened(
+        with(program, {narrower, "--stitching-calibration-only"}),
+        "the panorama's line of that game, which frames nothing");
+    WriteFramedGame(game);
+  }
+  // The stitching library's four switches: a reframe refuses a value it does not know where it begins, as a
+  // solve does, and by then the configurator has staged the request under a new owner.
+  for (const char* name :
+       {"HM_STITCH_ARTIFACT_FORMAT",
+        "HM_STITCH_VALIDATE_STAGED_FILES",
+        "HM_STITCH_HANDOFF",
+        "HM_STITCH_VERIFY_HANDOFF"}) {
+    setenv(name, "2", 1);
+    std::optional<int> finished;
+    const std::string said = Says(name, [&] { finished = Start(with(program, {narrower, undrawn})); });
+    const std::string begins =
+        "The AMD application does not yet support a view edit the stitching library refuses where it begins: ";
+    Expect(
+        finished && *finished == 78 && said.rfind(begins, 0) == 0 && said.find(name) != std::string::npos,
+        std::string("a view edit under a value of ") + name + " the library does not know: " + said);
+    unsetenv(name);
+  }
+  // A frame plan the game does not keep: the maps' record names the plan its alignment was solved from, and
+  // the game's settings name none. The library's staging would refuse the source behind the claim.
+  {
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=10\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\nmapping-backend=nona\nprojection=general-panini\n"
+           "projection-parameters=100,0,0\nprojection-auto-fov=1\nprojection-horizontal-fov=195\n"
+           "projection-auto-canvas=1\nprojection-auto-crop=0\ncamera-configuration=auto\n"
+           "camera-horizontal-fov=125\ncamera-vertical-fov=70\ncontrol-point-matcher=akaze-hamming\n"
+           "akaze-calibration-fingerprint=absent\nprojection-rotation-0=0\nprojection-rotation-1=0\n"
+           "projection-rotation-2=0\nprojection-crop-0=0\nprojection-crop-1=1\nprojection-crop-2=0\n"
+           "projection-crop-3=1\ncontrol-point-resolution=2k\ncalibration-frame-selection="
+        << std::string(64, 'a') << "\ncalibration-frame-diagnostics=representative=0;pooled=0;accepted=10\n";
+    refused_for(
+        with(program, {narrower, undrawn}),
+        "calibrating for a view that is not the game's own: the saved alignment of " + again +
+            ", and Player frame selection: invalid plan YAML: expected a map",
+        "a view edit of an alignment solved from a frame plan the game does not keep");
+    WriteFramedGame(game);
+  }
+  // A SAVED REQUEST the configurator staged from the line's width, as a stop inside its reframe leaves it:
+  // pending from the stage that frames under the request's owner, the width in the game's own settings.
+  // The same line is the request's own and is opened; a line that names another width is refused.
+  {
+    const std::string hash(64, 'b');
+    WriteFramedGame(
+        game,
+        "stitching: {max_output_width: 1536}\n",
+        "    status: pending\n"
+        "    stale_from: canvas\n"
+        "    invalidation_id: view\n"
+        "    reframe: {version: 1, source_generation: generation, source_owner: solve, desired_owner: view, "
+        "source_diagnostics: '', source_solver: {control_point_selection: quality-coverage}, source_view: "
+        "{projection: general-panini, max_output_width: 0}, source_backend_generation: {invalidation_id: solve}, "
+        "desired_view: {projection: general-panini, max_output_width: 1536}, source_image_sha256: [" +
+            hash + ", " + hash + "]}\n");
+    opened(with(program, {narrower, undrawn}), "a saved request on the line that names the width it asks for");
+    opened(with(program, {undrawn}), "and on a line that names none");
+    refused_for(
+        with(program, {"--options=stitching.max_output_width=1024", undrawn}),
+        "calibrating a game whose view edit is pending: saved saves a request to frame its alignment again "
+        "(hstream_ui.stitching_calibration.reframe), and the launch's options or overlay name another canvas width "
+        "than the request's (stitching.max_output_width: 1024, the request's 1536), for which the configurator would "
+        "stage the request again: a saved request is played as it was saved",
+        "a saved request on a line that names another width");
+  }
+  WriteMaskedGame(game);
+}
+
 // ---- The scoreboard's other doors (unit 30d) ----
 
 // What the start-up reads as the application's configurator does, on every line it opens, and the corners
@@ -9597,6 +9784,8 @@ int main(int argc, char** argv) {
   TheLaunchTheStartUpOpens(games);
   // The player scan's lines (unit 31f), in the environment those rows leave.
   ThePlayerScansLines(games);
+  // A view framed again (unit 30g), in the same environment.
+  TheViewFramedAgain(games);
   // The scoreboard's other doors (unit 30d), in the same environment.
   TheScoreboardsOtherDoors(games);
   // The selection's watch as the sources' side tells it (unit 30d), behind the start-up's rows.

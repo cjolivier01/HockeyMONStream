@@ -6,6 +6,7 @@
 #include "src/apps/hstream-cli/amd_sides/ViewEditLaunch.h"
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <exception>
 #include <filesystem>
@@ -143,6 +144,23 @@ std::string Differs(const char* choice, const std::string& launch, const std::st
   return std::string(choice) + ": the launch's " + launch + ", the layers' " + layers;
 }
 
+// A width limit as a whole number: nought where the node is not there or null, which is no limit; nothing
+// where it is no whole number that is not negative.
+std::optional<unsigned long long> WholeNumber(const YAML::Node& node) {
+  if (!node.IsDefined() || node.IsNull())
+    return 0;
+  if (!node.IsScalar())
+    return std::nullopt;
+  const std::string text = node.Scalar();
+  if (text.empty() || !std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isdigit(c); }))
+    return std::nullopt;
+  try {
+    return std::stoull(text);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
 } // namespace
 
 ViewEditRecord ReadViewEditRecord(const YAML::Node& saved) {
@@ -186,6 +204,7 @@ ViewEditRecord ReadViewEditRecord(const YAML::Node& saved) {
     }
     record.desired_owner = request["desired_owner"].Scalar();
     record.source_owner = request["source_owner"].Scalar();
+    record.desired_width = WholeNumber(request["desired_view"]["max_output_width"]);
   } catch (const YAML::Exception&) {
     record.unread = kInvalid;
   }
@@ -220,13 +239,18 @@ std::optional<std::string> SavedViewEditNotPlayed(
     return head +
         "the line's reference is another time than the game's (--stitch-frame-time), which asks for "
         "another calibration of the game than the request's";
-  if (line.names_the_width)
-    return head +
-        "the launch's options or overlay name the canvas width (stitching.max_output_width), for "
-        "which the configurator would stage the request again: a saved request is played as it was "
-        "saved";
   if (!record.unread.empty())
     return head + "the request does not read: " + record.unread;
+  // A line that names the width the request asks for is the request's own line: the configurator keeps the
+  // request. Another width binds it again.
+  if ((line.width || line.width_unread) &&
+      (line.width_unread || !record.desired_width || *line.width != *record.desired_width))
+    return head +
+        "the launch's options or overlay name another canvas width than the request's "
+        "(stitching.max_output_width" +
+        (line.width ? ": " + std::to_string(*line.width) : std::string()) +
+        (record.desired_width ? ", the request's " + std::to_string(*record.desired_width) : std::string()) +
+        "), for which the configurator would stage the request again: a saved request is played as it was saved";
   try {
     // The saved state has to be pending under the request's owner, as the library's validation asks first.
     if (const auto pending = hm::stitching::validate_pending_stitching_invalidation(saved, record.desired_owner);
@@ -248,7 +272,7 @@ std::optional<std::string> SavedViewEditNotPlayed(
   return std::nullopt;
 }
 
-ViewEditSettings ReadViewEditSettings(const YAML::Node& document, const YAML::Node& saved) {
+ViewEditSettings ReadViewEditSettings(const YAML::Node& document) {
   ViewEditSettings settings;
   try {
     // Each with the library's reader for it; the optimizer's switch is a boolean of the resolved settings,
@@ -269,12 +293,6 @@ ViewEditSettings ReadViewEditSettings(const YAML::Node& document, const YAML::No
   } catch (const std::exception&) {
     // Settings that do not read are the reframe's own to refuse.
   }
-  try {
-    // As the library reads it where a reframe begins: a boolean, and none where it is no boolean.
-    const YAML::Node review = SavedState(saved)["review_pending"];
-    settings.review_pending = review.IsDefined() && review.IsScalar() && review.as<bool>(false);
-  } catch (const YAML::Exception&) {
-  }
   return settings;
 }
 
@@ -283,7 +301,7 @@ std::optional<std::string> ViewEditNotFramed(const ViewEditSettings& settings) {
     return std::nullopt;
   if (!settings.nona || !settings.autooptimizer)
     return "Reframing requires an optimized NONA alignment; explicitly recalibrate to change the solver";
-  if (!settings.auto_canvas && !settings.review_pending)
+  if (!settings.auto_canvas)
     return "Reframing this saved alignment requires projection_framing.auto_canvas=true";
   return std::nullopt;
 }
@@ -399,13 +417,20 @@ std::optional<std::string> SavedViewEditNotOpened(
   asked.owner = line.owner;
   asked.forced = line.forced;
   asked.another_reference = another_reference;
-  asked.names_the_width = names_the_width;
+  if (names_the_width) {
+    try {
+      if (const auto named = get_node(launch.configuration.values, "stitching.max_output_width"))
+        asked.width = WholeNumber(*named);
+    } catch (const std::exception&) {
+    }
+    asked.width_unread = !asked.width;
+  }
   if (auto refused = SavedViewEditNotPlayed(launch.saved, asked, name))
     return refused;
   // A forced line plays no request: a solve's own settings and tools are another question's.
   if (line.forced)
     return std::nullopt;
-  const ViewEditSettings settings = ReadViewEditSettings(launch.Restored().values, launch.saved);
+  const ViewEditSettings settings = ReadViewEditSettings(launch.Restored().values);
   if (const auto unframed = ViewEditNotFramed(settings))
     return "calibrating a game whose view edit is pending: " + name +
         " saves a request the stitching library would not carry out under the launch's settings: " + *unframed;

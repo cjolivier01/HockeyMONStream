@@ -208,11 +208,15 @@
 //    graph under an archive or a preview, or in a managed run (30g).
 //    No solve is opened that a changed choice asks for on a line that does not make the calibration again by
 //    its own word: a matcher, a filter or a selection's method of the control points that is not the saved
-//    calibration's own, read as the configurator resolves them, saved maps of another canvas, and a count
-//    that is not the one the configurator saves for a reference by the line are refused by name
-//    (ChoiceIsNotTheSavedCalibrations, CountIsNotTheSavedGames), because the
-//    configurator either refuses such a launch once the game is written or makes an alignment whose rink mask
-//    it cannot publish. A forced line makes the calibration again by the line's own word, with the launch's
+//    calibration's own, read as the configurator resolves them, and a count that is not the one the
+//    configurator saves for a reference by the line are refused by name (ChoiceIsNotTheSavedCalibrations,
+//    CountIsNotTheSavedGames), because the configurator either refuses such a launch once the game is
+//    written or makes an alignment whose rink mask it cannot publish. Saved maps of another canvas width
+//    are a view edit where the saved state is complete and the launch's solve is its layers' own, and a
+//    solve at the launch's width on a game that saves no state (unit 30g: SeenCalibration::reframes,
+//    solves_for_the_canvas); they stay refused by name where a choice of the solve is not the layers' own,
+//    where the alignment is made again for another reason than a forced line's word, and on a line of
+//    another reference. A forced line makes the calibration again by the line's own word, with the launch's
 //    choices and at its canvas width (unit 30e), under a new owner where it names none. One that names the
 //    saved calibration's owner is refused another choice than that owner's claim records, in the
 //    configurator's words. A line whose reference is another time than the game's, forced or not, makes
@@ -236,9 +240,11 @@
 //    alignment again on a game without an owner, and the new alignment's mask is refused its publication:
 //    that game is NOT left pending, it holds an alignment its saved output is not of, and every later launch
 //    that makes its mask ends the same way until one with `--force-reconfigure`; under an owner it ends in the
-//    claim's refusal with the game's settings written; and a view's choice makes the configurator publish a
-//    view edit, which leaves the game pending for a later part's graph (CalibrationLaunch.h,
-//    ChoiceIsNotTheSavedCalibrations). Also behind the claim: a section's own `config-file`; a value of a
+//    claim's refusal with the game's settings written; a view's choice that the game's own file holds
+//    another value for makes the configurator publish a view edit, which the start-up reads before the claim
+//    since unit 30g (ViewEditLaunch.h, CompareLaunchWithItsLayers), and one the file holds no value for is
+//    met as a solver's choice is (CalibrationLaunch.h, ChoiceIsNotTheSavedCalibrations). Also behind the
+//    claim: a section's own `config-file`; a value of a
 //    layer that the application's parser of a section does not take; the places of the reference frame and of
 //    the mask's frame in the recording of a new game, of a forced calibration and of other source starts,
 //    whose cameras are found or synchronized only then, a place past the shorter camera's length among them
@@ -1100,8 +1106,10 @@ std::optional<std::string> Playback(
   }
   // What the start-up sees of the calibration the launch makes (unit 30a): the application calibrates a
   // game that is new, pending, short of a file or of its mask, and one the line asks it to, into the sink
-  // that discards, into archives, under a preview and under the stitched monitor (unit 30b). What is a later
-  // part's of unit 30 is refused by name: a view edit, another canvas, a saved frame plan, a prompt. A
+  // that discards, into archives, under a preview and under the stitched monitor (unit 30b). What of a
+  // calibration is not played yet is refused by name (CalibrationOfALaterPart): a view edit or a prompt
+  // under outputs or in a managed run, saved maps that do not fit a launch whose solve is not its layers',
+  // a saved frame plan on a line of another count or reference or without its retained pictures. A
   // scoreboard that a calibration or a turn would leave without its corners is asked below, as a launch
   // without them (ScoreboardLaunch.h, unit 30d). And of the turn (unit 30c): whether the launch's rotation
   // is another than the one the game's saved output is of.
@@ -1264,11 +1272,17 @@ std::optional<std::string> Playback(
     if (!materializes)
       if (const auto model = hm::application::amd::SolveMatcherModelMissing(resolved->Restored().values))
         return *model;
-    if (const auto unknown = hm::application::amd::SolveSwitchUnknown(resolved->Restored().values))
+  }
+  // The stitching library's four switches: a solve and a reframe both refuse a value they do not know where
+  // they begin, and by then the application has written the game: the calibration reserved, or the request
+  // staged under a new owner.
+  if (seen->solves || seen->reframes)
+    if (const auto unknown =
+            hm::application::amd::SolveSwitchUnknown(resolved->Restored().values, /*reframes=*/!seen->solves))
       return *unknown;
+  if (seen->solves)
     if (const auto counted = hm::application::amd::FrameCountReadTwoWays(*resolved))
       return *counted;
-  }
   // The two variables a desktop sets for a calibration, held to the settings as both programs hold them.
   if (seen->Calibrates())
     if (const auto variable = hm::application::amd::CalibrationVariablesConflict(*resolved))

@@ -860,7 +860,9 @@ std::string WhyItTurns(const turned::Seen& turn) {
 
 } // namespace
 
-std::optional<std::string> SolveSwitchUnknown(const YAML::Node& document) {
+std::optional<std::string> SolveSwitchUnknown(const YAML::Node& document, bool reframes) {
+  const std::string refused =
+      std::string(reframes ? "a view edit" : "a solve") + " the stitching library refuses where it begins: ";
   try {
     const auto backend =
         hm::stitching::ParseMappingBackend(hm::get_node_value(document, "stitching.mapping_backend", std::string()));
@@ -870,10 +872,10 @@ std::optional<std::string> SolveSwitchUnknown(const YAML::Node& document) {
         *renderer != hm::stitching::CanvasRenderer::kNative)
       return std::nullopt;
     if (const auto format = hm::stitching::PanoramaArtifactFormatFromEnvironment(); !format.ok())
-      return "a solve the stitching library refuses where it begins: " + std::string(format.status().message());
+      return refused + std::string(format.status().message());
     for (const char* name : {"HM_STITCH_VALIDATE_STAGED_FILES", "HM_STITCH_HANDOFF", "HM_STITCH_VERIFY_HANDOFF"}) {
       if (const auto value = hm::stitching::HuginProject::DiagnosticSwitch(name, false); !value.ok())
-        return "a solve the stitching library refuses where it begins: " + std::string(value.status().message());
+        return refused + std::string(value.status().message());
     }
   } catch (const std::exception&) {
     // Settings the solve cannot read are the solve's to refuse.
@@ -1340,6 +1342,36 @@ std::optional<std::string> SavedSolveInputsRefused(const ProgramLaunch& launch, 
   }
 }
 
+std::optional<std::string> ViewEditInputsNotRetained(const ProgramLaunch& launch) {
+  try {
+    const auto record =
+        hm::stitching::HuginProject::ReadCanvasProvenanceAtDirectory(hm::game_storage::StateDirectory(launch.game));
+    // A record that does not read is the maps' own questions' to refuse; one that names no plan asks none.
+    if (!record.ok() || !record->has_value() || (**record).calibration_frame_selection_fingerprint.empty())
+      return std::nullopt;
+    const YAML::Node& document = launch.BelowTheLine().values;
+    const auto selection = get_node(document, "stitching.calibration_frame_selection");
+    const auto plan =
+        hm::stitching::ParsePlayerFrameSelectionPlan(selection ? *selection : YAML::Node(YAML::NodeType::Undefined));
+    if (!plan.ok())
+      return std::string(plan.status().message());
+    if (plan->fingerprint != (**record).calibration_frame_selection_fingerprint)
+      return std::string("Reframe selected input identity changed");
+    const auto marker = get_node(document, "stitching.calibration_frame_inputs_fingerprint");
+    if (marker && marker->IsScalar() && !marker->Scalar().empty() && marker->Scalar() != plan->fingerprint)
+      return std::string("Reframe retained input reference does not match the selected plan");
+    const auto retained = hm::stitching::LoadPlayerFrameInputs(
+        launch.game, *plan, hm::stitching::PlayerFrameInputValidation::kInspection);
+    if (!retained.ok())
+      return std::string(retained.status().message());
+    if (!*retained)
+      return std::string("Reframe requires the complete retained selected PNG bundle");
+  } catch (const std::exception& error) {
+    return std::string("Program startup configuration: ") + error.what();
+  }
+  return std::nullopt;
+}
+
 std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
@@ -1362,6 +1394,11 @@ std::optional<std::string> CalibrationOfALaterPart(
             " saves a request to frame its alignment again, and " +
             (inputs.ok() ? std::string("its saved cameras or a file of that alignment are missing")
                          : std::string(inputs.status().message()));
+      // An alignment that was solved from a frame plan is framed again only where the plan's frames are kept.
+      if (!line.forced)
+        if (const auto retained = ViewEditInputsNotRetained(launch))
+          return "calibrating a game whose view edit is pending: " + name +
+              " saves a request to frame its alignment again, and " + *retained;
     } else if (
         hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.stale_from", std::string()) == "canvas") {
       return "calibrating: the saved stitching calibration of " + name +
@@ -1379,9 +1416,13 @@ std::optional<std::string> CalibrationOfALaterPart(
                          : std::string(inputs.status().message()));
       if (const auto none = CompleteCalibrationIsNoSource(launch.saved))
         return head + *none;
-      const ViewEditSettings settings = ReadViewEditSettings(launch.Restored().values, launch.saved);
+      const ViewEditSettings settings = ReadViewEditSettings(launch.Restored().values);
       if (const auto unframed = ViewEditNotFramed(settings))
         return head + *unframed;
+      // An alignment that was solved from a frame plan is framed again only where the plan's frames are kept:
+      // asked of a launch that frames again as a plan's frames are asked of one that solves.
+      if (const auto retained = ViewEditInputsNotRetained(launch))
+        return head + *retained;
       if (auto tool = ViewEditToolMissing(settings))
         return tool;
     }

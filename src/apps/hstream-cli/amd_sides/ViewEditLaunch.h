@@ -42,6 +42,9 @@ struct ViewEditRecord {
   // The owner the request is to be played under, and the owner of the solve it frames again.
   std::string desired_owner;
   std::string source_owner;
+  // The width limit of the view the request asks for (`desired_view.max_output_width`; nought is no limit,
+  // and a view that names none asks for none). Nothing where it does not read as a whole number.
+  std::optional<unsigned long long> desired_width = 0;
 };
 
 // Reads it from a game's saved settings: the checks the library's validation begins with (its version, its
@@ -59,9 +62,14 @@ struct ViewEditLine {
   // The line's reference is another time than the game's: the configurator's reconciliation publishes a
   // calibration pending from its input.
   bool another_reference = false;
-  // The launch's own options or overlay name the canvas width: the configurator would stage the request
-  // again for that width.
-  bool names_the_width = false;
+  // The canvas width the launch's own options or overlay name (`stitching.max_output_width`), where they
+  // name one. The configurator keeps a request where the launch asks for the view the request asks for, and
+  // stages it again for another (hm::stitching::PrepareStitchingReframeIntentLocked, where a request
+  // exists): a line that names the request's own width is the request's own line, as after a stop or a
+  // failing tool inside a view edit the configurator staged from that line; one that names another is not.
+  // Nothing where the line names none; a width that does not read is another than any request's.
+  std::optional<unsigned long long> width;
+  bool width_unread = false;
 };
 
 // The owner the configurator plays a launch's calibration under where a request is saved: the line's where
@@ -75,9 +83,9 @@ std::string OwnerAViewEditIsPlayedUnder(
 // Why a game's saved request is not this line's to play, in a few words; nothing where it is, and nothing
 // where the game saves none, and nothing for a forced line, which cancels the request and plays none.
 // `name` is the game's. In this order: a line of another reference, which asks for another calibration of
-// the game than the request's; a line that names the width; a record that does not read; a state that is
-// not pending under the request's owner, or is pending from another stage than the one that frames; an
-// owner that is not the launch's.
+// the game than the request's; a record that does not read; a line that names another width than the
+// request's; a state that is not pending under the request's owner, or is pending from another stage than
+// the one that frames; an owner that is not the launch's.
 std::optional<std::string> SavedViewEditNotPlayed(
     const YAML::Node& saved,
     const ViewEditLine& line,
@@ -95,16 +103,18 @@ struct ViewEditSettings {
   bool content_crop = false;
   // The renderer the settings name is the in-process one.
   bool in_process = false;
-  // The saved state asks for the review of the view (`review_pending`): the library then frames a view
-  // that did not change, and does not ask for the automatic canvas of such a view.
-  bool review_pending = false;
 };
 
-// Reads them: `document` is the launch as the configurator resolves it, `saved` the game's saved settings.
-ViewEditSettings ReadViewEditSettings(const YAML::Node& document, const YAML::Node& saved);
+// Reads them: `document` is the launch as the configurator resolves it.
+ViewEditSettings ReadViewEditSettings(const YAML::Node& document);
 
-// Why the stitching library would not frame a saved alignment again under those settings, in its own
-// words; nothing where it would, as far as this reads, and nothing where the settings did not read.
+// Why the application would not frame a saved alignment again under those settings, in the stitching
+// library's words; nothing where it would, as far as this reads, and nothing where the settings did not
+// read. A canvas that is not the automatic one is refused under the saved review too (`review_pending`):
+// the library's reframe and its validation frame an unchanged view of a fixed canvas for a review, which
+// the desktop's Save stages, but the call the configurator makes for every launch that finds a request
+// passes no review of an unchanged view (hm::stitching::PrepareStitchingReframeIntentLocked), and ends such
+// a launch once it has the game.
 std::optional<std::string> ViewEditNotFramed(const ViewEditSettings& settings);
 
 // The first of Hugin's tools a reframe runs that is not found: `pano_modify`; then `pano_trafo` where the
@@ -203,7 +213,8 @@ enum class ViewOfALaunch {
 ViewOfALaunch ViewTheConfiguratorMakes(const LaunchAgainstItsLayers& compared, bool other_canvas);
 
 // The start-up's question of a launch whose game saves a request: why it is not opened, as a refusal's
-// words; nothing where the request is this launch's to play. `names_the_width` as ViewEditLine has it.
+// words; nothing where the request is this launch's to play. `names_the_width` says that the launch's own
+// options or overlay name the canvas width, which is then read from the launch's settings (ViewEditLine).
 //   calibrating a game whose view edit is pending: GAME ...
 std::optional<std::string> SavedViewEditNotOpened(
     const ProgramLaunch& launch,

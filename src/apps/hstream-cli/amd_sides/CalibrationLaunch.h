@@ -611,15 +611,18 @@ inline constexpr const char* kMatcherModelStatements[] = {
     "HM_ASSIGN_OR_RETURN(matcher_asset, hm::stitching::feature_matcher_asset_to_ensure(matcher, model_provider));",
 };
 
-// Why a solve of this process would not begin for one of the stitching library's four diagnostic switches,
-// as the words of a refusal; nothing where each is unset or one of its values. A solve with the mapping the
-// baseline has and the in-process renderer refuses, where it begins and so behind the game's writes, a
-// value of HM_STITCH_ARTIFACT_FORMAT, HM_STITCH_VALIDATE_STAGED_FILES, HM_STITCH_HANDOFF or
-// HM_STITCH_VERIFY_HANDOFF that it does not know (HuginProject.cpp, refuse_unknown_render_switches). Asked
-// here with the library's own two readers (hm::stitching::PanoramaArtifactFormatFromEnvironment,
-// HuginProject::DiagnosticSwitch) and said in their words, for a launch the start-up sees solving. A solve
-// whose renderer is Hugin's, or whose mapping is another, reads none of the four, and neither does this.
-std::optional<std::string> SolveSwitchUnknown(const YAML::Node& document);
+// Why a solve of this process, or a view edit (`reframes`), would not begin for one of the stitching
+// library's four diagnostic switches, as the words of a refusal; nothing where each is unset or one of its
+// values. A solve with the mapping the baseline has and the in-process renderer, and a reframe with that
+// renderer, refuse, where they begin and so behind the game's writes (the calibration reserved; for a view
+// edit the configurator stages, the request staged under a new owner with its view), a value of
+// HM_STITCH_ARTIFACT_FORMAT, HM_STITCH_VALIDATE_STAGED_FILES, HM_STITCH_HANDOFF or HM_STITCH_VERIFY_HANDOFF
+// that they do not know (HuginProject.cpp, refuse_unknown_render_switches, which ConfigureOnce and Reframe
+// call). Asked here with the library's own two readers
+// (hm::stitching::PanoramaArtifactFormatFromEnvironment, HuginProject::DiagnosticSwitch) and said in their
+// words, for a launch the start-up sees solving or framing again. A solve or a reframe whose renderer is
+// Hugin's, and a solve whose mapping is another, read none of the four, and neither does this.
+std::optional<std::string> SolveSwitchUnknown(const YAML::Node& document, bool reframes = false);
 
 // What the start-up sees, before the game is claimed, of the calibration a launch makes: by the game's saved
 // state as it reads it without a lock, by the line and by the environment. It is a reading and no promise:
@@ -995,6 +998,18 @@ inline constexpr char kPlanFixesTheReference[] =
 // by the scan's clock. No launch of the one application has shown that.
 std::optional<std::string> SavedSolveInputsRefused(const ProgramLaunch& launch, const SeenCalibration& seen);
 
+// A VIEW FRAMED AGAIN asks a plan's retained frames too (unit 30g). The stitching library frames an
+// alignment that was solved from a saved frame plan only where the game keeps the plan's bundle: its staging
+// of a request and its validation of a saved one ask for it once the configurator has the game
+// (StitchingReframe.cpp, validate_selected_inputs), and a launch they refuse ends there. Why they would
+// refuse, in the library's words; nothing where the saved maps' record names no plan, and nothing where the
+// bundle is there. In the library's order: the record's plan; the game's own, which has to read and be the
+// record's; the fingerprint of the retained frames, which has to be the plan's where the game names one;
+// the bundle. The plan is read from the layers below the line, which is the document the configurator
+// stages from, and the bundle by the store's inspection, as a solve's is; the representative pair's two
+// hashes are the library's to compare behind the claim.
+std::optional<std::string> ViewEditInputsNotRetained(const ProgramLaunch& launch);
+
 // Why a launch that calibrates in the graph it asks for is not opened with an archive, a preview or the
 // stitched monitor on that graph, as the words of a refusal; nothing where it is opened (unit 30b).
 //
@@ -1257,14 +1272,19 @@ inline constexpr const char* kCalibrationFrameStatements[] = {
 //     game's settings as generated ones and then refuses the launch against the claim ("Stitching backend
 //     choices were superseded for this calibration generation"). By then the game's settings and its
 //     inventory have other bytes; the calibration's files are as they were, and so is the maps' identity;
-//   - a VIEW's choice (the projection, its parameters, its framing) on a game whose saved state is
-//     complete: the configurator publishes a view edit (Configurator::complete_configuration: the game
-//     pending from `canvas` under a new owner) and frames the alignment again, in a graph that is a later
-//     part's (30g), on a line the start-up took for a playback. The game is left pending with the view
-//     edit; the start-up then refuses it by name as that part's, and the AMD launcher plays it. That
-//     decision is the configurator's own code under both locks and no function the start-up could ask
-//     without them: it is the remainder every playback line has had since unit 25, and that part's to
-//     close with the view edit itself. The canvas width alone is asked here (CalibrationOfALaterPart).
+//   - a VIEW's choice (the projection, its parameters, its framing, the width) on a game whose saved
+//     state is complete: the configurator compares the launch with the layers below its line, the game's
+//     own file as it is saved among them, and where the two differ, or the canvas record's limits are not
+//     the launch's, it publishes a view edit (Configurator::complete_configuration: the game pending from
+//     `canvas` under a new owner) and frames the alignment again. Since unit 30g this is no end behind the
+//     claim: the start-up asks the same comparison of the launch's layers (ViewEditLaunch.h,
+//     CompareLaunchWithItsLayers), sees the view framed again (SeenCalibration::reframes) and asks the
+//     launch as a view edit, which is opened where that unit opens one and refused by name where it does
+//     not (CalibrationOfALaterPart). What it cannot read of that comparison is the cameras' optics as the
+//     configurator resolves them from the recordings. A view's choice that the game's own file holds no
+//     other value for (a game whose calibration generated none into it) is the launch's and its layers'
+//     alike: no view edit is staged for it, and the library's comparison with the canvas record meets it
+//     as it meets a solver's choice, the two ends above (read from the code; no launch was made of it).
 std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
