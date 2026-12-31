@@ -121,7 +121,8 @@ Unit 31 is four units since December 28, 2026,
 31a to 31d, each with a row there, and has an entry for each of the four;
 unit 31e, whose row was added on December 29, 2026, has one too, and so has
 unit 31f, the player scan, which was cut from unit 31c on December 30, 2026.
-Unit 25d, whose row was added on December 30, 2026, has one as well.
+Unit 25d, whose row was added on December 30, 2026, has one as well, and
+so has unit 30h, the desktop's line that plays, whose row is of that day too.
 This list says which units are built, and nothing
 else is kept up to date with them: `AGENTS.md`,
 [the parity design](gpu-backend-parity-design.md) and
@@ -513,6 +514,19 @@ hand.
 
 - **Unit 30d** ([the scoreboard's
   selection](#unit-30d-the-scoreboards-selection)) is not built.
+
+- **Unit 30h** ([the desktop's line that
+  plays](#unit-30h-the-desktops-line-that-plays)) is built. On AMD
+  `hstream-cli-one` takes the line the desktop's main window writes for a
+  calibrated game: Program with each export on or off, under the window's
+  previews or without, and the stitched playback. The window names the
+  cameras' synchronization method and the stitcher's precision on every
+  line, and the start-up (`ApplicationStartup.h`; `amd_sides/WindowLine.*`)
+  opens each on a line it sees play where naming it changes nothing the
+  configurator decides. Any other value is refused by name before the
+  claim. A list of the window's words, keys and variables is held to the
+  desktop's sources by a test, and the cases write their lines from it. It
+  is no cut and has no seam.
 
 - **Unit 31a** ([recordings](#unit-31a-recordings)) is built. On AMD
   `hstream-cli-one` replays a recording's detections or tracks, plans its
@@ -1621,6 +1635,10 @@ Row 25d is the plan of December 30, 2026, the day its unit was added.
 Row 26c is of December 30, 2026, the day its unit was added:
 [unit 26](#unit-26-sinks-and-audio)'s bin dropped an end that a branch says
 again, which GStreamer's bin needs after a pause.
+Row 30h is of December 30, 2026, the day its unit was added: no line the
+desktop's main window writes was a line of the one application, and the
+row is the lines of it that the start-up sees play. The lines it sees
+calibrate are the row's last column, a unit that has no row yet.
 
 Rows 30a to 30d are of December 28, 2026: unit 30 became four units that
 day, each a pull request of its own, and its row of December 25 ("30.
@@ -1687,6 +1705,7 @@ drivers' tables | 31d") is those two.
 | 30b. Calibration under the desktop | A preview and archives on a graph a calibration retires; the prompts, the review of a saved ice mask among them; a pending view edit, and a view's choice that a layer changed; a calibration made again for another choice, from a saved frame plan, from manual matches or from retained frames; the desktop's own line: a calibration under a manifest, which is the desktop's own Play of a game it has still to calibrate, and under a recording's replay; a game edited while its playback restarts, with the prompt's variable | The same | The saved-view edits; the desktop's calibration commands as a case | 30c |
 | 30c. A turned output | The rotation at the launch and by settings, a rotation left authorized, the epoch during Play | The same | The saved rotation's test and the rotation cases, by role | 30d |
 | 30d. The scoreboard's selection | The selector at the first picture and on request; the layout's frame | The same | The selection cases and the rotation's seven that need the selector | 31 |
+| 30h. The desktop's line that plays | The main window's words, keys and environment on a line the start-up sees play | The same | The desktop's literal lines by role | 30i |
 | 31a. Recordings | A recording's detections or tracks replayed; the look-ahead camera's plan; a managed run for the telemetry alone | The same | The telemetry, replay and look-ahead cases by role on both Radeons; the managed telemetry test by role | 31d |
 | 31e. Managed runs and recordings under a preview | Under a preview: a managed run into archives; a managed run for the telemetry alone; a recording the launch makes; a recording's replay, and a camera planned over it; a camera framed by the rink map, a detector that passes frames by, the rink map on an archive, and an archive at the launcher's bitrate key | The same | Their cases by role on both Radeons, the four settings' among them; the managed telemetry test's run under a window's sink by the one application | 31d |
 | 31b. The rink map, rink framing, the detector's interval | The rink map on an archive; a camera framed by the rink map; a detector that passes frames by; the launcher's bitrate key | The same | Their cases by role; the archives against the launcher's | 31d |
@@ -30811,6 +30830,397 @@ Not built. Its row is in [the order](#the-order).
 ### Unit 30d: the scoreboard's selection
 
 Not built. Its row is in [the order](#the-order).
+
+### Unit 30h: the desktop's line that plays
+
+Built. It is not one of the plan's 34 units: its row in [the
+order](#the-order) was added on December 30, 2026, when a reading of what
+the desktop sends found that no line of its main window was a line of the
+one application. On AMD `hstream-cli-one` now takes the main window's line
+of a calibrated game as a line of its own: Program with each export on or
+off, under the window's previews or without, at normal speed or not, and
+the stitched playback of Stitching Calibration mode. What it opens is two
+settings of the calibration, which the window names on every line it
+writes. A line the start-up sees calibrate is not this unit's: it names
+neither. It is no cut and has no seam. Files, all of `src/apps/hstream-cli`
+but one line: `amd_sides/WindowLine.h` and `.cpp` (the two readings);
+`amd_sides/WindowLine.py` (the list of the window's words, keys and
+variables, and the builder of a line from it); their tests
+(`amd_sides/WindowLineTest.cpp`, `amd_sides/WindowLineStatementsTest.py`);
+two lines of `amd_sides/ProgramLaunch.h` and one question in
+`amd_sides/Startup.cpp`; rows of `ProgramLaunchTest.cpp`,
+`CalibrationLaunchTest.cpp`, `PlayingSidesTest.cpp` and
+`OneApplicationLaunchTest.py`; the cases, their stand-in and their twin
+(`AmdWindowLineCases.py`, `AmdWindowLineStandIn.py`,
+`AmdWindowLineCaseTest.py`); five rules of the package's build file; and
+one line of `src/apps/hstream-ui/BUILD.bazel`, which exports three more
+sources of the desktop to the test that reads them.
+
+**For NVIDIA nothing that is built changes.** The unit changes no line of a
+shared file, of a seam's header or of a source an NVIDIA build compiles, and
+no line of the desktop's sources. Two build files that a CUDA build reads
+change: the desktop's, by three names in its `exports_files` list, and the
+package's, by the header in the sides' list and by five rules, of which two
+are portable Python tests (the statements' test and the cases' twin). So a
+CUDA build read both once, on x86-64, at the unit's code (`b1a692c3b`): the
+target kinds under CUDA exit 0, and the two new portable tests pass by the
+build tool under the CUDA build (`logs/monster-tests-h5.txt`). A pair by
+hash was not owed, since no rule, source or script that a CUDA rule built
+or ran before changes; it was made all the same, from nothing and without
+a cache, base `576b9d4c3` against `b6cca32ae`, the last commit that changes
+a build file: 10,000 outputs at the base and 10,020 at the head; the 10,000
+are the same bytes; the 20 that only the head has are the files of the two
+portable tests; 2,104 compile actions at both, every command line
+identical; the 52 manual rules that are not AMD-only are one list at both;
+one rule links at neither (`configurator_scoreboard_uri_test`, master's
+own) (`logs/monster-pair-b576-h4.txt`,
+`logs/shacmp-monster-x86-b576-h4.txt`). On the Jetson the two portable
+tests pass by `python3` at the files of `b1a692c3b`, with no build and no
+display (`logs/jetson-portable-b1a692c3b.txt`); for the rest the Jetson
+counts by a sentence: an entry of `exports_files` changes no rule's
+attribute, the header joins a list that only AMD-only rules take, and the
+other three rules are AMD-only. Behind `b1a692c3b` stand the documents,
+which no rule names.
+
+**The launcher keeps its bytes.** The launcher links none of the sides and
+reads none of the unit's files. Under ROCm its two programs and the eight
+objects of its own sources are the same bytes at `576b9d4c3` and at
+`b6cca32ae` (`logs/ripper-launcher-pair-h4.txt`). The kinds under ROCm exit
+0 (`logs/kinds-ripper-rocm-h4.log`).
+
+**What was so.** The main window writes one line for every Play
+(`HStreamWindow::pipelineArguments`) and gives its runner an environment
+(`HStreamWindow::startPipeline`). Every line names
+`stitching.sync_method`, the Synchronization control, and
+`pipeline.hmstitcher.properties.high-bit-depth`, the precision's box, as
+`auto`, `1` or `0`. Both are settings the stitching's calibration is made
+from, no table opened either, and the start-up refused every line of the
+window by the first of them (`CalibratingLineNamesMore`), before the game
+was claimed. The desktop starts the build's `hstream-cli`, which is the
+launcher until [the cutover](#unit-32-cutover), so no user met that; at
+the cutover every Play would have.
+
+Of the rest of a line that plays, what other units still open is named
+below. Nothing else was refused, and nothing had shown the line read as a
+whole: the window's `-c` with the path of its own configuration root, some
+thirty keys and a dozen variables on one line.
+
+**The rule.** The row's first wording was that a key of the calibration is
+open where its value is the one the saved calibration was made with. The
+code does not compare either key with such a value on every game, so the
+rule is the one the configurator's own reading gives: *a key of the
+calibration that the line names is open on a line that plays where naming
+it changes nothing the configurator decides*, shown key by key. A launch
+the start-up sees calibrate names neither key: its table is closed
+([unit 30a](#unit-30a-calibration-the-stages)).
+
+**The synchronization method.** `GatherCalibrationPlaylists` parses the
+method for every launch with a stitcher and uses it where the cameras are
+synchronized again; it is also a field of the record of a game's
+synchronization (`game.stitching.source_identity`). Nothing reads its rank.
+With another method than a game's cameras were synchronized with, the
+configurator can remove the game's saved camera roles, offsets and record
+and synchronize again: on a game whose generated roles expire unless that
+record vouches for them. So `SynchronizationIsNotTheSavedGames`
+(`amd_sides/WindowLine.cpp`) holds the line's method to the method the
+launch resolves *without the line's own word*: the game's, else the
+account's, else the baseline's, by the resolver's own layers merged as the
+resolver merges them, and each read by the library's own parser
+(`hm::stitching::parse_synchronization_method`). To every reader of the key
+the launch is then the line without it, which units 24 to 31e play. Another
+method, or a value that is no method, is refused by name before the claim
+(`synchronizing the cameras again: ...`). The window's own planner
+calibrates when its control is not the saved method, so the line it writes
+for a Play that plays names the saved one.
+
+**The stitcher's precision.** `Configurator::configure_source_bit_depth`
+takes the mode from two keys, this one and
+`hstream_ui.camera_controls.Use_10_Bit_Grading`, the higher rank first and
+the stitcher's own at one rank: at the launch's rank the line's value is
+the mode. `auto` is the cameras' own depth by their chapters' headers, ten
+bits where every header says ten or more; `true` or `1` forces ten bits and
+`false` or `0` eight. A rink mask of a selected time keeps the frame it was
+made from, and for another precision than that frame's the configurator
+makes the mask again in a pass of its own
+(`finalize_rink_mask_input_precision`). `StitchPrecisionIsNotTheKeptFrames`
+asks two rules, in this order:
+
+1. *The mode is the mode the launch resolves without the line's word*, by
+   the configurator's own selection between its two keys
+   (`ResolveStitchPrecisionMode`): open, and nothing is read. Modes are
+   compared, not texts: Save Preset writes a forced mode as a boolean where
+   the line says `1` or `0`.
+2. *Another mode*: the precision the line gives has to be the one of the
+   frame the game's rink mask keeps, where the line makes a mask, the mask
+   is of a selected time and the saved game names its frame. The frame's
+   format is read with the library's `hm::stitching::InspectRinkMaskInput`,
+   which hashes the kept file; for `auto` the saved chapters' headers are
+   read with the configurator's own reader. A first-frame mask and the
+   panorama's line compare nothing. Another precision is refused by name
+   before the claim (`making the rink mask again at another precision:
+   ...`), and so is a camera whose header gives no depth, which the
+   application would ask a decoder for once the game is claimed.
+
+Eight bits with the stitched archive on the line are refused before the
+claim in the sinks' words, forced or the cameras' own (`a stitched archive
+from a panorama that is not the stitcher's ten-bit one`): the archive's
+side takes the stitcher's ten-bit panorama. The mode's five words, the
+selection, the decision's `>= 10` and the mask's comparison are the
+configurator's statements written a second time: `kStitchPrecisionStatements`
+lists 21 of them and `amd_window_line_test` holds each to standing once in
+`configurator.cpp`.
+
+*Which rule the window's own Play meets.* The first. The box is loaded from
+the saved game's key, or the baseline's, and Play writes nothing of it
+before it launches (`HStreamWindow::startPipeline` saves the preset only
+for a pending leveling or crop). The second is met where the operator moved
+the box since the last Save Preset.
+
+**Where the start-up asks.** `WindowLineNotPlayed` asks both readings of a
+launch the start-up sees play, right behind `CalibratingLaunchNotOpened`,
+and each reading asks only where the launch's own leaves name its key. The
+two keys are lines of `kOpenPlaybackSettings`, each with its reason there.
+
+**The list.** `amd_sides/WindowLine.py` is the window's line as data: 56
+words in the function's order, each with the statement that writes it, when
+the window sends it, and what the one application makes of it on a line
+that plays (played, and by which unit; open, and by which table's line;
+refused, and whose; never on a line that plays); the three controls whose
+keys are made in sources of their own (rink framing, player analytics, the
+recording's replay); the constant group of the stitched preview; and the 25
+variables of the launch's environment, with three more that two helpers
+set. `amd_window_line_statements_test`, a portable test, holds the list to
+the desktop's sources: every dashed literal of `pipelineArguments` by count
+and order, its guards, each control's call and words, every insertion into
+and removal from the launch's environment, each open key as a line of one
+of the two tables, and the builder's lines for six states of the window
+(785 checks). A word or a variable added to the window's line stops
+that test until the list has it. The cases build their lines from the same
+list, so a case's line is the window's by construction and not by a copy.
+
+**What stays refused, and whose.** `--show`, which the window writes on
+every line with a preview, and `pipeline.hmstitcher.show=0` of the stitched
+preview's constant group: unit 30e's. `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`,
+which the window sets for every native Play, and a scoreboard in use:
+[unit 30d](#unit-30d-the-scoreboards-selection)'s. A rotation:
+[unit 30c](#unit-30c-a-turned-output)'s. `--show-scaled`, the window's
+word where it embeds no preview in Stitching Calibration mode: a later
+unit's. On the stitched line the reference's word
+(`--stitch-frame-time`), which the window writes for every game whose
+reference is not the baseline's, is refused under the stitched monitor
+until [unit 30b](#unit-30b-calibration-under-the-desktop). Every line the
+start-up sees calibrate, with the calibration's options, variables and the
+two keys on it, is the second half of this row's work, a unit of its own
+(30i). Until those units are on master the cases write a line without
+`--show`, without that one key of the group, with the layout's variable
+unset, and the stitched line without the reference's word; the launch's
+reference is then the game's own, the same time.
+
+*The crop's variable.* The baseline has the crop's review on, so the window
+sets `HSTREAM_PROJECTION_CROP_FLOW=1` on every line. The start-up asks a
+prompt's variable only of a launch it sees calibrate, so a line it sees
+play is passed with the variable, and the cases carry it as the window
+does. A game that only the configurator finds stale would then calibrate
+under it. Closing that is the prompts' unit's (30f), not this one's.
+
+*The desktop's claim.* The window hands its runner its own claim of the
+game (`HSTREAM_GAME_OPERATION_GAME`, `HSTREAM_GAME_OPERATION_TOKEN`). No
+case is a desktop, so none hands a launch a claim; that is
+[unit 32](#unit-32-cutover)'s.
+
+**The cases.** `AmdWindowLineCases.py` plays nine lines by either program in
+its role, on a private copy of the reference game, whose settings give an
+untouched control its value as the window loads it. Each line is built
+from the list with the window's environment, and the previews draw into no
+window. A launch has no limit of time, as the window's has none, and is
+stopped by the window's own `q` once its pairs have come. Three things of
+a line are a case's to give as the window gives them:
+
+- *The structural file.* The window names the file of its configuration
+  root, a directory that holds the whole configuration, and names that root
+  to its runner. A case names the file of the configuration's own
+  directory, to which the link among a test's files leads, and that
+  directory as the root; the application takes no other file (`a structural
+  file of the launch's own`).
+- *The parent.* The window's variable of its own process
+  (`HSTREAM_UI_PARENT_PID`) has to name the launch's parent, or either
+  program ends with status 78. It names the case's process, and for a
+  managed run the finalizer, which stands where the window stands when it
+  supervises its own managed run.
+- *The sound device.* The window's line names none, so a launch opens
+  ALSA's `default`. A case gives its launch an ALSA configuration of its
+  own, whole, in which `default` is the null device behind a wrapper that
+  offers linear PCM alone.
+
+| Case | The window's state | What is held |
+| --- | --- | --- |
+| `default_play` | Play as the window opens: the embedded windows for Stitched, Program and the two cameras, Program shown, the DriveGPT database on and no export | A managed run for the telemetry alone: the pairs, the shown channel's first picture, the receipt complete |
+| `paced_exports` | At normal speed with every export on beside the preview | The application: a managed run, the four archives, a sidecar each, the recording. The launcher: it ends the launch for the stitched archive's scaling filter, which the window's structural file does not name, with status 1 and before a pair |
+| `render_off` | Render off under the windows, the database off | The render sink with no channel shown, the sound muted: no picture said |
+| `exports_alone` | No embedded window, Render off, the Program archive on | A managed run into the archive alone |
+| `nothing` | No embedded window, nothing on | The sink that discards alone |
+| `stitched` | Stitching Calibration mode on the calibrated game | The stitched line under the monitor |
+| `another_method` | The Synchronization control at another method than the game's | The launcher plays it. The application refuses it before the claim: one line, status 78, the game as it was to the last byte and time, no output directory |
+| `another_precision` | The box at the other precision than the kept frame's | The same as for another method |
+| `moved_precision` | The box at the kept frame's own precision | Both play it; the application reads the kept frame before the claim (rule 2) |
+
+`amd_window_line_lifecycle_test` runs them against the launcher and
+`amd_window_line_one_test` against `hstream-cli-one` (both manual, on a
+Radeon); `amd_window_line_case_test`, which is portable, holds the cases
+to a stand-in that takes each line as each program does
+(`AmdWindowLineStandIn.py`), which every case accepts in both roles, and to
+the same stand-in doing one thing wrong, which the case named beside each
+fault refuses for the reason named (78 cases played).
+
+**On a device.** Each rule by the build tool, as committed, on the RX 9060
+XT, in pieces of three cases, every launch in a container that reaches no
+other GPU: at `b6cca32ae`, and the launcher's `paced_exports` at
+`b1a692c3b`, which changes what that case holds of the launcher and nothing
+else. All nine cases pass by each program
+(`logs/rule-ripper-c5-*.test.log`, `logs/rule-ripper-c6-l4.test.log`). No
+launch has a `MIOpen Error` line, and the rule's game, listed with every
+file's hash before and after each piece, is the same 26 files.
+
+| Case | The launcher: pairs, seconds to the first | The application: pairs, seconds to the first, its start-up's own record |
+| --- | --- | --- |
+| `default_play` | 37, 19.9; the telemetry published | 38, 22.5, 974 ms; the telemetry published |
+| `paced_exports` | ends for the scaling filter, status 1, before a pair (below) | 39, 29.6, 1,162 ms; the four archives, a sidecar each, the telemetry |
+| `render_off` | 35, 17.9 | 36, 30.2, 1,033 ms |
+| `exports_alone` | 36, 50.0; the archive, its sidecar, the telemetry | 36, 20.0, 1,022 ms; the same three |
+| `nothing` | 36, 31.3 | 36, 18.3, 1,011 ms |
+| `stitched` | 37, 8.3 | 39, 14.4, 1,168 ms |
+| `another_method` | plays: 37, 20.7 | refused in 1.2 s, status 78 |
+| `another_precision` | plays: 38, 29.4 | refused in 1.6 s, status 78 |
+| `moved_precision` | 38, 15.6 | 39, 47.6, 1,276 ms |
+
+The seconds are of a host that other work loaded, and say no more than that
+a line plays. Where the two programs reported the same count of pairs they
+reported the same count of track observations (858 of 36 pairs, 908 of 38):
+both found one compiled detector by the same key, which the launcher's
+first launch made. On a line that plays the application's configurator
+changes the game's settings file, as on the lines of units 25 to 31e, where
+the launcher changes it on the stitched line alone; neither changes an
+artifact of the calibration.
+
+**What each program answers.** Each is a difference at
+[the cutover](#unit-32-cutover), listed and not chased:
+
+| On a line | The launcher | The one application |
+| --- | --- | --- |
+| Another synchronization method than the game's | Reads no method on a line that plays, and plays | Refused before the claim, by name |
+| The precision's box moved to the other precision than the kept frame's | Stitches at ten bits whatever the key says, and plays | Refused before the claim, by name |
+| A forced or automatic eight bits, on a game whose mask keeps no frame, or on the stitched line | Ten bits | The precision named, as on NVIDIA. Read from the code; no case |
+| `runtime.gpu_memory_profile`, a session's choice, and the engine's path of a changed detector | Reads neither | The application's own reading. Not on the window's line as it opens; not played here |
+| The stitched archive, on the window's line: the window's structural file names no scaling filter for that archive's sink | Assumes none and ends the launch once the game is claimed, before a pair (`The stitched archive needs a scaling filter: pipeline.sink5.interpolation-method`, status 1): so does the desktop's Play with the Stitched export on, today | Takes the sink as its parser leaves it, with the default filter, and plays; [unit 26](#unit-26-sinks-and-audio) lists the difference |
+| The shown channel's first picture | Under request 1 | Under request 2 ([unit 28](#unit-28-preview)) |
+
+**The tests.** Without a device: `amd_window_line_test` (128 checks: the
+two tables' lines, the method, the modes and their selection, the
+precision's two rules on games made for each, with kept frames published
+by the library and chapters of eight and ten bits made for the test, the
+line's question, and the configurator's 21 statements);
+`amd_window_line_statements_test`; rows of `amd_program_launch_test`
+(954 checks), `amd_calibration_launch_test` (3,373),
+`amd_playing_sides_test` (4,656: both keys through the start-up on both
+lines, opened and refused, together, and on a forced calibration) and
+`one_application_launch_test` (838 launches of the built programs:
+another method and a precision that names no mode, refused on both lines);
+and the twin. The package's device-free set at `b6cca32ae`, every test rule of
+`//src/apps/hstream-cli` that is not manual and not NVIDIA's, each by hand
+in a container that reaches no GPU: 93 rules, every one passes
+(`logs/ripper-set-h4.txt`), one of them in its second run:
+[unit 31e](#unit-31e-managed-runs-and-recordings-under-a-preview)'s twin,
+whose rule has no limit, was first ended by the runner's own limit on a
+loaded host. The twin of this unit passes again at `b1a692c3b`
+(`logs/ripper-twin-hand-t6.txt`).
+
+**Single edits.** Sixty-eight, made by hand. Sixty-five are of the two
+readings (`amd_sides/WindowLine.cpp`): what a launch names, the launch
+without its own word, the method's comparison, a mode's words and the
+selection between the two keys, the order of the two rules and each
+comparison of them, the precision the line gives, the kept frame's
+precision, and the line's question. Three are of the start-up's block, as
+the shared script makes them: the question's condition made true, made
+false, and its refusal not returned. Each was built and run in a container
+that reaches no GPU, against `amd_window_line_test` and then
+`amd_playing_sides_test`; the start-up's three against
+`amd_playing_sides_test`, and none against the test that launches the built
+programs. At `6b026fede`, 52 of the 65 failed a test and 13 passed every
+test. Nine of the thirteen passed for want of a row; `a3c478048` adds the
+rows, and each of the nine fails there, as do the start-up's three. Four
+pass every test, and no row can tell them:
+
+- *A value that is no one text, read as a mode* (`ReadStitchPrecisionMode`
+  without its test that the value is one text): such a value has the empty
+  text, which is no mode, and the answer is the same.
+- *The stitcher's own key at the controls' priority*, *the priority alone
+  decides* and *the rank alone decides* (`ResolveStitchPrecisionMode`): the
+  stitcher's own key is tried first, as the configurator tries it, so the
+  other key replaces it only by a higher rank, and the selection's second
+  operand never decides. The operand is the configurator's statement,
+  written a second time and held to its text.
+
+(`sweep/hand-results.tsv`, `sweep/hand-results-2.tsv`; the list is
+`tools/hand-edits77.py`.)
+
+**The start-up's time.** Master's `hstream-cli-one` refuses the
+window's line, so it has no start-up of that line to compare, and the
+launcher, which is what master gives the desktop, prints no record of its
+start. What is read is the application's own record, from the process's
+start to the end of the start-up's questions (`HSTREAM_TIMING scope=startup
+step=process`), in the cases' launches on the device: 974 to 1,168 ms on the
+six lines that rule 1 opens with nothing read, and 1,276 ms on
+`moved_precision`, where rule 2 hashes the frame the mask keeps, a file of
+105 MB on the reference game: about a quarter of a second more, in one
+launch. A refusal took 1.2 and 1.6 seconds from the launch to the process's
+end. No rate was read.
+
+**What no check holds.**
+
+- *The desktop.* It is never started. The cases write its line from the
+  list, and the list is held to the desktop's sources as text: a word the
+  window computes in a way the statements' test does not read (a value's
+  number form, the text of a time) is the builder's own, written once and
+  read against the source by hand.
+- *The whole literal line.* `--show`, the group's one key of the
+  calibration, the layout's variable and, on the stitched line, the
+  reference's word are left out until their units are on master.
+- *A control at another value.* Every control but the three the cases move
+  is at the value the game resolves. A changed detector, a session's memory
+  profile, the rink framing on, a recording's replay and a planned camera
+  on the window's line are their units' cases on lines of their own
+  ([unit 31e](#unit-31e-managed-runs-and-recordings-under-a-preview)), not
+  on this one.
+- *A game whose roles expire.* The method's refusal is held on games made
+  for the test and on the reference game. That the configurator drops a
+  `camN` game's roles for another method is read from the code; no launch
+  was made of it, since the refusal stands before it.
+- *Rule 2 on a game of eight-bit cameras, on a device.* Held without a
+  device on chapters made for the test; the reference game's cameras are
+  ten bits deep.
+- *A window, and sound that is heard.* As in
+  [unit 28](#unit-28-preview): every preview draws into no window, and the
+  sound device keeps no time. The desktop's Play opens the session's
+  default device; the cases' `default` is the null device.
+- *The rate.* `hstream-cli-one` ships nowhere, and no rate of it is held to
+  a number: that is [unit 32](#unit-32-cutover)'s.
+
+**Not done here.** A line the start-up sees calibrate (30i): the same two
+keys on it, the window's calibration options and variables, and the
+desktop's calibration commands as a case. `--show` and the group's key
+(30e); the layout's variable and a scoreboard in use
+([30d](#unit-30d-the-scoreboards-selection)); a rotation
+([30c](#unit-30c-a-turned-output)); a prompt's variable on a line that
+plays (30f); `--show-scaled` (31h). The desktop against the one
+application is [unit 32](#unit-32-cutover)'s.
+
+**Where the row was wrong.** [The row](#the-order) is this unit's own,
+written with it, and three things in it are short. "A line the start-up
+sees play" is opened key by key and not by the saved calibration's value,
+as its first wording had it: the rule above. "The same" for NVIDIA is by
+hash on x86-64, because two build files a CUDA build reads change. And
+"the desktop's literal lines" are literal but for what four other units
+still refuse of them, which the cases leave out by name.
 
 ### Unit 31: the rest of what the launcher has
 
