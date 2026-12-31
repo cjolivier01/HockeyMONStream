@@ -218,6 +218,16 @@ def main():
                 # Which pair its records begin with is each program's own: the other's is refused.
                 ("kept_from_first", "kept_four", True, ("the pair the records begin with",)),
                 ("kept_from_last", "kept_four", False, ("the pair the records begin with",)),
+                # And so is how many they are against the line's limit: the launcher the limit's pairs, the
+                # application more.
+                ("kept_at_limit", "kept_four", True, ("the pairs against the line's limit",)),
+                ("kept_past_limit", "kept_four", False, ("the pairs against the line's limit",)),
+                # The calibration takes the four pairs the line names, by the stitcher's own line of the
+                # fourth, and each record is a period behind the one before.
+                ("one_pair_taken", "kept_four", False, ("the stitcher's line of the fourth calibration pair",)),
+                ("one_pair_taken", "kept_four", True, ("the stitcher's line of the fourth calibration pair",)),
+                ("period_off", "kept_four", False, ("a period between two records",)),
+                ("period_off", "kept_four", True, ("a period between two records",)),
                 ("last_twice", "kept", False, ("the last record, once",)),
                 # An archive or a preview on the line of a game that is calibrated in passes first.
                 ("archive_missing", "archive", False, ("the archives written",)),

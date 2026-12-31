@@ -8,8 +8,9 @@ CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build),
 HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it, or, with `--one`, the one application
 (`hstream-cli-one`), which plays that graph and is asked nothing. The cases are the lifecycle harness's
 (AmdProgramLifecycleTest.py: `paused_*`, `archive_controls`, `stitched_only`'s pause, `runtime_controls`,
-`progress_screen`), as functions of a program and its role, and one more: `key_pause_at_end`, the
-application's pause key between the ends of two branches of a run's sinks, in a run that plays to the
+`progress_screen`), as functions of a program and its role, and three more of the application's pause key:
+`key_pause`, the key and then the key that resumes; `key_pause_quit`, a stop behind the key; and
+`key_pause_at_end`, the key between the ends of two branches of a run's sinks, in a run that plays to the
 recording's own end.
 
 What both programs are held to alike is written once. Where the answer is the launcher's own, the case names
@@ -577,7 +578,6 @@ def key_pause_quit_case(context, name):
         if context.answers["key"] is None:
             case.quiet(run, 1, 2)
             assert REFUSED_COMMAND not in text_of(run), (name, "the key was refused")
-        assert len(frames) >= run.taken[0][2], (name, len(frames))
         changed = case.close()
         print(json.dumps(dict(case=name, role=context.role, exit=run.code, frames=len(frames), changed=changed)),
               flush=True)

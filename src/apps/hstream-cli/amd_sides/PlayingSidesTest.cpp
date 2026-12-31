@@ -1513,6 +1513,10 @@ void AStopBehindAPausedPipeline(const fs::path& games, const Chapters& chapters)
   // A resume behind the stop is nothing more, and a pause said then stands as any pause does.
   Silent("a resume behind the stop", [&] { set_uri_playlist_waits_paused(&bin, FALSE); });
   runs("behind a resume that follows the stop");
+  Silent("a pause behind the stop", [&] { set_uri_playlist_waits_paused(&bin, TRUE); });
+  stands("in a pause that is said behind the stop");
+  Silent("that pause's end", [&] { set_uri_playlist_waits_paused(&bin, FALSE); });
+  runs("once the pause behind the stop has ended");
   // A stage's phase is not the stop's.
   Silent("a phase and a stop in it", [&] {
     update_uri_playlist_calibration_phase(&bin, TRUE);

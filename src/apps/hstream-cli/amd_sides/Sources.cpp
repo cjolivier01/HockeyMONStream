@@ -664,12 +664,12 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
 // What the side kept for a bin goes: its place in the process's pause, and the element's last reference
 // where the pipeline has let it go. At a seek (`replaced`) one thing stays for the source that takes the
 // place: what the application said of the bin's waits. It says its pipeline's pause and a stage's two
-// phases once each, when one begins and when it ends, of the bin and not of a source: one that holds while
-// the source is replaced holds for the new source too, with its depth and with the time the last
-// calibration phase ended, and its end is still to come. One that is said while the bin has no source is
-// kept the same way. The process's pause is the run's (RunPause.h) and no part of this: the source that
-// goes leaves it without being resumed, and what its place wrote here is dropped where the next source is
-// made (MakeSources).
+// phases once each, when one begins and when it ends (but for a pause's end at a stop, which the side's
+// graceful stop makes), of the bin and not of a source: one that holds while the source is replaced holds
+// for the new source too, with its depth and with the time the last calibration phase ended, and its end
+// is still to come. One said while the bin has no source is kept the same way. The process's pause is the
+// run's (RunPause.h) and no part of this: the source that goes leaves it without being resumed, and what
+// its place wrote here is dropped where the next source is made (MakeSources).
 void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
   GstElement* element = nullptr;
   // A watch at the stitcher's pads ends when this returns, with no lock held: it removes its probes.

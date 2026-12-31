@@ -27,8 +27,10 @@ amd_calibration_case_test plays every case against a stand-in program (AmdCalibr
 """
 
 from collections import Counter, namedtuple
+from fractions import Fraction
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -119,6 +121,11 @@ CLAIM_LEAVES = (".game-operation.lock", ".hstream-config.lock", ".hstream-rink-j
 #                  in passes and plays from the recording's `first` pair; the application keeps the graph
 #                  that calibrated, whose stitcher hands on the `last taken` of its calibration pairs as its
 #                  first output, and its records begin there
+#   kept_count     how many pairs such a launch says against the line's limit, which is a time: the launcher
+#                  counts the pairs it reads and says `the limit`'s; the application's graph that still
+#                  calibrates is not bounded by a count of pairs (PipelineApplication::bound_playback_frames),
+#                  so the pairs in the graph follow the one that reached the limit and it says `more`, a
+#                  number that is a run's
 #   restart_edit   who holds a game that is edited while its playback restarts: the launcher's own check of
 #                  its four edits (AmdOnePassCalibrationTest.check_db_restart_edit), which holds the launcher's
 #                  records and the words of its three refusals. What the application says of the mask's two
@@ -161,7 +168,7 @@ ANSWERS = {
                      replay=(1, "Historical telemetry requires its original completed calibration", CLAIM_LEAVES),
                      framed=None,
                      kept=None,
-                     kept_from="first"),
+                     kept_from="first", kept_count="the limit"),
     "one": dict(state="owned", stale=("calibrates",), pending_owner="kept",
                 restart=[("calibration", "complete"), ("playback-restart", "complete")],
                 interrupted=1, mask_only="plays", forced_owner="none",
@@ -180,7 +187,7 @@ ANSWERS = {
                 framed=(78, "a camera framed by the rink map on a launch that makes its alignment"),
                 kept=(78, "an archive, a preview or the stitched monitor on a graph that calibrates and goes on "
                           "playing"),
-                kept_from="last taken"),
+                kept_from="last taken", kept_count="more"),
 }
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
@@ -649,9 +656,11 @@ def kept_four(case):
     """`kept` with the baseline's four calibration pairs, where every other case's line names one. With four
     the stitcher takes batches that it does not hand on while it calibrates, and the application's source,
     which keeps its cameras open until every pair it took has come out, has to count those as out: the
-    launch ends well, with its last record, and names no pair that did not come. The records count from
-    nought, each a period behind the one before; which pair of the recording they begin with is each
-    program's own (`kept_from`): the first, or the last of the four the stitcher took."""
+    launch ends well, with its last record, and names no pair that did not come. The stitcher says the
+    fourth of its calibration pairs in its own line, in both programs. The records count from nought, each a
+    period behind the one before. Which pair of the recording they begin with is each program's own
+    (`kept_from`): the first, or the last of the four the stitcher took. And so is how many they are against
+    the line's limit (`kept_count`): the limit's pairs, or more."""
     line = case.line("--options=stitching.rink_mask_frame_time=auto", start="0")
     four = [word.replace("calibration-frame-count=1", "calibration-frame-count=4")
             .replace("calibration_frame_count=1", "calibration_frame_count=4") for word in line]
@@ -662,16 +671,29 @@ def kept_four(case):
     frames = case.played(run, what)
     case.solved(run, what)
     text = text_of(run)
+    # The calibration took the four pairs the line names: the stitcher's own line of the fourth.
+    assert re.search(r"^hmstitcher: captured stitching calibration frame pair 4/4$", text, re.M), (
+        case.name, what, "the stitcher's line of the fourth calibration pair",
+        re.findall(r"^hmstitcher: captured stitching calibration frame pair .*$", text, re.M))
     records = [(int(sequence), int(at)) for sequence, at in
                re.findall(r"^HSTREAM_AMD_FRAME sequence=(\d+) time-ns=(\d+)", text, re.M)]
-    assert [sequence for sequence, _ in records] == list(range(frames)), (case.name, what, "the sequences", records[:8])
+    assert [sequence for sequence, _ in records] == list(range(frames)), (
+        case.name, what, "the sequences", records[:8])
     steps = sorted({later - earlier for (_, earlier), (_, later) in zip(records, records[1:])})
-    assert steps and steps[0] > 0 and steps[-1] - steps[0] <= 1, (case.name, what, "a period between two records", steps)
+    assert steps and steps[0] > 0 and steps[-1] - steps[0] <= 1, (
+        case.name, what, "a period between two records", steps)
     # The launch begins at the recording's start, so a pair's place in the recording is its time in periods.
     begins = records[0][1] // steps[0]
     wanted = {"first": 0, "last taken": 3}[case.context.answers["kept_from"]]
     assert begins == wanted, (case.name, what, "the pair the records begin with", begins, wanted, records[0])
-    return dict(frames=frames, first_ns=records[0][1], period_ns=steps[0], begins=begins)
+    # The line's limit is a time (`-t=`): the pairs whose time from the first is less than it.
+    seconds = [word[3:] for word in four if word.startswith("-t=")]
+    assert len(seconds) == 1, (case.name, what, "the line names its limit once", four)
+    limit = math.ceil(Fraction(seconds[0]) * 10**9 / steps[0])
+    counted = {"the limit": frames == limit, "more": frames > limit}[case.context.answers["kept_count"]]
+    assert counted, (case.name, what, "the pairs against the line's limit", frames, limit,
+                     case.context.answers["kept_count"])
+    return dict(frames=frames, first_ns=records[0][1], period_ns=steps[0], begins=begins, limit=limit)
 
 
 def restart_edit(case):
