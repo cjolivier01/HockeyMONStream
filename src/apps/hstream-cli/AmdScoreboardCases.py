@@ -1,0 +1,1615 @@
+#!/usr/bin/env python3
+"""The scoreboard's cases, for the AMD launcher and for the one application.
+
+    AmdScoreboardCases.py CLI [--one] [--launcher=LAUNCHER] [CASE...]
+
+CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build), asked for the shared graph by
+HSTREAM_AMD_PROGRAM_RUNNER, or, with `--one`, the one application (`hstream-cli-one`), which plays that graph
+and is asked nothing. LAUNCHER is the launcher's program beside the one application: where a case holds what
+a launch reads or draws, the same line is then played by the launcher too, and the two are compared.
+
+The cases are the lifecycle harness's (AmdProgramLifecycleTest.py: `scoreboard_saved`, `scoreboard_select`,
+`scoreboard_reselect`, `scoreboard_faults`) and the page behind a calibration of the launcher's calibration
+test (AmdOnePassCalibrationTest.py), as functions of a program and its role, each on a game of its own so
+that a case can be played alone; and what no case of the launcher's holds: both forms of a scoreboard in
+use into the sink that discards and beside a preview, the generated graphic at saved corners, the
+panorama's line with a layout in use, corners that a forced calibration retires, and the picture a paused
+run keeps for the layout's editor (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on each set of sinks.
+
+What both programs are held to alike is written once. Where the answer is the launcher's own, the case
+names what each program says (ANSWERS): those are the differences between the two, and nothing else is. An
+answer that is None is not held: the case says what the program did, and the answer is written here once a
+launch has shown it.
+
+Written here and not by role, because they are the launcher's own: the default runner's refusal of the
+footer's two commands; every refusal "while the selector is open" but the one this file reads against the
+application (`reselect_setting`); the batch that asks for a selection and sets the cropper; the aborts; and
+what the standard CLI admits of a game without corners. The lifecycle harness keeps them. A request before
+a one-pair run's only picture is here the first picture's own page (`stop_at_first`): the application reads
+its input once its pipeline plays, so no request can be put before that picture.
+
+The page is the selector's local page, which the desktop's dialog and a browser open. The run prints its
+address and the case answers it by HTTP as they do: no display and no browser.
+
+CAMERA_CASES are the board's own camera's two (`scoreboard_camera`, `scoreboard_readings`), by role: the
+launcher plays them; the one application refuses that camera on every line until the unit that plays it,
+and is not asked.
+
+It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
+under HM_GAME_DIR that has its rink mask and its stitched snapshot, with two seconds and more of recording
+behind the start; ffprobe and ffmpeg; PyYAML; for `after_calibration` Hugin's tools and the rink model. The
+model cache is HSTREAM_AMD_TEST_MODEL_CACHE where that is set. A first selection waits for the proposal's
+model: HM_SCOREBOARD_ONNX_MODEL names it, so that no launch fetches it; without it the draft is empty,
+which the cases take. With HSTREAM_AMD_TEST_LOGS, a directory, what each launch printed is kept there.
+
+amd_scoreboard_case_test plays every case but the camera's against a stand-in program
+(AmdScoreboardStandIn.py): no GPU.
+"""
+
+from collections import namedtuple
+from fractions import Fraction
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import urllib.error
+import urllib.request
+
+import yaml
+
+from AmdOnePassCalibrationTest import launch as calibration_line
+import AmdProgramLifecycleTest as harness
+
+CASES = [
+    # A scoreboard in use on a line.
+    "saved_archive", "forms_discard", "forms_preview", "graphic_archive", "panorama_layout",
+    # The selector, at the first picture and on request.
+    "select_unattended", "select_request", "select_declined", "select_first", "reselect_capture", "reselect_open",
+    "reselect_setting", "reselect_replace", "second_request", "stop_at_first", "wait_at_end", "save_refused",
+    "detached", "request_at_launch", "refused_first_picture",
+    # The page behind a calibration.
+    "after_calibration",
+    # The picture a paused run keeps for the layout's editor.
+    "layout_discard", "layout_preview", "layout_preview_discard", "layout_archive", "layout_preview_archive",
+    "layout_panorama", "layout_panorama_preview", "layout_pause_page"]
+# The board's own camera: the cases of the unit that plays it by the one application.
+CAMERA_CASES = ["camera_drawn", "camera_read"]
+
+# The desktop's channels of a Program launch and of a stitched playback, and a launch that plays no sound.
+WINDOWS = ["--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program"]
+PANORAMA_WINDOWS = ["--ui-preview-windows=stitched:1002", "--ui-preview-active=stitched"]
+SILENT = "--options=pipeline.hmaudio.enable=0"
+SHOWN = "--options=pipeline.hmplaycropper.show-scoreboard=1"
+HIDDEN = "--options=pipeline.hmplaycropper.show-scoreboard=0"
+
+PAGE = harness.SCOREBOARD_SELECTOR.search
+ASKED = "@set-property playcropper0 scoreboard-reselect=1"
+TAKEN = "runtime property playcropper0 scoreboard-reselect=1\n"
+LAYERS = "playcropper0 player-drawing-layers"
+BUSY = "runtime command failed: " + LAYERS + ": the scoreboard selector is open\n"
+COMMITTED = "HSTREAM_SCOREBOARD_SELECTION status=committed generation="
+READING = "HSTREAM_SCOREBOARD_READING "
+LAYOUT_READY = "HSTREAM_SCOREBOARD_LAYOUT_READY source="
+RESTARTED = "HSTREAM_CALIBRATION stage=playback-restart status=complete"
+UNSELECTED = ("Scoreboard readings require saved scoreboard corners. Select the board before running with prompts "
+              "disabled.")
+BIND_HOST = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"
+SNAPSHOT_CHANGED = "Stitched snapshot changed while the scoreboard selector was open"
+PNG = b"\x89PNG\r\n\x1a\n"
+
+# Where the cases' game has a scoreboard of its own, dark on a white wall, and a piece of its ice, twice as
+# wide as high as a board is: as shares of the stitched canvas.
+WALL, ICE = (0.857, 0.076, 0.926, 0.14), (0.389, 0.43, 0.437, 0.522)
+ZEROS = [[0, 0]] * 4
+# The corners the cases choose on the canvas of a game they calibrate themselves, which is 2048 wide.
+SMALL, SMALLER = [[100, 20], [300, 20], [300, 120], [100, 120]], [[10, 10], [200, 10], [200, 100], [10, 100]]
+
+# The stages of a solve and of a rink mask, by the names the stitcher's records give them.
+SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
+MASK = "rink-mask"
+
+# A layout of one digit: what a reader needs to read a board, whatever the board shows.
+LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [639, 320],
+          "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}}
+
+# What each program says where the answer is the launcher's own.
+#   first          the request the launch's own channel is announced under (the preview's cases have the
+#                  account): the launcher's 1, the application's 2
+#   seek           a seek while a selection is pending. The launcher refuses it by its own word. The
+#                  application's sinks answer that no seek is admitted then, and its one word for every run a
+#                  seek does not move follows
+#   setting        a setting of the cropper while the page is open, which the cropper takes under the lock
+#                  its selector holds. The launcher refuses it by name at once (`refused`). The application
+#                  sets it without a question: its main context waits inside the cropper until the operator
+#                  has answered, reads no command meanwhile, and the setting is taken then (`waits`)
+#   stale_overlay  an overlay that names another stitched output beside the corners it gives: the launcher
+#                  refuses the launch, with a status and words, and writes nothing. The application's rule
+#                  goes by the output the game has saved
+#   save_refused   the status of a run whose Save the selector refused, and how the run names the cropper
+#                  with the selector's sentence: the launcher's own line, the application's error of the
+#                  element
+#   unattended     a launch that would end at its first picture behind the claim: a layout in use on a game
+#                  without corners with nobody to ask, and a bind host the selector turns down. The launcher
+#                  plays to that picture and ends there (`first-picture`, with its status); the application
+#                  refuses the launch before it claims the game (`claim`, with its status), in the same
+#                  sentence
+#   at_launch      whether a request that is in the input when the run is launched is taken before the first
+#                  picture, so that the request's page and that picture's own follow each other with no pair
+#                  between: the launcher reads its input first; the application once its pipeline plays
+#   stop_counted   whether the pairs a program shows behind a Stop with a page open are a number its order
+#                  makes: the launcher finishes the pair that waited; the application ends its sources some
+#                  time behind the Stop it reads
+#   timeline       whether a run that reads a board keeps its readings' timeline: the launcher keeps none
+#   capture_pts    whether a capture's time is that of the last pair the run completed, counted from its
+#                  first
+#   restart        the records of a calibration's end and of the playback that follows, in their order
+#   panorama_frame whether a stitched playback keeps the paused picture for the layout's editor
+#   pause_page     a pause of the process with the layout's variable, into an archive alone, while the page
+#                  is open. The variable makes a pause first pause the pipeline, and an archive's sink waits
+#                  for a picture the cropper holds: the launcher pauses no pipeline and says `prepared`; the
+#                  application's pause does not arrive, and it says so
+ANSWERS = {
+    "launcher": dict(
+        first=1, seek="HSTREAM_SEEK status=failed generation=%d reason=scoreboard-selection\n", setting="refused",
+        stale_overlay=("refuses", 1, "belongs to another stitched output"),
+        save_refused=(1, "hstream-cli:"), unattended=("first-picture", 1), at_launch=True, stop_counted=True,
+        timeline=False, capture_pts=True,
+        restart=[("calibration", "complete"), ("playback-restart", "started"), ("playback-restart", "complete")],
+        panorama_frame=None, pause_page="HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n"),
+    "one": dict(
+        first=2, seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active\n",
+        setting="waits", stale_overlay=None, save_refused=(13, "ERROR from playcropper0:"), unattended=("claim", 78),
+        at_launch=False, stop_counted=False, timeline=True, capture_pts=None,
+        restart=[("calibration", "complete"), ("playback-restart", "complete")],
+        panorama_frame=True, pause_page="runtime process pause failed"),
+}
+
+# How long the operator takes, in seconds: a long look, which is longer than the 30 s a run gives each wait
+# of its own; a look at a capture; the time every picture ahead of the page has been drawn in; and how long a
+# setting is watched to stay unanswered. And the most a launch may take. A stand-in's test gives its own.
+Pace = namedtuple("Pace", "hold look settle wait patience")
+PACE = Pace(hold=32.0, look=2.0, settle=1.0, wait=5.0, patience=900)
+
+# How a run's files are read, where a stand-in's test gives readers of its own: an archive's pictures, their
+# size, and that it is whole; which board each picture of an archive shows, among archives of the same pairs
+# launched with one board each; how far a board's squares and the others differ between two archives; how
+# far two archives differ at their most; the generated graphic's panel and lettering in an archive; and the
+# picture a paused run kept, as its description and its grey levels.
+Reads = namedtuple("Reads", "frames size whole shown squares same panel frame")
+
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def ask(found, path, points=None, post=False):
+    """One request of the selector's page, as the desktop's dialog and a browser make them, with no proxy.
+
+    `found` is the match of the line that announced the page. Corners are posted, as the page's Save posts
+    them; `post` posts without any, as its Cancel does. Returns the answer's status and body; a page that has
+    closed refuses the connection, which is status 0.
+    """
+    origin, token = found.group(1), found.group(2)
+    post = post or points is not None
+    body = json.dumps({"points": points}).encode() if points is not None else b"" if post else None
+    request = urllib.request.Request(origin + path + "?token=" + token, data=body, method="POST" if post else "GET")
+    if post:
+        request.add_header("Origin", origin)
+        request.add_header("Content-Type", "application/json")
+    try:
+        with OPENER.open(request, timeout=30) as answer:
+            return answer.status, answer.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.read()
+    except (urllib.error.URLError, OSError):
+        return 0, b""
+
+
+class After:
+    """A step's time: this many seconds after the step before it was taken, or after the launch."""
+
+    def __init__(self, seconds):
+        self.seconds = seconds
+
+
+class More:
+    """A step's time: this many frame records after the step before it was taken."""
+
+    def __init__(self, frames):
+        self.frames = frames
+
+
+Run = namedtuple("Run", "code log taken left")
+
+
+def text_of(run):
+    return "".join(line for _, line in run.log)
+
+
+def play(args, env, steps=(), patience=900, first=None):
+    """One launch, read to its end.
+
+    `steps` are (when, act) pairs, each taken once, in the order given. `when` is a number of frame records
+    the run has printed in all; More(n), that many since the step before; After(s), that many seconds after
+    the step before; a text a line begins with, where one that ends in a newline is the whole line; or a
+    function of a line that returns something true for it. A line answers one step. `act` is nothing, a text
+    that is sent as a line, or a function of the process and of what `when` found, which may return such a
+    text. `first` is written to the run's input before anything is read.
+
+    Returns the exit code; every line with the time it was read at; for each step taken the time, the lines
+    read by then and the frame records among them; and the processes the launch left behind: it is started
+    in a session of its own, and whatever is still in that session when it has ended is one. A run that
+    outlives `patience` seconds is killed, and that fails.
+    """
+    process = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               text=True, bufsize=1, start_new_session=True)
+    lines = queue.Queue()
+
+    def read():
+        for line in process.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+
+    def say(text):
+        try:
+            process.stdin.write(text)
+            process.stdin.flush()
+        except (OSError, ValueError):
+            # The run has ended and closed its input: the case fails on what it printed.
+            pass
+
+    if first:
+        say(first)
+    began = time.monotonic()
+    log, taken, frames, pending = [], [], 0, list(steps)
+    last, since = began, 0
+
+    def due(when, line):
+        if isinstance(when, After):
+            return time.monotonic() - last >= when.seconds
+        if isinstance(when, More):
+            return frames - since >= when.frames
+        if isinstance(when, int):
+            return frames >= when
+        if line is None:
+            return None
+        return line.startswith(when) if isinstance(when, str) else when(line)
+
+    try:
+        while True:
+            assert time.monotonic() - began < patience, ("no end", "".join(text for _, text in log)[-3000:])
+            try:
+                line = lines.get(timeout=0.05)
+            except queue.Empty:
+                line = ""
+            if line is None:
+                break
+            if line:
+                log.append((time.monotonic() - began, line))
+                frames += line.startswith("HSTREAM_AMD_FRAME ")
+            fresh = line or None
+            while pending:
+                when, act = pending[0]
+                found = due(when, fresh)
+                if not found:
+                    break
+                if not isinstance(when, (After, More, int)):
+                    fresh = None
+                pending.pop(0)
+                taken.append((time.monotonic() - began, len(log), frames))
+                told = act(process, found) if callable(act) else act
+                last, since = time.monotonic(), frames
+                if told:
+                    say(told + "\n")
+        code = process.wait(timeout=60)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        reader.join(timeout=2)
+        process.stdout.close()
+        try:
+            process.stdin.close()
+        except OSError:
+            pass
+    left = subprocess.run(["pgrep", "-s", str(process.pid)], capture_output=True, text=True).stdout.split()
+    return Run(code, log, taken, left)
+
+
+def device_reads():
+    """The readers of a run on a device: the lifecycle harness's own measures of an archive."""
+    def frames(path):
+        return int(harness.video_stream(path)["nb_frames"])
+
+    def size(path):
+        video = harness.video_stream(path)
+        return int(video["width"]), int(video["height"])
+
+    def shown(path, references):
+        # The two places the cases' boards are drawn in: a tenth of the width at the upper left, and at the
+        # upper right.
+        width, _ = size(path)
+        board = (width // 10, width // 20)
+        regions = [(board[0], board[1], 0, 0), (board[0], board[1], width - board[0], 0)]
+        return harness.board_states(path, references, regions)[0]
+
+    def squares(marked, plain):
+        # Square by square, as the harness's `scoreboard_saved`: the least difference over the frames of the
+        # board's squares, and the greatest of every other square.
+        width, _ = size(plain)
+        board, tile = (width // 10, width // 20), 48
+        assert board[0] % tile == 0 and board[1] % tile == 0, ("the board does not fill whole squares", board)
+        columns, rows, least, greatest = harness.tile_differences(marked, plain, tile)
+        across, down = board[0] // tile, board[1] // tile
+        inside = min(least[row * columns + column] for row in range(down) for column in range(across))
+        outside = max(greatest[row * columns + column]
+                      for row in range(rows) for column in range(columns) if not (column < across and row < down))
+        return inside, outside
+
+    def same(one, other):
+        return max(harness.tile_differences(one, other, 48)[3])
+
+    def panel(path):
+        # The generated graphic beside a real board of a tenth of the width at the upper left, as the
+        # harness's `scoreboard_readings` finds it: the panel's navy, and the home team's lettering.
+        width, height = size(path)
+        zoom = max(.74, min(width / 1920, height / 1080))
+        navy, _ = harness.colour_share(path, (8, 4, int(120 * zoom) + width // 10, int(20 * zoom)), (12, 23, 41), 25)
+        margin = min(14 * zoom, .02 * min(width, height))
+        region = (2 * int(28 * zoom), 2 * int(10.5 * zoom), int(margin + 12 * zoom) + width // 10, int(8 * zoom))
+        ink, _ = harness.colour_share(path, region, (255, 32, 224), 65)
+        return navy, ink
+
+    def frame(directory):
+        described = json.loads((directory / "frame.json").read_text())
+        levels = subprocess.run(
+            ["ffmpeg", "-nostdin", "-v", "error", "-i", str(directory / "frame.png"), "-vf", "format=gray",
+             "-frames:v", "1", "-f", "rawvideo", "-"], stdout=subprocess.PIPE, check=True, timeout=60).stdout
+        return described, levels
+
+    return Reads(frames, size, lambda path, count: harness.verify_clip(path, count), shown, squares, same, panel,
+                 frame)
+
+
+class Context:
+    """What the cases are played with: the program and its role, the launcher beside it, the game, where to
+    write, and how a run's files are read. A stand-in's test gives its own readers, rate and pace."""
+
+    def __init__(self, cli, application, game, start, directory, rate=None, pace=PACE, reads=None, launcher=None):
+        self.cli, self.application, self.launcher = cli, application, launcher
+        self.role = "one" if application else "launcher"
+        self.answers = ANSWERS[self.role]
+        self.game, self.start, self.directory = game, start, Path(directory)
+        self.rate = harness.recording_rate(game) if rate is None else rate
+        self.period = Fraction(10**9) / self.rate
+        self.pace = pace
+        self.reads = reads or device_reads()
+        self.cache = harness.program_fake_cache(self.directory)
+        self.source = Path(os.environ["HM_GAME_DIR"]) / game
+
+
+def readings_of(run):
+    """The reading records a run printed, each as its text and as what it says."""
+    found = []
+    for _, line in run.log:
+        if line.startswith(READING):
+            text = line[len(READING):].strip()
+            found.append((text, json.loads(text)))
+    return found
+
+
+def pairs_of(lines):
+    return [int(re.search(r" time-ns=(\d+)", line).group(1)) for _, line in lines
+            if line.startswith("HSTREAM_AMD_FRAME ")]
+
+
+def prepared(generation):
+    return "HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n" % generation
+
+
+def resumed(generation):
+    return "HSTREAM_PROCESS_PAUSE status=resumed generation=%d\n" % generation
+
+
+def ready(channel, request):
+    return "HSTREAM_PREVIEW channel=%s status=ready generation=%d " % (channel, request)
+
+
+def cancelled(line):
+    return "Scoreboard selection cancelled; keeping previous selection" in line
+
+
+def loaded(line):
+    # The cropper reads back what a selection saved. A launch with saved corners says the first four words
+    # alone.
+    return "Loaded scoreboard perspective polygon from config reload" in line
+
+
+def output(path):
+    return "--options=video_out.output_video_path=" + str(path)
+
+
+def canvas_of(state):
+    """The stitched canvas of a game's saved calibration, as its provenance names it."""
+    named = dict(line.split("=", 1) for line in (state / "stitching_canvas_provenance").read_text().splitlines()
+                 if "=" in line)
+    return int(named["canvas-width"]), int(named["canvas-height"])
+
+
+def box(canvas, left, top, right, bottom):
+    width, height = canvas
+    return [[int(width * left), int(height * top)], [int(width * right), int(height * top)],
+            [int(width * right), int(height * bottom)], [int(width * left), int(height * bottom)]]
+
+
+class Operator:
+    """What the operator does at a page: looks at it, waits, and saves corners or cancels.
+
+    As a step's act it looks at the page: its draft, which starts from `starts_from` where that is given, and
+    its picture, the game's stitched snapshot byte for byte. Then it waits `hold` seconds and answers, and
+    `then` is sent to the run. With `leave_open` the page is left unanswered and `then` goes out at once; a
+    later step's `answer` waits `hold` seconds and answers the page.
+    """
+
+    def __init__(self, case, points=None, cancel=False, hold=0, starts_from=None, then=None, leave_open=False):
+        self.case, self.points, self.cancel, self.hold = case, points, cancel, hold
+        self.starts_from, self.then, self.leave_open = starts_from, then, leave_open
+        self.page = self.draft = None
+
+    def __call__(self, process, found):
+        case = self.case
+        assert found.group(0) not in case.pages, (case.name, "the page of an earlier selection was announced again")
+        case.pages.append(found.group(0))
+        self.page = found
+        code, body = ask(found, "/initial")
+        assert code == 200, (case.name, "the page's draft", code, body[:200])
+        self.draft = json.loads(body)
+        if self.starts_from is not None:
+            # A selection of a game with corners starts from them, and one of a game switched off from none.
+            assert self.draft["points"] == self.starts_from, (case.name, "the draft", self.draft, self.starts_from)
+        code, picture = ask(found, "/image")
+        # The page shows the game's stitched snapshot: a PNG of the saved canvas, byte for byte.
+        assert code == 200 and picture[:8] == PNG, (case.name, "the page's picture", code)
+        assert struct.unpack(">II", picture[16:24]) == canvas_of(case.state), (
+            case.name, "the picture's size", picture[16:24], canvas_of(case.state))
+        assert picture == (case.state / "s.png").read_bytes(), (case.name, "the page does not show the game's snapshot")
+        if not self.leave_open:
+            self.answer()
+        return self.then
+
+    def answer(self, process=None, found=None):
+        if self.hold:
+            time.sleep(self.hold)
+        if self.cancel:
+            code, body = ask(self.page, "/cancel", post=True)
+        else:
+            code, body = ask(self.page, "/save", points=self.points)
+        assert code == 200, (self.case.name, "the page's answer", code, body[:200])
+        return None
+
+    def closed(self):
+        # A page that has been answered, or whose run has gone, takes no further request.
+        return ask(self.page, "/initial")[0] == 0
+
+
+class Case:
+    """One case's game, and the launches made on it: a private copy of the cases' game, or, `bare`, a game
+    that holds the two cameras' recordings and nothing else, as links, which the case's launches calibrate."""
+
+    def __init__(self, context, name, bare=False):
+        self.context, self.name, self.bare = context, name, bare
+        self.directory = context.directory / (name + "-" + context.role)
+        if bare:
+            self.root = self.directory / "games"
+            game = self.root / context.game
+            cameras = yaml.safe_load((context.source / "_hockeymon" / "config.yaml").read_text())["game"]["videos"]
+            for side in ("left", "right"):
+                for chapter in cameras[side]:
+                    path = context.source / chapter
+                    link = game / (path.relative_to(context.source) if path.is_relative_to(context.source)
+                                   else path.name)
+                    link.parent.mkdir(parents=True, exist_ok=True)
+                    link.symlink_to(path.resolve(strict=True))
+        else:
+            self.root = harness.private_game(context.game, self.directory)
+        self.game = self.root / context.game
+        self.state = self.game / "_hockeymon"
+        self.config = self.state / "config.yaml"
+        self.before = harness.saved_state(self.root, context.game)
+        self.pages, self.kept, self.archives = [], 0, {}
+
+    # The game.
+
+    def canvas(self):
+        return canvas_of(self.state)
+
+    def wall(self):
+        return box(self.canvas(), *WALL)
+
+    def ice(self):
+        return box(self.canvas(), *ICE)
+
+    def corners(self):
+        return harness.scoreboard_corners(self.config)
+
+    def set_corners(self, corners):
+        harness.write_scoreboard_corners(self.config, corners)
+
+    def saved(self):
+        return yaml.safe_load(self.config.read_text())
+
+    def generation(self):
+        return self.saved()["rink"]["stitched_output_generation"]
+
+    # The launches.
+
+    def line(self, sinks, limit, *more):
+        context = self.context
+        return [context.cli, "-g", context.game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
+                "--start-time=" + context.start, *(["-t=" + limit] if limit else []), harness.PROGRAM_FAKE_DETECTOR,
+                "--options=runtime.amd.model_cache.directory=" + str(context.cache), *more]
+
+    def panorama(self, sinks, limit, *more):
+        """A stitched playback: no detector, so nothing to make ready."""
+        context = self.context
+        return [context.cli, "-g", context.game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks,
+                "--stitching-calibration-only", "--start-time=" + context.start, "-t=" + limit, *more]
+
+    def calibrating(self, *more, scoreboard="1"):
+        """The launcher's own calibration test's line with the board shown: Program into the sink that
+        discards, a quarter of a second, a rink mask of a selected time, a solve from one frame pair by both
+        keys, a canvas 2048 wide."""
+        context = self.context
+        return calibration_line(context.cli, self.game, context.start,
+                                "--options=runtime.amd.model_cache.directory=" + str(context.cache),
+                                "--options=stitching.calibration_frame_count=1", *more, scoreboard=scoreboard)
+
+    def environment(self, more=None, runner=True):
+        env = harness.clean_environment()
+        for name in ("HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH", "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR",
+                     "HM_SCOREBOARD_BIND_HOST", "HM_SCOREBOARD_ALLOW_REMOTE", "HM_SCOREBOARD_PUBLIC_HOST",
+                     "HSTREAM_CALIBRATION_PENDING", "HSTREAM_CALIBRATION_INVALIDATION_ID",
+                     "HSTREAM_CALIBRATION_START_STAGE", "HSTREAM_AMD_PROGRAM_RUNNER"):
+            env.pop(name, None)
+        env["HM_GAME_DIR"] = str(self.root)
+        # What a run writes beside its game (the readings' timeline) goes under the case's own directory.
+        env["HM_OUTPUT_WORK_DIR"] = str(self.directory / "output")
+        # The launcher is asked for the shared graph, which is the graph the one application plays; the
+        # application refuses a launch under a runner's name. A stitched playback and a launch that
+        # calibrates first are asked nothing: the launcher chooses their graphs itself.
+        if runner and not self.context.application:
+            env["HSTREAM_AMD_PROGRAM_RUNNER"] = "streaming"
+        env.update(more or {})
+        return env
+
+    def preview_environment(self, more=None):
+        """What a launch with a preview is given beside the case's own: no window to draw into, and a sound
+        device that plays nothing."""
+        devices = self.directory / "asound.conf"
+        devices.write_text("</usr/share/alsa/alsa.conf>\n"
+                           "pcm.hstream_null { type linear slave { pcm null format S16_LE } }\n")
+        env = {"HSTREAM_AMD_PREVIEW_OFFSCREEN": "1", "ALSA_CONFIG_PATH": str(devices)}
+        env.update(more or {})
+        return env
+
+    def launch(self, args, steps=(), first=None, env=None, runner=True):
+        run = play(args, self.environment(env, runner), steps, self.context.pace.patience, first)
+        self.keep(text_of(run))
+        return run
+
+    def keep(self, text):
+        """What a launch printed, kept where HSTREAM_AMD_TEST_LOGS names a directory."""
+        logs = os.environ.get("HSTREAM_AMD_TEST_LOGS")
+        if logs:
+            self.kept += 1
+            Path(logs, "%s-%s-%d.log" % (self.name, self.context.role, self.kept)).write_text(text)
+
+    def overlay(self, tag, settings):
+        path = self.directory / (tag + ".yaml")
+        path.write_text(json.dumps(settings))
+        return path
+
+    def reading(self, **more):
+        """The settings of a launch that reads its board with a layout and says each reading: ten a second."""
+        layout = self.directory / "reader.json"
+        layout.write_text(json.dumps(LAYOUT))
+        board = {"readings": {"layout": str(layout), "per_second": 10, "log": True}}
+        board.update(more)
+        return {"rink": {"scoreboard": board}}
+
+    # What a launch is held to.
+
+    def ended(self, run, status=0, steps=None):
+        """What every launch is held to, whatever it played: its status, a kernel cache MIOpen could keep,
+        every step of the case taken, no claim on the game and no process left."""
+        name, tail = self.name, text_of(run)[-3000:]
+        assert run.code == status, (name, "the status", run.code, status, tail)
+        assert "MIOpen Error" not in text_of(run), (name, "MIOpen could not keep its kernels", tail)
+        assert steps is None or len(run.taken) == steps, (
+            name, "the run stopped answering at step", len(run.taken), tail)
+        assert not (self.state / "game-operation.yaml").exists(), (name, "claimed")
+        assert not run.left, (name, "a process is left", run.left)
+
+    def held(self, run, steps=None, pairs=None):
+        """A launch that played to its end. Returns its pairs' times. The frame records count from nought
+        with no gap, one last record has their number, the first pair lies at or after the start and less
+        than one period after it, and each pair one period after the one before it: a page keeps pairs back
+        and drops none. `pairs` is how many there are, where the case knows."""
+        context, name = self.context, self.name
+        self.ended(run, 0, steps)
+        text = text_of(run)
+        tail = text[-3000:]
+        assert "ERROR from" not in text and "Internal data stream error" not in text, (name, "an error", tail)
+        records = [dict(word.split("=", 1) for word in line.split()[1:]) for _, line in run.log
+                   if line.startswith("HSTREAM_AMD_FRAME ")]
+        frames = [(int(record["sequence"]), int(record["time-ns"])) for record in records]
+        assert frames and [sequence for sequence, _ in frames] == list(range(len(frames))), (
+            name, "the pairs do not count from nought", frames[:5], tail)
+        complete = [line.strip() for _, line in run.log if line.startswith("HSTREAM_AMD_COMPLETE ")]
+        assert len(complete) == 1 and re.fullmatch(
+            r"HSTREAM_AMD_COMPLETE frames=%d track-observations=\d+" % len(frames), complete[0]), (
+                name, "the last record", complete, len(frames), tail)
+        times = [moment for _, moment in frames]
+        assert 0 <= times[0] - Fraction(context.start) * 10**9 < context.period, (name, "the first pair", times[0])
+        for index, moment in enumerate(times):
+            assert abs(moment - (times[0] + index * context.period)) <= 1000, (
+                name, "a pair is not one period after the one before it", index, moment, times[0])
+        assert pairs is None or len(times) == pairs, (name, "the run's pairs", len(times), pairs)
+        return times
+
+    def refused(self, run, status, words, what):
+        """A launch that plays nothing and says why: the words, the status, no frame record and no last
+        record."""
+        self.ended(run, status)
+        text = text_of(run)
+        assert words in text, (self.name, what, "the words", words, text[-3000:])
+        played = [line.strip() for _, line in run.log
+                  if line.startswith(("HSTREAM_AMD_FRAME ", "HSTREAM_AMD_COMPLETE "))]
+        assert not played, (self.name, what, "a refused launch played", played[:3])
+
+    def no_page(self, run, what):
+        assert not any(PAGE(line) for _, line in run.log), (self.name, what, "the selector was opened")
+
+    def archive(self, tag, limit, *more, sinks="ENCODE_FILE", steps=(), env=None):
+        """An archive of a launch that plays to its end, and the run that wrote it."""
+        path = self.directory / (tag + ".mp4")
+        run = self.launch(self.line(sinks, limit, output(path), *more), steps, env=env)
+        self.held(run, len(steps) if steps else None)
+        assert path.exists(), (self.name, tag, "no archive", text_of(run)[-2000:])
+        self.archives[tag] = path
+        return path, run
+
+    def reference(self, tag, limit, corners=None, position="upper-left"):
+        """An archive of the run's pairs with one scoreboard state, which the launch is given: no board, or
+        a board at these corners and at this place."""
+        if tag not in self.archives:
+            if corners is None:
+                self.archive(tag, limit, HIDDEN)
+            else:
+                settings = self.overlay(tag, {"rink": {"scoreboard": {
+                    "perspective_polygon": corners, "position": position}}})
+                self.archive(tag, limit, SHOWN, "--settings-overlay", str(settings))
+        return self.archives[tag]
+
+    def beside(self, args, env=None, steps=(), runner=True):
+        """The same line played by the launcher beside the one application, on a copy of the game of its
+        own, or nothing where the cases were given none. Returns the launcher's run and that copy's case."""
+        context = self.context
+        if not (context.application and context.launcher):
+            return None, None
+        control = Context(context.launcher, False, context.game, context.start,
+                          context.directory / (self.name + "-control"), rate=context.rate, pace=context.pace,
+                          reads=context.reads)
+        control.cache = context.cache
+        twin = Case(control, self.name)
+        for path in self.directory.glob("*.json"):
+            shutil.copy2(path, twin.directory / path.name)
+        if self.corners() != twin.corners():
+            twin.set_corners(self.corners())
+        moved = [str(word).replace(str(self.directory), str(twin.directory)) for word in args]
+        for path in self.directory.glob("*.yaml"):
+            # A settings overlay names the layout by its path: the copy's own.
+            (twin.directory / path.name).write_text(path.read_text().replace(str(self.directory), str(twin.directory)))
+        run = twin.launch([context.launcher] + moved[1:], steps, env=env, runner=runner)
+        return run, twin
+
+    def timeline(self, run, readings, what):
+        """The readings' timeline of a run that ended well: a header and one line for each reading record,
+        saying what the record says, where the program keeps one; none where it keeps none."""
+        said = [line for _, line in run.log if line.startswith("Scoreboard timeline: ")]
+        if not self.context.answers["timeline"]:
+            assert not said, (self.name, what, "a timeline", said)
+            return None
+        assert len(said) == 1, (self.name, what, "the timeline's line", said)
+        path = Path(said[0].strip().split(" readings in ", 1)[1])
+        lines = path.read_text().splitlines()
+        header = json.loads(lines[0])
+        assert header["schema"] == "hstream-scoreboard-timeline-v1", (self.name, what, header)
+        kept = [json.loads(line) for line in lines[1:]]
+        assert kept == [told for _, told in readings], (self.name, what, "the timeline is not the run's readings",
+                                                          len(kept), len(readings))
+        assert self.directory in path.parents, (self.name, what, "the timeline was written outside the case", path)
+        return path
+
+    def close(self, artifacts=()):
+        """What the case's launches left in the game: what a playback writes, the settings a selection
+        saves, and of the calibration's artifacts the ones the case names (the snapshot a first picture
+        becomes). Then the copy goes."""
+        context = self.context
+        after = harness.saved_state(self.root, context.game)
+        changed = sorted(path for path in set(self.before) | set(after) if self.before.get(path) != after.get(path))
+        if not self.bare:
+            moved = [path for path in changed if path not in artifacts and (
+                path.endswith((".pto", ".tif", ".png")) or path == "stitching_canvas_provenance")]
+            assert not moved, (self.name, "an artifact of the calibration changed", moved)
+            strangers = harness.program_fake_strangers([path for path in changed if path not in artifacts],
+                                                       context.application)
+            assert not strangers, (self.name, "changed in the game", strangers)
+        shutil.rmtree(self.directory, ignore_errors=True)
+        return changed
+
+
+def committed_for(case, run, generation):
+    """The run's one committed record names the stitched output: every line of that generation, in its
+    order. A generation is several lines, and a line another thread printed can stand between two of them."""
+    log = [line for _, line in run.log]
+    first = [index for index, line in enumerate(log) if line.startswith(COMMITTED)]
+    assert len(first) == 1, (case.name, "expected one committed record", len(first))
+    wanted = (COMMITTED + generation).split("\n")
+    at = 0
+    for line in log[first[0]:first[0] + len(wanted) + 10]:
+        if at < len(wanted) and line.rstrip("\n") == wanted[at]:
+            at += 1
+    assert at == len(wanted), (case.name, "the committed record does not name the run's stitched output",
+                               wanted[at:], log[first[0]:first[0] + len(wanted) + 10])
+
+
+def saved_archive_case(context, name):
+    """The board is drawn at the corners its settings give, on every frame, and nowhere else.
+
+    Program into an archive, a tenth of a second, with corners the launch's overlay gives: every square of
+    the board differs from the same run with the board switched off, and no other square does. An overlay
+    that names another stitched output beside its corners is each program's own answer.
+    """
+    case, reads = Case(context, name), context.reads
+    plain = case.reference("off", "0.1")
+    corners = case.ice()
+    marked = case.reference("on", "0.1", corners)
+    frames = reads.frames(marked)
+    assert frames == reads.frames(plain) > 0, (name, "the two runs' pictures", frames, reads.frames(plain))
+    inside, outside = reads.squares(marked, plain)
+    assert inside > 16 and outside < 16, (name, "the board's squares and the others", inside, outside)
+    stale = case.overlay("stale", {"rink": {"stitched_output_generation": "another output",
+                                            "scoreboard": {"perspective_polygon": corners}}})
+    path = case.directory / "stale.mp4"
+    run = case.launch(case.line("ENCODE_FILE", "0.1", output(path), SHOWN, "--settings-overlay", str(stale)))
+    answer = context.answers["stale_overlay"]
+    found = dict(status=run.code, archive=path.exists())
+    if answer is None:
+        # Not held: what the program did is said, with the last of what it printed.
+        case.ended(run, run.code)
+        found["said"] = text_of(run)[-400:]
+    elif answer[0] == "refuses":
+        case.refused(run, answer[1], answer[2], "an overlay that names another stitched output")
+        assert not path.exists(), (name, "a refused launch wrote its archive")
+    else:
+        case.held(run)
+        assert reads.squares(path, plain)[0] > 16, (name, "the overlay's board is not drawn")
+    case.close()
+    return dict(frames=frames, inside=inside, outside=outside, stale=found)
+
+
+def forms_discard_case(context, name):
+    """Both forms of a scoreboard in use, into the sink that discards: the board drawn at saved corners and
+    read with a layout.
+
+    Half a second, ten readings a second: the run plays its pairs, says a reading for each due frame, opens
+    no page and leaves the corners as saved. A program that keeps the readings' timeline writes the run's
+    readings, line for line; the launcher keeps none. Beside the one application the launcher plays the same
+    line, and the two say the same readings.
+    """
+    case = Case(context, name)
+    wall = case.wall()
+    case.set_corners(wall)
+    settings = case.overlay("read", case.reading())
+    line = case.line("FAKE", "0.5", SHOWN, "--settings-overlay", str(settings))
+    run = case.launch(line)
+    times = case.held(run)
+    readings = readings_of(run)
+    assert len(readings) >= 2, (name, "the readings of half a second at ten a second", len(readings))
+    period = int(context.period)
+    assert all(times[0] - period <= told["time_ns"] <= times[-1] + period and "fields" in told
+               for _, told in readings), (name, "a reading that is not of the run's pairs", readings[:3], times[:3])
+    case.no_page(run, "a game with saved corners")
+    case.timeline(run, readings, "a run that reads into the sink that discards")
+    control, twin = case.beside(line)
+    if control:
+        twin.held(control)
+        assert [text for text, _ in readings_of(control)] == [text for text, _ in readings], (
+            name, "the two programs' readings", readings_of(control)[:2], readings[:2])
+        twin.close()
+    assert case.corners() == wall, (name, case.corners())
+    case.close()
+    return dict(frames=len(times), readings=len(readings), control=bool(control))
+
+
+def forms_preview_case(context, name):
+    """Both forms of a scoreboard in use beside a preview: the render sink alone, with the sink that
+    discards, and with an archive.
+
+    Under the desktop's channels, drawn into no window, with no sound: the launch's channel is ready, the
+    run says its readings and is stopped. With the Program archive beside the preview the board is in the
+    picture: every frame of the archive shows the saved corners' board.
+    """
+    case, reads = Case(context, name), context.reads
+    wall = case.wall()
+    case.set_corners(wall)
+    settings = case.overlay("read", case.reading())
+    shown = ready("program", context.answers["first"])
+    counted = {}
+    for sinks in ("RENDER", "RENDER,FAKE"):
+        run = case.launch(case.line(sinks, "20", *WINDOWS, SILENT, SHOWN, "--settings-overlay", str(settings)),
+                          [(shown, None), (More(12), "q")], env=case.preview_environment())
+        case.held(run, steps=2)
+        counted[sinks] = len(readings_of(run))
+        assert counted[sinks] >= 1, (name, sinks, "no reading beside a preview")
+        case.no_page(run, "a game with saved corners")
+    path, run = case.archive("beside", "0.5", *WINDOWS, SILENT, SHOWN, "--settings-overlay", str(settings),
+                             sinks="RENDER,ENCODE_FILE", env=case.preview_environment())
+    assert any(line.startswith(shown) for _, line in run.log), (name, "the preview beside an archive was not ready")
+    states = reads.shown(path, {"none": case.reference("off", "0.5"), "wall": case.reference("wall", "0.5", wall)})
+    assert states == ["wall"] * reads.frames(path), (name, "the board beside a preview", states)
+    assert case.corners() == wall, (name, case.corners())
+    case.close()
+    return dict(readings=counted, frames=len(states))
+
+
+def graphic_archive_case(context, name):
+    """The generated graphic at saved corners: `rink.scoreboard.display: both` with a layout, into an archive.
+
+    The real board fills a tenth of the width at the upper left, as in the archive of the board alone, and
+    the graphic's panel stands beside it with the home team's lettering. Beside the one application the
+    launcher writes the same line's archive, and no square of the two differs as two pictures do.
+    """
+    case, reads = Case(context, name), context.reads
+    wall = case.wall()
+    case.set_corners(wall)
+    board = case.reading(display="both", position="upper-left", projected_width="%10", projected_height="%20",
+                         scoreboard_scale=1, flip_horizontal=False, flip_vertical=False,
+                         teams={"home": {"name": "JETS", "color": "#FF20E0"},
+                                "away": {"name": "Owls", "color": "#08DDFF"}})
+    settings = case.overlay("both", board)
+    more = (SHOWN, "--settings-overlay", str(settings))
+    path, run = case.archive("both", "0.1", *more)
+    navy, ink = reads.panel(path)
+    assert navy > 0.75 and ink > 0.015, (name, "the graphic's panel and its lettering", navy, ink)
+    states = reads.shown(path, {"none": case.reference("off", "0.1"), "wall": case.reference("wall", "0.1", wall)})
+    assert states == ["wall"] * reads.frames(path), (name, "the real board beside the graphic", states)
+    control, twin = case.beside(case.line("ENCODE_FILE", "0.1", output(path), *more))
+    apart = None
+    if control:
+        twin.held(control)
+        apart = reads.same(path, twin.directory / path.name)
+        assert apart < 16, (name, "the two programs' pictures", apart)
+        twin.close()
+    case.close()
+    return dict(navy=navy, ink=ink, frames=len(states), apart=apart)
+
+
+def panorama_layout_case(context, name):
+    """The panorama's line with a layout in use: a stitched playback of a game whose board is read.
+
+    A line that only stitches reads no board and draws none. With a layout in use its stitcher is given the
+    saved corners all the same: the line plays its pairs as without one, says no reading, opens no page and
+    leaves the game as a playback leaves it. What the stitcher does with the corners is `layout_panorama`'s.
+    """
+    case = Case(context, name)
+    wall = case.wall()
+    case.set_corners(wall)
+    settings = case.overlay("read", case.reading())
+    run = case.launch(case.panorama("FAKE", "0.5", "--settings-overlay", str(settings)), runner=False)
+    times = case.held(run)
+    assert not readings_of(run), (name, "a stitched playback said a reading", readings_of(run)[:2])
+    case.no_page(run, "a stitched playback")
+    plain = case.launch(case.panorama("FAKE", "0.5"), runner=False)
+    assert case.held(plain) == times, (name, "the pairs with a layout in use and without")
+    assert case.corners() == wall, (name, case.corners())
+    case.close()
+    return dict(frames=len(times))
+
+
+def select_unattended_case(context, name):
+    """A game nobody chose corners for, launched with nobody to ask (HM_NO_SCOREBOARD=1): no page, the four
+    zeros that switch the scoreboard off are saved, and nothing is drawn."""
+    case, reads = Case(context, name), context.reads
+    wall = case.wall()
+    case.set_corners(None)
+    path, run = case.archive("unattended", "0.5", env={"HM_NO_SCOREBOARD": "1"})
+    case.no_page(run, "an unattended run")
+    assert case.corners() == ZEROS, (name, "the zeros were not saved", case.corners())
+    states = reads.shown(path, {"none": case.reference("off", "0.5"), "wall": case.reference("wall", "0.5", wall)})
+    assert states == ["none"] * reads.frames(path), (name, states)
+    case.close()
+    return dict(frames=len(states))
+
+
+def select_request_case(context, name):
+    """The switched-off game takes the footer's request while it plays: a cancelled selection keeps the
+    zeros and the picture, and a saved one is drawn from the next picture on, and is reported for the run's
+    stitched output."""
+    case, reads = Case(context, name), context.reads
+    wall = case.wall()
+    case.set_corners(ZEROS)
+    generation = case.generation()
+    first = Operator(case, cancel=True, starts_from=[])
+    second = Operator(case, points=wall, starts_from=[])
+
+    def again(process, _):
+        assert case.corners() == ZEROS, (name, "a cancelled selection saved", case.corners())
+        return ASKED
+
+    steps = [(4, ASKED), (TAKEN, None), (PAGE, first), (cancelled, None), (More(3), again), (TAKEN, None),
+             (PAGE, second), (loaded, None), (COMMITTED, None)]
+    path, run = case.archive("chosen", "1", steps=steps)
+    committed_for(case, run, generation)
+    states = reads.shown(path, {"none": case.reference("off", "1"), "wall": case.reference("wall", "1", wall)})
+    turn = states.index("wall") if "wall" in states else -1
+    assert turn > 4 and states == ["none"] * turn + ["wall"] * (len(states) - turn), (
+        name, "the boards the archive shows", states)
+    assert case.corners() == wall and case.generation() == generation, (name, case.corners())
+    case.close()
+    return dict(frames=len(states), turn=turn)
+
+
+def select_declined_case(context, name):
+    """Nobody has chosen, and the operator who is asked at the first picture declines: the run plays on
+    without a scoreboard, saves nothing, and does not ask again."""
+    case, reads = Case(context, name), context.reads
+    wall = case.wall()
+    case.set_corners(None)
+    path, run = case.archive("declined", "0.5", steps=[(PAGE, Operator(case, cancel=True)), (cancelled, None)])
+    assert sum(1 for _, line in run.log if PAGE(line)) == 1, (name, "a declined selection was asked for again")
+    states = reads.shown(path, {"none": case.reference("off", "0.5"), "wall": case.reference("wall", "0.5", wall)})
+    assert states == ["none"] * reads.frames(path), (name, states)
+    assert case.corners() is None, (name, case.corners())
+    case.close()
+    return dict(frames=len(states))
+
+
+def select_first_case(context, name):
+    """The operator is asked at the first picture of a game without corners and without a snapshot, and
+    chooses after a long look.
+
+    The first picture becomes the game's stitched snapshot, the page serves it and says what it proposes,
+    no pair is completed before the page, the run stands still for longer than it gives any wait of its own,
+    and the saved corners are on every frame.
+    """
+    case, reads = Case(context, name), context.reads
+    wall = case.wall()
+    case.set_corners(None)
+    generation = case.generation()
+    (case.state / "s.png").unlink()
+    operator = Operator(case, points=wall, hold=context.pace.hold)
+    path, run = case.archive("asked", "0.5", steps=[(PAGE, operator), (loaded, None)])
+    before = pairs_of(run.log[:run.taken[0][1]])
+    assert not before, (name, "pairs were completed before the operator was asked", before[:3])
+    # What the page proposes is the selector's to decide, and depends on its model being at hand: the draft
+    # says which, and offers four corners inside the canvas or none.
+    proposed, (width, height) = operator.draft["points"], case.canvas()
+    assert operator.draft["message"] and len(proposed) in (0, 4) and all(
+        0 <= x < width and 0 <= y < height for x, y in proposed), (name, "the page's proposal", operator.draft)
+    states = reads.shown(path, {"none": case.reference("off", "0.5"), "wall": case.reference("wall", "0.5", wall)})
+    assert states == ["wall"] * reads.frames(path), (name, states)
+    assert case.corners() == wall and case.generation() == generation, (name, case.corners())
+    reads.whole(path, len(states))
+    waited = run.taken[1][0] - run.taken[0][0]
+    case.close(artifacts=("s.png",))
+    return dict(frames=len(states), proposal=operator.draft, page_after=round(run.taken[0][0], 1),
+                waited=round(waited, 1))
+
+
+def reselect_capture_case(context, name):
+    """A capture of the preview asked for while the page is open is answered with the picture the window
+    shows, and the run plays on when the page is answered.
+
+    Under the desktop's channels, drawn into no window. The capture is asked for once every picture that
+    left the cropper ahead of the one it holds has been drawn: it is answered while the page still stands,
+    under the request the launch's channel was shown under, and no pair is completed from its answer until
+    the page is answered. Where the program says so, its time is the last completed pair's.
+    """
+    case = Case(context, name)
+    wall = case.wall()
+    case.set_corners(wall)
+    first = context.answers["first"]
+    picture = case.directory / "capture.png"
+    looker = Operator(case, cancel=True, hold=context.pace.look, starts_from=wall, leave_open=True)
+
+    def look(process, found):
+        looker(process, found)
+        time.sleep(context.pace.settle)
+        return "@capture-preview-frame program %s" % picture
+
+    pictured = "runtime preview frame channel=program path=%s width=" % picture
+    steps = [(ready("program", first), ASKED), (TAKEN, None), (PAGE, look),
+             (lambda line: pictured in line, looker.answer), (More(5), "q")]
+    run = case.launch(case.line("RENDER", "20", *WINDOWS, SILENT), steps, env=case.preview_environment())
+    case.held(run, steps=len(steps))
+    assert picture.read_bytes()[:8] == PNG, (name, "the capture wrote no picture")
+    log = [line for _, line in run.log]
+    named = "runtime preview frame identity channel=program path=%s generation=%d pipeline-pts-ns=" % (picture, first)
+    identity = [line.split(named)[1] for line in log if named in line]
+    at = next(index for index, line in enumerate(log) if pictured in line)
+    answered = [index for index, line in enumerate(log) if cancelled(line)]
+    assert len(answered) == 1 and at < answered[0], (name, "the capture came behind the page's answer", at, answered)
+    before = pairs_of(run.log[:at])
+    assert len(identity) == 1 and before, (name, "the capture did not name its picture", identity, len(before))
+    if context.answers["capture_pts"]:
+        assert int(identity[0]) == before[-1] - before[0], (
+            name, "the capture is not of the last pair the run completed", identity, before[-3:])
+    between = pairs_of(run.log[at:answered[0]])
+    assert not between, (name, "a pair was completed while the page stood open", between)
+    assert case.corners() == wall, (name, case.corners())
+    case.close()
+    return dict(pts=int(identity[0]), last_pair=before[-1] - before[0], pairs_before=len(before))
+
+
+def reselect_open_case(context, name):
+    """While the page is open the run answers: a seek is refused in the program's own word, the board's
+    place is taken, a pause is prepared and resumed, and a Stop ends the run with the corners as saved."""
+    case = Case(context, name)
+    wall = case.wall()
+    case.set_corners(wall)
+    watcher = Operator(case, starts_from=wall, then="@seek 0 1", leave_open=True)
+    centre = "playcropper0 scoreboard-position=upper-center"
+    steps = [(3, ASKED), (TAKEN, None), (PAGE, watcher), (context.answers["seek"] % 1, "@set-property " + centre),
+             ("runtime property " + centre + "\n", "@process-pause 7"), (prepared(7), "@process-resume 7"),
+             (resumed(7), "q")]
+    run = case.launch(case.line("FAKE", "20"), steps)
+    times = case.held(run, steps=len(steps))
+    assert not any(loaded(line) for _, line in run.log), (name, "a stopped selection saved")
+    assert not pairs_of(run.log[run.taken[2][1]:run.taken[6][1]]), (name, "a pair was completed while the page stood")
+    assert watcher.closed(), (name, "the page outlived its run")
+    assert case.corners() == wall, (name, case.corners())
+    case.close()
+    return dict(frames=len(times))
+
+
+def reselect_setting_case(context, name):
+    """A setting of the cropper while the page is open, which the cropper takes under the lock its selector
+    holds: each program's own answer.
+
+    The launcher refuses it by name at once. The application sets it without a question: nothing is answered
+    while the page stands, neither the setting nor a command behind it, and once the operator has answered
+    the setting is taken and the run plays on.
+    """
+    case = Case(context, name)
+    wall = case.wall()
+    case.set_corners(wall)
+    setting = "@set-property " + LAYERS + "=1"
+    operator = Operator(case, cancel=True, starts_from=wall, then=setting, leave_open=True)
+
+    def answered(line):
+        return line.startswith(("runtime command failed: " + LAYERS, "runtime property " + LAYERS))
+
+    waits = context.answers["setting"] == "waits"
+    if waits:
+        steps = [(3, ASKED), (TAKEN, None), (PAGE, operator), (After(context.pace.wait), operator.answer),
+                 (answered, None), (More(3), "q")]
+    else:
+        steps = [(3, ASKED), (TAKEN, None), (PAGE, operator), (BUSY, operator.answer), (cancelled, None),
+                 (More(3), "q")]
+    run = case.launch(case.line("FAKE", "20"), steps)
+    said = [line for _, line in run.log if answered(line)]
+    if waits and len(run.taken) > 3:
+        early = [line for _, line in run.log[run.taken[2][1]:run.taken[3][1]] if answered(line)]
+        assert not early, (name, "the setting was answered while the page stood open", early)
+    times = case.held(run, steps=len(steps))
+    if waits:
+        assert said == ["runtime property " + LAYERS + "=1\n"], (name, "the setting's answer", said)
+    else:
+        assert said == [BUSY], (name, "the setting's answer", said)
+    assert sum(1 for _, line in run.log if cancelled(line)) == 1, (name, "the page's answer")
+    assert case.corners() == wall, (name, case.corners())
+    case.close()
+    return dict(frames=len(times), answer=said[0].strip(), waited=round(run.taken[3][0] - run.taken[2][0], 1))
+
+
+def reselect_replace_case(context, name):
+    """A selection replaces the saved corners in the run that asked for it, after a long look with an
+    archive that has begun, and the placement then moves the board: three archives of the same pairs say
+    which board a frame shows."""
+    case, reads = Case(context, name), context.reads
+    wall, ice = case.wall(), case.ice()
+    case.set_corners(wall)
+    generation = case.generation()
+    place = "playcropper0 scoreboard-position=upper-right"
+    operator = Operator(case, points=ice, hold=context.pace.hold, starts_from=wall)
+    steps = [(5, ASKED), (TAKEN, None), (PAGE, operator), (loaded, None), (COMMITTED, None),
+             (More(5), "@set-property " + place), ("runtime property " + place + "\n", None)]
+    path, run = case.archive("moved", "1", steps=steps)
+    committed_for(case, run, generation)
+    states = reads.shown(path, {"wall": case.reference("wall", "1", wall), "ice": case.reference("ice", "1", ice),
+                                "ice-right": case.reference("ice-right", "1", ice, "upper-right")})
+    chosen = states.index("ice") if "ice" in states else -1
+    placed = states.index("ice-right") if "ice-right" in states else -1
+    assert 5 <= chosen < placed and states == (
+        ["wall"] * chosen + ["ice"] * (placed - chosen) + ["ice-right"] * (len(states) - placed)), (
+            name, "the boards the archive shows", states)
+    assert case.corners() == ice and case.generation() == generation, (name, case.corners())
+    reads.whole(path, len(states))
+    case.close()
+    return dict(frames=len(states), chosen=chosen, placed=placed)
+
+
+def second_request_case(context, name):
+    """A second request while the page is open is the selection that is open: it is answered, and no second
+    page opens."""
+    case = Case(context, name)
+    wall = case.wall()
+    case.set_corners(wall)
+    operator = Operator(case, cancel=True, starts_from=wall, then=ASKED, leave_open=True)
+    steps = [(3, ASKED), (TAKEN, None), (PAGE, operator), (TAKEN, operator.answer), (cancelled, None), (More(3), "q")]
+    run = case.launch(case.line("FAKE", "20"), steps)
+    times = case.held(run, steps=len(steps))
+    assert sum(1 for _, line in run.log if PAGE(line)) == 1, (name, "the selector opened more than once")
+    assert [line for _, line in run.log].count(TAKEN) == 2, (name, "the two requests' answers")
+    assert case.corners() == wall, (name, case.corners())
+    case.close()
+    return dict(frames=len(times))
+
+
+def stop_at_first_case(context, name):
+    """A Stop is read by a run that waits at its only picture for the operator: one pair, a game without
+    corners, the first picture's page open. The run ends in order, the page goes with it, and nothing is
+    saved."""
+    case = Case(context, name)
+    case.set_corners(None)
+    watcher = Operator(case, then="q", leave_open=True)
+    run = case.launch(case.line("FAKE", "0.001"), [(PAGE, watcher)])
+    case.ended(run, 0, 1)
+    finished = len(pairs_of(run.log))
+    if context.answers["stop_counted"]:
+        assert finished == 1, (name, "the pair that waited for the operator was not finished", finished)
+    else:
+        assert finished <= 1, (name, "the pairs of a run of one pair", finished)
+    assert watcher.closed(), (name, "the page outlived its run")
+    assert not any(loaded(line) for _, line in run.log) and case.corners() is None, (name, case.corners())
+    case.close()
+    return dict(frames=finished)
+
+
+def wait_at_end_case(context, name):
+    """A game nobody chose corners for, in a run of one pair: the run has given the graph everything it has
+    when the operator is asked, and waits at its end for longer than the 30 s it gives its last pairs."""
+    case = Case(context, name)
+    wall = case.wall()
+    case.set_corners(None)
+    generation = case.generation()
+    run = case.launch(case.line("FAKE", "0.001"), [(PAGE, Operator(case, points=wall, hold=context.pace.hold))])
+    times = case.held(run, steps=1, pairs=1)
+    assert case.corners() == wall and case.generation() == generation, (name, case.corners())
+    case.close()
+    return dict(frames=len(times))
+
+
+def save_refused_case(context, name):
+    """A Save the selector refuses, because the snapshot changed under the page, ends the run with the
+    selector's sentence, said of the cropper as each program says it, and saves nothing."""
+    case = Case(context, name)
+    wall = case.wall()
+    case.set_corners(None)
+    refusal = {}
+
+    def stale(process, found):
+        code, body = ask(found, "/initial")
+        assert code == 200, (name, "the page's draft", code, body[:200])
+        now = time.time_ns()
+        os.utime(case.state / "s.png", ns=(now, now))
+        refusal["save"] = ask(found, "/save", points=wall)
+
+    run = case.launch(case.line("FAKE", "20"), [(PAGE, stale)])
+    status, names = context.answers["save_refused"]
+    case.ended(run, status, 1)
+    assert refusal["save"][0] == 500, (name, "the page took corners for a snapshot that changed", refusal)
+    failed = [line.strip() for _, line in run.log if SNAPSHOT_CHANGED in line and line.startswith(names)]
+    assert failed and all("playcropper0" in line for line in failed), (
+        name, "the run did not end with the cropper's refusal", text_of(run)[-2000:])
+    assert case.corners() is None, (name, case.corners())
+    case.close(artifacts=("s.png",))
+    return dict(failed=failed[0][:200])
+
+
+def detached_case(context, name):
+    """A detached run (HSTREAM_PROGRAM_BATCH=1) of a game without corners asks nobody and saves nothing; its
+    first picture leaves the cropper without a selection, and the cropper's settings are taken from then on."""
+    case = Case(context, name)
+    case.set_corners(None)
+    steps = [(3, "@set-property " + LAYERS + "=0"), ("runtime property " + LAYERS + "=0\n", "q")]
+    run = case.launch(case.line("FAKE", "20"), steps, env={"HSTREAM_PROGRAM_BATCH": "1"})
+    times = case.held(run, steps=2)
+    case.no_page(run, "a detached run")
+    assert case.corners() is None, (name, case.corners())
+    case.close()
+    return dict(frames=len(times))
+
+
+def request_at_launch_case(context, name):
+    """A selection asked for in the input at the launch of a game without corners, with every page declined.
+
+    The launcher reads its input first: the cropper answers the request at the first picture and, when the
+    operator declines, asks as it does at a first picture, in the same call: two pages, and no pair between
+    them. The application reads its input once its pipeline plays, where the first picture's own page may
+    stand already, and a request then is the selection that is open: one page or two. Either way each page
+    is declined once, the request is answered once, and the run plays on without a scoreboard.
+    """
+    case = Case(context, name)
+    case.set_corners(None)
+    opened, state = [], dict(pairs=0, stopped=False)
+
+    def page_or_pairs(line):
+        found = PAGE(line)
+        if found and found.group(0) not in [seen.group(0) for seen in opened]:
+            return found
+        # Behind the last page that opened: three pairs, and then the Stop.
+        if opened and not state["stopped"] and line.startswith("HSTREAM_AMD_FRAME "):
+            state["pairs"] += 1
+            if state["pairs"] >= 3:
+                return "pairs"
+        return None
+
+    def act(process, found):
+        if found == "pairs":
+            state["stopped"] = True
+            return "q"
+        opened.append(found)
+        state["pairs"] = 0
+        code, body = ask(found, "/cancel", post=True)
+        assert code == 200, (name, "the page's answer", code, body[:200])
+        return None
+
+    run = case.launch(case.line("FAKE", "20"), [(PAGE, act), (page_or_pairs, act), (page_or_pairs, act)],
+                      first=ASKED + "\n")
+    times = case.held(run)
+    assert state["stopped"], (name, "the run did not play on behind its pages")
+    log = [line for _, line in run.log]
+    assert log.count(TAKEN) == 1, (name, "the request's answer", log.count(TAKEN))
+    pages = [index for index, line in enumerate(log) if PAGE(line)]
+    if context.answers["at_launch"]:
+        assert len(pages) == 2, (name, "a request before the first picture, and that picture's own page", len(pages))
+        assert not any(line.startswith("HSTREAM_AMD_FRAME ") for line in log[:pages[1]]), (
+            name, "a pair was completed before the second page")
+    else:
+        assert len(pages) in (1, 2), (name, "the pages of a request at the launch", len(pages))
+    assert case.corners() is None, (name, case.corners())
+    case.close()
+    return dict(frames=len(times), pages=len(pages))
+
+
+def refused_first_picture_case(context, name):
+    """A launch that would end at its first picture behind the claim: a layout in use on a game without
+    corners with nobody to ask, by either variable, and a bind host the selector turns down.
+
+    The launcher plays to that picture and ends there, with the cropper's or the selector's sentence. The
+    application refuses each before it claims the game, in the same sentence, and the game is as it was by
+    every file.
+    """
+    case = Case(context, name)
+    case.set_corners(None)
+    settings = case.overlay("read", case.reading())
+    kind, status = context.answers["unattended"]
+    found = {}
+    for tag, env, more, sentence in (
+            ("no-prompts", {"HM_NO_SCOREBOARD": "1"}, ("--settings-overlay", str(settings)), UNSELECTED),
+            ("detached", {"HSTREAM_PROGRAM_BATCH": "1"}, ("--settings-overlay", str(settings)), UNSELECTED),
+            ("bind-host", {"HM_SCOREBOARD_BIND_HOST": "192.0.2.1"}, (), BIND_HOST)):
+        listed = harness.saved_state(case.root, context.game)
+        run = case.launch(case.line("FAKE", "20", SHOWN, *more), env=env)
+        case.ended(run, status)
+        assert sentence in text_of(run), (name, tag, "the sentence", sentence, text_of(run)[-2000:])
+        case.no_page(run, tag)
+        assert not pairs_of(run.log), (name, tag, "a pair was completed", pairs_of(run.log)[:3])
+        assert case.corners() is None, (name, tag, case.corners())
+        if kind == "claim":
+            assert harness.saved_state(case.root, context.game) == listed, (
+                name, tag, "a launch refused before the claim changed its game")
+        found[tag] = run.code
+    case.close()
+    return found
+
+
+def stages_of(run):
+    """The stages a launch's records name, in the order they first appear, with each one's last status."""
+    last = {}
+    for stage, status in re.findall(r"^HSTREAM_CALIBRATION stage=(\S+) status=(\S+)", text_of(run), re.M):
+        if stage not in ("calibration", "playback-restart"):
+            last[stage] = status
+    return last
+
+
+def after_calibration_case(context, name):
+    """The page behind a calibration, into the sink that discards, on a game of the two cameras alone.
+
+    A new game that draws its board: the launch calibrates, restarts, and asks at the first picture of the
+    Program that follows; the operator answers only once the restart is acknowledged, and the corners are
+    saved for the new output. With the corners taken away, a launch that changes only the frame of the rink
+    mask makes the mask alone and asks again. And a forced calibration of the game with its corners saved
+    retires them with the output they were chosen on: the Program that follows asks once more.
+    """
+    case = Case(context, name, bare=True)
+    restart = context.answers["restart"]
+
+    def calibrate(what, chosen, stages, *more):
+        acknowledged = []
+
+        def page(line):
+            if line.startswith(RESTARTED):
+                acknowledged.append(line)
+            return PAGE(line)
+
+        def operator(process, found):
+            assert acknowledged, (name, what, "the restart was not acknowledged before the operator was asked")
+            case.pages.append(found.group(0))
+            code, body = ask(found, "/initial")
+            assert code == 200, (name, what, "the page's draft", code, body[:200])
+            code, body = ask(found, "/save", points=chosen)
+            assert code == 200, (name, what, "the page's answer", code, body[:200])
+
+        run = case.launch(case.calibrating(*more), [(page, operator)], runner=False)
+        case.ended(run, 0, 1)
+        text = text_of(run)
+        assert not re.search(r"^HSTREAM_CALIBRATION stage=\S+ status=failed", text, re.M), (name, what, text[-3000:])
+        records = re.findall(r"^HSTREAM_CALIBRATION stage=(calibration|playback-restart) status=(\S+)", text, re.M)
+        assert records == restart, (name, what, "the restart's records", records)
+        last = stages_of(run)
+        assert list(last) == stages and set(last.values()) == {"complete"}, (name, what, "the stages", last)
+        at = next(index for index, (_, line) in enumerate(run.log) if PAGE(line))
+        assert not pairs_of(run.log[:at]), (name, what, "a pair was completed before the page")
+        summary = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=\d+$", text, re.M)
+        assert summary and int(summary[1]) == len(pairs_of(run.log)) > 0, (name, what, "the pairs", text[-2000:])
+        assert case.corners() == chosen, (name, what, case.corners())
+        return len(pairs_of(run.log))
+
+    played = [calibrate("a new game", SMALL, SOLVE + [MASK])]
+    first = case.generation()
+    case.set_corners(None)
+    played.append(calibrate("a mask of another time", SMALLER, [MASK], "--options=stitching.rink_mask_frame_time=-2"))
+    assert case.saved()["rink"]["mask_frame"]["selection"] == "-00:00:02", (name, case.saved()["rink"]["mask_frame"])
+    assert case.generation() == first, (name, "a mask of another time changed the stitched output")
+    played.append(calibrate("a forced calibration", SMALL, SOLVE + [MASK], "--force-reconfigure"))
+    assert len(case.pages) == 3, (name, "the pages", len(case.pages))
+    case.close()
+    return dict(pages=3, frames=played)
+
+
+# The sinks of each case of the layout's picture, and whether its line is the panorama's.
+LAYOUTS = {"layout_discard": ("FAKE", False), "layout_preview": ("RENDER", False),
+           "layout_preview_discard": ("RENDER,FAKE", False), "layout_archive": ("ENCODE_FILE", False),
+           "layout_preview_archive": ("RENDER,ENCODE_FILE", False), "layout_panorama": ("FAKE", True),
+           "layout_panorama_preview": ("RENDER", True)}
+
+
+def layout_case(context, name):
+    """The picture a paused run keeps for the layout's editor (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR), on one
+    set of sinks.
+
+    A game with saved corners and no layout in use. A pause of the process leaves `frame.json` and
+    `frame.png` in the directory: the stitched picture inside the corners, with as many pixels as its
+    description says. Program's line then takes a first layout the editor saves while the run is paused
+    (`selected-layout.json`, under the pause's number): it says readings from the resume on. A stitched
+    playback reads no board; where the program keeps the picture there, its stitcher has left the corners
+    untoned under an exposure, so the board has the levels it has once the exposure is taken off.
+    """
+    sinks, panorama = LAYOUTS[name]
+    case, reads = Case(context, name), context.reads
+    wall = case.wall()
+    case.set_corners(wall)
+    kept = case.directory / "frame"
+    # A run publishes its paused picture only into a directory that is its user's alone.
+    kept.mkdir(mode=0o700)
+    env = {"HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": str(kept)}
+    renders = "RENDER" in sinks
+    if renders:
+        env = case.preview_environment(env)
+    keeps = not panorama or context.answers["panorama_frame"]
+    found = {}
+
+    def keep(tag, generation, layout=False):
+        def act(process, _):
+            if keeps:
+                assert (kept / "frame.json").exists() and (kept / "frame.png").exists(), (
+                    name, tag, "no picture was kept", sorted(path.name for path in kept.iterdir()))
+                described, levels = reads.frame(kept)
+                assert "error" not in described and described.get("source") == "stitched", (name, tag, described)
+                assert len(levels) == int(described["width"]) * int(described["height"]) > 0, (
+                    name, tag, "the picture's pixels", len(levels), described)
+                found[tag] = levels
+            elif keeps is not None:
+                assert not (kept / "frame.json").exists(), (name, tag, "a picture was kept")
+            else:
+                found[tag + "-kept"] = (kept / "frame.json").exists()
+            if layout:
+                (kept / "selected-layout.json").write_text(json.dumps(
+                    {"generation": str(generation), "key": "managed:fixture", "profile": LAYOUT}))
+            return "@process-resume %d" % generation
+        return act
+
+    if panorama:
+        # The largest exposure, a gain of 2 ** 0.65: a high-bit stitcher then tones every frame.
+        line = case.panorama(sinks, "20", *(PANORAMA_WINDOWS + [SILENT] if renders else []),
+                             "--options=video_out.tone.exposure=1.3")
+        if keeps:
+            steps = [(20, "@process-pause 1"), (prepared(1), keep("exposed", 1)),
+                     (resumed(1), "@set-properties hmstitcher0 exposure=0"),
+                     ("runtime property hmstitcher0 exposure=0\n", None), (More(20), "@process-pause 2"),
+                     (prepared(2), keep("plain", 2)), (resumed(2), None), (More(5), "q")]
+        else:
+            steps = [(20, "@process-pause 1"), (prepared(1), keep("paused", 1)), (resumed(1), None), (More(5), "q")]
+        run = case.launch(line, steps, env=env, runner=False)
+    else:
+        line = case.line(sinks, "20", *(WINDOWS + [SILENT] if renders else []), SHOWN,
+                         "--options=rink.scoreboard.readings.log=true",
+                         "--options=rink.scoreboard.readings.per_second=10",
+                         *([output(case.directory / "paused.mp4")] if "ENCODE_FILE" in sinks else []))
+        steps = [(20, "@process-pause 1"), (prepared(1), keep("first", 1, layout=True)), (resumed(1), None),
+                 (READING, None), (More(5), "q")]
+        run = case.launch(line, steps, env=env)
+    times = case.held(run, steps=len(steps))
+    if keeps:
+        assert any(line.startswith(LAYOUT_READY + "stitched") for _, line in run.log), (
+            name, "the run did not say that its picture is ready")
+    if panorama and keeps:
+        def level(levels):
+            return sum(levels) / len(levels)
+        exposed, plain = level(found["exposed"]), level(found["plain"])
+        # What the board would measure under the exposure's gain, each level raised by it up to white.
+        raised = level([min(255.0, value * 2 ** 0.65) for value in found["plain"]])
+        assert abs(exposed - plain) < 2 and raised - plain > 8, (
+            name, "the board under an exposure, without it, and what the gain would make of it", exposed, plain, raised)
+        found = dict(exposed=round(exposed, 2), plain=round(plain, 2), with_gain=round(raised, 2))
+    elif not panorama:
+        before = [line for _, line in run.log[:run.taken[1][1]] if line.startswith(READING)]
+        assert not before, (name, "a reading before the editor's layout", before[:2])
+        found = dict(pixels=len(found["first"]), readings=len(readings_of(run)))
+    assert case.corners() == wall, (name, case.corners())
+    case.close()
+    found.update(frames=len(times))
+    return found
+
+
+def layout_pause_page_case(context, name):
+    """A pause of the process with the layout's variable, into an archive alone, while the page is open.
+
+    The variable makes a pause first pause the pipeline. An archive's sink waits for a picture, which the
+    cropper holds while its page stands: each program's own answer. The page is then declined and the run
+    plays to its end with its archive whole.
+    """
+    case, reads = Case(context, name), context.reads
+    wall = case.wall()
+    case.set_corners(wall)
+    kept = case.directory / "frame"
+    kept.mkdir(mode=0o700)
+    operator = Operator(case, cancel=True, starts_from=wall, then="@process-pause 7", leave_open=True)
+    answer = context.answers["pause_page"]
+    paused = answer.startswith("HSTREAM_PROCESS_PAUSE")
+    steps = [(5, ASKED), (TAKEN, None), (PAGE, operator)]
+    if paused:
+        steps += [(answer % 7, "@process-resume 7"), (resumed(7), operator.answer)]
+    else:
+        steps += [(lambda line: answer in line, operator.answer)]
+    steps += [(cancelled, None)]
+    path, run = case.archive("paused", "1", steps=steps, env={"HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": str(kept)})
+    reads.whole(path, reads.frames(path))
+    assert case.corners() == wall, (name, case.corners())
+    case.close()
+    return dict(frames=reads.frames(path) if path.exists() else 0, paused=paused)
+
+
+def camera_drawn_case(context, name):
+    """The board's own camera: a recorded camera of one colour is drawn where the settings place the board,
+    on every frame and nowhere else (the harness's `scoreboard_camera`)."""
+    case, reads = Case(context, name), context.reads
+    plain = case.reference("off", "0.1")
+    settings = harness.scoreboard_camera_settings(case.directory, context.start)
+    marked, _ = case.archive("camera", "0.1", "--settings-overlay", str(settings))
+    inside, outside = reads.squares(marked, plain)
+    assert inside > 16 and outside < 16, (name, "the board's squares and the others", inside, outside)
+    width, _ = reads.size(marked)
+    board, tint = (width // 10, width // 20), (0x20, 0x10, 0xA0)
+    share = harness.colour_share(marked, (board[0] - 16, board[1] - 16, 8, 8), tint, 24)[0]
+    beside = harness.colour_share(marked, (16, board[1], board[0] + 8, 0), tint, 24)[1]
+    below = harness.colour_share(marked, (board[0], 16, 0, board[1] + 8), tint, 24)[1]
+    assert share >= 0.99 and beside <= 0.01 and below <= 0.01, (name, "the camera's colour", share, beside, below)
+    case.close()
+    return dict(inside=inside, outside=outside, share=share)
+
+
+def camera_read_case(context, name):
+    """The board's own camera read with a layout of one digit, in each display: one reading of the digit
+    within a tenth of a second of the start where the run says its readings (the harness's
+    `scoreboard_readings`). Under the camera a reading's time is each program's clock's."""
+    case = Case(context, name)
+    settings = harness.scoreboard_camera_settings(case.directory, context.start, digit=True)
+    options = json.loads(settings.read_text())
+    board = options["rink"]["scoreboard"]
+    layout = case.directory / "reader.json"
+    layout.write_text(json.dumps(LAYOUT))
+    board.update({"readings": {"layout": str(layout), "per_second": 1}, "position": "upper-left",
+                  "teams": {"home": {"name": "JETS", "color": "#FF20E0"}, "away": {"name": "Owls", "color": "#08DDFF"}},
+                  "projected_width": "%10", "projected_height": "%20", "scoreboard_scale": 1,
+                  "flip_horizontal": False, "flip_vertical": False})
+    found = {}
+    for mode in ("real", "generated", "both", "hidden"):
+        logging = mode in ("real", "both")
+        if logging:
+            board["readings"]["log"] = True
+        else:
+            board["readings"].pop("log", None)
+        board["display"] = "both" if mode == "hidden" else mode
+        settings.write_text(json.dumps(options))
+        _, run = case.archive(mode, "0.1", "--settings-overlay", str(settings), HIDDEN if mode == "hidden" else SHOWN)
+        readings = [told for _, told in readings_of(run)]
+        if logging:
+            assert len(readings) == 1 and readings[0]["fields"] == {"home_score": 1}, (name, mode, readings)
+            found[mode] = readings[0]["time_ns"]
+        else:
+            assert not readings, (name, mode, readings)
+    case.close()
+    return found
+
+
+def play_case(context, name):
+    """One case, on a game of its own. Returns what it found."""
+    assert name in CASES + CAMERA_CASES, ("no such case", name)
+    assert not (context.application and name in CAMERA_CASES), (
+        name, "the board's own camera is refused by the one application on every line: the case is the unit's "
+              "that plays that camera")
+    began = time.monotonic()
+    function = layout_case if name in LAYOUTS else globals()[name + "_case"]
+    found = function(context, name)
+    found.update(case=name, role=context.role, seconds=round(time.monotonic() - began, 1))
+    print(json.dumps(found), flush=True)
+    return found
+
+
+def cases_of(application):
+    """The cases a role plays where none is named: the launcher the camera's two as well."""
+    return list(CASES) if application else CASES + CAMERA_CASES
+
+
+def main(arguments):
+    if not arguments:
+        print(__doc__, file=sys.stderr)
+        return 2
+    application = "--one" in arguments
+    launcher = next((a.split("=", 1)[1] for a in arguments if a.startswith("--launcher=")), None)
+    arguments = [a for a in arguments if a != "--one" and not a.startswith("--launcher=")]
+    cli = str(Path(arguments[0]).resolve())
+    names = arguments[1:] or cases_of(application)
+    game, start = os.environ["HSTREAM_AMD_TEST_GAME_ID"], os.environ["HSTREAM_AMD_TEST_START_SECONDS"]
+    failures = []
+    with tempfile.TemporaryDirectory(prefix="amd-scoreboard-cases-") as scratch:
+        context = Context(cli, application, game, start, scratch,
+                          launcher=str(Path(launcher).resolve()) if launcher else None)
+        for name in names:
+            try:
+                play_case(context, name)
+            except Exception as error:  # A case that fails does not stop the others; an interrupt does.
+                failures.append(name)
+                print("=== %s FAILED: %s" % (name, str(error)[:6000]), file=sys.stderr, flush=True)
+                traceback.print_exc()
+    print("%d cases played, %d failed: %s" % (len(names), len(failures), " ".join(failures) or "none"), flush=True)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

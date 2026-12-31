@@ -1,0 +1,602 @@
+#!/usr/bin/env python3
+"""A program that plays a scoreboard as each of the two AMD programs does, for the scoreboard cases' own test.
+
+It takes the command line the cases give a program, plays a recording that it makes up, and answers as the
+AMD launcher's shared graph does or, told so, as the one application does. SCOREBOARD_STAND_IN in the
+environment is a JSON object: `application`, whether the role is the one application's; `rate`, the
+recording's frame rate as a numerator and a denominator; `phase_ns`, how far the first pair lies behind the
+start; `pace`, the seconds a pair takes, and `short_pace`, the seconds a pair of a run of at most a hundred pairs
+takes; and `fault`, one thing the program does wrong, or nothing.
+
+What it holds of a game is what the cases read of one: the saved corners, which it writes as a writer of a
+game does; the stitched output's name; the stitched snapshot, which it serves on the selector's page; and
+the frame of the rink mask. The page is a real one, served over HTTP on the loopback address, with the
+selector's four requests. An archive is a text: for each picture which board it shows, whether the
+generated graphic's panel stands beside it, and whether anything is drawn elsewhere. The picture a paused
+run keeps is a description and its grey levels, one byte a pixel.
+
+No GPU, no recording and no backend: amd_scoreboard_case_test starts it.
+"""
+
+from fractions import Fraction
+import http.server
+import json
+import math
+import os
+from pathlib import Path
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+
+import yaml
+
+import AmdProgramLifecycleTest as harness
+
+PNG = b"\x89PNG\r\n\x1a\n"
+SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
+ZEROS = [[0, 0]] * 4
+UNSELECTED = ("Scoreboard readings require saved scoreboard corners. Select the board before running with prompts "
+              "disabled.")
+BIND_HOST = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"
+SNAPSHOT_CHANGED = ("Stitched snapshot changed while the scoreboard selector was open; reopen it on the current "
+                    "canvas")
+RESTARTED = "HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted\n"
+# A game the program calibrates itself: its canvas, and what its settings hold then.
+CANVAS = (2048, 540)
+NEW_GAME = """game:
+  videos:
+    left: [left.mp4]
+    right: [right.mp4]
+rink:
+  scoreboard:
+    perspective_polygon: ~
+  mask_frame:
+    selection: "%s"
+  stitched_output_generation: "%s"
+"""
+
+
+def say(text):
+    sys.stdout.write(text)
+    sys.stdout.flush()
+
+
+def snapshot(width, height):
+    """A picture as far as the cases read one: a PNG's first bytes, with its size."""
+    return PNG + struct_header(width, height) + b"stand-in"
+
+
+def struct_header(width, height):
+    return (13).to_bytes(4, "big") + b"IHDR" + width.to_bytes(4, "big") + height.to_bytes(4, "big")
+
+
+def dig(node, key):
+    for part in key.split("."):
+        if not isinstance(node, dict) or part not in node:
+            return None
+        node = node[part]
+    return node
+
+
+def flag(value, default):
+    return default if value is None else str(value).lower() in ("1", "true")
+
+
+def whole_time(text):
+    """A signed time as a game's settings spell it: -2 is -00:00:02."""
+    sign, parts = ("-" if text.startswith("-") else ""), text.lstrip("-").split(":")
+    seconds = sum(int(float(part)) * 60 ** index for index, part in enumerate(reversed(parts)))
+    return "%s%02d:%02d:%02d" % (sign, seconds // 3600, seconds % 3600 // 60, seconds % 60)
+
+
+class Page:
+    """The selector's page: its draft, its picture, and the operator's Save or Cancel."""
+
+    def __init__(self, run):
+        self.run, self.token, self.answer = run, os.urandom(32).hex(), None
+        page = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *arguments):
+                pass
+
+            def reply(self, status, body=b"{}"):
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def asked(self):
+                path, _, query = self.path.partition("?")
+                return path if query == "token=" + page.token else None
+
+            def do_GET(self):
+                path = self.asked()
+                if path == "/initial":
+                    self.reply(200, json.dumps(run.draft()).encode())
+                elif path == "/image" and run.snapshot.exists():
+                    self.reply(200, run.snapshot.read_bytes())
+                else:
+                    self.reply(404 if path else 403)
+
+            def do_POST(self):
+                path = self.asked()
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if not path or self.headers.get("Origin") != page.origin:
+                    self.reply(403)
+                elif path == "/cancel":
+                    run.declined()
+                    self.reply(200)
+                    page.answer = ("cancel",)
+                elif path == "/save":
+                    taken = run.take(json.loads(body)["points"])
+                    self.reply(200 if taken else 500)
+                    page.answer = ("save",) if taken else ("refused",)
+                else:
+                    self.reply(404)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.origin = "http://127.0.0.1:%d" % self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, kwargs=dict(poll_interval=0.01), daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Run:
+    def __init__(self, told, argv):
+        self.told, self.application, self.fault = told, told["application"], told.get("fault")
+        self.rate = Fraction(*told["rate"])
+        self.pace = told.get("pace", 0.004)
+        self.options, self.overlay, self.sinks, self.limit, self.start = {}, {}, set(), None, "0"
+        self.panorama = "--stitching-calibration-only" in argv
+        self.forced = "--force-reconfigure" in argv
+        words = iter(argv)
+        for word in words:
+            if word == "-g":
+                self.name = next(words)
+            elif word == "--settings-overlay":
+                self.overlay = json.loads(Path(next(words)).read_text())
+            elif word.startswith("--enable-sinks="):
+                self.sinks = set(word.split("=", 1)[1].split(","))
+            elif word.startswith("--start-time="):
+                self.start = word.split("=", 1)[1]
+            elif word.startswith("-t="):
+                self.limit = Fraction(word[3:])
+            elif word.startswith("--options="):
+                for item in word[len("--options="):].split(","):
+                    key, _, value = item.partition("=")
+                    self.options[key] = value
+        self.environment = os.environ
+        self.game = Path(self.environment["HM_GAME_DIR"]) / self.name
+        self.state = self.game / "_hockeymon"
+        self.config = self.state / "config.yaml"
+        self.snapshot = self.state / "s.png"
+        self.claim = self.state / "game-operation.yaml"
+        self.saved = yaml.safe_load(self.config.read_text()) if self.config.exists() else {}
+        frames = os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", "")
+        self.frames = Path(frames) if frames.startswith("/") else None
+        self.position = self.setting("rink.scoreboard.position") or "upper-left"
+        self.exposure = float(self.setting("video_out.tone.exposure") or 0)
+        self.input = queue.Queue()
+        threading.Thread(target=self.read, daemon=True).start()
+        # What the run is in the middle of.
+        self.stopped = self.paused = self.attempted = self.playing = False
+        self.requested = 0
+        self.page = self.blocked = self.late_capture = None
+        self.restart_owed = self.ready_said = self.layout_said = self.editor = False
+        self.times, self.pictures, self.readings, self.due = [], [], [], None
+
+    # The launch's settings: an option, then the overlay, then the game's own.
+
+    def setting(self, key):
+        if key in self.options:
+            return self.options[key]
+        found = dig(self.overlay, key)
+        return dig(self.saved, key) if found is None else found
+
+    def corners(self):
+        given = dig(self.overlay, "rink.scoreboard.perspective_polygon")
+        if given is not None:
+            return given
+        return harness.scoreboard_corners(self.config) if self.config.exists() else None
+
+    def shows(self):
+        return not self.panorama and flag(self.setting("pipeline.hmplaycropper.show-scoreboard"), True)
+
+    def layout(self):
+        return not self.panorama and (self.editor or bool(self.setting("rink.scoreboard.readings.layout")))
+
+    def unattended(self):
+        return (self.environment.get("HM_NO_SCOREBOARD") == "1", self.environment.get("HSTREAM_PROGRAM_BATCH") == "1")
+
+    def bind_refused(self):
+        host = self.environment.get("HM_SCOREBOARD_BIND_HOST")
+        return bool(host) and host not in ("127.0.0.1", "0.0.0.0")
+
+    def read(self):
+        for line in sys.stdin:
+            self.input.put(line.rstrip("\n"))
+
+    # The end of a launch.
+
+    def leave(self, status):
+        if self.fault == "leaves_a_process":
+            subprocess.Popen(["sleep", "4"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        if self.fault != "claim_left" and self.claim.exists():
+            self.claim.unlink()
+        sys.stdout.flush()
+        os._exit(3 if self.fault == "status" and status == 0 else status)
+
+    def refuse(self, sentence):
+        """A launch the application's start-up turns down: before the game is claimed."""
+        if self.fault == "refused_writes":
+            self.config.write_text(self.config.read_text() + "# written\n")
+        sys.stderr.write("hstream-cli-one: this launch is not opened on AMD: %s\n" % sentence)
+        self.leave(78)
+
+    def fail(self, sentence):
+        """A run its cropper ended."""
+        if self.application:
+            sys.stderr.write("ERROR from playcropper0: %s\n" % sentence)
+            self.leave(13)
+        sys.stderr.write("hstream-cli: FAILED_PRECONDITION: playcropper0: %s\n" % sentence)
+        self.leave(1)
+
+    # The game, as a calibration leaves it.
+
+    def generation(self):
+        return dig(self.saved, "rink.stitched_output_generation") or ""
+
+    def calibrate(self):
+        new = not self.config.exists()
+        time_asked = self.options.get("stitching.rink_mask_frame_time")
+        mask_time = whole_time(time_asked) if time_asked else None
+        solve = new or self.forced
+        mask = solve or (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection"))
+        if not mask:
+            return
+        if solve:
+            for stage in SOLVE:
+                say("HSTREAM_CALIBRATION stage=%s status=started\n" % stage)
+                say("HSTREAM_CALIBRATION stage=%s status=complete\n" % stage)
+            self.state.mkdir(parents=True, exist_ok=True)
+            count = len(list(self.state.glob("solve-*"))) + 1
+            (self.state / ("solve-%d" % count)).write_text("")
+            output = "stand-in-output-v1\\ncount:%d\\noutput-size:%dx%d\\n" % (count, *CANVAS)
+            if new:
+                self.config.write_text(NEW_GAME % (mask_time or "-00:00:01", output))
+            else:
+                # A new alignment is a new stitched output, and retires the corners of the one it replaces.
+                if self.fault != "corners_kept_forced":
+                    harness.write_scoreboard_corners(self.config, None)
+                self.config.write_text(re.sub(r'(?m)^(  stitched_output_generation: )".*"$',
+                                              lambda found: found.group(1) + '"%s"' % output, self.config.read_text()))
+            (self.state / "stitching_canvas_provenance").write_text("canvas-width=%d\ncanvas-height=%d\n" % CANVAS)
+            self.snapshot.write_bytes(snapshot(*CANVAS))
+        say("HSTREAM_CALIBRATION stage=rink-mask status=started\n")
+        say("HSTREAM_CALIBRATION stage=rink-mask status=complete\n")
+        if mask_time:
+            self.config.write_text(re.sub(r'(?m)^(    selection: )".*"$',
+                                          lambda found: found.group(1) + '"%s"' % mask_time, self.config.read_text()))
+        self.saved = yaml.safe_load(self.config.read_text())
+        say("HSTREAM_CALIBRATION stage=calibration status=complete\n")
+        if self.application and self.fault != "restart_late":
+            # The application's pipeline plays under the sink that discards before a picture has come.
+            say(RESTARTED)
+        else:
+            # The launcher says that its playback starts, and that it has restarted when the selector opens
+            # or its first pair is there.
+            if not self.application:
+                say("HSTREAM_CALIBRATION stage=playback-restart status=started\n")
+            self.restart_owed = True
+
+    def restarted(self):
+        if self.restart_owed:
+            self.restart_owed = False
+            say(RESTARTED)
+
+    # The selector.
+
+    def draft(self):
+        corners = self.corners()
+        points = corners if corners and corners != ZEROS else []
+        if self.fault == "draft_outside" and not points:
+            points = [[-5, -5], [9, -5], [9, 9], [-5, 9]]
+        return dict(message="Review the corners, then save the selection.", points=points)
+
+    def take(self, points):
+        """The page's Save: refused where the snapshot is no longer the one the page opened on."""
+        if self.snapshot.stat().st_mtime_ns != self.opened_on and self.fault != "save_taken_stale":
+            return False
+        harness.write_scoreboard_corners(self.config, points)
+        return True
+
+    def declined(self):
+        if self.fault == "cancel_saves":
+            harness.write_scoreboard_corners(self.config, [[1, 1], [9, 1], [9, 5], [1, 5]])
+
+    def select(self):
+        """A selection: the page stands until the operator answers or the run is stopped."""
+        if not self.snapshot.exists() and self.fault != "no_snapshot":
+            # The first picture becomes the game's stitched snapshot.
+            width, height = (int(line.split("=")[1]) for line in
+                             (self.state / "stitching_canvas_provenance").read_text().splitlines()[:2])
+            self.snapshot.write_bytes(snapshot(width, height))
+        if self.bind_refused():
+            self.fail(BIND_HOST)
+        self.opened_on = self.snapshot.stat().st_mtime_ns if self.snapshot.exists() else 0
+        self.page = Page(self)
+        if self.fault != "restart_late":
+            self.restarted()
+        opened = time.monotonic()
+        sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n  %s/?token=%s\n" % (
+            self.page.origin, self.page.token))
+        sys.stderr.flush()
+        while self.page.answer is None and not self.stopped:
+            if self.fault == "pairs_while_open" and len(self.times) < 400:
+                self.emit()
+            self.serve(True)
+            time.sleep(0.005)
+        answer, page, self.page = self.page.answer, self.page, None
+        page.close()
+        if answer == ("refused",):
+            self.fail(SNAPSHOT_CHANGED)
+        if answer == ("save",):
+            say("Loaded scoreboard perspective polygon from config reload\n")
+            if self.fault != "no_commit_record":
+                named = "another output" if self.fault == "commit_other_output" else self.generation()
+                say("HSTREAM_SCOREBOARD_SELECTION status=committed generation=%s\n" % named)
+        elif answer == ("cancel",):
+            say("Scoreboard selection cancelled; keeping previous selection\n")
+        if self.blocked:
+            # The setting that waited inside the cropper for the operator is taken now.
+            waited, self.blocked = self.blocked, None
+            say("runtime property %s\n" % waited)
+        if self.late_capture:
+            late, self.late_capture = self.late_capture, None
+            self.capture(late)
+        if self.fault == "end_runs_out" and time.monotonic() - opened > 0.2:
+            self.fail("The source waited too long for its last pairs")
+
+    def cropper(self):
+        """What the cropper does with a picture before it draws: a selection that was asked for, and the
+        first picture of a game nobody chose corners for."""
+        self.playing = True
+        if self.panorama:
+            return
+        again = self.fault == "second_page" and self.requested > 1
+        if self.requested:
+            self.requested = 0
+            self.select()
+            if again and not self.stopped:
+                self.select()
+        if self.stopped or self.corners() is not None or not (self.shows() or self.layout()):
+            return
+        no_prompts, detached = self.unattended()
+        if self.layout() and (no_prompts or detached) and self.fault != "first_picture_plays":
+            self.fail(UNSELECTED)
+        if (self.attempted and self.fault != "declined_asks_again") or detached:
+            if self.fault == "detached_asks" and not self.attempted:
+                self.attempted = True
+                self.select()
+            return
+        self.attempted = True
+        if no_prompts and self.fault != "unattended_asks":
+            # Nobody to ask: the four zeros that switch the scoreboard off.
+            if self.fault != "unattended_saves_nothing":
+                harness.write_scoreboard_corners(self.config, ZEROS)
+            say("Scoreboard overlay disabled by config reload\n")
+            return
+        self.select()
+
+    # The commands.
+
+    def serve(self, open_page=False):
+        """Reads what is in the input. The application reads none before its pipeline plays, and none while
+        its main context waits inside the cropper."""
+        early = not self.application and self.fault != "late_input"
+        while not self.blocked and (self.playing or early):
+            try:
+                line = self.input.get_nowait()
+            except queue.Empty:
+                return
+            self.command(line, open_page)
+
+    def command(self, line, open_page):
+        cropper = "@set-property playcropper0 "
+        if line == "q":
+            if not (open_page and self.fault == "stop_ignored_at_page"):
+                self.stopped = True
+        elif line.startswith(cropper + "scoreboard-reselect="):
+            # A request while a selection is open is that selection.
+            if not open_page or self.fault == "second_page":
+                self.requested += 1
+            say("runtime property playcropper0 scoreboard-reselect=1\n")
+            if self.fault == "request_twice_answered":
+                say("runtime property playcropper0 scoreboard-reselect=1\n")
+        elif line.startswith(cropper + "scoreboard-position="):
+            if self.fault != "position_ignored":
+                self.position = line.split("=", 1)[1]
+            say("runtime property playcropper0 %s\n" % line[len(cropper):])
+        elif line.startswith(cropper):
+            setting = line[len(cropper):]
+            refuses = (not self.application) != (self.fault == "setting_other_way")
+            if not open_page or self.fault == "setting_taken_open":
+                say("runtime property playcropper0 %s\n" % setting)
+            elif refuses:
+                say("runtime command failed: playcropper0 %s: the scoreboard selector is open\n" %
+                    setting.split("=")[0])
+            else:
+                self.blocked = "playcropper0 " + setting
+        elif line.startswith("@set-properties hmstitcher0 exposure="):
+            self.exposure = float(line.split("=", 1)[1])
+            say("runtime property hmstitcher0 exposure=%s\n" % line.split("=", 1)[1])
+        elif line.startswith("@seek "):
+            # A place, and the generation its answer names.
+            generation = int(line.split()[2])
+            if open_page and self.fault != "seek_taken":
+                say("HSTREAM_SEEK status=%s generation=%d reason=%s\n" % (
+                    ("rejected", generation, "nonlocal-output-active") if self.application
+                    else ("failed", generation, "scoreboard-selection")))
+            else:
+                say("HSTREAM_SEEK status=ok generation=%d position_ns=0\n" % generation)
+        elif line.startswith("@process-pause "):
+            self.pause(int(line.split()[1]), open_page)
+        elif line.startswith("@process-resume "):
+            self.resume(int(line.split()[1]))
+        elif line.startswith("@capture-preview-frame program "):
+            if open_page and self.fault == "capture_late":
+                self.late_capture = line.split(" ", 2)[2]
+            else:
+                self.capture(line.split(" ", 2)[2])
+
+    def keeps_frame(self):
+        return self.frames is not None and (not self.panorama or self.application)
+
+    def pause(self, generation, open_page):
+        fails = self.application != (self.fault == "pause_page_wrong")
+        if open_page and self.frames is not None and self.sinks == {"ENCODE_FILE"} and fails:
+            # The variable makes a pause first pause the pipeline, and an archive's sink waits for a picture
+            # the cropper holds.
+            sys.stderr.write("runtime process pause failed: the pipeline did not reach PAUSED\n")
+            return
+        self.paused = True
+        if self.keeps_frame() and self.corners() not in (None, ZEROS) and self.fault != "no_frame":
+            width, height = 24, 12
+            # The stitcher leaves the corners untoned: the board has the cameras' levels whatever the exposure.
+            level = 100 if self.fault != "tones_board" else min(255, int(100 * 2 ** (self.exposure / 2)))
+            (self.frames / "frame.png").write_bytes(bytes([level]) * (width * height - (self.fault == "frame_short")))
+            (self.frames / "frame.json").write_text(json.dumps(dict(source="stitched", width=width, height=height)))
+        say("HSTREAM_PROCESS_PAUSE status=prepared generation=%d\n" % generation)
+
+    def resume(self, generation):
+        self.paused = False
+        selected = self.frames / "selected-layout.json" if self.frames is not None else None
+        if selected is not None and selected.exists() and self.fault != "layout_ignored":
+            # A first layout the editor saved while the run was paused, under the pause's number.
+            self.editor = json.loads(selected.read_text()).get("generation") == str(generation)
+        say("HSTREAM_PROCESS_PAUSE status=resumed generation=%d\n" % generation)
+
+    def capture(self, path):
+        Path(path).write_bytes(snapshot(1280, 720))
+        first = 2 if self.application else 1
+        pts = self.times[-1] - self.times[0] if self.times else 0
+        if self.fault == "capture_other_pair":
+            pts += 1
+        say("runtime preview frame channel=program path=%s width=1280 height=720\n" % path)
+        say("runtime preview frame identity channel=program path=%s generation=%d pipeline-pts-ns=%d\n" % (
+            path, first, pts))
+
+    # The pairs.
+
+    def emit(self):
+        index = len(self.times)
+        moment = self.first + round(index * Fraction(10**9) / self.rate)
+        self.restarted()
+        sequence = index + 1 if self.fault == "gap" and index >= 2 else index
+        say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d\n" % (sequence, moment))
+        self.times.append(moment)
+        corners = self.corners()
+        drawn = self.shows() and corners not in (None, ZEROS) and self.fault != "no_board"
+        display = self.setting("rink.scoreboard.display") or "real"
+        self.pictures.append(dict(
+            board="%s@%s" % (json.dumps(corners), self.position) if drawn else None,
+            panel=drawn and display in ("both", "generated") and self.fault != "no_panel",
+            stray=self.fault == "board_elsewhere"))
+        if "RENDER" in self.sinks and not self.ready_said:
+            self.ready_said = True
+            say("HSTREAM_PREVIEW channel=%s status=ready generation=%d message=First GPU frame presented "
+                "resolution=1280x720\n" % ("stitched" if self.panorama else "program", 2 if self.application else 1))
+        if self.keeps_frame() and corners not in (None, ZEROS) and not self.layout_said:
+            self.layout_said = True
+            say("HSTREAM_SCOREBOARD_LAYOUT_READY source=stitched\n")
+        reads = (self.layout() or (self.panorama and self.fault == "panorama_reads")) and corners not in (None, ZEROS)
+        if reads and self.fault != "no_readings":
+            step = Fraction(10**9) / int(self.setting("rink.scoreboard.readings.per_second") or 3)
+            if self.due is None or moment >= self.due[0] + self.due[1] * step:
+                origin = moment if self.due is None else self.due[0]
+                self.due = (origin, math.floor((moment - origin) / step) + 1)
+                told = dict(time_ns=moment, fields={})
+                if self.fault == "readings_differ":
+                    told["fields"] = {"home_score": 9}
+                self.readings.append(json.dumps(told, sort_keys=True))
+                if flag(self.setting("rink.scoreboard.readings.log"), False):
+                    say("HSTREAM_SCOREBOARD_READING %s\n" % self.readings[-1])
+
+    def finish(self):
+        say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d\n" % (
+            len(self.times) + (self.fault == "wrong_last_record"), 0 if self.panorama else 7 * len(self.times)))
+        if "ENCODE_FILE" in self.sinks:
+            path = Path(self.options.get("video_out.output_video_path") or
+                        Path(self.environment["HM_OUTPUT_WORK_DIR"]) / self.name / "program.mp4")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(dict(frames=self.pictures, width=3840, height=2160)))
+        keeps = self.application != (self.fault == "timeline_other_way")
+        if self.readings and keeps:
+            directory = Path(self.environment["HM_OUTPUT_WORK_DIR"]) / self.name
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory / (self.name + "_scoreboard-1.jsonl")
+            kept = self.readings[:-1] if self.fault == "timeline_short" else self.readings
+            header = dict(schema="hstream-scoreboard-timeline-v1", game_id=self.name, start_time_ms=0)
+            path.write_text("".join(line + "\n" for line in [json.dumps(header)] + kept))
+            say("Scoreboard timeline: %d readings in %s\n" % (len(kept), path))
+        self.leave(0)
+
+    def play(self):
+        no_prompts, detached = self.unattended()
+        in_use = self.shows() or self.layout()
+        if self.application and in_use and self.corners() is None:
+            # What would end the launch at its first picture is refused before the game is claimed.
+            if self.layout() and (no_prompts or detached) and self.fault != "first_picture_plays":
+                self.refuse(UNSELECTED)
+            if not (no_prompts or detached) and self.bind_refused():
+                self.refuse(BIND_HOST)
+        stale = dig(self.overlay, "rink.stitched_output_generation")
+        if not self.application and stale is not None and stale != self.generation() and self.fault != "stale_played":
+            sys.stderr.write("hstream-cli: FAILED_PRECONDITION: The launch's scoreboard corners belongs to another "
+                             "stitched output\n")
+            self.leave(1)
+        self.state.mkdir(parents=True, exist_ok=True)
+        self.claim.write_text("owner: stand-in\n")
+        if self.fault == "miopen_error":
+            say("MIOpen Error: unable to open database file\n")
+        if self.fault == "error_line":
+            say("ERROR from element multi_src_bin: stand-in\n")
+        self.calibrate()
+        self.first = int(Fraction(self.start) * 10**9) + self.told.get("phase_ns", 0)
+        pairs = None if self.limit is None else math.ceil(self.limit * self.rate)
+        # A short run takes longer a pair, so that a case can talk to it before it has ended.
+        pace = self.pace if pairs is None or pairs > 100 else max(self.pace, self.told.get("short_pace", 0.015))
+        if self.fault == "pairs_before_page":
+            self.emit()
+        while not self.stopped and (pairs is None or len(self.times) < pairs):
+            self.serve()
+            while self.paused and not self.stopped:
+                self.serve()
+                time.sleep(0.002)
+            if self.stopped:
+                break
+            self.cropper()
+            if self.stopped:
+                # The pair that waited behind the page is finished.
+                if self.fault != "stop_drops_pair":
+                    self.emit()
+                break
+            self.emit()
+            time.sleep(pace)
+        self.finish()
+
+
+def main():
+    told = json.loads(os.environ["SCOREBOARD_STAND_IN"])
+    Run(told, sys.argv[1:]).play()
+
+
+if __name__ == "__main__":
+    main()

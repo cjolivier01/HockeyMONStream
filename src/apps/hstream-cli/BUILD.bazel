@@ -4189,3 +4189,64 @@ py_test(
     main = "AmdCalibrationCaseTest.py",
     imports = ["."],
 )
+
+# The scoreboard of the one application for AMD (docs/gpu-backend-one-application-plan.md, unit 30d).
+
+# The scoreboard's cases (AmdScoreboardCases.py) by the AMD launcher asked for the shared graph, each on a
+# game of its own: a board drawn at saved corners and read with a layout, into an archive, into the sink
+# that discards and beside a preview; the generated graphic; the panorama's line with a layout in use; the
+# selector at the first picture and on request, with the operator's Save, Cancel and long look, a capture, a
+# seek, a setting, the board's place, a pause and a Stop while its page is open, a Save it refuses, a
+# detached run and one with nobody to ask; the page behind a calibration; the picture a paused run keeps for
+# the layout's editor on each set of sinks; and the board's own camera's two. The page is answered by HTTP:
+# no display and no browser. A case can be named alone.
+py_test(
+    name = "amd_scoreboard_cases_test",
+    srcs = ["AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py", "AmdScoreboardCases.py"],
+    main = "AmdScoreboardCases.py",
+    imports = ["."],
+    args = ["$(location :hstream-cli)"],
+    data = [":hstream-cli"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+                   "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+                   "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR", "HM_SCOREBOARD_ONNX_MODEL"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role: what both programs are held to
+# alike, and for each answer that is the launcher's own, what the application says in its place (the cases'
+# table). The launcher beside it plays the lines whose readings and pictures the two are compared by. The
+# board's own camera's two cases are not the application's until the unit that plays that camera.
+py_test(
+    name = "amd_scoreboard_cases_one_test",
+    srcs = ["AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py", "AmdScoreboardCases.py"],
+    main = "AmdScoreboardCases.py",
+    imports = ["."],
+    args = ["$(location :hstream-cli-one)", "--one", "--launcher=$(location :hstream-cli)"],
+    data = [":hstream-cli", ":hstream-cli-one"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+                   "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+                   "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR", "HM_SCOREBOARD_ONNX_MODEL"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, played against a stand-in program that plays a scoreboard and serves the selector's
+# page as each of the two programs does, and against the same program doing one thing wrong: no GPU, no
+# recording and no backend.
+py_test(
+    name = "amd_scoreboard_case_test",
+    srcs = [
+        "AmdOnePassCalibrationTest.py",
+        "AmdProgramLifecycleTest.py",
+        "AmdScoreboardCaseTest.py",
+        "AmdScoreboardCases.py",
+        "AmdScoreboardStandIn.py",
+    ],
+    main = "AmdScoreboardCaseTest.py",
+    imports = ["."],
+    timeout = "long",
+)
