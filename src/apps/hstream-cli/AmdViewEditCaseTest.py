@@ -41,6 +41,16 @@ def cases():
     return module
 
 
+def finalizer(directory, name, fault=None):
+    """A launcher for the finalizer's stand-in (AmdPromptStandIn.py --finalize), with one fault or none."""
+    path = directory / name
+    path.write_text("#!/bin/sh\nFINALIZER_FAULT={} exec {} -B {} --finalize \"$@\"\n".format(
+        shlex.quote(fault or ""), shlex.quote(sys.executable),
+        shlex.quote(str(Path(__file__).with_name("AmdPromptStandIn.py")))))
+    path.chmod(0o755)
+    return str(path)
+
+
 def program(directory, name, answers, views, application, fault=None):
     """A launcher for the stand-in in one role, with one fault or none."""
     told = dict(application=application, fault=fault, pace=0.01, answers=answers, views=views, restart_pause=0.3)
@@ -141,6 +151,9 @@ def main():
         def play(case, application, fault=None, control=None):
             count[0] += 1
             role = "one" if application else "launcher"
+            # A fault named `finalizer:WHAT` is the finalizer's, and the program does nothing wrong.
+            unpublished = fault.split(":", 1)[1] if fault and fault.startswith("finalizer:") else None
+            fault = None if unpublished else fault
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers_of(role),
                           module.ANSWERS[role], application, fault)
             # The one application's cases are given the launcher: for a game that begins from a calibration
@@ -150,7 +163,8 @@ def main():
                                 False) if application else None)
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
                                      str(snapshot), patience=60, launcher=launcher, staged=str(staged),
-                                     control=control)
+                                     control=control,
+                                     finalizer=finalizer(programs, "finalizer-%d" % count[0], unpublished))
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
 
@@ -180,7 +194,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 25, "twenty-five cases")
+        expect(len(module.CASES) == 27, "twenty-seven cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
@@ -349,6 +363,18 @@ def main():
                 ("tool_ignored", "view_tool_fails_outputs", both, ("the tool's failure is not said",)),
                 ("archive_short", "view_review_outputs", both, ("the pictures of",)),
                 ("review_unasked", "view_review_outputs", both, ("the prompts asked",)),
+                # In a managed run: the receipt, the working directory, what is published.
+                ("finalizer:receipt_open", "view_width_managed", both, ("the run's receipt",)),
+                ("finalizer:work_left", "view_width_managed", both, ("the run's working directory is left",)),
+                ("finalizer:publishes_nothing", "view_width_managed", both, ("the archives published",)),
+                ("finalizer:game_debris", "view_width_managed", both, ("what the game's directory gained",)),
+                ("archive_short", "view_width_managed", both, ("the pictures of the published",)),
+                ("width_other", "view_width_managed", both, ("the table says",)),
+                # And in the launch's own graph, in a managed run.
+                ("finalizer:receipt_open", "view_own_managed", both, ("the run's receipt",)),
+                ("finalizer:work_left", "view_own_managed", both, ("the run's working directory is left",)),
+                ("archive_short", "view_own_managed", both, ("the pictures of the published",)),
+                ("retired_shows", "view_own_managed", (True,), ("the channels that said a first picture",)),
         ):
             for application in roles:
                 refused(fault, case, application, *named)

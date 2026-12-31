@@ -58,6 +58,16 @@ def gives_leases(directory):
         probe.unlink(missing_ok=True)
 
 
+def finalizer(directory, name, fault=None):
+    """A launcher for the finalizer's stand-in (AmdPromptStandIn.py --finalize), with one fault or none."""
+    path = directory / name
+    path.write_text("#!/bin/sh\nFINALIZER_FAULT={} exec {} -B {} --finalize \"$@\"\n".format(
+        shlex.quote(fault or ""), shlex.quote(sys.executable),
+        shlex.quote(str(Path(__file__).with_name("AmdPromptStandIn.py")))))
+    path.chmod(0o755)
+    return str(path)
+
+
 def program(directory, name, answers, application, fault=None, holds=None):
     """A launcher for the stand-in in one role, with one fault or none. `holds` is the directory of the marks
     a case's hold makes."""
@@ -141,6 +151,9 @@ def main():
         def play(case, application, fault=None):
             count[0] += 1
             role = "one" if application else "launcher"
+            # A fault named `finalizer:WHAT` is the finalizer's, and the program does nothing wrong.
+            unpublished = fault.split(":", 1)[1] if fault and fault.startswith("finalizer:") else None
+            fault = None if unpublished else fault
             for mark in ("coming", "held"):
                 (holds / mark).unlink(missing_ok=True)
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers_of(role), application,
@@ -151,6 +164,7 @@ def main():
                         if application else None)
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
                                      str(snapshot), patience=60, launcher=launcher,
+                                     finalizer=finalizer(programs, "finalizer-%d" % count[0], unpublished),
                                      held=HELD_UNTIL_THE_END if fault in GIVES_UP else HELD)
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
@@ -181,7 +195,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}) or (case in HOLDING and not leases):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 15, "fifteen cases")
+        expect(len(module.CASES) == 17, "seventeen cases")
         expect(module.NOT_PLAYED == {"launcher": module.NOT_PLAYED["launcher"]} and
                list(module.NOT_PLAYED["launcher"]) == ["restart_edit"], "one case is not played by one role")
         refused(None, "restart_edit", False, "not played by this program")
@@ -280,6 +294,21 @@ def main():
                 ("leveling_unasked", "monitor_panorama", True, ("the stages",)),
                 ("answer_ignored", "monitor_panorama", False, ("the leveling's angles in the game",)),
                 ("preview_archives", "monitor_panorama", True, ("an archive was written",)),
+                # The same calibration in a managed run: the receipt, the working directory, what is published.
+                ("finalizer:receipt_open", "desk_managed", False, ("the run's receipt",)),
+                ("finalizer:receipt_open", "desk_managed", True, ("the run's receipt",)),
+                ("finalizer:work_left", "desk_managed", True, ("the run's working directory is left",)),
+                ("finalizer:publishes_nothing", "desk_managed", False, ("the archives published",)),
+                ("finalizer:game_debris", "desk_managed", True, ("what the game's directory gained",)),
+                ("archive_missing", "desk_managed", True, ("the archives published",)),
+                ("archive_short", "desk_managed", False, ("the pictures of the published",)),
+                ("paint_unasked", "desk_managed", True, ("the prompts' records",)),
+                # And in the launch's own graph, in a managed run.
+                ("finalizer:receipt_open", "one_pass_managed", True, ("the run's receipt",)),
+                ("finalizer:work_left", "one_pass_managed", False, ("the run's working directory is left",)),
+                ("archive_missing", "one_pass_managed", True, ("the archives published",)),
+                ("archive_short", "one_pass_managed", True, ("the pictures of the published",)),
+                ("crop_unasked", "one_pass_managed", True, ("the prompts' records",)),
                 # A stop inside a prompt: the status is each program's own, and so is what a termination leaves.
                 ("interrupt_status", "prompt_stop", False, ("the status", "7")),
                 ("interrupt_status", "prompt_stop", True, ("the status", "7")),

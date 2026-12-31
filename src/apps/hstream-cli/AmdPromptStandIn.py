@@ -34,7 +34,9 @@ host is, and at once where no hold is coming).
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
+import subprocess
 import sys
 import time
 import uuid
@@ -420,7 +422,57 @@ class Launch(base.Launch):
             return stopped.status
 
 
+def finalize(words):
+    """A finalizer as far as the cases read one (`--finalize --game-dir GAME --work-root ROOT --run-id ID --
+    PROGRAM ...`): a working directory of the run's own below the root, the program under a manifest's
+    variable with what it prints kept in the run's log, and, where the program ended well, every archive it
+    wrote moved into the game under a published name with its sidecar beside it, a receipt in the game's
+    state that names them and says complete, and the publication's lock beside the receipt; then the working
+    directory is gone, the log with it, at once. The program is told to write below the run's directory,
+    which a real program reads from the manifest. FINALIZER_FAULT names one thing it does wrong."""
+    fault = os.environ.get("FINALIZER_FAULT", "")
+    game = Path(words[words.index("--game-dir") + 1])
+    run = words[words.index("--run-id") + 1]
+    work = Path(words[words.index("--work-root") + 1]) / game.name / "runs" / run
+    command = words[words.index("--") + 1:]
+    work.mkdir(parents=True)
+    (work / "run.yaml").write_text("state: running\n")
+    say("Encoding job; log: " + str(work / "pipeline.log"))
+    with open(work / "pipeline.log", "w") as log:
+        status = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
+                                env=dict(os.environ, HSTREAM_JOB_MANIFEST=str(work / "run.yaml"),
+                                         HM_OUTPUT_WORK_DIR=str(work / "output"))).returncode
+    state = game / "_hockeymon"
+    receipt = state / ("hstream-job-" + run + ".yaml")
+    if status != 0:
+        receipt.write_text(json.dumps(dict(state="failed", artifacts=[])) + "\n")
+        return status
+    artifacts = []
+    for path in sorted(work.rglob("*")):
+        if path.suffix.lower() in (".mp4", ".mkv") and path.is_file() and fault != "publishes_nothing":
+            kind = "stitched" if path.name.startswith("stitched") else "program"
+            # A publication makes each archive an MP4, whatever its program wrote it as.
+            destination = game / ("%s-%s_output-with-audio-1.mp4" % (
+                game.name, "stitched" if kind == "stitched" else "program_8k"))
+            say("Preparing " + destination.name)
+            shutil.move(str(path), str(destination))
+            sidecar = Path(str(destination) + ".hstream-archive.json")
+            sidecar.write_text("{}\n")
+            artifacts += [dict(kind=kind, destination=str(destination)),
+                          dict(kind="sidecar", video_kind=kind, destination=str(sidecar))]
+    if fault == "game_debris":
+        (game / ".hstream-publication-staging").write_text("")
+    (state / ".hm-output-publication.lock").write_text("")
+    if fault != "work_left":
+        shutil.rmtree(work)
+    receipt.write_text(json.dumps(dict(state="running" if fault == "receipt_open" else "complete",
+                                       artifacts=artifacts)) + "\n")
+    return 0
+
+
 def main():
+    if sys.argv[1:2] == ["--finalize"]:
+        return finalize(sys.argv[2:])
     told = json.loads(os.environ["PROMPT_STAND_IN"])
     return Launch(sys.argv[1:], told).run()
 

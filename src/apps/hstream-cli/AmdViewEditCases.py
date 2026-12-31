@@ -100,7 +100,9 @@ CASES = ["view_saved", "class_in_process", "class_tools", "class_crop", "class_l
          "view_width_kept", "view_width_choice", "view_width_own", "view_width_stop",
          # A view edit under outputs (the unit's second part).
          "view_saved_outputs", "view_saved_archive", "view_saved_preview", "view_monitor", "view_width_outputs",
-         "view_stop_outputs", "view_tool_fails_outputs", "view_review_outputs"]
+         "view_stop_outputs", "view_tool_fails_outputs", "view_review_outputs",
+         # A view edit in a managed run, which is what a desktop's Play with an export on is.
+         "view_width_managed", "view_own_managed"]
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
 NOT_PLAYED = {
@@ -990,6 +992,42 @@ def view_review_outputs(case):
     return view_review(case, case.context.answers["archives"] + ",RENDER")
 
 
+def view_width_managed(case):
+    """The desktop's Play with an export on is a managed run: the window makes a run and its manifest whenever
+    an archive is enabled. Another canvas width by the line on the base, under a manifest, with the role's
+    archives and a preview on the line: the application frames the saved alignment again in two passes into
+    nothing and the launcher solves in passes of its own; the launch's own graph then writes and shows, and
+    the run publishes. Its receipt says complete, its working directory is gone, and the game holds one file
+    for each archive, with a picture for each pair the run said."""
+    case.based()
+    what = "another canvas width by the line, in a managed run"
+    sinks = case.context.answers["archives"] + ",RENDER"
+    line, env = with_outputs(case, case.base_line(width=1536), sinks)
+    command, managed = case.managed(line)
+    found = launch_at(case, what, command, "width", 1536, env=env)
+    published = case.published_run(managed, what, found["frames"], sinks)
+    drew = calibration.shown(case, case.last_run, what, "program")
+    return dict(frames=found["frames"], width=found["did"], canvas=found["canvas"], published=published,
+                drawn=drew, seconds=found["seconds"])
+
+
+def view_own_managed(case):
+    """The same in the launch's own graph: another canvas width by the line with a rink mask of the first
+    frame, on a launch that begins after the recording's start, as a managed run. The application frames the
+    saved alignment again in the graph the line asks for, retires it with every output closed and makes it
+    again for the playback, which the run publishes; the launcher solves in passes of its own."""
+    case.based(mask_time="auto")
+    what = "another canvas width by the line, in a graph that is made again, in a managed run"
+    sinks = case.context.answers["archives"] + ",RENDER"
+    line, env = with_outputs(case, case.base_line(mask_time="auto", width=1536), sinks)
+    command, managed = case.managed(line)
+    found = launch_at(case, what, command, "width", 1536, env=env)
+    published = case.published_run(managed, what, found["frames"], sinks)
+    drew = calibration.shown(case, case.last_run, what, "program")
+    return dict(frames=found["frames"], width=found["did"], canvas=found["canvas"], published=published,
+                drawn=drew, seconds=found["seconds"])
+
+
 def make_base(context, directory, whole=False):
     """The game every staged request begins from: the calibration cases' game, calibrated by the AMD launcher
     under an owner by the base's line, its saved state copied to `directory`/_hockeymon with its files' times.
@@ -1035,9 +1073,11 @@ def main():
     arguments = sys.argv[1:]
     application = "--one" in arguments
     launcher = next((a.split("=", 1)[1] for a in arguments if a.startswith("--launcher=")), None)
+    finalizer = next((a.split("=", 1)[1] for a in arguments if a.startswith("--finalizer=")), None)
     base = next((a.split("=", 1)[1] for a in arguments if a.startswith("--base=")), None)
     whole = next((a.split("=", 1)[1] for a in arguments if a.startswith("--base-whole=")), None)
-    arguments = [a for a in arguments if a != "--one" and not a.startswith(("--launcher=", "--base=", "--base-whole="))]
+    arguments = [a for a in arguments
+                 if a != "--one" and not a.startswith(("--launcher=", "--finalizer=", "--base=", "--base-whole="))]
     cli, snapshot = (str(Path(argument).resolve()) for argument in arguments[:2])
     role = "one" if application else "launcher"
     names = arguments[2:] or [name for name in CASES if name not in NOT_PLAYED.get(role, {})]
@@ -1047,6 +1087,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="amd-view-edit-cases-") as scratch:
         context = Context(cli, application, source, os.environ["HSTREAM_AMD_TEST_START_SECONDS"], scratch, snapshot,
                           launcher=str(Path(launcher).resolve()) if launcher else None,
+                          finalizer=str(Path(finalizer).resolve()) if finalizer else None,
                           staged=os.environ.get("HSTREAM_AMD_TEST_STAGED"),
                           control=control_of(control) if control else None)
         if base or whole:
