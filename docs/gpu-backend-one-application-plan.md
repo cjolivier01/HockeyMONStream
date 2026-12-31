@@ -8684,14 +8684,16 @@ that asks. Nothing built for this was run. So a program gets no answer it
 did not link, and the link names the entry that is missing. That is what
 keeps an AMD application from running without its side: it reaches the
 converter's entry as soon as it builds a graph with the shared bins. Three
-tests link a caller without a backend's side, on either backend, and each
-defines the one entry its caller asks, in its own source:
-`deepstream_apps_parts_test` answers `DefaultVideoConverter()`,
+tests linked a caller without a backend's side when this unit was built, on
+either backend, and each defines the one entry its caller asks, in its own
+source: `deepstream_apps_parts_test` answers `DefaultVideoConverter()`,
 `player_analytics_bin_test` and `application_header_test` answer
 `PlayerAnalytics()`. Those three definitions are test code. Each says so
 where it stands, and that the application's entry is NVIDIA's, in
-`DeepStreamFactoryTable.cpp`. Nothing a build ships links a caller without
-NVIDIA's side.
+`DeepStreamFactoryTable.cpp`. `type_names_test` is a fourth since [unit
+21b](#unit-21b-what-a-compiler-does-not-see): it answers
+`DefaultVideoConverter()`, and says where it stands that it answers what the
+shared bins ask. Nothing a build ships links a caller without NVIDIA's side.
 
 **Where the plan was wrong or short.** The table under
 [the order](#the-order) and the seams' table are kept as the plan had them.
@@ -18351,22 +18353,28 @@ Related PR: https://github.com/cjolivier01/HockeyMONStream/pull/779
 - *The order of the mask bin's settings.* The builder sets four of the
   mask's properties by name and then the configuration's own, so that a
   configuration's own wins. The configuration of `dsfieldmask_bin_test`
-  names none of the four, and no test that runs without a device fails where
-  the configuration's own are set first: at master `2b6b348d3`, of the 55
-  test rules of a CUDA build that depend on the builder's source and are not
-  manual, the 51 that pass without a device pass with the order changed. The
-  other four do not pass there with or without the change.
+  names none of the four. With the configuration's own set first, at master
+  `2b6b348d3`, the test rules of `//src/apps/hstream-cli` and
+  `//src/apps/apps-common` that depend on the builder's source and are not
+  manual give the same results as without the change, under a CUDA build
+  without a device, and that test passes. The rules of other packages that
+  depend on the source were not run with the change.
 - *Which refusal a benchmark's section gets that is wrong twice.* The
   tiling's settings are read before the inference file, so a section that is
   wrong in both is refused for its tiling. Each refusal of
   `model_preparation_test` has the other part right: with the two reads
-  exchanged, the 35 rules that depend on the source and pass under a CUDA
-  build without a device still pass.
+  exchanged, the test rules of `//src/apps/hstream-cli` and
+  `//src/apps/apps-common` that depend on the source and are not manual give
+  the same results as without the change, under a CUDA build without a
+  device, and that test passes. No rule of another package was run with the
+  change.
 - *A type's name trimmed of every white space.* The names of
   `type_names_test` have spaces and a tab around them and never a line end
-  or a carriage return: with spaces and tabs alone trimmed, the rules that
-  depend on the source and pass without a device still pass, 52 under a CUDA
-  build and 57 under ROCm.
+  or a carriage return: with spaces and tabs alone trimmed, the test rules
+  of `//src/apps/hstream-cli` and `//src/apps/apps-common` that depend on
+  the source and are not manual give the same results as without the change,
+  under a CUDA build and under ROCm, without a device, and that test passes.
+  No rule of another package was run with the change.
 
 **Not done here.** No AMD side of the five functions or of the mask bin's
 builder: `backend=amd` and what the AMD detector runs from, a check of its
@@ -18908,7 +18916,9 @@ writes into the document come before that call and none follows it in
 document the launch runs with. `PrepareModels` is its first caller, and
 checks that the pipeline it was handed is that document's own. The header
 says so for the callers unit 24 adds, and that a seek builds the graph again
-on its worker, where no AMD side is asked yet.
+on its worker. No AMD side was asked there when this unit was built; since
+[unit 29](#unit-29-seek) the sources' side asks for its context there
+(`ContextOf`).
 
 **The capture and the comparison.** `scripts/configurator_guard.py` captures
 either backend's program. It asks the program which backend it is; for AMD
@@ -20867,7 +20877,7 @@ so there a pause of the process pauses the pipeline for the layout's paused
 frame alone (unit 30d). A stop says nothing: `stop_pipeline_gracefully`
 plays a paused pipeline again, where its graph has neither ended nor failed,
 and goes on to the sources' graceful stop. [Unit
-27](#unit-27-pause-and-commands)'s paragraph "Why a wait stands still" names
+27](#unit-27-pause-and-commands)'s paragraph "Why a wait stands still" named
 a stop among those who say it; no stop does. So behind `p` and then `q` the
 pipeline's reason stood to the run's end, the source's wait for its last
 pairs was measured on a clock that stood, with no deadline of its own, and
@@ -21194,7 +21204,7 @@ function with a test of its own:
 | `DetectorOf` | The `primary-gie` section, where its flag is on, read as the detector's request (`amd_sides/DetectorRequest.h`) | What AMD's detector does not do, by name: a size of its own to read at, an input tensor made upstream, raw output written to files, an inference server; an inference file that is not there |
 | `ReadsEveryFrame` | For a launch that has a detector: the detector reads every frame, by the inference file with the section's interval in the file's own place, which is what the detector is made from | An interval that is not 0, by the section's key or by the file's name; an interval that is no whole number |
 | `RequireMiopenKernelCache` | For a launch that has a detector: the directory MIOpen keeps its kernels in is one it can write (`amd_sides/MiopenCache.h`) | With the directory, the reason and the variable that names another |
-| `CompileDetector` | The detector is made, which is the compile, through the launch's model cache and under the launch's stop, which is asked before the detector's files are read and once the compile has returned (the compile itself takes none, so a stop sent during it is seen when it ends), and kept for the builder of its bin (`amd_sides/PreparedDetector.h`) | What the AMD launcher's own detector refuses of an inference file, in the launcher's words |
+| `CompileDetector` | The detector is made, which is the compile, through the launch's model cache and under the launch's stop, which is asked where the detector's files are read and once the compile has returned (the compile itself takes none, so a stop sent during it is seen when it ends), and kept for the builder of its bin (`amd_sides/PreparedDetector.h`) | What the AMD launcher's own detector refuses of an inference file, in the launcher's words |
 | `WritePreparedDetector` | The section is written for the application's parser: the inference file by its whole name, `workspace-size` taken out | |
 | `LoadGraphPlugins` | This build's graph plugins are loaded, by file ([unit 24](#unit-24-sources)) | |
 
@@ -21285,12 +21295,13 @@ minute gave 205,825 detections and 87,585 track observations where MIOpen
 could write and 92,916 and 13,348 where it could not, one launch each; and
 an entry that was compiled while MIOpen could not write gave 205,831 and
 87,583 in a launch where it could. So a compiled entry is good however it
-was compiled, and a run is wrong whenever MIOpen cannot write. The AMD
-launcher runs such a launch. The one application refuses it before its
-detector is made, with the directory: `MIOPEN_CUSTOM_CACHE_DIR` where it is
-set, else MIOpen's own below the home. The look is of whether the directory
-and its databases can be written: where MIOpen fails for another reason, a
-full disk or a lock it cannot take, a launch runs on and is wrong as before.
+was compiled, and a run is wrong where MIOpen cannot write for want of
+permission, as in each of these launches. The AMD launcher runs such a
+launch. The one application refuses it before its detector is made, with the
+directory: `MIOPEN_CUSTOM_CACHE_DIR` where it is set, else MIOpen's own
+below the home. The look is of whether the directory and its databases can
+be written: where MIOpen fails for another reason, a full disk or a lock it
+cannot take, a launch is not refused, and no launch was made of one.
 And a launch that names `MIOPEN_CUSTOM_CACHE_DIR`, as the refusal advises,
 has another key in the model cache: it compiles its detector anew and finds
 no entry that was made without the variable. MIOpen 3.4 keeps a named
@@ -21800,8 +21811,8 @@ and their tracks, with no tolerance. Every recording holds 3,597 samples and
 A model compiled twice gives two sets of numbers, by the launcher too, so (c)
 differs as (b) already shows one program to differ from itself, by its
 detections and its rectangles; of the tracks, 61,102 rows are not equal in
-(c) and 31,499 in (b). (a) is what says the two graphs are the same. One
-entry repeats: the launcher's runs with its shared
+(c) and 31,499 in (b). (a) is what says the two graphs are the same. In
+these runs one entry repeats: the launcher's runs with its shared
 entry are equal to the bit with each other, and so are the one application's
 with its own, on both Radeons. (a) is of the head. (b) and (c) were read at
 an earlier head of the unit, before unit 24's last commits were under it:
@@ -22481,9 +22492,11 @@ launch (`ReadLauncherStitcher`, `KeepLauncherStitcher` of
 `LauncherStitcher.h`), and model preparation's step,
 `GiveStitcherTheLaunchers`, writes it into the stitcher's section before the
 application parses it, where the stitcher is on. The count is the launcher's
-where the section holds another, or none: a count a layer names is the
-launcher's count too, so it stands, and the profile's one is replaced by the
-structural file's two. The step does not look at the profile: a low profile
+where the section holds another, or none: a count a layer names under the
+launcher's key is the launcher's count too, so it stands (one named under
+the application's other spelling is told under "What no check holds",
+below), and the profile's one is replaced by the structural file's two. The
+step does not look at the profile: a low profile
 that a launch chose loses its one output buffer for the launcher's two, on
 any card, as the automatic one does on a card of at most 8 GiB
 (`amd_launcher_stitcher_test` holds the reading for
@@ -22669,8 +22682,9 @@ be held to something).
 The fresh element's program was compiled in that run and the kept element's
 was loaded from the cache. No round left the detector refusing. The test
 imports no VA surface, so it has no import mode to run under. A launch of
-the application that makes its pipeline again is not among this: none is
-built at the master this unit holds (below).
+the application that makes its pipeline again is not among this: the one
+that the master this unit holds lets through, a line that names the sample's
+timed remake, is no launch of this test (below).
 
 **The rate and the memory.** *On the RX 9060 XT.* Program by the one
 application as this unit leaves it against the launcher, twenty seconds from
@@ -23266,14 +23280,15 @@ that graph was not read.
 - A launch that makes its pipeline again. At the master this unit holds
   [unit 29](#unit-29-seek)'s seek replaces the sources under the pipeline
   that stays, the seek that replaces the whole pipeline is built for no AMD
-  launch, and a calibration is [unit 30](#unit-30-calibration)'s. One launch
-  of the one application did make its pipeline again there: a line whose
-  option names the sample's timed remake
+  launch, and a calibration is [unit 30](#unit-30-calibration)'s. By that
+  master's lines one launch of the one application did make its pipeline
+  again: a line whose option names the sample's timed remake
   (`pipeline.tests.pipeline-recreate-sec`), which no side named and the
-  start-up let through. [Unit 30a](#unit-30a-calibration-the-stages) tells
-  what that launch did and refuses the key by name. The kept detector's
-  second life is the hardware test's, in pipelines of the detector's bin
-  that the application's builder made.
+  start-up let through. Such a line was played at master `a2439d62c`, which
+  held this unit and not [unit 30a](#unit-30a-calibration-the-stages); that
+  unit tells what the launch did and refuses the key by name. The kept
+  detector's second life is the hardware test's, in pipelines of the
+  detector's bin that the application's builder made.
 - A detector that failed a frame. The launcher's detector refuses every
   frame after one that failed inside it (`AmdDetector::Process`), and
   nothing outside the element can ask it whether it does; a second life
@@ -24905,12 +24920,15 @@ Against the launcher, for a command line both take:
   its first completed frame`, status 130 and nothing at the archive's name.
   The application's archive of the same launch holds seven pictures, and its
   run ends with status 0.
-- Refused here and played by the launcher: the rink map on an archive, an
-  archive at the launcher's own bitrate key, what unit 25's line refuses,
-  and a Program archive whose sink names no bitrate where the cameras state
-  none: the application refuses it behind the claim, as
-  `an archive at its encoder's own bitrate`, and the launcher writes it at
-  `runtime.amd.output.bitrate_kbps`.
+- Refused here and played by the launcher, at this unit's merge: the rink
+  map on an archive, an archive at the launcher's own bitrate key, and what
+  unit 25's line refuses; the first two are played since [unit
+  31b](#unit-31b-the-rink-map-rink-framing-the-detectors-interval). Refused
+  here and played by the launcher still: a Program archive whose sink names
+  no bitrate where the cameras state none. The application refuses it behind
+  the claim, as `an archive at its encoder's own bitrate`, and the launcher
+  writes it at `runtime.amd.output.bitrate_kbps`, or at `video_out.bit_rate`
+  where a layer ranks that above it.
 - Played here and refused by the launcher: a stitched sink that names no
   scaling filter, which is the default filter here, as NVIDIA's parse leaves
   it.
@@ -27731,12 +27749,14 @@ the RX `head-ripper-x3.txt` with `hw-ripper-x3-TEST.log`, and
   GStreamer is held by nothing: the single edit that removes the call
   passes.
 - *Sound that is heard, and pacing by a device that keeps time.* The cases
-  play to ALSA's null device, which keeps none. And the paced cases
-  (`preview_realtime`, `key_pause_paced`, `seek_paced`, `desktop_seeks`)
-  hold a run to less than half a second ahead of its source, which cannot
-  fail on either Radeon with the reference game: Program's preview plays
-  under the source's rate there, paced or not. They hold that a paced run is
-  never ahead of its source; no run shows the pace binding.
+  play to ALSA's null device, which keeps none. And the four cases that hold
+  a pace (`preview_realtime`, `key_pause_paced`, `seek_paced`,
+  `desktop_seeks`) hold a run to less than half a second ahead of its
+  source, which cannot fail on either Radeon with the reference game:
+  Program's preview plays under the source's rate there, paced or not. They
+  hold that a paced run is never ahead of its source; no run shows the pace
+  binding, and `paced_audio`, a fifth case that plays at the source's pace,
+  holds no bound on it.
 - *The desktop.* It starts the build's `hstream-cli`, which is the launcher
   until [the cutover](#unit-32-cutover). No case of this unit is the
   desktop's own line: the desktop puts settings of the calibration's
@@ -28519,13 +28539,16 @@ RX 9060 XT, and 1,582 to 1,610 ms on the Radeon 780M.
   `failed ... pipeline-recreate-timeout`; the step's failure then ends the
   run with no second answer. The seek ends as
   `failed ... pipeline-recreate-failed` only where the operation's time is
-  shorter than that allowance less the steps before the wait. No test holds
-  the application's answer either way: the rows hold the step's own failure
-  and its line.
+  shorter than that allowance less the steps before the wait. No test of the
+  AMD programs, and none without a device, holds the application's answer
+  either way: the rows hold the step's own failure and its line, and
+  NVIDIA's `pipeline_runtime_control_test` holds the timer's answer on a
+  device.
 - A reader that fails ends the wait at once and is no failure of the step:
-  its element's error is on the pipeline's bus where the step returns, and
-  the application ends the run on it where it next looks at its bus, at the
-  publication (`failed ... pipeline-error`, with the element's own words).
+  its thread wakes the wait and posts its element's error right behind that,
+  so the step can return a moment ahead of the error, and the application
+  ends the run on it where it next looks at its bus, at the publication
+  (`failed ... pipeline-error`, with the element's own words).
   The element has no question that tells a source that stands from one whose
   thread has ended, and a failed step would also lose the element's words:
   the application attaches no bus watch behind a failed step.
@@ -30840,9 +30863,10 @@ its length. A source of chapters adds up its chapters
 (`duration_for_source_ns`), and a chapter's length came from
 `hm::getVideoInfo` (`src/libs/common/pipeline_utils.cpp`), which opens the
 file. A run's progress asks for the horizon at its first record and keeps
-the answer until a seek has replaced the sources, which forgets it
-(`reset_playback_timing_state`): the first progress record behind a seek
-asks once more. A seek itself asked for it twice, where it is admitted and
+the answer until something forgets it (`reset_playback_timing_state`): a
+seek that has replaced the sources does, as a stage's start and a
+calibration's restart do. So the first progress record behind a seek asks
+once more. A seek itself asked for it twice, where it is admitted and
 where it completes, on the main thread. So a seek cost three asks, and each
 ask opened every chapter: on the reference recording, which has seven
 chapters a camera, the two asks between a seek's command and its answer
@@ -30942,10 +30966,14 @@ A seek of the head opens them as often, and the 28 are looks, an open, an
 `fstat` and a close each; the reader opens none. The other 20 to 22 are the
 replaced sources' own, at both sides. Before its first progress record the
 base opens the chapters 78 times and the head 106: the 28 more are the looks
-before and after the one read of each chapter. The first progress record
-behind each seek's answer asks for the horizon once more: fourteen opens a
-seek, 56 in the launch, the reader's at the base and looks at the head. With
-them the launch's opens are all told: 330 at the base and 358 at the head.
+before and after the one read of each chapter. The launch's opens are 330 at
+the base and 358 at the head: less the 78 and the 106 before the first
+progress record and the 196 of the four seeks, 56 are left at each side. By
+the application's lines those are the first progress record behind each
+seek's answer, which asks for the horizon once more: fourteen opens a seek,
+the reader's at the base and looks at the head. The trace's summaries count
+the opens before the first progress record and between a command and its
+answer, and not these by where they fall.
 
 **The gate.** The pair is master `0ea3a4237` against `2eccac7fd`, the change
 with its tests. Three later commits change the unit's test alone
@@ -36690,9 +36718,11 @@ preparation by the file's name
 the one application reaches it: the one structural file its launches read
 names the section's (`interval: 0`), and its start-up admits no other ([unit
 31a](#unit-31a-recordings)). The launcher takes the structural file its line
-names (`-c`): on one whose section names no interval it runs the inference
-file's own, which its admission does not bound. It is held by a row and by
-no launch. Under a replay of a recording's
+names (`-c`): on one whose section names no interval its shared graph runs
+the inference file's own, which its admission does not bound, and its
+default runner refuses an inference file whose interval is not 0
+(`program_detector_settings_test` holds both). The refusal here is held by a
+row and by no launch. Under a replay of a recording's
 detections the launch's own interval gives way to the recording's: where the
 application opens the replay it switches the detector off and puts the
 recording's interval in the section's place, before model preparation, and
@@ -37460,8 +37490,9 @@ counts and `compare` of the counted runs, `rxruns-m5.txt` and
 - A sinks' bin that is made again beside a play tracker's bin that is kept:
   each bin installs once, and a second bin's probe would find the players
   frozen already and add nothing; no launch here makes its sinks twice.
-- An interval that only the inference file names: no launch of either
-  program reaches it, as above; a row holds the refusal.
+- An interval that only the inference file names: no launch of the one
+  application reaches it, as above (the launcher's shared graph can, on a
+  structural file of its own); a row holds the refusal.
 - An interval of the tracker's budget on a device beyond the refusal, and an
   interval above one: the cases play an interval of one.
 - The four together on one line: each case plays one of them.

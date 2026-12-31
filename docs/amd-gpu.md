@@ -1542,9 +1542,10 @@ names no GStreamer registry it leaves the directory the selection makes,
 
 `//src/apps/hstream-cli:configurator_guard_one` is the same sources and sides
 compiled to capture the configurator's resolved document, AMD-only and manual.
-Of the two programs it alone lets a launch go on to the configurator, and only
-a launch that is given the place for the document and that does not ask for
-the game to be configured anew. The configurator then runs
+Of the two programs it alone lets a launch go on to the configurator whatever
+the start-up makes of the line, and only a launch that is given the place for
+the document and that does not ask for the game to be configured anew. The
+configurator then runs
 on AMD as it does on NVIDIA. From [unit
 25](gpu-backend-one-application-plan.md#unit-25-detector-mask-tracker) model
 preparation compiles the detector of a launch that plays Program and keeps it
@@ -1818,14 +1819,15 @@ What differs from the launcher's Program into `FAKE`, and is kept:
 - A detector's interval is its section's, `pipeline.primary-gie.interval`,
   bounded as the launcher's admission bounds it
   ([below](#the-rink-map-rink-framing-an-interval-and-the-launchers-bitrate-in-the-one-application)).
-  An interval that only the inference file names is refused at model
-  preparation; the bundled structural file's section names an interval, so
-  no launch has one.
+  An interval that only the inference file names is refused in model
+  preparation's words, which the start-up asks before the claim; the bundled
+  structural file's section names an interval, so no launch of the one
+  application has one.
 - The application's configurator writes the play tracker's generated
   configuration into the game, as on NVIDIA
   (`_hockeymon/hstream-runtime/play_tracker_config-<digest>.yaml`). The
   launcher resolves it in memory and writes no such file.
-- Four keys that no launch here names are taken differently by the two
+- Four settings that no launch here names are taken differently by the two
   programs, by their lines and in no launch.
   `pipeline.primary-gie.gie-unique-id`: the application takes the section's
   number and puts it in the inference file's place, the launcher takes the
@@ -1837,8 +1839,8 @@ What differs from the launcher's Program into `FAKE`, and is kept:
   `pipeline.primary-gie.config-file`: the application starts it at the
   structural file's directory, the launcher at the naming layer's own root
   first. And a `secondary-gie*` section with no `enable`: it is on for the
-  application, which refuses it behind the claim, where the launcher refuses
-  only a flag that is set.
+  application, which refuses it before the claim, in model preparation's
+  words, where the launcher refuses only a flag that is set.
 
 What a detector detects depends on its compiled entry. The same entry repeats
 to the bit: on the RX 9060 XT in every recording compared, and on the Radeon
