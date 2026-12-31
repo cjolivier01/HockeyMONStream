@@ -3,14 +3,22 @@
 // PipelineApp.cpp, which the rows were written against; a reading that asks every path from the last to
 // the first, whatever a chapter answers; one reading at a time and none once one has run to its end; a
 // reading ended between two chapters, by its owner alone, and waited for; an object that goes while its
-// thread reads; the thread and another asker at once, in two chapters and in one; and the process's own.
-// The asks are the test's: no recording is opened, and no device.
+// thread reads; the thread and another asker at once, in two chapters and in one; the process's own; and
+// a process that ends with its thread in a read, which waits for that read.
+// The asks are the test's but for the last, whose chapter is a pipe: no recording is opened, and no device.
 // docs/gpu-backend-one-application-plan.md, unit 24b.
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/prctl.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
@@ -628,6 +636,77 @@ void TestTheProcessOwn() {
   Expect(!ahead.Reading() && !ahead.Done(), "and begins nothing for sources without a path");
   Expect(hm::application::RecordedChapterReads() == 0, "no chapter was opened");
 }
+
+// The process's own where its process ends with a reading standing, as a launch does that a builder behind
+// the sources turns down: nothing releases the bin then. The object is one of the process's statics: where
+// they are destroyed it asks its thread to stop and waits for the read under way, so the thread is in no
+// read while what the process made before it goes. Here the chapter is a pipe that nobody writes to, which
+// the reader cannot open until it has a writer. A copy of this process begins a reading of it, says that
+// its thread is in the read, and ends as a process does: it is still there half a second later, and ends
+// by 0 once the pipe has been given its writers, one for each of the reader's tries, none of which writes.
+void TestTheProcessEnd() {
+  const char* root = std::getenv("TEST_TMPDIR");
+  std::string directory = std::string(root && *root ? root : "/tmp") + "/chapter-lengths-ahead-XXXXXX";
+  const bool made = mkdtemp(directory.data()) != nullptr;
+  const std::string chapter = directory + "/chapter.mp4";
+  int said[2] = {-1, -1};
+  Expect(made && mkfifo(chapter.c_str(), 0600) == 0 && pipe(said) == 0, "a pipe that nobody writes to");
+  if (said[0] < 0)
+    return;
+  std::cout.flush();
+  std::fflush(nullptr);
+  const pid_t child = fork();
+  if (child == 0) {
+    // The copy: it ends with this test if this test is ended, and the reader's own line for a chapter it
+    // cannot open goes nowhere.
+    prctl(PR_SET_PDEATHSIG, SIGKILL);
+    close(said[0]);
+    const int nowhere = open("/dev/null", O_WRONLY);
+    if (nowhere >= 0)
+      dup2(nowhere, STDERR_FILENO);
+    static int owner = 0;
+    ChapterLengthsAhead::OfTheProcess().Begin(&owner, {{chapter}});
+    const char in_its_read = Until([] { return hm::application::RecordedChapterReads() == 1; }) ? 'r' : 'n';
+    const ssize_t written = write(said[1], &in_its_read, 1);
+    (void)written;
+    // The thread comes to the pipe's open, and the process ends: its statics are destroyed.
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::exit(0);
+  }
+  close(said[1]);
+  Expect(child > 0, "a copy of the process");
+  if (child <= 0) {
+    close(said[0]);
+    return;
+  }
+  char in_its_read = 0;
+  pollfd reads{said[0], POLLIN, 0};
+  const bool told = poll(&reads, 1, 60000) == 1 && read(said[0], &in_its_read, 1) == 1;
+  close(said[0]);
+  Expect(told && in_its_read == 'r', "the copy's thread is in its read of the pipe");
+  std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  int status = 0;
+  bool ended = waitpid(child, &status, WNOHANG) == child;
+  Expect(!ended, "a process that ends with its thread in a read waits for the read");
+  const auto bound = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (!ended && std::chrono::steady_clock::now() < bound) {
+    // A writer for whoever waits in the pipe's open; it writes nothing, so the read ends with no length.
+    const int writer = open(chapter.c_str(), O_WRONLY | O_NONBLOCK);
+    if (writer >= 0)
+      close(writer);
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ended = waitpid(child, &status, WNOHANG) == child;
+  }
+  if (!ended) {
+    kill(child, SIGKILL);
+    waitpid(child, &status, 0);
+  }
+  Expect(
+      ended && WIFEXITED(status) && WEXITSTATUS(status) == 0,
+      "and ends by 0 once the read has ended: status " + std::to_string(status));
+  unlink(chapter.c_str());
+  rmdir(directory.c_str());
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -645,6 +724,7 @@ int main(int argc, char** argv) {
   TestAnObjectThatGoes();
   TestTwoAskersAtOnce();
   TestTheProcessOwn();
+  TestTheProcessEnd();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }
