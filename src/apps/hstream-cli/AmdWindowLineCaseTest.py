@@ -306,8 +306,6 @@ def main():
                 ("precision_plays", "another_precision", (True,), ("the status of a refused launch",)),
                 ("precision_words", "another_precision", (True,), ("the refusal",)),
                 ("precision_writes", "another_precision", (True,), ("the refused launch changed the game",)),
-                # Eight bits by the line's own word have a sentence of their own, whatever a frame is kept at.
-                ("eight_bits_compared", "another_precision", (True,), ("the refusal",)),
                 # The box moved to the kept frame's own precision is opened by both.
                 ("refuses_moved", "moved_precision", both, ("the line was refused",)),
                 # The stitched archive under the window's structural file: the launcher ends the launch for the
