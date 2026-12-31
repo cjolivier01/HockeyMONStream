@@ -235,9 +235,14 @@ class Case:
 
     def environment(self, more=None):
         env = clean_environment()
+        # A line of these cases names no sound device, so a launch with a render sink opens ALSA's `default`.
+        # For the launch that is the null device behind a wrapper that offers linear PCM alone, as the window's
+        # cases define theirs: the file is the whole of ALSA's configuration for the launch.
+        devices = self.root / "asound.conf"
+        devices.write_text("pcm.null { type null }\npcm.!default { type linear slave { pcm null format S16_LE } }\n")
         env.update(HM_GAME_DIR=str(self.root), HM_OUTPUT_WORK_DIR=str(self.root / "output"),
                    HSTREAM_USER_CONFIG_SNAPSHOT=str(self.settings), XDG_STATE_HOME=str(self.root / "state"),
-                   HSTREAM_RENDER_AUDIO_MUTED="1")
+                   HSTREAM_RENDER_AUDIO_MUTED="1", ALSA_CONFIG_PATH=str(devices))
         env.update(more or {})
         return env
 
