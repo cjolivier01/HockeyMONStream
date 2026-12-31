@@ -978,7 +978,8 @@ def main():
     # rink mask, or has one that is pending, omitted or of another frame time. The start-up opens such a
     # launch where everything else of it is played. Here that is not so: the games of this test draw a
     # scoreboard and have no saved corners, so each is refused for the scoreboard's selector, which is what
-    # it would wait at once it was calibrated. The whole reading ran.
+    # it would wait at once it was calibrated. The reading ran as far as that question: the rotation's, the
+    # tools', the variables', the sides', the choices', the claim's and the frames' come behind it.
     selector = ("selecting the scoreboard's corners: the launch draws or reads a scoreboard and game has no saved "
                 "corners")
     program_refused([], selector, "Program of a pending calibration",
@@ -1660,7 +1661,7 @@ def main():
                     line=PROGRAM_OF)
     playback_refused(["--options=pipeline.source1.enable=0"], switched("pipeline.source1.enable"),
                      "a stitched playback that switches a camera off", complete)
-    # The table of a launch that calibrates names leaves and closes the values too: three lines that ended
+    # The table of a launch that calibrates names leaves and closes the values too: three lines that would end
     # behind the game's writes are refused before the game is claimed, with everything as it was. A table
     # key made a map on a forced line; a filter that is no YAML boolean on a line of another reference; a
     # reference that is no time on a forced line.

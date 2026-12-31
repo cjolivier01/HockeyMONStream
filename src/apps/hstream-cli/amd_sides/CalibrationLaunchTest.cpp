@@ -1691,11 +1691,32 @@ void TheSides(const fs::path& configs, const fs::path& root) {
                 hm::stitching::read_rink_mask_frame_time(launch->Restored().values).ok(),
             "the playing resolution keeps a generated mask's time that does not read, and the configurator's "
             "takes it back");
-        if (launch.ok())
+        if (launch.ok()) {
           Expect(
               !amd::CalibrationValueDoesNotRead(*launch, Program()),
               "the values are read of the launch as the configurator resolves it: " +
                   Said(amd::CalibrationValueDoesNotRead(*launch, Program())));
+          // The launcher's own checks read the mask's time of that launch too.
+          Expect(
+              !asking::LauncherTurnsDown(*launch, Program()),
+              "the launcher's checks read the mask's time as the configurator resolves it: " +
+                  Said(asking::LauncherTurnsDown(*launch, Program())));
+        }
+        // The launch as the configurator resolves it holds the line's overlay, as the playing resolution does.
+        {
+          const fs::path laid = root / "restored-overlay.yaml";
+          std::ofstream(laid) << "stitching: {rink_mask_frame_time: auto}\n";
+          auto read = Launch("game");
+          read.settings_overlay = laid.string();
+          const auto over = amd::ResolveProgramLaunch(read);
+          Expect(
+              over.ok() && over->restored.has_value() &&
+                  hm::stitching::read_rink_mask_frame_time(over->Restored().values).value_or("none") == "auto",
+              "the launch as the configurator resolves it holds the line's overlay: " +
+                  (over.ok() ? hm::stitching::read_rink_mask_frame_time(over->Restored().values).value_or("none")
+                             : over.status().ToString()));
+          fs::remove(laid);
+        }
         std::ofstream(settings, std::ios::binary) << before;
       }
       // What the document holds as null. A switch that is null is none, and the readers take their default.
@@ -1908,6 +1929,11 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       row(named({"pipeline.sink9.type=3", "pipeline.sink9.enable=1"}),
           switched("pipeline.sink9.enable", true, after),
           "a sink the line makes: the first such key in the ranks' order");
+      // A key below a section's switch is that switch: the option makes a map of it, which is no switch the
+      // line's two options wrote.
+      row(named({"pipeline.sink9.enable.x=1"}),
+          switched("pipeline.sink9.enable.x", true, after),
+          "a key below a sink's switch");
       if (!other_sources.empty())
         row(named({at(other_sources[0], "enable") + "=1"}),
             switched(at(other_sources[0], "enable"), true, after),
@@ -2048,6 +2074,21 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             "nothing",
             "the benchmark's line and a sink's switch, the stitcher and a camera on by the game's settings");
         std::ofstream(settings, std::ios::binary) << before;
+      }
+      // What the stitching benchmark's shaping is asked of need not be a pipeline of sections: a launch whose
+      // document has none, and one whose sink's section is a number, are asked as any line and say nothing.
+      {
+        amd::ProgramLaunch bare = *plain;
+        bare.configuration.values = YAML::Load("{}");
+        bare.restored.reset();
+        row(Said(amd::LineNamesItsSinksOrSources(bare, true)), "nothing", "the benchmark's line of no pipeline");
+        amd::ProgramLaunch odd = *plain;
+        odd.configuration.values = YAML::Clone(plain->configuration.values);
+        odd.restored.reset();
+        odd.configuration.values["pipeline"]["sink9"] = 7;
+        row(Said(amd::LineNamesItsSinksOrSources(odd, true)),
+            "nothing",
+            "the benchmark's line and a sink's section that is a number");
       }
       // A key of another top-level section is no sink's and no source's, whatever it looks like from its
       // ninth letter on.
@@ -2595,6 +2636,8 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       with([&](YAML::Node rink) { rink["mask_frame"]["sources"][1] = YAML::Load(entry); });
       row(see({}, Program()), no_cameras, what);
     }
+    with([](YAML::Node rink) { rink["mask_frame"]["sources"][1] = YAML::Load("{video: right.mp4, seconds: 0}"); });
+    row(see({}, Program()), "[]", "a camera's frame at second nought is a frame");
     with([](YAML::Node rink) { rink["mask_frame"]["sources"][1]["seconds"] = "soon"; });
     row(see({}, Program()), unread, "one at a second that is a word");
     with([](YAML::Node rink) { rink.remove("stitched_output_generation"); });
@@ -3244,6 +3287,14 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
   // A plan of two pairs.
   row(later({}, plays, 2), "nothing", "a saved plan, on a line that plays and names no count");
   row(later({}, masks, 2), "nothing", "and on one that makes a mask alone");
+  {
+    // A count the game's own settings name is no count of the line's: only the launch's own leaves are asked.
+    YAML::Node counted = YAML::Clone(saved);
+    counted["stitching"]["calibration_frame_count"] = 3;
+    write(counted);
+    row(later({}, plays, 2), "nothing", "a saved plan, and another count by the game's own settings");
+    write(saved);
+  }
   row(later({two}, plays, 2), "nothing", "the plan's own number by the line");
   row(later({one}, plays, 2), counts("1 frame pairs", "stitching.calibration_frame_count", 2), "another number");
   row(later({own_one}, plays, 2),
@@ -3601,6 +3652,12 @@ void TheChoices(const fs::path& settings, const fs::path& state, const YAML::Nod
   write(claimed("solve", "solve", false, false));
   row(choice({}), "nothing", "a claim of the baseline's filtering and a line that names none");
   row(choice({on}), superseded(filters(true, false), filters(false, false)), "and a filter the claim has not");
+  // A claim whose two filters differ: each is read for itself.
+  write(claimed("solve", "solve", true, false));
+  row(choice({on}), "nothing", "a claim of one filter and a line that names that one");
+  row(choice({both_on}),
+      superseded(filters(true, true), filters(true, false)),
+      "and a line that names both: the claim's two are said each as it is");
   // A claim of another owner than the saved state's is no claim of this calibration: the record decides.
   write(claimed("solve", "another", true, true));
   row(choice({}), "nothing", "a claim of another owner, and a record that names no matcher");
@@ -4075,6 +4132,11 @@ void TheBindings(const fs::path& settings, const fs::path& game, const YAML::Nod
     row(binds({}, owned(named(Program(), "00:00:10"), "solve"), another),
         "nothing",
         "on a complete calibration the same line supersedes it");
+    // And on a pending calibration that is bound to no reference there is none to differ from.
+    write(stated("pending", "input", none));
+    row(binds({}, owned(named(Program(), "00:00:10"), "solve"), another),
+        "nothing",
+        "the owner on a line of another reference, on a pending calibration bound to none");
     write(saved);
   }
 

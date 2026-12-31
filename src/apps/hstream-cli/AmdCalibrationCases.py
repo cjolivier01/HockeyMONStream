@@ -600,7 +600,17 @@ def restart_edit(case):
     assert check, (case.name, "not played by this program: " + NOT_PLAYED[case.context.role]["restart_edit"])
     case.calibrated()
     before = case.config.read_text()
-    check(case.context.cli, case.game, case.context.start, case.environment())
+    # The launcher's own check writes its lines itself and names no model cache on them. Its launches take the
+    # cache the variable names from a user configuration of the case's own: the one every launch is given,
+    # with that one value.
+    environment = case.environment()
+    cache = os.environ.get("HSTREAM_AMD_TEST_MODEL_CACHE")
+    if cache:
+        settings = case.root / "restart-edit-user-config.yaml"
+        settings.write_text('schema: 1\nsource_path: ""\nvalues:\n  runtime:\n    amd:\n      model_cache:\n'
+                            "        directory: %s\n" % json.dumps(cache))
+        environment["HSTREAM_USER_CONFIG_SNAPSHOT"] = str(settings)
+    check(case.context.cli, case.game, case.context.start, environment)
     assert case.config.read_text() == before, (case.name, "the settings were not put back")
     return dict(edits=4)
 

@@ -4986,7 +4986,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "calibrating under the stitched monitor: --force-reconfigure on a stitched playback's line with the render "
         "sink, and the monitor plays a saved calibration",
         "a stitched playback under a window with two of them");
-    // Each of the four is a line into the sink that discards alone.
+    // The reference and the owner are each a line into the sink that discards alone, as the mask's flag and
+    // the forced line are in the rows of a line that calibrates.
     for (const char* option :
          {"--stitch-frame-time=00:00:00", "--clean-expected-invalidation-id=8829c680-ca2d-4a48-90ac-4c39669a597e"})
       opened(stitched_into("FAKE", {option}), std::string("a stitched playback without a window with ") + option);
@@ -5493,12 +5494,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // The tools are looked for by the mapping the configurator resolves. A mapping an earlier launch generated
     // into the game's settings, which the layers no longer give, is taken back first: the generated one here
     // runs none of Hugin's tools behind the first, and the layers' needs the one that is not there.
-    WriteGame(
-        game,
-        std::string(kCompleteSettings) +
-            "  generated_stitching_backend_choices: {control_point_matcher: akaze-hamming, mapping_backend: "
-            "opencv-magsac}\n"
-            "stitching: {control_point_matcher: akaze-hamming, mapping_backend: opencv-magsac}\n");
+    const std::string generated_mapping = std::string(kCompleteSettings) +
+        "  generated_stitching_backend_choices: {control_point_matcher: akaze-hamming, mapping_backend: "
+        "opencv-magsac}\n"
+        "stitching: {control_point_matcher: akaze-hamming, mapping_backend: opencv-magsac}\n";
+    WriteGame(game, generated_mapping);
     {
       std::optional<int> generated;
       const std::string words =
@@ -5526,6 +5526,22 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           "a solve under a switch of the library's at a value it does not know: " + words);
     }
     opened(playback, "the same switch on a launch that solves nothing");
+    // The switches are asked by the mapping the configurator resolves, as the tools are: the game with the
+    // generated mapping, whose own solve reads no such switch, is asked as the layers' mapping is.
+    WriteGame(game, generated_mapping);
+    {
+      std::optional<int> switched;
+      const std::string words = Says(
+          "a switch, of a game with a generated mapping", [&] { switched = Start(with({"--force-reconfigure"})); });
+      Expect(
+          switched && *switched == 78 &&
+              words.rfind(
+                  "The AMD application does not yet support a solve the stitching library refuses where it begins: ",
+                  0) == 0 &&
+              words.find("HM_STITCH_HANDOFF") != std::string::npos,
+          "a solve of a game with a generated mapping is asked the switches of the layers' mapping: " + words);
+    }
+    WriteGame(game, kCompleteSettings);
     unsetenv("HM_STITCH_HANDOFF");
     refused_for(
         with({"--force-reconfigure", "--options=pipeline.hmstitcher.calibration-frame-count=1"}),
@@ -5775,6 +5791,25 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         unnamed.find("calibrating in a managed run") == std::string::npos,
         "a manifest whose name is empty is no managed run: " + unnamed);
   }
+  // A capture the saved claim binds is resumed where the claim began it, and the line names that start: the
+  // start-up hands the line's start to the calibration's readings (CalibrationLaunch.h,
+  // SavedCalibrationBindsAnother). At another start the configurator would refuse the launch once the game is
+  // claimed, and the start-up refuses it first.
+  {
+    WriteGame(
+        game,
+        replaced("status: complete", "status: pending\n    stale_from: input") +
+            "    backend_generation: {invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e, stitch_frame_time: "
+            "'00:00:00', playback_start_ns: 1000000000}\n");
+    opened(with({"--start-time=1", "-t=0.251"}), "a pending calibration resumed at its claim's start, by the line");
+    std::optional<int> finished;
+    const std::string why = "the same calibration at another start than its claim's";
+    const std::string said = Says(why, [&] { finished = Start(with({"--start-time=0.5", "-t=0.251"})); });
+    Expect(
+        finished && *finished == 78 &&
+            said.find("a launch the application's configurator refuses: ") != std::string::npos,
+        why + ": " + said);
+  }
   calibrated(replaced("status: complete", "status: failed"), "a calibration that failed");
   calibrated(without("    status: complete\n"), "a calibration without a status");
   calibrated("game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n", "no calibration saved");
@@ -5910,7 +5945,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     opened(with({"--options=pipeline.hmaudio.enable=0"}), "the same option on a line that plays");
     // The table names leaves and closes the values too: a key below one of its keys is no key of it, and
     // each key's value is read as the application reads it before the game is claimed. Three lines that
-    // ended behind the game's writes: a table key made a map on a forced line; a filter that is no YAML
+    // would end behind the game's writes: a table key made a map on a forced line; a filter that is no YAML
     // boolean on a line of another reference; a reference that is no time on a forced line.
     {
       const auto unread = [&](const std::vector<std::string>& line, const std::string& part, const std::string& why) {
