@@ -633,6 +633,9 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/DetectorInterval.h",
     "amd_sides/ArchiveBitrate.h",
     "amd_sides/SettingsBesideAPreview.h",
+    "amd_sides/CalibrationPairs.h",
+    "amd_sides/CalibrationRecord.h",
+    "amd_sides/CalibrationLaunch.h",
     "amd_sides/DetectionBenchmark.h",
     "amd_sides/BenchmarkLaunch.h",
 ]
@@ -746,9 +749,11 @@ cc_binary(
     deps = HSTREAM_CLI_ONE_DEPS + HSTREAM_AMD_SIDES_DEPS,
 )
 
-# What a test of AMD's sides compiles beside them: their headers, and the two sources of the application
-# that the start-up's side calls into, which a program has among its own.
+# What a test of AMD's sides compiles beside them: their headers, and the sources of the application that
+# the sides call into, which a program has among its own: the chapters' lengths, which the question of a
+# calibration's frames reads (unit 30a), and the two the start-up's side calls.
 HSTREAM_AMD_SIDES_TEST_SRCS = [source for source in HSTREAM_AMD_SIDES_SRCS if source.endswith(".h")] + [
+    "ChapterLengths.cpp",
     "PipelineRuntimeEnvironment.cpp",
     "PipelineRuntimePaths.cpp",
     # And the application's source whose install the archives' rink map asks for (unit 31b).
@@ -770,10 +775,14 @@ cc_test(
 # given the place for the configurator's document goes on, and here alone.
 cc_test(
     name = "amd_sides_capture_test",
-    srcs = ["amd_sides/AmdSidesTest.cpp", "PipelineRuntimeEnvironment.cpp", "PipelineRuntimePaths.cpp"] +
-           # The application's source whose install the archives' rink map asks for (unit 31b).
-           ["OutputRinkMap.cpp"] +
-           HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
+    srcs = [
+        "amd_sides/AmdSidesTest.cpp",
+        "ChapterLengths.cpp",
+        # The application's source whose install the archives' rink map asks for (unit 31b).
+        "OutputRinkMap.cpp",
+        "PipelineRuntimeEnvironment.cpp",
+        "PipelineRuntimePaths.cpp",
+    ] + HSTREAM_AMD_SIDES_SRCS + HSTREAM_CLI_ONE_HDRS,
     copts = HSTREAM_CLI_COPTS + ["-DHSTREAM_CONFIGURATOR_GUARD"],
     linkopts = HSTREAM_AMD_SIDES_LINKOPTS,
     tags = ["amd-only"],
@@ -827,7 +836,13 @@ cc_test(
     ] + HSTREAM_AMD_SIDES_TEST_SRCS,
     args = ["$(location configurator.cpp)"],
     copts = HSTREAM_CLI_COPTS,
-    data = ["configurator.cpp", "//configs:baseline.yaml", "//configs:ds_hockey_app_config.yaml"],
+    # The baseline's detector's file: the start-up reads it for every Program line it opens (unit 30a).
+    data = [
+        "configurator.cpp",
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+    ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [
@@ -3498,7 +3513,8 @@ py_test(
 # The same launches by the one application (`hstream-cli-one`), held to the launcher: each launch is made by
 # the launcher too, and under one compiled detector the two recordings have to be the same to the bit: the
 # samples, the `program` and the `fast` rectangles, the detections and the tracks. Two cases more: a launch
-# model preparation refuses, and a game the configurator invalidates.
+# model preparation would refuse, which is refused before the game is claimed, and a game the configurator
+# invalidates, whose calibration then ends behind the claim.
 py_test(
     name = "amd_program_fake_one_test",
     srcs = ["AmdProgramLifecycleTest.py", "amd_sides/CameraRectangles.py"],
@@ -4008,4 +4024,165 @@ py_test(
     name = "amd_seek_case_test",
     srcs = ["AmdProgramLifecycleTest.py", "AmdSeekCaseTest.py", "AmdSeekCases.py", "AmdSeekStandIn.py"],
     main = "AmdSeekCaseTest.py",
+)
+
+# The calibration's stages of the one application for AMD (docs/gpu-backend-one-application-plan.md, unit
+# 30a). Their sources are sides like the others, taken by the glob of HSTREAM_AMD_SIDES_SRCS; each has a
+# test of its own here.
+
+# The batches a stitcher took and does not hand on, counted at its two pads: a stand-in that hands on,
+# drops and outruns its batches, an output that is no batch's, the stream's end and a flush with batches
+# inside, batches without a time, lists, a watch that ends and an element that goes first, and two threads.
+# No stitcher and no GPU.
+cc_test(
+    name = "amd_calibration_pairs_test",
+    size = "small",
+    srcs = ["amd_sides/CalibrationPairsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What the run's record says of a graph that prepares a calibration: which of its three records a graph
+# has, row by row and against the application's own rule for the graphs it makes again; what each says and
+# counts; a preparation pass read from a pipeline the application's own functions shaped; the reference time
+# as the application reads it. No graph and no GPU.
+cc_test(
+    name = "amd_calibration_record_test",
+    size = "small",
+    srcs = ["amd_sides/CalibrationRecordTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# What the start-up reads of a launch that may calibrate, before its game is claimed: the table of what
+# such a line may name; the pipelines a launch can make, held to the configurator's own switch of a line's
+# sources and sinks; the builders' rules, each held to the application's parse of one document; what the
+# sides refuse of a resolved launch; and the AMD launcher's checks before its drop. A game of files that
+# hold nothing; no launch and no GPU.
+cc_test(
+    name = "amd_calibration_launch_test",
+    size = "medium",
+    srcs = ["amd_sides/CalibrationLaunchTest.cpp", "configurator.cpp", "deepstream_app_config_parser_yaml.cpp"] +
+           HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = [
+        "$(location //configs:baseline.yaml)",
+        "$(location //configs:ds_hockey_app_config.yaml)",
+        "$(location //configs:play_tracker_config.yaml)",
+        "$(location //configs:config_infer_yolov8m_hockey_roles.yaml)",
+        "$(location //configs:config_infer_yolov8_hockey.yaml)",
+        "$(location PipelineApp.cpp)",
+    ],
+    copts = HSTREAM_CLI_COPTS,
+    # The two inference files are the baseline's detector and the one the AMD launcher's test line names.
+    # The application's source is read for the statements the start-up writes a second time.
+    data = [
+        "PipelineApp.cpp",
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8_hockey.yaml",
+        "//configs:config_infer_yolov8m_hockey_roles.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+        "//configs:play_tracker_config.yaml",
+    ],
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan", "//src/libs/media:test_mp4"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The passes of a calibration behind the stereo source element, on the device and without the application:
+# the element, the application's own stitcher bin, the batch demux and a sink that discards, on a private
+# game of a real game's two cameras whose calibration is reserved as the AMD launcher's graph test reserves
+# one. A pass that solves from one pair, a pass that makes the mask of the recording's last pair, where the
+# source stands at the recording's end while the mask is made, and a pass that solves from three pairs and
+# makes a first-frame mask, where the stitcher takes pairs it does not hand on; two games in one process.
+# Each pass is first stopped as the application stops a graph that calibrates, with the stitcher's worker
+# at work, and then run on the same game.
+# It needs HM_GAME_DIR, HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS, Hugin's tools and the
+# rink model, and reads the recordings through the private VA runtime, under whose launcher it is run with
+# LD_LIBRARY_PATH and GST_PLUGIN_PATH_1_0 handed on, as `make test-amd-video` runs its tests.
+cc_test(
+    name = "amd_calibration_passes_graph_test",
+    srcs = ["amd_sides/CalibrationPassesGraphTest.cpp", "deepstream_app_config_parser_yaml.cpp"] +
+           HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:ds_hockey_app_config.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:ds_hockey_app_config.yaml",
+        "//src/gst-plugins/gst-videoprep:libgsthstreamvideoprep.so",
+    ],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + [
+        "//src/libs/gpu/vaapi:va_stereo_video",
+        "//src/libs/program:amd_graph_plugins",
+        "//src/libs/program:calibration_generation",
+        "//src/libs/program:va_stereo_source_element",
+    ],
+)
+
+# The calibration's cases (AmdCalibrationCases.py) by the AMD launcher, each on a game of its own that holds
+# the two cameras and nothing else: a game that is new, pending, stale or short of a file; a mask alone and
+# a mask of another time; a calibration stopped by an interrupt and by its owner; a first-frame mask, at
+# the recording's start and after it; a game edited while its playback restarts; a completion asked of a
+# calibration that is complete; a forced calibration, a reference by the line, the owner a launch names,
+# the panorama with its mask, the desktop's two variables, and a calibration with Program's archive or with
+# a preview on its line. A case can be named alone.
+py_test(
+    name = "amd_calibration_cases_test",
+    srcs = ["AmdCalibrationCases.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
+    main = "AmdCalibrationCases.py",
+    imports = ["."],
+    args = ["$(location :hstream-cli)", "$(location //scripts:reference_run_user_config.yaml)"],
+    data = [":hstream-cli", "//scripts:reference_run_user_config.yaml"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+                   "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+                   "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role: what both programs are held to
+# alike, and for each answer that is the launcher's own, what the application says in its place (the cases'
+# table). The cases that begin from a calibration saved under an owner are given the launcher for that game:
+# the application saves no state for a solve of its own without an owner. One case is not the application's
+# (a game edited while its playback restarts), and is not played here.
+py_test(
+    name = "amd_calibration_cases_one_test",
+    srcs = ["AmdCalibrationCases.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
+    main = "AmdCalibrationCases.py",
+    imports = ["."],
+    args = [
+        "$(location :hstream-cli-one)",
+        "$(location //scripts:reference_run_user_config.yaml)",
+        "--one",
+        "--launcher=$(location :hstream-cli)",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one", "//scripts:reference_run_user_config.yaml"],
+    env_inherit = ["HOME", "HM_CONFIG_ROOT", "HM_GAME_DIR", "LD_LIBRARY_PATH", "GST_PLUGIN_PATH_1_0",
+                   "HSTREAM_AMD_TEST_GAME_ID", "HSTREAM_AMD_TEST_START_SECONDS", "HSTREAM_AMD_TEST_MODEL_CACHE",
+                   "HSTREAM_AMD_TEST_LOGS", "MIOPEN_CUSTOM_CACHE_DIR"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, played against a stand-in program that calibrates and plays as each of the two
+# programs does, and against the same program doing one thing wrong: no GPU, no recording and no backend.
+py_test(
+    name = "amd_calibration_case_test",
+    srcs = [
+        "AmdCalibrationCaseTest.py",
+        "AmdCalibrationCases.py",
+        "AmdCalibrationStandIn.py",
+        "AmdOnePassCalibrationTest.py",
+        "AmdProgramLifecycleTest.py",
+    ],
+    main = "AmdCalibrationCaseTest.py",
+    imports = ["."],
 )

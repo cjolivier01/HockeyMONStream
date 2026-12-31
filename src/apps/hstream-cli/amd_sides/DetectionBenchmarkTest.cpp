@@ -532,6 +532,16 @@ void TestReportAndCount(const fs::path& scratch) {
     run::SayComplete(true);
   });
   Expect(said.empty(), "no record of a run that failed or did not end: " + said);
+  // Nor does a run whose records are not said, as the run of a graph that prepares a calibration is begun
+  // (unit 30a): the benchmark's last record is said only where the run's is.
+  said = Said([&] {
+    run::Begin(nullptr, false);
+    run::PictureOut(0);
+    run::Detections(4);
+    run::EndOut();
+    run::SayComplete(true);
+  });
+  Expect(said.empty(), "no record of a run whose records are not said: " + said);
   // A run that was sought: both records count the pictures of every run of pairs, and the benchmark's the
   // objects of them all.
   said = Said([&] {

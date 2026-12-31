@@ -34,8 +34,8 @@
 // one and the baseline the other. Where the layers say otherwise the two sizes differ, and where a
 // number is written in a way the launcher reads and this does not the step refuses what the launcher
 // plays: the start-up, which has the layers, refuses a Program line whose size by the launcher's own
-// function is not the step's (ProgramLaunch.h, ProgramLaunchNotPlayed). The program built to capture the
-// configurator's document is not held so: its launches do not pass that reading.
+// function is not the step's (ProgramLaunch.h, ProgramNotPlayedWhateverItsCalibration). The program built
+// to capture the configurator's document is not held so: its launches do not pass that reading.
 //
 // What the write leaves as the configurator made it from its own size: the fit of an H.264 archive
 // under `video_out.prefer_h264`, and the render sink's box.

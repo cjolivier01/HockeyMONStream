@@ -3,6 +3,13 @@
 // and what the one application does not play, each by its name, held to the loader's own choice of a
 // launch's stages where the loader makes that choice.
 //
+// From unit 30a the start-up asks, of that reading, what holds whatever the calibration's state
+// (ProgramNotPlayedWhateverItsCalibration), and decides a calibration by CalibrationLaunch.h.
+// ProgramLaunchNotPlayed and SavedMapsAreOfAnotherCanvas are asked here as the reading of what the AMD
+// launcher would play of a line, and LaunchNamesTheCalibration as the rule of a line that only plays: where
+// a message below says what "the start-up says" of a game the launcher calibrates first, it is that
+// reading's answer.
+//
 // The game is this test's own, of files that hold nothing, as the loader's own test makes one: no media is
 // read and no GPU is asked. Given `--game ID [OPTION...]` and the environment of a launch, the comparison
 // is made on that game instead: a private copy of a real one, on a host that has it.
@@ -332,9 +339,13 @@ int main(int argc, char** argv) {
   for (const char* name : {"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "HSTREAM_JOB_MANAGED_RUNTIME"})
     unsetenv(name);
 
-  // A game no launch has settings for.
+  // A game no launch has settings for is a new game (unit 30a): it resolves, from the layers below a game,
+  // with nothing saved, and nothing is made for it.
   auto none = amd::ResolveProgramLaunch(Launch("game"));
-  Expect(!none.ok(), "a game without saved settings does not resolve: " + none.status().ToString());
+  Expect(none.ok(), "a game without saved settings resolves as a new game: " + none.status().ToString());
+  Expect(
+      none.ok() && none->saved.IsMap() && none->saved.size() == 0 && none->game == games / "game",
+      "with nothing saved, under the games' root");
   Expect(!fs::exists(settings) && !fs::exists(home / ".hstream"), "and nothing was made for it");
 
   // A calibrated game as the loader's own test makes one: saved cameras, the alignment's files, the maps'
