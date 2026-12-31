@@ -34,6 +34,12 @@ are played: its first, and as many more as there are. `stop_pairs` is how many p
 stand-in shows behind a stop that came with a seek, and `first_pairs` how many pairs a stitched playback
 shows that is stopped before its first: one each, unless the stand-in is told another number.
 
+A launch that finds STAND_IN_READ_IN_STEP=1 in its environment is read in step (AmdSeekCases.py, play): its
+input says how many of its lines its case has read (`#read N`), and the run stands behind each line it says
+until that line is read, so a command finds the run where the line that asked for it left it. With the fault
+`out_of_step` it takes no such word: it plays on, and its run is over before it takes a line of its input.
+Where it is told a file (`input`), it keeps there what it found in its environment and every line of its input.
+
 A fault makes it do one thing wrong: amd_seek_case_test names, beside each, the case that has to refuse it.
 """
 
@@ -51,14 +57,40 @@ import threading
 import time
 
 
+IN_STEP = "STAND_IN_READ_IN_STEP"
+# Whether the launch is read in step, the lines it has said, how many of them its case has read, and whether
+# its input has ended.
+STEP = dict(on=False, said=0, read=0, closed=False)
+
+
+def stand(text):
+    """In a launch that is read in step, the run stands behind what it has just said until its case has read
+    it, and has sent what it made the case send."""
+    STEP["said"] += text.count("\n") + 1
+    while STEP["on"] and STEP["read"] < STEP["said"] and not STEP["closed"]:
+        time.sleep(0.0002)
+
+
 def say(line):
     sys.stdout.write(line + "\n")
     sys.stdout.flush()
+    stand(line)
+
+
+def complain(line):
+    sys.stderr.write(line + "\n")
+    sys.stderr.flush()
+    stand(line)
 
 
 def main():
     told = json.loads(os.environ["SEEK_STAND_IN"])
     application, fault = told["application"], told.get("fault")
+    STEP["on"] = os.environ.get(IN_STEP) == "1" and fault != "out_of_step"
+    heard = open(told["input"], "a") if told.get("input") else None
+    if heard:
+        heard.write("%s=%s\n" % (IN_STEP, os.environ.get(IN_STEP, "")))
+        heard.flush()
     rate = Fraction(*told["rate"])
     period = Fraction(10**9) / rate
     phase, length, pace = told["phase_ns"], told["pairs"], told["pace"]
@@ -112,7 +144,16 @@ def main():
 
     def read():
         for line in sys.stdin:
-            commands.put(line.rstrip("\n"))
+            line = line.rstrip("\n")
+            if heard:
+                heard.write(line + "\n")
+                heard.flush()
+            if line.startswith("#read "):
+                # How many of the run's lines its case has read: the word of a launch that is read in step.
+                STEP["read"] = int(line.split()[1])
+            else:
+                commands.put(line)
+        STEP["closed"] = True
         commands.put(None)
 
     threading.Thread(target=read, daemon=True).start()
@@ -300,9 +341,8 @@ def main():
                 # process's pause is the reason, before the answer, on the standard error.
                 if not archive:
                     for _ in range(0 if fault == "paused_no_reason" else 2 if fault == "paused_reason_twice" else 1):
-                        sys.stderr.write(
-                            "A seek is not taken while the process is paused: the cameras are held until it goes on\n")
-                    sys.stderr.flush()
+                        complain(
+                            "A seek is not taken while the process is paused: the cameras are held until it goes on")
                 return refuse("rejected", generation, "nonlocal-output-active")
             if state["busy"] and fault != "second_taken":
                 return refuse("rejected", generation, "seek-in-progress")
@@ -326,9 +366,7 @@ def main():
         if (generation <= state["generation"] and fault != "stale_carried") or (
                 state["paused"] and fault != "paused_seek_taken"):
             if state["paused"] and fault == "paused_reason_said":
-                sys.stderr.write(
-                    "A seek is not taken while the process is paused: the cameras are held until it goes on\n")
-                sys.stderr.flush()
+                complain("A seek is not taken while the process is paused: the cameras are held until it goes on")
             return refuse("failed", generation, "playback-paused" if state["paused"] else "stale-generation")
         state["generation"] = generation
         refused = ("local-render-required" if archive else "recording-telemetry" if recordings
@@ -358,8 +396,7 @@ def main():
             pending = state["busy"] and fault != "pause_behind_taken" if application else (
                 fault == "pause_behind_refused" and state["sought"])
             if pending:
-                sys.stderr.write("runtime process pause failed: seek still pending\n")
-                sys.stderr.flush()
+                complain("runtime process pause failed: seek still pending")
             else:
                 state["paused"] = True
                 say("HSTREAM_PROCESS_PAUSE status=prepared generation=%s" % words[1])
@@ -397,7 +434,7 @@ def main():
                 state["look_first"] = False
                 serve_all()
             break
-        if state["total"] >= reads_first and not state["look_first"]:
+        if state["total"] >= reads_first and not state["look_first"] and fault != "out_of_step":
             serve_all()
             if state["look_first"]:
                 # A seek moved the run: it looks at the new place, and shows a pair of it, before it reads

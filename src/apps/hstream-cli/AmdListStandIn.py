@@ -23,7 +23,15 @@ LIST_STAND_IN is a JSON document:
                  them before its first pair)
     canvas       [width, height]: the stitched canvas, where it is not the one the game's saved calibration
                  names
+    input        a file: it keeps there what it found in its environment of a launch that is read in step,
+                 and every line of its input
     fault        the one thing it does wrong, or nothing (the names are the branches below)
+
+A launch that finds STAND_IN_READ_IN_STEP=1 in its environment is read in step (AmdPauseCommandCases.py, play):
+its input says how many of its lines its case has read (`#read N`), and the run stands behind each line it
+says until that line is read, so a command finds the run where the line that asked for it left it. With the
+fault `out_of_step` it takes no such word: it plays on, and its run is over before it takes a line of its
+input.
 
 A pair K has the time phase_ns + K periods. A run plays the pairs from the first one at or after its start,
 which its line names or a setting does (`playback.start_seconds`, by an option or by a settings overlay): a
@@ -90,14 +98,29 @@ SINKS = {
 ENCODERS_WIDEST = 8192
 
 
+IN_STEP = "STAND_IN_READ_IN_STEP"
+# Whether the launch is read in step, and the lines it has said.
+STEP = dict(on=False, said=0)
+
+
+def stand(text):
+    """In a launch that is read in step, the run stands behind what it has just said until its case has read
+    it, and has sent what it made the case send."""
+    STEP["said"] += text.count("\n") + 1
+    if STEP["on"]:
+        FEED.stand(STEP["said"])
+
+
 def say(text):
     sys.stdout.write(text + "\n")
     sys.stdout.flush()
+    stand(text)
 
 
 def complain(text):
     sys.stderr.write(text + "\n")
     sys.stderr.flush()
+    stand(text)
 
 
 def grouped(text):
@@ -143,10 +166,29 @@ def leave_a_process():
 
 
 class Input:
-    """The run's input, read where the run asks for it: its whole lines, and its end, once."""
+    """The run's input, read where the run asks for it: its whole lines, and its end, once. A line that says
+    how many of the run's lines its case has read (`#read N`, in a launch that is read in step) is no line of
+    the run's: its number is kept."""
 
     def __init__(self):
-        self.buffer, self.lines, self.ended, self.told = b"", [], False, False
+        self.buffer, self.lines, self.ended, self.told, self.read, self.kept = b"", [], False, False, 0, None
+
+    def fill(self):
+        """What has come is read: its whole lines are kept, and the input's end."""
+        chunk = os.read(0, 65536)
+        if not chunk:
+            self.ended = True
+            return
+        *whole, self.buffer = (self.buffer + chunk).split(b"\n")
+        for line in whole:
+            line = line.decode()
+            if self.kept:
+                with open(self.kept, "a") as kept:
+                    kept.write(line + "\n")
+            if line.startswith("#read "):
+                self.read = int(line.split()[1])
+            else:
+                self.lines.append(line)
 
     def take(self, wait):
         """A line that has ended; nothing where none has within `wait` seconds; None, once, at the input's
@@ -165,12 +207,17 @@ class Input:
             ready, _, _ = select.select([0], [], [], remaining)
             if not ready:
                 return ""
-            chunk = os.read(0, 65536)
-            if not chunk:
-                self.ended = True
-                continue
-            *whole, self.buffer = (self.buffer + chunk).split(b"\n")
-            self.lines += [line.decode() for line in whole]
+            self.fill()
+
+    def stand(self, said):
+        """Waits until the run's case has read `said` of its lines, or the input has ended; the lines that come
+        meanwhile are kept for the run."""
+        while self.read < said and not self.ended:
+            select.select([0], [], [])
+            self.fill()
+
+
+FEED = Input()
 
 
 class Cancelled(Exception):
@@ -280,6 +327,11 @@ def finalize(words):
 def program(words):
     told = json.loads(os.environ["LIST_STAND_IN"])
     fault, application = told.get("fault") or "", told["application"]
+    STEP["on"] = os.environ.get(IN_STEP) == "1" and fault != "out_of_step"
+    if told.get("input"):
+        FEED.kept = told["input"]
+        with open(FEED.kept, "a") as kept:
+            kept.write("%s=%s\n" % (IN_STEP, os.environ.get(IN_STEP, "")))
     game, start, limit, clip_end, sinks, options = None, None, None, None, "", {}
     while words:
         word = words.pop(0)
@@ -451,7 +503,7 @@ def program(words):
         gain = 1.0
     run = dict(pairs=0, levels=[], times=[], generation=0, paused=False, stopping=False, interrupted=False,
                terminated=False, progress=1, record=time.monotonic(), at_end=False, count=count)
-    feed = Input()
+    feed = FEED
 
     def interrupt(*_):
         run["stopping"] = run["interrupted"] = True
@@ -692,7 +744,11 @@ def program(words):
                 time.sleep(pace)
                 pair()
         while run["pairs"] < run["count"]:
-            serve(pace)
+            if fault == "out_of_step":
+                # It takes no word of how far it is read: it plays on, and takes no line while it has a pair.
+                time.sleep(pace)
+            else:
+                serve(pace)
             # A stop ends the run behind the pair it has, and a jump to the recording's end leaves no pair.
             if (run["stopping"] and fault != "stop_ignored") or run["pairs"] >= run["count"]:
                 break

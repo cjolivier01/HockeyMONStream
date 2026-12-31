@@ -6,6 +6,12 @@ AMD launcher, and for the one application in its own role. This holds the cases 
 plays and answers as each of the two does (AmdPreviewStandIn.py), which every case has to accept in both roles,
 and to the same program doing one thing wrong, which the case named beside each fault has to refuse, for the
 reason named.
+
+The stand-in plays a second of video in a few thousandths of a second where a device takes a second, so a
+launch whose commands follow one another's answers, and one whose keys have to fall between two ends, is read in
+step (AmdPauseCommandCases.py, play): the stand-in stands behind each line until its case has read it. Only a
+stand-in's launch is: the context this test makes says so, a program's does not, and rows below hold what each
+is sent.
 """
 
 import contextlib
@@ -91,12 +97,13 @@ def main():
         reads = module.Reads(canvas=lambda: CANVAS, camera=lambda: CAMERA, sound=lambda: (SAMPLE_RATE, Fraction(0)),
                              mapping=module.lifecycle().paced_mapping_log, packets=packets)
 
-        def play(case, application, fault=None, **more):
+        def play(case, application, fault=None, in_step=True, **more):
             count[0] += 1
             role = "one" if application else "launcher"
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), application, fault, **more)
+            # The launches a case allows it for are read in step; `in_step` False is a program's context.
             context = module.preview_context(cli, application, "twin", START, scratch / f"run-{count[0]}", rate=RATE,
-                                             patience=60, archive=archive, reads=reads)
+                                             patience=60, archive=archive, reads=reads, in_step=in_step)
             # The waits of the case that plays to the recording's end, short: the stand-in's recording ends
             # half a second on, and a run that has to be told to end is told after two seconds.
             context.pace = context.pace._replace(tail=0.5, end_wait=2.0)
@@ -155,6 +162,12 @@ def main():
                 ("ends_at_once", "key_pause_at_end", True, ("did not fall between two ends",)),
                 ("no_bin_lines", "key_pause_at_end", True, ("did not fall between two ends",)),
                 ("no_complete", "key_pause_at_end", False, ("the last record",)),
+                # A stand-in that takes no word of how far it is read, and plays on: both ends of a run that
+                # plays out have come before it takes a key, and a run that is sent the protocol is over
+                # before it takes a command.
+                ("out_of_step", "key_pause_at_end", True, ("did not fall between two ends",)),
+                ("out_of_step", "preview_protocol", False, (stopped,)),
+                ("out_of_step", "preview_protocol", True, (stopped,)),
                 # The selection's answers: an answer that comes before the one it follows, one that is
                 # missing, one under another request, and one too many.
                 ("ready_first", "preview_protocol", False, (stopped,)),
@@ -304,6 +317,38 @@ def main():
         for application in (False, True):
             refused("jump_forward", "desktop_seeks", application, "the jump back did not go back ten seconds",
                     pairs=4800)
+
+        # Only a stand-in's launch is read in step, and only where its case allows it. What a launch found in
+        # its environment and in its input, kept by the stand-in: a launch made with a program's context is
+        # sent no word of how far it is read; a stand-in's is, each command behind the word for the line
+        # before the one that asked for it; and a stand-in's launch of a case that does not allow it is played
+        # as a program's. The case's verdict is not asked here: a run that is not read in step can be over
+        # before its commands are in.
+        def heard(case, in_step):
+            kept = scratch / ("heard-%d" % count[0])
+            with contextlib.suppress(AssertionError), contextlib.redirect_stderr(io.StringIO()):
+                play(case, True, in_step=in_step, input=str(kept))
+            return kept.read_text().splitlines()
+
+        def marks(lines):
+            return [line for line in lines if line.startswith("#")]
+
+        in_step = module.commands().IN_STEP
+        plain = heard("preview_protocol", False)
+        expect(plain[:1] == [in_step + "="] and not marks(plain),
+               f"a launch made with a program's context is sent no word of how far it is read: {plain[:6]}")
+        marked = heard("preview_protocol", True)
+        expect(marked[:1] == [in_step + "=1"] and marks(marked) and all(
+            line.startswith("#read ") for line in marks(marked)),
+               f"a stand-in's launch that its case allows is read in step: {marked[:6]}")
+        first = "@set-preview-overlays 2 1 0 0"
+        at = marked.index(first) if first in marked else 0
+        expect(at > 1 and marked[at - 1].startswith("#read ") and marked[at + 1:at + 2] == [
+            "#read %d" % (int(marked[at - 1].split()[1]) + 1)],
+               f"a command is in before the run is told that the line which asked for it is read: {marked[:8]}")
+        other = heard("preview_start", True)
+        expect(other[:1] == [in_step + "="] and not marks(other),
+               f"a stand-in's launch of a case that does not allow it is not read in step: {other[:6]}")
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("preview_start", False, "a mute that reaches no branch, in a run that is not muted", "mute_no_branch")

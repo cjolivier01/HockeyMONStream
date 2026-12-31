@@ -4,6 +4,11 @@ AmdSeekCases.py is what says, on real hardware, what a Program launch does with 
 and for the one application in its own role. This holds the cases themselves: to a program that plays and
 answers as each of the two does (AmdSeekStandIn.py), which every case of a role has to accept, and to the same
 program doing one thing wrong, which the case named beside each fault has to refuse, for the reason named.
+
+The stand-in's run is a tenth of a second where a device's is seconds, so a launch whose command has to find
+the run where a line left it is read in step (AmdSeekCases.py, play): the stand-in stands behind each line
+until its case has read it. Only a stand-in's launch is: the context this test makes says so, a program's
+does not, and rows below hold what each is sent.
 """
 
 import contextlib
@@ -92,15 +97,16 @@ def main():
         programs.mkdir()
         count = [0]
 
-        def play(case, application, fault=None, patience=30, launcher=False, **more):
+        def play(case, application, fault=None, patience=30, launcher=False, in_step=True, **more):
             count[0] += 1
             role = "one" if application else "launcher"
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), application, fault, **more)
             # A launcher beside the one application: the stand-in in the launcher's role, with no fault.
             beside = program(programs, "beside-%d" % count[0], False) if launcher else None
+            # The launches a case allows it for are read in step; `in_step` False is a program's context.
             context = module.Context(cli, application, "twin", START, scratch / f"run-{count[0]}", rate=RATE,
                                      patience=patience, reads=module.Reads(telemetry, archive, board),
-                                     launcher=beside)
+                                     launcher=beside, in_step=in_step)
             module.play_case(context, case)
 
         def accepted(case, application, what, fault=None, **more):
@@ -182,6 +188,13 @@ def main():
                 ("refused_moves", "seek_recording", False, ("the runs of pairs",)),
                 ("refused_moves", "seek_recording", True, ("the runs of pairs",)),
                 ("refused_moves", "seek_archive", False, ("the runs of pairs",)),
+                # A stand-in that takes no word of how far it is read, and plays on: its run, and the stretch
+                # a seek is sent in, is over before the seek is in.
+                ("out_of_step", "seek_recording", False, (stopped,)),
+                ("out_of_step", "seek_recording", True, (stopped,)),
+                ("out_of_step", "seek_archive", True, (stopped,)),
+                ("out_of_step", "seek_discard", False, (stopped,)),
+                ("out_of_step", "seek_discard", True, (stopped,)),
                 ("paused_seek_taken", "seek_paused", False, (stopped,)),
                 ("paused_seek_taken", "seek_paused", True, (stopped,)),
                 ("paused_no_reason", "seek_paused", True, ("why a seek is refused while the process is paused",)),
@@ -293,6 +306,36 @@ def main():
         # left it: the case gives it its patience, here three seconds, and refuses it.
         refused("start_stands_still", "start_at_end", True, "no end", patience=3)
         refused("start_stands_still", "start_at_end", False, "no end", patience=3)
+
+        # Only a stand-in's launch is read in step, and only where its case allows it. What a launch found in
+        # its environment and in its input, kept by the stand-in: a launch made with a program's context is
+        # sent no word of how far it is read; a stand-in's is, and its seek finds the run at its second pair;
+        # and a stand-in's launch of a case that does not allow it is played as a program's. The case's
+        # verdict is not asked here: a run that is not read in step can be over before its seek is in.
+        def heard(case, in_step):
+            kept = scratch / ("heard-%d" % count[0])
+            with contextlib.suppress(AssertionError), contextlib.redirect_stderr(io.StringIO()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                play(case, True, in_step=in_step, input=str(kept))
+            return kept.read_text().splitlines()
+
+        def marks(lines):
+            return [line for line in lines if line.startswith("#")]
+
+        plain = heard("seek_recording", False)
+        expect(plain[:1] == [module.IN_STEP + "="] and not marks(plain),
+               f"a launch made with a program's context is sent no word of how far it is read: {plain[:6]}")
+        marked = heard("seek_recording", True)
+        expect(marked[:1] == [module.IN_STEP + "=1"] and marks(marked) and all(
+            line.startswith("#read ") for line in marks(marked)),
+               f"a stand-in's launch that its case allows is read in step: {marked[:6]}")
+        at = marked.index("@seek 50000000 1") if "@seek 50000000 1" in marked else 0
+        expect(at > 1 and marked[at - 1].startswith("#read ") and marked[at + 1:at + 2] == [
+            "#read %d" % (int(marked[at - 1].split()[1]) + 1)],
+               f"the seek is in before the run is told that the line which asked for it is read: {marked[:8]}")
+        other = heard("seek_stale", True)
+        expect(other[:1] == [module.IN_STEP + "="] and not marks(other),
+               f"a stand-in's launch of a case that does not allow it is not read in step: {other[:6]}")
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("seek_recording", False, "a clip's result, in a run with no clip", "no_clip_result")

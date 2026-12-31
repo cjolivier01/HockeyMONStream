@@ -5,6 +5,11 @@ clipped and told what to write: for the AMD launcher, and for the one applicatio
 the cases themselves: to a program that plays and answers as each of the two does (AmdListStandIn.py), which
 every case has to accept in both roles, and to the same program doing one thing wrong, which the case named
 beside each fault has to refuse, for the reason named.
+
+The stand-in's run is a fraction of a second where a device's is seconds, so the launch whose commands follow
+one another's answers is read in step (AmdPauseCommandCases.py, play): the stand-in stands behind each line
+until its case has read it. Only a stand-in's launch is: the context this test makes says so, a program's does
+not, and rows below hold what each is sent.
 """
 
 import contextlib
@@ -110,7 +115,7 @@ def main():
         programs.mkdir()
         count = [0]
 
-        def play(case, application, fault=None, finalizer_fault=None, **more):
+        def play(case, application, fault=None, finalizer_fault=None, in_step=True, **more):
             count[0] += 1
             role = "one" if application else "launcher"
             tag = "%s-%s-%d" % (role, fault or finalizer_fault or "plays", count[0])
@@ -120,7 +125,9 @@ def main():
             context = module.Context(
                 program(programs, tag, application, fault, **more), application, "twin", START,
                 scratch / ("run-%d" % count[0]), rate=RATE, pace=pace, reads=reads,
-                finalizer=program(programs, tag + "-finalizer", application, finalizer_fault, finalizer=True))
+                finalizer=program(programs, tag + "-finalizer", application, finalizer_fault, finalizer=True),
+                # The launches a case allows it for are read in step; `in_step` False is a program's context.
+                in_step=in_step)
             module.play_case(context, case)
 
         def accepted(case, application, what, fault=None, **more):
@@ -338,6 +345,10 @@ def main():
                 ("pause_shortens", "archive_controls", False, ("the archive's length",)),
                 ("one_more", "archive_controls", False, ("the bounded run's pairs",)),
                 ("launcher_lock", "archive_controls", False, (destination,)),
+                # A stand-in that takes no word of how far it is read, and plays on: its run is over before
+                # the first of the commands is in.
+                ("out_of_step", "archive_controls", False, (stopped,)),
+                ("out_of_step", "archive_controls", True, (stopped,)),
                 # The recording's end, and an archive without sound.
                 ("ends_early", "source_eos", False, (to_the_end,)),
                 ("ends_early", "source_eos", True, (to_the_end,)),
@@ -421,6 +432,38 @@ def main():
         # A game whose stitched canvas has Program's shape: its stitched archive is no wider for its height
         # than Program is, and the case says that it cannot tell the two apart.
         refused(None, "stitched", False, "the stitched archive has Program's shape", canvas=[7680, 4320])
+
+        # Only a stand-in's launch is read in step, and only where its case allows it. What a launch found in
+        # its environment and in its input, kept by the stand-in: a launch made with a program's context is
+        # sent no word of how far it is read; a stand-in's is, each command behind the word for the line
+        # before the one that asked for it; and a stand-in's launch of a case that does not allow it is played
+        # as a program's. The case's verdict is not asked here: a run that is not read in step can be over
+        # before its commands are in.
+        def heard(case, in_step):
+            kept = scratch / ("heard-%d" % count[0])
+            with contextlib.suppress(AssertionError), contextlib.redirect_stderr(io.StringIO()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                play(case, True, in_step=in_step, input=str(kept))
+            return kept.read_text().splitlines()
+
+        def marks(lines):
+            return [line for line in lines if line.startswith("#")]
+
+        in_step = module.launches().IN_STEP
+        plain = heard("archive_controls", False)
+        expect(plain[:1] == [in_step + "="] and not marks(plain),
+               f"a launch made with a program's context is sent no word of how far it is read: {plain[:6]}")
+        marked = heard("archive_controls", True)
+        expect(marked[:1] == [in_step + "=1"] and marks(marked) and all(
+            line.startswith("#read ") for line in marks(marked)),
+               f"a stand-in's launch that its case allows is read in step: {marked[:6]}")
+        at = marked.index("@seek 0 1") if "@seek 0 1" in marked else 0
+        expect(at > 1 and marked[at - 1].startswith("#read ") and marked[at + 1:at + 2] == [
+            "#read %d" % (int(marked[at - 1].split()[1]) + 1)],
+               f"the seek is in before the run is told that the line which asked for it is read: {marked[:8]}")
+        other = heard("quit_one", True)
+        expect(other[:1] == [in_step + "="] and not marks(other),
+               f"a stand-in's launch of a case that does not allow it is not read in step: {other[:6]}")
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("limit_one", False, "a clip's reason, in a run with no clip", "clip_reason")

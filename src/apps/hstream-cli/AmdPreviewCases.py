@@ -326,6 +326,9 @@ def protocol_case(context, name):
     plays no sound, starts on Stitched with the three layers, so that Program keeps the pace without being
     shown, and takes the other case's steps from Program's first picture on; over its pairs it never plays
     more video than the time that passed.
+
+    A stand-in's launch of `preview_protocol` is read in step (AmdPauseCommandCases.py, play): its run stands
+    behind each answer until the next command is in, so it does not reach its limit before the steps' last.
     """
     base, harness, said, reads = commands(), lifecycle(), context.preview, context.reads
     case = base.Case(context, name)
@@ -432,7 +435,7 @@ def protocol_case(context, name):
                 script.steps, env=preview_environment(case, {"HSTREAM_UI_PREVIEW_OVERLAYS": "players,play,rink"}))
         else:
             run = case.launch(case.line("RENDER", *words, "--ui-preview-active=program", SOUND), script.steps,
-                              env=preview_environment(case))
+                              env=preview_environment(case), in_step=True)
         stretches = held(case, run, len(script.steps), timelines=2)
         # Every answer about a channel, in the order the run gave them, is one the steps waited for, and no
         # other: the channel, what it answered, and the request it answered under.
@@ -689,6 +692,9 @@ def key_pause_at_end_case(context, name):
     for its bin to forget an end between two is played again, `tries` times in all, and one of them has to
     have them there. The launcher has no such keys: it is given them at its last pair, says of each one it
     still reads that it has no such command, and ends as it does without them.
+
+    A stand-in's launch is read in step (AmdPauseCommandCases.py, play): its two ends stand apart until the
+    key that the first of them is answered with is in.
     """
     base = commands()
     case, pace = base.Case(context, name), context.pace
@@ -705,7 +711,7 @@ def key_pause_at_end_case(context, name):
             else:
                 steps = [(base.last_pair(end, context.period), "p"), (base.After(pace.key_quiet), "r")]
             run = case.launch(case.line("RENDER,FAKE", *preview_words(), SOUND, start=start), steps,
-                              env=preview_environment(case, base.BIN_LOG if application else None))
+                              env=preview_environment(case, base.BIN_LOG if application else None), in_step=True)
             runs.append(run)
             text = base.text_of(run)
             assert not application or len(run.taken) < 3, (
@@ -1465,12 +1471,14 @@ def play_case(context, name):
         raise AssertionError(("preview", "no such case", name))
 
 
-def preview_context(cli, application, game, start, directory, rate=None, patience=600, archive=None, reads=None):
+def preview_context(cli, application, game, start, directory, rate=None, patience=600, archive=None, reads=None,
+                    in_step=False):
     """What the cases are played with: the pause and command cases' context, with what each program says
-    about a preview and how a game and a run's leavings are read."""
+    about a preview and how a game and a run's leavings are read. `in_step` is a stand-in's test's: its
+    launches may be read in step (AmdPauseCommandCases.py, play)."""
     base, harness = commands(), lifecycle()
     context = base.Context(cli, application, game, start, directory, rate=rate,
-                           pace=base.PACE._replace(patience=patience), archive=archive)
+                           pace=base.PACE._replace(patience=patience), archive=archive, in_step=in_step)
     context.preview = ANSWERS[context.role]
     context.reads = reads or Reads(
         canvas=lambda: harness.saved_canvas(game), camera=lambda: harness.camera_picture(game, "left"),
