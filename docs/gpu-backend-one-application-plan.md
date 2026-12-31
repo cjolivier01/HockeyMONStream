@@ -31635,17 +31635,17 @@ one caller asks it only of a launch that calibrates. The other 6, four of
 the question itself and the two of its call, fail `amd_playing_sides_test`.
 None survives and none fails to build.
 
-**Measure.** The branch holds master `281517dae`, merged by hand in two
-steps, `8dd328edc` and `7b12e75f0` (below); the device runs were made over
-master `576b9d4c3`. Nine commits change sources and tests: `cecdd1bf7` adds `PromptLaunch.*` and its test,
+**Measure.** The branch holds master `eb73f9e74`, merged by hand in three
+steps, `8dd328edc`, `7b12e75f0` and `56a1c9a31` (below); the device runs
+were made over master `576b9d4c3`. Nine commits change sources and tests: `cecdd1bf7` adds `PromptLaunch.*` and its test,
 `79a810065` the two tools, `30a985b90` the start-up's one call and the rows
 of the three tests that held unit 30a's refusal; `efe2fecb4`, `94dfe974d`,
 `a153dcfd7`, `bb5c4c171`, `2b81c1219` and `56228e32d` are the cases, their
 stand-in and their twin, and the last three of them change the cases' file
 and the stand-in's alone. The device runs are of `56228e32d`. `d1eb6d801`
 changes what the start-up asks before the claim, rows, the twin and comments
-(below), `8dd328edc` and `7b12e75f0` are the merges of master, and the
-other commits after `56228e32d` change documents.
+(below), `8dd328edc`, `7b12e75f0` and `56a1c9a31` are the merges of master,
+and the other commits after `56228e32d` change documents.
 
 On the Radeon 780M the cases were played by role in one turn at the card, at
 `56228e32d`, the launcher first: the launcher's twelve (31 launches) and the
@@ -31690,8 +31690,9 @@ place: 13 files at each, the same bytes at both.
 Master's merge. `8dd328edc` merges master `56c6faf8f`, which holds unit 31f,
 the player scan, by hand. Three files met in the same lines. The package's
 build file: both sides add a header to the sides' list and a block of rules
-at the file's end; master's three headers and the scan's rules stand first,
-then this unit's header and its block. `AGENTS.md`: both add a sentence
+at the file's end; in the list this unit's header stands before master's
+three, and at the end master's block of the scan's rules stands before this
+unit's. `AGENTS.md`: both add a sentence
 behind the calibration's cases in the paragraph of the one application; both
 are kept, the prompts' first. `docs/amd-gpu.md`: the list of what is refused
 before the claim, where this unit's sentence on a prompt stands with
@@ -31715,28 +31716,45 @@ cases stands first and this unit's after it, and `AGENTS.md`'s paragraph of
 the one application, where master's sentence on those cases and this unit's
 on the prompts are both kept. `docs/amd-gpu.md` and this document merged by
 lines. No test of a program's source ran again for it; the target kinds and
-the two portable tests under a CUDA build did (below).
+the two portable tests under a CUDA build did.
+
+`56a1c9a31` merges master `eb73f9e74`, which holds unit 24b, the chapters'
+lengths read ahead, and changes a source of the program: in `Sources.cpp` a
+launch that makes sources begins one thread that asks the chapters' lengths.
+One file met in the same lines, `AGENTS.md`: the sentence that counts this
+document's entries gains a unit on each side and keeps both, and master's
+sentence on the lengths asked ahead stands in the paragraph of the one
+application beside this unit's on the prompts. The build file, this document
+and `PlayingSidesTest.cpp` merged by lines: master's header and its rule
+stand before the scan's block, and this unit's block stays at the file's
+end. On that tree, under ROCm on the Radeon RX 9060 XT's host, each test
+inside a container with no GPU in reach: `amd_prompt_launch_test` 257
+checks, `amd_calibration_launch_test` 3495, `amd_playing_sides_test` 5000
+and `one_application_launch_test` 856 launches, 0 failed each. The
+launcher's pair at master `eb73f9e74` and at `56a1c9a31`, built in one
+place: 13 files at each, the same bytes at both, and the two programs the
+bytes they were at the two pairs before it on that host.
 
 x86-64 and the Jetson: nothing was built for either, because no file that a
 CUDA rule compiles changes. The build file gains rules, which a CUDA build
-loads, so the target kinds were checked once under each backend at
-`7b12e75f0`: under ROCm 1578 rules, of which a ROCm build has 1217 and
-leaves out 361 as NVIDIA-only and none by a constraint of its own, 0
-problems; under CUDA 1578 rules, of which a CUDA build has 1311 and leaves
-out 266 as AMD-only and 1 by a constraint of its own, 0 problems. The unit
-adds one portable test, `amd_prompt_case_test`, and changes the cases' file
-of another, `amd_calibration_case_test`, by a comment and a sentence: both
-were run once by the build tool under a CUDA build (102 and 127 cases
-played, 0 failed) and once on the Jetson by the system's Python, in a
-container, with no build and no display (the same counts; the board's kernel
-has no children file under `/proc`, and its scratch gives a lease): by the
-build tool at `d1eb6d801` and after each merge, on the Jetson at `d1eb6d801`
-and at `8dd328edc`, with the same counts each time. No pair by hash was made
-under CUDA: no rule that existed changes, and no source a CUDA rule
-compiles. The package's manual graph tests (`amd_*_graph_test`) were not
-run: they link the sides' library, of which the unit changes
-`PromptLaunch.*`, `CalibrationLaunch.*` and a comment of `Startup.cpp`, the
-start-up's questions, which no graph test asks.
+loads, so the target kinds were checked under each backend after the second
+merge and after the third. At `56a1c9a31`: under ROCm 1579 rules, of which a
+ROCm build has 1218 and leaves out 361 as NVIDIA-only and none by a
+constraint of its own, 0 problems; under CUDA 1579 rules, of which a CUDA
+build has 1311 and leaves out 267 as AMD-only and 1 by a constraint of its
+own, 0 problems. The unit adds one portable test, `amd_prompt_case_test`,
+and changes the cases' file of another, `amd_calibration_case_test`, by a
+comment and a sentence: both were run once by the build tool under a CUDA
+build (102 and 127 cases played, 0 failed) and once on the Jetson by the
+system's Python, in a container, with no build and no display (the same
+counts; the board's kernel has no children file under `/proc`, and its
+scratch gives a lease): by the build tool at `d1eb6d801` and after each
+merge, on the Jetson at `d1eb6d801` and at `8dd328edc`, with the same counts
+each time. No pair by hash was made under CUDA: no rule that existed
+changes, and no source a CUDA rule compiles. The package's manual graph
+tests (`amd_*_graph_test`) were not run: they link the sides' library, of
+which the unit changes `PromptLaunch.*`, `CalibrationLaunch.*` and a comment
+of `Startup.cpp`, the start-up's questions, which no graph test asks.
 
 **The timeline.** `scripts/calibration_timeline.py` read one line by both
 programs from the logs of the cases already played, each line of a launch's
