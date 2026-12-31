@@ -484,6 +484,12 @@ def output(path):
     return "--options=video_out.output_video_path=" + str(path)
 
 
+def archives_under(directory):
+    """The video files a launch wrote below the directory its output goes to."""
+    return sorted(path for path in Path(directory).rglob("*")
+                  if path.suffix.lower() in (".mp4", ".mkv") and path.is_file() and not path.is_symlink())
+
+
 def canvas_of(state):
     """The stitched canvas of a game's saved calibration, as its provenance names it."""
     named = dict(line.split("=", 1) for line in (state / "stitching_canvas_provenance").read_text().splitlines()
@@ -1571,7 +1577,10 @@ def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=
     the restart's record. No pair is completed before the page, the last record counts the pairs, and the
     corners saved are the ones chosen. Under a preview the launch's `channel` says its first picture once,
     behind the page's answer, and no channel fails: a graph that is retired for its calibration shows none.
-    With an `archive` the file holds a picture for each pair and is whole: a retired graph writes none.
+    With `archive`, the directory the launch writes its output under, one video file is written there, which
+    holds a picture for each pair and is whole: a retired graph writes none. A line that calibrates names
+    no file for its archive: the application opens such a line the settings of the calibration's table
+    alone, and the archive's path is none of them.
     """
     context, name = case.context, case.name
     acknowledged = []
@@ -1625,10 +1634,11 @@ def asked_behind(case, what, chosen, line, stages, remade=(), env=None, channel=
             name, what, "a channel failed", text[-3000:])
     if archive:
         reads = context.reads
-        assert archive.exists(), (name, what, "no archive", text[-2000:])
-        frames = reads.frames(archive)
+        written = archives_under(archive)
+        assert len(written) == 1, (name, what, "the archives written", [str(path) for path in written], text[-2000:])
+        frames = reads.frames(written[0])
         assert frames == pairs, (name, what, "the archive's pictures and the run's pairs", frames, pairs)
-        reads.whole(archive, frames)
+        reads.whole(written[0], frames)
     return run, pairs
 
 
@@ -1735,24 +1745,32 @@ def under_outputs_case(context, name):
     second graph's alone.
 
     Each launch asks once, behind the restart's record, and its channel says its first picture once, behind
-    the page's answer. Beside an archive each launch names a file of its own, which holds a picture for each
-    pair the run said; and the completion's archive shows the chosen board on every picture: it is compared,
-    in the places a board can be drawn in, with two archives of the same pairs, one with the board at the
-    corners the game then has and one with no board. A launch that calibrated first does not frame as one
-    that only plays (the launcher's last records say other track observations), so each of the two is
-    launched as the completion was, with a completion asked, and asks nobody.
+    the page's answer. Beside an archive each launch writes one file, below a directory of its own, which
+    holds a picture for each pair the run said; and the completion's archive shows the chosen board on every
+    picture: it is compared, in the places a board can be drawn in, with two archives of the same pairs, one
+    with the board at the corners the game then has and one with no board. Each of the two is launched as
+    the completion was, with a completion asked, and asks nobody. The launcher has two graphs: it plays a
+    launch without corners on its shared graph, whose cropper asks, and one with corners or without a board
+    on its default runner, which tracks otherwise (its last record says other track observations) and draws
+    a board of another size. So the launcher is asked for its shared graph by name for the two, as it is
+    for every launch of the cases that plays; the application has the one graph and is asked nothing.
     """
     sinks, reads = UNDER[name], context.reads
     archived = "ENCODE_FILE" in sinks
     remade = context.answers["remade"]
     found = {}
 
+    def beneath(case, tag, env=None):
+        # A launch's output goes below a directory of its own, where its archive is the one video file.
+        work = case.directory / "output" / tag
+        return work, case.preview_environment(dict(env or {}, HM_OUTPUT_WORK_DIR=str(work)))
+
     def launch(case, tag, what, chosen, stages, made, *more, env=None):
-        path = case.directory / (tag + ".mp4") if archived else None
-        line = case.calibrating(*WINDOWS, UNHEARD, *more, *([output(path)] if archived else []), sinks=sinks)
-        _, found[tag] = asked_behind(case, what, chosen, line, stages, made, env=case.preview_environment(env),
-                                     channel="program", archive=path)
-        return path
+        work, environment = beneath(case, tag, env)
+        line = case.calibrating(*WINDOWS, UNHEARD, *more, sinks=sinks)
+        _, found[tag] = asked_behind(case, what, chosen, line, stages, made, env=environment,
+                                     channel="program", archive=work if archived else None)
+        return archives_under(work)[0] if archived else None
 
     first = Case(context, name, bare=True)
     launch(first, "passes", "a new game, by passes", SMALL, SOLVE + [MASK], [])
@@ -1764,13 +1782,14 @@ def under_outputs_case(context, name):
     assert first.generation() == generation, (name, "a completion asked changed the stitched output")
     if archived:
         def reference(tag, scoreboard):
-            path = first.directory / (tag + ".mp4")
-            line = first.calibrating(*WINDOWS, UNHEARD, output(path), sinks=sinks, scoreboard=scoreboard)
-            run = first.launch(line, env=first.preview_environment(COMPLETION), runner=False)
+            work, environment = beneath(first, tag, COMPLETION)
+            line = first.calibrating(*WINDOWS, UNHEARD, sinks=sinks, scoreboard=scoreboard)
+            run = first.launch(line, env=environment)
             first.ended(run, 0)
             first.no_page(run, "a completion asked of a game with corners")
-            assert path.exists(), (name, tag, "no archive", text_of(run)[-2000:])
-            return path
+            written = archives_under(work)
+            assert len(written) == 1, (name, tag, "the archives written", text_of(run)[-2000:])
+            return written[0]
 
         states = reads.shown(marked, {"none": reference("off", "0"), "chosen": reference("chosen", "1")})
         assert states == ["chosen"] * found["completion"], (name, "the board behind a calibration", states)

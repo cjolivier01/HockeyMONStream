@@ -297,6 +297,7 @@ def main():
                 ("page_twice", "calibration_preview_archive", False, ("the pages announced",)),
                 ("retiring_archived", "calibration_preview_archive", True,
                  ("the archive's pictures and the run's pairs",)),
+                ("runner_unheard", "calibration_preview_archive", False, ("the board behind a calibration",)),
                 ("no_board", "calibration_preview_archive", False, ("the board behind a calibration",)),
                 ("no_board", "calibration_preview_archive", True, ("the board behind a calibration",)),
                 ("completion_ignored", "calibration_preview_archive", True, ("the restart was not acknowledged",)),

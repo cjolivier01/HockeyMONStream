@@ -12,7 +12,10 @@ What it holds of a game is what the cases read of one: the saved corners, which 
 game does; the stitched output's name; the stitched snapshot, which it serves on the selector's page; and
 the frame of the rink mask. The page is a real one, served over HTTP on the loopback address, with the
 selector's four requests. An archive is a text: for each picture which board it shows, whether the
-generated graphic's panel stands beside it, and whether anything is drawn elsewhere. The picture a paused
+generated graphic's panel stands beside it, and whether anything is drawn elsewhere. The launcher has two
+graphs and draws a board of another size on each: it plays Program on its shared graph where the launch asks
+for that graph by name (HSTREAM_AMD_PROGRAM_RUNNER=streaming) or needs the selector, and on its default
+runner otherwise, and an archive says which graph's board a picture shows. The picture a paused
 run keeps is a description and its grey levels, one byte a pixel.
 
 No GPU, no recording and no backend: amd_scoreboard_case_test starts it.
@@ -192,6 +195,7 @@ class Run:
         self.requested = 0
         self.page = self.blocked = self.late_capture = None
         self.restart_owed = self.ready_said = self.layout_said = self.editor = self.calibrating = False
+        self.default_runner = False
         self.times, self.pictures, self.readings, self.due = [], [], [], None
 
     # The launch's settings: an option, then the overlay, then the game's own.
@@ -609,8 +613,10 @@ class Run:
         corners = self.corners()
         drawn = self.shows() and corners not in (None, ZEROS) and self.fault != "no_board"
         display = self.setting("rink.scoreboard.display") or "real"
+        # The launcher's default runner draws a board of its own size: no picture of the shared graph's.
+        graph = "default runner:" if self.default_runner else ""
         self.pictures.append(dict(
-            board="%s@%s" % (json.dumps(corners), self.position) if drawn else None,
+            board="%s%s@%s" % (graph, json.dumps(corners), self.position) if drawn else None,
             panel=drawn and display in ("both", "generated") and self.fault != "no_panel",
             stray=self.fault == "board_elsewhere"))
         if "RENDER" in self.sinks and not self.ready_said:
@@ -683,6 +689,12 @@ class Run:
         if self.fault == "error_line":
             say("ERROR from element multi_src_bin: stand-in\n")
         self.calibrate()
+        # The launcher's two graphs, chosen once the game is calibrated: the shared graph where the launch
+        # asks for it by name or draws or reads a board without corners, which only that graph's cropper can
+        # ask for; its default runner otherwise. The application has the one graph.
+        named = self.environment.get("HSTREAM_AMD_PROGRAM_RUNNER") == "streaming" and self.fault != "runner_unheard"
+        self.default_runner = (not self.application and not self.panorama and not named and
+                               not (in_use and self.corners() is None))
         self.first = int(Fraction(self.start) * 10**9) + self.told.get("phase_ns", 0)
         pairs = None if self.limit is None else math.ceil(self.limit * self.rate)
         # A short run takes longer a pair, so that a case can talk to it before it has ended.
