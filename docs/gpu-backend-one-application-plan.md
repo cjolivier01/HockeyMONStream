@@ -33336,14 +33336,14 @@ no line of the desktop's sources. Two build files that a CUDA build reads
 change: the desktop's, by three names in its `exports_files` list, and the
 package's, by the header in the sides' list and by five rules, of which two
 are portable Python tests (the statements' test and the cases' twin). So a
-CUDA build read both, on x86-64, at `afbbfcbf1`: the target kinds under
-CUDA exit 0 (1,580 rules, of which a CUDA build has 1,312 and leaves out
-267 as AMD-only and one by a constraint of its own), and the two portable
-tests pass by the build tool under the CUDA build
-(`logs/monster-tests-m8.txt`). On the Jetson the two pass by `python3` at
+CUDA build read both, on x86-64, at the merged sources (below): the target
+kinds under CUDA exit 0 (1,585 rules, of which a CUDA build has 1,313 and
+leaves out 271 as AMD-only and one by a constraint of its own), and the two
+portable tests pass by the build tool under the CUDA build
+(`logs/monster-tests-c1.txt`). On the Jetson the two pass by `python3` at
 the same files, with no build and no display
-(`logs/jetson-portable-rehearsal-h8.txt`); for the rest the Jetson counts
-by a sentence: an entry of `exports_files` changes no rule's attribute, the
+(`logs/jetson-portable-c1.txt`); for the rest the Jetson counts by a
+sentence: an entry of `exports_files` changes no rule's attribute, the
 header joins a list that only AMD-only rules take, and the other three
 rules are AMD-only. A pair by hash was not owed, since no rule, source or
 script that a CUDA rule built or ran before changes; it was made once all
@@ -33361,9 +33361,10 @@ file, and the documents.
 
 **The launcher keeps its bytes.** The launcher links none of the sides and
 reads none of the unit's files. Under ROCm its two programs and the eight
-objects of its own sources are the same bytes at `576b9d4c3` and at
-`b6cca32ae` (`logs/ripper-launcher-pair-h4.txt`). The kinds under ROCm exit
-0 (`logs/kinds-ripper-rocm-h4.log`).
+objects of its own sources are the same bytes at master's sources
+(`a647d1f49`) and at the merged ones (`logs/ripper-launcher-pair-t1.txt`).
+The kinds under ROCm exit 0 at the merged sources
+(`logs/kinds-ripper-rocm-t1.log`).
 
 **What was so.** The main window writes one line for every Play
 (`HStreamWindow::pipelineArguments`) and gives its runner an environment
@@ -33732,20 +33733,35 @@ chapters of eight and ten bits made for the test; eight bits by the line's
 word on each kind of game; a saved value that is no mode; the line's
 question; and the configurator's 21 statements);
 `amd_window_line_statements_test` (920 checks); rows of
-`amd_program_launch_test`, `amd_calibration_launch_test`,
-`amd_playing_sides_test` (5,021 checks: both keys through the start-up on
+`amd_program_launch_test` (954 checks), `amd_calibration_launch_test`
+(4,418), `amd_playing_sides_test` (5,356: both keys through the start-up on
 both lines and on a scan's, opened and refused, together, and on a forced
 calibration; eight bits by the line's word on each; Program into its
 archive and the stitched one at eight bits, in the sinks' words; the
-stitcher's precision in another spelling) and
-`one_application_launch_test` (launches of the built programs: another
-method and a precision that names no mode, refused on both lines); and the
-twin (93 cases). The four counts are of `afbbfcbf1`, each test by hand in a
-container that reaches no GPU (`logs/tests-ripper-answer-a1.log`). The
-whole package's set, every test rule of `//src/apps/hstream-cli` that is
-not manual and not NVIDIA's, ran once before the review's first round, at
-`b6cca32ae`: 93 rules, every one passes; one run of
-`amd_rest_preview_case_test` is not counted (`logs/ripper-set-h4.txt`).
+stitcher's precision in another spelling; the stitching benchmark's line,
+refused for either key) and `one_application_launch_test` (856 launches
+of the built programs: another method and a precision that names no mode,
+refused on both lines); and the twin (93 cases). Each count is the last
+line its test printed in the set below, in that test's own log
+(`logs/tests-ripper-linked-m9-TEST.log`).
+
+The set, at the merged sources: the test rules of `//src/apps/hstream-cli`
+that are not manual and not NVIDIA's and that link what the unit changes,
+which is every such rule the build tool's query finds to depend on a file
+of the package the unit changes, and the unit's own; each by hand, as the
+build tool starts it, in a container that reaches no GPU: 52 rules, every
+one passes (`logs/ripper-linked-m9.txt`; the list is beside it). The whole
+package's set, every test rule of the package that is not manual and not
+NVIDIA's, ran once before the review's first round, at `b6cca32ae`: 93
+rules, every one passes; one run of `amd_rest_preview_case_test` is not
+counted (`logs/ripper-set-h4.txt`).
+
+"The merged sources" are the tree
+`2c3e4fd763317ebcb666e6b2a8a03480225eb2e6`, on which the set, the kinds
+under CUDA and the portable tests were checked. It differs in documents
+alone (`AGENTS.md` and files under `docs/`) from the tree of `b01cf625d`,
+the unit merged with master `a647d1f49`, at which the launcher's files and
+the kinds under ROCm were checked.
 
 **Single edits.** Eighty-three, made by hand: sixty-eight of the unit as
 it was first built, and fifteen of what the review's first round changed.
