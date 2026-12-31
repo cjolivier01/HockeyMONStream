@@ -595,13 +595,14 @@ hand.
   refused by name before the claim. That is not yet the window's whole
   line: the start-up still refuses a launch with the scoreboard layout's
   variable, which the window sets for every Play
-  ([unit 30d](#unit-30d-the-scoreboards-selection)), and `--show`, which
-  stands on every line with a preview (unit 30e). The cases play the
-  window's line of a calibrated game less those: Program with each export
-  on or off, under the window's previews or without, and the stitched
-  playback. A list of the window's words, keys and variables is held to
-  the desktop's sources by a test, in the places it reads, and the cases
-  write their lines from it. It is no cut and has no seam.
+  ([unit 30d](#unit-30d-the-scoreboards-selection)). The cases play the
+  window's line of a calibrated game less that variable and less three
+  words that units 30e and 30b open, `--show`, the stitched group's show
+  key and the stitched line's reference: Program with each export on or
+  off, under the window's previews or without, and the stitched playback.
+  A list of the window's words, keys and variables is held to the
+  desktop's sources by a test, in the places it reads, and the cases write
+  their lines from it. It is no cut and has no seam.
 
 - **Unit 30i** ([the desktop's line that
   calibrates](#unit-30i-the-desktops-line-that-calibrates)) is not built.
@@ -33307,11 +33308,12 @@ Built. It is not one of the plan's 34 units: its row in [the
 order](#the-order) was added on December 30, 2026, when a reading of what
 the desktop sends found that no line of its main window was a line of the
 one application. What the unit opens is two settings of the calibration,
-which the window names on every line it writes. With them the start-up
-plays the main window's line of a calibrated game less two things other
-units still refuse of it, the scoreboard layout's variable and `--show`:
-Program with each export on or off, under the window's previews or
-without, at normal speed or not, and the stitched playback of Stitching
+which the window names on every line it writes. With them, and with what
+[unit 30e](#unit-30e-the-solves-stitching-experiments-asks-for) opens of
+`--show`, the start-up plays the main window's line of a calibrated game
+less one thing another unit still refuses of it, the scoreboard layout's
+variable: Program with each export on or off, under the window's previews
+or without, at normal speed or not, and the stitched playback of Stitching
 Calibration mode. A line the start-up sees calibrate is not this unit's:
 it names neither. It is no cut and has no seam. Files, all of
 `src/apps/hstream-cli` but one statement: `amd_sides/WindowLine.h` and
@@ -33372,8 +33374,9 @@ objects of its own sources are the same bytes at `576b9d4c3` and at
 from, and no table opened either. The window's line as it writes it was
 refused sooner still, as a launch: for the scoreboard layout's variable,
 which the window sets for every Play, and for `--show` on every line with
-a preview, which are two other units'. With those taken off, the start-up
-refused the line by the first of the two keys (`CalibratingLineNamesMore`),
+a preview, which two other units open (30d, 30e). With those taken off,
+the start-up refused the line by the first of the two keys
+(`CalibratingLineNamesMore`),
 before the game was claimed. The desktop starts the build's `hstream-cli`,
 which is the launcher until [the cutover](#unit-32-cutover), so no user met
 that; at the cutover every Play would have.
@@ -33482,7 +33485,10 @@ launch the start-up sees play, right behind `CalibratingLaunchNotOpened`,
 and each reading asks only where the launch's own leaves name its key. A
 player scan's line is such a launch
 ([unit 31f](#unit-31f-the-player-scan)): it names what a line that plays
-may, so the two keys are held on it as on any. The two keys are lines of
+may, so the two keys are held on it as on any. The stitching benchmark's
+line is refused for either before this question, by the benchmark's own
+rule ([unit 30e](#unit-30e-the-solves-stitching-experiments-asks-for)):
+the benchmark varies neither. The two keys are lines of
 `kOpenPlaybackSettings`, each with its reason there.
 
 **The list.** `amd_sides/WindowLine.py` is the window's line as data: the
@@ -33562,23 +33568,28 @@ application's. The statements' test holds that `startPipeline` has the
 three statements once; a launch under the guard, with the desktop itself,
 is [unit 32](#unit-32-cutover)'s.
 
-**What stays refused, and whose.** `--show`, which the window writes on
-every line with a preview, and `pipeline.hmstitcher.show=0` of the stitched
-preview's constant group: unit 30e's. `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`,
+**What stays refused, and whose.** `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`,
 which the window sets for every native Play, and a scoreboard in use:
 [unit 30d](#unit-30d-the-scoreboards-selection)'s. A rotation:
 [unit 30c](#unit-30c-a-turned-output)'s. `--show-scaled`, the window's
 word where it embeds no preview in Stitching Calibration mode: a later
-unit's. On the stitched line the reference's word
-(`--stitch-frame-time`), which the window writes for every game whose
-reference is not the baseline's, is refused under the stitched monitor
-until [unit 30b](#unit-30b-calibration-under-the-desktop). Every line the
-start-up sees calibrate, with the calibration's options, variables and the
-two keys on it, is the second half of this row's work, a unit of its own
-(30i). Until those units are on master the cases write a line without
-`--show`, without that one key of the group, with the layout's variable
-unset, and the stitched line without the reference's word; the launch's
-reference is then the game's own, the same time.
+unit's. Every line the start-up sees calibrate, with the calibration's
+options, variables and the two keys on it, is the second half of this
+row's work, a unit of its own
+([30i](#unit-30i-the-desktops-line-that-calibrates)).
+
+*What the cases' lines leave out.* Four things the window writes. Three
+are open: `--show`, which the window writes on every line with a preview,
+and `pipeline.hmstitcher.show=0` of the stitched preview's constant group,
+by [unit 30e](#unit-30e-the-solves-stitching-experiments-asks-for); and on
+the stitched line the reference's word (`--stitch-frame-time`), which the
+window writes for every game whose reference is not the baseline's, under
+the stitched monitor by
+[unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires). The fourth
+is the layout's variable. The cases were played without the three words
+and with the variable unset; the stitched launch's reference is then the
+game's own, the same time. The window's line with every word it writes is
+a change of its own, once the layout's variable is open.
 
 *The crop's variable.* The baseline has the crop's review on, so the window
 sets `HSTREAM_PROJECTION_CROP_FLOW=1` on every line. The start-up asks a
@@ -33808,7 +33819,7 @@ read.
   window's working directory.
 - *The whole literal line.* `--show`, the group's one key of the
   calibration, the layout's variable and, on the stitched line, the
-  reference's word are left out until their units are on master.
+  reference's word are left out of the cases' lines (above).
 - *A control at another value.* Every control but the three the cases move
   is at the value the game resolves. A changed detector, a session's memory
   profile, the rink framing on, a recording's replay and a planned camera
@@ -33833,23 +33844,24 @@ read.
 - *The rate.* `hstream-cli-one` ships nowhere, and no rate of it is held to
   a number: that is [unit 32](#unit-32-cutover)'s.
 
-**Not done here.** A line the start-up sees calibrate (30i): the same two
-keys on it, the window's calibration options and variables, and the
-desktop's calibration commands as a case. `--show` and the group's key
-(30e); the layout's variable and a scoreboard in use
+**Not done here.** A line the start-up sees calibrate
+([30i](#unit-30i-the-desktops-line-that-calibrates)): the same two keys on
+it, the window's calibration options and variables, and the desktop's
+calibration commands as a case. The window's line with every word it
+writes, as a case. The layout's variable and a scoreboard in use
 ([30d](#unit-30d-the-scoreboards-selection)); a rotation
 ([30c](#unit-30c-a-turned-output)); `--show-scaled` (31h); a stitch at
 eight bits, by the game or by the line (30k). The desktop against the one
 application, its guard and its working directory with it, is
 [unit 32](#unit-32-cutover)'s.
 
-**Where the row was wrong.** [The row](#the-order) is this unit's own,
-written with it, and three things in it are short. "A line the start-up
-sees play" is opened key by key, by the rule above, and not by the saved
-calibration's value. "The same" for NVIDIA is by
-hash on x86-64, because two build files a CUDA build reads change. And
-"the desktop's literal lines" are literal but for what four other units
-still refuse of them, which the cases leave out by name.
+**Where the row was wrong.** Three things in [the row](#the-order) are
+short. "The main window's keys on a line that plays" are two keys, each
+opened by the rule above and not by the saved calibration's value; the
+rest of the line was other units' already, and the list says whose. "The
+same" for NVIDIA is by hash on x86-64, because two build files a CUDA
+build reads change. And "the desktop's line as a case" is nine lines, each
+the window's but for the four things the cases' lines leave out.
 
 ### Unit 30i: the desktop's line that calibrates
 

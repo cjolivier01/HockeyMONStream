@@ -2860,8 +2860,11 @@ desktop's sources in the places it reads (`amd_window_line_statements_test`),
 and `AmdWindowLineCases.py` plays nine of the window's lines by either
 program in its role (`amd_window_line_lifecycle_test`,
 `amd_window_line_one_test`, manual on a Radeon; `amd_window_line_case_test`
-with a stand-in). The lines a desktop writes for a calibration, `--show`, the
-scoreboard layout's frame and a rotation on the window's line are other
+with a stand-in). A case's line leaves out four things the window writes:
+`--show`, the stitched group's show key and the stitched line's reference
+word, which other units open, and the scoreboard layout's variable, which
+the start-up still refuses. The lines a desktop writes for a calibration,
+the scoreboard layout's frame and a rotation on the window's line are other
 units'.
 
 The run's two records are the playback's. The launcher says them of the
