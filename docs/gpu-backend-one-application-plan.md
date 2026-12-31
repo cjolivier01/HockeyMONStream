@@ -127,8 +127,8 @@ Unit 31 is four units since December 28, 2026,
 unit 31e, whose row was added on December 29, 2026, has one too, and so has
 unit 31f, the player scan, which was cut from unit 31c on December 30, 2026.
 Unit 25d, whose row was added on December 30, 2026, has one as well.
-Units 31g, the exported job, 31i and 31j, whose rows were added on December
-31, 2026, have one each.
+Units 31g, the exported job, 31h, the line's remaining forms, 31i and 31j,
+whose rows were added on December 31, 2026, have one each.
 This list says which units are built, and nothing
 else is kept up to date with them: `AGENTS.md`,
 [the parity design](gpu-backend-parity-design.md) and
@@ -719,6 +719,23 @@ hand.
   the job another launch (`amd_sides/JobLaunch.*`). The finalizer publishes
   what it publishes of the launcher's managed run of the same line without
   the flag.
+- **Unit 31h** ([the line's remaining
+  forms](#unit-31h-the-lines-remaining-forms)) is built. On AMD
+  `hstream-cli-one` refuses every form of a launch's line that it does not
+  take and no unit opens by the form's own name, with what to write in its
+  place, before the game is claimed: `amd_sides/LaunchForms.*` reads a
+  line's words, its sinks and its settings for them, and the start-up
+  (`ApplicationStartup.h`) says each in a second form of words, "The AMD
+  application does not take WHAT: WRITE" (`amd_sides/Refusal.h`). It opens
+  `-f`, the panorama's scaled window (`--show-scaled`), for which the
+  sinks' side (`deepstream_sinks.h`) keeps what the application says of the
+  render sink's video, a launch under the launcher's runner variable, a
+  materialization of a frame plan that names no scan clock and a player
+  scan of a turned output. `amd_sides/CameraRoles.*` sees before the claim
+  whether the application keeps the camera roles a game saves. A job's line
+  (unit 31g) is asked each form as the same line without the flag is. No
+  shared file and no seam's header changes.
+
 - **Unit 31i** ([the scoreboard's own
   camera](#unit-31i-the-scoreboards-own-camera)) is not built.
 - **Unit 31j** ([the jobs that are not played
@@ -1926,6 +1943,7 @@ behind a play by both roles.
 | 31f. The player scan | The scan's graph and its count of dropped pairs; the wrapped scan; the frames' materialization | The same | The scan's report equal to the launcher's under one compiled detector; the scan's own test by role | 31d |
 | 31d. Both lifecycle lists | The cases of the launcher's two lists that no file plays by a program's role: a stopped run, a termination, the input's end in a pause, the clips, the archives, the recording's end, the stitched archive; a managed run that an interrupt stops; each with what each program answers | The same | Those cases by role on a Radeon, the launcher's control first; their twin on a stand-in | 32 |
 | 31g. The exported job | `--encode-job` under the finalizer: the script `hstream-job` exports, of a game that plays | The same | The job's cases by role: what the finalizer publishes equal to a managed run's of the same line; `job_script_test` | 32 |
+| 31h. The line's remaining forms | Every form of a launch's line that no unit opens refused by its name before the claim, with what to write instead; `-f`; `--show-scaled` above nought on the panorama's line; the launcher's runner variable ignored; the cropper's own maps and the rink map's settings of another line asked before the claim | The same | Each form once by role, the launcher's control for the forms it plays | 32 |
 | 31i. The scoreboard's own camera | A recorded scoreboard camera drawn and read by the one application: its files, its offset and crop, its clock, a seek, a pause | The same | The lists' `scoreboard_camera` and `scoreboard_readings` and the seek's case by role | 32 |
 | 31j. The jobs that are not played yet | The exported job of a game whose scoreboard's corners nobody has chosen (what an unattended job does at the selector's page), a job that turns the saved output, and a job that calibrates | The same | The job's cases by role for each | 32 |
 | 32. Cutover | In a ROCm build `hstream-cli` is the one application | The same | Every row the launcher has. The desktop's cases. No slower than 5.284 fps on the reference run, within the card's memory | 33, 34 |
@@ -40617,7 +40635,8 @@ name until a later unit opens it; [unit 30c](#unit-30c-a-turned-output),
 which plays a turned output on Program's line and on the panorama's, leaves
 that refusal as it is. The
 materialization of a frame plan that names no scan clock, whose pairs the
-stitcher takes from the stream: refused by name, until a unit plays one. The
+stitcher takes from the stream: refused by name, until a unit plays one.
+[Unit 31h](#unit-31h-the-lines-remaining-forms) opens both. The
 solve from a saved frame plan, from retained frames and from manual control
 points by the one application: the start-up still refuses each, and with
 them the control points' selection on a line that calibrates. The desktop's
@@ -40784,8 +40803,10 @@ decides. The case `desktop_recipe` plays such a job.
 
 Every other refusal of a job is its line's own without the flag, in the
 words that line has: a manifest that does not read, is not running or is
-for the telemetry alone; a runner of the launcher's named in the
-environment.
+for the telemetry alone. A runner of the launcher's named in the
+environment was one more, until
+[unit 31h](#unit-31h-the-lines-remaining-forms): a launch under it is
+played, a job's among them.
 
 A player scan's line and the line that only retains a scan's frames go on by
 themselves since [unit 31f](#unit-31f-the-player-scan), and every word of
@@ -40924,6 +40945,8 @@ configuration") once the game is claimed and before anything of it is
 written. A structural file that is the bundled one under a name ending in
 neither `.yaml` nor `.yml` is refused by the application's own parser, which
 asks that of a job alone, before anything is claimed.
+[Unit 31h](#unit-31h-a-jobs-line) refuses both at the start-up, before the
+claim, as forms of a line.
 
 <a id="unit-31g-answers"></a>
 **What each program answers.** Each row is a change of AMD behaviour at the
@@ -41549,6 +41572,577 @@ And:
   ROCm node out (the open list's row 13).
 - The AMD launcher: it refuses the flag as before, and `hstream-job` with
   the launcher as its runner is the cutover's.
+
+### Unit 31h: the line's remaining forms
+
+Built. On AMD the one application refuses every form of a launch's line that
+it does not take, and that no unit opens, by the form's own name and with
+what to write in its place, before the game is claimed. It opens the few
+that a desktop or a person writes and that it can play.
+
+```text
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE --benchmark-stitching -t=5
+    The AMD application does not take the AMD launcher's own stitching benchmark (--benchmark-stitching):
+    write --benchmark-stitching-only, which measures this program's graph (hm::application::StartUp)
+    status 78; the game as it was
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=RENDER --stitching-calibration-only
+    --show --show-scaled=0.5
+    the panorama in a window of its own: half the larger camera's picture, fitted to the panorama's shape
+hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE --stitching-calibration-only -f
+    what --force-reconfigure makes of the line
+HSTREAM_AMD_PROGRAM_RUNNER=streaming hstream-cli-one -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=FAKE
+    AMD session: HSTREAM_AMD_PROGRAM_RUNNER=streaming is ignored: this program has one Program graph.
+```
+
+**What was so.** The start-up opens a line only where its reading and the
+application's are shown to agree, and it refused every other launch in one
+sentence: "The AMD application does not yet support starting a launch:
+LINE". For most such lines that was true when it was written, because a
+unit opened them later. What is left once the units before this one are
+built is the forms no unit opens. "Not yet" is false of them, and a refusal
+that says the whole line back says nothing of which word is wrong. Beside
+them stood a few lines the start-up opened and the application then ended
+itself, behind its diagnostics or behind the game's claim, and a few it
+refused that the application can play.
+
+**For NVIDIA nothing changes.** The unit changes no line of a shared file,
+of a seam's header or of an NVIDIA-only source, and no owner the launcher
+links. Every C++ source it adds or changes is a source of an AMD-only rule.
+Of what a CUDA build reads it changes the package's build file, by rules
+that are AMD-only but for one, and the scripts of twelve portable tests:
+`amd_line_form_case_test`, which is new, the player scan's twin, the test
+of the statements behind the window's list, and the nine twins of the six
+stand-ins of other units' cases that now play a launch of the one
+application under the launcher's runner variable; and one comment of a
+thirteenth's script, the exported job's cases. "Measure" below has what
+was run of them.
+
+**The launcher keeps its bytes.** The unit changes no source the launcher
+compiles and no rule that builds it. Its ten files are the same bytes at
+master and at the head's code ("Measure").
+
+**The second form of words.** `amd_sides/Refusal.h` has "The AMD
+application does not take WHAT: WRITE (FUNCTION)" beside "does not yet
+support WHAT (FUNCTION)". WHAT names the form as the line spells it, and
+WRITE is what a line holds in its place. Both are one line on the standard
+error, with status 78, said before diagnostics, before GStreamer and before
+the game is claimed.
+
+**A word of a line** (`forms::LineFormRefused` of `amd_sides/LaunchForms.h`,
+asked where the start-up reads no playback of a line):
+
+- the AMD launcher's own stitching benchmark, `--benchmark-stitching`: write
+  `--benchmark-stitching-only`;
+- fourteen options of the NVIDIA application that the launcher never had
+  (`--show-stitching`, `--show-playtracker`, `--headless-render-video`,
+  `--ui-preview-realtime`, the INT8 sampler's four, `--web-preview-run-id`,
+  `--source-render-window-ids`, `--tiledtext`, `--dump-pipeline-dot`,
+  `--gpu-id`, `--input-uri`), each with what a line of this program writes
+  for it;
+- a letter one of the two option tables does not have: the launcher's `-o`,
+  the application's `-p`, `-e`, `-k`, `-x`, `-d` and `-i`;
+- a question among other words; the application answers one that stands
+  alone;
+- what the two tables do not read alike: `--`, a word that is no option,
+  letters in a group, a value that begins with a dash as a word of its own,
+  a flag given a value, a number that is not plain decimal digits, and the
+  game, the sinks or the sources named twice;
+- a line that names its game and its sinks and not its sources;
+- a benchmark without a time limit, which with a clip's end in its place is
+  named for that;
+- a launch of no words.
+
+The start-up tells that reading how the two tables take each long option
+(`KindOf`, beside `IsAPlaybackLine`): bare, with a value, or with a number
+both have to read alike. A word neither that nor the list knows is not
+named, and its line stays "starting a launch: LINE". So a unit that gives
+the start-up a word changes nothing here, and a word that was never one of
+either program's is not explained.
+
+**In the reading of a playback's line**, each before the claim:
+
+- the sink that discards beside archives, with a preview or without
+  (`SinkSetRefused`): it adds nothing there, and the sets a line may name
+  are closed;
+- what the application would end the launch for itself, once it has started
+  or holds the game: a configuration that is not completed
+  (`pipeline.application.complete-configuration`), a memory profile that is
+  none, two tiles with a batch size that is not two, the video converter by
+  an option, a clip that ends at or before the launch's start or outlasts
+  its time limit, output settings the launcher's main refuses, a pace given
+  as `1` or `0`, and the sample application's tiled display on Program's
+  line;
+- the cropper's own property maps for its crop and its size, on Program's
+  line: the launcher reads its crop there and never a size, and the
+  application's cropper would be built of another size than its sinks take;
+- the output's rink map by settings that do not resolve, on a line that is
+  not Program's: the launcher resolves them for Program alone, the
+  application for every graph that is no pass of a mask;
+- the stitcher's own preview sink (`pipeline.hmstitcher.ui-preview`), which
+  only a layer below the line can ask for;
+- a structural file named under a name the application does not read as
+  YAML.
+
+The stitching benchmark without a time limit was a line the start-up
+opened: the application's own test of a benchmark's line ended it once its
+diagnostics had started. It is no line now, and is named with the detection
+benchmark's.
+
+**The configuration's root.** Where `HM_CONFIG_ROOT` names the
+configuration's directory, that directory has to be the application's own,
+by the directory's identity, and the question is asked ahead of the file a
+line names. The launcher reads the structural file from the root it is
+named, and with it whatever the file refers to by a relative name; the
+application reads those from beside its own file. A link to the program's
+file from another directory is the same file and another launch. Where
+nothing names the root it is found from the program's own place, by the
+files. What is found there in a tree as it is built can be a view of the
+tree made of links, as a test's runfiles are, and every link in it stands
+for the program's own file. There the file's identity is asked alone, as
+before, and one file under two directories is one launch. So the rule
+differs with the variable and without it: a named root is a directory
+somebody chose, and an unnamed one is found by the file.
+
+The desktop always names the root to its runner (`HStreamWindow.cpp`), and
+computes it apart from the `-c` file it writes. Installed, both are
+`/opt/hstream/configs`. In a build tree the root is the directory the
+baseline is found in first, usually the execution root's `configs`, a link
+to the source tree's directory: one directory by identity, and the line is
+opened. Where the root is the desktop's own runfiles' `configs`, a
+directory of links, the desktop's line is refused: "The AMD application
+does not take a configuration root whose ds_hockey_app_config.yaml is not
+this program's own (HM_CONFIG_ROOT): unset HM_CONFIG_ROOT, or name the root
+this program is installed with". A person who exports the variable as a
+runfiles view of the same tree meets the same sentence.
+
+**What the unit opens.**
+
+- `-f`, the forced calibration's letter, as a word of its own. The line is
+  what `--force-reconfigure` makes it, on the panorama's line and on
+  Program's. What a forced line then meets is the game's, as for the long
+  form. On Program's line a forced calibration retires the scoreboard's
+  corners, so the start-up opens the launch as one that asks for them at
+  its first picture. And a game whose settings hold a frame plan with a
+  reference to retained frames that are not there is refused before the
+  claim, on either line: "a solve from a saved frame plan that the stitcher
+  refuses where it starts: GAME: The selected frame inputs were previously
+  retained but are now missing". A copy of the reference game's saved state
+  is such a game. So the case that plays the letter plays the panorama's
+  line, on a copy whose settings hold no plan.
+- `--show-scaled=R` with R above nought, on the panorama's line with the
+  render sink. That is what the desktop writes, beside `--show`, in
+  Stitching Calibration mode with Render on where it embeds no window. The
+  application's configurator writes the render sink's size for the ratio (R
+  times the larger camera's picture, fitted to the panorama's shape) and
+  tells its sinks that the video is the calibration's own window
+  (`set_local_render_video`). The AMD sinks' side keeps that word, and the
+  stitched monitor then has the size the render sink's section names
+  (`ArchiveLaunch.h`, `PreviewSettings.h`) in place of the one the
+  desktop's preview bounds allow. The launcher sizes its window by the same
+  rule. Under the desktop's windows both programs pass the ratio by. A
+  scaled window switches on every sink of a render type, as `--show` does,
+  so it is asked what that word is asked
+  ([unit 30e](#unit-30e-the-solves-stitching-experiments-asks-for)). R of
+  nought, a ratio that is no number above nought, and the option on any
+  other line are named.
+- A launch under `HSTREAM_AMD_PROGRAM_RUNNER`. The variable chooses between
+  the launcher's two Program graphs, and the launcher refuses a word that
+  names neither. The application has one graph: it plays under every value,
+  and says one line with the start-up's record.
+- A materialization of a frame plan that names no scan clock, the plan of a
+  scan from a start time, which [unit 31f](#unit-31f-the-player-scan)
+  refused by name. The stitcher takes such a plan's pairs from the stream as
+  they pass, and its selector holds the first pair it is shown to the
+  plan's first. So the line is opened where its stream begins at that pair,
+  which is where the plan's scan began
+  (`context.decode_anchor_ns`): the reference the line or the game names is
+  the plan's anchor, or, for an anchor at the recording's beginning, the
+  launch plays from there. Any other launch of such a plan is refused by
+  name with the two times.
+- A player scan of a turned output, at the rotation the game's saved output
+  is of, which unit 31f refused by the rotation's name. The application
+  holds the launch's rotation as a float and gives its stitcher that float
+  written at six significant digits; the scan's graph now answers the
+  number that text names (`apps-common/HmStitcherRotation.h`). The start-up
+  opens a launch only at an angle six digits hold
+  ([unit 30c](#unit-30c-a-turned-output)), so that is the number the
+  launch's settings resolve, which the launcher's scan says: `17.300000`,
+  where the float alone prints `17.299999`. A scan at another rotation than
+  the saved output's would turn that output, and the configurator drops the
+  saved rink mask once the game is claimed: it is refused before the claim
+  as a scan of a game that would be calibrated first, with the two angles.
+
+**The cameras** (`amd_sides/CameraRoles.*`). A game's Left and Right are
+saved with the offsets its cameras were synchronized to. Roles that were
+inferred expire: at every start for a game whose cameras stand in
+directories of their own, and for a game of two cameras in its root while
+its calibration is stale from its input. A record keeps them
+(`game.stitching.source_identity`: the recordings, each camera's start and
+flips, the synchronization method, the rink model, the offsets) while it
+describes the launch. Where it does not, the application removes the saved
+roles and offsets once it holds the game, infers the roles with the rink
+model, synchronizes again and records what it found. The AMD launcher reads
+no record and plays what is saved. So on such a game a line the start-up
+opened was another launch than the one it had read: under an account that
+names another synchronization method than the game's record, for one.
+
+The start-up now sees it. It asks the stitching library's own question
+(`generated_camera_roles_expired`) as the gathering of a launch's cameras
+asks it, before the claim, and writes nothing; the recordings are listed
+only for a game whose roles can expire. Where the cameras would be found
+again:
+
+- a detection benchmark, a player scan and a materialization are refused by
+  the game's name, with what to do first. The first two make nothing of a
+  game, and the application would publish the game's cameras twice in such
+  a launch; a materialization's frame plan names its pairs by the saved
+  synchronization;
+- the stitching benchmark goes on. The application gathers its cameras
+  without a writer there, so it infers and synchronizes in memory at every
+  such launch and writes nothing of the game;
+- every other line goes on: the preparation is the one a new game's first
+  start makes, before any graph;
+- the places of a calibration's frames, which are counted behind the saved
+  offsets, are not asked, as they are not asked for other source starts.
+
+A Stitching Experiments candidate's roles are the desktop's own and do not
+expire. A rink model that is named by hand (`HM_RINK_ONNX_MODEL`) has no
+name a record can hold, and one that is not on the host has none either: the
+roles of such a game expire at every start, here as in the application.
+
+<a id="unit-31h-a-jobs-line"></a>
+**A job's line.** [Unit 31g](#unit-31g-the-exported-job) made the job's
+flag, `--encode-job`, a word of Program's line into archives in a managed
+run, and asks a job's line three questions of its own: `JobLineRefused`, of
+the line's words and the environment, ahead of the launcher's reading;
+`JobNotPlayedYet`, behind what the start-up sees of the calibration; and
+`JobsScoreboardNotPlayed`, on Program's line. A job's line is a line, so
+each form is asked of it as of the same line without the flag, and the
+flag is a word the reading of a line's words knows (`KindOf`). Which of the
+two answers, the form's refusal or the job's, is the start-up's order:
+
+| A job's line with | Answers | Why |
+| --- | --- | --- |
+| A word of the launcher's own or of the NVIDIA application's; a letter one table does not have (`-o`, `-p`, `-e`, `-k`, `-x`, `-d`, `-i`); a question among the words; what the two tables do not read alike; no sources | The form, in the words of the same line without the flag | Such a line is no playback's, and the job's questions are asked of a playback's line alone |
+| The flag itself given a value (`--encode-job=1`), or in a value's place (`--label --encode-job`) | The form: a flag that is given a value; a value that begins with a dash | The same |
+| A configuration root that is not the application's own (`HM_CONFIG_ROOT`); a structural file named as no YAML | The form | Asked first of a playback's line |
+| `--show-scaled` | The form: on a line that is not the panorama's, or without the render sink | Asked of the line's own words ahead of the job's. With the render sink a job is refused for a sink that is no file encoder |
+| What the application would end the launch for itself: a configuration that is not completed, a memory profile that is none, two tiles with another batch size, the converter by an option, a clip that does not fit, a pace as `1` or `0`, the tiled display | The form | Asked of the launch as it resolves, ahead of what the start-up sees of the calibration |
+| The launcher's outputs' settings that do not resolve (`runtime.amd.output`) | The form: settings the AMD launcher ends a launch for | The same; unit 31g asked them of the stitched-only job by that job's name, and of Program's job in the launcher's admission's words |
+| The cropper's own maps | The form | Asked on Program's line ahead of the job's scoreboard, and behind `JobNotPlayedYet`: a job that calibrates or turns is refused by the job's name first |
+| The sink that discards beside archives | The job: a sink that is no file encoder (`FAKE`) | A job's sinks are asked of the line's words, ahead of the launcher's reading, which the form is asked of |
+| A benchmark's flag without a time limit | The job: an encode job that is a benchmark | The line is a playback's, and the job's question stands ahead of the ending, where the form is asked |
+| `-f` | The job: a job of a game that would be calibrated first | The letter is a word of a line since this unit, and a forced job calibrates |
+| The rink map's settings that do not resolve, on the stitched-only job's line | The job: a stitched-only job whose rink map's settings do not resolve | That job draws the map on its archive, and its own question stands ahead of the form of a line that is not Program's |
+| The launcher's runner variable | Played, with the start-up's one line | As every launch; unit 31g refused it as no line |
+| A game whose cameras the application would find again | Goes on, as its line without the flag does | A job is none of the three lines that read saved cameras and prepare none |
+
+Unit 31g left two things behind the claim that are forms of a line and are
+now refused before it, of a job as of any line: settings that switch
+`pipeline.application.complete-configuration` off, and a structural file
+named as no YAML. `amd_playing_sides_test` holds each row
+(`TheJobsLineWithTheForms`, and the rows of the job's own that changed with
+it), and `one_application_launch_test` the built program for the first two
+rows and the benchmark's.
+
+<a id="unit-31h-against-the-launcher"></a>
+**Against the launcher.** Each is a difference between the two AMD programs
+that stays:
+
+| | The AMD launcher | The one application |
+| --- | --- | --- |
+| An option or a letter of the NVIDIA application's alone | Its parser turns the line down | Named, with what to write |
+| `--benchmark-stitching` | Its own loop over raw pairs | Named: `--benchmark-stitching-only` measures the application's graph |
+| A question among other words | Answers the question | Named: ask it alone |
+| A line without its sources | Plays the saved cameras | Named |
+| The sink that discards beside archives | Plays | Named |
+| The cropper's own maps; the stitcher's own preview sink; the rink map's settings on a line that is not Program's | Plays | Named |
+| A configuration that is not completed; two tiles with another batch size; the converter by an option; the tiled display on Program's line | Plays | Named |
+| `playback.realtime` given as `1` or `0` | Plays at that pace | Named: the application's reader takes `true` and `false` |
+| A benchmark whose duration is a clip's end | Runs its own benchmark to that end | Named: write `--time-limit=SECONDS` |
+| A clip that ends at or before the launch's start; a time limit shorter than the clip; a memory profile that is none | Its main ends the launch, status 1, once it has read the game's settings: a journal's time changes | Named, status 78, the game as it was |
+| `--show-scaled=0` | Plays into no window | Named: write `--enable-sinks=FAKE` |
+| The scaled window under the desktop's windows | Passes the ratio by | The same |
+| `HSTREAM_AMD_PROGRAM_RUNNER` | Chooses its graph; refuses another word | Plays; says one line |
+| `HM_CONFIG_ROOT` naming another directory that holds or links the same files | Plays | Refused by the variable's name |
+| A game of camera directories whose record names another synchronization method than the launch's settings resolve | Plays the saved roles and offsets | Infers the roles and synchronizes again, once, and records the method: about 35 s more at that launch's start on the Radeon RX 9060 XT |
+| The stitching benchmark of such a game | Its own benchmark, over the saved cameras | Infers and synchronizes in memory at every such launch, about 24 s of its start on the same card, and writes nothing of the cameras |
+| A detection benchmark, a player scan or a materialization of such a game | Plays | Refused by the game's name: play the game once first |
+| The same three lines of a game with inferred roles under a rink model named by hand | Plays | Refused: no record can hold such a model's name |
+| A scan at another rotation than the saved output's | Scans at the angle its resolver reads | Refused as a scan of a game that would be calibrated first |
+
+**What the row does not say.** [The row](#the-order) names the forms, `-f`,
+the scaled window, the runner's variable, the cropper's maps and the rink
+map's settings. The unit also has what was given to it on December 31,
+2026: the lines the start-up opened and the
+application then ended itself; the configuration's root by its directory;
+the materialization of a plan without a scan clock; the scan of a turned
+output; the cameras; in the start-up's head comment item 7's sentence
+on a replay and the list of the units whose work the file holds; and, with
+its merge of unit 31g, what a job's line answers with each form.
+
+**The gate.** The row's gate is each form once by role, with the launcher's
+control for the forms it plays. `AmdLineFormCases.py` is that: 67 cases,
+each a launch of a private copy of the reference game as a person could
+write it, with one table of what each program answers. On the Radeon 780M,
+in one hold of the host, each case once by each program, at `077ee54dc`,
+the branch's last commit before it merged unit 31g:
+
+- by the launcher (`amd_line_form_lifecycle_test`'s cases): 67 of 67
+  pass. Of the 64 forms it plays 18 and runs its own benchmark to the end
+  for two; its option parser turns 24 down; its main ends four once it has
+  read the game's settings; it answers ten questions; and it reads six in
+  its own way. Under its runner's variable it takes `streaming` and
+  `default` and refuses another word. For `-f` it makes the alignment again
+  and plays the panorama. Its scaled window is 1536 by 404 at a fifth and
+  768 by 202 at a tenth, by its own record.
+- by the one application (`amd_line_form_one_test`'s cases): 67 of
+  67 pass. Each of the 64 forms is refused in its sentence with status 78
+  and the game as it was, to every path's kind, size, time and bytes. Under
+  each value of the runner's variable it plays and says its one line. For
+  `-f` it makes the alignment again and plays the panorama. The panorama's
+  window is 1536 by 404 at a fifth and 768 by 202 at a tenth, read where
+  the preview is captured.
+
+The case's two ratios are small because of how the application's window is
+read. The application saves a captured picture at no more than 1600 by 900,
+in the picture's shape, and says the size it saved. On the reference game,
+two 8K cameras and a panorama of 12348 by 3258, the configurator writes the
+render sink 3840 by 1012 at a half; a capture of that window, or of the
+1920 by 506 of a quarter, is saved at 1600 by 422. The stand-in says a
+capture's size the same way, so the twin fails on ratios whose windows are
+above that size.
+
+The scan of a turned output (`AmdPlayerScanCases.py`, the case `turned`), on
+the Radeon RX 9060 XT: the launcher calibrates a second baseline under a
+user configuration that turns the output by 17.3 degrees and scans it; the
+one application scans that baseline, the launcher beside it. Both reports
+say an output rotation of `17.300000`, and the two reports are the same
+bytes; the application refuses a scan of that baseline at a rotation of
+nought before the claim.
+
+**The tests.** All but twelve are AMD-only.
+
+- `amd_launch_forms_test`: every sentence of a line's words with the word as
+  the line spells it, the order in which a line's words are asked, the
+  words that are not named because a unit opens them, every set of sinks,
+  the scaled window by its ratio, its line and its sinks, and the three
+  questions of a launch's settings on documents of the test's own.
+- `amd_launch_forms_game_test`: what the application ends a launch for
+  itself, of a game that resolves with the bundled baseline and structural
+  file; the structural file's directory in the three layouts a desktop's
+  root and file stand in; its name.
+- `amd_camera_roles_test`: the cameras' question on games of the test's own,
+  with each thing a record holds changed in turn, every answer held to the
+  stitching library's own for the same launch, and a Stitching Experiments
+  candidate made by the experiments' backend.
+- `amd_playing_sides_test`: the start-up asked as `main` asks it, for each
+  of the above and for what the unit opens; every row that expected a
+  launch nobody plays is held to the form the reading names, where it names
+  one.
+- `amd_scan_launch_test`, `amd_scan_graph_test`, `amd_preview_settings_test`
+  and `amd_archive_launch_test`: the scan at a rotation, the angle the
+  scan's graph answers, and the size of the panorama's own window.
+- `amd_sides/LineForms.py` is the reading of a line's words in Python.
+  `one_application_launch_test` holds it to the built program, for every
+  line it sees refused as a launch, and the cases' stand-in answers by it.
+- `AmdLineFormCases.py` plays each form once against either program by its
+  role: `amd_line_form_lifecycle_test` with the launcher and
+  `amd_line_form_one_test` with `hstream-cli-one`, both manual, on a Radeon;
+  `amd_line_form_case_test` holds the cases to a stand-in that answers as
+  each program does, and to the same stand-in doing one thing wrong. The
+  player scan's cases have one more, `turned`.
+
+The sides' tests compile `PlaybackProgress.cpp`, whose check of a clip the
+start-up's side asks. Two lists take it: `HSTREAM_AMD_SIDES_TEST_SRCS`,
+which every test of the sides compiles, and the sources of
+`amd_sides_capture_test`, which names its own. Both are AMD-only rules'
+lists, and no CUDA rule gains a source.
+
+**Measure.** The head's code is the commit before the documents'; the two
+trees differ in documents alone. The branch holds master `7e48ddfb3`. The
+check ran at two places of the branch:
+
+- `36587b7b0`, its merge of master `2b6b348d3`: the unit's own check. From
+  there to the next merge the branch changes four files, all of tests (the
+  forms' cases, their stand-in and their twin, and the clean test's source);
+  the cards played the forms' cases at the last of those commits,
+  `077ee54dc`.
+- the head's code, which merges master `7e48ddfb3` (unit 31g, the exported
+  job, and documents) by hand where the two units meet (the start-up, its
+  rows, the launch test and the build file), and adds the rows of a job's
+  line: what that merge changes.
+
+*For NVIDIA, on x86-64.* No pair by hash was made: every C++ source the unit
+adds or changes is a source of an AMD-only rule, which a CUDA build leaves
+out. What a CUDA build reads of the unit is the package's build file, the
+scripts of twelve portable tests and one comment of a thirteenth's. Two
+things were done on `monster`. The target kinds under CUDA. At `36587b7b0`:
+of 1,603 rules a CUDA build has 1,316, one more than master `2b6b348d3`'s
+1,315, which is `amd_line_form_case_test`; it leaves out 286 as AMD-only,
+that master's 281 and the unit's five new rules, and 1 by a constraint of
+its own; no problem. At the head's code, where the build file is merged by
+hand: of 1,607 rules a CUDA build has 1,317 and leaves out 289 as AMD-only
+and 1 by a constraint of its own, with no problem; the four rules more are
+unit 31g's, one of them portable. And the twelve portable tests, run by the
+build tool under the CUDA build, their results not taken from a cache: 12 of
+12 pass at `36587b7b0`, and 12 of 12 again at the head's code, with the
+exported job's twin, `amd_job_case_test`, of whose cases the unit changes
+one comment.
+
+*For NVIDIA, on the Jetson.* No build was made. The twelve portable tests
+are in a Jetson build's `//...` too, so each was run once on the board
+(`stubby`), from the branch's files by `python3` with its rule's arguments,
+with no build, no display and no GPU in reach. At `36587b7b0`:
+`amd_line_form_case_test` 180 cases, `amd_player_scan_case_test` 86 cases,
+`amd_window_line_statements_test` 920 checks, `amd_window_line_case_test` 97
+cases, `amd_pause_commands_case_test` 117, `amd_stitched_preview_case_test`
+119, `amd_preview_case_test` 138, `amd_list_case_test` 263,
+`amd_rest_case_test` 197, `amd_rest_settings_case_test` 142,
+`amd_rest_preview_case_test` 198 and `amd_rest_preview_settings_case_test`
+129, none failed. At the head's code, again: `amd_line_form_case_test` 183
+cases, `amd_window_line_statements_test` 920 checks,
+`amd_window_line_case_test` 97 cases, `amd_rest_preview_case_test` 198 and
+`amd_rest_preview_settings_case_test` 129. The board's kernel gives a
+process no `children` file under `/proc`; the twins and what they load read
+none.
+
+*The launcher.* Under ROCm `hstream-cli` and `hstream-cli-streaming` were
+built at `36587b7b0` and at master `2b6b348d3` in one root, on each of the
+two Radeons' hosts: the two programs and the eight objects of their own
+sources are the same bytes, 10 of 10. At the head's code and at master
+`7e48ddfb3`, in one root on the Radeon 780M's host: the same, 10 of 10.
+
+*The kinds under ROCm.* At `36587b7b0`, on both hosts: of 1,603 rules a
+ROCm build has 1,242 and leaves out 361 as NVIDIA-only; no problem. At the
+head's code: of 1,607 rules a ROCm build has 1,246 and leaves out 361 as
+NVIDIA-only; no problem.
+
+*The device-free tests.* Each test run as the build tool runs it but by
+hand, with no GPU's device file in reach; on the Radeon RX 9060 XT's host
+where no other is named.
+
+Before the merge of unit 31g: of the package's 113 test rules that are not
+manual and not NVIDIA's, 108 were run and none failed: 80 at `36587b7b0`,
+behind which the branch changes four files that none of them reads, and 28
+in the tree built at `244bd5eab`, behind which it changes the forms' cases
+and their stand-in, which only the forms' twin reads; that twin ran at
+`077ee54dc`. Among them `amd_playing_sides_test` 6,347 checks,
+`one_application_launch_test` 871 launches, `amd_program_launch_test` 945,
+`amd_archive_launch_test` 601, `amd_preview_settings_test` 415,
+`amd_recording_launch_test` 222, `amd_scan_launch_test` 400,
+`amd_scan_graph_test` 122, `amd_calibration_launch_test` 4,520,
+`amd_calibration_record_test` 287 and `amd_prompt_launch_test` 257. Not run
+there: the five twins of other units' cases whose stand-ins the unit does
+not change (the seek's, the calibration's, the rotation's, the prompts' and
+the scoreboard's).
+
+At the head's code, what the merge changes, on both Radeons' hosts:
+`amd_playing_sides_test` 6,912 checks, `one_application_launch_test` 932
+launches, `amd_sides_test` 384 checks and `amd_job_launch_test` 185 on
+each; and on the Radeon RX 9060 XT's host `amd_sides_capture_test` 385,
+`amd_launch_forms_test` 553, `amd_launch_forms_game_test` 138,
+`amd_camera_roles_test` 161 and `amd_line_form_case_test` 183 cases. None
+failed. The nine twins of the six stand-ins that play under the runner's
+variable ran once more at the head's code too: by the build tool under the
+CUDA build, among the twelve above, and seven of them by hand on
+the Radeon RX 9060 XT's host.
+
+*On the Radeons.* Each case once, by the cases' script with each rule's
+arguments, every launch on a private copy of the reference game with one
+model cache and one MIOpen kernel cache for both programs; no launch
+printed a line of MIOpen's errors. The forms' cases on the Radeon 780M at
+`077ee54dc`, both roles in one hold of that host: the one application's 66
+cases but the forced letter's in 112 s and 69 launches, the launcher's in
+408 s and 69 launches, and the forced letter's in 22 s by each. The scan's
+case on the Radeon RX 9060 XT at `36587b7b0`, each role a hold of the card
+of at most ten minutes, inside a container that has the Radeon's device
+files and no display: 177 s by the launcher, which calibrates the second
+baseline, and 40 s by the one application. Both roles of a case were played
+on one card. The build tool ran none of the manual rules as a rule. The
+cards played before the branch merged unit 31g, and not again at the head's
+code: the launcher's files are the same bytes there, and the one
+application's start-up is held at the head's code by the rows above.
+
+*Earlier, on the same cards.* Two launches for real that the unit's
+decisions rest on were made before its last commits, and not again at the
+head's code. A materialization of a plan without a scan clock, through the
+desktop's Stitching Experiments dialog on the Radeon 780M
+(`stitching_experiment_dialog_test --gpu-player-smoke`, offscreen, with a
+runner that sends a Players candidate's materialization to the one
+application): the launcher solved the baseline and scanned, 20
+observations and 2 pairs selected; the one application materialized the
+plan, the two pairs captured from the stream, status 0; the launcher's two
+solves reused the retained pairs; the test passed. And a game of camera
+directories on the Radeon RX 9060 XT: the launcher calibrated it (209 s;
+the roles inferred in 24.9 s; a record written); the one application under
+the same account reused the roles (0.9 s); under an account that names
+`stitching.sync_method: auto` it inferred again (31.3 s) and synchronized
+(3.5 s), once, and the next launch reused; the launcher under that account
+played the saved roles; the application's stitching benchmark under it
+inferred (22.2 s) and synchronized (2.1 s) in memory, played 309 pictures
+and left the game's settings as they were. Those launches were made before
+the start-up asked the cameras' question, which changes none of what they
+played: each is a line that goes on.
+
+**The logs.** Each count above is a line of a log of the unit's evidence,
+which is not in the repository. The kinds, `kinds-monster-cuda-c1.log`,
+`kinds-monster-cuda-base.log`, `kinds-rocky-rocm-c1.log` and
+`kinds-ripper-rocm-p1.log`, and at the head's code
+`kinds-monster-cuda-m11.log` and `kinds-rocky-rocm-c2.log`; the portable
+tests under the CUDA build, `cuda-tests-monster-c1.log` and, at the head's
+code, `cuda-tests-monster-m11*.log`; on the Jetson, `twins-stubby-c1.log`
+and `twins-stubby-m11*.log`; the launcher's ten files, `rk-check-c1.out`,
+`ripper-pair-p1.out` and `launcher-pair-rocky-c2.out`; the device-free tests
+before the merge of unit 31g, `tests-ripper-c2.log`, `tests-ripper-d1-*.log`
+and `tests-ripper-c9-twin.log`, and at the head's code
+`tests-ripper-w2.log`, `tests-ripper-w2-playing.log`,
+`tests-rocky-rk-m11.log`, `merge-rocky-m11.log` and `tests-ripper-t1-*.log`;
+the scan's case, `cases-ripper-c1-s1.log` and `cases-ripper-c1-s2.log` with
+their launches' own output; the forms' cases,
+`cases-rocky-r6-forms-one.log`, `cases-rocky-r6-forms-launcher.log`,
+`cases-rocky-r6-fl-launcher.log` and `cases-rocky-r6-fl-one.log` with their
+launches' own output.
+
+**What no check holds.**
+
+- A form's sentence as a person reads it. Rows hold each sentence to its
+  text, and the cases each program to its answer; whether what to write
+  instead is the best advice is nobody's test.
+- A word that is in neither option table. Its line stays "starting a
+  launch: LINE", and nothing lists the words a person could mistype.
+- A structural file under a name the application does not read as YAML, at
+  the start-up. Such a file is the program's own under another name in the
+  program's own directory, which no test can make; a row of
+  `amd_launch_forms_game_test` holds the question.
+- The desktop. Its line for the panorama's own window,
+  `--show --show-scaled=R`, is launched by the cases at ratios of their
+  own: the desktop's ratio (0.3012048193) gives a window above the size a
+  capture is saved at. The desktop itself was not started, and the one
+  application is not its runner until [unit 32](#unit-32-cutover).
+- The cameras' question on a host whose rink model is missing. The
+  application fetches a missing model before it claims a game, for every
+  line but a materialization's, and the record may then hold; the start-up
+  answers for the host as it is, and refuses the three lines there.
+- The reports' equality at another rotation than 17.3 degrees, and on
+  another game than the reference game.
+- A job of a game whose cameras the application finds again, where the
+  cameras it finds make the saved calibration stale. The job then calibrates
+  under its flag, which no launch has played and
+  [unit 31j](#unit-31j-the-jobs-that-are-not-played-yet) is to open. The
+  start-up does not see it, with this unit as before it.
+- A job's line with a structural file named as no YAML, and one with the
+  stitcher's own preview sink: each question is asked of every playback's
+  line; no test can make such a file, and the sink's question has no row
+  with the flag.
+- The launcher's scan at another rotation than its baseline's, which the
+  cases do not launch.
+
+**Not done here.** The desktop against the one application, with its guard
+and its working directory, is [unit 32](#unit-32-cutover)'s. The
+scoreboard's own camera is
+[unit 31i](#unit-31i-the-scoreboards-own-camera)'s. A word of neither
+option table is explained by nobody.
 
 ### Unit 31i: the scoreboard's own camera
 
