@@ -7,6 +7,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -95,6 +96,18 @@ std::map<std::string, std::string> Listing(const fs::path& game) {
         std::to_string(status.st_mode);
   }
   return found;
+}
+
+// The SHA-256 of a file, by the system's own tool: the name a store gives a manifest of that text.
+std::string NameOf(const fs::path& file) {
+  std::string name;
+  if (FILE* pipe = ::popen(("sha256sum " + file.string()).c_str(), "r")) {
+    char digits[65] = {};
+    if (std::fread(digits, 1, 64, pipe) == 64)
+      name = digits;
+    ::pclose(pipe);
+  }
+  return name;
 }
 
 // What this reader says and what the library's own says, for one state.
@@ -237,26 +250,85 @@ void WhatIsNotRead(const fs::path& root) {
   fs::remove(bundle);
   fs::rename(away, bundle);
   Expect(amd::KeptFrameFormat(game, id).ok(), "the bundle put back reads again");
-  // A manifest the store would not have written, under a name that is its own hash: a format the store does
-  // not know, another version, no payload length. The name checks the text, the fields are checked too.
+  // A manifest the store would not have written. Edited in its place, under the bundle's old name, the name
+  // refuses it before any field is read; under a name that is its own SHA-256, the bundle renamed as a store
+  // that had written it would hold it, the name vouches for the text and the fields answer: another version
+  // and a format the store does not know, by both readers in the library's words; a manifest with no format;
+  // a length of nought; and no payload beside the manifest, which this reader says in a sentence of its own
+  // (the library's ends in the system's words for the file).
   const std::string text = Read(manifest);
-  for (const auto& [from, to, words] : std::vector<std::tuple<std::string, std::string, std::string>>{
-           {"format: half4-bits", "format: rgb565", "Unsupported rink-mask input pixel format"},
-           {"version: 1", "version: 2", "Unsupported rink-mask input version"}}) {
+  const auto edited_as = [&](const std::string& from, const std::string& to) {
     std::string edited = text;
     if (edited.find(from) == std::string::npos) {
       Expect(false, "the manifest holds `" + from + "`");
-      continue;
+      return edited;
     }
     edited.replace(edited.find(from), from.size(), to);
+    return edited;
+  };
+  // The bundle with `edited` for its manifest, under the edited text's own name. Returns that name.
+  const auto under_its_own_name = [&](const std::string& edited) {
     Write(manifest, edited);
-    // The edited manifest under its own name: the bundle renamed to the edited text's hash would be needed
-    // for the fields to be reached; without it the name refuses first, which is the stronger answer.
+    const std::string name = NameOf(manifest);
+    Expect(name.size() == 64 && name != id, "the edited manifest has a name of its own");
+    fs::rename(Bundle(game, id), Bundle(game, name));
+    return name;
+  };
+  const auto put_back = [&](const std::string& name) {
+    fs::rename(Bundle(game, name), Bundle(game, id));
+    Write(manifest, text);
+  };
+  for (const auto& [from, to, words] : std::vector<std::tuple<std::string, std::string, std::string>>{
+           {"format: half4-bits", "format: rgb565", "Unsupported rink-mask input pixel format"},
+           {"version: 1", "version: 2", "Unsupported rink-mask input version"}}) {
+    const std::string edited = edited_as(from, to);
+    Write(manifest, edited);
     Expect(
         amd::KeptFrameFormat(game, id).status().message() == "Rink-mask input manifest differs from its reference",
-        "an edited manifest (" + to + ") is refused by its name before its fields (" + words + ")");
+        "an edited manifest (" + to + ") under the bundle's old name is refused by its name");
+    const std::string name = under_its_own_name(edited);
+    const Said said = Both(game, name);
+    Expect(said.mine == words, "an edited manifest (" + to + ") under its own name: " + said.mine);
+    Expect(said.mine == said.library, "in the library's words: " + said.library);
+    put_back(name);
   }
-  Write(manifest, text);
+  {
+    // No format at all: the manifest is no such YAML.
+    const std::string name = under_its_own_name(edited_as("format: half4-bits\n", ""));
+    const std::string said = std::string(amd::KeptFrameFormat(game, name).status().message());
+    Expect(said.rfind("Invalid rink-mask input manifest: ", 0) == 0, "a manifest with no format: " + said);
+    put_back(name);
+  }
+  {
+    // A length of nought.
+    const size_t at = text.find("payload:");
+    const size_t bytes = at == std::string::npos ? at : text.find("bytes: ", at);
+    Expect(bytes != std::string::npos, "the manifest names its payload's length");
+    if (bytes != std::string::npos) {
+      const size_t end = text.find('\n', bytes);
+      const std::string name = under_its_own_name(text.substr(0, bytes) + "bytes: 0" + text.substr(end));
+      const Said said = Both(game, name);
+      Expect(said.mine == "Rink-mask input payload identity exceeds its limits", "a length of nought: " + said.mine);
+      Expect(said.mine == said.library, "in the library's words: " + said.library);
+      put_back(name);
+    }
+  }
+  {
+    // No payload beside the manifest.
+    const fs::path aside = root / "aside.tiff";
+    fs::rename(payload, aside);
+    const std::string said = std::string(amd::KeptFrameFormat(game, id).status().message());
+    Expect(
+        said == "Cannot open retained rink-mask input: no payload beside its manifest",
+        "no payload beside the manifest: " + said);
+    const auto library = hm::stitching::InspectRinkMaskInput(game, id, kLimits);
+    Expect(
+        !library.ok() &&
+            std::string(library.status().message()).rfind("Cannot open retained rink-mask input: ", 0) == 0,
+        "the library's reader begins as this one does and ends in the system's words");
+    fs::rename(aside, payload);
+  }
+  Expect(Both(game, id).mine == "format half4-bits", "the bundle put back reads again, by its own name");
 }
 
 } // namespace
