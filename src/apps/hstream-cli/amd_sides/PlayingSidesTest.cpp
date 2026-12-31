@@ -43,13 +43,17 @@
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 #include "hstream/src/libs/program/VideoConverter.h"
 #include "hstream/src/libs/recording/TelemetryReplayFixture.h"
+#include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/LiveStitchingGeneration.h"
 #include "hstream/src/libs/stitching/PlayerFrameSelection.h"
+#include "hstream/src/libs/stitching/SourceIdentity.h"
 #include "src/apps/apps-common/ApplicationSources.h"
 #include "src/apps/hstream-cli/AmdPipelineOptions.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ApplicationStartup.h"
+#include "src/apps/hstream-cli/PipelineRuntimePaths.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/RunningExecutablePath.h"
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveBitrate.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
@@ -58,6 +62,7 @@
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ChapterLengthsAhead.h"
 #include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
+#include "src/apps/hstream-cli/amd_sides/LaunchForms.h"
 #include "src/apps/hstream-cli/amd_sides/LauncherStitcher.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
@@ -148,6 +153,118 @@ void SilentButForTheMux(const std::string& name, const std::function<void()>& ca
 std::string Refusal(const char* function, const char* what) {
   return std::string("The AMD application does not yet support ") + what + " (" + function + ")\n";
 }
+
+// How the start-up's two option tables take a long option of a line, said here a second time (Startup.cpp,
+// KindOf): bare, with a number both have to read alike, or with a value. A word the start-up gains gains its
+// line here, or a row that holds the word in a refused line says so.
+hm::application::amd::forms::Takes StartUpTakes(std::string_view name) {
+  using hm::application::amd::forms::Takes;
+  for (const char* bare :
+       {"stitching-calibration-only",
+        "benchmark-stitching-only",
+        "render-realtime",
+        "show",
+        "progress-ui",
+        "progress-ui-graph",
+        "progress-ui-no-graph",
+        "progress-ui-no-capture",
+        "stitching-calibration-with-ice-mask",
+        "force-reconfigure",
+        "require-telemetry-replay",
+        "benchmark-detection",
+        "stitching-materialize-selected-frames"})
+    if (name == bare)
+      return Takes::kBare;
+  for (const char* number :
+       {"render-window-id",
+        "progress-bar-lines",
+        "progress-ui-lines",
+        "progress-ui-refresh-ms",
+        "progress-ui-start-threshold",
+        "stitching-player-scan-interval-ms",
+        "stitching-player-scan-frame-count"})
+    if (name == number)
+      return Takes::kNumber;
+  for (const char* value :
+       {"game-id",
+        "enable-sources",
+        "enable-sinks",
+        "start-time",
+        "time-limit",
+        "clip-end-time",
+        "options",
+        "settings-overlay",
+        "output-label",
+        "label",
+        "ui-preview-windows",
+        "ui-preview-active",
+        "stitch-frame-time",
+        "clean-expected-invalidation-id",
+        "cfg-file",
+        "stitching-player-scan-output",
+        "stitching-player-scan-reference",
+        "stitching-player-scan-playback-start",
+        "stitch-rotate-degrees",
+        "show-scaled"})
+    if (name == value)
+      return Takes::kValue;
+  return Takes::kNoWord;
+}
+
+// What the start-up says of a line it reads no playback of (unit 31h): where a word of it is a form that the
+// application does not take and no unit opens, that form by its name, with what to write instead
+// (LaunchForms.h, whose own test holds each sentence); any other line is a launch nobody plays yet, by its
+// words. `line` begins with the program's name.
+std::string RefusedAsALaunch(const std::vector<std::string>& line) {
+  std::vector<std::string> words = line;
+  std::vector<char*> pointers;
+  for (std::string& word : words)
+    pointers.push_back(word.data());
+  pointers.push_back(nullptr);
+  if (const auto form =
+          hm::application::amd::forms::LineFormRefused(static_cast<int>(words.size()), pointers.data(), StartUpTakes))
+    return hm::application::amd::forms::NotTakenText("hm::application::StartUp", *form) + "\n";
+  std::string asked;
+  for (size_t word = 1; word < line.size(); ++word)
+    asked += (word > 1 ? " " : "") + line[word];
+  return Refusal("hm::application::StartUp", ("starting a launch" + (asked.empty() ? asked : ": " + asked)).c_str());
+}
+
+// The rink model on the host, for as long as this lives (unit 31h, CameraRoles.h): a models' store of the
+// rows' own with the model in it, a word, under the name the stitching library gives the model, which the
+// library says where the model is not there. A record of what a game's camera roles were inferred from names
+// the model by that name, and a model that is not on the host has none: this test's home holds no model.
+struct RinkModelOnTheHost {
+  explicit RinkModelOnTheHost(const fs::path& store) {
+    if (const char* before = std::getenv("HM_NATIVE_MODEL_DIR"))
+      kept = before;
+    fs::create_directories(store);
+    unsetenv("HM_RINK_ONNX_MODEL");
+    setenv("HM_NATIVE_MODEL_DIR", store.c_str(), 1);
+    const auto missing = hm::stitching::rink_model_path();
+    const std::string words(missing.status().message());
+    const std::string begins = "Missing native calibration model " + store.string() + "/";
+    const size_t ends = words.find(';');
+    const bool named = !missing.ok() && words.compare(0, begins.size(), begins) == 0 && ends != std::string::npos &&
+        ends > begins.size();
+    Expect(named, "the stitching library names the rink model it misses: " + words);
+    if (named) {
+      name = words.substr(begins.size(), ends - begins.size());
+      std::ofstream(store / name) << "a model";
+    }
+  }
+  ~RinkModelOnTheHost() {
+    if (kept)
+      setenv("HM_NATIVE_MODEL_DIR", kept->c_str(), 1);
+    else
+      unsetenv("HM_NATIVE_MODEL_DIR");
+  }
+  RinkModelOnTheHost(const RinkModelOnTheHost&) = delete;
+  RinkModelOnTheHost& operator=(const RinkModelOnTheHost&) = delete;
+  // The model's name in the store.
+  std::string name;
+  std::optional<std::string> kept;
+};
 
 // What `call` writes to the standard error where it makes a stream mux before it fails: the mux's own
 // line is on the standard output, and no other.
@@ -4753,14 +4870,14 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       words += (word > 1 ? " " : "") + line[word];
     return words;
   };
-  // Refused as a launch: the words name the whole line, the status is 78, nothing is on the standard output.
+  // Refused as a launch: by the form of the line that the application does not take, with what to write
+  // instead, or, where no word of it is one, by the words of the whole line (RefusedAsALaunch); the status
+  // is 78, nothing is on the standard output.
   const auto refused = [&](const std::vector<std::string>& line, const std::string& why) {
     std::optional<int> finished;
     const std::string said = Says(why, [&] { finished = Start(line); });
     Expect(finished && *finished == 78, why + ": refused with 78");
-    Expect(
-        said == Refusal("hm::application::StartUp", ("starting a launch: " + asked(line)).c_str()),
-        why + ": refused as a launch: " + said);
+    Expect(said == RefusedAsALaunch(line), why + ": refused as a launch: " + said);
   };
   // Refused for the calibration, by the game's name.
   const auto uncalibrated = [&](const std::string& settings, const std::string& reason, const std::string& why) {
@@ -4910,6 +5027,20 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     Expect(finished && *finished == 78, why + ": refused with 78");
     Expect(said == Refusal("hm::application::StartUp", words.c_str()), why + ": " + said);
   };
+  // Refused as a form that the application does not take, which the start-up reads from more than the line's
+  // words (unit 31h, LaunchForms.h): the second form of words, with what to write instead.
+  const auto not_taken = [&](const std::vector<std::string>& line,
+                             const std::string& what,
+                             const std::string& write,
+                             const std::string& why) {
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(
+        said == "The AMD application does not take " + what + ": " + write + " (hm::application::StartUp)\n",
+        why + ": " + said);
+  };
+  const std::string leave_fake_out = "leave FAKE out: it adds nothing to a launch that writes an archive";
   {
     const std::string listed = Listing(game);
     opened(with({"--options=stitching.post_stitch_rotate_degrees=-1.5"}), "a rotation the other way");
@@ -5898,7 +6029,6 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
                {"--render-window-id="},
                {"--render-realtime=1"},
                {"--ui-preview-realtime"},
-               {"--show-scaled", "0.5"},
                {"--headless-render-video"},
                {"--source-render-window-ids=5"},
                {"--web-preview-run-id=4c1f6f2a-55a5-4b0c-8d0b-6a3d9f6f2b11"}})
@@ -5925,7 +6055,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         fs::remove(account);
       }
       unprepared();
-      refused(preview("RENDER,FAKE,ENCODE_FILE"), "a preview, the sink that discards and an archive");
+      not_taken(
+          preview("RENDER,FAKE,ENCODE_FILE"),
+          "the sink that discards beside a preview and archives (--enable-sinks=ENCODE_FILE,FAKE,RENDER)",
+          leave_fake_out,
+          "a preview, the sink that discards and an archive");
       refused(preview("RENDER,RENDER"), "the render sink twice");
       // What a launch has to do with a recording is played beside a preview that stands alone or beside
       // archives as it is played without one (unit 31e, RecordingLaunch.h): a managed run of either kind, a
@@ -6750,8 +6884,10 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   program_of(
       "ENCODE_STITCHED_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE",
       "Program into the four archives");
-  refused(
+  not_taken(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,FAKE"},
+      "the sink that discards beside archives (--enable-sinks=ENCODE_FILE,FAKE)",
+      leave_fake_out,
       "an archive beside the sink that discards");
   // With a render sink among them the sinks are Program's line too (unit 28): the render sink alone, with
   // the sink that discards, or with archives.
@@ -6761,11 +6897,15 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   program_of(
       "RENDER,ENCODE_STITCHED_FILE,ENCODE_PROGRAM_MOBILE_FILE,ENCODE_FILE,ENCODE_PROGRAM_4K_FILE",
       "Program into the four archives and a preview");
-  refused(
+  not_taken(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE,RENDER,FAKE"},
+      "the sink that discards beside a preview and archives (--enable-sinks=ENCODE_FILE,FAKE,RENDER)",
+      leave_fake_out,
       "an archive beside a preview and the sink that discards");
-  refused(
+  not_taken(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_STITCHED_FILE,FAKE"},
+      "the sink that discards beside archives (--enable-sinks=ENCODE_STITCHED_FILE,FAKE)",
+      leave_fake_out,
       "the stitched archive beside the sink that discards");
   refused(
       {"p",
@@ -7122,16 +7262,30 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     if (bundled.ok()) {
       for (const char* name : {"baseline.yaml", "ds_hockey_app_config.yaml"})
         fs::copy_file(*bundled / name, other / name, fs::copy_options::overwrite_existing);
+      const std::string another_root =
+          "a configuration root whose ds_hockey_app_config.yaml is not this program's own (HM_CONFIG_ROOT)";
+      const std::string name_this_root = "unset HM_CONFIG_ROOT, or name the root this program is installed with";
       setenv("HM_CONFIG_ROOT", other.c_str(), 1);
-      refused(playback, "a configuration directory whose structural file is another file than the application's");
-      setenv("HM_CONFIG_ROOT", bundled->c_str(), 1);
+      not_taken(
+          playback,
+          another_root,
+          name_this_root,
+          "a configuration directory whose structural file is another file than the application's");
+      // The application's own directory, named: where the variable names the root, the root is that directory
+      // (unit 31h; TheLinesRemainingForms has the layouts a desktop's root and file stand in).
+      const fs::path own =
+          hm::pipeline_internal::select_runtime_paths(
+              hm::pipeline_internal::running_executable_path(nullptr).value_or(fs::path()), fs::current_path())
+              .root /
+          "configs";
+      setenv("HM_CONFIG_ROOT", own.c_str(), 1);
       opened(playback, "the variable naming the directory both readers have");
       // A directory that holds no configuration: the launcher's reader finds no structural file there.
       const fs::path empty = games.parent_path() / "no-configs";
       fs::create_directories(empty);
       setenv("HM_CONFIG_ROOT", empty.c_str(), 1);
       Expect(!hm::baseline_config::resolve_root().ok(), "a directory without the baseline is no configuration");
-      refused(playback, "a configuration directory that holds no configuration");
+      not_taken(playback, another_root, name_this_root, "a configuration directory that holds no configuration");
       unsetenv("HM_CONFIG_ROOT");
     }
   }
@@ -7312,14 +7466,24 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         refused(line, into + " with " + named);
       }
     }
-    // The rink map's settings are Program's line's to be asked for (unit 31e, ProgramLaunch.h): the launcher
-    // resolves them in its Program launch, and neither in its benchmark nor in its stitched playback. A
-    // benchmark's line with settings the map's resolver refuses is opened, as the stitched playback's is.
-    opened(
+    // The rink map's settings are Program's line's to be asked for in the launcher's words (unit 31e,
+    // ProgramLaunch.h): the launcher resolves them in its Program launch, and neither in its benchmark nor in
+    // its stitched playback. The application resolves them for every graph that is no pass of a mask, once
+    // the graph is made, and ends the launch: a benchmark's line and the stitched playback's with settings
+    // the map's resolver refuses are refused before the claim, by the settings' name (unit 31h).
+    const std::string map_unresolved =
+        "the output's rink map by settings that do not resolve (Invalid output.rink-map size, position or "
+        "pool-frames (2..32))";
+    const std::string correct_the_map = "correct output.rink-map: the application resolves it for this line too";
+    not_taken(
         measured({"--options=output.rink-map.size=huge"}),
+        map_unresolved,
+        correct_the_map,
         "a benchmark with a rink map's size the launcher's resolver refuses of a Program launch");
-    opened(
+    not_taken(
         with({"--options=output.rink-map.size=huge"}),
+        map_unresolved,
+        correct_the_map,
         "a stitched playback with a rink map's size the launcher's resolver refuses of a Program launch");
     refused(
         {"p", "--benchmark-detection", "-g", "saved", "--enable-sinks=FAKE", "--time-limit=86400"},
@@ -7425,7 +7589,6 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   for (const auto& more : std::vector<std::vector<std::string>>{
            {"--stitching-materialize-selected-frames", "--clean-expected-invalidation-id", "x"},
            {"--require-telemetry-replay"},
-           {"--show-scaled", "0.5"},
            {"--render-realtime"},
            {"--render-window-id", "5"},
            {"--gpu-id", "0"},
@@ -7743,12 +7906,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // A threshold of nought is the launcher's least, and the screen's line with it is a line.
   opened(with({"--progress-ui", "--progress-ui-start-threshold", "0"}), "a threshold of nought");
   // A runner of the launcher's: for the shared graph the launcher says a record of its own, and a name
-  // that is no runner it refuses. The two values that ask it for nothing ask the application for nothing.
-  for (const char* runner : {"streaming", "Streaming", "shared", " "}) {
-    setenv("HSTREAM_AMD_PROGRAM_RUNNER", runner, 1);
-    refused(playback, std::string("the launcher's runner named as [") + runner + "]");
-  }
-  for (const char* runner : {"default", ""}) {
+  // that is no runner it refuses. The application has one Program graph: the launch goes on whatever the
+  // variable holds (unit 31h; TheLinesRemainingForms has the line it says with its record).
+  for (const char* runner : {"streaming", "Streaming", "shared", " ", "default", ""}) {
     setenv("HSTREAM_AMD_PROGRAM_RUNNER", runner, 1);
     opened(playback, std::string("the launcher's runner named as [") + runner + "]");
   }
@@ -8583,12 +8743,13 @@ void ThePlayerScansLines(const fs::path& games) {
   const std::vector<std::string> starts{"--start-time=60"};
   const std::vector<std::string> wraps{
       "--stitching-player-scan-reference=-00:00:02", "--stitching-player-scan-playback-start=00:01:00"};
-  // Refused as a launch: the words name the whole line, the status is 78.
+  // Refused as a launch: by the form of the line the start-up names, or by the words of the whole line
+  // (RefusedAsALaunch); the status is 78.
   const auto no_line = [&](const std::vector<std::string>& line, const std::string& why) {
-    std::string words;
-    for (size_t word = 1; word < line.size(); ++word)
-      words += (word > 1 ? " " : "") + line[word];
-    refused_for(line, "starting a launch: " + words, why);
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(said == RefusedAsALaunch(line), why + ": " + said);
   };
   const auto without = [](const std::vector<std::string>& line, const std::string& begins) {
     std::vector<std::string> kept;
@@ -8788,46 +8949,62 @@ void ThePlayerScansLines(const fs::path& games) {
       "cache key: enable runtime.amd.model_cache",
       "a scan whose settings turn the model cache off");
 
-  // THE STITCHED OUTPUT IS NOT TURNED. The launcher's admission refuses a turned output on Program's line; a
-  // scan's line is asked none of Program's questions, and is refused for it in the admission's own sentence,
-  // whichever layer names the rotation: the game's own settings, as a game whose saved output is turned has
-  // them, or an option. The one application plays a turned output (unit 30c): Program's line of such a game,
-  // at the game's own rotation, goes on, and so does the panorama's. A launch of another rotation than the
-  // saved output's turns it, which the start-up sees as a calibration; a scan's line is asked for its
-  // rotation ahead of that, so a scan at a rotation is refused by the rotation's name, and only a scan at
-  // nought of a game whose saved output is turned as a scan of a game that would be calibrated first.
+  // THE STITCHED OUTPUT MAY BE TURNED (unit 31h). A scan reads the saved rink mask, which is of the output the
+  // game has saved, and a scan at that output's rotation is scanned, whichever layer names the rotation: the
+  // game's own settings, as a game whose saved output is turned has them, or an option. The one application
+  // plays a turned output (unit 30c): Program's line of such a game, at the game's own rotation, goes on, and
+  // so does the panorama's. A launch of another rotation than the saved output's turns it, which drops the
+  // saved mask once the game is claimed: a scan of such a launch is refused before the claim as one of a
+  // game that would be calibrated first, with the two angles.
   {
-    const std::string unturned = "AMD Program currently requires unrotated saved output geometry";
-    const std::string turned_scan =
-        "a player scan of a turned stitched output, which the one application does not scan yet: " + unturned;
+    const auto writes_first =
+        [&](const std::vector<std::string>& line, const std::string& angles, const std::string& why) {
+          std::optional<int> finished;
+          const std::string said = Says(why, [&] { finished = Start(line); });
+          Expect(
+              finished && *finished == 78 &&
+                  said.find("a player scan of a game that would be calibrated first: saved (") != std::string::npos &&
+                  said.find(angles) != std::string::npos && said.find("a turned stitched output") == std::string::npos,
+              why + " is one of a game that would be calibrated first: " + said);
+        };
     WriteMaskedGame(
         game, "stitching: {post_stitch_rotate_degrees: 17.3, generated_field_mask_post_stitch_rotate_degrees: 17.3}\n");
-    refused_for(with(scan, starts), turned_scan, "a scan of a game whose saved output is turned");
-    refused_for(with(with(scan, wraps), desktops), turned_scan, "the desktop's scan of that game");
+    opened(with(scan, starts), "a scan of a game whose saved output is turned, at the game's own rotation");
+    opened(with(with(scan, wraps), desktops), "the desktop's scan of that game");
+    opened(
+        with(with(scan, starts), {"--options=stitching.post_stitch_rotate_degrees=17.3"}),
+        "a scan of that game whose option names the game's own rotation");
     opened(program, "Program of that game, at the game's own rotation, which the launcher's admission refuses");
     opened(
         {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"},
         "the panorama's line of that game, at the game's own rotation");
+    // At nought, by an option: the launch would turn the saved output back and make its mask again.
+    writes_first(
+        with(with(scan, starts), {"--options=stitching.post_stitch_rotate_degrees=0"}),
+        "the launch's stitched output is rotated by 0",
+        "a scan at nought of a game whose saved output is turned");
+    // At another angle than the saved output's.
+    writes_first(
+        with(with(scan, starts), {"--options=stitching.post_stitch_rotate_degrees=2.5"}),
+        "the launch's stitched output is rotated by 2.5",
+        "a scan at another rotation than the saved output's");
+    // A game whose saved output is not turned: a scan at a rotation would turn it.
+    WriteMaskedGame(game);
+    writes_first(
+        with(with(scan, starts), {"--options=stitching.post_stitch_rotate_degrees=1.5"}),
+        "the launch's stitched output is rotated by 1.5",
+        "a scan whose option turns the stitched output of a game that is not turned");
+    // An angle six digits do not hold is refused on a scan's line as on every line (unit 30c).
     {
-      // At nought, by an option: the launch would turn the saved output back and make its mask again.
       std::optional<int> finished;
-      const std::string said = Says("a scan at nought of a game whose saved output is turned", [&] {
-        finished = Start(with(with(scan, starts), {"--options=stitching.post_stitch_rotate_degrees=0"}));
+      const std::string said = Says("a scan at an angle of more than six digits", [&] {
+        finished = Start(with(with(scan, starts), {"--options=stitching.post_stitch_rotate_degrees=12.345678"}));
       });
       Expect(
           finished && *finished == 78 &&
-              said.find("a player scan of a game that would be calibrated first: saved (") != std::string::npos &&
-              said.find("the launch's stitched output is rotated by 0") != std::string::npos &&
-              said.find("a turned stitched output") == std::string::npos,
-          "a scan at nought of a game whose saved output is turned is one of a game that would be calibrated "
-          "first: " +
-              said);
+              said.find("turning the stitched output by an angle of more than six digits") != std::string::npos,
+          "a scan at an angle of more than six digits is refused by the angle's name: " + said);
     }
-    WriteMaskedGame(game);
-    refused_for(
-        with(with(scan, starts), {"--options=stitching.post_stitch_rotate_degrees=1.5"}),
-        turned_scan,
-        "a scan whose option turns the stitched output");
     // A nought is no rotation, however it is written.
     for (const char* nought : {"0", "-0.0"})
       opened(
@@ -9020,6 +9197,38 @@ void ThePlayerScansLines(const fs::path& games) {
       "a materialization of a plan whose clock the stitcher does not know");
   candidate();
   opened(materializes, "and of the wrapped scan's plan again");
+  // A candidate whose cameras stand in directories of their own, with roles nobody chose and no record of
+  // what they were inferred from (unit 31h, CameraRoles.h): the application would find its cameras again once
+  // it holds the game, and the frame plan names its pairs by the saved synchronization. The line is refused
+  // by the game's name, in the second form of words, with what to do instead. The recordings hold a word:
+  // the question lists them and reads none.
+  {
+    const RinkModelOnTheHost model(games.parent_path() / "materialization-models");
+    candidate([](YAML::Node saved) {
+      saved["game"]["videos"]["left"] = std::vector<std::string>{"cam2/GX010107.MP4"};
+      saved["game"]["videos"]["right"] = std::vector<std::string>{"cam1/GX010106.MP4"};
+    });
+    for (const char* chapter : {"cam2/GX010107.MP4", "cam1/GX010106.MP4"}) {
+      fs::create_directories((game / chapter).parent_path());
+      std::ofstream(game / chapter) << "recording " << chapter;
+    }
+    const std::string why = "the materialization of a candidate whose cameras the application would find again";
+    const std::string before = Listing(game);
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(materializes); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(
+        said ==
+            "The AMD application does not take a materialization of a game whose cameras the application would find "
+            "again first (saved: the game holds no record of what its cameras' roles were inferred from "
+            "(game.stitching.source_identity)): play saved once on the panorama's line or into the sink that "
+            "discards: the application then infers the roles, synchronizes the cameras and records what it found "
+            "(hm::application::StartUp)\n",
+        why + ": " + said);
+    Expect(Listing(game) == before, why + ": the game is as it was");
+    candidate();
+    opened(materializes, "and of the candidate whose cameras stand in its root");
+  }
   // The same game on the panorama's line, which would solve from the plan: a line that solves is asked the
   // stitcher's own preconditions for what the game saves (unit 30e), and this plan's context is a fixture's,
   // which the stitching library's reader of a plan's sources refuses.
@@ -9418,7 +9627,11 @@ void TheSelectionsWatchAtTheSources(const fs::path& games, const Chapters& chapt
 // source as media/CutFrameOffset.h writes it. A change of the one is then a change of the other.
 // The forms of a launch's line that no unit opens (unit 31h, LaunchForms.h), asked of the start-up as main
 // asks it, in the environment the rows before leave.
-void TheLinesRemainingForms() {
+struct NotTakenWords {
+  std::string what, write;
+};
+
+void TheLinesRemainingForms(const fs::path& games) {
   // A CLEANUP'S WORD GIVEN A VALUE, in a line the launcher's parser turns down. GLib takes a flag that is
   // given a value, so the word names a cleanup as the bare word does, and the line ends as the launcher's
   // own cleanup of such a line ends: with the parser's words and the launcher's status. It is never read
@@ -9459,6 +9672,579 @@ void TheLinesRemainingForms() {
   // The handler a cleanup gives GLib's errors is the process's from then on: the default again.
   g_set_printerr_handler(nullptr);
   unsetenv("HSTREAM_DIAGNOSTICS_DISABLE");
+
+  // THE FORMS THEMSELVES, each asked once as main asks it, of a saved game with its mask. A form the
+  // application does not take is said in the second form of words, with what to write instead, and leaves
+  // the game as it was; what the unit opens goes on.
+  const fs::path game = games / "saved";
+  const fs::path account = games.parent_path() / "home" / ".hstream" / "hstream.yaml";
+  const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+  const std::vector<std::string> panorama{
+      "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--stitching-calibration-only"};
+  const auto with = [](std::vector<std::string> line, const std::vector<std::string>& more) {
+    line.insert(line.end(), more.begin(), more.end());
+    return line;
+  };
+  // A line of the game into these sinks: Program's, or with the stage's flag the panorama's.
+  const auto into = [](const std::string& sinks, bool stage, const std::vector<std::string>& more = {}) {
+    std::vector<std::string> line{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks};
+    if (stage)
+      line.push_back("--stitching-calibration-only");
+    line.insert(line.end(), more.begin(), more.end());
+    return line;
+  };
+  const auto opened = [&](const std::vector<std::string>& line, const std::string& why) {
+    std::optional<int> finished = 1;
+    Silent(why, [&] { finished = Start(line); });
+    Expect(!finished, why + ": the launch goes on");
+  };
+  const auto taken = [](const std::string& what, const std::string& write) {
+    return "The AMD application does not take " + what + ": " + write + " (hm::application::StartUp)\n";
+  };
+  const auto not_taken = [&](const std::vector<std::string>& line,
+                             const std::string& what,
+                             const std::string& write,
+                             const std::string& why) {
+    const std::string before = Listing(game);
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(said == taken(what, write), why + ": " + said);
+    Expect(Listing(game) == before, why + ": the game is as it was");
+  };
+  const auto refused_for = [&](const std::vector<std::string>& line, const std::string& words, const std::string& why) {
+    std::optional<int> finished;
+    const std::string said = Says(why, [&] { finished = Start(line); });
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(said == Refusal("hm::application::StartUp", words.c_str()), why + ": " + said);
+  };
+  const auto unprepared = [] {
+    for (const char* variable : {"GST_GL_PLATFORM", "GST_GL_WINDOW", "GST_GL_API", "HSTREAM_AMD_PREVIEW_OFFSCREEN"})
+      unsetenv(variable);
+  };
+  WriteMaskedGame(game);
+  fs::remove(account);
+  opened(program, "Program of the game");
+  opened(panorama, "the panorama of the game");
+
+  // A WORD OF A LINE (LaunchForms.h, LineFormRefused): one of each kind; amd_launch_forms_test has every row.
+  not_taken(
+      {"p"}, "a launch of no words", "write -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=SINKS", "no words");
+  not_taken(
+      with(panorama, {"--benchmark-stitching"}),
+      "the AMD launcher's own stitching benchmark (--benchmark-stitching)",
+      "write --benchmark-stitching-only, which measures this program's graph",
+      "the launcher's own stitching benchmark");
+  not_taken(
+      with(program, {"--gpu-id", "0"}),
+      "the NVIDIA application's option for the device (--gpu-id)",
+      "write --options=runtime.amd.gpu_id=N",
+      "an option of the NVIDIA application's");
+  not_taken(
+      with(program, {"-o", "a.b=1"}),
+      "the AMD launcher's letter for a launch's options (-o)",
+      "write --options=KEY=VALUE",
+      "a letter the application's table does not have");
+  not_taken(
+      with(program, {"-p", "a.b=1"}),
+      "the NVIDIA application's letter for a launch's options (-p)",
+      "write --options=KEY=VALUE",
+      "a letter the launcher's table does not have");
+  not_taken(
+      with(program, {"--help"}), "a question among a launch's words (--help)", "ask it alone", "a question in a line");
+  not_taken(
+      with(program, {"--", "word"}),
+      "the word that ends a line's options (--)",
+      "leave it out: every word of a launch's line is an option or an option's value",
+      "the end of the options");
+  not_taken(
+      with(program, {"--label", "-x"}),
+      "a value that begins with a dash as a word of its own (--label -x)",
+      "write --label=-x",
+      "a value that begins with a dash");
+  not_taken(
+      with(program, {"--stitching-calibration-only=1"}),
+      "a flag that is given a value (--stitching-calibration-only=1)",
+      "write --stitching-calibration-only",
+      "a flag with a value");
+  not_taken(
+      with(program, {"--progress-ui", "--progress-ui-lines=010"}),
+      "a number the two option tables do not read alike (--progress-ui-lines=010)",
+      "write it in decimal digits with no nought before them",
+      "a number in another base");
+  not_taken(with(program, {"-g", "other"}), "the game named twice (--game-id)", "name it once", "two games");
+  not_taken(
+      {"p", "-g", "saved", "--enable-sinks=FAKE"},
+      "a line that does not name its sources",
+      "write --enable-sources=URI-MULTIPLE",
+      "a line without its sources");
+  // A benchmark without a time limit, which the application's own test of a benchmark's line ends once its
+  // diagnostics are started; with a limit the stitching benchmark goes on.
+  not_taken(
+      with(program, {"--benchmark-stitching-only"}),
+      "the stitching benchmark without a time limit (--benchmark-stitching-only)",
+      "write --time-limit=SECONDS",
+      "the stitching benchmark without a limit");
+  not_taken(
+      with(program, {"--benchmark-stitching-only", "--clip-end-time=5"}),
+      "a benchmark's duration by a clip's end (--clip-end-time)",
+      "write --time-limit=SECONDS",
+      "the stitching benchmark with a clip's end for its duration");
+  not_taken(
+      with(program, {"--benchmark-detection"}),
+      "the detection benchmark without a time limit (--benchmark-detection)",
+      "write --time-limit=SECONDS",
+      "the detection benchmark without a limit");
+  opened(with(program, {"--benchmark-stitching-only", "-t=5"}), "the stitching benchmark with a limit");
+  // A word neither table has and the list does not name stays a launch nobody plays, in its own words.
+  refused_for(
+      with(program, {"--no-such-option"}),
+      "starting a launch: -g saved --enable-sources=URI-MULTIPLE --enable-sinks=FAKE --no-such-option",
+      "a word nobody knows");
+
+  // THE FORCED CALIBRATION'S LETTER, as a word of its own: the launcher's parser reads it as the long form,
+  // and the line is what the long form makes it, on the panorama's line and on Program's.
+  {
+    const auto read = hm::program::ParseAmdPipelineOptions(with(panorama, {"-f"}), false, true);
+    Expect(read.ok() && read->force_reconfigure, "the launcher's parser reads -f as a forced calibration");
+    for (const auto& line : {panorama, program}) {
+      const std::string of = line == panorama ? "the panorama's line" : "Program's line";
+      WriteMaskedGame(game);
+      std::optional<int> long_form = 1, letter = 1;
+      const std::string said_long =
+          Says(of + " with the long form", [&] { long_form = Start(with(line, {"--force-reconfigure"})); });
+      const std::string said_letter = Says(of + " with the letter", [&] { letter = Start(with(line, {"-f"})); });
+      // The letter is what the long form makes of the line: the same end and the same words. On the
+      // panorama's line the forced calibration goes on; on Program's the game's scoreboard decides,
+      // whichever of the two spells it.
+      Expect(
+          letter == long_form && said_letter == said_long,
+          of + ": the letter answers as the long form: " + said_letter);
+      if (line == panorama)
+        Expect(!letter && said_letter.empty(), of + ": a forced calibration by the letter goes on: " + said_letter);
+    }
+    WriteMaskedGame(game);
+    not_taken(
+        {"p", "-fg", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"},
+        "letters in a group, or a letter with its value attached (-fg)",
+        "write each option as a word of its own, and its value as --name=value",
+        "the letter in a group");
+  }
+
+  // THE LAUNCHER'S RUNNER: the variable chooses between the launcher's two Program graphs, and the launcher
+  // refuses a word that names neither. The application has one graph: under every value the launch goes on,
+  // and the start-up's record keeps one line, which is said with the record.
+  {
+    const std::string variable = "HSTREAM_AMD_PROGRAM_RUNNER";
+    for (const char* value : {"streaming", "default", "shared", " "}) {
+      const std::string of = std::string("the runner's variable as [") + value + "]";
+      const std::string line =
+          "AMD session: " + variable + "=" + value + " is ignored: this program has one Program graph.";
+      setenv(variable.c_str(), value, 1);
+      for (const auto& asked : {panorama, program}) {
+        opened(asked, of);
+        const auto& kept = hm::application::amd::StartUpKept().runner;
+        Expect(kept && *kept == line, of + ": the record keeps the line: " + (kept ? *kept : std::string("(none)")));
+        const std::string said = Says(of, [] { hm::application::amd::SayStartUpRecord(); });
+        const size_t first = said.find(line + "\n");
+        Expect(
+            first != std::string::npos && said.find(variable, first + line.size()) == std::string::npos &&
+                said.find(variable) == first + std::string("AMD session: ").size(),
+            of + ": the line is said with the record, once: " + said);
+      }
+    }
+    for (const bool set : {true, false}) {
+      const std::string of = set ? "the runner's variable set to nothing" : "no runner's variable";
+      if (set)
+        setenv(variable.c_str(), "", 1);
+      else
+        unsetenv(variable.c_str());
+      opened(program, of);
+      Expect(!hm::application::amd::StartUpKept().runner, of + ": the record keeps no line");
+      const std::string said = Says(of, [] { hm::application::amd::SayStartUpRecord(); });
+      Expect(said.find(variable) == std::string::npos, of + ": and none is said: " + said);
+    }
+    // A launch that is refused keeps none.
+    setenv(variable.c_str(), "streaming", 1);
+    not_taken(
+        with(program, {"--benchmark-stitching"}),
+        "the AMD launcher's own stitching benchmark (--benchmark-stitching)",
+        "write --benchmark-stitching-only, which measures this program's graph",
+        "a refused launch under the runner's variable");
+    Expect(!hm::application::amd::StartUpKept().runner, "a refused launch keeps no line of the runner's variable");
+    unsetenv(variable.c_str());
+  }
+
+  // A SET OF SINKS: the sink that discards beside archives, with a preview or without.
+  not_taken(
+      into("FAKE,ENCODE_FILE", false),
+      "the sink that discards beside archives (--enable-sinks=ENCODE_FILE,FAKE)",
+      "leave FAKE out: it adds nothing to a launch that writes an archive",
+      "the sink that discards beside an archive");
+  unprepared();
+  not_taken(
+      into("RENDER,ENCODE_PROGRAM_4K_FILE,FAKE", false),
+      "the sink that discards beside a preview and archives (--enable-sinks=ENCODE_PROGRAM_4K_FILE,FAKE,RENDER)",
+      "leave FAKE out: it adds nothing to a launch that writes an archive",
+      "the sink that discards beside a preview and an archive");
+
+  // THE PANORAMA'S OWN WINDOW, SCALED. Taken with a ratio above nought on the panorama's line with the
+  // render sink, as the desktop writes it, beside `--show` or without; every other line with it is named.
+  {
+    unprepared();
+    opened(into("RENDER", true, {"--show-scaled=0.5"}), "the panorama's window, scaled");
+    Expect(hm::gpu_preview::renderer_available(), "the panorama's window, scaled: the launch has a renderer");
+    unprepared();
+    opened(into("RENDER", true, {"--show", "--show-scaled", "0.5"}), "the panorama's window as the desktop writes it");
+    unprepared();
+    opened(into("RENDER,FAKE", true, {"--show-scaled=2"}), "the panorama's window beside the sink that discards");
+    const auto read = hm::program::ParseAmdPipelineOptions(into("RENDER", true, {"--show-scaled=0.5"}), false, true);
+    Expect(read.ok() && read->show_scale && *read->show_scale == 0.5, "the launcher's parser reads the ratio");
+    unprepared();
+    not_taken(
+        into("RENDER", true, {"--show-scaled=0"}),
+        "a window scaled to nought (--show-scaled=0)",
+        "write --enable-sinks=FAKE, which plays into no window",
+        "a window scaled to nought");
+    not_taken(
+        into("RENDER", true, {"--show-scaled=-1"}),
+        "a window's scale that is no ratio above nought (--show-scaled)",
+        "write a ratio above nought",
+        "a window scaled below nought");
+    not_taken(
+        into("RENDER", false, {"--show-scaled=0.5"}),
+        "the panorama's scaled window on a line that is not the panorama's (--show-scaled)",
+        "leave it out: Program's preview has the size its settings give; the panorama's line is "
+        "--stitching-calibration-only",
+        "a scaled window on Program's line");
+    not_taken(
+        into("FAKE", true, {"--show-scaled=0.5"}),
+        "the panorama's scaled window without the render sink (--show-scaled)",
+        "write --enable-sinks=RENDER beside it",
+        "a scaled window without the render sink");
+    // A scaled window switches on every section of a render type, as `--show` does (unit 30e): a layer
+    // with a section of the type the line's RENDER does not name is refused as under that word.
+    std::ofstream(account) << "pipeline:\n  sink9:\n    type: 5\n    enable: 0\n";
+    refused_for(
+        into("RENDER", true, {"--show-scaled=0.5"}),
+        "a sink that --show would switch on: pipeline.sink9 is a render sink of the type the line's RENDER does "
+        "not name, and the application's --show switches on every section of a render type",
+        "a scaled window over a layer with a section of the DRM sink's type");
+    fs::remove(account);
+    unprepared();
+  }
+
+  // THE STRUCTURAL FILE. Where HM_CONFIG_ROOT names the configuration's directory, that directory is the
+  // application's own, by the directory's identity: the launcher reads the structural file from the root it
+  // is named, and with it what the file refers to by a relative name, where the application reads those
+  // from beside its own file. Where nothing names it, the directory is found beside the program, by the
+  // files, and one file under two directories is one launch.
+  {
+    const auto bundled = hm::baseline_config::resolve_root();
+    Expect(bundled.ok(), "the configuration's directory is found");
+    if (bundled.ok()) {
+      const NotTakenWords another{
+          "a configuration root whose ds_hockey_app_config.yaml is not this program's own (HM_CONFIG_ROOT)",
+          "unset HM_CONFIG_ROOT, or name the root this program is installed with"};
+      // The application's own directory, and its structural file as the desktop names it (`-c`).
+      const fs::path own =
+          hm::pipeline_internal::select_runtime_paths(
+              hm::pipeline_internal::running_executable_path(nullptr).value_or(fs::path()), fs::current_path())
+              .root /
+          "configs";
+      const std::vector<std::string> named_own{"-c", (own / "ds_hockey_app_config.yaml").string()};
+      // A root that links the program's own files: the same file, read from beside another directory. A
+      // program's runfiles are such a directory.
+      const fs::path linked = games.parent_path() / "linked-configs";
+      fs::remove_all(linked);
+      fs::create_directories(linked);
+      for (const char* name : {"baseline.yaml", "ds_hockey_app_config.yaml"})
+        fs::create_symlink(*bundled / name, linked / name);
+      setenv("HM_CONFIG_ROOT", linked.c_str(), 1);
+      for (const auto& line : {panorama, program})
+        not_taken(
+            line, another.what, another.write, "a configuration root that links the program's own structural file");
+      // A root whose structural file is a copy.
+      const fs::path copied = games.parent_path() / "copied-configs";
+      fs::remove_all(copied);
+      fs::create_directories(copied);
+      for (const char* name : {"baseline.yaml", "ds_hockey_app_config.yaml"})
+        fs::copy_file(*bundled / name, copied / name);
+      setenv("HM_CONFIG_ROOT", copied.c_str(), 1);
+      not_taken(panorama, another.what, another.write, "a configuration root whose structural file is a copy");
+      // THE DESKTOP'S PAIR. The main window always names the root to its runner, and computes it apart from
+      // the structural file it names: the file is the one of the tree the window runs from, and the root
+      // the first directory its own reader finds a baseline in. Each layout the two can stand in:
+      // an installation's, one directory for both: the line goes on, with the file named or without;
+      setenv("HM_CONFIG_ROOT", own.c_str(), 1);
+      opened(panorama, "the root this program has, named by the variable");
+      opened(with(panorama, named_own), "the desktop's pair where the root is the file's own directory");
+      opened(with(program, named_own), "and on Program's line");
+      // a build tree's, where the root is a link to the directory the file stands in: one directory by
+      // identity, and the line goes on;
+      const fs::path link = games.parent_path() / "configs-link";
+      fs::remove(link);
+      fs::create_directory_symlink(own, link);
+      setenv("HM_CONFIG_ROOT", link.c_str(), 1);
+      opened(panorama, "a root that is a link to this program's own directory");
+      opened(with(panorama, named_own), "the desktop's pair where the root is a link to the file's directory");
+      // and a build tree's whose root is a directory of links, as the desktop's runfiles are: the same
+      // files under another directory. The line is refused by the variable's name, which is asked ahead of
+      // the file the line names: such a desktop is told of its root, and not that its file is another's.
+      setenv("HM_CONFIG_ROOT", linked.c_str(), 1);
+      for (const auto& line : {with(panorama, named_own), with(program, named_own)})
+        not_taken(line, another.what, another.write, "the desktop's pair where the root is a directory of links");
+      // Without the variable the configuration's directory is the one found beside the program, which in
+      // this test's tree is a directory of links to the program's files: one file, and the line goes on.
+      unsetenv("HM_CONFIG_ROOT");
+      opened(panorama, "the configuration found beside the program");
+      // (A file the line names under a name the application does not read as YAML is the same file by another
+      // name in the program's own directory, which no test can make beside the program:
+      // amd_launch_forms_game_test has that question's rows.)
+    }
+  }
+
+  // WHAT THE APPLICATION ENDS A LAUNCH FOR ITSELF, asked before the game is claimed, on both lines.
+  for (const auto& line : {panorama, program}) {
+    const std::string of = line == panorama ? "the panorama's line: " : "Program's line: ";
+    not_taken(
+        with(line, {"--options=pipeline.application.complete-configuration=0"}),
+        "a launch whose configuration is not completed (pipeline.application.complete-configuration is nought or not "
+        "there)",
+        "leave the key as the bundled structural file has it, 1: without it the application reads no game, neither "
+        "its cameras nor its calibration",
+        of + "a configuration that is not completed");
+    not_taken(
+        with(line, {"--options=runtime.gpu_memory_profile=tiny"}),
+        "a memory profile that is none (runtime.gpu_memory_profile must be auto, low, or standard (got 'tiny'))",
+        "write auto, low or standard",
+        of + "a memory profile that is none");
+    not_taken(
+        with(
+            line,
+            {"--options=pipeline.primary-gie.tiled-inference.enable=1", "--options=pipeline.primary-gie.batch-size=4"}),
+        "two tiles with a batch size that is not two (pipeline.primary-gie.batch-size=4: Two-tile inference requires "
+        "primary-gie.batch-size=2)",
+        "write 2, or leave the batch size out: two tiles choose it",
+        of + "two tiles with another batch size");
+    not_taken(
+        with(line, {"--options=runtime.video_converter=nvvideoconvert"}),
+        "the video converter by an option of the line (--options=runtime.video_converter: Video converter selection "
+        "must be set in YAML config files)",
+        "leave it out: this program has one converter, for both of the names a settings file can hold",
+        of + "the video converter by an option");
+    not_taken(
+        with(line, {"--start-time=10", "--clip-end-time=5"}),
+        "a clip both programs end a launch for (--clip-end-time must be later than --start-time)",
+        "write a --clip-end-time behind the launch's start, and a --time-limit that covers the clip or none",
+        of + "a clip that ends before its start");
+    not_taken(
+        with(line, {"--start-time=10", "--clip-end-time=20", "-t=5"}),
+        "a clip both programs end a launch for (--time-limit ends before --clip-end-time)",
+        "write a --clip-end-time behind the launch's start, and a --time-limit that covers the clip or none",
+        of + "a limit shorter than the clip");
+    {
+      // The pace as a number: the launcher's resolver takes it, and the application's reader does not.
+      const std::string why = of + "the pace as a number";
+      std::optional<int> finished;
+      const std::string said = Says(why, [&] { finished = Start(with(line, {"--options=playback.realtime=1"})); });
+      const std::string begins =
+          "The AMD application does not take a pace the application does not read (playback.realtime: Invalid "
+          "playback settings: ";
+      const std::string ends = "): write playback.realtime as true or false (hm::application::StartUp)\n";
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(
+          said.rfind(begins, 0) == 0 && said.size() > begins.size() + ends.size() &&
+              said.compare(said.size() - ends.size(), ends.size(), ends) == 0,
+          why + ": " + said);
+    }
+    opened(with(line, {"--options=playback.realtime=true"}), of + "the pace as a truth value");
+  }
+  // The sample application's tiled display: named on Program's line; on every other line the application
+  // switches it off itself, and the line goes on.
+  not_taken(
+      with(program, {"--options=pipeline.tiled-display.enable=1"}),
+      "the sample application's tiled display (pipeline.tiled-display.enable=1)",
+      "leave it at 0, as the bundled structural file has it: this program plays one Program picture and has no tiler",
+      "the tiled display on Program's line");
+  opened(with(panorama, {"--options=pipeline.tiled-display.enable=1"}), "the tiled display on the panorama's line");
+
+  // WHAT THE SETTINGS NAME. The cropper's own property maps, on Program's line; the output's rink map by
+  // settings that do not resolve, on a line that is not Program's; and the stitcher's own preview sink, which
+  // only a layer below the line can ask for.
+  not_taken(
+      with(program, {"--options=pipeline.hmplaycropper.properties.no-crop=1"}),
+      "the cropper's own property map for its crop (pipeline.hmplaycropper.properties.no-crop)",
+      "write apply_camera.crop_output_image, or pipeline.hmplaycropper.no-crop",
+      "the cropper's own map for its crop");
+  not_taken(
+      with(program, {"--options=pipeline.hmplaycropper.private-properties.output-width=1280"}),
+      "the cropper's own property map for its size (pipeline.hmplaycropper.private-properties.output-width)",
+      "write video_out.output_width and video_out.output_height",
+      "the cropper's own map for its size");
+  opened(
+      with(panorama, {"--options=pipeline.hmplaycropper.properties.no-crop=1"}),
+      "the cropper's own map on the panorama's line, where the cropper is off");
+  {
+    const std::string why = "the rink map's settings on the panorama's line";
+    std::optional<int> finished;
+    const std::string said =
+        Says(why, [&] { finished = Start(with(panorama, {"--options=output.rink-map.size=huge"})); });
+    const std::string begins =
+        "The AMD application does not take the output's rink map by settings that do not resolve (";
+    const std::string ends =
+        "): correct output.rink-map: the application resolves it for this line too (hm::application::StartUp)\n";
+    Expect(finished && *finished == 78, why + ": refused with 78");
+    Expect(
+        said.rfind(begins, 0) == 0 && said.size() > begins.size() + ends.size() &&
+            said.compare(said.size() - ends.size(), ends.size(), ends) == 0,
+        why + ": " + said);
+  }
+  std::ofstream(account) << "pipeline:\n  hmstitcher:\n    ui-preview: 1\n";
+  for (const auto& line : {panorama, program})
+    not_taken(
+        line,
+        "the stitcher's own preview sink (pipeline.hmstitcher.ui-preview)",
+        "take the key out of the settings: --stitching-calibration-only with --enable-sinks=RENDER shows the panorama",
+        "the stitcher's own preview sink by the account's settings");
+  std::ofstream(account) << "pipeline:\n  hmstitcher:\n    ui-preview: 0\n";
+  opened(panorama, "the stitcher's own preview sink switched off");
+  fs::remove(account);
+
+  // THE CAMERAS (CameraRoles.h). A game whose cameras stand in directories of their own saves roles that
+  // were inferred, and they expire at every start unless the game's record of what they were inferred and
+  // synchronized from describes the launch. Where the application would find the cameras again once it holds
+  // the game, a detection benchmark and a player scan are refused by the game's name, with what to do
+  // instead (a materialization's row stands with the materialization's lines, in ThePlayerScansLines); every
+  // other line goes on, the stitching benchmark among them; and the places of a calibration's frames, which
+  // are counted behind the saved offsets, are not asked. Where the record describes the launch the roles are
+  // kept, and each line is read as that of any saved game.
+  {
+    const RinkModelOnTheHost model(games.parent_path() / "camera-models");
+    const fs::path cams = games / "cams";
+    const std::vector<std::string> left{"cam2/GX010107.MP4", "cam2/GX020107.MP4"};
+    const std::vector<std::string> right{"cam1/GX010106.MP4"};
+    // The game: the saved game's settings with its cameras in directories of their own and each camera's
+    // recordings there, a fifth of a second each; `masked` with its rink mask, as a scan reads it;
+    // `recorded` with the record, as the gathering of a launch's cameras writes one for these recordings:
+    // the baseline's synchronization method, the store's model and the offsets the game saves.
+    const auto write_cams = [&](bool masked, bool recorded) {
+      if (masked)
+        WriteMaskedGame(cams);
+      else
+        WriteGame(cams, kCompleteSettings);
+      for (const char* camera : {"cam1", "cam2"})
+        fs::create_directories(cams / camera);
+      hm::gpu::test::WriteMain10Camera(cams / left[0], 384, 192, 25, 5, 96);
+      hm::gpu::test::WriteMain10Camera(cams / left[1], 384, 192, 25, 5, 80);
+      hm::gpu::test::WriteMain10Camera(cams / right[0], 384, 192, 25, 5, 120);
+      const fs::path config = cams / "_hockeymon" / "config.yaml";
+      std::string settings;
+      {
+        std::ifstream input(config);
+        settings.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+      }
+      const auto put = [&](const std::string& from, const std::string& to) {
+        const size_t at = settings.find(from);
+        Expect(at != std::string::npos, "the saved game's settings hold " + from);
+        if (at != std::string::npos)
+          settings.replace(at, from.size(), to);
+      };
+      put("left: [GX010107.MP4, GX020107.MP4]", "left: [cam2/GX010107.MP4, cam2/GX020107.MP4]");
+      put("right: [GX010106.MP4]", "right: [cam1/GX010106.MP4]");
+      if (recorded) {
+        const auto identity =
+            hm::stitching::CurrentSourceIdentity(cams, left, right, {}, {}, "audio", model.name, {1.062687, 0});
+        Expect(identity.ok(), "the record of the game's cameras is made: " + identity.status().ToString());
+        if (identity.ok()) {
+          // One line, in the settings' own block: the record in YAML's flow form.
+          YAML::Emitter record;
+          record.SetMapFormat(YAML::Flow);
+          record.SetSeqFormat(YAML::Flow);
+          record << hm::stitching::WriteSourceIdentity(*identity);
+          std::string line = record.c_str();
+          for (char& letter : line)
+            if (letter == '\n')
+              letter = ' ';
+          const std::string offsets = "    frame_offsets: {left: 1.062687, right: 0}\n";
+          put(offsets, offsets + "    source_identity: " + line + "\n");
+        }
+      }
+      std::ofstream(config) << settings;
+    };
+    const std::vector<std::string> programs{"p", "-g", "cams", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+    const std::vector<std::string> panoramas = with(programs, {"--stitching-calibration-only"});
+    const std::vector<std::string> stitching = with(programs, {"--benchmark-stitching-only", "-t=1"});
+    const std::vector<std::string> detection{
+        "p",
+        "--benchmark-detection",
+        "-g",
+        "cams",
+        "--enable-sources=URI-MULTIPLE",
+        "--enable-sinks=FAKE",
+        "--time-limit=86400"};
+    const std::vector<std::string> scan = with(
+        programs,
+        {"--stitching-player-scan-output=" + (games.parent_path() / "cams-scan.yaml").string(),
+         "--stitching-player-scan-interval-ms=500",
+         "--stitching-player-scan-frame-count=2",
+         "-t=4",
+         "--start-time=60"});
+    const std::string found_again = " of a game whose cameras the application would find again first (cams: ";
+    const std::string no_record = found_again +
+        "the game holds no record of what its cameras' roles were inferred from (game.stitching.source_identity))";
+    const std::string play =
+        "play cams once on the panorama's line or into the sink that discards: the application then infers the "
+        "roles, synchronizes the cameras and records what it found";
+
+    // WITHOUT A RECORD.
+    write_cams(true, false);
+    std::string listing = Listing(cams);
+    opened(programs, "Program of a game whose cameras the application would find again");
+    opened(panoramas, "the panorama of such a game");
+    opened(stitching, "the stitching benchmark of such a game, which gathers its cameras without a writer");
+    not_taken(detection, "a detection benchmark" + no_record, play, "a detection benchmark of such a game");
+    not_taken(scan, "a player scan" + no_record, play, "a player scan of such a game");
+    Expect(Listing(cams) == listing, "the start-up made nothing of a game whose cameras it looked at");
+
+    // WITH A RECORD THAT DESCRIBES THE LAUNCH the roles are kept.
+    write_cams(true, true);
+    listing = Listing(cams);
+    opened(programs, "Program of the game with a record that describes it");
+    opened(detection, "the detection benchmark of the game with a record that describes it");
+    opened(scan, "the player scan of the game with a record that describes it");
+    // THE RECORD AND THE LAYERS: the account names another synchronization method than the record, and no
+    // word of the line names one. The application then synchronizes the cameras again once it holds the
+    // game, and records the method: a line that plays goes on, the stitching benchmark too, which gathers
+    // in memory at every such launch, and the lines that read saved cameras are refused.
+    std::ofstream(account) << "stitching: {sync_method: auto}\n";
+    const std::string another_method = found_again +
+        "the game's record of its cameras names the synchronization method audio, and the launch's settings resolve "
+        "auto (stitching.sync_method))";
+    opened(programs, "Program under an account that names another method than the game's record");
+    opened(stitching, "the stitching benchmark under such an account");
+    not_taken(detection, "a detection benchmark" + another_method, play, "a detection benchmark under such an account");
+    not_taken(scan, "a player scan" + another_method, play, "a player scan under such an account");
+    fs::remove(account);
+    Expect(Listing(cams) == listing, "nor of the game with its record");
+
+    // THE PLACES OF A CALIBRATION'S FRAMES are counted behind the saved offsets (CalibrationLaunch.h): for
+    // cameras that have a fifth of a second, a reference a second before their end is before their
+    // beginning. Where the cameras are found again the launch synchronizes them anew and the place is not
+    // asked; where the record keeps them it is, as of any saved game.
+    const std::vector<std::string> before_the_end = with(panoramas, {"--stitch-frame-time=-00:00:01"});
+    write_cams(false, false);
+    opened(before_the_end, "a reference outside the recording of cameras the application would find again");
+    write_cams(false, true);
+    refused_for(
+        before_the_end,
+        "a calibration whose reference frame is outside the recording: First calibration frame is outside the "
+        "synchronized recording (--stitch-frame-time -00:00:01, counted from the end of the 0.200 s that the saved "
+        "cameras of cams have behind their saved offsets)",
+        "the same reference where the game's record keeps its cameras");
+    fs::remove_all(cams);
+  }
+  WriteMaskedGame(game);
 }
 
 void TheConfiguratorsCut(const char* source) {
@@ -9659,7 +10445,7 @@ int main(int argc, char** argv) {
   // The selection's watch as the sources' side tells it (unit 30d), behind the start-up's rows.
   TheSelectionsWatchAtTheSources(games, chapters);
   // The line's remaining forms (unit 31h), in the same environment.
-  TheLinesRemainingForms();
+  TheLinesRemainingForms(games);
   // And after it: from here on the process is a detection benchmark's launch.
   TheDeviceRecordOfABenchmark(games, chapters);
   std::error_code ignored;
