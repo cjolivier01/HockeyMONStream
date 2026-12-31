@@ -14,6 +14,7 @@
 // docs/gpu-backend-one-application-plan.md, units 28, 28b, 29 and 29b.
 #include <sys/resource.h>
 
+#include <gst-nvevent.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
@@ -4747,20 +4748,25 @@ void TestPropertiesOneAtATime() {
 
 // The element that takes a channel's frame out of its batch, where whoever makes the channel names none:
 // the batch demux, under the channel's name, and the pad of the channel's frame at the sink the output reads.
+// A channel whose parts say that its stream can say its caps a second time (Stitched's, in a graph that
+// calibrates and is kept: unit 30m) hands the later size on to its frame's pad (LaterCaps.h). Every other
+// channel's demux is left as the demux is, and its frame's pad keeps the first size.
 void TestTheFramesOfABatch() {
   struct One {
     PreviewChannelName channel;
     std::string name;
     std::string pad;
+    bool later_caps;
   };
   for (const One& one :
-       {One{kStitched, "stitched", "src_0"},
-        One{PreviewChannelName{PreviewPicture::kStitched, 3}, "stitched", "src_0"},
-        One{Camera(0), "source0", "src_0"},
-        One{Camera(1), "source1", "src_1"}}) {
+       {One{kStitched, "stitched", "src_0", true},
+        One{PreviewChannelName{PreviewPicture::kStitched, 3}, "stitched", "src_0", false},
+        One{Camera(0), "source0", "src_0", false},
+        One{Camera(1), "source1", "src_1", false}}) {
     PreviewChannelParts parts;
     parts.channel = one.channel;
     parts.pending_events = 10;
+    parts.later_caps = one.later_caps;
     parts.open = [](const GstCaps*, GstElement*, PreviewPictureTaken) {
       return absl::StatusOr<std::unique_ptr<PreviewOutput>>(absl::InternalError("the test opens none here"));
     };
@@ -4783,6 +4789,65 @@ void TestTheFramesOfABatch() {
           from && GST_PAD_PARENT(from) == frames && GST_PAD_NAME(from) == one.pad,
           one.name + ": the sink reads the pad of the channel's frame: " +
               (from ? std::string(GST_PAD_NAME(from)) : std::string("none")));
+      // The batch's stream as a stitcher that starts without its maps says it, given to the demux itself:
+      // its start, caps of one size, the mux's update-caps event for the channel's frame, caps of another.
+      const guint stream = one.channel.picture == PreviewPicture::kCamera ? one.channel.camera : 0u;
+      GstPad* into = gst_element_get_static_pad(frames, "sink");
+      const auto caps = [&](int width, int height) {
+        GstCaps* said = gst_caps_new_simple(
+            "video/x-raw",
+            "format",
+            G_TYPE_STRING,
+            "RGBA",
+            "width",
+            G_TYPE_INT,
+            width,
+            "height",
+            G_TYPE_INT,
+            height,
+            "framerate",
+            GST_TYPE_FRACTION,
+            25,
+            1,
+            "batch-size",
+            G_TYPE_UINT,
+            2u,
+            nullptr);
+        gst_caps_set_features(said, 0, gst_caps_features_new("memory:NVMM", nullptr));
+        const bool taken = gst_pad_send_event(into, gst_event_new_caps(said));
+        gst_caps_unref(said);
+        return taken;
+      };
+      const auto size = [&] {
+        GstCaps* has = from ? gst_pad_get_current_caps(from) : nullptr;
+        int width = 0, height = 0;
+        if (has) {
+          gst_structure_get_int(gst_caps_get_structure(has, 0), "width", &width);
+          gst_structure_get_int(gst_caps_get_structure(has, 0), "height", &height);
+          gst_caps_unref(has);
+        }
+        return std::to_string(width) + "x" + std::to_string(height);
+      };
+      const bool started = into && gst_element_set_state(element, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE &&
+          gst_pad_send_event(into, gst_event_new_stream_start("a-batch"));
+      GstStructure* camera = gst_structure_new_empty("video/x-raw");
+      std::string id = "camera-" + std::to_string(stream);
+      Expect(
+          started && caps(640, 480) &&
+              gst_pad_send_event(into, gst_nvevent_new_update_caps(stream, 640, 480, camera, id.data(), FALSE)),
+          one.name + ": the demux takes a stream's start, its caps and the mux's update-caps event");
+      gst_structure_free(camera);
+      Expect(size() == "640x480", one.name + ": the frame's pad has the caps the demux made: " + size());
+      Expect(started && caps(320, 96), one.name + ": the demux takes caps of another size behind them");
+      Expect(
+          size() == (one.later_caps ? "320x96" : "640x480"),
+          one.name +
+              (one.later_caps ? ": the frame's pad is handed the later size: "
+                              : ": the frame's pad keeps the size the demux gave it: ") +
+              size());
+      gst_element_set_state(element, GST_STATE_NULL);
+      if (into)
+        gst_object_unref(into);
       if (from)
         gst_object_unref(from);
       if (taken)

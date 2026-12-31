@@ -2780,6 +2780,76 @@ void TestTheStitchedArchive() {
   Expect(graph.asked->Ends() == 1 && graph.Errors().empty(), "the end is said out once, with no error");
 }
 
+// The stitched archive behind a stitcher that says its caps twice before its first panorama (unit 30m): the
+// cameras' size where it starts without its maps, and its canvas's once its first output is sized. Both
+// events come to the pad `stitched_sink` ahead of the first panorama and are kept. The output is opened with
+// the caps the stream has by then, and its element is handed one caps event, the later one, in the first
+// one's place: the stream a stitcher that had its canvas from its start would have sent.
+void TestTheStitchedArchiveBehindTwoCaps() {
+  Graph graph({kStitched});
+  if (!graph.made.ok() || !graph.Play())
+    return;
+  Expect(graph.PanoramaStarted(), "the panorama's stream has started, with the caps of the cameras' size");
+  Held between(OfTheStart());
+  Expect(graph.PushNow(graph.panorama, between.Give()), "an event that is not sticky comes behind the first caps");
+  // The stand-in source says its second caps as a source does: the caps are its own from here on, and their
+  // event comes on its thread, ahead of the segment and the first panorama. (Caps pushed past the source
+  // would be taken back by it: it says its own again when the element's pad is linked behind it.)
+  GstCaps* canvas =
+      gst_caps_from_string("video/x-raw(memory:NVMM),format=BGR10A2_LE,width=96,height=24,framerate=25/1");
+  gst_app_src_set_caps(GST_APP_SRC(graph.panorama), canvas);
+  gst_caps_unref(canvas);
+  graph.Push(graph.panorama, 0);
+  Expect(Until([&] { return graph.At(kStitched).Taken() == 1; }), "the stitched archive's output takes the panorama");
+  {
+    std::lock_guard<std::mutex> lock(graph.asked->mutex);
+    Expect(
+        graph.asked->stitched.size() == 1 && graph.asked->stitched[0].first == kStitched &&
+            graph.asked->stitched[0].second.find("width=(int)96") != std::string::npos &&
+            graph.asked->stitched[0].second.find("height=(int)24") != std::string::npos,
+        "it was opened once, with the caps of the canvas's size: " +
+            (graph.asked->stitched.empty() ? std::string("not opened") : graph.asked->stitched[0].second));
+  }
+  // One caps event reaches the element, where the first one stood: behind the stream's start and ahead of
+  // the event that came between the two.
+  Expect(
+      graph.At(kStitched).before_first_picture ==
+          std::vector<std::string>({"stream-start", "caps", "custom-downstream", "segment"}),
+      "the output reads stream-start, one caps event, the event that came behind the first caps, and the "
+      "segment, before its first panorama: " +
+          [&] {
+            std::string read;
+            for (const auto& name : graph.At(kStitched).before_first_picture)
+              read += name + " ";
+            return read;
+          }());
+  // And that event is the later one: the element's pad has the canvas's caps.
+  GstPad* pad = graph.Canvas();
+  GstPad* target = pad ? gst_ghost_pad_get_target(GST_GHOST_PAD(pad)) : nullptr;
+  GstCaps* has = target ? gst_pad_get_current_caps(target) : nullptr;
+  int width = 0, height = 0;
+  if (has) {
+    const GstStructure* fields = gst_caps_get_structure(has, 0);
+    gst_structure_get_int(fields, "width", &width);
+    gst_structure_get_int(fields, "height", &height);
+    gst_caps_unref(has);
+  }
+  Expect(
+      width == 96 && height == 24,
+      "the element's pad has the caps of the canvas's size: " + std::to_string(width) + "x" + std::to_string(height));
+  if (target)
+    gst_object_unref(target);
+  if (pad)
+    gst_object_unref(pad);
+  Expect(graph.Errors().empty(), "no error was said");
+  graph.Push(graph.program, 0);
+  Expect(Until([&] { return graph.asked->Pairs() == 1; }), "the pair is out once Program's picture is dropped");
+  graph.End(graph.panorama);
+  graph.End(graph.program);
+  Expect(graph.Ended(10000), "the pipeline's end comes");
+  Expect(graph.asked->Ends() == 1 && graph.Errors().empty(), "the end is said out once, with no error");
+}
+
 // The stitched archive alone: Program's pictures are dropped and still counted.
 void TestAStitchedPictureAlone() {
   Graph graph({kStitched});
@@ -4055,6 +4125,7 @@ int main(int argc, char** argv) {
   TestAStopWithoutAnEnd();
   TestAnEndWithoutPictures();
   TestTheStitchedArchive();
+  TestTheStitchedArchiveBehindTwoCaps();
   TestAStitchedPictureAlone();
   TestAStitchedArchiveThatCannotBeOpened();
   TestAStitchedElementTheBinCannotTake();

@@ -237,6 +237,10 @@ struct PreviewChannelParts {
   // with the pad `src` that frame leaves by. None: the batch demux, with the pad of the channel's frame. A
   // test hands a stand-in.
   std::function<GstElement*(GstPad** src)> frames;
+  // Stitched's, in a graph that calibrates and is kept (unit 30m): the stitcher of such a graph can say its
+  // caps a second time, at its canvas's size, and the batch demux makes nothing of the later ones by
+  // itself. The channel then hands them on at the element that takes its frame (LaterCaps.h).
+  bool later_caps = false;
 };
 
 // Stitched's or a camera's channel, whole, with the pad `sink`: named `stitched_gpu_preview_sink` or

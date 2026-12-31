@@ -9,6 +9,7 @@
 
 #include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
+#include "src/apps/hstream-cli/amd_sides/LaterCaps.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 
 namespace hm::application::amd {
@@ -1390,6 +1391,9 @@ GstElement* MakePreviewChannel(PreviewChannelParts parts) {
   const std::string frames_name = prefix + "frames";
   GstElement* frames =
       Add(element, parts.frames ? parts.frames(&frame) : FrameOfTheBatch(parts.channel, frames_name, &frame));
+  // Where the channel's stream can say its caps a second time (PreviewChannelParts::later_caps).
+  if (frames && parts.later_caps)
+    HandOnLaterCaps(frames);
   GstElement* handoff = hm::program::NewProgramHandoffSink(parts.pending_events);
   if (handoff) {
     gst_object_set_name(GST_OBJECT(handoff), (prefix + "handoff").c_str());

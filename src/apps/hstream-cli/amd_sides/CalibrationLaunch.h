@@ -265,8 +265,6 @@ struct CalibratingLine {
   // the launch solve: retaining them is what the line is for, and the stitcher's own preconditions are asked
   // before, with the plan's clock: the plan is a wrapped scan's (scan::MaterializationNotRun).
   bool materializes = false;
-  // The line asks for the source's pace (`--render-realtime`).
-  bool paced = false;
 
   // A launch of Program makes the rink mask; one of the panorama alone where it is asked for it.
   bool MakesMask() const {
@@ -879,13 +877,15 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     the corners with the output they were chosen on, and the launch's cropper would ask for them at its
 //     first picture. A launch that also makes its alignment is asked by the solve's question above.
 //
-// OPENED (unit 30b), and so asked nothing here: an archive or a preview on a launch that calibrates in the
-// graph it asks for, and a managed run of Program's line that calibrates. Where the application retires
-// that graph for the calibration and makes it again, the outputs of the first one are closed and those of
-// the second are the launch's (CalibrationRecord.h, OutputsOf); where it keeps the graph, the launch is
-// refused by a question of its own (OutputsOnAGraphTheCalibrationKeeps). What a line's outputs ask of its
-// settings is asked of every Program line, a calibrating one included, by the questions of the outputs
-// themselves (Startup.cpp).
+// OPENED (units 30b and 30m), and so asked nothing here: an archive or a preview on a launch that calibrates
+// in the graph it asks for, and a managed run of Program's line that calibrates. Where the application
+// retires that graph for the calibration and makes it again, the outputs of the first one are closed and
+// those of the second are the launch's (CalibrationRecord.h, OutputsOf). Where it keeps the graph (a launch
+// that is not paced, plays from the recording's beginning and has its calibration's reference there), the
+// outputs are that graph's: a stitcher that made the alignment there says its caps a second time, with its
+// canvas's size, and the sides hand them on behind the batch demux, which makes nothing of them by itself
+// (LaterCaps.h). What a line's outputs ask of its settings is asked of every Program line, a calibrating one
+// included, by the questions of the outputs themselves (Startup.cpp).
 // `writes_or_shows` says that the line has an archive or a render sink: it decides one thing here, the
 // refusal of a calibration that is asked a prompt in the line's own graph under such an output.
 // `managed` says that the launch is a managed run (HSTREAM_JOB_MANIFEST): refused of a calibration that is
@@ -961,58 +961,19 @@ inline constexpr char kPlanFixesTheReference[] =
 // by the scan's clock. No launch of the one application has shown that.
 std::optional<std::string> SavedSolveInputsRefused(const ProgramLaunch& launch, const SeenCalibration& seen);
 
-// Why a launch that makes its alignment in the graph it asks for is not opened with an archive, a preview or
-// the stitched monitor on that graph, as the words of a refusal; nothing where it is opened (units 30b, 30m).
-//
-// The application makes such a graph again once its calibration is complete, or keeps it and goes on
-// playing in it. It keeps it where the launch is not paced, plays from the recording's beginning and has
-// its calibration's reference there (hm::pipeline_internal::stitch_frame_rewind_candidates, which the
-// application asks with its start, its reference and its pace). A graph that is made again has its outputs
-// closed, and the graph that replaces it writes and shows (CalibrationRecord.h, OutputsOf): opened.
-//
-// A graph that is KEPT is made before its stitcher has its canvas. The stitcher says its caps twice, with
-// the cameras' size where it starts and with the canvas's once the calibration is complete, and the batch
-// demux behind it hands on the first alone: the application's own before an instance's sinks, and the one
-// of the panorama's copy. The stitched monitor and the stitched archive are then given a picture of
-// another size than their caps, which the launcher's output refuses (program/VaProgramBridge: `Program
-// surface disagrees with its negotiated caps`), and the launch ends there, behind the calibration it made.
-// Both were launched and ended so; Program's own outputs, whose caps are of Program's size from the start,
-// no launch has reached on such a graph. So an output on a kept graph whose launch makes its alignment is
-// refused by name before the claim, whichever it is, under a manifest as without one. The AMD launcher
-// calibrates such a line in passes of its own and plays it.
-//
-// A kept graph whose alignment stands is not that graph (unit 30m): a rink mask of the first frame that is
-// owed on a calibrated game, and a completion a desktop asks for. Its stitcher starts with the game's saved
-// maps, has its canvas where it starts and says its caps once, so every output on it is given pictures of
-// the size its caps name. Nothing is said of such a launch: Program's line was played so into its archives
-// and under a preview, and the panorama's under its monitor (the calibration's cases kept_completed,
-// kept_owed and kept_monitor).
-//
-// The three facts are read as the application reads them (PipelineApp.cpp):
-//   - the pace: the line's `--render-realtime`, or `playback.realtime` of the launch's settings where it
-//     reads as a YAML boolean. An opened line that calibrates is no exported job's (a job the start-up
-//     sees calibrate is refused by the job's name before this is asked: JobLaunch.h, unit 31g), has no
-//     headless render and is no benchmark's, which is what else the application asks there;
-//   - the start: the line's `--start-time`, else `playback.start_seconds` of the launch's settings
-//     (hm::program::ResolveProgramPlaybackStart, whose arithmetic is the application's);
-//   - the reference: the line's `--stitch-frame-time`, else `stitching.stitch_frame_time` as the
-//     configurator leaves it in the document it loads (calibration::ReferenceTime of that key): the
-//     launch's own options or overlay where they name it; else the reference the saved calibration's claim
-//     is bound to, which the configurator writes over the layers when it loads the game
-//     (hm::stitching::checked_stitch_frame_reference); else what the layers say.
-// A fact that does not read takes no graph out of the kept kind: only a pace, a start or a reference that
-// is read, and is one for which the application makes the graph again, opens the line.
-//
-// What the start-up does not see calibrate is not asked: a game only the configurator finds stale reaches
-// the sides on a kept graph with its outputs open (CalibrationRecord.h). So does a launch that the start-up
-// sees calibrate in passes and the application calibrates in the line's graph: a mask of a selected time
-// that is owed, where a layer below the line sets the stitcher's own `calibrate-field-mask` to 0.
-// `writes_or_shows` says that the line has an archive or a render sink.
-std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
-    const ProgramLaunch& launch,
-    const CalibratingLine& line,
-    const SeenCalibration& seen,
-    bool writes_or_shows);
+// The calibration's reference of a launch whose line names none, as the application's configurator leaves it
+// in the document it has loaded: a document that holds `stitching.stitch_frame_time` alone, or nothing of it
+// where neither a layer nor a claim names one. Where the saved calibration's claim is bound to a reference,
+// the configurator writes that one over the layers when it loads the game, in the spelling the library's
+// checked reader gives it (Configurator::load_config, hm::stitching::checked_stitch_frame_reference); the
+// launch's own options and overlay are applied behind the game's load and still say theirs over it. So the
+// order is the launch's own leaves, then the claim, then the layers. The checked reader is asked of every
+// launch, as the load asks it, and where it refuses the game its refusal is the answer: the configurator
+// ends the launch there, for a claim's reference that does not read or the game's own key at another time
+// than the claim's. Two questions read the reference so: where a calibration's frames are in the recording
+// (CalibrationFrameOutsideRecording), and what the saved calibration binds a launch to
+// (SavedCalibrationBindsAnother).
+absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch);
 
 // Why a launch the start-up sees calibrate is not opened for a frame its calibration is made from, as the
 // words of a refusal; nothing where the frames are in the recording, and nothing where that cannot be known
@@ -1047,11 +1008,9 @@ std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
 // `--force-reconfigure` and not where the launch's source starts are other than the ones the saved offsets
 // were made for, because the cameras are then synchronized again. The cameras and their offsets are read
 // from the saved game itself. The reference is the line's, else the one the configurator leaves in the
-// document it loads: the saved claim's where the calibration has one, else the layers'
-// (OutputsOnAGraphTheCalibrationKeeps reads it the same way). The recording is read with the application's
-// own readers, and what one of
-// them remembers of a chapter it remembers for the process, so that the application's own ask behind the
-// claim opens that chapter no second time:
+// document it loads: the saved claim's where the calibration has one, else the layers'. The recording is
+// read with the application's own readers, and what one of them remembers of a chapter it remembers for the
+// process, so that the application's own ask behind the claim opens that chapter no second time:
 //   - the header of each camera's first chapter (hm::stitching::ReadCameraTrackFormat, which remembers
 //     it), for the rate the camera's offset is cut at (hm::media::CutFrameOffset, which is the
 //     configurator's statement), from the offsets the configurator would take

@@ -128,9 +128,11 @@ def main():
             launcher = program(programs, "premise-%d" % count[0], answers_of("launcher"), False) if application else None
             # And the program built to capture the configurator's document: the stand-in itself, which
             # captures where it is given the place for the document.
+            # The case that sends a run commands waits as long as it has to here, which is not long.
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
                                      str(snapshot), patience=60, launcher=launcher,
-                                     capture=cli if application else None, editor=str(editor))
+                                     capture=cli if application else None, editor=str(editor),
+                                     pace=module.Pace(still=0.2, quiet=0.2, settle=0.2, key_quiet=0.3))
             with contextlib.redirect_stdout(io.StringIO()):
                 module.play_case(context, case)
 
@@ -153,18 +155,20 @@ def main():
 
         # A program that calibrates and plays as each of the two does is accepted by every case its role
         # plays. One case is not the application's: what it says of a game edited while its playback restarts
-        # is not written. One is not the launcher's, whose own runner takes no framed camera. Each says so for
-        # that role.
+        # is not written. Three are not the launcher's, whose own runner takes no framed camera, writes no
+        # stitched archive and shows no channel of Stitched's on Program's line. Each says so for that role.
         for case in module.CASES:
             if case not in module.NOT_PLAYED["launcher"]:
                 accepted(case, False, "the launcher's role")
             if case not in module.NOT_PLAYED["one"]:
                 accepted(case, True, "the one application's role")
         expect({role: list(cases) for role, cases in module.NOT_PLAYED.items()} ==
-               {"one": ["restart_edit"], "launcher": ["framed_refused"]}, "one case is not played by each role")
+               {"one": ["restart_edit"], "launcher": ["framed_refused", "kept_stitched", "kept_channels"]},
+               "the cases a role does not play")
         refused(None, "restart_edit", True, "not played by this program")
-        refused(None, "framed_refused", False, "not played by this program")
-        expect(len(module.CASES) == 38, "thirty-eight cases")
+        for case in module.NOT_PLAYED["launcher"]:
+            refused(None, case, False, "not played by this program")
+        expect(len(module.CASES) == 44, "forty-four cases")
         # The case that solves from an edited match set needs the program that makes one, and says so.
         count[0] += 1
         bare = module.Context(program(programs, "one-bare", answers_of("one"), True), True, source, START,
@@ -414,26 +418,77 @@ def main():
                 ("replay_claims", "replay_refused", True, ("the launch changed the game",)),
                 # A framed camera over a new alignment: an application that calibrates it.
                 ("framed_opens", "framed_refused", True, ("the status", "0")),
-                # An output on a graph the application would keep: the application refuses it and the
-                # launcher plays it; an application that plays it, and a launcher that refuses it.
-                ("kept_other", "kept_outputs", True, ("the status", "0")),
-                ("kept_other", "monitor_kept", True, ("the status", "0")),
-                ("kept_other", "kept_outputs", False, ("the status", "78")),
-                ("kept_other", "monitor_kept", False, ("the status", "78")),
-                # Where the alignment stands the outputs are the kept graph's, by both programs: an
-                # application that refuses such a line, as it did before unit 30m.
-                ("kept_stands_refused", "kept_completed", True, ("the status", "78")),
-                ("kept_stands_refused", "kept_owed", True, ("the status", "78")),
-                ("kept_stands_refused", "kept_monitor", True, ("the status", "78")),
+                # An output on a graph the application keeps is played by both programs, whatever is made in
+                # that graph (unit 30m): a program that refuses such a line, as the application did before.
+                ("kept_outputs_refused", "kept_outputs", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_outputs", False, ("the status", "78")),
+                ("kept_outputs_refused", "monitor_kept", True, ("the status", "78")),
+                ("kept_outputs_refused", "monitor_kept", False, ("the status", "78")),
+                ("kept_outputs_refused", "monitor_kept_plain", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_stitched", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_program", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_preview", False, ("the status", "78")),
+                ("kept_outputs_refused", "kept_channels", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_commands", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_completed", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_owed", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_monitor", True, ("the status", "78")),
+                # What the outputs of a graph that plays are held to holds on a kept graph whose alignment
+                # the launch makes: each archive of the line, whole; the channel shown, and no other output.
+                ("archive_missing", "kept_program", False, ("the archives written",)),
+                ("archive_missing", "kept_outputs", True, ("the archives written",)),
+                ("stitched_missing", "kept_stitched", True, ("the archives written",)),
+                ("stitched_missing", "kept_outputs", True, ("the archives written",)),
+                ("archive_short", "kept_stitched", True, ("the pictures of",)),
+                ("archive_short", "kept_program", True, ("the pictures of",)),
+                ("preview_archives", "kept_preview", True, ("the archives written",)),
+                ("monitor_archives", "monitor_kept_plain", True, ("an archive was written",)),
+                ("no_draw", "kept_preview", True, ("the pictures the channel drew",)),
+                ("no_draw", "kept_channels", True, ("the pictures the channel drew",)),
+                ("no_draw", "monitor_kept_plain", True, ("the pictures the channel drew",)),
+                ("layer_unloaded", "kept_outputs", True, ("the Rink layer's mask",)),
+                ("layer_unloaded", "kept_preview", True, ("the Rink layer's mask",)),
+                ("layer_unloaded", "kept_channels", True, ("the Rink layer's mask",)),
+                # The Rink layer of a graph the application keeps asks for no mask where the graph is built,
+                # which is before its calibration: an application whose layer reads the game there says of
+                # the mask the launch is about to make again that it cannot be read.
+                ("layer_early", "kept_outputs", True, ("the Rink layer says a mask it could not read",)),
+                ("layer_early", "kept_owed", True, ("the Rink layer says a mask it could not read",)),
+                ("layer_early", "kept_preview", True, ("the Rink layer says a mask it could not read",)),
+                ("layer_early", "kept_channels", True, ("the Rink layer says a mask it could not read",)),
+                # What every calibration is held to holds there too, and the pairs are counted as each
+                # program counts a kept graph's.
+                ("missing_stage", "kept_stitched", True, ("the stages",)),
+                ("stage_twice", "kept_program", True, ("a stage completed more than once", "features")),
+                ("restart_twice", "kept_preview", True, ("the restart's records",)),
+                ("tracks_in_panorama", "monitor_kept_plain", True, ("the track observations",)),
+                ("kept_at_limit", "kept_outputs", True, ("the pairs against the line's limit",)),
+                ("kept_at_limit", "monitor_kept", True, ("the pairs against the line's limit",)),
+                ("kept_at_limit", "kept_stitched", True, ("the pairs against the line's limit",)),
+                ("kept_past_limit", "kept_program", False, ("the pairs against the line's limit",)),
+                ("kept_past_limit", "monitor_kept_plain", False, ("the pairs against the line's limit",)),
+                # A kept graph that is sent commands behind its first picture: a seek that is refused, one
+                # that begins no run of pairs, one that lands on another pair, and one behind which the
+                # monitor does not say its first picture again; a pair inside the process's pause; an
+                # application that refuses the key, and a launcher that says nothing of it.
+                ("seek_refused", "kept_commands", True, ("the run stopped answering at step",)),
+                ("seek_no_timeline", "kept_commands", True, ("the run's timelines",)),
+                ("seek_no_timeline", "kept_commands", False, ("the run's timelines",)),
+                ("seek_elsewhere", "kept_commands", True, ("the seek landed on another pair",)),
+                ("seek_unshown", "kept_commands", False, ("the run stopped answering at step",)),
+                ("pause_says_pairs", "kept_commands", True, ("a pair was said while the process was paused",)),
+                ("pause_says_pairs", "kept_commands", False, ("a pair was said while the process was paused",)),
+                ("key_refused", "kept_commands", True, ("a pair was said while the pipeline waited",)),
+                ("key_unsaid", "kept_commands", False, ("the run stopped answering at step",)),
+                ("missing_stage", "kept_commands", True, ("the stages",)),
+                ("monitor_archives", "kept_commands", False, ("an archive was written",)),
+                ("no_draw", "kept_commands", True, ("the pictures the channel drew",)),
+                ("last_twice", "kept_commands", True, ("the last record, once",)),
                 # What the outputs of a graph that plays are held to holds on the kept one.
                 ("archive_missing", "kept_completed", False, ("the archives written",)),
                 ("stitched_missing", "kept_owed", True, ("the archives written",)),
                 ("archive_short", "kept_owed", False, ("the pictures of",)),
                 ("layer_unloaded", "kept_completed", True, ("the Rink layer's mask",)),
-                # The Rink layer of a graph the application keeps asks for no mask where the graph is built,
-                # which is before its calibration: an application whose layer reads the game there says of
-                # the mask the launch is about to make again that it cannot be read.
-                ("layer_early", "kept_owed", True, ("the Rink layer says a mask it could not read",)),
                 ("no_draw", "kept_monitor", True, ("the pictures the channel drew",)),
                 ("monitor_archives", "kept_monitor", False, ("an archive was written",)),
                 ("completion_masks", "kept_completed", True, ("the launch replaced the mask",)),

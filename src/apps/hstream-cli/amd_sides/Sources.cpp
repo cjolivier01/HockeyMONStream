@@ -96,6 +96,7 @@
 #include "src/apps/hstream-cli/amd_sides/ChapterLengthsAhead.h"
 #include "src/apps/hstream-cli/amd_sides/ElementError.h"
 #include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
+#include "src/apps/hstream-cli/amd_sides/LaterCaps.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewRinkMasks.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
@@ -105,6 +106,7 @@
 #include "src/apps/hstream-cli/amd_sides/SeekSteps.h"
 #include "src/apps/hstream-cli/amd_sides/SelectionWatch.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
+#include "src/apps/hstream-cli/amd_sides/StitchedMonitor.h"
 #include "src/apps/hstream-cli/amd_sides/TurnedOutput.h"
 #include "src/apps/hstream-cli/amd_sides/WaitReasons.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
@@ -288,6 +290,17 @@ GstPadProbeReturn WatchTheStitcher(GstPad*, GstPadProbeInfo*, gpointer data) {
 // element once the graph is built. On the source's streaming thread, once.
 GstPadProbeReturn GiveTheWatchItsCropper(GstPad*, GstPadProbeInfo*, gpointer data) {
   SelectionWatch::OfTheRun().Cropper(static_cast<const NvDsHmVideoPrepBin*>(data)->playcropper);
+  return GST_PAD_PROBE_REMOVE;
+}
+
+// The first event a source sends down its pad, in a graph that calibrates and is kept, on a stage whose
+// stream is the panorama: the graph is built by then, and nothing has reached its batch demux, which stands
+// right behind the stitcher there. A stitcher that starts without its maps says the cameras' size first and
+// its canvas's later, and the demux makes nothing of the later caps by itself: they are handed on from here
+// (LaterCaps.h). `data` is the context's pipeline, which holds the demux once the graph is built. On the
+// source's streaming thread, once.
+GstPadProbeReturn HandOnTheDemuxsLaterCaps(GstPad*, GstPadProbeInfo*, gpointer data) {
+  hm::application::amd::HandOnLaterCaps(static_cast<const NvDsPipeline*>(data)->demuxer);
   return GST_PAD_PROBE_REMOVE;
 }
 
@@ -666,6 +679,18 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
             GiveTheWatchItsCropper,
             &context->pipeline.common_elements.hmplaycropper_bin,
             nullptr);
+        gst_object_unref(out);
+      }
+    }
+    // A stage whose stream is the panorama has its batch demux right behind its stitcher, and the stitcher
+    // of a graph that calibrates and is kept can say its caps a second time, at its canvas's size, with the
+    // outputs behind that demux open (LaterCaps.h). No other graph's does: one that plays starts with the
+    // game's maps and has its canvas there, and one that is retired for its calibration has every output
+    // closed. A seek keeps the pipeline and its demux.
+    if (kind == Record::kKept && hm::application::amd::InstanceStreamIsThePanorama(context->config)) {
+      if (GstPad* out = gst_element_get_static_pad(made, "src")) {
+        gst_pad_add_probe(
+            out, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, HandOnTheDemuxsLaterCaps, &context->pipeline, nullptr);
         gst_object_unref(out);
       }
     }

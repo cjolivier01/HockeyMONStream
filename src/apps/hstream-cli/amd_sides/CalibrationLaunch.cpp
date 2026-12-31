@@ -1453,17 +1453,7 @@ std::optional<std::string> CalibrationOfALaterPart(
   return std::nullopt;
 }
 
-namespace {
-// The calibration's reference of a launch whose line names none, as the application's configurator leaves it
-// in the document it has loaded: a document that holds `stitching.stitch_frame_time` alone, or nothing of it
-// where neither a layer nor a claim names one. Where the saved calibration's claim is bound to a reference,
-// the configurator writes that one over the layers when it loads the game, in the spelling the library's
-// checked reader gives it (Configurator::load_config, hm::stitching::checked_stitch_frame_reference); the
-// launch's own options and overlay are applied behind the game's load and still say theirs over it. So the
-// order is the launch's own leaves, then the claim, then the layers. The checked reader is asked of every
-// launch, as the load asks it, and where it refuses the game its refusal is the answer: the configurator
-// ends the launch there, for a claim's reference that does not read or the game's own key at another time
-// than the claim's.
+// The calibration's reference as the application's configurator leaves it (CalibrationLaunch.h).
 absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch) {
   static constexpr char kKey[] = "stitching.stitch_frame_time";
   const hm::config::ProgramConfiguration& resolved = launch.Restored();
@@ -1478,58 +1468,6 @@ absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch) {
   if (const auto layered = get_node(resolved.values, kKey))
     document["stitching"]["stitch_frame_time"] = YAML::Clone(*layered);
   return document;
-}
-} // namespace
-
-std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
-    const ProgramLaunch& launch,
-    const CalibratingLine& line,
-    const SeenCalibration& seen,
-    bool writes_or_shows) {
-  // Only a launch that makes its alignment: where the alignment stands (a rink mask of the first frame that
-  // is owed, a completion) the kept graph's stitcher starts with the game's maps, has its canvas there and
-  // says its caps once.
-  if (!seen.in_its_own_graph || !seen.solves || !writes_or_shows)
-    return std::nullopt;
-  // The pace: the line's own word, else the settings' as the application reads it. What does not read as a
-  // YAML boolean is no pace.
-  bool paced = line.paced;
-  if (!paced) {
-    try {
-      const auto realtime = get_node(launch.configuration.values, "playback.realtime");
-      paced = realtime && realtime->as<bool>();
-    } catch (const std::exception&) {
-    }
-  }
-  // The start: the line's, else the settings'. One that does not resolve is not known to be after the
-  // recording's beginning.
-  uint64_t start_ns = 0;
-  if (line.start_ns) {
-    start_ns = *line.start_ns;
-  } else if (const auto start = hm::program::ResolveProgramPlaybackStart(launch.configuration); start.ok()) {
-    start_ns = *start;
-  }
-  // The reference: the line's, else the one the configurator leaves in the document it loads, which is the
-  // saved claim's where the calibration has one and the layers' where it has none (ReferenceAsConfigured).
-  int64_t reference_ns = 0;
-  try {
-    if (line.reference) {
-      reference_ns = hm::stitch_frame_time_to_nanoseconds(*line.reference);
-    } else if (const auto configured = ReferenceAsConfigured(launch); configured.ok()) {
-      if (const auto reference = calibration::ReferenceTime(*configured); reference.ok())
-        reference_ns = *reference;
-    }
-  } catch (const std::exception&) {
-  }
-  // The application's own rule, asked as it asks it of a stage with one pipeline that calibrates and has not
-  // been made again (CalibrationRecord.cpp, RecordOf).
-  if (!hm::pipeline_internal::stitch_frame_rewind_candidates(start_ns, reference_ns, {{true, false, false}}, paced)
-           .empty())
-    return std::nullopt;
-  return "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: " +
-      launch.game.filename().string() + " would be calibrated in the launch's own graph (" + seen.why +
-      "), which the application keeps where the launch is not paced, plays from the recording's beginning and has "
-      "its calibration's reference there";
 }
 
 std::optional<std::string> CalibrationFrameOutsideRecording(

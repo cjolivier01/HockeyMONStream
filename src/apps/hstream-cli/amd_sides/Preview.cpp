@@ -160,6 +160,8 @@ struct Built {
   std::function<hm::application::amd::PreviewRinkMask()> rink_mask;
   // The pair clock's rate.
   int rate_n = 0, rate_d = 0;
+  // The graph calibrates and is kept: its outputs are open and it was not calibrated when it was made.
+  bool kept = false;
 };
 
 class AmdPreview final : public hm::application::Preview {
@@ -574,6 +576,7 @@ class AmdPreview final : public hm::application::Preview {
     const NvDsSourceConfig& camera = context.config.multi_source_config[0];
     built->rate_n = camera.camera_fps_n;
     built->rate_d = camera.camera_fps_d;
+    built->kept = outputs.open && !outputs.calibrated_when_made;
     const std::filesystem::path directory =
         GameDirectory(application_.game_id && *application_.game_id ? *application_.game_id : "");
     // The desktop's rink map, where its checkbox asks for it: prepared before anything plays.
@@ -708,6 +711,9 @@ class AmdPreview final : public hm::application::Preview {
     parts.pending_events = built ? built->launch.pending_events : 0;
     if (name.picture == PreviewPicture::kStitched && built)
       parts.rink_mask = built->rink_mask;
+    // Stitched's stream is the stitcher's, which in a graph that calibrates and is kept can say its caps a
+    // second time (unit 30m).
+    parts.later_caps = name.picture == PreviewPicture::kStitched && built && built->kept;
     parts.open = [this, built, name](const GstCaps* picture, GstElement* handoff, PreviewPictureTaken taken)
         -> absl::StatusOr<std::unique_ptr<PreviewOutput>> {
       if (!built)

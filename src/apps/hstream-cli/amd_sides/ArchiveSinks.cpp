@@ -266,10 +266,32 @@ class Sinks {
             std::lock_guard<std::mutex> lock(mutex_);
             early.swap(early_);
           }
+          // The stream's caps are the last the pad was sent. A stitcher that started without its maps said
+          // the cameras' size first and its canvas's when its first output was sized, and both events were
+          // kept. The element's own batch demux makes its source caps once, at the size of the caps it
+          // holds where the mux's update-caps event comes, and nothing of a caps event behind that
+          // (LaterCaps.h): so the element is handed the last caps event in the first one's place, and no
+          // other, which is the stream a stitcher that had its canvas from its start would have sent.
+          GstEvent* caps_now = nullptr;
+          for (GstEvent* event : early)
+            if (GST_EVENT_TYPE(event) == GST_EVENT_CAPS)
+              caps_now = event;
+          bool caps_handed = false;
           for (GstEvent* event : early) {
             if (!why.empty()) {
               gst_event_unref(event);
               continue;
+            }
+            if (GST_EVENT_TYPE(event) == GST_EVENT_CAPS) {
+              if (caps_handed) {
+                gst_event_unref(event);
+                continue;
+              }
+              caps_handed = true;
+              if (event != caps_now) {
+                gst_event_unref(event);
+                event = gst_event_ref(caps_now);
+              }
             }
             // An element may turn down an event that is not sticky; one that turns down a sticky one
             // cannot take the stream.

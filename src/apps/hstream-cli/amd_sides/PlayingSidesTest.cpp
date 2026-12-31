@@ -29,10 +29,12 @@
 #include <utility>
 #include <vector>
 
+#include <gst-nvevent.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
 
+#include "hstream/src/apps/apps-common/HStreamBatchDemux.h"
 #include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
 #include "hstream/src/apps/apps-common/HmGpuPreview.h"
 #include "hstream/src/apps/apps-common/deepstream_dsfieldmask.h"
@@ -310,6 +312,63 @@ void OfProgramsStage(HmApp& app) {
   config.tracker_config.enable = TRUE;
   config.dsplaytracker_config.enable = TRUE;
   config.hmplaycropper_config.enable = TRUE;
+}
+
+// A batch's stream as a stitcher that starts without its maps says it (unit 30m), given to a batch demux
+// whose pads take events: the stream's start, caps of 640 by 480, the mux's update-caps event for the
+// batch's first frame, and caps of 320 by 96. Returns the size the caps of the demux's pad `src_0` name
+// then: the first where the demux is left as it is, the second where later caps are handed on to it
+// (LaterCaps.h).
+std::string FrameSizeBehindTwoCaps(GstElement* demux) {
+  GstPad* in = demux ? gst_element_get_static_pad(demux, "sink") : nullptr;
+  GstPad* frame = demux ? gst_element_get_static_pad(demux, "src_0") : nullptr;
+  std::string size = "no pads";
+  if (in && frame) {
+    const auto caps = [&](int width, int height) {
+      GstCaps* said = gst_caps_new_simple(
+          "video/x-raw",
+          "format",
+          G_TYPE_STRING,
+          "RGBA",
+          "width",
+          G_TYPE_INT,
+          width,
+          "height",
+          G_TYPE_INT,
+          height,
+          "framerate",
+          GST_TYPE_FRACTION,
+          25,
+          1,
+          "batch-size",
+          G_TYPE_UINT,
+          2u,
+          nullptr);
+      gst_caps_set_features(said, 0, gst_caps_features_new("memory:NVMM", nullptr));
+      const bool taken = gst_pad_send_event(in, gst_event_new_caps(said));
+      gst_caps_unref(said);
+      return taken;
+    };
+    GstStructure* camera = gst_structure_new_empty("video/x-raw");
+    const bool taken = gst_pad_send_event(in, gst_event_new_stream_start("a-batch")) && caps(640, 480) &&
+        gst_pad_send_event(
+            in, gst_nvevent_new_update_caps(0, 640, 480, camera, const_cast<gchar*>("camera-0"), FALSE)) &&
+        caps(320, 96);
+    gst_structure_free(camera);
+    size = taken ? "no caps" : "an event was not taken";
+    if (GstCaps* has = taken ? gst_pad_get_current_caps(frame) : nullptr) {
+      int width = 0, height = 0;
+      gst_structure_get_int(gst_caps_get_structure(has, 0), "width", &width);
+      gst_structure_get_int(gst_caps_get_structure(has, 0), "height", &height);
+      gst_caps_unref(has);
+      size = std::to_string(width) + "x" + std::to_string(height);
+    }
+  }
+  if (frame)
+    gst_object_unref(frame);
+  if (in)
+    gst_object_unref(in);
+  return size;
 }
 
 // The sources' functions asked of a bin no source was made for: no, none, nothing, and nothing said.
@@ -712,6 +771,77 @@ void WhatTheBuilderRefuses(const fs::path& games, const Chapters& chapters) {
     };
     with_a_stand_in_stitcher(false);
     with_a_stand_in_stitcher(true);
+    // The application's batch demux (unit 30m). In a graph that calibrates and is kept, on a stage whose
+    // stream is the panorama, the source's first event places the hand-on of later caps at that demux
+    // (LaterCaps.h): its frame's pad is then handed the size of a stitcher's second caps. In a graph that
+    // plays, and on a stage with the cropper, whose demux stands behind it, nothing is placed: the pad keeps
+    // what the demux made of the first caps. The demux is the batch layer's own, given events alone.
+    const auto with_the_stages_demux = [&](const std::string& what, bool kept, bool cropper, bool handed) {
+      set_render_playback_realtime(FALSE, kept ? TRUE : FALSE);
+      const auto context = Context(games, "refused", chapters);
+      application.stage_contexts[0] = {context};
+      context->config.hmplaycropper_config.enable = cropper ? TRUE : FALSE;
+      GstElement* demux =
+          register_hstream_batch_demux() ? gst_element_factory_make("hstreambatchdemux", nullptr) : nullptr;
+      Expect(demux != nullptr, what + ": the batch demux is made");
+      if (demux) {
+        gst_object_ref_sink(demux);
+        GstPad* frame = gst_element_request_pad_simple(demux, "src_0");
+        // What leaves the demux is taken and let go.
+        GstPad* taker = gst_pad_new("sink", GST_PAD_SINK);
+        gst_pad_set_event_function(
+            taker, +[](GstPad*, GstObject*, GstEvent* event) -> gboolean {
+              gst_event_unref(event);
+              return TRUE;
+            });
+        gst_pad_set_active(taker, TRUE);
+        Expect(frame && gst_pad_link(frame, taker) == GST_PAD_LINK_OK, what + ": the demux's frame is taken");
+        Expect(
+            gst_element_set_state(demux, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE,
+            what + ": the demux's pads take events");
+        context->pipeline.demuxer = demux;
+        NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+        SilentButForTheMux(what, [&] {
+          Expect(
+              create_multi_source_bin(2, context->config.multi_source_config, &bin), what + ": the sources are made");
+        });
+        Expect(
+            hm::application::amd::calibration::RecordOfTheGraph() == (kept ? Record::kKept : Record::kPlays),
+            what + ": the record the sides are told");
+        // The source's first event down its pad, as its own thread sends one.
+        GstElement* source = hm::sources::Element(&bin);
+        GstPad* pad = source ? gst_element_get_static_pad(source, "src") : nullptr;
+        Expect(pad != nullptr, what + ": the source has its pad");
+        if (pad) {
+          gst_pad_set_active(pad, TRUE);
+          gst_pad_push_event(pad, gst_event_new_stream_start("stand-in"));
+          gst_pad_set_active(pad, FALSE);
+          gst_object_unref(pad);
+        }
+        const std::string size = FrameSizeBehindTwoCaps(demux);
+        Expect(
+            size == (handed ? "320x96" : "640x480"),
+            what +
+                (handed ? ": the demux's frame is handed the stitcher's second size: "
+                        : ": the demux's frame keeps the size the demux gave it: ") +
+                size);
+        Silent(what + ": the sources go", [&] { release_uri_playlist_generation_state(&bin); });
+        context->pipeline.demuxer = nullptr;
+        gst_element_set_state(demux, GST_STATE_NULL);
+        if (frame) {
+          gst_pad_unlink(frame, taker);
+          gst_element_release_request_pad(demux, frame);
+          gst_object_unref(frame);
+        }
+        gst_object_unref(taker);
+        gst_object_unref(demux);
+      }
+      application.stage_contexts[0].clear();
+      set_render_playback_realtime(FALSE, FALSE);
+    };
+    with_the_stages_demux("a kept graph whose stream is the panorama", true, false, true);
+    with_the_stages_demux("a kept graph with the cropper in it", true, true, false);
+    with_the_stages_demux("a graph that plays, whose stream is the panorama", false, false, false);
     // The wiring of a graph that plays (unit 30c), with a stand-in for its stitcher that has the epoch's
     // property (TurnedTestStitcher.h): the source's first event begins the count at the stitcher's pads and,
     // behind it, the watch of the stitcher's turns, which is the run's from then on. The source's count of
@@ -3711,9 +3841,10 @@ void ThePreviewOfAGraphThatFollowsNone(const fs::path& games, const Chapters& ch
 // The preview of a graph that calibrates and is kept (unit 30m), beside the same build of a graph that plays.
 // A kept graph is built before its calibration: what the game's saved settings name then is the output
 // whose mask the launch is about to make again, or none. So its Rink layer asks for no mask at the build and
-// says nothing of one, where a graph that plays reads the output its document names. The game's saved
-// settings name an output that holds no size: a layer that asked for its mask would say that it cannot be
-// read.
+// says nothing of one, where a graph that plays reads the output its document names; and its channel of
+// Stitched's hands later caps on at its demux (LaterCaps.h), where a graph that plays places nothing there.
+// The game's saved settings name an output that holds no size: a layer that asked for its mask would say
+// that it cannot be read.
 void ThePreviewOfAGraphThatIsKept(const fs::path& games, const Chapters& chapters) {
   using namespace hm::application::amd;
   for (const bool kept : {true, false}) {
@@ -3736,10 +3867,12 @@ void ThePreviewOfAGraphThatIsKept(const fs::path& games, const Chapters& chapter
     config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_RENDER_EGL;
     ArchiveLaunch launch;
     launch.program = {3840, 2160, 25, 1};
+    launch.render_sinks = RenderSinksChannel(config);
     launch.device = {0, 8, 30 * GST_SECOND, 100 * GST_MSECOND, 32u << 20};
     launch.pending_events = 16;
     launch.default_keyframe_interval = 60;
     application.windows["program"] = 41943047;
+    application.windows["stitched"] = 41943048;
     Expect(application.routes.initialize_selection("program", 1), what + ": the launch's channel is the selection");
     calibration::GraphBegan(kept ? calibration::Record::kKept : calibration::Record::kPlays);
     absl::Status made;
@@ -3747,20 +3880,29 @@ void ThePreviewOfAGraphThatIsKept(const fs::path& games, const Chapters& chapter
       made = MakeLaunchArchiveSinks(1, config.sink_bin_sub_bin_config, &sinks, 0, launch, TheArchiveRun());
     });
     Expect(made.ok(), what + ": the sinks are made, open: " + made.ToString());
-    if (made.ok()) {
+    // Something the tracked panorama leaves, and something that takes it: the play tracker's place.
+    GstElement* tracked = gst_element_factory_make("identity", "the_tracked_panorama");
+    GstElement* taken = gst_element_factory_make("fakesink", "behind_the_tracked_panorama");
+    if (made.ok() && tracked && taken) {
       gst_bin_add(GST_BIN(pipeline.pipeline), sinks.bin);
+      gst_bin_add_many(GST_BIN(pipeline.pipeline), tracked, taken, nullptr);
+      Expect(gst_element_link(tracked, taken), what + ": something stands behind the tracked panorama");
+      pipeline.dsplaytracker_bin.bin = tracked;
       absl::Status built;
       std::string printed;
       const std::string said = Written(STDERR_FILENO, [&] {
         printed = Written(STDOUT_FILENO, [&] { built = preview->Build(contexts, false, false); });
       });
-      Expect(built.ok(), what + ": the preview is built: " + built.ToString() + said);
+      Expect(built.ok(), what + ": the preview of Program and Stitched is built: " + built.ToString() + said);
       Expect(
           printed.find("HSTREAM_PREVIEW_OVERLAY") == std::string::npos,
           what + ": the build says nothing of a mask: " + printed);
       const auto program = application.channels.find("program");
-      Expect(built.ok() && program != application.channels.end(), what + ": with Program's channel");
-      if (built.ok() && program != application.channels.end()) {
+      const auto stitched = application.channels.find("stitched");
+      Expect(
+          built.ok() && program != application.channels.end() && stitched != application.channels.end(),
+          what + ": with Program's channel and Stitched's");
+      if (built.ok() && program != application.channels.end() && stitched != application.channels.end()) {
         // The Rink layer, asked for as the application asks at the build.
         const std::string layered =
             Written(STDOUT_FILENO, [&] { g_object_set(program->second.sink, "show-rink-mask", TRUE, nullptr); });
@@ -3772,12 +3914,30 @@ void ThePreviewOfAGraphThatIsKept(const fs::path& games, const Chapters& chapter
               what + ": its Rink layer asks for no mask at the build, whatever the game names: " + layered);
         else
           Expect(reads, what + ": its Rink layer reads the mask of the output its document names: " + layered);
+        // Stitched's channel: its demux, given a stitcher's two sizes.
+        GstElement* frames = gst_bin_get_by_name(GST_BIN(stitched->second.sink), "stitched_gpu_preview_frames");
+        Expect(frames != nullptr, what + ": Stitched's channel has its batch demux");
+        if (frames) {
+          Expect(
+              gst_element_set_state(stitched->second.sink, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE,
+              what + ": Stitched's channel takes events");
+          const std::string size = FrameSizeBehindTwoCaps(frames);
+          Expect(
+              size == (kept ? "320x96" : "640x480"),
+              what +
+                  (kept ? ": Stitched's frame is handed the stitcher's second size: "
+                        : ": Stitched's frame keeps the size its demux gave it: ") +
+                  size);
+          gst_element_set_state(stitched->second.sink, GST_STATE_NULL);
+          gst_object_unref(frames);
+        }
       }
       Written(STDOUT_FILENO, [&] { preview->EndWindows(0, nullptr); });
     }
     application.routes.forget_routes();
     application.channels.clear();
     Silent(what + ": the launch's sinks go", [&] { ForgetLaunchArchiveSinks(); });
+    pipeline.dsplaytracker_bin.bin = nullptr;
     gst_object_unref(pipeline.pipeline);
     pipeline.pipeline = nullptr;
     application.stage_contexts[0].clear();
@@ -4902,16 +5062,6 @@ void WriteGame(const fs::path& game, const std::string& settings) {
 // as both option tables read it, and Program's lines. A game the application would calibrate first is
 // calibrated (unit 30a): the line goes on. Every other line is refused as a launch, and what of a
 // calibration is a later part's of that unit is refused by name.
-// The start-up's words for an archive, a preview or the stitched monitor on a graph that calibrates and that
-// the application keeps (unit 30b), of the game these rows have.
-std::string KeptGraph(const std::string& why) {
-  return "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: saved "
-         "would be calibrated in the launch's own graph (" +
-      why +
-      "), which the application keeps where the launch is not paced, plays from the recording's beginning and "
-      "has its calibration's reference there";
-}
-
 void TheLaunchTheStartUpOpens(const fs::path& games) {
   for (const char* name :
        {"HSTREAM_AMD_VA_RUNTIME",
@@ -7104,8 +7254,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // Where the start-up sees no calibration on the line it goes on with its monitor: the mask of a game
     // that has it, a reference that is the game's own, the saved calibration's owner. A forced solve is made
     // in the launch's own graph: at the source's pace or from after the recording's beginning the
-    // application makes that graph again and the line goes on; not paced and from the beginning it would
-    // keep the graph with the monitor on it, and the line is refused by name.
+    // application makes that graph again; not paced and from the beginning it keeps the graph with the
+    // monitor on it (unit 30m). The line goes on each way.
     for (const char* option :
          {"--stitching-calibration-with-ice-mask",
           "--stitch-frame-time=00:00:00",
@@ -7119,10 +7269,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       }
     }
     for (const char* sinks : {"RENDER", "RENDER,FAKE"}) {
-      refused_for(
+      draws(
           stitched_into(sinks, {"--force-reconfigure"}),
-          KeptGraph("--force-reconfigure"),
+          "egl - -",
           std::string("a forced stitched playback under a window, from the beginning: ") + sinks);
+      unprepared();
       draws(
           stitched_into(sinks, {"--force-reconfigure", "--render-realtime"}),
           "egl - -",
@@ -7134,10 +7285,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           std::string("a forced stitched playback under a window, from a second in: ") + sinks);
       unprepared();
     }
-    refused_for(
+    draws(
         stitched_into("RENDER", {"--stitch-frame-time=00:00:00", "--force-reconfigure"}),
-        KeptGraph("--force-reconfigure"),
+        "egl - -",
         "a stitched playback under a window with two of them, from the beginning");
+    unprepared();
     draws(
         stitched_into("RENDER", {"--stitch-frame-time=00:00:00", "--force-reconfigure", "--render-realtime"}),
         "egl - -",
@@ -7155,10 +7307,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(stitched_into("FAKE", {option}), std::string("a stitched playback without a window with ") + option);
     {
       // A completion a desktop asks for, and a calibration that is pending under its owner: each is made in
-      // the launch's own graph, under the monitor. A completion goes on at the source's pace and, not paced,
-      // from the recording's beginning, where the application keeps the graph: the alignment stands (unit
-      // 30m). A pending calibration makes its alignment: at the source's pace the line goes on, and not paced
-      // from the recording's beginning it is refused by name.
+      // the launch's own graph, under the monitor. Each goes on at the source's pace and, not paced, from the
+      // recording's beginning, where the application keeps the graph (unit 30m).
       setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
       draws(
           stitched_into("RENDER"),
@@ -7174,10 +7324,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       std::string pending = kCompleteSettings;
       pending.replace(pending.find("status: complete"), std::strlen("status: complete"), "status: pending");
       WriteGame(game, pending);
-      refused_for(
+      draws(
           stitched_into("RENDER,FAKE"),
-          KeptGraph("the calibration is pending under its owner and its files are not yet removed (stage input)"),
+          "egl - -",
           "a stitched playback under a window of a game whose calibration is pending, from the beginning");
+      unprepared();
       draws(
           stitched_into("RENDER,FAKE", {"--render-realtime"}),
           "egl - -",

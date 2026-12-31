@@ -274,14 +274,12 @@
 //    makes it again, or keeps it (an unpaced launch from the recording's beginning whose reference is that
 //    beginning). The outputs of a retired graph are closed, which the sinks' and the preview's sides read
 //    from the run's record (CalibrationRecord.h, OutputsOf); those of the graph that replaces it are the
-//    launch's. What the outputs ask of a launch's settings is asked of every Program line before the claim,
-//    whatever the start-up sees of its calibration: the archives' and the preview's questions, and what the
-//    line asks of a recording. Three things of such a launch are refused by name. An output on a graph the
-//    application keeps, where the launch makes its alignment in it: the stitched monitor and the stitched
-//    archive end such a launch at their first picture, and no launch has reached Program's own outputs there
-//    (CalibrationLaunch.h, OutputsOnAGraphTheCalibrationKeeps); the AMD launcher calibrates such a line in
-//    passes and plays it. Where the alignment stands (a mask of the first frame that is owed, a completion)
-//    the outputs are the kept graph's, and the line goes on (unit 30m). A
+//    launch's. The outputs of a kept graph are that graph's own (unit 30m): they open at its first picture,
+//    behind its calibration, and where its stitcher made the alignment there the sides hand the caps it
+//    says once its canvas is sized on behind the batch demux (LaterCaps.h). What the outputs ask of a
+//    launch's settings is asked of every Program line before the claim, whatever the start-up sees of its
+//    calibration: the archives' and the preview's questions, and what the line asks of a recording. Two
+//    things of such a launch are refused by name. A
 //    recording's replay on a launch of Program that calibrates, in the application's own sentence: the
 //    application ends that launch once it holds the game, and the AMD launcher before it reserves a calibration,
 //    so it is no part's to open. And a camera framed by the rink map on a launch that makes its alignment:
@@ -1166,8 +1164,7 @@ std::optional<std::string> Playback(
       benchmark,
       read->benchmark_detection,
       scans,
-      materializes,
-      launch.realtime};
+      materializes};
   const auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
   if (!seen.ok())
     return std::string(line_is) + " whose settings do not resolve: " + std::string(seen.status().message());
@@ -1201,8 +1198,7 @@ std::optional<std::string> Playback(
   // and a launch that turns the saved output (unit 30c) go on without the job's flag. With it the
   // application's configurator shapes the sinks of every stage by the flag, the passes of a calibration
   // among them, and the application never takes the settings' pace for a job, by which a graph that
-  // calibrates is kept or made again (OutputsOnAGraphTheCalibrationKeeps, below, reads the settings' pace
-  // for a line that is no job's). No launch has played a job that calibrates or turns: each is refused by
+  // calibrates is kept or made again. No launch has played a job that calibrates or turns: each is refused by
   // the job's name, here, before every other question of the calibration, the turn first.
   if (job)
     if (const auto yet = hm::application::amd::JobNotPlayedYet(launch.game, seen->turns, seen->Calibrates(), seen->why))
@@ -1393,13 +1389,6 @@ std::optional<std::string> Playback(
   // and the game's own reference.
   if (const auto bound = hm::application::amd::SavedCalibrationBindsAnother(*resolved, calibrating, *seen))
     return *bound;
-  // An archive, a preview or the stitched monitor on a graph that the application keeps and whose launch
-  // makes its alignment in it (units 30b, 30m): refused by name. On a graph it makes again the outputs are
-  // the second graph's, and on a kept graph whose alignment stands they are that graph's: the line goes on.
-  if (const auto kept =
-          hm::application::amd::OutputsOnAGraphTheCalibrationKeeps(
-              *resolved, calibrating, *seen, renders || archives || stitched_job))
-    return *kept;
   // Where the calibration's frames are in the recording, for a game whose cameras are saved: the one
   // question that opens the recording's chapters, so the last of them.
   if (const auto outside = hm::application::amd::CalibrationFrameOutsideRecording(*resolved, calibrating, *seen))

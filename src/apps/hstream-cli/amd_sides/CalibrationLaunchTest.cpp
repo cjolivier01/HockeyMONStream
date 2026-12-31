@@ -57,7 +57,6 @@
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 #include "hstream/src/libs/tracking/LookAheadCamera.h"
 #include "src/apps/hstream-cli/DetectionBenchmark.h"
-#include "src/apps/hstream-cli/StitchFrameTimePlan.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
@@ -224,15 +223,6 @@ std::optional<std::string> CalibrationOfALaterPart(
     bool managed) {
   return OfALaunch(launch, "CalibrationOfALaterPart", [&] {
     return amd::CalibrationOfALaterPart(launch, line, seen, writes_or_shows, managed);
-  });
-}
-std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
-    const amd::ProgramLaunch& launch,
-    const amd::CalibratingLine& line,
-    const amd::SeenCalibration& seen,
-    bool writes_or_shows) {
-  return OfALaunch(launch, "OutputsOnAGraphTheCalibrationKeeps", [&] {
-    return amd::OutputsOnAGraphTheCalibrationKeeps(launch, line, seen, writes_or_shows);
   });
 }
 std::optional<std::string> FrameCountReadTwoWays(const amd::ProgramLaunch& launch) {
@@ -3345,96 +3335,6 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(later({first_frame, "telemetry.reuse.mode=tracks"}, Program({"RENDER"}), true),
         replays + other_time + ")",
         "a replay on a launch that calibrates in its own graph under a preview");
-  }
-  // An output on a graph that calibrates and that the application keeps (unit 30b), where the launch makes
-  // its alignment there (unit 30m): refused by name where the launch is not paced, plays from the recording's
-  // beginning and has its calibration's reference there. Each of the three, read as the application reads
-  // it, takes the graph out of that kind, and nothing is said then; nothing is said of a line without an
-  // output, of one that calibrates nothing, of one that calibrates in passes, and of one whose alignment
-  // stands: a mask of the first frame that is owed, and a completion.
-  {
-    const auto keeps = [&](const std::vector<std::string>& options,
-                           const amd::CalibratingLine& line,
-                           bool writes_or_shows,
-                           bool asked = false) -> std::string {
-      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
-      if (!launch.ok())
-        return "unresolved: " + launch.status().ToString();
-      const auto seen = asking::SeeCalibration(*launch, line, asked);
-      if (!seen.ok())
-        return "unseen: " + std::string(seen.status().message());
-      return Said(asking::OutputsOnAGraphTheCalibrationKeeps(*launch, line, *seen, writes_or_shows));
-    };
-    const auto kept = [](const std::string& why) {
-      return "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: game "
-             "would be calibrated in the launch's own graph (" +
-          why +
-          "), which the application keeps where the launch is not paced, plays from the recording's beginning "
-          "and has its calibration's reference there";
-    };
-    const auto from = [](amd::CalibratingLine line, uint64_t start_ns) {
-      line.start_ns = start_ns;
-      return line;
-    };
-    const auto paced = [](amd::CalibratingLine line) {
-      line.paced = true;
-      return line;
-    };
-    const amd::CalibratingLine archive = Program({"ENCODE_FILE"});
-    // The alignment stands: the stitcher starts with the game's maps and says its caps once.
-    row(keeps({first_frame}, archive, true), "nothing", "a mask of the first frame that is owed, into an archive");
-    row(keeps({first_frame}, Program({"RENDER"}), true), "nothing", "the same under a preview");
-    row(keeps({first_frame}, Program({"ENCODE_FILE", "RENDER"}), true), "nothing", "and with both");
-    row(keeps({first_frame}, Program(), false), "nothing", "the same into the sink that discards");
-    row(keeps({}, archive, true), "nothing", "a calibrated game into an archive");
-    row(keeps({"stitching.rink_mask_frame_time=-2"}, archive, true), "nothing", "a mask made again in passes");
-    row(keeps({undrawn}, forced(archive), true), "nothing", "a forced launch in passes");
-    row(keeps({undrawn, first_frame}, forced(archive), true),
-        kept("--force-reconfigure"),
-        "a forced launch with a mask of the first frame");
-    row(keeps({}, archive, true, true), "nothing", "a completion asked of a calibrated game, into an archive");
-    // The three facts, of a forced launch with a mask of the first frame: it makes its alignment in the
-    // graph the line asks for.
-    const amd::CalibratingLine solving = forced(archive);
-    const std::vector<std::string> solves{undrawn, first_frame};
-    const auto with = [&](const std::string& option) {
-      std::vector<std::string> options = solves;
-      options.push_back(option);
-      return options;
-    };
-    const std::string forced_line = kept("--force-reconfigure");
-    // The start: the line's, else the settings'.
-    row(keeps(solves, from(solving, 0), true), forced_line, "a start the line names, the beginning");
-    row(keeps(solves, from(solving, 1), true), "nothing", "a start one nanosecond after the beginning");
-    row(keeps(with("playback.start_seconds=2"), solving, true), "nothing", "a start the settings name");
-    row(keeps(with("playback.start_seconds=2"), from(solving, 0), true),
-        forced_line,
-        "the line's start, the beginning, over the settings'");
-    // The pace: the line's word, else the settings' where it reads as a YAML boolean.
-    row(keeps(solves, paced(forced(Program({"RENDER"}))), true), "nothing", "a paced launch under a preview");
-    row(keeps(with("playback.realtime=true"), solving, true), "nothing", "a pace the settings name");
-    row(keeps(with("playback.realtime=false"), solving, true), forced_line, "no pace by the settings");
-    row(keeps(with("playback.realtime=1"), solving, true), forced_line, "a pace the application does not read as one");
-    // The reference: the line's, else the settings'. A reference the line names that is another time than
-    // the game's makes the alignment again, in the launch's own graph.
-    row(keeps({undrawn, first_frame}, named(archive, "00:00:05"), true), "nothing", "a reference after the beginning");
-    row(keeps({undrawn, first_frame}, named(archive, "-00:00:05"), true), "nothing", "a reference from the end");
-    row(keeps(solves, named(solving, "00:00:00"), true), forced_line, "the line's reference, the beginning");
-    row(keeps(with("stitching.stitch_frame_time=00:00:05"), solving, true), "nothing", "a reference the settings name");
-    row(keeps(with("stitching.stitch_frame_time=00:00:05"), named(solving, "00:00:00"), true),
-        forced_line,
-        "the line's reference, the beginning, over the settings'");
-    row(keeps(solves, named(forced(Program()), "00:00:00"), false), "nothing", "and nothing without an output");
-    // The panorama's line under its monitor.
-    {
-      amd::CalibratingLine monitor = forced(Panorama());
-      monitor.sinks = {"RENDER"};
-      row(keeps({undrawn}, monitor, true), kept("--force-reconfigure"), "a forced panorama under the monitor");
-      row(keeps({undrawn}, paced(monitor), true), "nothing", "the same at the source's pace");
-      row(keeps({undrawn}, from(monitor, 1000000000), true), "nothing", "the same from a second in");
-      monitor.sinks = {"FAKE"};
-      row(keeps({undrawn}, monitor, false), "nothing", "a forced panorama into the sink that discards");
-    }
   }
   // A view edit: the saved request, and a calibration pending from the stage that frames.
   const std::string edit =
@@ -6671,24 +6571,15 @@ void TheMaterializationsLine(const fs::path& configs) {
   }
 }
 
-// The reference a saved calibration's claim is bound to, and the graph the application keeps (unit 30b,
-// OutputsOnAGraphTheCalibrationKeeps). The application's configurator writes the claim's reference over the
-// layers when it loads the game, and the application asks its rule with what the document then holds. Each
-// row gives the game a claim, the account a reference, or both, asks the start-up's question of a forced
-// line with a mask of the first frame, which makes its alignment in the graph it asks for (unit 30m), under
-// an archive from the recording's beginning, then loads the application's own configurator for the same
-// game and asks the application's rule of the document that load leaves. The two agree, both ways: where
-// the application keeps the graph the start-up refuses the line, and where it makes the graph again the
-// start-up says nothing.
+// The reference a saved calibration's claim is bound to (ReferenceAsConfigured). The application's
+// configurator writes the claim's reference over the layers when it loads the game, and reads its
+// calibration's reference from what the document then holds. Each row gives the game a claim, the account a
+// reference, or both, asks the start-up's reader, then loads the application's own configurator for the same
+// game and reads the document that load leaves as the application reads it. The two are one time.
 void TheClaimsReference(const fs::path& settings, const fs::path& home, const YAML::Node& saved) {
   const auto write = [&](const YAML::Node& game) { std::ofstream(settings) << game << '\n'; };
   const fs::path account = home / ".hstream" / "hstream.yaml";
   fs::create_directories(account.parent_path());
-  const std::string kept =
-      "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: game would be "
-      "calibrated in the launch's own graph (--force-reconfigure), "
-      "which the application keeps where the launch is not paced, plays from the recording's beginning and has its "
-      "calibration's reference there";
   const auto bind = [&](const char* claimed, const char* layered) {
     YAML::Node bound = YAML::Clone(saved);
     if (claimed) {
@@ -6701,25 +6592,23 @@ void TheClaimsReference(const fs::path& settings, const fs::path& home, const YA
     if (layered)
       std::ofstream(account) << "stitching: {stitch_frame_time: '" << layered << "'}\n";
   };
-  // The start-up's question, of a forced line into an archive with a mask of the first frame: it makes its
-  // alignment in the graph it asks for.
-  const auto asks = [&](std::vector<std::string> options) -> std::string {
-    options.push_back("pipeline.hmplaycropper.show-scoreboard=0");
-    options.push_back("stitching.rink_mask_frame_time=auto");
+  // The start-up's reader, as a time; what it refuses, as words.
+  const auto reads = [&](const std::vector<std::string>& options) -> std::string {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
     if (!launch.ok())
       return "unresolved: " + launch.status().ToString();
-    amd::CalibratingLine line = Program({"ENCODE_FILE"});
-    line.forced = true;
-    const auto seen = asking::SeeCalibration(*launch, line, /*asked=*/false);
-    if (!seen.ok())
-      return "unseen: " + std::string(seen.status().message());
-    return Said(asking::OutputsOnAGraphTheCalibrationKeeps(*launch, line, *seen, true));
+    const auto configured = amd::ReferenceAsConfigured(*launch);
+    if (!configured.ok())
+      return "unread: " + std::string(configured.status().message());
+    const auto reference = amd::calibration::ReferenceTime(*configured);
+    return reference.ok() ? std::to_string(*reference) + " ns" : "unread: " + std::string(reference.status().message());
   };
+  const std::string beginning = "0 ns";
+  const std::string ten_minutes = "600000000000 ns";
   struct Row {
     const char* claimed;
     const char* layered;
-    bool keeps;
+    bool beginning;
     const char* what;
   };
   for (const Row& row :
@@ -6730,34 +6619,30 @@ void TheClaimsReference(const fs::path& settings, const fs::path& home, const YA
         Row{nullptr, "00:10:00", false, "no claim, and an account that names ten minutes"},
         Row{nullptr, nullptr, true, "no claim, and no layer that names a reference"}}) {
     bind(row.claimed, row.layered);
-    const std::string said = asks({});
+    const std::string ours = reads({});
     Expect(
-        said == (row.keeps ? kept : std::string("nothing")),
-        std::string(row.what) + ": the start-up " + (row.keeps ? "refuses the kept graph" : "says nothing") + ": " +
-            said);
+        ours == (row.beginning ? beginning : ten_minutes),
+        std::string(row.what) + ": the start-up reads the reference at " +
+            (row.beginning ? "the beginning" : "ten minutes") + ": " + ours);
     // The application's side: the document its configurator has loaded, read as the application reads it
-    // (PipelineApp.cpp, configured_stitch_frame_time, which calibration::ReferenceTime is word for word), and
-    // the application's own rule for an unpaced launch from the recording's beginning.
+    // (PipelineApp.cpp, configured_stitch_frame_time, which calibration::ReferenceTime is word for word).
     const auto context = Context("game");
     const auto theirs = amd::calibration::ReferenceTime(context->configurator().config());
-    const bool made_again = theirs.ok() &&
-        !hm::pipeline_internal::stitch_frame_rewind_candidates(0, *theirs, {{true, false, false}}, false).empty();
     Expect(
-        theirs.ok() && made_again == !row.keeps,
-        std::string(row.what) + ": the application " + (row.keeps ? "keeps the graph" : "makes the graph again") +
-            " by the document its configurator loads: " +
+        theirs.ok() && std::to_string(*theirs) + " ns" == ours,
+        std::string(row.what) + ": the document the application's configurator loads holds the same reference: " +
             (theirs.ok() ? std::to_string(*theirs) + " ns" : std::string(theirs.status().message())));
   }
   // The launch's own option stands over the claim: the application applies a line's options behind the
   // game's load (PipelineApp.cpp, apply_config_options behind load_config).
   bind("00:00:00", nullptr);
   Expect(
-      asks({"stitching.stitch_frame_time=00:00:05"}) == "nothing",
-      "the launch's own reference over a claim bound to the beginning: the graph is made again");
+      reads({"stitching.stitch_frame_time=00:00:05"}) == "5000000000 ns",
+      "the launch's own reference over a claim bound to the beginning");
   bind("00:10:00", nullptr);
   Expect(
-      asks({"stitching.stitch_frame_time=00:00:00"}) == kept,
-      "the launch's own reference, the beginning, over a claim bound to ten minutes: the graph is kept");
+      reads({"stitching.stitch_frame_time=00:00:00"}) == beginning,
+      "the launch's own reference, the beginning, over a claim bound to ten minutes");
 
   // What the saved calibration binds a launch to reads the same reference (SavedCalibrationBindsAnother). A
   // calibration that is pending under its claim is resumed at the claim's reference, whatever the layers
