@@ -31529,6 +31529,19 @@ these, all four together:
   the game where it loads it, and the start-up says the reader's sentence
   first.
 
+The launcher reads neither the same way, by its code
+(`program/ProgramCalibrationGeneration.cpp`, `ProgramCalibration.cpp`; no
+launch). It runs no load of the configurator's: its reference is the line's,
+else a pending view's, else what its own layers resolve. Where it reserves a
+calibration that it resumes, that reference has to be the claim's and the
+game's own, or it refuses with `Calibration reference time changed for the
+current generation`, holding the game. So a claim bound to one time under
+settings that resolve another is resumed by the application, as on NVIDIA,
+and refused by the launcher; and a game whose own reference is not its
+claim's is refused by the application on every line, before the claim,
+where the launcher plays a line that reserves nothing and refuses one that
+reserves. Both are in `docs/amd-gpu.md`'s list of what differs and is kept.
+
 So an unpaced Play or a managed run from time zero of a game that is still
 to be calibrated in the launch's own graph, with an archive, a preview or
 the monitor. The managed run is Program's line under a manifest, as the clip
@@ -31570,6 +31583,20 @@ configurator's own load with the game left pending and nothing made. So the
 start-up refuses the launch by the game's name
 (`amd_sides/RinkFramingLaunch.*`, `RinkFramingOverANewAlignment`).
 
+A prompt beside these outputs is not played. A calibration under its
+operator's prompts is [unit 30f](#unit-30f-the-prompts)'s, where no output
+stands on the graph that calibrates and under no manifest; this unit's
+outputs and its managed run are of a calibration that is asked no prompt.
+The two met at their merge, and what they would have opened together
+neither played: a calibration that is asked a prompt (the leveling or the
+crop of a solve whose mapping is Hugin's, the review where a mask is made)
+in the line's own graph under an archive or a preview, or in a managed run.
+It is refused by name before the claim (`calibrating with a prompt in the
+graph that plays, with an archive or a preview on it`, `calibrating with a
+prompt in a managed run`), until the view edit (30g).
+`amd_calibration_launch_test` holds the two sentences by variable, with a
+managed run and with passes, where nothing changes.
+
 **The closed table has one key more.** A managed run's line names the job's
 switch of its recording, `hstream_ui.job.capture_telemetry`, which the
 application reads beside `telemetry.enabled`. It is a key of
@@ -31600,7 +31627,8 @@ keeps no mute across a graph it makes again on NVIDIA either.
 
 **How it was checked.**
 
-- *Without a device.* The package's device-free set, 90 rules, passes whole.
+- *Without a device.* The package's device-free set, 99 rules at the tree
+  that holds master with units 31f, 31d, 24b and 30f on it, passes whole.
   Of it `amd_calibration_record_test` holds the rule over the record, a
   record without a line in it among them; `amd_archive_sinks_test`,
   `amd_archive_launch_test` and `amd_panorama_copy_test` a closed bin, a
@@ -31650,12 +31678,25 @@ keeps no mute across a graph it makes again on NVIDIA either.
   closed outputs: a retired graph's outputs open in `OutputsOf`, the sinks'
   side ignoring the record, a closed bin's branches left open, Program's
   copy prepared every time it is asked. All twenty-four were refused, each
-  by a row of the first test named for it; none needed a new row.
-- *The launcher's ten files and NVIDIA.* Built at master and at the code's
-  head in one output root under ROCm, the AMD launcher's two programs and
-  the eight objects of its own sources are the same bytes, ten of ten. For
-  NVIDIA the unit is four Python files that a test names as its script or
-  its data, and no build file: by that sentence, no build was hashed.
+  by a row of the first test named for it; none needed a new row. Eight more
+  were made at the tree before the merges of units 24b and 30f, which change
+  none of the lines they edit. Four on the reference's read: the claim
+  skipped, the claim taken before the launch's own option, the question of
+  what a claim binds reading the settings alone, the library's refusal of a
+  game not said. Four that the rows of a closed build's camera, a first open
+  build, a mask that does not validate and a record without a line are for:
+  a closed build that attaches a camera's channel, every open build taken
+  for one that replaces a retired graph, a mask read again that keeps the
+  earlier image, a record without a line answered open. All eight were
+  refused.
+- *The launcher's ten files and NVIDIA.* Built at the master the branch
+  holds and at the merged tree in one output root under ROCm, the AMD
+  launcher's two programs and the eight objects of its own sources are the
+  same bytes, ten of ten. For NVIDIA the unit is four Python files that a
+  test names as its script or its data, and no build file: by that sentence,
+  no build was hashed. The cases' twin, `amd_calibration_case_test`, was run
+  once by the build tool under the CUDA build and once on the Jetson by
+  `python3`, at the merged files: 172 cases each, none failed.
 
 **What no check holds.**
 

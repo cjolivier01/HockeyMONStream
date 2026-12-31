@@ -2875,6 +2875,23 @@ What differs from the launcher's calibration of the same line, and is kept:
   fingerprint across its restart: its playback reads the game again and
   plays the mask it finds, an edited picture or an edited selection alike.
   The camera's edit stays the launcher's alone.
+- A calibration that is resumed or completed under a claim bound to one
+  reference, where the settings below the game resolve another and the line
+  names none: the application takes the claim's reference, which its
+  configurator writes over the settings when it loads the game, and goes on,
+  as on NVIDIA. The launcher takes the reference its own layers resolve and
+  refuses where it reserves the calibration, once it holds the game
+  (`Calibration reference time changed for the current generation`,
+  `program/ProgramCalibrationGeneration.cpp`; read from its code, no
+  launch).
+- A game whose own `stitching.stitch_frame_time` is another time than the
+  one its claim is bound to: the application refuses every launch of it
+  before the claim (`Stitch-frame time differs from the reserved calibration
+  reference`, the library's sentence, which its configurator's load of the
+  game says behind the claim). The launcher loads no game that way: a line
+  that plays a complete calibration plays it, and a line that reserves a
+  calibration is refused there by the launcher's sentence above (read from
+  its code, no launch).
 
 **The prompts of a calibration.** A calibration can stop for its operator
 three times: for the rink's leveling, for the crop, and for the review of
