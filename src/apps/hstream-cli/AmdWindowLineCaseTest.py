@@ -319,8 +319,8 @@ def main():
                 play("exports_alone", True, **more)
             except AssertionError as error:
                 expect(False, "the application %s plays exports_alone: %s" % (what, str(error)[:600]))
-        # A line that lacks a word the window writes in its state is no line of the window's: the stand-in
-        # plays none, in either role.
+        # A line that lacks a word the window writes in its state is no line of the window's, and neither is one
+        # with `--show` where the window writes none: the stand-in plays none, in either role.
         builder = module.window
         group = "--options=" + builder.CONSTANT_GROUP
         short = "--options=" + ",".join(
@@ -335,6 +335,8 @@ def main():
                 ("`--show`", builder, "words",
                  lambda play, settings, made=builder.words: [
                      word for word in made(play, settings) if word != "--show"], "default_play"),
+                ("a preview and with `--show` all the same", builder, "words",
+                 lambda play, settings, made=builder.words: made(play, settings) + ["--show"], "nothing"),
                 ("the group's one setting of the calibration", builder, "words",
                  lambda play, settings, made=builder.words: [
                      short if word == group else word for word in made(play, settings)], "stitched"),
