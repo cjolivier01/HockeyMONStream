@@ -1,4 +1,5 @@
 #include "hstream/src/apps/apps-common/UriPlaylistCapturePoolDrain.h"
+#include "hstream/src/apps/apps-common/WebRtcEndpoint.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 #include <gst/gst.h>
@@ -50,6 +51,28 @@ static void stuck_source_class_init(StuckSourceClass* klass) {
       G_OBJECT_CLASS(klass), 1, g_param_spec_string("uri", "URI", "Chapter URI", nullptr, G_PARAM_READWRITE));
 }
 static void stuck_source_init(StuckSource*) {}
+
+// A stand-in for a part of a browser peer's transport: as it leaves PAUSED, which it does while its peer is taken
+// down, it posts the error a transport's source has posted there.
+struct LeavingPart {
+  GstElement parent;
+};
+struct LeavingPartClass {
+  GstElementClass parent;
+};
+G_DEFINE_TYPE(LeavingPart, leaving_part, GST_TYPE_ELEMENT)
+
+static GstStateChangeReturn leaving_part_change_state(GstElement* part, GstStateChange transition) {
+  if (transition == GST_STATE_CHANGE_PAUSED_TO_READY) {
+    GST_ELEMENT_ERROR(
+        part, STREAM, FAILED, ("Internal data stream error."), ("streaming stopped, reason not-negotiated (-4)"));
+  }
+  return GST_ELEMENT_CLASS(leaving_part_parent_class)->change_state(part, transition);
+}
+static void leaving_part_class_init(LeavingPartClass* klass) {
+  GST_ELEMENT_CLASS(klass)->change_state = leaving_part_change_state;
+}
+static void leaving_part_init(LeavingPart*) {}
 
 namespace {
 
@@ -261,6 +284,82 @@ bool synchronous_messages_survive_a_stop() {
   return dispatched && stopped && kept;
 }
 
+// What a stop makes of an error that waits on the bus when it begins. The graph writes a file, so its end of stream
+// is required, and a browser's endpoint stands beside it, fed by a track that ends when the pipeline is told to.
+// The error is the one a transport's source posts while its peer is taken down. With `of_retired_peer` a part of
+// the endpoint's peer posts it as the endpoint retires that peer, which the application's stop does before it
+// retires the sources and sends the end of stream; without, the graph's own queue posts it.
+struct StopAfterError {
+  bool built;
+  gboolean stopped;
+  gboolean eos;
+  gint returned;
+};
+StopAfterError stop_after_an_error(bool of_retired_peer) {
+  g_setenv("HM_SHUTDOWN_WATCHDOG_SECONDS", "1", TRUE);
+  auto owned_app = std::make_unique<AppCtx>();
+  AppCtx& app = *owned_app;
+  app.pipeline.pipeline =
+      gst_parse_launch("fakesrc ! queue name=graph max-size-buffers=1 ! fakesink sync=false", nullptr);
+  app.config.num_sink_sub_bins = 1;
+  app.config.sink_bin_sub_bin_config[0].enable = TRUE;
+  app.config.sink_bin_sub_bin_config[0].type = NV_DS_SINK_ENCODE_FILE;
+  auto& sources = app.pipeline.multi_src_bin;
+  g_mutex_init(&sources.uri_playlist_barrier_mutex);
+  g_cond_init(&sources.uri_playlist_barrier_cond);
+  sources.uri_playlist_barrier_initialized = TRUE;
+  GstElement* track = gst_element_factory_make("appsrc", nullptr);
+  GstElement* endpoint = hstream::webrtc_endpoint_create("endpoint", nullptr);
+  GstCaps* caps = gst_caps_from_string(
+      "application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000,packetization-mode=(string)1");
+  GstPad* input = hstream::webrtc_endpoint_add_track(endpoint, caps);
+  g_object_set(track, "caps", caps, "is-live", TRUE, "format", GST_FORMAT_TIME, nullptr);
+  gst_caps_unref(caps);
+  gst_bin_add_many(GST_BIN(app.pipeline.pipeline), track, endpoint, nullptr);
+  bool built = input && gst_element_link_pads(track, "src", endpoint, "sink_0") &&
+      gst_element_set_state(app.pipeline.pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE;
+  gst_element_get_state(app.pipeline.pipeline, nullptr, nullptr, 2 * GST_SECOND);
+  GstElement* peer = nullptr;
+  if (of_retired_peer) {
+    peer = hstream::webrtc_endpoint_reset_peer(endpoint);
+    GstElement* part = GST_ELEMENT(g_object_new(leaving_part_get_type(), nullptr));
+    built = built && peer && gst_bin_add(GST_BIN(peer), part) && gst_element_sync_state_with_parent(part);
+    hstream::webrtc_endpoint_detach_peer(endpoint);
+  } else {
+    GstElement* queue = gst_bin_get_by_name(GST_BIN(app.pipeline.pipeline), "graph");
+    GST_ELEMENT_ERROR(
+        queue, STREAM, FAILED, ("Internal data stream error."), ("streaming stopped, reason not-negotiated (-4)"));
+    gst_object_unref(queue);
+  }
+  const gboolean stopped = stop_pipeline_gracefully(&app, 2 * GST_SECOND);
+  const StopAfterError result{built, stopped, app.eos_received, app.return_value};
+  if (peer)
+    gst_object_unref(peer);
+  if (input)
+    gst_object_unref(input);
+  gst_object_unref(app.pipeline.pipeline);
+  g_cond_clear(&sources.uri_playlist_barrier_cond);
+  g_mutex_clear(&sources.uri_playlist_barrier_mutex);
+  return result;
+}
+bool a_retired_peer_does_not_fail_a_stop() {
+  const StopAfterError retired = stop_after_an_error(true);
+  if (!retired.built || !retired.stopped || !retired.eos || retired.returned != 0) {
+    std::cerr << "A stop failed for what a browser's peer said while it was retired: built " << retired.built
+              << ", stopped " << retired.stopped << ", end of stream " << retired.eos << ", return value "
+              << retired.returned << "\n";
+    return false;
+  }
+  // The same error of the graph itself is the run's failure, as it was.
+  const StopAfterError graph = stop_after_an_error(false);
+  if (!graph.built || graph.stopped || graph.returned == 0) {
+    std::cerr << "A stop did not fail for an error of the graph itself: built " << graph.built << ", stopped "
+              << graph.stopped << ", end of stream " << graph.eos << ", return value " << graph.returned << "\n";
+    return false;
+  }
+  return true;
+}
+
 bool child_case(
     bool wedged,
     const char* seconds,
@@ -327,5 +426,5 @@ int main(int argc, char** argv) {
     return 1;
   }
   // In this process, so after every case that forks one.
-  return synchronous_messages_survive_a_stop() ? 0 : 1;
+  return synchronous_messages_survive_a_stop() && a_retired_peer_does_not_fail_a_stop() ? 0 : 1;
 }

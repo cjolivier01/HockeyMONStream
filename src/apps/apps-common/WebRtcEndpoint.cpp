@@ -402,6 +402,39 @@ void connection_changed(GObject* peer, GParamSpec*, gpointer user_data) {
     g_object_set(track.valve, "drop", state->managed_readiness || !state->connected, nullptr);
   }
 }
+// What a peer says once the endpoint has begun to retire it. Called on the thread that posts, which can be one of the
+// peer's own while the endpoint waits for it: this takes no lock of the endpoint's.
+GstBusSyncReply retired_peer_message(GstBus*, GstMessage* message, gpointer peer) {
+  if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
+    GError* error = nullptr;
+    gchar* debug = nullptr;
+    gst_message_parse_error(message, &error, &debug);
+    if (debug)
+      g_strdelimit(debug, "\n", ' ');
+    g_printerr(
+        "WebRTC preview: the peer %s was being retired; the error it reported is dropped: %s (%s)\n",
+        static_cast<const char*>(peer),
+        error && error->message ? error->message : "no message",
+        debug ? debug : (GST_MESSAGE_SRC(message) ? GST_OBJECT_NAME(GST_MESSAGE_SRC(message)) : "no source"));
+    g_clear_error(&error);
+    g_free(debug);
+  }
+  gst_message_unref(message);
+  return GST_BUS_DROP;
+}
+// A peer that is being retired answers to nobody. GStreamer's receive bin keeps the transport's source playing until
+// everything that source feeds has stopped, and the source of a peer that was being taken down has posted an ERROR
+// ("Internal data stream error", reason not-negotiated). On the pipeline's bus such an ERROR is the run's failure: a
+// stop that waits for its end of stream reads it as one, and so does the loop of a pipeline that plays while a viewer
+// is replaced. From here on the peer posts to a bus of its own, which keeps nothing and says an ERROR in one line.
+// The peer holds the only reference to that bus: gst_bin_remove() takes it from the element.
+void take_off_the_bus(GstElement* peer) {
+  GstBus* bus = GST_BUS(g_object_new(GST_TYPE_BUS, "enable-async", FALSE, nullptr));
+  gst_object_ref_sink(bus);
+  gst_bus_set_sync_handler(bus, retired_peer_message, gst_element_get_name(peer), g_free);
+  gst_element_set_bus(peer, bus);
+  gst_object_unref(bus);
+}
 // Closing the valves first also masks an in-flight push's FLUSHING result
 // while NULL releases the old transport. Never hold our mutex across NULL:
 // transport teardown can synchronously finish a connection notification.
@@ -417,6 +450,8 @@ void remove_peer(GstElement* endpoint, Endpoint* state) {
     for (auto& track : state->tracks)
       g_object_set(track.valve, "drop", TRUE, nullptr);
   }
+  if (old)
+    take_off_the_bus(old);
   // The last thing a peer does with its local description is start gathering
   // candidates. Closed during that, libnice 0.1.23 hands back credentials it
   // did not fill and webrtcbin frees them: let the peer finish with the
