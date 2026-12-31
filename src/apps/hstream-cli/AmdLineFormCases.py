@@ -17,8 +17,8 @@ and leaves the game as it was, to every path's kind, size, time and bytes. Three
                       Program graphs: the launcher takes `streaming` and says so, takes `default` and says
                       nothing, and refuses any other word; the application has one graph, plays under each
                       and says one line
-    forced_letter     `-f`, the forced calibration's letter, as a word of its own: both programs calibrate the
-                      game again and then play
+    forced_letter     `-f`, the forced calibration's letter, as a word of its own, on the panorama's line: both
+                      programs make the alignment again and then play the panorama
     show_scaled       `--show-scaled=R` with R above nought on the panorama's line with the render sink: each
                       program shows the panorama in a window of its own rule's size, read here without a
                       display, and half the ratio gives half the window
@@ -586,11 +586,20 @@ def runner_variable_case(context, name):
 
 
 def forced_letter_case(context, name):
-    """`-f` as a word of its own: the game is calibrated again, and played."""
+    """`-f` as a word of its own, on the panorama's line: the alignment is made again, and the panorama played.
+    The line is the panorama's because a forced calibration retires the scoreboard's corners, and Program's
+    line then asks for them at its first picture, where a case has nobody to answer. The game is one whose
+    calibration frames nobody selected: a saved frame plan binds a solve to the frames it retained, and a
+    copy of a game's saved state holds the plan without them, which neither program solves from."""
     case = Case(context, name)
+    settings = case.state / "config.yaml"
+    saved = yaml.safe_load(settings.read_text())
+    for key in ("calibration_frame_selection", "calibration_frame_inputs_fingerprint"):
+        (saved.get("stitching") or {}).pop(key, None)
+    settings.write_text(yaml.safe_dump(saved, sort_keys=False))
     project = case.state / "hm_project.pto"
     before = project.stat().st_mtime_ns
-    run = case.launch(case.line("FAKE", "-f"))
+    run = case.launch(case.line("FAKE", "-f", stage=True))
     case.played(run)
     assert run.text.count(CALIBRATED) >= 1, (name, "the forced calibration's completion", run.text[-3000:])
     assert project.stat().st_mtime_ns != before, (name, "the alignment was not made again")
