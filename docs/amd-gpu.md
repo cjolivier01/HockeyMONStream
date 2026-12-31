@@ -2930,52 +2930,51 @@ archives are the same bytes, 1,361,018 bytes a file, though the two programs
 name rates of their own. The lines a desktop writes for a
 calibration and a rotation on the window's line are other units'.
 
-The one application plays a stitch at eight bits
-([unit 30k](gpu-backend-one-application-plan.md#unit-30k-eight-bits)). Its
+The one application plays a stitch at eight bits ([unit
+30k](gpu-backend-one-application-plan.md#unit-30k-eight-bits)). Its
 configurator, as on NVIDIA, takes the precision from the stitcher's key
 (`pipeline.hmstitcher.properties.high-bit-depth`, the desktop's ten-bit box)
 and, where that says `auto`, from the cameras' own depth: a game of eight-bit
 cameras under the baseline's `auto`, a game saved with the box off and a line
 that says `0` are stitched at eight bits, with the tone in the cropper
 instead of the stitcher on Program's line and with none on a stitched
-playback. The AMD launcher stitches at ten bits whatever a
-game or a line says and reads neither key, so on such a game the two
-programs make different pictures; the pairs, their times and the last
-record's count of pairs are the same. Before the game is claimed the start-up asks the precision of
-every line (`amd_sides/StitchPrecision.*`). A launch at eight bits with the
+playback. The AMD launcher stitches at ten bits whatever a game or a line
+says and reads neither key, so on such a game the two programs make different
+pictures; the pairs, their times and the last record's count of pairs are the
+same. Before the game is claimed the start-up asks the precision of every
+line (`amd_sides/StitchPrecision.*`). A launch at eight bits with the
 stitched archive on its line is refused in the sinks' side's words: that
 archive is ten-bit HEVC of the stitcher's ten-bit panorama. And where the
 game's rink mask is of a selected time, the game keeps the stitched frame the
 mask was made from, in the format of the stitch that made it; the
 configurator makes the mask again, in passes of their own, for a kept frame
-of another precision than the launch's, and that pass replaces the kept
-frame and the mask's files. A game the launcher calibrated keeps a ten-bit
-frame whatever its cameras, so the first Program launch of the one
-application on a game of eight-bit cameras with such a mask makes the mask
-again. The start-up sees that launch make its mask, and it goes the way of a
-launch that does: into the sink that discards, into archives and under a
-preview it is played, and a line that names what a calibrating line may not
-is refused by name. A player scan makes no mask and is not asked the kept
-frame. The kept frame's format is read from its manifest, held to the name
-the game's record gives the frame and to the limits the launch's settings
-give a kept frame (`stitching.rink_mask_input`), and no byte of the frame is
-read (`amd_sides/KeptFrameFormat.*`); a frame over those limits is refused
-by name, because the configurator would not load it and would make the mask
+of another precision than the launch's, and that pass replaces the kept frame
+and the mask's files. A game the launcher calibrated keeps a ten-bit frame
+whatever its cameras, so the first Program launch of the one application on a
+game of eight-bit cameras with such a mask makes the mask again. The start-up
+sees that launch make its mask, and it goes the way of a launch that does:
+into the sink that discards, into archives and under a preview it is played,
+and a line that names what a calibrating line may not is refused by name. A
+player scan makes no mask and is not asked the kept frame. The kept frame's
+format is read from its manifest, held to the name the game's record gives
+the frame and to the limits the launch's settings give a kept frame
+(`stitching.rink_mask_input`), and no byte of the frame is read
+(`amd_sides/KeptFrameFormat.*`); a frame over those limits is refused by
+name, because the configurator would not load it and would make the mask
 again under the same limits. A mode of the precision that names no mode is
-refused in the configurator's sentence, which the configurator would say
-once the game is claimed. The sources' side reads the stitcher's precision
-as well, from the switch the configurator writes over its own key as 1 or 0,
+refused in the configurator's sentence, which the configurator would say once
+the game is claimed. The sources' side reads the stitcher's precision as
+well, from the switch the configurator writes over its own key as 1 or 0,
 under each spelling of the stitcher's typed property, which has four: the
-stitcher's bin finds a property as GLib does, with `_` for `-` at each
-place. So that the start-up and that side read one precision, a launch whose
+stitcher's bin finds a property as GLib does, with `_` for `-` at each place.
+So that the start-up and that side read one precision, a launch whose
 settings, in a layer under its own options and overlay, name the switch any
 other way (another spelling of that property than the configurator's
 `high-bit-depth`, or `high-bit-depth` or `high_bit_depth` among the
-stitcher's private properties) is refused by name before the game is
-claimed, on every line. The AMD launcher reads none of those names and plays
-such a game at its ten bits. `AmdEightBitCases.py`
-plays a game that resolves to eight bits
-by either program in its role (`amd_eight_bit_lifecycle_test`,
+stitcher's private properties) is refused by name before the game is claimed,
+on every line. The AMD launcher reads none of those names and plays such a
+game at its ten bits. `AmdEightBitCases.py` plays a game that resolves to
+eight bits by either program in its role (`amd_eight_bit_lifecycle_test`,
 `amd_eight_bit_one_test`, and with `--cameras` for a game of eight-bit
 cameras `amd_eight_bit_cameras_lifecycle_test`,
 `amd_eight_bit_cameras_one_test`, manual on a Radeon;

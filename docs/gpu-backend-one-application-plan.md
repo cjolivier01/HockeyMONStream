@@ -654,16 +654,13 @@ hand.
 
 - **Unit 30k** ([eight bits](#unit-30k-eight-bits)) is built. On AMD
   `hstream-cli-one` plays a launch its configurator resolves to an eight-bit
-  stitch (eight-bit cameras under `auto`, the ten-bit box off, a line that
-  says so) with the launcher's pairs and times and another picture than the
-  launcher's, which stitches at ten bits whatever a game says. The start-up
-  (`ApplicationStartup.h`; `amd_sides/StitchPrecision.*`,
-  `amd_sides/KeptFrameFormat.*`) asks the precision of every line before the
-  game is claimed: the stitched archive at eight bits, a mode that names no
-  mode, a kept frame over the launch's limits and the stitcher's precision
-  under another name than the configurator's key are refused, and a game
-  whose rink mask of a selected time keeps a frame of another precision is
-  seen to make its mask. It is no cut and has no seam.
+  stitch, with the launcher's pairs and times and another picture than the
+  launcher's ten-bit one. The start-up (`ApplicationStartup.h`;
+  `amd_sides/StitchPrecision.*`, `amd_sides/KeptFrameFormat.*`) asks the
+  precision of every line before the claim: it refuses the stitched archive
+  at eight bits, a mode that names none, a kept frame over the launch's
+  limits and the switch under another name, and sees a kept frame of another
+  precision make the mask again. It is no cut and has no seam.
 
 - **Unit 31a** ([recordings](#unit-31a-recordings)) is built. On AMD
   `hstream-cli-one` replays a recording's detections or tracks, plans its
@@ -36139,34 +36136,25 @@ portable Python test, the cases' twin. And the scripts of two portable tests
 that existed change, unit 30h's `amd_window_line_case_test` and
 `amd_window_line_statements_test`: its cases, their stand-in, their twin and
 the window's list (`amd_sides/WindowLine.py`). So a CUDA
-build read all of it, on x86-64, at `f24db9622`: the target kinds under CUDA
-exit 0 (1,604 rules, of which a CUDA build has 1,316 and leaves out 287 as
-AMD-only and one by a constraint of its own), and the three portable tests
-pass by the build tool under the CUDA build
-(`logs/kinds-monster-cuda-u4.log`, `logs/twin-monster-cuda-u4.log`,
-`logs/portable-monster-cuda-v1.log`). On the Jetson the three pass by
-`python3` at the same files, each with the arguments its rule gives it, with
-no build and no display (`logs/twin-stubby-j4.log`,
-`logs/portable-stubby-p1.log`). Behind `f24db9622` the unit changes two
-comments of the cases and of their stand-in and the documents; the twin ran
-once more with them, under the CUDA build and on the Jetson
-(`logs/portable-monster-cuda-v2.log`, `logs/twin-stubby-j5.log`). For the
-rest the Jetson counts by a sentence:
-the two headers join a list that only AMD-only rules take, and the other six
-rules are AMD-only. No pair by hash was owed: no rule that existed changes,
-and no source that a CUDA rule compiles.
+build read all of it, on x86-64, at `e7c8e43e4`, the unit on master
+`3edef97a4`: the target kinds under CUDA exit 0 (1,608 rules, of which a
+CUDA build has 1,317 and leaves out 290 as AMD-only and one by a constraint
+of its own), and the three portable tests pass by the build tool under the
+CUDA build (`logs/kinds-monster-cuda-u5.log`,
+`logs/twin-monster-cuda-u5.log`, `logs/portable-monster-cuda-v3.log`). On
+the Jetson the three pass by `python3` at the same commit, each with the
+arguments its rule gives it, with no build and no display
+(`logs/twin-stubby-j6.log`, `logs/portable-stubby-p2.log`). For the rest the
+Jetson counts by a sentence: the two headers join a list that only AMD-only
+rules take, and the other six rules are AMD-only. No pair by hash was owed:
+no rule that existed changes, and no source that a CUDA rule compiles.
 
 **The launcher keeps its bytes.** The launcher links none of the sides and
-reads neither file of the unit. Under ROCm its two
-programs and the eight objects of its own sources are the same bytes at
-master `a08db6071` and at `7315cd8d5`, the unit's sources on that master
-(`logs/pair-ripper-m3.txt`); behind `7315cd8d5` the unit changes rows of one
-test, how the cases find an archive, with their stand-in, and the documents,
-and the build at `f24db9622`, the last commit with a statement in it, names
-the launcher and the application by the hashes they had at `7315cd8d5`
-(`logs/head-ripper-g2.txt`). The kinds under ROCm exit 0 (1,604 rules, of
-which a ROCm build has 1,243 and leaves out 361 as NVIDIA-only;
-`logs/kinds-rocky-rocm-k4.log`).
+reads neither file of the unit. Under ROCm its two programs and the eight
+objects of its own sources are the same bytes at master `3edef97a4` and at
+`e7c8e43e4`, the unit on that master (`logs/pair-ripper-t1.txt`). The kinds
+under ROCm exit 0 (1,608 rules, of which a ROCm build has 1,247 and leaves
+out 361 as NVIDIA-only; `logs/kinds-ripper-rocm-k5.log`).
 
 **What was so.** The application's configurator, as on NVIDIA, decides the
 precision of a launch's stitch (`Configurator::configure_source_bit_depth`):
@@ -36300,12 +36288,11 @@ than the launch's limits (its manifest changed, another version or format, a
 payload of another length), which has no precision to see (the start-up
 holds a kept frame by its files since unit 30a, and the configurator's load
 finds such a frame once the game is claimed and makes the mask again);
-cameras whose
-depth is not known before the claim with the stitched archive on the line,
-where the sinks' side still answers behind the claim; and the line whose
-own word gives the precision another mode than the launch has without it,
-which is unit 30h's rule's: that rule holds the word to the kept frame and
-refuses the launch by name, eight bits as ten.
+cameras whose depth is not known before the claim with the stitched archive
+on the line, where the sinks' side still answers behind the claim; and the
+line whose own word gives the precision another mode than the launch has
+without it, which is unit 30h's rule's: that rule holds the word to the kept
+frame and refuses the launch by name, eight bits as ten.
 
 **The kept frame's format** (`KeptFrameFormat`). The game's record of the
 mask's frame (`rink.mask_frame`) names the frame by `input_id` and holds no
@@ -36345,31 +36332,32 @@ precision that is not the kept frame's. The case `another_precision` of
 unit 30h's cases answers in that sentence on the reference game.
 
 **One switch.** The sources' side reads the stitcher's precision too, once
-the game is claimed (`TenBitStitch` in `amd_sides/Sources.cpp`, as
-[unit 24d](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key) left
-it): the stitcher's typed property under each of its four spellings, the
-last one said, as the plugin properties' parser reads a switch. The
-stitcher's bin finds a key of the stitcher's `properties` as GLib finds a
-property, which takes `_` for `-` at each place, so `high-bit-depth`,
-`high_bit_depth`, `high-bit_depth` and `high_bit-depth` are one property;
-and the stitcher takes two names among its private properties
-(`high-bit-depth`, `high_bit_depth`). The start-up's reading and the side's meet in one statement of
-the configurator, which writes the precision it decided over the stitcher's
-`high-bit-depth` as 1 or 0: the start-up reads the mode that value comes
-from, the side the property that was written, and the statement is held to
-`configurator.cpp` by text. That is one rule only while the configurator's
-key is the only name of the switch in the stitcher's section. So a launch
-whose settings, in a layer under the launch's own, name the switch by a key
-of the stitcher's `properties` that is `high-bit-depth` once each `_` is a
-`-` and is not the configurator's own spelling, or as `high-bit-depth` or
-`high_bit_depth` among the stitcher's private properties, is refused by
-name before the game is claimed (`a stitch precision under another name
-than the configurator's: ...`), on every line the start-up reads, a
-benchmark's too; on a launch's own options and overlay the tables refuse
-those names already, key by key. The names are found by the rule the bin
-and the side read by (`OtherNamesOfTheStitchPrecision`), not from a list,
-and a key is named whatever it holds, nothing included. No launch is opened
-whose start-up reads one precision and whose side would read another.
+the game is claimed (`TenBitStitch` in `amd_sides/Sources.cpp`, as [unit
+24d](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key) left it):
+the stitcher's typed property under each of its four spellings, the last one
+said, as the plugin properties' parser reads a switch. The stitcher's bin
+finds a key of the stitcher's `properties` as GLib finds a property, which
+takes `_` for `-` at each place, so `high-bit-depth`, `high_bit_depth`,
+`high-bit_depth` and `high_bit-depth` are one property; and the stitcher
+takes two names among its private properties (`high-bit-depth`,
+`high_bit_depth`). The start-up's reading and the side's meet in one
+statement of the configurator, which writes the precision it decided over
+the stitcher's `high-bit-depth` as 1 or 0: the start-up reads the mode that
+value comes from, the side the property that was written, and the statement
+is held to `configurator.cpp` by text. That is one rule only while the
+configurator's key is the only name of the switch in the stitcher's section.
+So a launch whose settings, in a layer under the launch's own, name the
+switch by a key of the stitcher's `properties` that is `high-bit-depth` once
+each `_` is a `-` and is not the configurator's own spelling, or as
+`high-bit-depth` or `high_bit_depth` among the stitcher's private
+properties, is refused by name before the game is claimed (`a stitch
+precision under another name than the configurator's: ...`), on every line
+the start-up reads, a benchmark's too; on a launch's own options and overlay
+the tables refuse those names already, key by key. The names are found by
+the rule the bin and the side read by (`OtherNamesOfTheStitchPrecision`),
+not from a list, and a key is named whatever it holds, nothing included. No
+launch is opened whose start-up reads one precision and whose side would
+read another.
 
 That refusal changes what the one application does with such a
 configuration on the lines of the units before this one as well: before,
@@ -36490,46 +36478,70 @@ playback, and refuses the stitched archive with
 `(pipeline.hmstitcher.properties.high-bit-depth=auto stitches at the
 cameras' eight bits)`. That the preview writes no archive was held with the
 box off against a name that ends in `.mp4` alone, and on the game of
-eight-bit cameras against both names. On the Radeon 780M the stitched playback at eight
-bits plays sixteen pairs by each program, by the build tool at `7315cd8d5`
-(`logs/rule-rocky-k4-amd_eight_bit_lifecycle_test.log`,
-`logs/rule-rocky-k4-amd_eight_bit_one_test.log`).
+eight-bit cameras against both names. On the Radeon 780M the stitched
+playback at eight bits plays sixteen pairs by each program, by the build
+tool at `7315cd8d5` (`logs/rule-rocky-k4-amd_eight_bit_lifecycle_test.log`,
+`logs/rule-rocky-k4-amd_eight_bit_one_test.log`). The commits behind
+`f24db9622` change no line of a case and no answer of a case's launch by a
+program's role: what they refuse, and the scan they open, no case launches.
+The cases were not played again.
 
-**The tests.** Without a device: `amd_stitch_precision_test` (114 checks: the
-mode against unit 30h's reader, the cameras' depth from chapters made for
-the test, the stitched archive, the kept frame in both directions, what is
-left as it was, the switch's values and its other names),
-`amd_kept_frame_format_test` (36: frames the store itself publishes in both
-formats, each state the library names, links, a payload changed under its
-length), `amd_window_line_test` (145), the start-up's rows in
-`amd_playing_sides_test` (6,060 checks in all: a kept frame the store
-published at each precision and cameras of each depth, through the
-start-up; a launch seen to make its mask is read from a player scan's
-refusal, which says why, and from a setting only a playing line may name;
-a board that is read; a turned launch; the switch's other names), and the
-twins `amd_eight_bit_case_test` and `amd_window_line_case_test`.
-All but the first pass at `7315cd8d5`, under ROCm on x86-64, each started by
-hand as its rule starts it and contained with no device in reach
-(`logs/tests-ripper-m3.log`), and beside them the start-up's neighbours:
-`one_application_launch_test` (880 launches), `amd_calibration_launch_test`
-(4,520 checks), `amd_program_launch_test` (945), `amd_sides_test` (379) and
-`amd_window_line_statements_test` (920). `amd_stitch_precision_test` had
-three of its checks fail there: rows of its own, which wrote an account's
-settings through a node of no kind and so wrote none. Mended, it passes at
-`f24db9622`, and so does the cases' twin, which since that commit holds how
-the cases find an archive (`logs/tests-ripper-g2.log`).
-`amd_benchmark_text_test`, which reads the start-up's source, passes with
-the unit's lines in it (`logs/text-rocky-b1.txt`).
+**The tests.** Without a device: `amd_stitch_precision_test` (179 checks:
+the mode against unit 30h's reader, the two keys at one rank and a key that
+holds nothing, the cameras' depth from chapters made for the test, the
+stitched archive, the kept frame in both directions, a frame over each of
+the launch's limits, a scan's line, a mode that names none, what is left as
+it was, the switch's values and its other names by the rule),
+`amd_kept_frame_format_test` (82: frames the store itself publishes in both
+formats, each state the library names, the two limits at a frame's own size
+and a byte under it by both readers, a manifest under its own name with
+another version, a format the store does not know and a length of nought,
+links, a payload changed under its length), `amd_window_line_test` (145),
+the start-up's rows in `amd_playing_sides_test` (6,458 checks in all: a kept
+frame the store published at each precision and cameras of each depth,
+through the start-up; a launch seen to make its mask is read from an
+exported job's refusal, which says why, and from a setting only a playing
+line may name, and a player scan of such a game is opened; a frame over the
+launch's limits and limits that do not read; a mode that names none on each
+line; a board that is read; a turned launch; a job's line; the switch's
+other names, and the side's own reading of its four spellings), and the
+twins `amd_eight_bit_case_test` and `amd_window_line_case_test` (143 cases:
+unit 30h's 144 less the row of the sentence that is gone). All pass at
+`e7c8e43e4`, under ROCm on x86-64, each started by hand as its rule starts
+it and contained with no device in reach (`logs/tests-ripper-f1.log`,
+`logs/tests-ripper-f2.log`), and beside them the start-up's neighbours:
+`one_application_launch_test` (915 launches), `amd_calibration_launch_test`
+(4,520 checks), `amd_program_launch_test` (945), `amd_job_launch_test`
+(185), `amd_sides_test` (383), `amd_sides_capture_test` (384),
+`amd_window_line_statements_test` (946) and `amd_benchmark_text_test`, which
+read the start-up's source.
 
-**What it costs.** On a line that makes a mask of a selected time: the kept
-frame's manifest and three `lstat`s (the store, the bundle, the payload). Under `auto`, where the stitched archive
-or such a frame is there: the saved chapters' headers, fourteen for the
-reference game, which the configurator reads behind the claim in any case
-and then finds remembered. Under a forced mode no chapter. The measure
-of what a game of eight-bit cameras costs at the cutover, the reference run
-of such a game by each program, is [unit 32](#unit-32-cutover)'s gate's
-(the application at eight bits no slower than the launcher on the same
-game) and is not taken here.
+**What it costs.** On every line: a walk of the keys of the stitcher's
+`properties` and the mode, from settings the start-up has resolved; no file.
+On a line that makes a mask of a selected time and is no scan's: the kept
+frame's manifest, three `lstat`s (the store, the bundle, the payload) and
+the launch's two limits, from the same settings. Under `auto`, where the
+stitched archive or such a frame is there: the saved chapters' headers,
+fourteen for the reference game, which the configurator reads behind the
+claim in any case and then finds remembered. Under a forced mode no chapter.
+Unit 30h's rule reads less than it did: the manifest, where the library's
+reader hashed the payload.
+
+The start-up's own record of a launch (`HSTREAM_TIMING scope=startup
+step=process`, from the process's start to the stage that follows the
+start-up's reading), read from launches' kept texts, each once, and no timed
+reading: Program into the sink that discards with nothing to make said
+943.3, 866.1 and 937.6 ms before the unit (by hand, with the programs of the
+head the unit began on), and with it 780.0 ms with the box off and 948.6 ms
+on the game of eight-bit cameras (the cases' launches at `7315cd8d5` and
+`f24db9622`). A launch whose mask is made again is now seen to calibrate and
+asked what such a launch is asked: 1,077.6 to 1,448.3 ms in seven launches,
+where five launches before the unit said 842.2 to 1,277.0 ms, each ahead of
+a pass whose inference and publication took 26.7 s on the reference game.
+
+No rate was read. The rate of a game of eight-bit cameras by the one
+application against the launcher's ten-bit stitch has no counted reading,
+and is [unit 32](#unit-32-cutover)'s gate's to read.
 
 **What no check holds.**
 
