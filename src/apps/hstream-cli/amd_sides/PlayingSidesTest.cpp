@@ -5518,8 +5518,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // The stitched playback's rules hold for it: of the settings the calibration is made from it names only
     // what a line may name (unit 30a), the saved calibration is complete, and no rotation is left authorized.
     refused_for(
-        measured({"--options=stitching.sync_method=audio"}),
-        naming("stitching.sync_method"),
+        measured({"--options=stitching.mapping_backend=nona"}),
+        naming("stitching.mapping_backend"),
         "a benchmark that names a setting of the calibration no line may name");
     // A benchmark's sinks and its timer are the application's own shaping's (unit 30a): asked of the pipeline
     // as the function for that line leaves it. Its cameras are the line's, as on any line.

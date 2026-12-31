@@ -5753,8 +5753,8 @@ void TheBenchmarksRule(const fs::path& configs) {
   Expect(
       whole({method}, Panorama()).find(rule) == std::string::npos,
       "and so does a line that plays: " + whole({method}, Panorama()));
-  row(whole({"stitching.sync_method=audio"}, stitching),
-      "calibrating: the launch's options or overlay name stitching.sync_method, a setting the stitching's "
+  row(whole({"stitching.mapping_backend=nona"}, stitching),
+      "calibrating: the launch's options or overlay name stitching.mapping_backend, a setting the stitching's "
       "calibration of game is made from, and a line that may calibrate names only those its table opens",
       "a key outside the tables is the playing line's rule's, said first");
 }

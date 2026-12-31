@@ -1524,7 +1524,7 @@ def main():
                 "of game is made from, and a line that may calibrate names only those its table opens")
 
     for option in ("hstream_ui.stitching_calibration.frame_count=3", "pipeline.hmstitcher.calibration_frame_count=3",
-                   "stitching.projection=cylindrical", "stitching.sync_method=audio",
+                   "stitching.projection=cylindrical", "stitching.mapping_backend=nona",
                    "pipeline.hmstitcher.properties.high-bit-depth=0",
                    "hstream_ui.camera_controls.Use_10_Bit_Grading=0", "game.videos.left=other.mp4",
                    "video_in.rotate_degrees=90"):
@@ -1547,10 +1547,10 @@ def main():
     program_refused(["--options=pipeline.hmstitcher.show=1"], shown,
                     "Program that switches the stitcher's own preview on", switched_off)
     # A key that is closed, by an overlay.
-    closed = {"~/closed.yaml": "stitching: {sync_method: audio}\n"}
-    playback_refused(["--settings-overlay=../home/closed.yaml"], naming("stitching.sync_method"),
+    closed = {"~/closed.yaml": "stitching: {mapping_backend: nona}\n"}
+    playback_refused(["--settings-overlay=../home/closed.yaml"], naming("stitching.mapping_backend"),
                      "a stitched playback with a closed key by an overlay", dict(complete, **closed))
-    program_refused(["--settings-overlay=../home/closed.yaml"], naming("stitching.sync_method"),
+    program_refused(["--settings-overlay=../home/closed.yaml"], naming("stitching.mapping_backend"),
                     "Program with a closed key by an overlay", dict(switched_off, **closed))
     # The number of frame pairs a solve takes, where the start-up sees the launch solve (a game without its
     # cameras here): the AMD launcher reads the stitcher's own key and the application's configurator writes
@@ -1774,10 +1774,10 @@ def main():
     # the keys are read in their own order, and the telemetry choice comes first. The saved job's other
     # keys stay refused by name.
     chosen = "--options=hstream_ui.job.capture_telemetry=false"
-    counted = "--options=stitching.sync_method=audio"
-    playback_refused([chosen, counted], naming("stitching.sync_method"),
+    counted = "--options=stitching.mapping_backend=nona"
+    playback_refused([chosen, counted], naming("stitching.mapping_backend"),
                      "a stitched playback with the job's telemetry choice beside a closed key", complete)
-    program_refused([chosen, counted], naming("stitching.sync_method"),
+    program_refused([chosen, counted], naming("stitching.mapping_backend"),
                     "Program with the job's telemetry choice beside a closed key", switched_off)
     playback_refused(["--options=hstream_ui.job.arguments=x"], naming("hstream_ui.job.arguments"),
                      "a stitched playback that names the saved job's arguments", complete)
@@ -1786,7 +1786,7 @@ def main():
     # Unit 25's two rules above hold for an archive's line as for Program's other one (unit 26): they are
     # asked after the archives' own, of the same resolved launch.
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
-        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.sync_method"),
+        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.mapping_backend"),
                         f"Program into {sinks} that names a closed key", switched_off, line=PROGRAM_OF)
         program_refused(["--enable-sinks=" + sinks], finishing("rink.stitched_output_pending_authorization_id"),
                         f"Program into {sinks} of a game with a rotation left authorized",
@@ -1812,7 +1812,7 @@ def main():
             (["--enable-sinks=" + ARCHIVES, framing], "a camera framed by the rink map", mapped),
             (["--enable-sinks=FAKE", framing], "a camera framed by the rink map, into the sink that discards",
              mapped)):
-        program_refused([*words, counted], naming("stitching.sync_method"),
+        program_refused([*words, counted], naming("stitching.mapping_backend"),
                         f"Program with {name} and a closed setting", game, line=PROGRAM_OF)
     # A scoreboard in use on a line into archives (unit 26): saved corners at which the board is drawn are
     # played there, where the line into the sink that discards is refused for them (above). A line that goes
@@ -1821,7 +1821,7 @@ def main():
     drawn = program_game(PROGRAM_SETTINGS +
                          "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n")
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
-        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.sync_method"),
+        program_refused(["--enable-sinks=" + sinks, counted], naming("stitching.mapping_backend"),
                         f"Program into {sinks} of a game whose scoreboard is drawn, with a closed key", drawn,
                         line=PROGRAM_OF)
         program_refused(["--enable-sinks=" + sinks, "--options=rink.scoreboard.camera.enabled=true"],
@@ -1899,8 +1899,8 @@ def main():
     # rotation left authorized, settings that do not resolve. And a benchmark makes no calibration (unit 30a):
     # of a game the start-up sees calibrate, and under a completion the environment asks for, the line is
     # refused by the game's name.
-    benchmark_refused(["--options=stitching.sync_method=audio"],
-                      naming("stitching.sync_method"),
+    benchmark_refused(["--options=stitching.mapping_backend=nona"],
+                      naming("stitching.mapping_backend"),
                       "a detection benchmark that names a setting of the calibration no line may name", complete)
 
     def calibrated_first(why):
