@@ -10,13 +10,14 @@ application (`hstream-cli-one`). SNAPSHOT is the user configuration every launch
 (authorize, commit, roll back), owns the authorizations it writes, and claims the game for as long as its
 runs play, as the desktop does.
 
-The cases are the cases of the launcher's own two tests of a turned output, as functions of a program and
-its role: the rotation during Play (AmdLiveRotationTest.py) and a game whose settings or whose line turn its
-stitched output (AmdSavedRotationTest.py). One game is made for an invocation, a private recording that
-holds the two cameras and a saved rotation and nothing else, made of links; it is calibrated by the program
-under test, which is the first thing held (a new game whose settings turn it calibrates and plays), and the
-cases then play it in the order they are listed, each on the game the one before it left: every case
-launches at the rotation the saved mask is of, or says which other.
+The cases are those of the launcher's own two tests of a turned output, as functions of a program and its
+role: the rotation during Play (AmdLiveRotationTest.py) and a game whose settings or whose line turn its
+stitched output (AmdSavedRotationTest.py); and one case more that neither test has, a rotation in a run that
+replays a recording. One game is made for an invocation, a private recording that holds the two cameras and
+a saved rotation and nothing else, made of links; it is calibrated by the program under test, which is the
+first thing held (a new game whose settings turn it calibrates and plays), and the cases then play it in the
+order they are listed, each on the game the one before it left: every case launches at the rotation the
+saved mask is of, or says which other.
 
 A GAME WHOSE CALIBRATION IS SAVED UNDER AN OWNER. The launcher saves the state of a calibration it makes
 (`hstream_ui.stitching_calibration`: complete, under an owner), as the desktop does; the one application
