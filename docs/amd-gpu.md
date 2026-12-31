@@ -2770,10 +2770,13 @@ configurator would publish the game at the line's reference with the set
 kept, and the stitcher refuses a set that was edited at another. A saved
 plan on such a line is refused in the configurator's own words, and on a
 line that names a count which is not the plan's by name: for another count
-the configurator removes the plan. A plan without its retained frames stays
-refused: the stitcher would take the plan's pairs from the stream. The
-Stitching Experiments dialog asks for no launch that retains a plan's
-frames, so its own first solve of a Players candidate is that refused line.
+the configurator removes the plan. A plan without its retained frames is
+opened where it records the wrapped scan's clock, as a player scan's plan
+does: the stitcher reads such a plan's stills from the recordings where the
+solve wants them (unit 30i, below). The Stitching Experiments dialog asks
+for no launch that retains a plan's frames, so its own first solve of a
+Players candidate is that line. A plan that names no clock stays refused:
+the stitcher would take its pairs from the stream.
 
 What the start-up cannot know stays behind the claim, and a launch that ends
 there leaves the game pending for the next launch to calibrate: a game only
@@ -2809,7 +2812,8 @@ Refused by name before the claim, each a later part of the plan's [unit
 30](gpu-backend-one-application-plan.md#unit-30-calibration): a view edit
 that is pending; saved maps of another canvas width, on every launch of
 such a game but a forced one; a saved frame plan without its retained frames
-on a line that solves from it; and a calibration that is asked a prompt in the
+that names no scan's clock, on a line that solves from it; and a calibration
+that is asked a prompt in the
 line's own graph under an archive or a preview, or in a managed run (30g:
 each unit plays one of the two alone). A calibration under a
 prompt's variable that has no owner is refused too, and that refusal is
@@ -2879,8 +2883,72 @@ program in its role (`amd_window_line_lifecycle_test`,
 with a stand-in). A case's line leaves out four things the window writes,
 which other units open: `--show`, the stitched group's show key, the
 stitched line's reference word and the scoreboard layout's variable, which a
-line that plays keeps from unit 30d on. The lines a desktop writes for a
-calibration and a rotation on the window's line are other units'.
+line that plays keeps from unit 30d on. A rotation on the window's line is
+another unit's.
+
+Where the start-up sees the window's line calibrate (Play of a game the
+window has still to calibrate, the same in Stitching Calibration mode, and
+Restart Stage, which the window forces for a run in that mode alone), the
+window's settings that are no calibration's are a second table beside the
+calibration's closed one (`kWindowCalibrationSettings`,
+`amd_sides/WindowCalibration.*`,
+[unit 30i](gpu-backend-one-application-plan.md#unit-30i-the-desktops-line-that-calibrates)).
+The sound's switch is open at the one value the window writes. The settings
+of the graph that plays are open at every value the application's own
+reader takes, and are read before the game is claimed: the outputs' label,
+which the parser makes a key of from the window's `--output-label=`; the
+pace; the tone; the camera's and the tracking's; the detector's tiling; the
+drawings; the play tracker's database; which sweater is Home's; and the
+session's memory profile by each of its three words, with no device asked.
+Three settings a calibration is made from have a rule each. The cameras'
+synchronization method is open by each of its three words where the launch
+synchronizes the cameras, and is held to the method the launch resolves
+without the line's word where it keeps their offsets. The stitch's precision
+is open where its mode gives ten bits and refused by name where it gives
+eight (`calibrating at eight bits: ...`), whichever layer holds the mode:
+the application makes a calibration's stills and the frame its rink mask
+keeps at the stitch's precision, and the AMD launcher calibrates at ten bits
+whatever the key says. The renderer of the maps is open as `native` and as
+`hugin`. Program's line may name every key of the table, and the panorama's
+the ten the window writes on both lines.
+
+The Stitching Experiments dialog's first solve of a candidate whose frames a
+player scan selected is a solve from a saved frame plan without its retained
+frames. The start-up opens it where the plan records the wrapped scan's
+clock: the stitcher then reads the plan's stills from the recordings where
+the solve wants them, by `ffmpeg`, and retains them, so the dialog's next
+solve of the selection is one from retained frames. What that planning
+refuses (no `ffmpeg` on `PATH`, a PNG compression level outside 0 to 9, a
+count that is not the plan's, cameras' flips that do not fit) is refused
+before the game is claimed, in the stitching library's words, by the
+library's own function. A plan that names no clock stays refused by name.
+
+`amd_sides/WindowLine.py` has a second column for a line that calibrates,
+which `amd_window_calibration_list_test` holds to the two tables. Kept
+records of what a desktop gave its runner for such a launch
+(`amd_cases/window_records/`, written down by `AmdWindowRecorder.py`) are
+held to the list's builder word for word
+(`amd_window_calibration_record_test`) and can be made again from a desktop
+with no GPU (`amd_window_calibration_recorded_test`, manual).
+`AmdWindowCalibrationCases.py` plays six of the window's lines that
+calibrate by either program in its role
+(`amd_window_calibration_cases_test`,
+`amd_window_calibration_cases_one_test`, manual on a Radeon;
+`amd_window_calibration_case_test` with a stand-in). A case's line is the
+window's but for one variable, the directory of the scoreboard layout's
+frame, for which a launch that calibrates first is refused until the first
+picture behind a calibration is played with it; the cases' games have the
+scoreboard switched off. So the window's whole line of a new game is not
+played by the one application yet. In Stitching Calibration mode that Play
+is refused for its graph too: at the baseline's settings the window's line
+starts at the recording's beginning and is not paced, where the application
+keeps the graph it calibrates in, and an archive, a preview or the stitched
+monitor on a kept graph is refused before the claim (the plan's unit 30m,
+not built); the AMD launcher calibrates that line in passes and plays it.
+The case of that mode under the windows plays from behind the recording's
+beginning, where the application makes the graph again. A smoke of the
+Stitching Experiments dialog needs a sound device that keeps time: under
+ALSA's bare null device a paced preview presents nothing, in either program.
 
 The run's two records are the playback's. The launcher says them of the
 playback that follows a calibration and never of the calibration, and the
