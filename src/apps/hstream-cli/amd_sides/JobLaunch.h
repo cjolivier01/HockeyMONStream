@@ -204,7 +204,8 @@ std::optional<std::string> JobLineRefused(
 // flag does that no launch with it has played, as the words of a refusal; nothing for a launch that neither
 // makes its alignment nor calibrates in the graph it asks for. `game` is the game's name; `solves` and
 // `in_its_own_graph` are what the start-up sees of the launch (CalibrationLaunch.h, SeeCalibration), `why`
-// its few words for it.
+// its few words for it; `for_another_precision` says that the launch makes its mask only because the frame
+// the game keeps of it is of another precision than the launch stitches at (StitchPrecision.h, unit 30k).
 //
 // THE MASK IN PASSES. A rink mask of a selected time is made in passes of their own, before the graph the
 // line asks for (PipelineApp.cpp, `rink_mask_preparation_`). With the flag the application's configurator
@@ -235,9 +236,19 @@ std::optional<std::string> JobLineRefused(
 //   the application makes in the line's graph and then keeps that graph or makes it again by the pace. The
 //   application never takes the settings' pace for a job, so the start-up reads a job's pace as the line's
 //   own word alone (CalibratingLine::job), and a graph it would keep under an archive is refused first, in
-//   that question's own sentence (OutputsOnAGraphTheCalibrationKeeps, unit 30b).
+//   that question's own sentence (OutputsOnAGraphTheCalibrationKeeps, unit 30b);
+//
+//   "an encode job of a game that would be calibrated first: GAME (WHY): a job makes no rink mask again for
+//   a frame the game keeps at another precision than the launch stitches at". The pass is the one a job
+//   plays, but the launch stitches at another precision than the game's mask was made at (eight bits over a
+//   ten-bit frame, or ten over eight), and the AMD launcher, whose control a job is held to, stitches at ten
+//   bits whatever a game says: no launch has played that job.
 std::optional<std::string> JobNotPlayedYet(
-    const std::string& game, bool solves, bool in_its_own_graph, const std::string& why);
+    const std::string& game,
+    bool solves,
+    bool in_its_own_graph,
+    bool for_another_precision,
+    const std::string& why);
 
 struct ProgramLaunch;
 

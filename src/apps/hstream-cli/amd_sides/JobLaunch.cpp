@@ -169,11 +169,19 @@ std::optional<std::string> JobLineRefused(
 }
 
 std::optional<std::string> JobNotPlayedYet(
-    const std::string& game, bool solves, bool in_its_own_graph, const std::string& why) {
+    const std::string& game,
+    bool solves,
+    bool in_its_own_graph,
+    bool for_another_precision,
+    const std::string& why) {
+  const std::string first = "an encode job of a game that would be calibrated first: " + game + " (" + why + "): ";
   if (solves || in_its_own_graph)
-    return "an encode job of a game that would be calibrated first: " + game + " (" + why +
-        "): a job plays a saved alignment, and makes a rink mask only where it is of a selected time, in passes "
+    return first +
+        "a job plays a saved alignment, and makes a rink mask only where it is of a selected time, in passes "
         "of its own";
+  if (for_another_precision)
+    return first +
+        "a job makes no rink mask again for a frame the game keeps at another precision than the launch stitches at";
   return std::nullopt;
 }
 
