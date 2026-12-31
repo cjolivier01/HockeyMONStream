@@ -287,16 +287,12 @@ std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramL
     // A scoreboard (ScoreboardLaunch.h, unit 30d). Both forms of a board in use are played on every line, a
     // reading layout and saved corners at which the board is drawn, and so is a launch whose board has no
     // corners: the shared cropper asks for them at its first picture, and what such a launch would do there
-    // is the start-up's own question (ScoreboardLaunchNotOpened). Asked here: the board's own camera, which
-    // stays refused on every line of Program's until the unit that plays it, and what the launcher's
-    // resolvers refuse of a scoreboard's settings, in the launcher's words.
+    // is the start-up's own question (ScoreboardLaunchNotOpened), as is what would end a launch whose board
+    // is its own camera (ScoreboardCameraLaunch.h, unit 31i). Asked here: what the launcher's resolvers
+    // refuse of a scoreboard's settings, a camera's among them, in the launcher's words.
     const auto board = ReadScoreboardUse(launch);
     if (!board.ok())
       return refused(board.status());
-    if (board->camera)
-      return std::string(
-          "what the one application does not play yet: a scoreboard from its own camera "
-          "(rink.scoreboard.camera.enabled)");
     // The size again, against the one application's step, which has the resolved document alone
     // (ProgramSize.h): where the two do not give one size the line is not one the application plays as the
     // launcher does.

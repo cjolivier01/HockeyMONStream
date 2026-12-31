@@ -450,6 +450,7 @@
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ScoreboardCameraLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/SettingsBesideAPreview.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
@@ -1239,7 +1240,9 @@ std::optional<std::string> Playback(
       seen->solves || seen->turns,
       archives && !renders,
       seen->turns && !seen->Calibrates(),
-      seen->turns && (archives || renders)};
+      seen->turns && (archives || renders),
+      archives || renders,
+      launch.start};
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the
@@ -1327,6 +1330,10 @@ std::optional<std::string> Playback(
   // The launch goes on. Whether it asks for its scoreboard's corners at its first picture is kept for the
   // selection's watch (SelectionWatch.h).
   record.asks_at_first_picture = hm::application::amd::AsksAtTheFirstPicture(*resolved, board);
+  // And whether its scoreboard is the board's own camera, for the sources' side's stop (unit 31i). The
+  // panorama's line and a scan's have no cropper and decode no camera.
+  record.scoreboard_camera =
+      !board.calibration_only && hm::application::amd::HasScoreboardCamera(resolved->configuration);
   return std::string();
 }
 

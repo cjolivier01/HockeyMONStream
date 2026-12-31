@@ -8,7 +8,7 @@
 // What the start-up's AMD side found of the process it prepared, kept for the rest of the launch. The
 // start-up writes it, on the main thread, each time it is called; nothing else writes it. A cleanup, which
 // selects no runtime, leaves it empty.
-// docs/gpu-backend-one-application-plan.md, units 23, 28 and 30d.
+// docs/gpu-backend-one-application-plan.md, units 23, 28, 30d and 31i.
 namespace hm::application::amd {
 struct StartUpRecord {
   // Why a private runtime was not selected (gpu/AmdRuntime.h), for the log.
@@ -29,6 +29,10 @@ struct StartUpRecord {
   // ask (ScoreboardLaunch.h, unit 30d). The sources' side tells the selection's watch where it makes a
   // pipeline with a cropper (SelectionWatch.h).
   bool asks_at_first_picture = false;
+  // The launch's scoreboard is the board's own camera: the start-up opened a Program line with a recorded
+  // camera in use (ScoreboardCameraLaunch.h, unit 31i). The sources' side reads it at a stop: the cropper of
+  // such a launch ends its stream where its camera is cancelled.
+  bool scoreboard_camera = false;
 };
 
 // The record of the last start-up of this process.

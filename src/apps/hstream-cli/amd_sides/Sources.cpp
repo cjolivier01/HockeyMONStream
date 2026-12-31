@@ -1129,7 +1129,16 @@ void stop_uri_playlist_sources_gracefully(NvDsSrcParentBin* bin) {
   (void)RunPause::OfTheRun().EndForStop();
   set_uri_playlist_waits_paused(bin, FALSE);
   if (GstElement* element = ElementOf(bin)) {
-    VaStereoSourceElement::Finish(element, 0);
+    // A launch whose scoreboard is the board's own camera (unit 31i). The application's stop cancels the
+    // cropper's pending work first (stop_pipeline_gracefully), which cancels the camera, and a cropper whose
+    // camera is cancelled takes that for its stream's end and consumes the pairs under way: the pairs this
+    // source took never all leave the graph, and a source that waited for them would hold the stream's end
+    // back past the application's five seconds. Such a source is interrupted instead: it hands the
+    // application's own end on to its mux at once, and the pairs under way are dropped, as NVIDIA's are.
+    if (hm::application::amd::StartUpKept().scoreboard_camera)
+      VaStereoSourceElement::Interrupt(element);
+    else
+      VaStereoSourceElement::Finish(element, 0);
     gst_object_unref(element);
   }
 }

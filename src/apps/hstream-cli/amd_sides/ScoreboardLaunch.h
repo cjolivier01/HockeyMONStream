@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -51,8 +52,9 @@
 // claimed, for a launch that reads a board and for one the editor may give a layout: it is asked here first,
 // with the configurator's own two functions.
 //
-// The board's own camera stays refused on every line of Program's until the unit that plays it; the
-// panorama's line, which draws and reads no board, is opened with the camera's switch on.
+// The board's own camera is read by ScoreboardCameraLaunch.h (unit 31i): it needs no corners and asks no
+// page, and what would end its launch behind the claim is asked there. The panorama's line, which draws and
+// reads no board, is opened with the camera's switch on.
 // docs/gpu-backend-one-application-plan.md, unit 30d.
 namespace hm::application::amd {
 
@@ -60,8 +62,7 @@ namespace hm::application::amd {
 // (hm::scoreboard::ResolveReadingSettings, hm::program::ResolveProgramScoreboardConfig for the shared
 // cropper, hm::program::ProgramScoreboardUnselected).
 struct ScoreboardUse {
-  // The board's own camera supplies the picture (`rink.scoreboard.camera.enabled`). Nothing else is read of
-  // such a launch: the camera needs no corners, and the launch is refused whatever else it says of a board.
+  // The board's own camera supplies the picture (`rink.scoreboard.camera.enabled`): it needs no corners.
   bool camera = false;
   // A reading layout is in use, whatever the corners.
   bool read = false;
@@ -225,13 +226,20 @@ struct ScoreboardLine {
   // The start-up sees the launch turn the saved output (unit 30c), and the launch writes an archive or shows
   // a preview.
   bool turns_under_outputs = false;
+  // The launch writes an archive or shows a preview: a camera behind a calibration is played into the sink
+  // that discards alone (ScoreboardCameraLaunch.h).
+  bool outputs = false;
+  // Where the launch plays from, in nanoseconds, where the line names it (`--start-time`): a camera's
+  // recording has to reach it (ScoreboardCameraLaunch.h).
+  std::optional<uint64_t> start_ns;
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
-// refusal; nothing where it is. Program's line, in this order: the board's own camera ("what the one
-// application does not play yet: a scoreboard from its own camera (rink.scoreboard.camera.enabled)"); what
-// the launcher's resolvers refuse of the scoreboard's settings, in the launcher's words ("a Program launch
-// the AMD launcher refuses: ..."); a launch that would end at its first picture; the selector's page behind
+// refusal; nothing where it is. Program's line, in this order: what the launcher's resolvers refuse of the
+// scoreboard's settings, the board's own camera's among them, in the launcher's words ("a Program launch
+// the AMD launcher refuses: ..."); what would end a launch whose board is its own camera behind the claim
+// (ScoreboardCameraLaunch.h, ScoreboardCameraNotOpened); a launch that would end at its first picture; the
+// selector's page behind
 // a turn of the saved output where the launch writes an archive or shows a preview ("selecting the
 // scoreboard's corners behind a turn of the saved output, with an archive or a preview on the launch: ..."),
 // which no launch has played; the selector's page behind
