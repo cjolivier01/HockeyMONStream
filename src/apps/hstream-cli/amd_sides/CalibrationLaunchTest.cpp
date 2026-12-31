@@ -1813,6 +1813,27 @@ void TheSides(const fs::path& configs, const fs::path& root) {
         std::cout << "the overlay of this row does not resolve: " << launch.status() << std::endl;
       }
       fs::remove(overlay);
+      // The scoreboard's corners are no line of the table, under either key: a launch that calibrates and
+      // whose overlay names them is refused by the key's name, whatever it does with a board. (Behind a view
+      // edit of a board in use the later part's question says first what is wrong with them:
+      // CalibrationOfALaterPart.)
+      for (const auto& [text, key] : std::vector<std::pair<std::string, std::string>>{
+               {"rink:\n  scoreboard:\n    perspective_polygon: [[10, 10], [100, 10], [100, 60], [10, 60]]\n",
+                "rink.scoreboard.perspective_polygon"},
+               {"pipeline:\n  hmplaycropper:\n    scoreboard-perspective-polygon: \"10,10,100,10,100,60,10,60\"\n",
+                "pipeline.hmplaycropper.scoreboard-perspective-polygon"}}) {
+        std::ofstream(overlay) << text;
+        const auto cornered = amd::ResolveProgramLaunch([&] {
+          auto read = Launch("game", {"pipeline.hmplaycropper.show-scoreboard=0"});
+          read.settings_overlay = overlay.string();
+          return read;
+        }());
+        fs::remove(overlay);
+        Expect(
+            cornered.ok() && Said(amd::CalibrationNamesOutsideItsTable(*cornered)) == outside(key),
+            "the scoreboard's corners by the launch's overlay are outside the table, the board switched off (" + key +
+                "): " + (cornered.ok() ? Said(amd::CalibrationNamesOutsideItsTable(*cornered)) : "unresolved"));
+      }
     }
     // THE TABLE'S VALUES (CalibrationValueDoesNotRead): a name is not a value. Each key's value is read as
     // the application reads it once the game is written, in the reader's words.
@@ -3582,20 +3603,132 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       row(later({}, Panorama(), false), "nothing", "and the panorama's line of that game, which frames nothing");
       write(claimed);
     }
-    // Under outputs a view edit is not played yet, in passes or in the launch's own graph.
-    const std::string under_outputs =
-        "framing a saved alignment again with an archive or a preview on the line: game would be framed again (a view "
-        "edit the configurator stages: the saved maps are of other limits than the launch's) before the launch that "
-        "writes or shows; no launch of the one application has framed a view under outputs";
-    row(later({}, Program({"ENCODE_FILE"}), true), under_outputs, "a view edit in passes, into an archive");
-    row(later({undrawn}, Program(), false, false, true),
-        "framing a saved alignment again in a managed run: game would be framed again (a view edit the configurator "
-        "stages: the saved maps are of other limits than the launch's) before the run that is published; no launch "
-        "of the one application has framed a view under a manifest",
-        "a view edit in a managed run");
-    row(later({first_frame}, Program({"RENDER"}), true),
-        under_outputs,
-        "and in the launch's own graph, under a preview");
+    // Under outputs and under a manifest a view edit is played (the unit's second part), in passes and in the
+    // launch's own graph: an output on a graph the calibration keeps is the next question's. The board is
+    // asked there as into the sink that discards.
+    const std::string no_corners =
+        "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, and "
+        "Program of game would find no corners for it at its first picture once its view is framed again (a view "
+        "edit the configurator stages: the saved maps are of other limits than the launch's); no launch of the one "
+        "application has played a scoreboard without corners behind a view edit";
+    row(later({undrawn}, Program({"ENCODE_FILE"}), true), "nothing", "a view edit in passes, into an archive");
+    row(later({undrawn}, Program({"RENDER", "ENCODE_FILE"}), true), "nothing", "and under a preview beside it");
+    row(later({undrawn}, Program(), false, false, true), "nothing", "a view edit in a managed run");
+    row(later({undrawn}, Program({"ENCODE_FILE"}), true, false, true), "nothing", "and into the run's archive");
+    row(later({first_frame, undrawn}, Program({"RENDER"}), true),
+        "nothing",
+        "a view edit in the launch's own graph, under a preview");
+    {
+      amd::CalibratingLine monitor = Panorama(true);
+      monitor.sinks = {"RENDER"};
+      row(later({}, monitor, true), "nothing", "a view edit on the panorama's line under the stitched monitor");
+    }
+    row(later({}, Program({"ENCODE_FILE"}), true), no_corners, "the board is asked under an archive too");
+    row(later({first_frame}, Program({"RENDER"}), true), no_corners, "and in the launch's own graph");
+    // Corners the edit does not retire: four points that the launch's own layer names, here its overlay (a
+    // line's option cannot hold them: a comma ends an option's value). The commit writes none into the
+    // game's own file, which stands under the line's layer: the configurator hands the cropper the line's,
+    // and they are of the output the launch leaves. Whatever the game's own file holds.
+    {
+      const fs::path overlay = home / "corners-overlay.yaml";
+      const auto laid = [&](const std::string& text,
+                            const std::vector<std::string>& options,
+                            const amd::CalibratingLine& line) -> std::string {
+        std::ofstream(overlay) << text;
+        auto read = Launch("game", options);
+        read.settings_overlay = overlay.string();
+        const auto launch = amd::ResolveProgramLaunch(read);
+        fs::remove(overlay);
+        if (!launch.ok())
+          return "unresolved: " + launch.status().ToString();
+        const auto seen = asking::SeeCalibration(*launch, line, false);
+        if (!seen.ok())
+          return "unseen: " + std::string(seen.status().message());
+        return Said(asking::CalibrationOfALaterPart(*launch, line, *seen, false, false));
+      };
+      const auto of_another_output = [](const std::string& key) {
+        return "drawing a scoreboard at corners of the output a view edit leaves: the launch's options or overlay "
+               "name them (" +
+            key +
+            "); the view framed again retires the corners of game's own file (a view edit the configurator stages: "
+            "the saved maps are of other limits than the launch's) and leaves the line's, and nothing holds those to "
+            "the stitched output the launch makes";
+      };
+      const std::string croppers_key = "pipeline.hmplaycropper.scoreboard-perspective-polygon";
+      const std::string canonical_key = "rink.scoreboard.perspective_polygon";
+      const std::string croppers =
+          "pipeline:\n  hmplaycropper:\n    scoreboard-perspective-polygon: \"10,10,100,10,100,60,10,60\"\n";
+      const std::string canonical =
+          "rink:\n  scoreboard:\n    perspective_polygon: [[10, 10], [100, 10], [100, 60], [10, 60]]\n";
+      row(laid(croppers, {}, Program()),
+          of_another_output(croppers_key),
+          "a view edit of a launch whose overlay gives the cropper its corners");
+      row(laid(canonical, {}, Program()),
+          of_another_output(canonical_key),
+          "and one whose overlay names them by the canonical key");
+      row(laid(croppers, {}, Program({"ENCODE_FILE"})), of_another_output(croppers_key), "the same under an archive");
+      row(laid(croppers, {}, Panorama()), "nothing", "the panorama's line draws no board");
+      row(laid(croppers, {undrawn}, Program()),
+          "nothing",
+          "with the board switched off beside them the corners are drawn nowhere");
+      row(laid(canonical, {undrawn}, Program()), "nothing", "by either key");
+      // The cropper's own key of the line stands over the canonical one, whatever it holds: the four at
+      // nought there hand the cropper none, and the board is asked for.
+      const std::string nought_over =
+          canonical + "pipeline:\n  hmplaycropper:\n    scoreboard-perspective-polygon: \"0,0,0,0,0,0,0,0\"\n";
+      row(laid(nought_over, {}, Program()),
+          no_corners,
+          "the overlay's four at nought under the cropper's key, over its canonical corners");
+      row(laid("rink:\n  scoreboard:\n    perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]\n", {}, Program()),
+          no_corners,
+          "the overlay's four at nought alone");
+      // What the line names that is no four points is no corners a cropper draws at: the board is asked for.
+      for (const char* text :
+           {"10,10,100,10,100,60,10",
+            "10,10,100,10,100,60,10,60,5",
+            "10,10,100,10,100,60,10,x",
+            "10,10,100,10,100,60,10,60x"})
+        row(laid(
+                "pipeline:\n  hmplaycropper:\n    scoreboard-perspective-polygon: \"" + std::string(text) + "\"\n",
+                {},
+                Program()),
+            no_corners,
+            "the overlay's text under the cropper's key that is no eight numbers (" + std::string(text) + ")");
+      for (const char* points :
+           {"[[10, 10], [100, 10], [100, 60]]",
+            "[[10, 10], [100, 10], [100, 60], [10, 60], [5, 5]]",
+            "[[10, 10], [100, 10], [100, 60], [10, 60, 5]]"})
+        row(laid("rink:\n  scoreboard:\n    perspective_polygon: " + std::string(points) + "\n", {}, Program()),
+            no_corners,
+            "the overlay's canonical corners that are no four pairs (" + std::string(points) + ")");
+      // The line's corners stand whatever the game's own file holds, the same four among it.
+      YAML::Node cornered = YAML::Clone(claimed);
+      cornered["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[10, 10], [100, 10], [100, 60], [10, 60]]");
+      write(cornered);
+      row(laid(canonical, {}, Program()),
+          of_another_output(canonical_key),
+          "an overlay that names the corners the game's own file holds");
+      row(later({}, Program(), false), no_corners, "the game's own corners alone are retired, and asked for");
+      write(claimed);
+      // The account's settings are under the game's file, where the commit writes that there are none: its
+      // corners, under either key, are not handed to a cropper behind the edit, and the board is asked for.
+      // On a game whose own file names none, so that the launch resolves the account's.
+      YAML::Node unnamed = YAML::Clone(claimed);
+      unnamed["rink"]["scoreboard"].remove("perspective_polygon");
+      write(unnamed);
+      row(later({}, Program(), false), no_corners, "a view edit of a game whose own file names no corners");
+      std::ofstream(account)
+          << "stitching: {max_output_width: 1024}\n"
+             "rink: {scoreboard: {perspective_polygon: [[10, 10], [100, 10], [100, 60], [10, 60]]}}\n";
+      row(later({}, Program(), false), no_corners, "a view edit of a launch whose account's settings name corners");
+      std::ofstream(account)
+          << "stitching: {max_output_width: 1024}\n"
+             "pipeline: {hmplaycropper: {scoreboard-perspective-polygon: '10,10,100,10,100,60,10,60'}}\n";
+      row(later({}, Program(), false), no_corners, "and by the cropper's key there");
+      row(later({undrawn}, Program(), false), "nothing", "and with the board switched off by the line");
+      write(claimed);
+      std::ofstream(account) << "stitching: {max_output_width: 1024}\n";
+    }
     row(later({first_frame, undrawn}, Program(), false),
         "nothing",
         "a view edit in the launch's own graph, into the sink that discards");
@@ -4440,15 +4573,8 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
   const auto ends_at = [](const char* sentence) {
     return std::string("the solve would end at its prompt with the game written (") + sentence + ")";
   };
-  // A prompt beside what unit 30b opens: a calibration that is asked one in the line's own graph under an
-  // archive, or in a managed run, is refused by name (a prompt under outputs comes with the view edit, 30g).
-  const std::string archived =
-      "calibrating with a prompt in the graph that plays, with an archive or a preview on it: game would be "
-      "calibrated in the launch's own graph (--force-reconfigure) and asked its operator's answer there";
-  const auto run = [](const std::string& why) {
-    return "calibrating with a prompt in a managed run: game would be calibrated before the run that is published (" +
-        why + ") and asked its operator's answer there";
-  };
+  // A prompt beside what unit 30b opens is played (unit 30g's second part): a calibration that is asked one in
+  // the line's own graph under an archive, and one in a managed run, are asked nothing here.
   // The two tools an answer can call for, each named by its variable: a program every host has, and put back.
   std::map<std::string, std::optional<std::string>> tools;
   for (const char* tool : {"HM_NONA", "HM_ENBLEND"}) {
@@ -4474,16 +4600,14 @@ void ThePlansAndThePrompts(const fs::path& settings, const YAML::Node& saved) {
     row(prompted(masks), "nothing", "and on one that makes a mask");
     row(prompted(plays), "nothing", "a launch that plays is asked for no prompt");
     // Under an archive in the line's own graph, and in a managed run, a calibration that is asked a prompt
-    // is refused by name: the leveling and the crop are asked of a solve, and the review of a mask that is
-    // made. A solve that makes no mask is asked nothing by the review's variable and goes on, as without it.
-    const bool reviews = name == "HSTREAM_RINK_MASK_PAINT_FLOW";
+    // is played: the leveling and the crop are asked of a solve, and the review of a mask that is made.
     amd::SeenCalibration own_and_masks = own;
     own_and_masks.masks = true;
-    row(prompted(own, true), reviews ? "nothing" : archived, name + " in the line's own graph under an archive");
-    row(prompted(own_and_masks, true), archived, "and where a mask is made too, whichever variable asks");
+    row(prompted(own, true), "nothing", name + " in the line's own graph under an archive");
+    row(prompted(own_and_masks, true), "nothing", "and where a mask is made too, whichever variable asks");
     row(prompted(solves, true), "nothing", "in passes of their own the prompt is answered where nothing is shown");
-    row(prompted(solves, false, true), reviews ? "nothing" : run("--force-reconfigure"), name + " in a managed run");
-    row(prompted(masks, false, true), reviews ? run("no saved rink mask") : "nothing", "and of a mask alone there");
+    row(prompted(solves, false, true), "nothing", name + " in a managed run");
+    row(prompted(masks, false, true), "nothing", "and of a mask alone there");
     write(unowned);
     row(prompted(solves),
         no_owner(name, "--force-reconfigure", prompt.of_a_solve),
