@@ -1,0 +1,980 @@
+#!/usr/bin/env python3
+"""The exported job's cases: the script `hstream-job` writes for a game, run under `hstream-finalize`, for the AMD
+launcher and for the one application.
+
+    AmdJobCases.py CLI [--one] --exporter=PATH --finalizer=PATH [--launcher=PATH] [--probe=PATH] [CASE...]
+
+CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build), asked for the shared graph by
+HSTREAM_AMD_PROGRAM_RUNNER as the other case sets ask it, or, with `--one`, the one application
+(`hstream-cli-one`), which is asked nothing. `--exporter=PATH` is `hstream-job`: every case exports its script
+with it, naming CLI as the script's runner and `--finalizer=PATH`, `hstream-finalize`, as its finalizer, and
+runs the script as it was written. Nothing here writes a job's line: the exporter does.
+
+A job's line holds the job's flag, `--encode-job`. The AMD launcher has no word for it and refuses it, with its
+status through the finalizer and nothing published; the one application plays the job. So each case that
+publishes is played two ways:
+
+  the job      the script as the exporter wrote it. The launcher's answer is its refusal of the flag (ANSWERS);
+               the one application's is the publication.
+  the control  the same script without the flag's one line: a managed run of the same line, which both
+               programs play. In the launcher's role it is what the case holds a publication to. In the one
+               application's role, with `--launcher=PATH`, the launcher plays it first on the same game, and the
+               archives the application's job publishes have to be the launcher's control's, kind by kind, by
+               the archive comparer (amd_sides/ArchivePairs.py, with `--probe=PATH`, `clip_probe`), under one
+               compiled detector: the application finds the entry the launcher's run left in the cases' model
+               cache.
+
+What a job that publishes is held to, whichever way it was played: the finalizer's status 0, no claim and no
+process left, one new receipt that says `complete`, the working directory gone, and in the game's directory
+exactly what the receipt lists: each archive of the line with its sidecar, and the run's recording where the
+job records, each under the game's name, its kind's, the job's label where it has one, and one number, the
+game's next; each archive holding one picture for each pair with the camera's sound, and the recording one
+sample for each. What a job that is refused or stopped is held to is said with its case.
+
+The cases:
+
+  bare          a game that saves no job: the exporter's own line, the 4K copy from the game's saved start to
+                the recording's end, which the case puts a second and a half before that end. In the one
+                application's role the application also plays the control itself, and its job's archive is
+                its own control's as well: the flag changes nothing of what is published
+  archives      the four archives: the Program archive, the 4K copy, the mobile copy and the stitched archive
+  capture_off   a game that saves its choice not to record: the archive and no recording
+  label         a job whose recipe names an output label, exported beside nothing (`--output`) and run with
+                the games' root named (HM_GAME_DIR), as a script that was copied alone is
+  second_run    the script run twice: two publications, the second under the next number
+  moved         the script written beside its game, and the game moved to another root before it runs
+  interrupted   an interrupt sent to the finalizer while the job plays: the finalizer hands it on and counts
+                the run failed whatever its program did; nothing is published and the working directory stays
+  terminated    a termination sent to the finalizer: the same, and what is left of the game's claim and of the
+                working archive is each program's own answer (ANSWERS)
+  stitched_only the stitched archive alone, which the exporter writes on the panorama's line
+  direct        the job's line started without the finalizer, which names no manifest
+  watch         a job exported with a browser's watch (`--watch-program`)
+  prompts       a job exported with its calibration's prompts kept (`--calibration-prompts`), under the
+                variable that asks for the review of a saved ice mask that is not marked reviewed
+
+The last four the one application refuses at its start-up, before the game is claimed, each with status 78 and
+one line that names what it is; the launcher refuses the flag in each.
+
+It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
+under HM_GAME_DIR, ffprobe and ffmpeg, and PyYAML. Every case plays a private copy of the game: the recordings
+as links, the saved state copied, and the copy's own job written into its settings; a job publishes into that
+copy. Every script is run with an output root, a user configuration and a model cache of the case's own
+(HSTREAM_AMD_TEST_MODEL_CACHE where that is set, so that a second run compiles nothing), and with a proxy that
+is not there. With HSTREAM_AMD_TEST_LOGS, a directory, what each run printed is kept there.
+
+amd_job_case_test plays every case against a stand-in program and finalizer (AmdJobStandIn.py), with the real
+exporter: no GPU.
+"""
+
+from collections import namedtuple
+from decimal import Decimal
+from fractions import Fraction
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import queue
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+def lifecycle():
+    """The lifecycle harness beside this file (AmdProgramLifecycleTest.py), loaded once: a private copy of a
+    game, its saved state, the readers of an archive and of a recording."""
+    if lifecycle.module is None:
+        spec = importlib.util.spec_from_file_location(
+            "AmdProgramLifecycleTest", Path(__file__).with_name("AmdProgramLifecycleTest.py"))
+        lifecycle.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lifecycle.module)
+    return lifecycle.module
+
+
+lifecycle.module = None
+
+CASES = ["bare", "archives", "capture_off", "label", "second_run", "moved", "interrupted", "terminated",
+         "stitched_only", "direct", "watch", "prompts"]
+
+# The job's flag, and the one line the exporter writes it on: the control is the script without that line.
+FLAG = "--encode-job"
+FLAGS_LINE = " \\\n  '--encode-job'"
+# What the finalizer says once it has admitted a run: where its program's output is kept.
+LOG_LINE = "Encoding job; log: "
+
+# What each program says where the answer is its own.
+#   job           a script with the job's flag: the launcher's parser has no such word, and the launch ends with
+#                 status 1 and these words before a game is opened; the one application plays the job (None)
+#   interrupted   an interrupt the finalizer hands on while the run plays: both programs end the run behind the
+#                 pair they have and let the game go; the finalizer counts the run failed all the same
+#   terminated    a termination the finalizer hands on: the launcher cancels, with nothing under its archive's
+#                 name and the game unclaimed; the application has no handler for the signal in a playing
+#                 stage: the process dies by it, the archive's file stands as far as it was written, and the
+#                 game's claim is left
+ANSWERS = {
+    "launcher": dict(
+        job=dict(code=1, words="Unknown option --encode-job"),
+        interrupted=dict(claimed=False),
+        terminated=dict(claimed=False, archive=False)),
+    "one": dict(
+        job=None,
+        interrupted=dict(claimed=False),
+        terminated=dict(claimed=True, archive=True)),
+}
+# The one application's refusals of a job's line, each the whole of what it says: its start-up's sentence
+# around these words (amd_sides/JobLaunch.h, amd_sides/CalibrationLaunch.h). `{}` is the game.
+START_UP_REFUSES = "The AMD application does not yet support %s (hm::application::StartUp)\n"
+REFUSED = dict(
+    stitched_only="a stitched-only job (--encode-job with --stitching-calibration-only): the one application for "
+                  "AMD writes the stitched archive beside a Program archive: select a Program archive beside the "
+                  "stitched one",
+    direct="an encode job outside a managed run (--encode-job without HSTREAM_JOB_MANIFEST): run the script "
+           "hstream-job exports",
+    watch="watching a batch run in a browser (--encode-job under HSTREAM_BATCH_PREVIEW_DIR): export the job "
+          "without --watch-program",
+    prompts="calibrating with a prompt: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and {} would be calibrated (the "
+            "saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
+            "(rink.mask_frame.manually_reviewed)) with its operator's leveling, crop or ice-mask review")
+REFUSED_STATUS = 78
+
+# The archives a job writes, by the kind a receipt names each: the sink, the name its published file has and
+# the comparer knows it by (amd_sides/ArchivePairs.py), and the kind its sidecar states.
+ARCHIVES = {
+    "program": ("ENCODE_FILE", "program_8k_output", "program"),
+    "program-4k": ("ENCODE_PROGRAM_4K_FILE", "program_4k_output", "program_4k"),
+    "program-mobile": ("ENCODE_PROGRAM_MOBILE_FILE", "program_mobile_output", "program_mobile"),
+    "stitched": ("ENCODE_STITCHED_FILE", "stitched_output", "stitched"),
+}
+# What a publication leaves in a game's state beside its receipt: its lock's file, of no bytes.
+PUBLICATION_LOCK = ".hm-output-publication.lock"
+# The bitrates both programs are given where their archives are compared: each reads the cameras' bits a pixel
+# its own way, so the Program archive and the 4K copy are written at the launcher's own key, which both honour
+# and the case's user configuration names, and the stitched archive at its sink's own, which the recipe names.
+PROGRAM_KBPS, STITCHED_BPS = 30000, 60000000
+# How long a case's job plays, in seconds: a recipe's limit; what a bare job plays before the recording's end;
+# and the limit of a job that is stopped, with the pairs it has played when it is.
+PLAYED, BARE, STOPPED, STOPPED_AFTER = Fraction(1), Decimal("1.5"), Fraction(20), 20
+
+
+def text_of(ran):
+    """Everything one run printed: what its script and finalizer said, then what its program did."""
+    return "".join(line for _, line in ran.said) + ran.printed
+
+
+def spelled(limit):
+    """A length of time as a launch's option takes it: a decimal number of seconds, which a ratio is not."""
+    thousandths, rest = divmod(Fraction(limit) * 1000, 1)
+    assert not rest, ("a length of time finer than a thousandth of a second", limit)
+    text = "%d.%03d" % divmod(int(thousandths), 1000)
+    return text.rstrip("0").rstrip(".")
+
+
+# ---------------------------------------------------------------------------------------------------------
+# A game's saved settings, changed as text: only the lines of the key that is written change, and the rest of
+# the file keeps its bytes. Values such as a mask's signed time would not survive being read and written back.
+
+def settings_lines(config):
+    lines = config.read_text().split("\n")
+    ended = bool(lines) and lines[-1] == ""
+    return (lines[:-1] if ended else lines), ended
+
+
+def top_level(lines, key):
+    found = [index for index, line in enumerate(lines) if line == key + ":" or line.startswith(key + ": ")]
+    assert len(found) <= 1, ("a top-level key stands twice in the game's settings", key, found)
+    return found[0] if found else None
+
+
+def block_end(lines, first):
+    """One past the last line of the block whose key stands on line `first`."""
+    indent = len(lines[first]) - len(lines[first].lstrip())
+    last = first + 1
+    while last < len(lines) and (not lines[last].strip() or len(lines[last]) - len(lines[last].lstrip()) > indent):
+        last += 1
+    return last
+
+
+def save_job(config, arguments=None, capture=None):
+    """Makes the game one that saves this job, as a desktop saves one: `hstream_ui.job.arguments`, the recipe,
+    and `hstream_ui.job.capture_telemetry`, the choice to record; and one that saves neither where both are
+    nothing."""
+    lines, ended = settings_lines(config)
+    top = top_level(lines, "hstream_ui")
+    if top is None:
+        lines.append("hstream_ui:")
+        top = len(lines) - 1
+    jobs = [index for index in range(top + 1, block_end(lines, top))
+            if lines[index] == "  job:" or lines[index].startswith("  job: ")]
+    assert len(jobs) <= 1, (str(config), "hstream_ui.job stands twice", jobs)
+    if jobs:
+        del lines[jobs[0]:block_end(lines, jobs[0])]
+    block = []
+    if arguments is not None or capture is not None:
+        block.append("  job:")
+        if arguments is not None:
+            block.append("    arguments:" + ("" if arguments else " []"))
+            # A JSON text is a YAML text of the same characters.
+            block += ["      - " + json.dumps(argument) for argument in arguments]
+        if capture is not None:
+            block.append("    capture_telemetry: " + ("true" if capture else "false"))
+    lines[top + 1:top + 1] = block
+    config.write_text("\n".join(lines) + ("\n" if ended else ""))
+
+
+def save_start(config, seconds):
+    """Makes the game one whose playback begins `seconds` into its recording: `playback.start_seconds`."""
+    lines, ended = settings_lines(config)
+    value = "  start_seconds: " + str(seconds)
+    top = top_level(lines, "playback")
+    if top is None:
+        lines += ["playback:", value]
+    else:
+        found = [index for index in range(top + 1, block_end(lines, top))
+                 if lines[index].startswith("  start_seconds:")]
+        assert len(found) <= 1, (str(config), "playback.start_seconds stands twice", found)
+        if found:
+            lines[found[0]] = value
+        else:
+            lines.insert(top + 1, value)
+    config.write_text("\n".join(lines) + ("\n" if ended else ""))
+
+
+def saved_job(config):
+    """What the game's settings hold of a job and of the playback's start, and everything else they hold."""
+    import yaml  # Only the hardware suite and the stand-in's test read a saved game.
+    saved = yaml.safe_load(config.read_text()) or {}
+    interface = dict(saved.get("hstream_ui") or {})
+    job = interface.pop("job", None)
+    playback = dict(saved.get("playback") or {})
+    start = playback.pop("start_seconds", None)
+    rest = dict(saved)
+    rest["hstream_ui"], rest["playback"] = interface, playback
+    return job, start, rest
+
+
+# ---------------------------------------------------------------------------------------------------------
+
+def recording_end(context, case):
+    """The synchronized end of the game's recording, in seconds: from the AMD launcher's first playback record
+    of an unbounded stitched playback into the sink that discards, on a copy of the game of its own; the run
+    is asked to end at that record."""
+    harness = lifecycle()
+    program = context.launcher if context.application else context.cli
+    assert program, (case.name, "the case needs the launcher, which says where the recording ends: --launcher=PATH")
+    root = harness.private_game(context.game, context.directory / (case.name + "-" + context.role + "-end"))
+    env = case.environment(False, root)
+    env.pop("HSTREAM_AMD_PROGRAM_RUNNER", None)
+    code, log, reached = harness.run_until(
+        [program, "-g", context.game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+         "--stitching-calibration-only", "--start-time=" + context.start],
+        lambda line: line.startswith("HSTREAM_PROGRESS processed_ns="), env=env)
+    assert reached, (case.name, "the recording's end", code, "".join(log)[-2000:])
+    record = next(line for line in log if line.startswith("HSTREAM_PROGRESS processed_ns="))
+    total = int(next(word[9:] for word in record.split() if word.startswith("total_ns=")))
+    shutil.rmtree(root.parent, ignore_errors=True)
+    return Decimal(context.start) + Decimal(total) / 10**9
+
+
+def recorded(database):
+    """What a published recording says of its one run: the game's name, whether it is complete, how it ended
+    and how many samples it holds, one for each of its frames' times."""
+    (game, completed, outcome, samples), times, _, _, _ = lifecycle().telemetry_run(database)
+    assert len(times) == samples, (str(database), "the recording's samples and its frames' times", samples, len(times))
+    return game, completed, outcome, samples
+
+
+def archives_differ(context, one, other, kinds):
+    """Why the archives two directories hold of these kinds are not the same, or nothing: the archive comparer's
+    own account (amd_sides/ArchivePairs.py), which has no tolerance."""
+    assert context.probe, "the archives' comparison needs the clip probe: --probe=PATH"
+    comparer = Path(__file__).with_name("amd_sides") / "ArchivePairs.py"
+    done = subprocess.run([sys.executable, "-B", str(comparer), "--probe", context.probe, "--kinds", kinds,
+                           str(one), str(other)], capture_output=True, text=True, timeout=1800)
+    logs = os.environ.get("HSTREAM_AMD_TEST_LOGS")
+    if logs:
+        # The comparer's own lines, kept with the runs' output.
+        Path(logs, "archive-pairs-%s-%s.log" % (Path(one).name, Path(other).name)).write_text(
+            done.stdout + done.stderr)
+    if done.returncode == 0:
+        return None
+    return "ArchivePairs exits %d: %s%s" % (done.returncode, done.stdout[-1500:], done.stderr[-500:])
+
+
+class Context:
+    """What the cases are played with: the program and its role, the game, where to write, the exporter and
+    the finalizer, the launcher the one application is held to, and how an archive and a recording are read.
+    A stand-in's test gives its own readers, rate and patience, and says where its recording ends."""
+
+    def __init__(self, cli, application, game, start, directory, exporter=None, finalizer=None, launcher=None,
+                 probe=None, rate=None, patience=900, archive=None, compare=None, recording=None, end=None,
+                 compiles=True):
+        harness = lifecycle()
+        self.cli, self.application = cli, application
+        self.role = "one" if application else "launcher"
+        self.answers = ANSWERS[self.role]
+        self.game, self.start, self.directory = game, start, Path(directory)
+        self.exporter, self.finalizer, self.launcher, self.probe = exporter, finalizer, launcher, probe
+        self.rate = harness.recording_rate(game) if rate is None else rate
+        self.patience = patience
+        # An archive holds this many pictures, and is whole: the harness's own reading of a published clip.
+        self.archive = archive or (lambda path, frames: harness.verify_clip(path, frames, remuxed=True))
+        # Why two programs' archives of these kinds are not the same, or nothing.
+        self.compare = compare or (lambda one, other, kinds: archives_differ(self, one, other, kinds))
+        self.recording = recording or recorded
+        self.end = end or recording_end
+        # Whether the programs compile a detector, which two programs that are compared are given one of (a
+        # stand-in compiles none).
+        self.compiles = compiles
+        self.cache = harness.program_fake_cache(self.directory)
+        self.launches = 0
+
+
+# One run of a script, or of a program's own line: its status; what it said, each line with the time it was
+# read at; what its program printed under a finalizer, as the longest reading of the run's log; the run's
+# working directory, where the finalizer named one; when a signal was sent and how many pairs the program had
+# reported by then; the processes it left in its session; how long it lasted; and what the game's directory
+# and its receipts were before it.
+Ran = namedtuple("Ran", "code said printed work sent left lasted before receipts")
+
+
+def run(args, env, patience, send=None, after=None):
+    """One run, read to its end, in a session of its own. With `send`, that signal is sent to the process
+    that was started, once, when its program has reported `after` pairs in the log the finalizer keeps: the
+    script has become the finalizer by then, which hands the signal on to its program. A run that outlives
+    `patience` seconds is told to end, and that fails."""
+    began = time.monotonic()
+    process = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
+    lines = queue.Queue()
+
+    def read():
+        for line in process.stdout:
+            lines.put(line)
+        lines.put(None)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    said, printed, log, sent = [], "", None, None
+
+    def follow():
+        nonlocal printed
+        try:
+            text = log.read_text(errors="replace")
+        except OSError:
+            text = ""
+        if len(text) > len(printed):
+            printed = text
+
+    try:
+        while True:
+            assert time.monotonic() - began < patience, (
+                "no end", "".join(line for _, line in said)[-2000:], printed[-3000:])
+            try:
+                line = lines.get(timeout=0.02)
+            except queue.Empty:
+                line = ""
+            if line is None:
+                break
+            if line:
+                said.append((time.monotonic() - began, line))
+                if log is None and line.startswith(LOG_LINE):
+                    log = Path(line[len(LOG_LINE):].strip())
+            if log is not None:
+                follow()
+                if send is not None and sent is None:
+                    whole = printed[:printed.rfind("\n") + 1].splitlines()
+                    frames = sum(1 for reported in whole if reported.startswith("HSTREAM_AMD_FRAME "))
+                    if frames >= after:
+                        process.send_signal(send)
+                        sent = (time.monotonic() - began, frames)
+        code = process.wait(timeout=60)
+    finally:
+        if process.poll() is None:
+            # The finalizer hands a termination on to its program; a kill is the last resort.
+            process.terminate()
+            try:
+                process.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        reader.join(timeout=2)
+        process.stdout.close()
+    if log is not None:
+        follow()
+    left = subprocess.run(["pgrep", "-s", str(process.pid)], capture_output=True, text=True).stdout.split()
+    return code, said, printed, (log.parent if log is not None else None), sent, left, time.monotonic() - began
+
+
+class Case:
+    """One case's private copy of the game, the job it saves, the scripts exported for it and their runs."""
+
+    def __init__(self, context, name, recipe=None, capture=None):
+        harness = lifecycle()
+        self.context, self.name = context, name
+        self.directory = context.directory / (name + "-" + context.role)
+        self.root = harness.private_game(context.game, self.directory)
+        self.game = self.root / context.game
+        self.state = self.game / "_hockeymon"
+        self.config = self.state / "config.yaml"
+        # The copy's own job: nothing else of its settings changes.
+        _, start, rest = saved_job(self.config)
+        save_job(self.config, recipe, capture)
+        job, same_start, same = saved_job(self.config)
+        wanted = {key: value for key, value in (("arguments", recipe), ("capture_telemetry", capture))
+                  if value is not None} or None
+        assert job == wanted and same == rest and same_start == start, (
+            name, "the copy's settings were not written as meant", job, wanted)
+        # A user configuration of the case's own, in the account's place: the model cache, and the bitrate of
+        # the Program archive and of the 4K copy by the launcher's own key.
+        self.settings = self.directory / "user-config.yaml"
+        self.settings.write_text(json.dumps(dict(schema=1, source_path="", values=dict(runtime=dict(amd=dict(
+            model_cache=dict(directory=str(context.cache)), output=dict(bitrate_kbps=PROGRAM_KBPS)))))) + "\n")
+        self.work = self.directory / "work"
+        self.before = harness.saved_state(self.root, context.game)
+        self.kept = 0
+        # What the case's runs leave in the game's state beside what a playback writes.
+        self.leaves = set()
+
+    def starts_at(self, seconds):
+        """Makes the copy one whose playback begins `seconds` into its recording, and nothing else of it."""
+        job, _, rest = saved_job(self.config)
+        save_start(self.config, seconds)
+        same_job, start, same = saved_job(self.config)
+        assert same_job == job and same == rest and Decimal(str(start)) == Decimal(str(seconds)), (
+            self.name, "the copy's start was not written as meant", start, seconds)
+        self.before = lifecycle().saved_state(self.root, self.context.game)
+
+    def environment(self, application, games=None, more=None):
+        """The environment a script, or a program's own line, is run in. `games` is the games' root, where the
+        run is to find its game by that and not by where its script lies."""
+        env = lifecycle().clean_environment()
+        for name in ("HM_GAME_DIR", "HSTREAM_AMD_PROGRAM_RUNNER", "HSTREAM_BATCH_PREVIEW_DIR",
+                     "HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW",
+                     "HSTREAM_CALIBRATION_PENDING", "HSTREAM_CALIBRATION_START_STAGE",
+                     "HSTREAM_CALIBRATION_INVALIDATION_ID", "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR",
+                     "HSTREAM_PROGRAM_WATCH", "HM_NO_SCOREBOARD"):
+            env.pop(name, None)
+        # The launcher is asked for the shared graph, which is the graph the one application plays; the
+        # application refuses a launch under a runner's name.
+        if not application:
+            env["HSTREAM_AMD_PROGRAM_RUNNER"] = "streaming"
+        env["HM_OUTPUT_WORK_DIR"] = str(self.work)
+        env["HSTREAM_USER_CONFIG_SNAPSHOT"] = str(self.settings)
+        # A proxy that is not there: a launch that goes further than its case expects can fetch nothing.
+        for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+            env[name] = "http://127.0.0.1:9"
+        env["no_proxy"] = "127.0.0.1,localhost"
+        if games is not None:
+            env["HM_GAME_DIR"] = str(games)
+        env.update(more or {})
+        return env
+
+    def export(self, cli, application, *words, name="hstream-job.sh", directory=None, control=False):
+        """The script the exporter writes for this game with `cli` as its runner, under `name`: beside the
+        game, where `hstream-job` writes one that is given no place, or in `directory`. With `control` the
+        script is written again without the job's flag, its one line taken out: a managed run of the same
+        line."""
+        context = self.context
+        assert context.exporter and context.finalizer, (
+            self.name, "the cases need the exporter and the finalizer: --exporter=PATH --finalizer=PATH")
+        script = (Path(directory) if directory else self.game) / name
+        done = subprocess.run(
+            [context.exporter, "--game-dir", str(self.game), "--runner", cli, "--finalizer", context.finalizer,
+             "--output", str(script), "--force", *words],
+            env=self.environment(application), capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0 and done.stdout.strip() == str(script) and script.is_file(), (
+            self.name, "the exporter", done.returncode, done.stdout[-500:], done.stderr[-1500:])
+        text = script.read_text()
+        assert text.count(FLAGS_LINE) == 1, (self.name, "the job's flag stands on one line of the script", text[-1500:])
+        if control:
+            script.write_text(text.replace(FLAGS_LINE, ""))
+        return script
+
+    def run(self, args, application, games=None, env=None, send=None, after=None):
+        """One run of a script, or of a program's own line, by the program whose role is `application`."""
+        before = set(self.game.iterdir()) if self.game.is_dir() else set()
+        receipts = set(self.state.glob("hstream-job-*.yaml")) if self.state.is_dir() else set()
+        self.context.launches += 1
+        ran = Ran(*run([str(word) for word in args], self.environment(application, games, env),
+                       self.context.patience, send, after), before, receipts)
+        role = "one" if application else "launcher"
+        logs = os.environ.get("HSTREAM_AMD_TEST_LOGS")
+        if logs:
+            self.kept += 1
+            stem = "%s-%s-%d-%s" % (self.name, self.context.role, self.kept, role)
+            Path(logs, stem + ".log").write_text("".join(line for _, line in ran.said))
+            if ran.printed:
+                Path(logs, stem + "-program.log").write_text(ran.printed)
+        return ran
+
+    def claimed(self):
+        return (self.state / "game-operation.yaml").exists()
+
+    def receipt(self, ran, what):
+        """The one receipt a run under the finalizer left in the game: its name and what it holds."""
+        import yaml
+        new = sorted(set(self.state.glob("hstream-job-*.yaml")) - ran.receipts)
+        assert len(new) == 1, (self.name + what, "the run's one receipt", [path.name for path in new])
+        self.leaves |= {new[0].name, PUBLICATION_LOCK}
+        return new[0].name, yaml.safe_load(new[0].read_text())
+
+    def close(self, claimed=False):
+        """What the case's runs left in the game: what a playback writes, the receipts of its runs and the
+        publication's lock, and no artifact of the calibration among it. Then the copy goes."""
+        harness, context = lifecycle(), self.context
+        after = harness.saved_state(self.root, context.game)
+        changed = sorted(path for path in set(self.before) | set(after) if self.before.get(path) != after.get(path))
+        artifacts = [path for path in changed
+                     if path.endswith((".pto", ".tif", ".png")) or path == "stitching_canvas_provenance"]
+        assert not artifacts, (self.name, "an artifact of the calibration changed", artifacts)
+        allowed = (["game-operation.yaml"] if claimed else []) + sorted(self.leaves)
+        strangers = [path for path in harness.program_fake_strangers(changed, True) if path not in allowed]
+        assert not strangers, (self.name, "changed in the game", strangers)
+        shutil.rmtree(self.directory, ignore_errors=True)
+        return [path for path in changed if not path.startswith("hstream-job-")]
+
+
+def program_lines(ran):
+    """The whole lines a run's program printed under its finalizer."""
+    return [line.strip() for line in ran.printed[:ran.printed.rfind("\n") + 1].splitlines()]
+
+
+def model_keys(ran):
+    """The keys a run's program asked its model cache for, with what the cache answered each."""
+    found = [lifecycle().MODEL_CACHE_LINE.match(line) for line in program_lines(ran)]
+    return [(match.group(1), match.group(2)) for match in found if match]
+
+
+def published(case, ran, kinds, capture, what, label=None, frames=None):
+    """What a run that publishes is held to. Returns what it published, by kind (a sidecar under its
+    archive's kind and `sidecar`), its number and how many pictures each archive holds."""
+    context, name = case.context, case.name + what
+    text = text_of(ran)
+    try:
+        assert ran.code == 0, (name, "the finalizer's status", ran.code, text[-3000:])
+        assert "MIOpen Error" not in text, (name, "MIOpen could not keep its kernels")
+        assert not case.claimed(), (name, "claimed")
+        assert not ran.left, (name, "a process is left", ran.left)
+        receipt_name, receipt = case.receipt(ran, what)
+        assert receipt["state"] == "complete", (name, "the receipt's state", receipt["state"])
+        assert ran.work is not None and not ran.work.exists(), (name, "the working directory is left", str(ran.work))
+        assert receipt["telemetry_required"] is capture and receipt["telemetry_only"] is False, (
+            name, "the receipt's kind", receipt.get("telemetry_required"), receipt.get("telemetry_only"))
+        # What the receipt lists: each archive with its sidecar, and the recording where the job records.
+        listed = sorted((item["kind"], item.get("video_kind", "")) for item in receipt["artifacts"])
+        wanted = sorted([(kind, "") for kind in kinds] + [("sidecar", kind) for kind in kinds] +
+                        ([("telemetry", "")] if capture else []))
+        assert listed == wanted, (name, "what was published", listed, wanted)
+        artifacts = {(item["kind"], item.get("video_kind", "")): Path(item["destination"])
+                     for item in receipt["artifacts"]}
+        assert set(artifacts.values()) == set(case.game.iterdir()) - ran.before, (
+            name, "what the game's directory gained", sorted(path.name for path in artifacts.values()),
+            sorted(path.name for path in set(case.game.iterdir()) - ran.before))
+        # The names: the game's, the kind's, the job's label, and one number for all of a run's outputs, the
+        # game's next.
+        numbers = [int(match.group(1)) for path in ran.before
+                   for match in [re.search(r"-(\d+)\.(?:mp4|db|jsonl)$", path.name)] if match]
+        number = max(numbers, default=0) + 1
+        suffix = ("--" + label if label else "") + "-%d" % number
+        names = {}
+        for kind in kinds:
+            video = "%s-%s-with-audio%s.mp4" % (context.game, ARCHIVES[kind][1], suffix)
+            names[(kind, "")], names[("sidecar", kind)] = video, video + ".hstream-archive.json"
+        if capture:
+            names[("telemetry", "")] = "%s_telemetry%s.db" % (context.game, suffix)
+        assert {key: path.name for key, path in artifacts.items()} == names, (
+            name, "the published names", sorted(path.name for path in artifacts.values()), sorted(names.values()))
+        for kind in kinds:
+            sidecar = json.loads(artifacts[("sidecar", kind)].read_text())
+            assert sidecar["game_id"] == context.game and sidecar["kind"] == ARCHIVES[kind][2], (name, kind, sidecar)
+        # The recording: complete, and one sample for each pair.
+        if capture:
+            game, completed, outcome, samples = context.recording(artifacts[("telemetry", "")])
+            assert (game, completed, outcome) == (context.game, 1, "end-of-stream"), (
+                name, "the published recording is not closed complete", game, completed, outcome)
+            assert samples > 0 and (frames is None or samples == frames), (name, "the samples", samples, frames)
+            frames = samples
+        assert frames, (name, "a job that records nothing has to say how many pairs it plays")
+        # Each archive holds a picture for each pair, with the camera's sound.
+        for kind in kinds:
+            context.archive(artifacts[(kind, "")], frames)
+        return artifacts, number, frames
+    except BaseException:
+        print(text, file=sys.stderr)
+        raise
+
+
+def failed(case, ran, code, what, words=None):
+    """What a run under the finalizer that publishes nothing is held to: the finalizer's status; nothing new in
+    the game's directory; one receipt that binds the run and says no more; the working directory left, with
+    its program's log and the run marked failed with that status. `words` are in what the program printed.
+    Returns the run's own record."""
+    import yaml
+    name = case.name + what
+    text = text_of(ran)
+    try:
+        assert ran.code == code, (name, "the finalizer's status", ran.code, code, text[-3000:])
+        assert "MIOpen Error" not in text, (name, "MIOpen could not keep its kernels")
+        assert not ran.left, (name, "a process is left", ran.left)
+        assert set(case.game.iterdir()) == ran.before, (
+            name, "a run that failed published", sorted(path.name for path in set(case.game.iterdir()) - ran.before))
+        _, receipt = case.receipt(ran, what)
+        assert receipt["state"] == "admitted", (name, "the receipt of a run that failed", receipt["state"])
+        assert ran.work is not None and (ran.work / "pipeline.log").is_file() and (ran.work / "run.yaml").is_file(), (
+            name, "the working directory of a run that failed", str(ran.work))
+        record = yaml.safe_load((ran.work / "run.yaml").read_text())
+        assert record["state"] == "failed" and record["runner_exit"] == code and record["runner_succeeded"] is False, (
+            name, "the run's record", record.get("state"), record.get("runner_exit"), record.get("runner_succeeded"))
+        if words is not None:
+            assert words in ran.printed, (name, "the program's words", words, ran.printed[-2000:])
+        return record
+    except BaseException:
+        print(text, file=sys.stderr)
+        raise
+
+
+def flag_refused(case, script, what=""):
+    """The launcher's answer to a script with the job's flag: its parser's words and its status through the
+    finalizer, before a game is opened: no pair, no archive, no claim, and nothing published."""
+    context = case.context
+    answer = context.answers["job"]
+    ran = case.run([script], context.application)
+    failed(case, ran, answer["code"], what + " (the job, by the launcher)", answer["words"])
+    lines = program_lines(ran)
+    assert not any(line.startswith(("HSTREAM_AMD_FRAME ", "HSTREAM_AMD_ARCHIVE ", "MIGraphX cache "))
+                   for line in lines), (case.name + what, "a refused job played", ran.printed[-2000:])
+    assert not case.claimed(), (case.name + what, "claimed")
+    return ran
+
+
+def kept_apart(case, tag, artifacts, kinds):
+    """A run's published archives in a directory of their own, where the archive comparer reads them: the
+    game's holds the cameras' files beside them."""
+    directory = case.context.directory / ("%s-%s-archives-%s" % (case.name, case.context.role, tag))
+    directory.mkdir()
+    for kind in kinds:
+        shutil.copy2(artifacts[(kind, "")], directory / artifacts[(kind, "")].name)
+    return directory
+
+
+def one_detector(case, launchers, ours, what):
+    """Holds a run of the one application to the compiled detector the launcher's run made or found in the
+    cache both are given (the harness's one_compiled_detector says why): the launcher asked for one key, and
+    the application's run has the cache's line once, a hit by that key. A stand-in compiles nothing."""
+    if not case.context.compiles:
+        return
+    keys = [key for _, key in model_keys(launchers)]
+    assert keys, (case.name + what, "the launcher said no key of its compiled detector")
+    lines = program_lines(ours)
+    lifecycle().one_compiled_detector(
+        case.name + what, keys, {"log": [(None, line) for line in lines], "text": "\n".join(lines)})
+
+
+def played(case, *words, kinds=("program-4k",), capture=True, label=None, frames=None, runs=1, output=None,
+           games=None, moved=None, own_control=False):
+    """A job that publishes, by the case's program in its role (the module's text has the two ways).
+
+    `words` are the exporter's; `kinds`, `capture` and `label` what the job publishes; `frames` how many
+    pairs it plays, where that is known before it has; `runs` how often the job's script is run; `output`
+    where the scripts are written, where that is not beside the game, and `games` the games' root they are
+    then run with; `moved` a function that moves the game once its scripts are written and returns its new
+    place; `own_control` whether the one application also plays the control itself.
+    Returns what is told of the case."""
+    context = case.context
+    held_to_launcher = context.application and context.launcher
+    job = case.export(context.cli, context.application, *words, directory=output)
+    control = None
+    if not context.application:
+        control = case.export(context.cli, False, *words, name="hstream-job-control.sh", directory=output,
+                              control=True)
+    elif held_to_launcher:
+        control = case.export(context.launcher, False, *words, name="hstream-job-control.sh", directory=output,
+                              control=True)
+    own = case.export(context.cli, True, *words, name="hstream-job-own-control.sh", directory=output,
+                      control=True) if own_control and context.application else None
+    if moved:
+        place = moved()
+        job, control, own = [script and place / script.name for script in (job, control, own)]
+    told = dict(case=case.name, role=context.role)
+    kinds_text = ",".join(kinds)
+    theirs = None
+    if not context.application:
+        # The launcher: its refusal of the job's flag, then the control, which is what it publishes.
+        flag_refused(case, job)
+        told["job"] = context.answers["job"]["words"]
+        launched = case.run([control], False, games)
+        artifacts, number, frames = published(case, launched, kinds, capture, " (the control, by the launcher)",
+                                              label, frames)
+        told.update(control=sorted(path.name for path in artifacts.values()), number=number, frames=frames,
+                    seconds=round(launched.lasted, 1))
+        return told
+    if held_to_launcher:
+        launched = case.run([control], False, games)
+        theirs, their_number, frames = published(
+            case, launched, kinds, capture, " (the control, by the launcher)", label, frames)
+        told.update(control=sorted(path.name for path in theirs.values()), control_number=their_number,
+                    control_seconds=round(launched.lasted, 1))
+    for index in range(runs):
+        ran = case.run([job], True, games)
+        tag = " (the job, by the one application%s)" % (", run %d" % (index + 1) if runs > 1 else "")
+        artifacts, number, frames = published(case, ran, kinds, capture, tag, label, frames)
+        told.setdefault("numbers", []).append(number)
+        told.setdefault("seconds", []).append(round(ran.lasted, 1))
+        told["job"], told["frames"] = sorted(path.name for path in artifacts.values()), frames
+        if held_to_launcher:
+            assert number == their_number + 1 + index, (case.name, "the job's number", number, their_number, index)
+            one_detector(case, launched, ran, tag)
+            # The launcher's control and the application's job: the same archives, kind by kind.
+            differ = context.compare(kept_apart(case, "job-%d" % index, artifacts, kinds),
+                                     kept_apart(case, "control-%d" % index, theirs, kinds), kinds_text)
+            assert differ is None, (case.name, "the job's archives are not the launcher's control's", differ)
+            told["equal_to_the_launchers_control"] = True
+    if own:
+        # The one application's own control: the job's line without the flag publishes the same archives.
+        ran_own = case.run([own], True, games)
+        mine, _, _ = published(case, ran_own, kinds, capture, " (the control, by the one application)", label, frames)
+        differ = context.compare(kept_apart(case, "job-own", artifacts, kinds),
+                                 kept_apart(case, "control-own", mine, kinds), kinds_text)
+        assert differ is None, (case.name, "the job's archives are not its own control's", differ)
+        told.update(equal_to_its_own_control=True, own_control_seconds=round(ran_own.lasted, 1))
+    return told
+
+
+def recipe(context, *more, limit=PLAYED):
+    """The recipe a case's game saves: where the job begins and how long it plays, the recorded sound, and
+    what the case adds."""
+    return ["--start-time=" + context.start, "-t=" + spelled(limit), *more, "--options=pipeline.hmaudio.enable=1"]
+
+
+def bare_case(context, name):
+    """A game that saves no job: `hstream-job --game-dir GAME` writes the 4K copy with the recorded sound, from
+    the game's saved start to the recording's end, and the job records by the shipped switch."""
+    case = Case(context, name)
+    end = context.end(context, case)
+    start = (end - BARE).quantize(Decimal("0.001"))
+    case.starts_at(start)
+    told = played(case, own_control=True)
+    # The job played to the recording's end: its pairs fill the time from the game's saved start.
+    most = math.ceil((Fraction(end) - Fraction(start)) * context.rate) + 1
+    assert 0 < told["frames"] <= most, (name, "the pairs to the recording's end", told["frames"], most)
+    told.update(start=str(start), end=str(end), changed=case.close())
+    print(json.dumps(told), flush=True)
+
+
+def archives_case(context, name):
+    """The four archives of a job: the exporter is given the four sinks, and the recipe the stitched archive's
+    filter, which the launcher's standard program has to be given, and its bitrate."""
+    kinds = ["program", "program-4k", "program-mobile", "stitched"]
+    case = Case(context, name, recipe(
+        context, "--options=pipeline.sink5.interpolation-method=default",
+        "--options=pipeline.sink5.bitrate=%d" % STITCHED_BPS))
+    told = played(case, "--enable-sinks", ",".join(ARCHIVES[kind][0] for kind in kinds), kinds=kinds,
+                  frames=math.ceil(PLAYED * context.rate))
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
+def capture_off_case(context, name):
+    """A game that saves its choice not to record (`hstream_ui.job.capture_telemetry`): the exporter writes the
+    choice on the job's line, and the job publishes its archive and no recording."""
+    case = Case(context, name, recipe(context), capture=False)
+    told = played(case, capture=False, frames=math.ceil(PLAYED * context.rate))
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
+def label_case(context, name):
+    """A job whose recipe names an output label, written away from its game and run with the games' root
+    named: its outputs are published under the label."""
+    label = "evening"
+    case = Case(context, name, recipe(context, "--output-label=" + label))
+    scripts = case.directory / "scripts"
+    scripts.mkdir()
+    told = played(case, label=label, frames=math.ceil(PLAYED * context.rate), output=scripts, games=case.root)
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
+def second_run_case(context, name):
+    """The script run twice: each run is a run of its own, and the second is published under the next number."""
+    case = Case(context, name, recipe(context))
+    told = played(case, frames=math.ceil(PLAYED * context.rate), runs=2)
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
+def moved_case(context, name):
+    """The script written beside its game, and the game moved to another root before it runs: the script finds
+    its game where it lies itself, and the job publishes there."""
+    case = Case(context, name, recipe(context))
+    elsewhere = case.directory / "moved"
+
+    def moved():
+        elsewhere.mkdir()
+        case.game.rename(elsewhere / context.game)
+        case.root = elsewhere
+        case.game = elsewhere / context.game
+        case.state = case.game / "_hockeymon"
+        return case.game
+
+    told = played(case, frames=math.ceil(PLAYED * context.rate), moved=moved)
+    told.update(moved=True, changed=case.close())
+    print(json.dumps(told), flush=True)
+
+
+def stopped_case(context, name):
+    """A job that is sent a signal while it plays: an interrupt, or a termination.
+
+    The signal goes to the finalizer, which hands it on to its program's process group and counts the run
+    failed whatever the program then does: nothing is published, the receipt binds the run and says no more,
+    and the working directory stays with the run marked failed. What is left of the game's claim, and for a
+    termination of the working archive, is each program's own answer.
+    """
+    sent = signal.SIGINT if name == "interrupted" else signal.SIGTERM
+    answers = context.answers[name]
+    case = Case(context, name, recipe(context, limit=STOPPED))
+    told = dict(case=name, role=context.role)
+    limit = math.ceil(STOPPED * context.rate)
+
+    def stopped(script, application, what):
+        ran = case.run([script], application, send=sent, after=STOPPED_AFTER)
+        role_answers = ANSWERS["one" if application else "launcher"][name]
+        record = failed(case, ran, 128 + sent, what)
+        try:
+            assert ran.sent is not None, (name + what, "the run ended before it was sent its signal")
+            frames = sum(1 for line in program_lines(ran) if line.startswith("HSTREAM_AMD_FRAME "))
+            assert STOPPED_AFTER <= frames < limit, (name + what, "the pairs of a run that was stopped", frames)
+            assert case.claimed() == role_answers["claimed"], (name + what, "the game's claim", case.claimed())
+            if "archive" in role_answers:
+                # The working archive: nothing under its name, or what was written of it.
+                standing = [output["path"] for output in record.get("outputs") or []
+                            if output["kind"] in ARCHIVES and Path(output["path"]).is_file()
+                            and Path(output["path"]).stat().st_size > 0]
+                assert bool(standing) == role_answers["archive"], (
+                    name + what, "the working archive", standing, record.get("outputs"))
+        except BaseException:
+            print(text_of(ran), file=sys.stderr)
+            raise
+        return dict(frames=frames, claimed=case.claimed(), seconds=round(ran.lasted, 1))
+
+    job = case.export(context.cli, context.application)
+    if not context.application:
+        # The launcher: its refusal of the flag, and the control, stopped.
+        control = case.export(context.cli, False, name="hstream-job-control.sh", control=True)
+        flag_refused(case, job)
+        told["job"] = context.answers["job"]["words"]
+        told["control"] = stopped(control, False, " (the control, by the launcher)")
+    else:
+        told["job"] = stopped(job, True, " (the job, by the one application)")
+    told["changed"] = case.close(claimed=answers["claimed"])
+    print(json.dumps(told), flush=True)
+
+
+def refused_case(context, name):
+    """A job the one application refuses at its start-up, before the game is claimed: one line that names what
+    it is, status 78, and the game's saved state as it was but for what the finalizer wrote of the run. The
+    launcher refuses the job's flag in each."""
+    exporters = dict(
+        stitched_only=["--enable-sinks", "ENCODE_STITCHED_FILE"],
+        watch=["--run-id", "watched-" + name, "--watch-program"],
+        prompts=["--calibration-prompts"],
+        direct=[])[name]
+    env = {"HSTREAM_RINK_MASK_PAINT_FLOW": "1"} if name == "prompts" else None
+    case = Case(context, name, recipe(context))
+    words = REFUSED[name].format(context.game)
+    before = lifecycle().saved_state(case.root, context.game)
+    told = dict(case=name, role=context.role)
+    if name == "direct":
+        # The line the exporter writes for a game that saves this recipe, started as a person starts a
+        # program: no finalizer and no manifest.
+        line = [context.cli, "-g", context.game, "--enable-sources=URI-MULTIPLE", *recipe(context),
+                "--enable-sinks=ENCODE_PROGRAM_4K_FILE", FLAG]
+        ran = case.run(line, context.application, games=case.root)
+    else:
+        script = case.export(context.cli, context.application, *exporters)
+        ran = case.run([script], context.application, env=env)
+    said = "".join(line for _, line in ran.said) if name == "direct" else ran.printed
+    try:
+        if context.application:
+            code = REFUSED_STATUS
+            assert said == START_UP_REFUSES % words, (name, "the start-up's one line", said[-2000:])
+        else:
+            code = context.answers["job"]["code"]
+            assert context.answers["job"]["words"] in said, (name, "the launcher's words", said[-2000:])
+        if name == "direct":
+            assert ran.code == code and not ran.left, (name, "the status of a refused job", ran.code, ran.left)
+            assert set(case.game.iterdir()) == ran.before, (name, "a refused job wrote into the game")
+        else:
+            failed(case, ran, code, " (by the %s)" % context.role)
+        assert not any(line.startswith(("HSTREAM_AMD_FRAME ", "HSTREAM_AMD_ARCHIVE "))
+                       for line in said.splitlines()), (name, "a refused job played")
+        assert not case.claimed(), (name, "claimed")
+        # Refused before the game is claimed: nothing of the game's saved state changed but what the
+        # finalizer and the exporter wrote there.
+        after = lifecycle().saved_state(case.root, context.game)
+        changed = sorted(path for path in set(before) | set(after) if before.get(path) != after.get(path))
+        strangers = [path for path in changed if path not in case.leaves and path != "manifest.json"]
+        assert not strangers, (name, "a refused job changed the game", strangers)
+    except BaseException:
+        print(text_of(ran), file=sys.stderr)
+        raise
+    told.update(exit=ran.code, said=said.strip()[:200], changed=case.close())
+    print(json.dumps(told), flush=True)
+
+
+def play_case(context, name):
+    if name == "bare":
+        bare_case(context, name)
+    elif name == "archives":
+        archives_case(context, name)
+    elif name == "capture_off":
+        capture_off_case(context, name)
+    elif name == "label":
+        label_case(context, name)
+    elif name == "second_run":
+        second_run_case(context, name)
+    elif name == "moved":
+        moved_case(context, name)
+    elif name in ("interrupted", "terminated"):
+        stopped_case(context, name)
+    elif name in ("stitched_only", "direct", "watch", "prompts"):
+        refused_case(context, name)
+    else:
+        raise AssertionError(("the exported job", "no such case", name))
+
+
+def main(arguments):
+    if not arguments:
+        print(__doc__, file=sys.stderr)
+        return 2
+    cli, rest = os.path.abspath(arguments[0]), arguments[1:]
+    # The role is the flag, not read from the program: the build file pairs each program with its flag.
+    application = "--one" in rest
+    named = {}
+    for word in rest:
+        for option in ("--exporter=", "--finalizer=", "--launcher=", "--probe="):
+            if word.startswith(option):
+                named[option[2:-1]] = os.path.abspath(word[len(option):])
+    cases = [word for word in rest if word != "--one" and not word.startswith("--")] or CASES
+    game, start = os.environ.get("HSTREAM_AMD_TEST_GAME_ID"), os.environ.get("HSTREAM_AMD_TEST_START_SECONDS")
+    if not game or not start:
+        # No game is no result: a start that plays nothing does not end as one that played.
+        print("no game is named: HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS", file=sys.stderr)
+        return 2
+    began = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix="amd-job-") as directory:
+        context = Context(cli, application, game, start, directory, **named)
+        for name in cases:
+            play_case(context, name)
+    print("%d cases played, %d launches, %.0f s" % (len(cases), context.launches, time.monotonic() - began), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
