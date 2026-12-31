@@ -196,7 +196,9 @@
 //    choices and at its canvas width (unit 30e), under a new owner where it names none. One that names the
 //    saved calibration's owner is refused another choice than that owner's claim records, in the
 //    configurator's words. A line whose reference is another time than the game's makes the calibration
-//    again with the saved calibration's choices and width alone: with another it is refused by name.
+//    again with the saved calibration's choices and width alone: with another it is refused by name. A
+//    saved calibration's method that does not read, which ends a launch once the game is claimed, is
+//    refused in the stitching library's words.
 //    Nor a solve that could not replace the game's saved output: one under no owner on a
 //    game that has lost every mapping file (SolveCannotReplaceTheSavedOutput). The panorama's line is asked
 //    what it says of a recording, as the application asks every line. What stays open is what a launch has

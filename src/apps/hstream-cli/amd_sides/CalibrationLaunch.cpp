@@ -1514,6 +1514,24 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
     const auto selection = hm::stitching::read_control_point_selection(document);
     if (!selection.ok())
       return std::nullopt;
+    const std::string status =
+        hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.status", std::string());
+    const bool pending = status == "pending";
+    // Two lines put the game under a new owner before anything reads its saved claim: a forced line that
+    // names no owner stages a new capture, and a line whose reference is another time than the game's
+    // publishes the game as pending. What the saved claim holds is nothing to either.
+    const bool new_owner = (line.forced && !line.owner) || seen.another_reference;
+    // A COMPLETE GAME'S METHOD THAT DOES NOT READ. The library reads a complete game's method from the game's
+    // own setting, else from the claim of the saved owner, else from a view request's record, and takes the
+    // method of then where none of them has one (hm::stitching::read_saved_control_point_selection). The
+    // application reads it so of every complete game once the game is claimed: the configurator for the
+    // view it compares the launch with (Configurator::complete_configuration), the library's preparation of
+    // the launch's choices, and the comparison of the saved maps' record. A claim whose method is null or no
+    // method's name ends the launch there. Said here first, in the library's words.
+    if (status == "complete" && !new_owner) {
+      if (const auto reads = hm::stitching::read_saved_control_point_selection(launch.saved); !reads.ok())
+        return "a launch the application's configurator refuses: " + std::string(reads.status().message());
+    }
     // The saved calibration's own: the claim of the saved state's owner, else the canvas record.
     std::optional<hm::stitching::ControlPointMatcher> saved_matcher;
     std::optional<hm::stitching::ControlPointFiltering> saved_filtering;
@@ -1543,16 +1561,29 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
           saved_filtering = hm::stitching::ControlPointFiltering{epipolar.as<bool>(), homography.as<bool>()};
       }
       // A claim from before the selection's method was recorded was reserved with the method of then, as the
-      // library's own validation of a claim takes it. A claim that names no matcher is no whole claim, and
-      // has no method to compare either.
+      // library's own validation of a claim takes it; a method that is null is none to the library's
+      // reservation, which records a launch's own in its place. A claim that names no matcher is no whole
+      // claim, and has no method to compare either.
       const YAML::Node method = (*claim)["control_point_selection"];
+      const bool no_method = !method.IsDefined() || method.IsNull();
       if (method.IsDefined() && method.IsScalar()) {
         const auto parsed = hm::stitching::ParseControlPointSelection(method.Scalar());
         if (parsed.ok())
           saved_selection = *parsed;
-      } else if (saved_matcher && !method.IsDefined()) {
+      } else if (saved_matcher && no_method) {
         saved_selection = hm::stitching::ControlPointSelection::kLegacy;
         selection_recorded = false;
+      }
+      // A CLAIM'S METHOD THAT DOES NOT READ, where the launch's choices are reserved under the claim's owner
+      // again: for a pending calibration, for a solve the start-up sees (a complete game's capture is bound
+      // to its owner), and on a line that names that owner. The library's reservation validates the claim
+      // there and reads the claim's own method, which ends the launch once the game is claimed. Said here
+      // first, in the library's words.
+      if (!no_method && !new_owner && (line.owner ? *line.owner == owner->Scalar() : (pending || seen.solves))) {
+        YAML::Node claimed_method;
+        claimed_method["stitching"]["control_point_selection"] = YAML::Clone(method);
+        if (const auto reads = hm::stitching::read_control_point_selection(claimed_method); !reads.ok())
+          return "a launch the application's configurator refuses: " + std::string(reads.status().message());
       }
     } else {
       const auto record = hm::stitching::HuginProject::ReadCanvasProvenanceAtDirectory(
@@ -1573,8 +1604,6 @@ std::optional<std::string> ChoiceIsNotTheSavedCalibrations(
     // What a line names to play the saved calibration as it is, or to make a pending one with the method it
     // was reserved or begun with, where one setting does that: the selection's method, which the library
     // writes into the game's file for a launch whose layers resolve another.
-    const bool pending =
-        hm::get_node_value(launch.saved, "hstream_ui.stitching_calibration.status", std::string()) == "pending";
     std::string asked, saved, remedy;
     bool selection_differs = false;
     if (saved_matcher && *saved_matcher != *matcher) {

@@ -6,10 +6,10 @@
 //
 // SOURCE is a game whose saved calibration names the snapshot of its automatic matches
 // (`hstream_ui.stitching_calibration.match_snapshot`, kept where a solve is asked for its inspection).
-// The set is loaded with its images verified; the last match of every frame pair is taken out, as an
-// operator removes one; the result is published into SOURCE as an edited set of that snapshot, sharing its
-// input bundle; and the edited set is copied with its inputs into DESTINATION, the game that is solved from
-// it. Prints the edited set's fingerprint, which DESTINATION's settings then name
+// The set is loaded with its images verified; the last match is taken out of every frame pair that has more
+// than sixteen, as an operator removes one; the result is published into SOURCE as an edited set of that
+// snapshot, sharing its input bundle; and the edited set is copied with its inputs into DESTINATION, the game
+// that is solved from it. Prints the edited set's fingerprint, which DESTINATION's settings then name
 // (`stitching.manual_control_points`).
 #include <filesystem>
 #include <iostream>

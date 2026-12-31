@@ -113,24 +113,25 @@ inline constexpr OpenSetting kOpenCalibrationSettings[] = {
      "where the compiled detector is kept: the calibration's test rule names a cache of its own"},
     {"pipeline.hmaudio.alsa-dest-device",
      "the sound device of a preview: the case that calibrates under one plays to a device that plays nothing"},
-    {"pipeline.streammux.batch-size", "the mux's batch, which the desktop writes on every line it makes"},
+    {"pipeline.streammux.batch-size", "the mux's batch, the first of six settings the desktop writes itself"},
     {"pipeline.streammux.sync-inputs", "whether the mux orders its inputs by time, which the desktop writes"},
     {"pipeline.streammux.batched-push-timeout", "how long the mux waits for a batch, which the desktop writes"},
     {"pipeline.streammux.frame-num-reset-on-stream-reset",
      "whether the mux counts frames anew at a stream's reset, which the desktop writes"},
     {"pipeline.streammux.frame-num-reset-on-eos",
      "whether the mux counts frames anew at a stream's end, which the desktop writes"},
-    {"pipeline.hmstitcher.show", "the stitcher's own preview, which the desktop switches off on every line"},
+    {"pipeline.hmstitcher.show", "the stitcher's own preview, which the desktop's lines switch off"},
     {"stitching.control_point_selection", "how the control points of the solve this launch makes are selected"},
     {"stitching.blend_mode", "the stitcher's blend, a choice of the launch that renders"},
     {"stitching.blend_feather_fraction", "the alpha blend's width, with the blend"},
 };
 
-// A setting the desktop's source writes at one value on every line it makes, and that value as it is written
-// there. The six are one statement of the Stitching Experiments dialog (StitchingExperimentDialog.cpp,
-// kStitchedPreviewOptions) and one of the main window (HStreamWindow.cpp, kStitchedPreviewPipelineOptions),
-// which amd_calibration_launch_test reads from those files and holds this table to, key by key and value by
-// value. No launch of the one application has shown another value of one: on AMD the mux's five are read by
+// A setting the desktop writes at one value itself, and that value as its source has it. The six are one
+// statement of the Stitching Experiments dialog (StitchingExperimentDialog.cpp, kStitchedPreviewOptions), on
+// every line the dialog makes, and one of the main window (HStreamWindow.cpp,
+// kStitchedPreviewPipelineOptions), on a stitched stage's line and with a calibration pending;
+// amd_calibration_launch_test reads both from those files and holds this table to them, key by key and value
+// by value. No launch of the one application has shown another value of one: on AMD the mux's five are read by
 // the application's parser and given to the cameras' mux where a seek replaces the sources, and the
 // stitcher's own preview at anything but nought asks for a sink no AMD side builds.
 struct ConstantSetting {
@@ -661,7 +662,8 @@ std::optional<std::string> PipelineMadeAgainOnATimer(const ProgramLaunch& launch
 std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& launch);
 
 // Why a launch is not opened yet for the calibration the start-up sees it make, as the words of a refusal;
-// nothing where this unit opens it. Each is a later part's of the plan's unit 30:
+// nothing where this unit opens it. A bullet that names a part (30b, 30c, 30d) is that later part's of the
+// plan's unit 30; what a saved frame plan and a manual set are refused for is no later part's:
 //   - a view edit that is pending (the saved request, or a calibration pending from the stage `canvas`),
 //     and saved maps of another canvas width than the launch's settings ask for, for which the
 //     configurator publishes such a request (30b). The width is asked of every launch whose game has
@@ -753,7 +755,9 @@ inline constexpr char kPlanFixesTheReference[] =
 // is one value, has a plan and is the plan's, that the plan's count is the stitcher's, and that the frames
 // a fingerprint names are there and whole. No test holds them to the stitcher's source, which is the shared
 // plugin's, in a package whose build file names no source by itself; the rows of amd_calibration_launch_test
-// hold each of them here, on a plan and a set the library's own writers made.
+// hold seven of them here, on a plan and a set the library's own writers made. The eighth, that the frames
+// are whole, cannot be met through the library's loader, which returns the plan's count of pairs or an
+// error.
 //
 // THE FILE IT IS ASKED OF. The stitcher reads the game's file after the configurator has published the
 // launch's choices into it, and a manual set is bound to the matcher that file names then. So the readers
@@ -767,12 +771,12 @@ inline constexpr char kPlanFixesTheReference[] =
 // configurator keeps it there too, and the stitcher refuses it whatever the reference.
 //
 // WHAT IS NOT ASKED. The stitcher loads a manual set and a plan's retained frames with every still's bytes
-// verified (the matches' images, and the store's full validation, which hashes every PNG: seconds for a few
-// pairs). Here the set is loaded without its images and the store is asked for its inspection validation
-// (hm::stitching::PlayerFrameInputValidation::kInspection: the bundle's manifest and its thumbnails), so a
-// still that was changed or removed since it was retained ends the launch behind the claim. A game whose
-// own file spells its reference in a way the stitcher's strict reader does not take ends there too ("Invalid
-// first calibration frame"), with a plan as without one.
+// verified (the matches' images, and the store's full validation, which hashes every PNG: 0.37 s for two
+// pairs in a launch). Here the set is loaded without its images and the store is asked for its inspection
+// validation (hm::stitching::PlayerFrameInputValidation::kInspection: the bundle's manifest and its
+// thumbnails), so a still that was changed or removed since it was retained ends the launch behind the
+// claim. A game whose own file spells its reference in a way the stitcher's strict reader does not take ends
+// there too ("Invalid first calibration frame"), with a plan as without one.
 //
 // A PLAN WITHOUT ITS RETAINED FRAMES is another solve and stays refused by name: the stitcher then takes
 // the plan's pairs from the stream, by each camera frame's decoded identity or, for a wrapped scan's plan,
@@ -904,6 +908,17 @@ inline constexpr const char* kCalibrationFrameStatements[] = {
 // another method says so: its words name the line that plays the saved calibration as it is. That line
 // writes the method into the game's file, marked as generated, as the configurator does for any choice a
 // launch names that the game's own layer does not; it changes no calibration.
+//
+// A SAVED METHOD THAT DOES NOT READ ends a launch once the game is claimed, and is refused here first, in
+// the library's words. A complete game's method is the game's own setting, else its claim's, else a view
+// request's record (hm::stitching::read_saved_control_point_selection): the configurator reads it so for
+// the view it compares the launch with, the library's preparation of the launch's choices reads it, and so
+// does the comparison of the saved maps' record. A claim's method that is null or no method's name fails
+// there, on every line but the two that put the game under a new owner first: a forced line that names no
+// owner, and a line whose reference is another time than the game's. And where the launch's choices are
+// reserved under the claim's owner again (a pending calibration, a line that names that owner, a line the
+// start-up sees solve), the library validates the claim and reads the claim's own method; a null there is
+// none, which the reservation replaces with the launch's.
 //
 // WHAT IS SAID. For a line that is not forced and whose reference is the game's own, what the configurator
 // does with another choice, each shown by a launch (the plan's section, unit 30a):
