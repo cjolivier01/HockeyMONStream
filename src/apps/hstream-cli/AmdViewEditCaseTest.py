@@ -1,0 +1,220 @@
+"""The view edit's cases on a stand-in program: no GPU, no recording, no desktop and no tool.
+
+AmdViewEditCases.py is what says, on real hardware, that a saved view edit is played as a reframe of the saved
+alignment: for the AMD launcher, and for the one application in its own role. This holds the cases themselves:
+to a program that frames as each of the two does (AmdViewEditStandIn.py), which every case has to accept in
+both roles, and to the same program doing one thing wrong, which the case named beside each fault has to
+refuse, for the reason named. The staged states the cases are given are made here, as far as the cases and
+the stand-in read one.
+"""
+
+import contextlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+
+import yaml
+
+START = "60"
+PLANS = dict(width=dict(max_output_width=2048),
+             in_process=dict(projection="cylindrical", max_output_width=2048),
+             tools=dict(projection="orthographic", max_output_width=2048),
+             crop=dict(max_output_width=2048, crop=[0.1, 0.88, 0.2, 0.75]),
+             leveling=dict(max_output_width=2048, rotation_degrees=[0, -30, 4.298]))
+
+
+def cases():
+    here = str(Path(__file__).parent)
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    spec = importlib.util.spec_from_file_location("view_cases", Path(__file__).with_name("AmdViewEditCases.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def program(directory, name, answers, views, application, fault=None):
+    """A launcher for the stand-in in one role, with one fault or none."""
+    told = dict(application=application, fault=fault, pace=0.01, answers=answers, views=views, restart_pause=0.3)
+    path = directory / name
+    path.write_text("#!/bin/sh\nVIEW_STAND_IN={} exec {} -B {} \"$@\"\n".format(
+        shlex.quote(json.dumps(told)), shlex.quote(sys.executable),
+        shlex.quote(str(Path(__file__).with_name("AmdViewEditStandIn.py")))))
+    path.chmod(0o755)
+    return str(path)
+
+
+def staged_state(directory, plan, view):
+    """A saved state as the desktop's Save leaves one, as far as the cases and the stand-in read it: a
+    calibration that was complete, pending from the stage that frames under the request's owner, with its
+    request; and the files a calibration publishes, each a text of its own."""
+    state = directory / plan / "_hockeymon"
+    state.mkdir(parents=True)
+    owner, solve, generation = "view-" + plan, "solve-" + plan, "generation-" + plan
+    claim = dict(invalidation_id=solve, stitch_frame_time="00:04:30", control_point_filtering=[False, False])
+    request = dict(version=1, source_generation=generation, source_owner=solve, desired_owner=owner,
+                   source_diagnostics="", source_solver=dict(control_points=500, frame_count=4),
+                   source_view=dict(projection="general-panini", max_output_width=0),
+                   source_backend_generation=dict(claim), desired_view=dict(view),
+                   source_image_sha256=["0" * 64, "1" * 64])
+    saved = dict(
+        game=dict(videos=dict(left=["a.mp4"], right=["b.mp4"]), stitching=dict(frame_offsets=dict(left=1.25, right=0))),
+        stitching=dict(stitch_frame_time="00:04:30", mapping_backend="nona",
+                       projection_framing=dict(auto_canvas=True, auto_crop=False, rotation_degrees=[0, -33.968, 4.298],
+                                               crop=[0.24, 0.79, 0.48, 0.7])),
+        hstream_ui=dict(stitching_calibration=dict(
+            status="pending", stale_from="canvas", artifacts_invalidated=True, rink_mask_status="pending",
+            invalidation_id=owner, control_points=500, frame_count=4, backend_generation=claim, reframe=request)),
+        rink=dict(mask_frame=dict(selection="-00:00:01", sources=["left", "right"]),
+                  stitched_output_generation="the output of " + generation))
+    (state / "config.yaml").write_text(yaml.safe_dump(saved, sort_keys=False, default_flow_style=False))
+    for name in ("hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "mapping_0000_x.tif", "mapping_0000_y.tif",
+                 "mapping_0001_x.tif", "mapping_0001_y.tif", "seam_file.png", "panorama.tif", "left.png", "right.png",
+                 "rink_mask_0.png"):
+        (state / name).write_text("%s of the solve %s\n" % (name, solve))
+    (state / "autooptimiser_out.pto").write_text(
+        "p f0 w11932\ni w7680 h4320 f3 v121 a0 b-0.01 c0 d0 e0 g0 t0 r0 p0 y-30\n"
+        "i w7680 h4320 f3 v121 a0 b-0.01 c0 d0 e0 g0 t0 r0 p0 y30\nc n0 N1 x1 y1 X2 Y2\nc n0 N1 x3 y3 X4 Y4\n")
+    (state / "stitching_canvas_provenance").write_text(
+        "version=2\nmax-output-width=0\ncanvas-width=11932\ncanvas-height=3186\ncontrol-point-filtering=0,0\n")
+    (state / "stitching_generation_id").write_text(generation)
+
+
+def main():
+    module = cases()
+    calibration = module.calibration
+    failures = []
+
+    def expect(condition, what):
+        if not condition:
+            failures.append(what)
+            print("FAILED: " + what, flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="view-edit-case-") as scratch:
+        scratch = Path(scratch)
+        # A game as far as the cases read it: the settings' list of the two cameras' recordings, and the
+        # recordings, which hold nothing.
+        source = scratch / "games" / "twin"
+        (source / "_hockeymon").mkdir(parents=True)
+        (source / "_hockeymon" / "config.yaml").write_text("game:\n  videos:\n    left: [a.mp4]\n    right: [b.mp4]\n")
+        for name in ("a.mp4", "b.mp4"):
+            (source / name).write_bytes(b"")
+        snapshot = scratch / "user-config.yaml"
+        snapshot.write_text('schema: 1\nsource_path: ""\nvalues: {}\n')
+        staged = scratch / "staged"
+        for plan, view in PLANS.items():
+            staged_state(staged, plan, view)
+        for name in ("HSTREAM_AMD_TEST_MODEL_CACHE", "HSTREAM_AMD_TEST_LOGS", "HSTREAM_AMD_TEST_KEEP",
+                     "HM_PANO_MODIFY", "HM_PTO_GEN", "HM_AUTOOPTIMISER"):
+            os.environ.pop(name, None)
+        programs = scratch / "programs"
+        programs.mkdir()
+        count = [0]
+
+        # What the stand-in reads of a role's answers in the calibration's table.
+        read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "completed",
+                "reference_edit", "past_end", "choice_edit", "reference_count", "maps_gone")
+
+        def answers_of(role):
+            return {key: calibration.ANSWERS[role][key] for key in read}
+
+        def play(case, application, fault=None):
+            count[0] += 1
+            role = "one" if application else "launcher"
+            cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers_of(role),
+                          module.ANSWERS[role], application, fault)
+            # The one application's cases are given the launcher: for a game that begins from a calibration
+            # saved under an owner, and for the copy of a staged request the launcher plays. The stand-in in
+            # the launcher's role, which does nothing wrong.
+            launcher = (program(programs, "premise-%d" % count[0], answers_of("launcher"), module.ANSWERS["launcher"],
+                                False) if application else None)
+            context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
+                                     str(snapshot), patience=60, launcher=launcher, staged=str(staged))
+            with contextlib.redirect_stdout(io.StringIO()):
+                return module.play_case(context, case)
+
+        def accepted(case, application, what, fault=None):
+            try:
+                return play(case, application, fault)
+            except AssertionError as refused:
+                expect(False, "%s: %s is accepted: %s" % (what, case, str(refused)[:1200]))
+            return None
+
+        def refused(fault, case, application, *named):
+            role = "the one application" if application else "the launcher"
+            try:
+                play(case, application, fault)
+            except AssertionError as error:
+                said = str(error)
+                expect(all(word in said for word in named),
+                       "%s in %s's role: %s refuses it for %s: %s" % (fault, role, case, named, said[:700]))
+            else:
+                expect(False, "%s in %s's role: %s refuses it" % (fault, role, case))
+
+        # A program that frames as each of the two does is accepted by every case, in both roles.
+        found = {}
+        for case in module.CASES:
+            for application in (False, True):
+                role = "one" if application else "launcher"
+                found[case, role] = accepted(case, application, "the %s's role" % role)
+        expect(len(module.CASES) == 10, "ten cases")
+        expect(module.NOT_PLAYED == {}, "every case is played by both roles")
+        # What a case found is each program's own where the table says so.
+        for case, role, key, value in (
+                ("class_leveling", "launcher", "mask", "omitted"), ("class_leveling", "one", "mask", "pending"),
+                ("view_width", "launcher", "owned", "solves"), ("view_width", "one", "owned", "reframes"),
+                ("view_width", "one", "own", "solves"), ("view_width_kept", "one", "owned", "reframes"),
+                ("view_stop", "launcher", "stopped", 130), ("view_stop", "one", "stopped", 1),
+                ("view_tool_fails", "launcher", "failed", 1), ("view_tool_fails", "one", "failed", 13),
+                ("view_review", "one", "prompts", ["leveling", "crop"]),
+                ("view_saved", "one", "same", 13), ("class_tools", "one", "same", 9)):
+            got = (found.get((case, role)) or {}).get(key)
+            expect(got == value, "%s by the %s: %s is %r, expected %r" % (case, role, key, got, value))
+        expect("own" not in (found.get(("view_width", "launcher")) or {}),
+               "the launcher has no game without a saved state")
+        for case in ("view_saved", "class_in_process", "class_tools", "class_crop", "class_leveling"):
+            for role in ("launcher", "one"):
+                expect((found.get((case, role)) or {}).get("frames") == 15, "%s by the %s plays" % (case, role))
+        # A case named by hand that is none.
+        try:
+            play("view_nothing", False)
+        except AssertionError as error:
+            expect("no such case" in str(error), "a case that is none is refused by name")
+        else:
+            expect(False, "a case that is none is refused")
+        # The same program doing one thing wrong: the case that has to refuse it, in the roles named, for the
+        # reason named.
+        both = (False, True)
+        for fault, case, roles, named in (
+                ("reframe_solves", "view_saved", both, ("the stages of a reframe",)),
+                ("points_change", "class_in_process", both, ("the control points or the lenses changed",)),
+                ("view_keeps_maps", "class_crop", both, ("the reframe did not make again",)),
+                ("request_left", "view_saved", both, ("the saved state after a reframe",)),
+                ("owner_other", "class_tools", both, ("the owner after a reframe",)),
+                ("solver_called", "view_saved", both, ("pto_gen or autooptimiser was called",)),
+                ("stop_changes", "view_stop", both, ("the launch changed what the game publishes",)),
+                ("stop_drops_request", "view_stop", both, ("the request's",)),
+                ("stop_status", "view_stop", both, ("the status",)),
+                ("failed_on_stop", "view_stop", both, ("a failed record",)),
+                ("claim_left", "view_stop", both, ("claimed",)),
+                ("tool_ignored", "view_tool_fails", both, ("the tool's failure is not said",)),
+                ("width_other", "view_width", both, ("the stages",)),
+                ("width_other", "view_width_kept", both, ("the stages",)),
+                ("review_unasked", "view_review", both, ("the prompts asked",)),
+                ("mask_after_other", "class_leveling", both, ("the mask's state after a reframe",)),
+                ("programs_differ", "view_saved", (True,), ("the two programs published other bytes",)),
+                ("fewer_pairs", "class_leveling", both, ("the pairs",)),
+        ):
+            for application in roles:
+                refused(fault, case, application, *named)
+    print("%d cases played, %d failed expectations" % (count[0], len(failures)))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -4314,3 +4314,72 @@ cc_test(
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
+
+# The view edit's cases (AmdViewEditCases.py) by the AMD launcher: a saved request the desktop staged, played
+# by the desktop's line, in each class of the saved-view edits (the width; a projection rendered in process;
+# one rendered by nona and enblend; the crop; the leveling, on the panorama's line); an interrupt while
+# `pano_modify` is held, and a `pano_modify` that fails, each with the Play that then completes the view;
+# a view under its review; and another canvas width by the line on a game calibrated in the case, in passes
+# and in the graph that goes on playing. The staged requests are made beforehand by the desktop's own opt-in
+# case, offscreen and with no play (SavedViewEditE2E.h), and named in HSTREAM_AMD_TEST_STAGED. A case can be
+# named alone.
+HSTREAM_AMD_VIEW_EDIT_SRCS = [
+    "AmdViewEditCases.py",
+    "AmdPromptCases.py",
+    "AmdCalibrationCases.py",
+    "AmdOnePassCalibrationTest.py",
+    "AmdProgramLifecycleTest.py",
+]
+
+py_test(
+    name = "amd_view_edit_cases_test",
+    srcs = HSTREAM_AMD_VIEW_EDIT_SRCS,
+    main = "AmdViewEditCases.py",
+    imports = ["."],
+    args = ["$(location :hstream-cli)", "$(location //scripts:reference_run_user_config.yaml)"],
+    data = [":hstream-cli", "//scripts:reference_run_user_config.yaml"],
+    env_inherit = HSTREAM_AMD_PROMPT_ENV + ["HSTREAM_AMD_TEST_STAGED"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# The same cases by the one application (`hstream-cli-one`), in its own role: what both programs are held to
+# alike, and for each answer that is a program's own, what the application says (the cases' table). A staged
+# request is also played by the launcher, on a copy, and what the two published is compared.
+py_test(
+    name = "amd_view_edit_cases_one_test",
+    srcs = HSTREAM_AMD_VIEW_EDIT_SRCS,
+    main = "AmdViewEditCases.py",
+    imports = ["."],
+    args = [
+        "$(location :hstream-cli-one)",
+        "$(location //scripts:reference_run_user_config.yaml)",
+        "--one",
+        "--launcher=$(location :hstream-cli)",
+    ],
+    data = [":hstream-cli", ":hstream-cli-one", "//scripts:reference_run_user_config.yaml"],
+    env_inherit = HSTREAM_AMD_PROMPT_ENV + ["HSTREAM_AMD_TEST_STAGED"],
+    tags = ["manual", "local", "gpu", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+)
+
+# Those cases themselves, played against a stand-in program that frames as each of the two programs does, and
+# against the same program doing one thing wrong: no GPU, no recording, no desktop and no backend.
+py_test(
+    name = "amd_view_edit_case_test",
+    srcs = [
+        "AmdCalibrationCases.py",
+        "AmdCalibrationStandIn.py",
+        "AmdOnePassCalibrationTest.py",
+        "AmdProgramLifecycleTest.py",
+        "AmdPromptCases.py",
+        "AmdPromptStandIn.py",
+        "AmdViewEditCaseTest.py",
+        "AmdViewEditCases.py",
+        "AmdViewEditStandIn.py",
+    ],
+    main = "AmdViewEditCaseTest.py",
+    imports = ["."],
+)
