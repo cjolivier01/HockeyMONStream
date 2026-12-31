@@ -194,7 +194,16 @@ def main():
                 ("precision_words", "another_precision", (True,), ("the refusal",)),
                 ("precision_writes", "another_precision", (True,), ("the refused launch changed the game",)),
                 # The box moved to the kept frame's own precision is opened by both.
-                ("refuses_moved", "moved_precision", both, ("the line was refused",))):
+                ("refuses_moved", "moved_precision", both, ("the line was refused",)),
+                # The stitched archive under the window's structural file: the launcher ends the launch for the
+                # filter, and the application plays.
+                ("filter_plays", "paced_exports", (False,), ("the status of a launch that ends for the filter",)),
+                ("filter_status", "paced_exports", (False,), ("the status of a launch that ends for the filter",)),
+                ("filter_words", "paced_exports", (False,), ("the program's words for the filter",)),
+                ("filter_pair", "paced_exports", (False,), ("a pair was played",)),
+                ("filter_claim_left", "paced_exports", (False,), ("claimed, or a process is left",)),
+                ("filter_writes", "paced_exports", (False,), ("an artifact of the calibration changed",)),
+                ("filter_by_the_application", "paced_exports", (True,), ("the status",))):
             for application in roles:
                 refused(fault, case, application, *named)
         # What the finalizer of a managed run does wrong.
@@ -203,8 +212,8 @@ def main():
                 ("work_left", "exports_alone", ("the receipt",)),
                 ("receipt_kind", "default_play", ("the receipt's kind",)),
                 ("no_recording", "default_play", ("the recording",)),
-                ("no_sidecar", "paced_exports", ("a sidecar an archive",)),
-                ("archive_missing", "paced_exports", ("the archives",))):
+                ("no_sidecar", "exports_alone", ("a sidecar an archive",)),
+                ("archive_missing", "exports_alone", ("the archives",))):
             for application in both:
                 refused(None, case, application, *named, finalizer_fault=fault)
 

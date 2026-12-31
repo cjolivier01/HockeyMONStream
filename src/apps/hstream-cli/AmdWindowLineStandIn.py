@@ -31,6 +31,9 @@ that is not yet a word of a line is refused as a launch. A line whose synchroniz
 the game's settings give without the line, and a Program line whose precision is another mode than the game
 resolves and another precision than the frame the game's rink mask keeps, is refused by name before anything
 is claimed or written, with status 78. The launcher reads neither key and plays such a line.
+
+The launcher's role. A line with the stitched archive is ended once the game is claimed, before a pair, for the
+scaling filter the window's structural file does not name; the application plays it.
 """
 
 from fractions import Fraction
@@ -61,6 +64,8 @@ VIDEOS = {"ENCODE_FILE": ("program", "-program_8k_output-with-audio"),
           "ENCODE_PROGRAM_MOBILE_FILE": ("program-mobile", "-program_mobile_output-with-audio"),
           "ENCODE_STITCHED_FILE": ("stitched", "-stitched_output-with-audio")}
 BITS = {"half4-bits": "ten bits", "rgba8": "eight bits"}
+NO_FILTER = ("hstream-cli: INVALID_ARGUMENT: The stitched archive needs a scaling filter: "
+             "pipeline.sink5.interpolation-method")
 
 
 def finalize(words):
@@ -92,7 +97,7 @@ def finalize(words):
     for output in json.loads(manifest.read_text())["outputs"]:
         if output["kind"] == "telemetry" and fault == "no_recording":
             continue
-        if output["kind"] == "program-4k" and fault == "archive_missing":
+        if output["kind"] == "program" and fault == "archive_missing":
             continue
         destination = game / (game.name + output["name"])
         shutil.copy2(output["path"], destination)
@@ -246,6 +251,18 @@ def program(words):
 
     claim = state / "game-operation.yaml"
     claim.write_text("owner: stand-in\n")
+    # The launcher assumes no scaling filter for the stitched archive, and the window's structural file names
+    # none: it ends the launch once the game is claimed, before a pair. The application plays.
+    if "ENCODE_STITCHED_FILE" in archives and application == (fault == "filter_by_the_application") \
+            and fault != "filter_plays":
+        print(NO_FILTER if fault != "filter_words" else NO_FILTER + " at all", file=sys.stderr, flush=True)
+        if fault == "filter_pair":
+            print("HSTREAM_AMD_FRAME sequence=0 time-ns=%d" % start, flush=True)
+        if fault == "filter_writes":
+            (state / "seam_file.png").write_text("another seam\n")
+        if fault != "filter_claim_left":
+            claim.unlink()
+        return 3 if fault == "filter_status" else 1
     rate = Fraction(*told["rate"])
     period = Fraction(10**9) / rate
     shown = active if renders and active != "none" else None

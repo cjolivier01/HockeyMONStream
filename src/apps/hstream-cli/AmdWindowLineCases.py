@@ -14,7 +14,9 @@ is not started. Every control is at the value the game resolves, as an untouched
                         and the two cameras, Program shown, the DriveGPT database on and no export, which makes
                         it a managed run for the telemetry alone
     paced_exports       Play at normal speed with every export on: the Program archive, the 4K copy, the mobile
-                        copy and the stitched archive beside the preview, a managed run
+                        copy and the stitched archive beside the preview, a managed run. The window's structural
+                        file names no scaling filter for the stitched archive: the launcher ends the launch for
+                        it, and the application plays with the default filter
     render_off          Render off under the embedded windows, the database off: the render sink with no
                         channel shown and the sound muted
     exports_alone       no embedded window and Render off, the Program archive on: archives alone, managed
@@ -54,6 +56,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import time
@@ -95,8 +98,11 @@ STOPPED_AFTER = 30
 #               whose precision is not the one of the frame the game's rink mask keeps: the launcher reads
 #               neither key on a line that plays and plays the line (None); the application's start-up refuses
 #               it before the game is claimed, with status 78 and one line, these words in it
-#   stitched_first
-#               the request the stitched line's own selection of its channel is answered under
+#   stitched_archive
+#               a line with the stitched archive under the window's structural file, which names no scaling
+#               filter for that archive's sink: the launcher assumes none and ends the launch with status 1 in
+#               these words, before a pair is played; the application takes the sink as its parser leaves it,
+#               with the default filter, and plays (None)
 REFUSED_AT_THE_START = "The AMD application does not yet support %s (hm::application::StartUp)"
 METHOD = ("synchronizing the cameras again: the launch's options or overlay name stitching.sync_method=%s, and the "
           "settings of %s under the launch's own give %s; for another method than a game's cameras were "
@@ -106,9 +112,11 @@ PRECISION = ("making the rink mask again at another precision: the launch's opti
              "pipeline.hmstitcher.properties.high-bit-depth=%s, which stitches at %s, and the rink mask of %s keeps "
              "the frame it was made from at %s (%s): the application's configurator makes the mask again for "
              "another precision, which a line that plays does not")
+NO_FILTER = ("hstream-cli: INVALID_ARGUMENT: The stitched archive needs a scaling filter: "
+             "pipeline.sink5.interpolation-method")
 ANSWERS = {
-    "launcher": dict(refused=None),
-    "one": dict(refused=dict(method=METHOD, precision=PRECISION)),
+    "launcher": dict(refused=None, stitched_archive=NO_FILTER),
+    "one": dict(refused=dict(method=METHOD, precision=PRECISION), stitched_archive=None),
 }
 # The two formats a rink mask's frame is kept in, and the precision each is.
 KEPT = {"half4-bits": "ten bits", "rgba8": "eight bits"}
@@ -342,10 +350,42 @@ def published(line, play, run, run_id, work, what=""):
     return kinds, [receipt_name, rest.PUBLICATION_LOCK]
 
 
+def ended_for_the_filter(line, play, words):
+    """A line with the stitched archive by a program that assumes no scaling filter for it: the launch ends
+    with status 1 in `words`, with no pair played, the game given back, no process left and no artifact of the
+    calibration changed. What a supervisor leaves of a run that ended so is its own, and is said, not held."""
+    case, context, name = line.case, line.context, line.name
+    harness = lifecycle()
+    run, log, run_id, work = launched(line, play)
+    try:
+        text = text_of(run) + "\n".join(entry for _, entry in log)
+        assert run.code == 1, (name, "the status of a launch that ends for the filter", run.code, text[-2000:])
+        said = [entry.strip() for _, entry in log if "needs a scaling filter" in entry]
+        assert said == [words], (name, "the program's words for the filter", said, words)
+        assert not any(entry.startswith("HSTREAM_AMD_FRAME ") for _, entry in log), (name, "a pair was played")
+        assert not case.claimed() and not run.left, (name, "claimed, or a process is left", run.left)
+        after = harness.saved_state(case.root, context.game)
+        changed = sorted(path for path in set(case.before) | set(after) if case.before.get(path) != after.get(path))
+        artifacts = [path for path in changed
+                     if path.endswith((".pto", ".tif", ".png")) or path == "stitching_canvas_provenance"]
+        assert not artifacts, (name, "an artifact of the calibration changed", artifacts)
+        print(json.dumps(dict(case=name, role=context.role, exit=run.code, played=False, words=words,
+                              sinks=",".join(window.sinks(play)), changed=changed,
+                              work_left=bool(work and work.exists()))), flush=True)
+        shutil.rmtree(case.root, ignore_errors=True)
+    except BaseException:
+        print(text_of(run), file=sys.stderr)
+        raise
+
+
 def plays_case(line, **switched):
-    """One line of the window's that plays, by either program."""
+    """One line of the window's that plays, by either program; but a line with the stitched archive ends, by a
+    program that assumes no scaling filter for it, in that program's own words."""
     context, name = line.context, line.name
     play = line.play(**switched)
+    no_filter = context.answers_of_the_window["stitched_archive"]
+    if no_filter and "ENCODE_STITCHED_FILE" in play.archives:
+        return ended_for_the_filter(line, play, no_filter)
     run, log, run_id, work = launched(line, play)
     try:
         frames, first_pair, last = played(line, play, run, log)
