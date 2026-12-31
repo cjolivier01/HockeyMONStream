@@ -197,10 +197,10 @@ class Calibration:
         self.height, self.width = self.seam.shape
 
     def panorama(self, x, y, frames, sizes):
-        """The panorama's grey at the places (x, y), from the two cameras' decoded pictures.
+        """The panorama's colours at the places (x, y), from the two cameras' decoded pictures.
 
         `frames` are the cameras' pictures at any size, and `sizes` the sizes the maps count them in. Returns
-        the greys and which of them the maps cover.
+        the colours and which of the places the maps cover.
         """
         import numpy
         column = numpy.rint(x).astype(numpy.int64)
@@ -209,7 +209,7 @@ class Calibration:
         column = numpy.clip(column, 0, self.width - 1)
         row = numpy.clip(row, 0, self.height - 1)
         second = self.seam[row, column] != 0
-        grey = numpy.zeros(x.shape, numpy.float32)
+        colours = numpy.zeros(x.shape + frames[0].shape[2:], numpy.float32)
         covered = numpy.zeros(x.shape, bool)
         for index, camera in enumerate(self.cameras):
             cx, cy = column - camera["left"], row - camera["top"]
@@ -221,11 +221,11 @@ class Calibration:
             picture = frames[index]
             px = numpy.clip(sx * picture.shape[1] // sizes[index][0], 0, picture.shape[1] - 1)
             py = numpy.clip(sy * picture.shape[0] // sizes[index][1], 0, picture.shape[0] - 1)
-            values = numpy.zeros(px.shape, numpy.float32)
+            values = numpy.zeros(px.shape + picture.shape[2:], numpy.float32)
             values[mapped] = picture[py[mapped], px[mapped]]
-            grey[chosen] = values
+            colours[chosen] = values
             covered[chosen] = mapped
-        return grey, covered
+        return colours, covered
 
 
 def chapter_rate(chapter):
@@ -237,7 +237,7 @@ def chapter_rate(chapter):
 
 
 def decode(chapter, pts, rate, around, width):
-    """Frames of a chapter as grey pictures `width` wide: the one at `pts` nanoseconds and `around` on each side.
+    """Frames of a chapter as RGB pictures `width` wide: the one at `pts` nanoseconds and `around` on each side.
 
     The frames are chosen by their own times in the file, so where the decoder started does not matter.
     Returns the pictures by their place from the named frame, -around to +around.
@@ -256,11 +256,13 @@ def decode(chapter, pts, rate, around, width):
     height = max(2, round(width * shown[1] / shown[0] / 2) * 2)
     raw = subprocess.run(
         ["ffmpeg", "-nostdin", "-v", "error", "-ss", "%.6f" % max(0.0, float(first) - 1.5), "-copyts", "-i", str(chapter),
-         "-vf", "select='between(t\\,%.6f\\,%.6f)',scale=%d:%d:flags=area,format=gray" % (float(first), float(last), width, height),
+         "-vf", "select='between(t\\,%.6f\\,%.6f)',scale=%d:%d:flags=area,format=rgb24" % (
+             float(first), float(last), width, height),
          "-fps_mode", "passthrough", "-frames:v", str(count), "-f", "rawvideo", "-"],
         stdout=subprocess.PIPE, check=True, timeout=600).stdout
-    assert len(raw) == count * width * height, (str(chapter), pts, "decoded", len(raw) // (width * height), "of", count)
-    pictures = numpy.frombuffer(raw, numpy.uint8).reshape(count, height, width)
+    assert len(raw) == 3 * count * width * height, (
+        str(chapter), pts, "decoded", len(raw) // (3 * width * height), "of", count)
+    pictures = numpy.frombuffer(raw, numpy.uint8).reshape(count, height, width, 3)
     return {place - around: pictures[place] for place in range(count)}, shown
 
 
@@ -273,33 +275,51 @@ def chapter_path(uri):
 def compare(image, references, covered):
     """How well a captured image is each candidate reference: the named frames' and their neighbours'.
 
-    `references` maps a place (0 for the named frames) to a grey reference of the image's size. Returns the
-    whole pictures' correlation with the named one, and each candidate's error over the pixels in which the
-    candidates differ, which are the ones that move: there the right frame has the least error. The image is
-    first fitted to the named reference by one gain and offset, since the two were made by different decoders.
+    `references` maps a place (0 for the named frames) to an RGB reference of the image's size. The comparison
+    is made a channel at a time and nothing is folded into grey. Each channel of the image is fitted to the
+    named reference's by a gain and an offset, since the two were made by different decoders, and the fit is
+    part of the answer: a picture whose levels are another's fits only with a gain or an offset no decoder
+    accounts for (judge). Returns the least of the three channels' correlations with the named reference, the
+    three gains and offsets (in levels of 255), how well the picture's colour is the named frames' (the
+    correlation of red less blue, which is what an exchange of the two turns round), and each candidate's
+    error over the pixels in which the candidates differ, which are the ones that move: there the right frame
+    has the least error.
     """
     import numpy
     named = references[0]
     weight = covered.astype(numpy.float32)
     count = float(weight.sum())
     assert count > 1000, ("the maps cover too little of the picture", count)
-    mean_image = float((image * weight).sum() / count)
-    mean_named = float((named * weight).sum() / count)
-    di, dn = (image - mean_image) * weight, (named - mean_named) * weight
-    variance = float((di * di).sum())
-    correlation = float((di * dn).sum() / math.sqrt(max(1e-9, variance * float((dn * dn).sum()))))
-    gain = float((di * dn).sum() / max(1e-9, variance))
-    fitted = (image - mean_image) * gain + mean_named
-    spread = numpy.zeros(image.shape, numpy.float32)
+
+    def correlated(one, other):
+        mean_one, mean_other = float((one * weight).sum() / count), float((other * weight).sum() / count)
+        d_one, d_other = (one - mean_one) * weight, (other - mean_other) * weight
+        variance = float((d_one * d_one).sum())
+        correlation = float((d_one * d_other).sum() / math.sqrt(max(1e-9, variance * float((d_other * d_other).sum()))))
+        gain = float((d_one * d_other).sum() / max(1e-9, variance))
+        return correlation, gain, mean_other - gain * mean_one
+
+    correlations, gains, offsets = [], [], []
+    fitted = numpy.empty(image.shape, numpy.float32)
+    for channel in range(3):
+        correlation, gain, offset = correlated(image[..., channel], named[..., channel])
+        correlations.append(correlation)
+        gains.append(gain)
+        offsets.append(offset)
+        fitted[..., channel] = image[..., channel] * gain + offset
+    colour = correlated(fitted[..., 0] - fitted[..., 2], named[..., 0] - named[..., 2])[0]
+    spread = numpy.zeros(image.shape[:2], numpy.float32)
     for place, reference in references.items():
         if place:
-            spread = numpy.maximum(spread, numpy.abs(reference - named))
+            spread = numpy.maximum(spread, numpy.abs(reference - named).max(axis=2))
     moving = covered & (spread > 20)
     errors = {}
     if int(moving.sum()) >= 150:
         for place, reference in references.items():
             errors[place] = float(numpy.abs(fitted - reference)[moving].mean())
-    return {"correlation": round(correlation, 4), "gain": round(gain, 3), "moving": int(moving.sum()),
+    return {"correlation": round(min(correlations), 4), "gains": [round(gain, 3) for gain in gains],
+            "offsets": [round(offset, 1) for offset in offsets], "colour": round(colour, 3),
+            "moving": int(moving.sum()),
             "errors": {str(place): round(error, 2) for place, error in sorted(errors.items())}}
 
 
@@ -346,8 +366,8 @@ class Verifier:
         """The captured image against the frames its receipt names. Returns the numbers."""
         import numpy
         from PIL import Image
-        image = numpy.asarray(Image.open(answer["path"]).convert("L")).astype(numpy.float32)
-        assert image.shape == (answer["height"], answer["width"]), (what, image.shape, answer)
+        image = numpy.asarray(Image.open(answer["path"]).convert("RGB")).astype(numpy.float32)
+        assert image.shape == (answer["height"], answer["width"], 3), (what, image.shape, answer)
         receipt = answer["receipt"]
         sources = receipt["physicalSources"]
         assert len(sources) == 2 and receipt["physicalIdentityValid"], (what, receipt)
@@ -356,7 +376,7 @@ class Verifier:
         decoded = [self.frames(source, around, 3840) for source in sources]
         # The maps count each camera's picture in the size it is displayed at, which the calibration saw.
         sizes = [shown for pictures, shown in decoded]
-        height, width = image.shape
+        height, width = image.shape[:2]
         if receipt["crop"] is None:
             v, u = numpy.mgrid[0:height, 0:width].astype(numpy.float32)
             x = (u + 0.5) * self.calibration.width / width - 0.5
@@ -368,9 +388,9 @@ class Verifier:
             x, y = output_places(crop, width, height)
         references, covered = {}, None
         for place in range(-around, around + 1):
-            grey, covered = self.calibration.panorama(
+            colours, covered = self.calibration.panorama(
                 x, y, [decoded[0][0][place], decoded[1][0][place]], sizes)
-            references[place] = grey
+            references[place] = colours
         numbers = compare(image, references, covered)
         numbers.update(what=what, channel=answer["channel"], size=[width, height],
                        covered=round(float(covered.mean()), 3),
@@ -382,28 +402,50 @@ class Verifier:
         """A source channel's image against one camera frame and its neighbours."""
         import numpy
         from PIL import Image
-        image = numpy.asarray(Image.open(answer["path"]).convert("L")).astype(numpy.float32)
-        height, width = image.shape
+        image = numpy.asarray(Image.open(answer["path"]).convert("RGB")).astype(numpy.float32)
+        height, width = image.shape[:2]
         pictures, shown = self.frames(source, around, max(width, 2) // 2 * 2)
         references = {}
         for place, picture in pictures.items():
             resized = numpy.asarray(Image.fromarray(picture).resize((width, height), Image.BILINEAR))
             references[place] = resized.astype(numpy.float32)
-        numbers = compare(image, references, numpy.ones(image.shape, bool))
+        numbers = compare(image, references, numpy.ones(image.shape[:2], bool))
         numbers.update(what=what, channel=answer["channel"], size=[width, height], covered=1.0)
         self.measured.append(numbers)
         return numbers
 
 
+# What a channel's fit to the named frames may be: two decoders of one frame differ by little, and a picture
+# whose levels are another's needs more. A gain between these two, and an offset of at most so many levels of
+# 255. In the 68 kept pictures of the launcher's captures that are their named frames, on both Radeons, a
+# channel's gain is 0.993 to 1.009 and its offset -1.3 to +2.9; a picture of the other range (full for
+# limited, or the reverse) fits with 1.16 or 0.86 and an offset of 16 and more.
+GAIN = (0.95, 1.05)
+OFFSET = 8.0
+# How well red less blue must follow the named frames': 0.93 to 0.99 in those pictures, and -0.86 to -0.98 with
+# the two channels exchanged.
+COLOUR = 0.8
+
+
 def judge(numbers, report_only):
-    """The picture is the named frames': it correlates with them, and where pictures move the named frames are
-    half again nearer than any neighbour. On the two Radeons the correlation was 0.994 or more and the nearest
-    neighbour's error 2.5 to 49 times the named frames'."""
+    """The picture is the named frames': every channel correlates with them, and where pictures move the named
+    frames are half again nearer than any neighbour; its levels are theirs, each channel fitting with a gain
+    and an offset inside the bounds above; and its colours are theirs. Says which of the four it is not, and
+    returns them."""
     errors = {int(place): error for place, error in numbers["errors"].items()}
-    good = (numbers["correlation"] >= 0.97 and errors and
-            1.5 * errors[0] <= min(error for place, error in errors.items() if place))
-    print(json.dumps(dict(numbers, good=bool(good))), flush=True)
-    assert good or report_only, ("the captured picture is not the frames its records name", numbers)
+    wrong = []
+    if not (numbers["correlation"] >= 0.97 and errors and
+            1.5 * errors[0] <= min(error for place, error in errors.items() if place)):
+        wrong.append("frames")
+    if not all(GAIN[0] <= gain <= GAIN[1] for gain in numbers["gains"]):
+        wrong.append("gain")
+    if not all(abs(offset) <= OFFSET for offset in numbers["offsets"]):
+        wrong.append("offset")
+    if not numbers["colour"] >= COLOUR:
+        wrong.append("colour")
+    print(json.dumps(dict(numbers, good=not wrong, wrong=wrong)), flush=True)
+    assert not wrong or report_only, ("the captured picture is not the frames its records name", wrong, numbers)
+    return wrong
 
 
 def judge_noted(verifier, report_only, root=None):
@@ -607,9 +649,9 @@ def program_case(cli, game, start, directory, streaming, verifier, report_only, 
         run.wait("HSTREAM_AMD_FRAME sequence=8 ", limit=1500)
         size = None
         if one:
-            # The application reads its render sink's picture here, which has no identity and no receipt: a
-            # picture of the window's size, and nothing that names its frames. Its window has no channels, so
-            # none is named `program`.
+            # The application reads its render sink's picture here, which has no identity and no receipt: the
+            # sink's picture reduced to fit 1600 by 900 (save_preview_frame), whatever a window is, and nothing
+            # that names its frames. Its window has no channels, so none is named `program`.
             plain = run.capture("main", directory / "plain-main.png")
             assert "refused" not in plain and "generation" not in plain and "receipt" not in plain, (
                 "a plain window's picture", plain)

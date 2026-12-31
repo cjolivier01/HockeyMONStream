@@ -3841,6 +3841,18 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
+# The capture's comparison itself, held to pictures the test makes: no GPU, no game, no program and no
+# decoder. It needs numpy, and says so in a line on a host whose Python has none.
+py_test(
+    name = "amd_preview_capture_picture_test",
+    size = "small",
+    srcs = [
+        "AmdPreviewCapturePictureTest.py",
+        "AmdPreviewCaptureTest.py",
+    ],
+    main = "AmdPreviewCapturePictureTest.py",
+)
+
 # A launch that a test of this package starts in a session of its own ends with its test: read from every
 # Python file of the package, so that a new cases' file is held to it too (the twins hold that a killed test
 # leaves nothing). No GPU, no game and no program.
