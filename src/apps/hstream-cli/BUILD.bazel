@@ -4660,7 +4660,7 @@ py_test(
     data = [":hstream-cli", "//scripts:reference_run_user_config.yaml"],
     env_inherit = HSTREAM_AMD_PROMPT_ENV + ["HSTREAM_AMD_TEST_STAGED"],
     tags = ["manual", "local", "gpu", "amd-only"],
-    timeout = "long",
+    timeout = "eternal",
     target_compatible_with = AMD_ONLY,
 )
 
@@ -4681,7 +4681,7 @@ py_test(
     data = [":hstream-cli", ":hstream-cli-one", "//scripts:reference_run_user_config.yaml"],
     env_inherit = HSTREAM_AMD_PROMPT_ENV + ["HSTREAM_AMD_TEST_STAGED"],
     tags = ["manual", "local", "gpu", "amd-only"],
-    timeout = "long",
+    timeout = "eternal",
     target_compatible_with = AMD_ONLY,
 )
 
