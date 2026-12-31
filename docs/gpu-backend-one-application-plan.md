@@ -27345,7 +27345,9 @@ opener (`program/VaProgramBridge`), its sink and its handoff sink
 (`program/ProgramHandoffSink`) are read and not changed. The launcher's two
 programs and the eight objects of its own sources are the same bytes at
 master and at the branch: built under ROCm at `576b9d4c3` and at `ccb40d067`
-in one root and compared by `cmp`, ten of ten (`logs/pair-ripper-p1.txt`).
+in one root and compared by `cmp`, ten of ten (`logs/pair-ripper-p1.txt`),
+and again at master `a137f49b4` and at the branch's last merge of it,
+`4038d5bdb`, ten of ten (`logs/pair-ripper-t1.txt`).
 
 **What was so.** [Unit 28](#unit-28-preview) wrote that a channel whose
 output could not be opened "holds nobody up": a stand-in took the branch's
@@ -27622,8 +27624,8 @@ that was checked follows it.
 - *GStreamer 1.28.2.* Those ran on GStreamer 1.24.2. The channel's test was
   built and run on the host whose GStreamer is 1.28.2 as well: 1,214 checks
   at the code and 1,225 with the row of `dd1594003`, none failed
-  (`logs/tests-rocky-rk1.log`, `logs/tests-rocky-rk2.log`). The rows of
-  `05286c0bd` ran on 1.24.2 alone.
+  (`logs/tests-rocky-rk1.log`, `logs/tests-rocky-rk2.log`), and every row
+  the unit has at the merged sources, below.
 - *On a device*, the Radeon RX 9060 XT, each rule by the build tool as it
   is written, by the one application's role: a channel whose output opens
   does what it did. The preview's thirteen cases pass in 302.2, 296.8 and
@@ -27735,6 +27737,25 @@ with the row's commit behind it (`752d5c03e`), `amd_preview_channel_test`
 has 1,259 checks and `amd_playing_sides_test` 4,968, none failed
 (`logs/tests-ripper-k2.log`); with the answer's code and rows the channel's
 test has 1,302 (`logs/tests-ripper-answer.log`).
+
+The last merge, `4038d5bdb`, is of master `a137f49b4`, which holds
+[unit 30f](#unit-30f-the-prompts),
+[unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires) and
+[unit 30e](#unit-30e-the-solves-stitching-experiments-asks-for).
+`AGENTS.md` met again, in the paragraph of the application's files, and was
+resolved as before; `docs/amd-gpu.md`, this document and
+`PlayingSidesTest.cpp` merged by themselves.
+
+The device-free set ran once, on the tree `f1b7ddadb`, which differs from
+that merge's in documents alone (`AGENTS.md` and files under `docs/`): the
+48 test rules of `//src/apps/hstream-cli` that take the sides' sources and
+are not manual, each by hand as the build tool runs it, in a container that
+reaches no GPU. Every one passes (`logs/tests-ripper-c1-a.log`,
+`logs/tests-ripper-c1-b.log`); among them, by their checks,
+`amd_preview_channel_test` 1,302 and `amd_playing_sides_test` 5,284, and
+`one_application_launch_test`'s 854 launches with no failed expectation. On
+the host whose GStreamer is 1.28.2 the channel's test was built and run on
+the same tree: 1,302 checks, none failed (`logs/tests-rocky-rk5.log`).
 
 **What no check holds.**
 
