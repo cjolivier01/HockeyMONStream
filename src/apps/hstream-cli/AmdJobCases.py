@@ -1473,8 +1473,9 @@ def mask_passes_case(context, name):
     Each run says the mask's stage, started and complete, once, and no stage of a solve; the game then has
     its mask's file and a complete calibration under the owner it had, and its maps are as they were. The
     control and the job each meet a game without its mask: between the two the case takes the mask out again
-    and marks the calibration as it was. The job's archive is the launcher's control's: a pass of a job has
-    the sink that discards alone, so nothing of a pass is in what the job publishes.
+    and marks the calibration as it was. The job's mask is the control's, to the byte, and the job's archive
+    is the launcher's control's: a pass of a job has the sink that discards alone, so nothing of a pass is in
+    what the job publishes.
     """
     case = Case(context, name, recipe(context))
     owner = case.unmasked()
@@ -1500,7 +1501,9 @@ def mask_passes_case(context, name):
 
     told = played(case, frames=math.ceil(PLAYED * context.rate), after=after,
                   between=lambda: case.unmasked(again=True))
-    told.update(owner=owner, masks=masks, same_mask=len(set(masks)) == 1)
+    # The two programs make the mask of one frame with one model: the same file, to the byte.
+    assert len(set(masks)) == 1, (name, "the job's rink mask is not the launcher's control's", masks)
+    told.update(owner=owner, masks=masks)
     told["changed"] = case.close(masked=True)
     print(json.dumps(told), flush=True)
 

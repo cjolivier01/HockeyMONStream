@@ -490,7 +490,7 @@ def program(words):
             print(record % ("features", "complete", "Features are ready"), flush=True)
         print(record % ("rink-mask", "started", "Preparing mask at recording time 1.000 seconds (-00:00:01)"), flush=True)
         print(record % ("rink-mask", "started", "Looking for the ice surface in the stitched panorama"), flush=True)
-        mask.write_text("the rink mask of %s\n" % game)
+        mask.write_text("the rink mask of %s%s\n" % (game, ", its own" if fault == "own_mask" else ""))
         # A launch that makes the mask writes its second file and the stitched still again.
         (state / "rink_mask_1.png").write_text("the rink mask of %s, its second file\n" % game)
         (state / "s.png").write_text("the stitched still of %s\n" % game)

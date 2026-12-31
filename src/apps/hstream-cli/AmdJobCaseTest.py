@@ -406,6 +406,9 @@ def main(arguments):
                 launcher=True, launcher_fault="another_owner")
         refused("replaces_the_maps", "mask_passes", True, "the run replaced the alignment's files",
                 "the job, by the one application", launcher=True)
+        refused("own_mask", "mask_passes", True, "the job's rink mask is not the launcher's control's", launcher=True)
+        refused(None, "mask_passes", True, "the job's rink mask is not the launcher's control's", launcher=True,
+                launcher_fault="own_mask")
         # A job that turns, beside the launcher: a program that plays the saved output unturned, whichever of
         # the two; an archive of another rotation than the control's; and the launcher's Program line that
         # does not turn, which the stitched-only job's case holds before it puts the saved output back.
