@@ -6,12 +6,19 @@
 #include "src/apps/hstream-cli/amd_sides/ViewEditLaunch.h"
 
 #include <algorithm>
+#include <charconv>
 #include <exception>
 #include <filesystem>
+#include <sstream>
 #include <utility>
+#include <vector>
 
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/utils.h"
+#include "hstream/src/libs/program/CalibrationGraphSettings.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
+#include "hstream/src/libs/stitching/ControlPointMatcher.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/HuginProject.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
@@ -45,6 +52,95 @@ std::string Text(const YAML::Node& state, const char* key) {
 bool IsSha256(const std::string& text) {
   return text.size() == 64 &&
       std::all_of(text.begin(), text.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+// A positive whole number of the saved state, as the library reads the solve's two numbers.
+bool PositiveNumber(const YAML::Node& state, const char* key) {
+  const std::string text = Text(state, key);
+  size_t value = 0;
+  const auto parsed = std::from_chars(text.data(), text.data() + text.size(), value);
+  return !text.empty() && parsed.ec == std::errc() && parsed.ptr == text.data() + text.size() && value > 0;
+}
+
+// The choices of a calibration as one document gives them, each with the library's reader for it.
+struct Choices {
+  bool read = false;
+  std::string matcher, mapping, selection, resolution, provider, projection;
+  bool optimizer = false;
+  hm::stitching::ControlPointFiltering filtering;
+  std::vector<double> parameters;
+  hm::stitching::StitchProjectionFraming framing;
+};
+
+// `saved` is the game's own file where the document is the layers below the line: the configurator reads
+// the control points' selection of those layers from the saved calibration (its claim, where the settings
+// name none), and the launch's from the launch's settings.
+Choices ReadChoices(const YAML::Node& document, const YAML::Node* saved) {
+  Choices choices;
+  try {
+    const auto matcher = hm::stitching::ParseControlPointMatcher(
+        hm::get_node_value(document, "stitching.control_point_matcher", std::string()));
+    const auto mapping =
+        hm::stitching::ParseMappingBackend(hm::get_node_value(document, "stitching.mapping_backend", std::string()));
+    const auto projection =
+        hm::stitching::ParseStitchProjection(hm::get_node_value(document, "stitching.projection", std::string()));
+    const auto optimizer = get_node(document, "stitching.run_autooptimizer");
+    const auto selection = saved ? hm::stitching::read_saved_control_point_selection(*saved)
+                                 : hm::stitching::read_control_point_selection(document);
+    const auto resolution = hm::stitching::read_control_point_resolution(document);
+    const auto filtering = hm::stitching::read_control_point_filtering(document);
+    const auto provider = hm::stitching::read_control_point_execution_provider(document);
+    const auto framing = hm::stitching::read_stitch_projection_framing(document);
+    if (!matcher.ok() || !mapping.ok() || !projection.ok() || !optimizer || !optimizer->IsDefined() ||
+        !optimizer->IsScalar() || !selection.ok() || !resolution.ok() || !filtering.ok() || !provider.ok() ||
+        !framing.ok())
+      return choices;
+    const auto parameters = hm::stitching::read_stitch_projection_parameters(document, *projection);
+    if (!parameters.ok())
+      return choices;
+    choices.matcher = hm::stitching::ControlPointMatcherName(*matcher);
+    choices.mapping = hm::stitching::MappingBackendName(*mapping);
+    choices.projection = hm::stitching::StitchProjectionName(*projection);
+    choices.optimizer = optimizer->as<bool>();
+    choices.selection = hm::stitching::ControlPointSelectionName(*selection);
+    choices.resolution = hm::stitching::ControlPointResolutionName(*resolution);
+    choices.filtering = *filtering;
+    choices.provider = hm::onnx::ExecutionProviderName(*provider);
+    choices.parameters = *parameters;
+    choices.framing = *framing;
+    choices.read = true;
+  } catch (const std::exception&) {
+    // Settings that do not read are another question's to refuse.
+  }
+  return choices;
+}
+
+std::string Shown(const hm::stitching::ControlPointFiltering& filtering) {
+  return std::string("{epipolar-ransac=") + (filtering.epipolar_ransac ? "true" : "false") +
+      ", homography-consistency=" + (filtering.homography_consistency ? "true" : "false") + "}";
+}
+
+std::string Shown(const std::vector<double>& numbers) {
+  std::ostringstream text;
+  text << '[';
+  for (size_t index = 0; index < numbers.size(); ++index)
+    text << (index ? ", " : "") << numbers[index];
+  text << ']';
+  return text.str();
+}
+
+std::string Shown(const hm::stitching::StitchProjectionFraming& framing) {
+  std::ostringstream text;
+  text << "{auto-fov=" << (framing.auto_fov ? "true" : "false") << ", fov=" << framing.horizontal_fov
+       << ", auto-canvas=" << (framing.auto_canvas ? "true" : "false")
+       << ", auto-crop=" << (framing.auto_crop ? "true" : "false")
+       << ", rotation=" << Shown(std::vector<double>(framing.rotation_degrees.begin(), framing.rotation_degrees.end()))
+       << ", crop=" << Shown(std::vector<double>(framing.crop.begin(), framing.crop.end())) << '}';
+  return text.str();
+}
+
+std::string Differs(const char* choice, const std::string& launch, const std::string& layers) {
+  return std::string(choice) + ": the launch's " + launch + ", the layers' " + layers;
 }
 
 } // namespace
@@ -116,10 +212,10 @@ std::optional<std::string> SavedViewEditNotPlayed(
     return std::nullopt;
   const std::string head = "calibrating a game whose view edit is pending: " + name +
       " saves a request to frame its alignment again (hstream_ui.stitching_calibration.reframe), and ";
+  // A forced line cancels the request first and makes the alignment again whole: nothing of the request is
+  // played, so nothing is asked of it; the launch is a forced solve's.
   if (line.forced)
-    return head +
-        "a forced line cancels the request first and makes the alignment again (--force-reconfigure); "
-        "no launch of the one application has made a calibration of such a game";
+    return std::nullopt;
   if (line.another_reference)
     return head +
         "the line's reference is another time than the game's (--stitch-frame-time), which asks for "
@@ -227,10 +323,68 @@ std::optional<std::string> CompleteCalibrationIsNoSource(const YAML::Node& saved
     const YAML::Node claim = state["backend_generation"];
     if (!claim.IsDefined() || !claim.IsMap() || Text(claim, "invalidation_id").empty())
       return "The completed calibration has no original backend generation owner";
+    if (!PositiveNumber(state, "control_points") || !PositiveNumber(state, "frame_count"))
+      return "Reframe requires the saved positive control-point budget and frame count";
   } catch (const YAML::Exception&) {
     return "the saved calibration's state does not read (hstream_ui.stitching_calibration)";
   }
   return std::nullopt;
+}
+
+LaunchAgainstItsLayers CompareLaunchWithItsLayers(const ProgramLaunch& launch) {
+  LaunchAgainstItsLayers compared;
+  try {
+    const Choices asked = ReadChoices(launch.Restored().values, nullptr);
+    const Choices own = ReadChoices(launch.BelowTheLine().values, &launch.saved);
+    const auto width = hm::program::ResolveCalibrationMaxWidth(launch.configuration);
+    const auto own_width = hm::program::ResolveCalibrationMaxWidth(launch.BelowTheLine());
+    if (!asked.read || !own.read || !width.ok() || !own_width.ok())
+      return compared;
+    compared.read = true;
+    compared.width = *width;
+    compared.own_width = *own_width;
+    // The limits the saved maps' record names, compared as the library compares them where the view is the
+    // layers' own (StitchingReframe.cpp, the published limits): number by number. Read without a lock, as
+    // everything the start-up reads.
+    const auto record =
+        hm::stitching::HuginProject::ReadCanvasProvenanceAtDirectory(hm::game_storage::StateDirectory(launch.game));
+    if (record.ok() && record->has_value())
+      compared.other_limits = (**record).max_output_width != static_cast<size_t>(*width) ||
+          (**record).max_canvas_dimension != hm::stitching::live_stitch_max_canvas_dimension().value_or(0);
+    const auto word = [](bool on) { return std::string(on ? "on" : "off"); };
+    if (asked.matcher != own.matcher)
+      compared.other_solve = Differs("the matcher", asked.matcher, own.matcher);
+    else if (asked.mapping != own.mapping)
+      compared.other_solve = Differs("the mapping", asked.mapping, own.mapping);
+    else if (asked.optimizer != own.optimizer)
+      compared.other_solve = Differs("the optimizer's switch", word(asked.optimizer), word(own.optimizer));
+    else if (asked.selection != own.selection)
+      compared.other_solve = Differs("the control points' selection", asked.selection, own.selection);
+    else if (asked.resolution != own.resolution)
+      compared.other_solve = Differs("the control points' resolution", asked.resolution, own.resolution);
+    else if (asked.filtering != own.filtering)
+      compared.other_solve = Differs("the control points' filtering", Shown(asked.filtering), Shown(own.filtering));
+    else if (asked.provider != own.provider)
+      compared.other_solve = Differs("the control points' provider", asked.provider, own.provider);
+    if (asked.projection != own.projection)
+      compared.other_view = Differs("the projection", asked.projection, own.projection);
+    else if (asked.parameters != own.parameters)
+      compared.other_view = Differs("the projection's parameters", Shown(asked.parameters), Shown(own.parameters));
+    else if (asked.framing != own.framing)
+      compared.other_view = Differs("the projection's framing", Shown(asked.framing), Shown(own.framing));
+  } catch (const std::exception&) {
+    // Settings that do not read are another question's to refuse.
+    compared = LaunchAgainstItsLayers();
+  }
+  return compared;
+}
+
+ViewOfALaunch ViewTheConfiguratorMakes(const LaunchAgainstItsLayers& compared, bool other_canvas) {
+  if (compared.other_solve)
+    return other_canvas ? ViewOfALaunch::kSolvedAgain : ViewOfALaunch::kOtherSolveSameMaps;
+  if (compared.other_view || compared.width != compared.own_width || compared.other_limits)
+    return ViewOfALaunch::kFramedAgain;
+  return ViewOfALaunch::kPlayed;
 }
 
 std::optional<std::string> SavedViewEditNotOpened(
@@ -248,6 +402,9 @@ std::optional<std::string> SavedViewEditNotOpened(
   asked.names_the_width = names_the_width;
   if (auto refused = SavedViewEditNotPlayed(launch.saved, asked, name))
     return refused;
+  // A forced line plays no request: a solve's own settings and tools are another question's.
+  if (line.forced)
+    return std::nullopt;
   const ViewEditSettings settings = ReadViewEditSettings(launch.Restored().values, launch.saved);
   if (const auto unframed = ViewEditNotFramed(settings))
     return "calibrating a game whose view edit is pending: " + name +

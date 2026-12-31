@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "hstream/src/libs/common/GameStorage.h"
+#include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "src/apps/hstream-cli/amd_sides/ViewEditLaunch.h"
 
 namespace {
@@ -207,19 +209,21 @@ void TestWhoseItIs() {
     Expect(!amd::SavedViewEditNotPlayed(Saved(Request()), named, "game"), "the line names the request's owner");
     Expect(!amd::SavedViewEditNotPlayed(Saved(Request(), "view", nullptr), named, "game"), "no stage named");
   }
-  // The lines that make another calibration, each before the record is read.
+  // A forced line cancels the request and plays none: nothing is asked of the request, whatever it holds.
   {
     ViewEditLine line;
     line.forced = true;
-    const auto answer = amd::SavedViewEditNotPlayed(Saved(YAML::Load("text")), line, "game");
     Expect(
-        Said(answer) ==
-            head +
-                "a forced line cancels the request first and makes the alignment again "
-                "(--force-reconfigure); no launch of the one application has made a calibration of "
-                "such a game",
-        "a forced line: " + Said(answer));
+        !amd::SavedViewEditNotPlayed(Saved(YAML::Load("text")), line, "game"),
+        "a forced line of a record that is text");
+    Expect(
+        !amd::SavedViewEditNotPlayed(Saved(Request("view"), "other"), line, "game"),
+        "a forced line under another owner");
+    line.another_reference = true;
+    line.names_the_width = true;
+    Expect(!amd::SavedViewEditNotPlayed(Saved(Request()), line, "game"), "a forced line, whatever else it names");
   }
+  // The lines that ask for another calibration, each before the record is read.
   {
     ViewEditLine line;
     line.another_reference = true;
@@ -230,10 +234,6 @@ void TestWhoseItIs() {
                 "the line's reference is another time than the game's (--stitch-frame-time), which "
                 "asks for another calibration of the game than the request's",
         "another reference: " + Said(answer));
-    line.forced = true;
-    Expect(
-        Holds(amd::SavedViewEditNotPlayed(Saved(Request()), line, "game"), "--force-reconfigure"),
-        "forced comes first");
   }
   {
     ViewEditLine line;
@@ -476,9 +476,27 @@ void TestTheSource() {
   const auto source = [](const char* text) { return amd::CompleteCalibrationIsNoSource(YAML::Load(text)); };
   Expect(
       !source(
-          "{hstream_ui: {stitching_calibration: {status: complete, invalidation_id: play, backend_generation: "
-          "{invalidation_id: solve}}}}"),
-      "a complete calibration with its claim");
+          "{hstream_ui: {stitching_calibration: {status: complete, invalidation_id: play, control_points: 1500, "
+          "frame_count: 1, backend_generation: {invalidation_id: solve}}}}"),
+      "a complete calibration with its claim and its two numbers");
+  // The solve's two numbers, each positive: the library's snapshot of a completed source asks for both.
+  for (const char* numbers :
+       {"",
+        "control_points: 1500, ",
+        "frame_count: 1, ",
+        "control_points: 0, frame_count: 1, ",
+        "control_points: 1500, frame_count: 0, ",
+        "control_points: many, frame_count: 1, ",
+        "control_points: 1500, frame_count: -1, "}) {
+    const std::string text = std::string(
+                                 "{hstream_ui: {stitching_calibration: {status: complete, invalidation_id: "
+                                 "play, ") +
+        numbers + "backend_generation: {invalidation_id: solve}}}}";
+    Expect(
+        Said(source(text.c_str())) == "Reframe requires the saved positive control-point budget and frame count",
+        std::string("the solve's two numbers: ") + (*numbers ? numbers : "neither") + ": " +
+            Said(source(text.c_str())));
+  }
   Expect(
       Said(source("{}")) == "the saved calibration is not complete (status none)", "no state: " + Said(source("{}")));
   Expect(
@@ -515,6 +533,226 @@ amd::ProgramLaunch Launch(const std::string& settings, const YAML::Node& saved) 
   return launch;
 }
 
+// The settings a calibration's choices are read from, as the baseline gives them (no width limit among
+// them: the key is there and null), with `more` over them.
+YAML::Node Choices(const std::string& more = "{}") {
+  YAML::Node document = YAML::Load(
+      "stitching: {control_point_matcher: akaze-hamming, mapping_backend: nona, projection: general-panini,"
+      " run_autooptimizer: true, control_point_selection: quality-coverage, control_point_resolution: 2k,"
+      " control_point_filtering: {epipolar_ransac: false, homography_consistency: false},"
+      " control_point_execution_provider: cuda, max_output_width: null,"
+      " projection_framing: {auto_fov: true, horizontal_fov: 195, auto_canvas: true, auto_crop: false}}");
+  const YAML::Node over = YAML::Load(more);
+  for (const auto& entry : over)
+    document["stitching"][entry.first.as<std::string>()] = entry.second;
+  return document;
+}
+
+// A launch whose settings are `asked` over layers below its line that give `own`; the game's file names its
+// control points' selection, as a calibration a desktop saved does.
+amd::ProgramLaunch Against(const std::string& asked, const std::string& own) {
+  amd::ProgramLaunch launch;
+  launch.game = "/games/framed";
+  launch.configuration.values = Choices(asked);
+  launch.below.emplace();
+  launch.below->values = Choices(own);
+  launch.saved = YAML::Load("{stitching: {control_point_selection: quality-coverage}}");
+  return launch;
+}
+
+const char* Made(amd::ViewOfALaunch view) {
+  switch (view) {
+    case amd::ViewOfALaunch::kPlayed:
+      return "played";
+    case amd::ViewOfALaunch::kFramedAgain:
+      return "framed again";
+    case amd::ViewOfALaunch::kSolvedAgain:
+      return "solved again";
+    case amd::ViewOfALaunch::kOtherSolveSameMaps:
+      return "another solve, the same maps";
+  }
+  return "?";
+}
+
+void TestTheLayers() {
+  const auto view = [](const amd::ProgramLaunch& launch, bool other_canvas) {
+    return std::string(Made(amd::ViewTheConfiguratorMakes(amd::CompareLaunchWithItsLayers(launch), other_canvas)));
+  };
+  // The launch is its layers: played. Whether the maps fit the launch's limits has no say in a view edit.
+  {
+    const amd::ProgramLaunch launch = Against("{max_output_width: 2048}", "{max_output_width: 2048}");
+    const auto compared = amd::CompareLaunchWithItsLayers(launch);
+    Expect(compared.read && !compared.other_solve && !compared.other_view, "a launch that is its layers reads so");
+    Expect(compared.width == 2048 && compared.own_width == 2048, "its two widths");
+    Expect(!compared.other_limits, "a game with no record of its maps has no other limits");
+    Expect(view(launch, false) == "played", "the layers' own view, no record: " + view(launch, false));
+    Expect(view(launch, true) == "played", "the maps' fit has no say in a view edit: " + view(launch, true));
+  }
+  // The maps' record: its two limits against the launch's, number by number, as the library compares them
+  // where the view is the layers' own. Maps made under a limit that did not narrow them are of that limit.
+  {
+    const fs::path game = fs::temp_directory_path() / ("view-edit-record-" + std::to_string(::getpid()));
+    const fs::path record = hm::game_storage::StateDirectory(game) / hm::stitching::kStitchCanvasProvenanceArtifact;
+    fs::create_directories(record.parent_path());
+    const auto recorded = [&](int width, int dimension) {
+      std::ofstream(record) << "version=2\nmax-output-width=" << width << "\nmax-canvas-dimension=" << dimension
+                            << "\nsource-canvas-width=2048\nsource-canvas-height=1024\ncanvas-width=2048\n"
+                               "canvas-height=1024\nmax-output-width-applied=0\nmax-canvas-dimension-applied=0\n";
+    };
+    const auto of = [&](const std::string& width) {
+      amd::ProgramLaunch launch = Against(width, width);
+      launch.game = game;
+      return launch;
+    };
+    const auto limits = [&](const std::string& width) {
+      return amd::CompareLaunchWithItsLayers(of(width)).other_limits;
+    };
+    const char* host = std::getenv("HM_MAX_LIVE_STITCH_EGL_DIMENSION");
+    const std::optional<std::string> kept = host ? std::optional<std::string>(host) : std::nullopt;
+    unsetenv("HM_MAX_LIVE_STITCH_EGL_DIMENSION");
+    recorded(2048, 0);
+    Expect(!limits("{max_output_width: 2048}"), "maps of the launch's width limit");
+    Expect(view(of("{max_output_width: 2048}"), true) == "played", "which a launch that is its layers plays");
+    Expect(limits("{}"), "maps made under a limit the launch does not name, which did not narrow them");
+    Expect(view(of("{}"), false) == "framed again", "framed again: " + view(of("{}"), false));
+    Expect(limits("{max_output_width: 1536}"), "maps of another width limit than the launch's");
+    recorded(0, 0);
+    Expect(!limits("{}"), "maps of no limit under a launch of none");
+    Expect(view(of("{}"), false) == "played", "played: " + view(of("{}"), false));
+    Expect(limits("{max_output_width: 2048}"), "the layers' own width over maps of none");
+    Expect(
+        view(of("{max_output_width: 2048}"), false) == "framed again",
+        "framed again: " + view(of("{max_output_width: 2048}"), false));
+    // The canvas limit is this host's.
+    setenv("HM_MAX_LIVE_STITCH_EGL_DIMENSION", "4096", 1);
+    Expect(limits("{}"), "maps of no canvas limit on a host that has one");
+    recorded(0, 4096);
+    Expect(!limits("{}"), "maps of the host's canvas limit");
+    unsetenv("HM_MAX_LIVE_STITCH_EGL_DIMENSION");
+    Expect(limits("{}"), "maps of a canvas limit on a host that has none");
+    // A record that does not read says nothing, and neither does a game without one.
+    std::ofstream(record) << "no record\n";
+    Expect(!limits("{max_output_width: 2048}"), "a record that does not read names no limits");
+    fs::remove(record);
+    Expect(!limits("{max_output_width: 2048}"), "no record names no limits");
+    if (kept)
+      setenv("HM_MAX_LIVE_STITCH_EGL_DIMENSION", kept->c_str(), 1);
+    fs::remove_all(game);
+  }
+  // The width a line names where the layers give none: framed again, at the maps' own width too.
+  {
+    const amd::ProgramLaunch launch = Against("{max_output_width: 2048}", "{}");
+    const auto compared = amd::CompareLaunchWithItsLayers(launch);
+    Expect(compared.read && compared.width == 2048 && compared.own_width == 0, "a width the layers do not name");
+    Expect(view(launch, false) == "framed again", "a width by the line, the maps' own: " + view(launch, false));
+    Expect(view(launch, true) == "framed again", "a width by the line, other maps: " + view(launch, true));
+  }
+  // No width by the line where the layers name one is another view as well.
+  Expect(view(Against("{}", "{max_output_width: 1536}"), false) == "framed again", "a width the launch drops");
+  Expect(view(Against("{}", "{}"), false) == "played", "no width anywhere, over maps of none");
+  // The solve first: each choice that is not the layers' own, by its name, in the snapshot's order; then
+  // the maps decide between a solve and a reuse, and the view is not asked.
+  struct Row {
+    const char* asked;
+    const char* own;
+    const char* names;
+  };
+  for (const Row& row : {
+           Row{"{control_point_matcher: superpoint-lightglue}", "{}", "the matcher: the launch's superpoint-lightglue"},
+           Row{"{mapping_backend: opencv-magsac, run_autooptimizer: false}",
+               "{}",
+               "the mapping: the launch's opencv-magsac"},
+           Row{"{run_autooptimizer: false}", "{}", "the optimizer's switch: the launch's off, the layers' on"},
+           Row{"{control_point_selection: legacy}", "{}", "the control points' selection: the launch's legacy"},
+           Row{"{control_point_resolution: 1k}",
+               "{}",
+               "the control points' resolution: the launch's 1k, the layers' 2k"},
+           Row{"{control_point_filtering: {epipolar_ransac: true, homography_consistency: true}}",
+               "{}",
+               "the control points' filtering: the launch's {epipolar-ransac=true, homography-consistency=true}, the "
+               "layers' {epipolar-ransac=false, homography-consistency=false}"},
+           Row{"{control_point_execution_provider: cpu}", "{}", "the control points' provider: the launch's cpu"},
+           // The first that differs is said: the matcher before the filtering.
+           Row{"{control_point_matcher: superpoint-lightglue, control_point_resolution: 1k}", "{}", "the matcher: "},
+           // A choice the layers hold and the launch does not, a generated one taken back for the launch.
+           Row{"{}",
+               "{control_point_filtering: {epipolar_ransac: true, homography_consistency: false}}",
+               "the control points' filtering: the launch's {epipolar-ransac=false, homography-consistency=false}, the "
+               "layers' {epipolar-ransac=true, homography-consistency=false}"},
+       }) {
+    amd::ProgramLaunch launch = Against(std::string(row.asked), std::string(row.own));
+    // A width by the line beside it changes nothing: the solve is asked first.
+    launch.configuration.values["stitching"]["max_output_width"] = 1536;
+    const auto compared = amd::CompareLaunchWithItsLayers(launch);
+    Expect(
+        compared.read && compared.other_solve && compared.other_solve->find(row.names) != std::string::npos,
+        std::string("another choice of the solve is named: ") + row.names + ": " + Said(compared.other_solve));
+    Expect(view(launch, true) == "solved again", std::string(row.names) + " over other maps: " + view(launch, true));
+    Expect(
+        view(launch, false) == "another solve, the same maps",
+        std::string(row.names) + " over the launch's maps: " + view(launch, false));
+  }
+  // The control points' selection of the layers is the saved calibration's: its claim's where the game's
+  // file names none, and the old one where neither does.
+  {
+    amd::ProgramLaunch launch = Against("{}", "{}");
+    launch.saved = YAML::Load(
+        "{hstream_ui: {stitching_calibration: {invalidation_id: solve, backend_generation: {invalidation_id: solve, "
+        "control_point_selection: quality-coverage}}}}");
+    Expect(!amd::CompareLaunchWithItsLayers(launch).other_solve, "the selection of the saved calibration's claim");
+    launch.saved = YAML::Load("{hstream_ui: {stitching_calibration: {invalidation_id: solve}}}");
+    const auto compared = amd::CompareLaunchWithItsLayers(launch);
+    Expect(
+        compared.other_solve &&
+            *compared.other_solve == "the control points' selection: the launch's quality-coverage, the layers' legacy",
+        "a calibration that names no selection was made with the old one: " + Said(compared.other_solve));
+  }
+  // The view beside the width: the projection, its parameters, its framing.
+  for (const Row& row : {
+           Row{"{projection: cylindrical}",
+               "{}",
+               "the projection: the launch's cylindrical, the layers' general-panini"},
+           Row{"{projection_parameters: {general-panini: [80, 0, 0]}}", "{}", "the projection's parameters: "},
+           Row{"{projection_framing: {auto_fov: true, horizontal_fov: 195, auto_canvas: true, auto_crop: true}}",
+               "{}",
+               "the projection's framing: "},
+       }) {
+    const amd::ProgramLaunch launch = Against(std::string(row.asked), std::string(row.own));
+    const auto compared = amd::CompareLaunchWithItsLayers(launch);
+    Expect(
+        compared.read && !compared.other_solve && compared.other_view &&
+            compared.other_view->find(row.names) != std::string::npos,
+        std::string("another view is named: ") + row.names + ": " + Said(compared.other_view));
+    Expect(view(launch, false) == "framed again", std::string(row.names) + ": " + view(launch, false));
+  }
+  // A line with neither options nor an overlay is its own layers; a choice an earlier calibration generated
+  // into the game's settings is then the layers' and not the launch's.
+  {
+    amd::ProgramLaunch launch = Against("{}", "{}");
+    launch.below.reset();
+    Expect(view(launch, false) == "played", "a line that is its own layers");
+    launch.configuration.values =
+        Choices("{control_point_filtering: {epipolar_ransac: true, homography_consistency: true}}");
+    launch.restored.emplace();
+    launch.restored->values = Choices();
+    const auto compared = amd::CompareLaunchWithItsLayers(launch);
+    Expect(
+        compared.other_solve && compared.other_solve->find("the control points' filtering") != std::string::npos,
+        "a generated choice is the layers' and not the launch's: " + Said(compared.other_solve));
+  }
+  // Settings that do not read say nothing, and nothing is made of them.
+  {
+    amd::ProgramLaunch launch = Against("{control_point_matcher: none-such}", "{}");
+    const auto compared = amd::CompareLaunchWithItsLayers(launch);
+    Expect(!compared.read && !compared.other_solve && !compared.other_view, "a matcher that does not read");
+    launch = Against("{max_output_width: wide}", "{}");
+    Expect(!amd::CompareLaunchWithItsLayers(launch).read, "a width that does not read");
+    launch = Against("{}", "{}");
+    launch.below->values = YAML::Load("{}");
+    Expect(!amd::CompareLaunchWithItsLayers(launch).read, "layers that give no choice");
+  }
+}
+
 void TestTheQuestion() {
   const fs::path directory = fs::temp_directory_path() / ("view-edit-question-" + std::to_string(::getpid()));
   fs::create_directories(directory);
@@ -546,12 +784,20 @@ void TestTheQuestion() {
         "another owner by the line is refused");
   }
   {
+    // A forced line plays no request: nothing is asked, of the record, of the settings or of a reframe's
+    // tools.
     amd::CalibratingLine forced = line;
     forced.forced = true;
     Expect(
-        Holds(
-            amd::SavedViewEditNotOpened(Launch(framed, Saved(Request())), forced, false, false), "--force-reconfigure"),
-        "a forced line is refused");
+        !amd::SavedViewEditNotOpened(Launch(framed, Saved(Request())), forced, false, false),
+        "a forced line is asked nothing");
+    Expect(
+        !amd::SavedViewEditNotOpened(
+            Launch(Settings("opencv-magsac", "true", true, false, "native"), Saved(YAML::Load("text"))),
+            forced,
+            true,
+            true),
+        "whatever the request and the settings are");
   }
   Expect(
       Holds(amd::SavedViewEditNotOpened(Launch(framed, Saved(Request())), line, true, false), "--stitch-frame-time"),
@@ -623,6 +869,7 @@ int main() {
   TestTheSettings();
   TestTheTools();
   TestTheSource();
+  TestTheLayers();
   TestTheQuestion();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

@@ -52,7 +52,9 @@ ViewEditRecord ReadViewEditRecord(const YAML::Node& saved);
 struct ViewEditLine {
   // The owner the line names (`--clean-expected-invalidation-id`), where it names one.
   std::optional<std::string> owner;
-  // `--force-reconfigure`: the configurator cancels the request first and makes the alignment again.
+  // `--force-reconfigure`: the configurator cancels the request first and makes the alignment again whole
+  // (complete_configuration, where a forced line or a clean supersedes the view request). Such a line
+  // plays no request and is asked nothing of it.
   bool forced = false;
   // The line's reference is another time than the game's: the configurator's reconciliation publishes a
   // calibration pending from its input.
@@ -71,10 +73,11 @@ std::string OwnerAViewEditIsPlayedUnder(
     const std::string& saved_owner);
 
 // Why a game's saved request is not this line's to play, in a few words; nothing where it is, and nothing
-// where the game saves none. `name` is the game's. In this order: a forced line and a line of another
-// reference, which make another calibration of the game than the request's; a line that names the width; a
-// record that does not read; a state that is not pending under the request's owner, or is pending from
-// another stage than the one that frames; an owner that is not the launch's.
+// where the game saves none, and nothing for a forced line, which cancels the request and plays none.
+// `name` is the game's. In this order: a line of another reference, which asks for another calibration of
+// the game than the request's; a line that names the width; a record that does not read; a state that is
+// not pending under the request's owner, or is pending from another stage than the one that frames; an
+// owner that is not the launch's.
 std::optional<std::string> SavedViewEditNotPlayed(
     const YAML::Node& saved,
     const ViewEditLine& line,
@@ -116,8 +119,88 @@ std::optional<std::string> ViewEditToolMissing(const ViewEditSettings& settings)
 // Why a calibration that is complete is no source of a view edit the configurator would stage for a view
 // its launch changes (the canvas width by the line): in the library's words where it has them. The saved
 // state has to say `complete` under an owner, with the claim of the solve that made it
-// (`backend_generation.invalidation_id`). Nothing where it is one, as far as this reads.
+// (`backend_generation.invalidation_id`) and that solve's two numbers, each positive (`control_points`,
+// `frame_count`). Nothing where it is one, as far as this reads: the claim against the game's own choices,
+// the maps' record, both stills' hashes and a frame plan's retained pictures are the library's to hold
+// once the configurator has the game, and a launch they refuse ends there with nothing published.
 std::optional<std::string> CompleteCalibrationIsNoSource(const YAML::Node& saved);
+
+// A launch against the layers below its line, as the application's configurator compares the two where a
+// calibration is saved as complete and the line is not forced (Configurator::complete_configuration, the
+// block that calls hm::stitching::PrepareStitchingReframeIntentLocked; StitchingReframe.cpp,
+// prepare_reframe_intent_locked). THE LAYERS, NOT THE MAPS: the baseline, the account's settings and the
+// game's own file as it is saved, resolved with neither the line's options nor its overlay
+// (ProgramLaunch::BelowTheLine); the launch is the same layers with the choices an earlier calibration
+// generated into the game's settings taken back and the line's own rank over them (ProgramLaunch::Restored).
+//
+//   THE SOLVE first. Where a choice of the solve is not the layers' own, the configurator stages nothing
+//   and publishes nothing there. Saved maps that are then not the launch's are not reusable, and the
+//   stitcher makes the alignment again from its input, under an owner it reserves: a solve, not a view
+//   edit.
+//   THE VIEW then: the projection, its parameters, its framing and the width limit. Where the launch's is
+//   not the layers' own, a view edit is staged WHATEVER THE SAVED MAPS ARE OF; where it is, one is staged
+//   only if the saved maps' limits are not the launch's.
+//
+// A game the AMD launcher calibrated holds no width of its own (the launcher makes the maps at the width
+// its line names and writes none into the game's settings) and no filter of the control points (the
+// baseline has both off). So the launcher's own test line, which names both filters on, differs in the
+// solve on such a game; and a line without the filters that names a width differs in the view, at the maps'
+// own width too, once: the configurator writes the view it frames into the game's settings.
+//
+// Not read here of the solve, because no layer of a launch the start-up opens can make it differ between
+// the two: the saved calibration's two numbers, the frame plan's and the manual points' fingerprints, the
+// videos, the offsets, the source's projection and rotation, and the reference (a line's other reference
+// is asked before this). And one that cannot be read before the claim: the cameras' optics as the
+// configurator resolves them from the recordings before it compares. A game whose recordings no longer give
+// the saved optics is a solve the configurator finds once it holds the game.
+struct LaunchAgainstItsLayers {
+  // The settings read. Where they do not, nothing is said of the launch here: what does not read is another
+  // question's to refuse.
+  bool read = false;
+  // The first choice of the solve the launch's settings give that the layers below the line do not, as
+  // "CHOICE: the launch's VALUE, the layers' VALUE"; nothing where each is the layers' own. In the order of
+  // the library's snapshot: the matcher, the mapping, the optimizer's switch, the control points'
+  // selection, their resolution, their filtering, the provider.
+  std::optional<std::string> other_solve;
+  // The choice of the view that is not the layers' own, likewise, of the projection, its parameters and its
+  // framing; nothing where each is. The width is beside it.
+  std::optional<std::string> other_view;
+  // The width limit of the launch and of the layers below the line (0: none).
+  int width = 0;
+  int own_width = 0;
+  // The saved maps' record names other limits than the launch's: its width limit is not the launch's
+  // number, or its canvas limit is not this host's (hm::stitching::live_stitch_max_canvas_dimension). The
+  // two numbers as the record names them, not whether the canvas fits: maps made under a limit that did
+  // not narrow them are of that limit. Where the view is the layers' own the configurator stages a view
+  // edit for this alone. Nothing where the game has no record or it does not read.
+  bool other_limits = false;
+};
+
+// Reads it of a resolved launch, with the stitching library's reader for each choice and the launcher's for
+// the width.
+LaunchAgainstItsLayers CompareLaunchWithItsLayers(const ProgramLaunch& launch);
+
+// What the configurator makes of such a launch.
+enum class ViewOfALaunch {
+  // Nothing: the solve and the view are the layers' own and the saved maps are the launch's.
+  kPlayed,
+  // A view edit: the configurator publishes the game pending from the stage that frames, with a request,
+  // under the line's owner or a new one, and the launch frames the saved alignment again.
+  kFramedAgain,
+  // A choice of the solve is not the layers' own and the saved maps are not the launch's: the stitcher makes
+  // the alignment again from its input.
+  kSolvedAgain,
+  // A choice of the solve is not the layers' own and the saved maps are the launch's: nothing is staged and
+  // the maps are reused. Whether the launch then plays is the calibration's other rules' to say (a changed
+  // choice against the saved calibration's claim: ChoiceIsNotTheSavedCalibrations).
+  kOtherSolveSameMaps,
+};
+
+// `other_canvas` says that the saved maps do not fit the launch's limits, as the launcher asks it
+// (hm::program::SavedProgramCanvasMatchesLaunch): where a choice of the solve is not the layers' own it
+// decides between the stitcher's solve and the maps reused. It has no say in a view edit, which the
+// configurator stages by the view and by the record's own numbers (`other_limits`).
+ViewOfALaunch ViewTheConfiguratorMakes(const LaunchAgainstItsLayers& compared, bool other_canvas);
 
 // The start-up's question of a launch whose game saves a request: why it is not opened, as a refusal's
 // words; nothing where the request is this launch's to play. `names_the_width` as ViewEditLine has it.

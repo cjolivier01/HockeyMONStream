@@ -73,6 +73,16 @@ struct ProgramLaunch {
   const hm::config::ProgramConfiguration& Restored() const {
     return restored ? *restored : configuration;
   }
+  // The layers below the line (unit 30g): the same resolution over the game's settings as they are saved,
+  // with neither the line's options nor its overlay. The application's configurator compares a launch with
+  // them, and not with the saved maps, where it decides whether a calibration that is complete is framed
+  // again (ViewEditLaunch.h). Resolved where the line has options or an overlay and the game saves its
+  // calibration as complete: nothing reads it of another game, and a line with neither is its own layers.
+  std::optional<hm::config::ProgramConfiguration> below;
+  // The layers below the line: `below`, and `configuration` itself for a line with no options and no overlay.
+  const hm::config::ProgramConfiguration& BelowTheLine() const {
+    return below ? *below : configuration;
+  }
 
   // The settings the line's `--options` name: the leaves of the options' own layer, made and recorded as the
   // resolver makes and records it (hm::set_node_value for each key, which drops an empty component, so that
