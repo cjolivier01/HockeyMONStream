@@ -3,13 +3,14 @@
 // under the application's test for a preview's own error, the six callables of a route on the application's
 // own route owner, each record in its order, what is kept before an output opens and given to it then, the
 // capture, the hold, the mute and the window, the watch's life, and a whole channel in a pipeline: its
-// output opened at the first picture, held back by a paused process, an output that cannot be opened, and
-// the element going down with and without its stream's end; and an output that follows its pipeline to
+// output opened at the first picture, held back by a paused process, an output that cannot be opened,
+// with the AMD launcher's own opener among those that fail and a branch of the stream beside the channel,
+// and the element going down with and without its stream's end; and an output that follows its pipeline to
 // PAUSED and back, a lent one as an owned one, beside the process's pause, and not for a seek; and a seek
 // across a channel: its output's beginning, the timeline counted from nought, the answer owed again, the
 // capture's wait, the first pair. A stand-in reads the element its branch ends in as an output of the AMD
 // launcher's does, on a thread of its own. No device is needed.
-// docs/gpu-backend-one-application-plan.md, units 28, 29 and 29b.
+// docs/gpu-backend-one-application-plan.md, units 28, 28b, 29 and 29b.
 #include <sys/resource.h>
 
 #include <gst/app/gstappsrc.h>
@@ -26,12 +27,13 @@
 #include <memory>
 #include <mutex>
 #include <string>
-#include <system_error>
 #include <thread>
 #include <vector>
 
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewChannel.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewOutputs.h"
+#include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewTestOutput.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 
@@ -1910,7 +1912,8 @@ void TestGoingDownBeforeAPicture() {
 }
 
 // An output that cannot be opened: an error of the element, which the application takes for a preview's
-// own; the branch goes on taking pictures and ends with its stream; the channel has failed.
+// own; the channel takes its pictures off the stream at its entry and answers its stream's end itself; the
+// channel has failed.
 void TestAnOutputThatCannotBeOpened(bool none) {
   Graph graph;
   if (none)
@@ -1933,13 +1936,14 @@ void TestAnOutputThatCannotBeOpened(bool none) {
   Expect(graph.opened == 1, "the opener was asked once");
   // An error ends a pipeline's wait for its sinks: an application whose graph plays goes on playing.
   graph.Play();
-  // The branch holds nobody up: its pictures are taken and dropped, and its end reaches the pipeline.
+  // The branch holds nobody up: its pictures are taken at the entry and dropped, and its end reaches the
+  // pipeline.
   graph.Push(20);
   graph.End();
   Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end still reaches the pipeline");
   Expect(
-      graph.at_the_end == 26,
-      "what reads in the output's place took every picture at the branch's end: " +
+      graph.at_the_end == 0,
+      "none of its pictures goes further than the channel's entry, the one that asked for the output included: " +
           std::to_string(graph.at_the_end.load()));
   Expect(graph.opened == 1, "and no second opening was tried");
   // The channel has failed: said once where it is shown, and its route is not active.
@@ -1976,12 +1980,12 @@ void TestAnOutputThatCannotBeOpened(bool none) {
   const auto drawn = PreviewChannelDrawn(graph.channel);
   Expect(drawn && drawn->pictures == 0 && drawn->cleared == 0, "it drew nothing");
   Expect(!PreviewChannelSize(graph.channel), "and it has no preview's size: what stands in its place is given nothing");
-  Expect(Until([&] { return graph.freed == graph.pushed; }), "every picture it took was let go of");
+  Expect(Until([&] { return graph.freed == graph.pushed; }), "every picture it took off the stream was let go of");
   owner.forget_routes();
 }
 
-// A failed channel that goes down without its stream's end: what took its pictures in the output's place
-// is given up, nothing waits for it, and nothing of it is left behind.
+// A failed channel that goes down without its stream's end: nothing waits for it, and nothing of it is
+// left behind.
 void TestAFailedChannelGoingDownWithoutAnEnd() {
   gpointer handoff = nullptr;
   uint64_t pushed = 0;
@@ -1995,7 +1999,7 @@ void TestAFailedChannelGoingDownWithoutAnEnd() {
         "the element says that its output could not be opened");
     graph.Play();
     graph.Push(9);
-    // Every picture is taken, with no end behind them: the branch holds nobody up.
+    // Every picture is taken at the entry, with no end behind them: the branch holds nobody up.
     Expect(Until([&] { return graph.freed == graph.pushed; }), "its pictures are taken and let go of as they come");
     GstElement* element = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
     Expect(element != nullptr, "the element the output would have read");
@@ -2015,11 +2019,22 @@ void TestAFailedChannelGoingDownWithoutAnEnd() {
   Expect(handoff == nullptr, "nothing holds the element the output would have read");
 }
 
-// A failed channel goes on taking its branch's pictures through what wakes the reader of its sink with
-// nothing to read: a pipeline that waits in PAUSED and plays again, as the application's pause key makes
-// it, and a flush. Such a wake is no end, and nothing is asked of what it did not bring.
+// A failed channel goes on taking its branch's pictures through a pipeline that waits in PAUSED and plays
+// again, as the application's pause key makes it, and through a flush. The stream's end, which the channel
+// answers itself, is said again when a pipeline that waited behind it plays again, as a sink at its end
+// says it (GstBaseSink): a pipeline on its way to PAUSED forgets every end it was given (unit 26c). A flush
+// takes the end back: behind one the channel says none.
 void TestAFailedChannelThroughAWake() {
   const int refused_before = refused.load();
+  // What GStreamer warns of while this case runs: a picture that comes to a pad without its stream's start
+  // or without a segment is one. The pad at a failed channel's entry keeps both, though it hands nothing on.
+  static std::atomic<int> warned{0};
+  warned = 0;
+  const guint listening = g_log_set_handler(
+      "GStreamer",
+      G_LOG_LEVEL_WARNING,
+      +[](const gchar*, GLogLevelFlags, const gchar*, gpointer) { ++warned; },
+      nullptr);
   Graph graph;
   graph.cannot_open = absl::UnavailableError("no display");
   graph.Play();
@@ -2041,13 +2056,65 @@ void TestAFailedChannelThroughAWake() {
   Expect(graph.Flush(), "a flush passes, and the source's segment after it");
   graph.Push(5);
   Expect(Until([&] { return graph.freed == graph.pushed; }, 5000), "after a flush they are taken as before");
+  Expect(
+      graph.Message(GST_MESSAGE_EOS, 200).empty(),
+      "and no end is said while the stream goes on: a segment behind a flush is no end");
+  // The end the channel answers carries the number of the stream's own end, as a sink's word of it does.
+  static std::atomic<guint32> ended_with{GST_SEQNUM_INVALID};
+  ended_with = GST_SEQNUM_INVALID;
+  GstPad* leaving = gst_element_get_static_pad(graph.source, "src");
+  gst_pad_add_probe(
+      leaving,
+      GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
+      +[](GstPad*, GstPadProbeInfo* info, gpointer) {
+        if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_EOS)
+          ended_with = gst_event_get_seqnum(GST_PAD_PROBE_INFO_EVENT(info));
+        return GST_PAD_PROBE_OK;
+      },
+      nullptr,
+      nullptr);
+  gst_object_unref(leaving);
   graph.End();
-  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "and the stream's end still reaches the pipeline");
+  GstMessage* ended = gst_bus_timed_pop_filtered(graph.bus, 5 * GST_SECOND, GST_MESSAGE_EOS);
+  Expect(ended != nullptr, "and the stream's end still reaches the pipeline");
+  if (ended) {
+    Expect(
+        ended_with != GST_SEQNUM_INVALID && gst_message_get_seqnum(ended) == ended_with,
+        "under the number the stream's end has: " + std::to_string(gst_message_get_seqnum(ended)) + " and " +
+            std::to_string(ended_with.load()));
+    gst_message_unref(ended);
+  }
+  const auto waits_and_plays = [&] {
+    return gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) != GST_STATE_CHANGE_FAILURE &&
+        gst_element_get_state(graph.pipeline, nullptr, nullptr, 5 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS &&
+        graph.Message(GST_MESSAGE_EOS, 300).empty() &&
+        gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE &&
+        gst_element_get_state(graph.pipeline, nullptr, nullptr, 5 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS;
+  };
+  Expect(waits_and_plays(), "behind its end the pipeline waits, says no end while it does, and plays again");
+  Expect(
+      graph.Message(GST_MESSAGE_EOS) == "eos",
+      "the end a failed channel answered itself is said again when its pipeline plays again");
+  // A flush takes the end back: a pipeline that waits and plays behind it hears none. The flush is pushed
+  // on the source's pad: sent to the source, which has ended, it would start the source's task again, and
+  // the source would say its end once more.
+  GstPad* out = gst_element_get_static_pad(graph.source, "src");
+  Expect(
+      gst_pad_push_event(out, gst_event_new_flush_start()) && gst_pad_push_event(out, gst_event_new_flush_stop(TRUE)),
+      "a flush behind the end");
+  gst_object_unref(out);
+  Expect(waits_and_plays(), "the pipeline waits and plays again");
+  Expect(graph.Message(GST_MESSAGE_EOS, 300).empty(), "an end a flush took back is not said again");
   gst_element_set_state(graph.pipeline, GST_STATE_NULL);
   Expect(graph.pushed == 12 && graph.freed == graph.pushed, "twelve pictures were pushed, and none is held");
   Expect(
       refused == refused_before,
       "no call of GLib's or GStreamer's was refused meanwhile: " + std::to_string(refused - refused_before));
+  g_log_remove_handler("GStreamer", listening);
+  Expect(
+      warned == 0,
+      "and GStreamer warned of nothing: the pictures behind a flush came with their segment: " +
+          std::to_string(warned.load()));
 }
 
 // A paused process: no output opens until the resume; an open one is paused behind its picture.
@@ -2741,76 +2808,233 @@ void TestTheStitchedMonitorsChannel() {
   (void)records.Take();
 }
 
-// The output of a channel cannot be opened, and no thread can be started to read the branch in its place.
-// The channel then takes its pictures off the stream at its entry: whatever shares the stream with it goes
-// on, the stream's end still reaches the pipeline, and the channel answers as any that has failed.
-void TestAStandInThatCannotBeMade() {
-  Graph graph;
-  graph.cannot_open = absl::UnavailableError("no display");
-  // A tee between the source and the channel, with a second branch that counts what it takes.
-  GstElement* tee = gst_element_factory_make("tee", nullptr);
-  GstElement* queue = gst_element_factory_make("queue", nullptr);
-  GstElement* beside = gst_element_factory_make("fakesink", nullptr);
-  std::atomic<int> taken{0};
-  g_object_set(beside, "signal-handoffs", TRUE, "sync", FALSE, "async", FALSE, nullptr);
-  g_signal_connect(
-      beside,
-      "handoff",
-      G_CALLBACK(+[](GstElement*, GstBuffer*, GstPad*, gpointer count) { ++*static_cast<std::atomic<int>*>(count); }),
-      &taken);
-  gst_element_unlink(graph.source, graph.channel);
-  gst_bin_add_many(GST_BIN(graph.pipeline), tee, queue, beside, nullptr);
-  Expect(
-      gst_element_link(graph.source, tee) && gst_element_link(tee, graph.channel) &&
-          gst_element_link_many(tee, queue, beside, nullptr),
-      "a tee stands between the source and the channel, with a second branch");
-  graph.CountAtTheEnd();
-  graph.Play();
-  g_usleep(100000);
-  // No thread can be started from here until the opening has failed.
-  struct rlimit before;
-  getrlimit(RLIMIT_NPROC, &before);
-  struct rlimit none = before;
-  none.rlim_cur = 0;
-  setrlimit(RLIMIT_NPROC, &none);
-  bool started = true;
-  try {
-    std::thread([] {}).join();
-  } catch (const std::system_error&) {
-    started = false;
+// The AMD launcher's own opener for Stitched's channel (PreviewOutputs.h), failing on its output's thread
+// before any device is asked: its sink is given one surface where a window's asks for two
+// (program/VaProgramSink.cpp, Create). Every failure of that thread takes the same way out
+// (program/VaProgramBridge.cpp, Work): it ends the element the output was to read, and only then does the
+// opener answer. The status is the opener's.
+absl::Status TheLaunchersOpenerFails(GstElement* handoff) {
+  hm::application::amd::PreviewLaunch launch;
+  launch.pool_frames = 2;
+  launch.operation_timeout = 5 * GST_SECOND;
+  launch.cancellation_poll = GST_MSECOND;
+  launch.maximum_encoded_packet_bytes = 4 * 1024 * 1024;
+  launch.pending_events = 16;
+  launch.resolution = {16384, 16384, 32 * 1024 * 1024, 3};
+  launch.overlay_reference = {1600, 900};
+  auto settings = hm::application::amd::ResolvePreviewOutput(launch, kStitched, 768, 384, 25, 1, 0, nullptr);
+  if (!settings.ok())
+    return absl::InternalError("the test's settings were refused: " + settings.status().ToString());
+  settings->sink.pool_frames = 1;
+  hm::application::amd::PreviewClock clock;
+  gst_video_colorimetry_from_string(&clock.colorimetry, "bt709");
+  const auto opened =
+      hm::application::amd::OpenPreviewOutput(*settings, clock, std::nullopt, std::nullopt, handoff, {});
+  return opened.ok() ? absl::InternalError("the launcher's opener opened an output") : opened.status();
+}
+
+// A pusher that reads no answer of its push, as the output thread of the play tracker's bin reads none
+// (gst-videoprep/algorithm-base/CustomAlgorithmBase.cpp), which is what stands before Stitched's tee in the
+// application: the chain function of a pad, wrapped to answer that the picture was taken.
+GstPadChainFunction the_chain_that_is_not_read = nullptr;
+GstFlowReturn AnswersThatItWasTaken(GstPad* pad, GstObject* parent, GstBuffer* buffer) {
+  (void)the_chain_that_is_not_read(pad, parent, buffer);
+  return GST_FLOW_OK;
+}
+
+// A channel whose output cannot be opened, beside another branch of its stream (unit 28b). The channel
+// stands behind a tee whose first branch counts what it takes and whose second is the channel, the order
+// the application's route graph gives. Whatever the opener did to the element an output would have read,
+// the channel holds nobody up: the branch beside it takes every picture, the pipeline's end comes, and the
+// channel answers as one that has failed.
+//
+// The opener of the unit's first rows fails and touches nothing. The AMD launcher's own does not: wherever
+// its output's thread fails it ends the element the output was to read, with an error of that element's,
+// and an ended one refuses every picture and every event from then on, the stream's end among them. Where
+// its output opened and is let go again within the opening, the element is left cancelled, with no error:
+// a reader then takes its answer for a wake and asks again.
+void TestAnOpeningThatFailsBesideABranch() {
+  enum class Opener { kTouchesNothing, kTheLaunchers, kLeavesItCancelled };
+  struct Row {
+    const char* name;
+    Opener opener;
+    // Whether what pushes into the tee reads the answer of its push.
+    bool reads_the_answer;
+  };
+  for (const Row& row : {
+           Row{"an opener that touches nothing", Opener::kTouchesNothing, true},
+           Row{"the launcher's opener failing on its output's thread", Opener::kTheLaunchers, true},
+           Row{"the launcher's opener, behind a pusher that reads no answer", Opener::kTheLaunchers, false},
+           Row{"an opener that leaves the element cancelled", Opener::kLeavesItCancelled, true},
+       }) {
+    const std::string name = row.name;
+    Graph graph;
+    GstElement* tee = gst_element_factory_make("tee", nullptr);
+    GstElement* queue = gst_element_factory_make("queue", nullptr);
+    GstElement* beside = gst_element_factory_make("fakesink", nullptr);
+    std::atomic<int> taken{0};
+    g_object_set(beside, "signal-handoffs", TRUE, "sync", FALSE, "async", FALSE, nullptr);
+    g_signal_connect(
+        beside,
+        "handoff",
+        G_CALLBACK(+[](GstElement*, GstBuffer*, GstPad*, gpointer count) { ++*static_cast<std::atomic<int>*>(count); }),
+        &taken);
+    gst_element_unlink(graph.source, graph.channel);
+    gst_bin_add_many(GST_BIN(graph.pipeline), tee, queue, beside, nullptr);
+    Expect(
+        gst_element_link(graph.source, tee) && gst_element_link_many(tee, queue, beside, nullptr) &&
+            gst_element_link(tee, graph.channel),
+        name + ": a tee stands between the source and the channel, the branch beside the channel first");
+    if (!row.reads_the_answer) {
+      GstPad* in = gst_element_get_static_pad(tee, "sink");
+      the_chain_that_is_not_read = GST_PAD_CHAINFUNC(in);
+      gst_pad_set_chain_function(in, AnswersThatItWasTaken);
+      gst_object_unref(in);
+    }
+    GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
+    Expect(handoff != nullptr, name + ": the element an output would have read");
+    if (!handoff)
+      continue;
+    std::string why;
+    bool ended = false;
+    graph.opening = [&] {
+      if (row.opener == Opener::kTheLaunchers) {
+        graph.cannot_open = TheLaunchersOpenerFails(handoff);
+      } else {
+        // What the launcher's opener leaves where its output opened and is let go again within the opening
+        // (program/VaProgramBridge.cpp: a hide that fails, the bridge's destructor, Cancel).
+        if (row.opener == Opener::kLeavesItCancelled)
+          hm::program::EndProgramHandoff(handoff, GST_FLOW_FLUSHING);
+        graph.cannot_open = absl::UnavailableError("no display");
+      }
+      why = std::string(graph.cannot_open.message());
+      GstPad* pad = gst_element_get_static_pad(handoff, "sink");
+      ended = GST_PAD_IS_FLUSHING(pad);
+      gst_object_unref(pad);
+    };
+    RouteOwner owner;
+    owner.initialize_selection("stitched", 1);
+    owner.register_route("stitched", PreviewChannelRoute(graph.channel));
+    ShowPreviewChannelFromTheStart(graph.channel, 1);
+    graph.CountAtTheEnd();
+    graph.Play();
+    graph.Push(6);
+    // The errors the opening leaves on the bus, each under a name the application takes for a preview's own:
+    // the channel's, and before it the ended element's where the launcher's opener ended it.
+    std::string errors;
+    bool previews_own = true;
+    for (int said = 0; said < (row.opener == Opener::kTheLaunchers ? 2 : 1); ++said) {
+      GstMessage* message = gst_bus_timed_pop_filtered(graph.bus, 5 * GST_SECOND, GST_MESSAGE_ERROR);
+      if (!message)
+        break;
+      GError* error = nullptr;
+      gst_message_parse_error(message, &error, nullptr);
+      errors +=
+          std::string("[") + GST_OBJECT_NAME(GST_MESSAGE_SRC(message)) + ": " + (error ? error->message : "") + "]";
+      previews_own = previews_own && IsAPreviewsOwn(GST_MESSAGE_SRC(message));
+      g_clear_error(&error);
+      gst_message_unref(message);
+    }
+    const std::string failure = "The preview of stitched could not be opened: " + why;
+    Expect(graph.opened == 1, name + ": the opener was asked once");
+    Expect(
+        ended == (row.opener != Opener::kTouchesNothing),
+        name + ": the opener left the element it was given " +
+            (row.opener == Opener::kTouchesNothing ? "as it was" : "ended, its pad refusing what comes"));
+    if (row.opener == Opener::kTheLaunchers) {
+      Expect(
+          why == "GL preview requires two surfaces so a displayed frame cannot block its replacement",
+          name + ": it failed on its output's thread, before a device was asked: " + why);
+      Expect(
+          errors ==
+              "[stitched_gpu_preview_handoff: Program output branch failed][stitched_gpu_preview_sink: " + failure +
+                  "]",
+          name + ": the element it ended says so, and the channel says that its output could not be opened: " + errors);
+    } else {
+      Expect(
+          errors == "[stitched_gpu_preview_sink: " + failure + "]",
+          name + ": the channel says that its output could not be opened, and nothing else is said: " + errors);
+    }
+    Expect(previews_own, name + ": every error is under a name the application takes for a preview's own");
+    // An error ends a pipeline's wait for its sinks: an application whose graph plays goes on playing.
+    graph.Play();
+    // A reader that takes a cancelled element's answer for a wake asks again without end: nothing of the
+    // channel's reads, so the process stands still while nothing comes.
+    struct rusage before, after;
+    getrusage(RUSAGE_SELF, &before);
+    g_usleep(500 * G_TIME_SPAN_MILLISECOND);
+    getrusage(RUSAGE_SELF, &after);
+    const auto used = [](const struct rusage& use) {
+      return (use.ru_utime.tv_sec + use.ru_stime.tv_sec) * 1000 + (use.ru_utime.tv_usec + use.ru_stime.tv_usec) / 1000;
+    };
+    Expect(
+        used(after) - used(before) < 50,
+        name + ": with nothing coming, nothing of a failed channel works: the process used " +
+            std::to_string(used(after) - used(before)) + " ms of processor in half a second");
+    graph.Push(20);
+    // More events of the stream than the element an output would have read keeps for a reader: that
+    // element fails once it has been given more than its bound, and nobody reads here. None reaches it.
+    bool sent = true;
+    for (int event = 0; event < 24; ++event)
+      sent = gst_element_send_event(
+                 graph.source,
+                 gst_event_new_custom(GST_EVENT_CUSTOM_DOWNSTREAM, gst_structure_new_empty("preview-channel-test"))) &&
+          sent;
+    Expect(sent, name + ": the source takes two dozen events of the stream behind the pictures");
+    graph.Push(1);
+    const bool all = Until([&] { return taken == 27; }, 3000);
+    Expect(
+        all, name + ": the branch beside the channel takes every picture: " + std::to_string(taken.load()) + " of 27");
+    // What the pipeline says within a time, up to its end: the end, and every error before it. (A wait for
+    // one kind of message lets go of the others.)
+    const auto said_within = [&](int milliseconds) {
+      std::string said;
+      const gint64 until = g_get_monotonic_time() + gint64{milliseconds} * 1000;
+      while (g_get_monotonic_time() < until) {
+        GstMessage* message = gst_bus_timed_pop_filtered(
+            graph.bus, 20 * GST_MSECOND, static_cast<GstMessageType>(GST_MESSAGE_EOS | GST_MESSAGE_ERROR));
+        if (!message)
+          continue;
+        if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS) {
+          gst_message_unref(message);
+          return said + "[the end]";
+        }
+        GError* error = nullptr;
+        gst_message_parse_error(message, &error, nullptr);
+        said +=
+            std::string("[") + GST_OBJECT_NAME(GST_MESSAGE_SRC(message)) + ": " + (error ? error->message : "") + "]";
+        g_clear_error(&error);
+        gst_message_unref(message);
+      }
+      return said;
+    };
+    std::string said = said_within(200);
+    Expect(
+        said.empty(),
+        name + ": no end and no error is said while the stream goes on, whatever events it carries: " + said);
+    graph.End();
+    said = said_within(3000);
+    Expect(said == "[the end]", name + ": the pipeline's end comes, and no error before it: " + said);
+    Expect(
+        graph.at_the_end == 0,
+        name + ": no picture goes further than the channel's entry: " + std::to_string(graph.at_the_end.load()));
+    said = said_within(100);
+    Expect(said.empty(), name + ": and nothing more is said: " + said);
+    // It answers as any channel whose output could not be opened.
+    Expect(!PreviewChannelRoute(graph.channel).active(), name + ": the channel has failed");
+    Expect(!LookAtPreviewChannel(graph.channel), name + ": a failed channel owes nothing");
+    Expect(
+        graph.records.Take() == std::vector<std::string>{Failed("stitched", 1, failure)},
+        name + ": its failure is said under the request it is shown under");
+    const auto captured = CapturePreviewChannel(graph.channel, 100);
+    Expect(
+        !captured.ok() && captured.status().message().find("The preview has failed") == 0,
+        name + ": a capture of it says that the preview has failed: " + captured.status().ToString());
+    gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+    Expect(Until([&] { return graph.freed == graph.pushed; }), name + ": every picture was let go of");
+    gst_object_unref(handoff);
+    owner.forget_routes();
   }
-  if (started) {
-    // An account that the limit does not hold (the system's own) starts its threads all the same.
-    setrlimit(RLIMIT_NPROC, &before);
-    std::cout << "this account starts a thread whatever its limit: the row of a stand-in that cannot be made"
-              << " is not run" << std::endl;
-    return;
-  }
-  graph.Push();
-  std::string from;
-  Expect(
-      graph.Message(GST_MESSAGE_ERROR, 5000, &from) == "The preview of stitched could not be opened: no display",
-      "the element says that its output could not be opened");
-  setrlimit(RLIMIT_NPROC, &before);
-  Expect(graph.opened == 1, "the opener was asked once");
-  // The branch beside the channel goes on, and so does the source: nothing holds the stream.
-  graph.Play();
-  graph.Push(20);
-  const bool all = Until([&] { return taken == 21; });
-  Expect(all, "the branch beside a channel that nothing reads takes every picture: " + std::to_string(taken.load()));
-  Expect(
-      graph.at_the_end == 0,
-      "and none goes further than the channel's entry: " + std::to_string(graph.at_the_end.load()));
-  // It answers as any channel whose output could not be opened.
-  Expect(!PreviewChannelRoute(graph.channel).active(), "the channel has failed");
-  const auto captured = CapturePreviewChannel(graph.channel, 100);
-  Expect(
-      !captured.ok() && captured.status().message().find("The preview has failed") == 0,
-      "a capture of it says that the preview has failed: " + captured.status().ToString());
-  graph.End();
-  Expect(graph.Message(GST_MESSAGE_EOS) == "eos", "the stream's end still reaches the pipeline");
-  gst_element_set_state(graph.pipeline, GST_STATE_NULL);
-  Expect(Until([&] { return graph.freed == graph.pushed; }), "every picture was let go of");
 }
 
 // An output that cannot say what its window drew when its element goes down: the channel keeps nothing of it.
@@ -3457,7 +3681,7 @@ int main(int argc, char** argv) {
   TestALentOutputTakenBackAfterItsElementWentDown();
   TestALookAfterTheElementWentDown();
   TestTheStitchedMonitorsChannel();
-  TestAStandInThatCannotBeMade();
+  TestAnOpeningThatFailsBesideABranch();
   TestTheEndSaidAgainAfterAWait();
   Expect(refused == 0, "no call of GLib's or GStreamer's was refused: " + std::to_string(refused.load()));
   std::cout << checks << " checks, " << failures << " failed" << std::endl;

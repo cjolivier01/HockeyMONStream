@@ -58,9 +58,13 @@
 // frame out of its branch's batch, and the element its output reads (program/ProgramHandoffSink.h). Its
 // first picture opens its output on the thread that brings it. A picture that finds the process paused waits
 // there for the resume, with no clock: no output opens while the process is paused. An output that cannot
-// be opened is an error of the element, and the channel has failed: a stand-in then takes the branch's
-// pictures and drops them, so that the branch holds nobody up. Its name has `gpu_preview` in it: the
-// application's bus handlers tell by that that an error is a preview's own and leave the run alone.
+// be opened is an error of the element, and the channel has failed. From then on the channel takes its
+// pictures and its stream's events off the stream at its entry and answers the stream's end itself, so
+// that the branch holds nobody up and the run still ends with its stream. Nothing more is asked of the
+// element an output would have read: an opener that fails on a thread of its own, as the AMD launcher's
+// does, has ended that element, and an ended one refuses every picture and the stream's end
+// (program/ProgramHandoffSink.h). The element's name has `gpu_preview` in it: the application's bus handlers
+// tell by that that an error is a preview's own and leave the run alone.
 //
 // Going down, the element lets its output finish only where the sink the output reads from has handed it
 // the stream's end, which the element learns from that sink's own end-of-stream message. The output then
