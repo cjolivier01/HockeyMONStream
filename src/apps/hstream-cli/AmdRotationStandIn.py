@@ -523,6 +523,9 @@ class Playback:
         # The words the run ends with by name, where it does.
         self.failed = None
         self.paused = False
+        # The pairs that are under way in the application's graph when a pause is acknowledged: where
+        # Program's picture has no output they come out during the pause, behind a mask that is being made.
+        self.under_way = 0
         self.frames, self.pair, self.dropped = 0, 0, 0
         self.times, self.geometries, self.order = [], [], []
         self.rink_layer = False
@@ -770,9 +773,15 @@ class Playback:
                     time.sleep(0.01)
                 self.finish_job()
             self.paused = True
+            settles = not self.application
+            if self.fault == "pause_unsettled":
+                settles = not settles
+            if not settles and self.launch.sinks == ["FAKE"]:
+                self.under_way = 3
             say("HSTREAM_PROCESS_PAUSE status=prepared generation=" + line.split()[1])
         elif line.startswith("@process-resume "):
             self.paused = False
+            self.under_way = 0
             say("HSTREAM_PROCESS_PAUSE status=resumed generation=" + line.split()[1])
         elif line.startswith("@set-preview-overlays "):
             _, generation, players, play, rink = line.split()
@@ -869,7 +878,10 @@ class Playback:
                     self.start_job()
                 time.sleep(0.005)
                 continue
-            if self.paused or time.monotonic() < self.first_frame_at():
+            if self.paused and self.under_way:
+                # A pair that was under way when the pause was acknowledged comes out.
+                self.under_way -= 1
+            elif self.paused or time.monotonic() < self.first_frame_at():
                 time.sleep(0.005)
                 continue
             say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (self.frames, self.pair * FRAME_NS))

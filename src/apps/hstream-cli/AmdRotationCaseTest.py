@@ -36,6 +36,8 @@ FAULTS = (
     ("seek_taken_pending", "turned", "one", ("stopped at step",), 3),
     ("pause_waits_for_mask", "turned", "launcher", ("The pause waited for the mask",), None),
     ("paused_takes_frame", "turned", "one", ("A paused output took a frame",), None),
+    # The launcher's pause settles: the pairs under way are no launcher's to say during a pause.
+    ("pause_unsettled", "turned", "launcher", ("A paused output took a frame",), None),
     ("corners_kept", "turned", "launcher", ("the corners of the output the run left stayed",), None),
     ("no_retired_mark", "turned", "one", ("The retired corners are not marked",), None),
     ("rotation_saved", "turned", "launcher", ("A live rotation was saved",), None),

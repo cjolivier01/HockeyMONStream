@@ -107,6 +107,11 @@ NOT_YET = "The AMD application does not yet support "
 #                  admits none, in the application's words, and says why on the standard error
 #   paused_epoch   an epoch during a pause of the process: the launcher refuses it by name; the application
 #                  takes it
+#   pause_settles  whether a pause is acknowledged once every pair the cameras gave has come out, as the
+#                  launcher's is, so that no pair of the changed output comes out before the resume; or at
+#                  once, with the pairs under way left in the graph, as the application's: behind a paused
+#                  output they wait, and where Program's picture has no output they come out, behind the
+#                  mask the stitcher's worker is making and never ahead of it
 #   stale_epoch    an epoch of an authorization that a newer one superseded: the launcher refuses it by name.
 #                  The application would set it, and its stitcher then drops every pair until a newer epoch
 #                  reaches it: that part of `refused` is not played by it
@@ -163,7 +168,7 @@ ANSWERS = {
         shared_graph="HSTREAM_HIGH_BIT_DEPTH mode=forced-on", admitted=True,
         ready="HSTREAM_AMD_PREPARATION state=ready", start_gate=True,
         seek_pending=(SEEK % ("failed", "rotation-pending"), None),
-        paused_epoch=("refused", "the stitched output is not turned while the run is paused"),
+        paused_epoch=("refused", "the stitched output is not turned while the run is paused"), pause_settles=True,
         stale_epoch="superseded", epoch_in_batch=("refused", "the last of its command"),
         failed_batch="runtime command failed: hmstitcher0 exposure",
         stop_in_mask="finishes", seek_after="passed", replay_turn="refuses", stale_record="plays",
@@ -182,7 +187,7 @@ ANSWERS = {
         shared_graph=None, admitted=False, ready=None, start_gate=False,
         seek_pending=(SEEK % ("rejected", "nonlocal-output-active"),
                       "A seek is not taken while the stitched output is being turned"),
-        paused_epoch=("taken", None), stale_epoch=None, epoch_in_batch=("taken", None),
+        paused_epoch=("taken", None), pause_settles=False, stale_epoch=None, epoch_in_batch=("taken", None),
         failed_batch="runtime command failed: ",
         stop_in_mask="ends", seek_after="taken", replay_turn="ends", stale_record="masks", another="configurator",
         state_kept=False,
@@ -440,6 +445,17 @@ class Run:
 
 # ---- The rotation during Play ----
 
+def during_a_pause(run, held):
+    """The pause's stretch of a run's text, from the pause's acknowledgment to the answer that ends it, in which
+    the rotation's mask was finished. A program whose pause settles takes no pair before the resume. One that
+    acknowledges at once has the pairs under way in its graph: they wait behind the mask the worker is making,
+    and come out behind it where Program's picture has no output."""
+    published = MASK_PUBLISHED.search(held)
+    assert published, ("The mask was not finished during the pause", held)
+    waited = held if run.answers["pause_settles"] else held[:published.start()]
+    assert "HSTREAM_AMD_FRAME " not in waited, ("A paused output took a frame", held)
+
+
 def turned(run):
     """A rotation is committed while the run plays, and the run answers while the mask is made: a seek, a
     property, a pause and an epoch during the pause."""
@@ -514,7 +530,7 @@ def turned(run):
     ended = EPOCH_REFUSED if paused == "refused" else "runtime property " + EPOCH
     start = text.index("HSTREAM_PROCESS_PAUSE status=prepared generation=3")
     held = text[start:text.index(ended, start)]
-    assert MASK_PUBLISHED.search(held) and "HSTREAM_AMD_FRAME " not in held, ("A paused output took a frame", held)
+    during_a_pause(run, held)
     assert game.rotation() == 5 and game.picture() != before, "The changed output's mask was not saved"
     assert not game.pending() and game.corners() is None, (
         "the corners of the output the run left stayed", game.pending(), game.corners())
@@ -1045,7 +1061,10 @@ def replayed(run):
         what, "the saved game is not as it was", game.saved()["rink"])
     written = changed(played, listed(game)) - {"config.yaml"}
     assert written <= plays, (what, "the game's saved state is not as it was", sorted(written - plays))
-    return dict(frames=frames(log), turn=answers["replay_turn"], plays=sorted(plays), written=sorted(written))
+    found = dict(frames=frames(log), turn=answers["replay_turn"], plays=sorted(plays), written=sorted(written))
+    if answers["replay_turn"] == "ends":
+        found["status"] = code
+    return found
 
 
 def dropped(run):
@@ -1573,8 +1592,7 @@ def captured(run, paused, to, name, picture):
     assert game.rotation() == to and not game.pending(), game.saved()["rink"]
     if paused:
         assert state["answered"] < 5, ("A capture asked of a paused run waited", state["answered"])
-        held = text[text.index(prepared_pause):text.index(answer)]
-        assert MASK_PUBLISHED.search(held) and "HSTREAM_AMD_FRAME " not in held, ("A paused output took a frame", held)
+        during_a_pause(run, text[text.index(prepared_pause):text.index(answer)])
     else:
         assert text.index(answer) < text.index(MASK_MADE), "The capture was answered after the mask"
     assert picture.is_file() and picture.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n", "The capture wrote no picture"
