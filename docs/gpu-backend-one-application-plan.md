@@ -20486,7 +20486,16 @@ the merge as at the master it holds. The build file is a file a CUDA build
 loads: the kinds of the CUDA configuration were checked on the x86-64 host
 at `969482e1e` and again at the merge, where the file holds both units'
 rules, with no problem (at the merge, of 1,570 rules a CUDA build has 1,309
-and leaves out 260 as AMD-only and one by a constraint of its own).
+and leaves out 260 as AMD-only and one by a constraint of its own). A second
+merge takes the master that holds [unit
+31d](#unit-31d-both-lifecycle-lists), which changes no source of a program:
+`AGENTS.md`'s paragraph met again and is master's with this unit's
+insertion, and the build file merged by itself. At that merge the launcher's
+ten files are again the same bytes as at the master it holds, the package's
+device-free tests pass by the build tool on the 780M's host (97 run and
+pass, 46 are NVIDIA's), and the kinds of both configurations have no problem
+(of 1,575 rules a CUDA build has 1,310 and leaves out 264 as AMD-only and
+one by a constraint of its own).
 
 **What no check holds.**
 
