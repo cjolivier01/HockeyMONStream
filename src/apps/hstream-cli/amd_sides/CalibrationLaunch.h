@@ -646,7 +646,7 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     without a camera planned over it. A replay is played on a game whose calibration is complete
 //     (RecordingLaunch.h). Over one that is still to be made the application ends the launch, in every
 //     pass, once it holds the game and its configurator has written (kReplayRefusalStatements), and the AMD
-//     launcher ends it before it reserves anything, in a sentence of its own. So the start-up says the
+//     launcher ends it before it reserves a calibration, in a sentence of its own. So the start-up says the
 //     application's sentence (kReplayNeedsCalibration) before the claim, with the game and why it would be
 //     calibrated. A game only the configurator finds stale meets the same sentence behind the claim. A
 //     selection that does not read is the playing line's to refuse, in the launcher's words.

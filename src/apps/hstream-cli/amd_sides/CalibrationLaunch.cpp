@@ -1103,7 +1103,7 @@ std::optional<std::string> CalibrationOfALaterPart(
     if (!line.calibration_only) {
       // A recording's replay on a launch of Program that calibrates: no part's to open. The application
       // refuses it once it holds the game and its configurator has written, and the AMD launcher before it
-      // reserves anything; said here first, in the application's sentence. What does not read is the
+      // reserves a calibration; said here first, in the application's sentence. What does not read is the
       // playing line's question's.
       const auto replay = hm::recording::ReadReplaySelection(launch.configuration.values);
       if (replay.ok() && replay->mode != hm::recording::ReplayMode::kOff)

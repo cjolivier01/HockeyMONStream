@@ -235,7 +235,7 @@
 //    picture, and no launch has reached Program's own outputs there (CalibrationLaunch.h,
 //    OutputsOnAGraphTheCalibrationKeeps); the AMD launcher calibrates such a line in passes and plays it. A
 //    recording's replay on a launch of Program that calibrates, in the application's own sentence: the
-//    application ends that launch once it holds the game, and the AMD launcher before it reserves anything,
+//    application ends that launch once it holds the game, and the AMD launcher before it reserves a calibration,
 //    so it is no part's to open. And a camera framed by the rink map on a launch that makes its alignment:
 //    the map is of the alignment the launch replaces (RinkFramingLaunch.h). The panorama's line under a
 //    manifest stays no line, and a managed run under the stitched monitor stays refused by name (item 10).
