@@ -133,15 +133,12 @@ std::optional<StitchPrecisionMode> ReadStitchPrecisionMode(const YAML::Node& val
   return std::nullopt;
 }
 
-std::optional<StitchPrecisionMode> ResolveStitchPrecisionMode(
+std::optional<ChosenStitchPrecision> ChooseStitchPrecision(
     const YAML::Node& document,
     const hm::config::LeafRanks& ranks) {
-  struct Candidate {
-    YAML::Node value;
-    int rank;
-    int priority;
-  };
-  std::optional<Candidate> selected;
+  std::optional<ChosenStitchPrecision> selected;
+  int selected_rank = 0;
+  int selected_priority = 0;
   for (const auto& [path, priority] :
        {std::pair<const char*, int>{kStitchPrecision, 2},
         std::pair<const char*, int>{kStitchPrecisionOfTheControls, 1}}) {
@@ -150,12 +147,22 @@ std::optional<StitchPrecisionMode> ResolveStitchPrecisionMode(
       continue;
     const auto found = ranks.find(path);
     const int rank = std::max(0, found == ranks.end() ? -1 : found->second);
-    if (!selected || rank > selected->rank || (rank == selected->rank && priority > selected->priority))
-      selected = Candidate{*value, rank, priority};
+    if (!selected || rank > selected_rank || (rank == selected_rank && priority > selected_priority)) {
+      selected = ChosenStitchPrecision{path, *value};
+      selected_rank = rank;
+      selected_priority = priority;
+    }
   }
-  if (!selected)
+  return selected;
+}
+
+std::optional<StitchPrecisionMode> ResolveStitchPrecisionMode(
+    const YAML::Node& document,
+    const hm::config::LeafRanks& ranks) {
+  const auto chosen = ChooseStitchPrecision(document, ranks);
+  if (!chosen)
     return StitchPrecisionMode::kAuto;
-  return ReadStitchPrecisionMode(selected->value);
+  return ReadStitchPrecisionMode(chosen->value);
 }
 
 bool LaunchMovesTheStitchPrecision(const ProgramLaunch& launch) {

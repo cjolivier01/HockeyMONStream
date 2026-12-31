@@ -27,41 +27,18 @@ constexpr char kStitchedArchive[] = "ENCODE_STITCHED_FILE";
 // The rank of the leaves a launch names itself, by its options and its overlay (hm::config::RecordLeafRanks).
 constexpr int kLaunchRank = 3;
 
-// The key the configurator takes the mode from and its value: of the stitcher's key and the controls' key,
-// each where it holds a value, the one of the higher rank, and the stitcher's own where the ranks are equal
-// (Configurator::configure_source_bit_depth; WindowLine.h, ResolveStitchPrecisionMode). Nothing where
-// neither holds one.
-std::optional<std::pair<std::string, YAML::Node>> Chosen(const hm::config::ProgramConfiguration& resolved) {
-  std::optional<std::pair<std::string, YAML::Node>> chosen;
-  int chosen_rank = 0;
-  int chosen_priority = 0;
-  for (const auto& [path, priority] :
-       {std::pair<const char*, int>{kStitchPrecision, 2},
-        std::pair<const char*, int>{kStitchPrecisionOfTheControls, 1}}) {
-    const auto value = get_node(resolved.values, path);
-    if (!value || !value->IsDefined() || value->IsNull())
-      continue;
-    const auto found = resolved.ranks.find(path);
-    const int rank = std::max(0, found == resolved.ranks.end() ? -1 : found->second);
-    if (!chosen || rank > chosen_rank || (rank == chosen_rank && priority > chosen_priority)) {
-      chosen = std::pair<std::string, YAML::Node>{path, *value};
-      chosen_rank = rank;
-      chosen_priority = priority;
-    }
-  }
-  return chosen;
-}
-
 // The mode, with the key it was taken from and the key's value, and the precision where the mode forces
-// one. No file is read. An error where the chosen key's value names no mode.
+// one. The key is the one the window's rule's selection takes (WindowLine.h, ChooseStitchPrecision): the
+// configurator's rule between its two keys is written once. No file is read. An error where the chosen key's
+// value names no mode.
 absl::StatusOr<LaunchPrecision> ModeOfTheLaunch(const hm::config::ProgramConfiguration& resolved) {
   LaunchPrecision precision;
-  if (const auto chosen = Chosen(resolved)) {
-    precision.key = chosen->first;
-    if (!chosen->second.IsScalar())
+  if (const auto chosen = ChooseStitchPrecision(resolved.values, resolved.ranks)) {
+    precision.key = chosen->key;
+    if (!chosen->value.IsScalar())
       return absl::InvalidArgumentError(precision.key + " must be auto or a boolean");
-    precision.value = chosen->second.Scalar();
-    const auto mode = ReadStitchPrecisionMode(chosen->second);
+    precision.value = chosen->value.Scalar();
+    const auto mode = ReadStitchPrecisionMode(chosen->value);
     if (!mode)
       return absl::InvalidArgumentError(precision.key + " must be auto, true, false, 1, or 0");
     precision.mode = *mode;

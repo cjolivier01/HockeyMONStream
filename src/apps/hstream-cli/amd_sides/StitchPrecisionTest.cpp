@@ -165,6 +165,38 @@ void TheMode(const Tree& tree) {
           precision->key == amd::kStitchPrecisionOfTheControls,
       "the controls' saved key forces the mode");
   Expect(agrees(), "the mode is the one unit 30h's reader gives, the controls' key");
+  // The two keys in one layer, the game's, with two modes: the stitcher's own is taken, as the configurator
+  // takes it (the tie is decided in one place, WindowLine.h's ChooseStitchPrecision, which this reader asks).
+  Save(tree, "", [](YAML::Node& settings) {
+    settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = false;
+    settings["hstream_ui"]["camera_controls"]["Use_10_Bit_Grading"] = 1;
+  });
+  precision = read();
+  Expect(
+      precision.ok() && precision->mode == amd::StitchPrecisionMode::kOff && precision->key == kPrecision &&
+          precision->value == "false",
+      "two keys of one layer, the stitcher's off and the controls' on: the stitcher's own, eight bits");
+  Expect(agrees(), "the mode is the one unit 30h's reader gives, two keys of one layer");
+  Save(tree, "", [](YAML::Node& settings) {
+    settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = true;
+    settings["hstream_ui"]["camera_controls"]["Use_10_Bit_Grading"] = 0;
+  });
+  precision = read();
+  Expect(
+      precision.ok() && precision->mode == amd::StitchPrecisionMode::kOn && precision->key == kPrecision,
+      "two keys of one layer, the stitcher's on and the controls' off: the stitcher's own, ten bits");
+  Expect(agrees(), "the mode is the one unit 30h's reader gives, two keys of one layer the other way");
+  // A key that holds nothing is no candidate beside the other.
+  Save(tree, "", [](YAML::Node& settings) {
+    settings["pipeline"]["hmstitcher"]["properties"]["high-bit-depth"] = YAML::Node(YAML::NodeType::Null);
+    settings["hstream_ui"]["camera_controls"]["Use_10_Bit_Grading"] = 0;
+  });
+  precision = read();
+  Expect(
+      precision.ok() && precision->mode == amd::StitchPrecisionMode::kOff &&
+          precision->key == amd::kStitchPrecisionOfTheControls,
+      "a stitcher's key that holds nothing beside the controls' key: the controls' key");
+  Expect(agrees(), "the mode is the one unit 30h's reader gives, a key that holds nothing");
   // The line's own word is above the game's.
   Save(tree, "", Box(false));
   precision = read({std::string(kPrecision) + "=1"});

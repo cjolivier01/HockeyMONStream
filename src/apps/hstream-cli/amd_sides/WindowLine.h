@@ -62,9 +62,20 @@ enum class StitchPrecisionMode { kAuto, kOn, kOff };
 // `0`. Nothing for any other value: the configurator ends the launch for it.
 std::optional<StitchPrecisionMode> ReadStitchPrecisionMode(const YAML::Node& value);
 
-// The mode a document gives with the ranks of its leaves, by the configurator's rule: of the stitcher's key
-// and the controls' key, each where it holds a value, the one of the higher rank, and the stitcher's own where
-// the ranks are equal; `auto` where neither holds one. Nothing where the chosen value names no mode.
+// The key a document takes the precision's mode from, with the ranks of its leaves, and that key's value, by
+// the configurator's rule: of the stitcher's key and the controls' key, each where it holds a value, the one
+// of the higher rank, and the stitcher's own where the ranks are equal. Nothing where neither holds one. It
+// is the one place this side writes that selection: every reader of the mode asks it (unit 30k).
+struct ChosenStitchPrecision {
+  std::string key;
+  YAML::Node value;
+};
+std::optional<ChosenStitchPrecision> ChooseStitchPrecision(
+    const YAML::Node& document,
+    const hm::config::LeafRanks& ranks);
+
+// The mode a document gives with the ranks of its leaves: the mode of the chosen key's value
+// (ChooseStitchPrecision); `auto` where neither key holds one. Nothing where the chosen value names no mode.
 std::optional<StitchPrecisionMode> ResolveStitchPrecisionMode(
     const YAML::Node& document,
     const hm::config::LeafRanks& ranks);
