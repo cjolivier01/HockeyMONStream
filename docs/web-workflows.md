@@ -229,7 +229,11 @@ again by `CreateEditedStitchingExperimentWorkspace` before saving. Reset uses th
 same input/frame compatibility checks as the desktop editor.
 
 The web server permits recovery only from an owned terminal run after cleanup
-has released it. It freezes the original settings, source order and upload IDs,
+has released it. Nothing in the page asks for it since
+https://github.com/cjolivier01/HockeyMONWeb/pull/360, which took out the
+picker of failed runs: a failed candidate's row is inspected and copied
+instead. The service keeps the operation whole. It freezes the original
+settings, source order and upload IDs,
 then verifies their digest again at staging. A cleaned failure is regenerated
 from those uploads; no deleted intermediate is assumed to remain available.
 The failed source stays failed. Recovery evidence and any subsequent read/inspect
@@ -273,8 +277,10 @@ decoding, inference or calibration. Browser artifact IDs replace native paths
 at the existing authenticated result boundary.
 
 The `experiment-optics-filtering-v1` capability is required by the web worker so
-an older adapter cannot silently discard those settings. The browser offers
-explicit source inheritance and displays the frozen settings for comparison.
+an older adapter cannot silently discard those settings. The browser offers no
+source to choose: a filter box nobody edited follows what the dialog works on,
+the recording's selected calibration or the current recordings, and the frozen
+settings are displayed for comparison.
 
 For `experiment-create`, the worker also supplies a top-level `authorized_media`
 array of absolute canonical upload paths. The native staged-workspace API
