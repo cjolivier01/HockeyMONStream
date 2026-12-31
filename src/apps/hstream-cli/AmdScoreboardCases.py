@@ -83,6 +83,9 @@ CASES = [
     "layout_panorama", "layout_panorama_preview", "layout_pause_page"]
 # The board's own camera: the cases of the unit that plays it by the one application.
 CAMERA_CASES = ["camera_drawn", "camera_read"]
+# What is played to be read, and holds a program to nothing but its end: where the line's own graph
+# calibrates, the graph that calibrates has the cropper.
+READ_CASES = ["own_graph"]
 
 # The desktop's channels of a Program launch and of a stitched playback, and a launch that plays no sound.
 WINDOWS = ["--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program"]
@@ -1533,6 +1536,66 @@ def after_calibration_case(context, name):
 
 
 # The sinks of each case of the layout's picture, and whether its line is the panorama's.
+def own_graph_case(context, name):
+    """The selector where the line's own graph calibrates, into the sink that discards: played to be read.
+
+    A calibration whose rink mask is of a selected time is made in passes of their own, which have no
+    cropper, and the Program that follows asks once (after_calibration). Every other calibration is made in
+    the graph the line asks for, and that graph has the cropper: the application makes it again once its
+    stitcher says the calibration complete, or keeps it. Two launches of a game of the two cameras alone
+    whose board is drawn and has no corners: a rink mask of the first frame, which the line's own graph
+    makes behind its solve; and a completion asked for (HSTREAM_CALIBRATION_PENDING=1) of the calibrated
+    game that launch left, with its corners taken away again.
+
+    Nothing is held but the end: no claim and no process left. What is returned is what each launch showed:
+    every page with the second it was announced at and what its draft and its Save answered, the
+    calibration's records, the two lines the application says where it makes a graph again, a selection
+    that is said cancelled, the first pair, the pairs, the status and the corners the game then has.
+    """
+    case = Case(context, name, bare=True)
+    first_frame = "--options=stitching.rink_mask_frame_time=auto"
+
+    def launch(what, chosen, env=None):
+        pages = []
+
+        def operator(process, found):
+            # The draft first, as the dialog asks it; then the corners.
+            entry = dict(address=found.group(0)[-12:])
+            pages.append(entry)
+            code, body = ask(found, "/initial")
+            entry["draft"] = code
+            code, body = ask(found, "/save", points=chosen)
+            entry["save"] = code
+            if code != 200:
+                entry["said"] = body[:200].decode(errors="replace")
+
+        run = case.launch(case.calibrating(first_frame), [(PAGE, operator)] * 4, env=env, runner=False)
+        case.ended(run, run.code)
+        announced = [round(at, 1) for at, line in run.log if PAGE(line)]
+        for entry, at in zip(pages, announced):
+            entry["at"] = at
+
+        def when(mark):
+            return [round(at, 1) for at, line in run.log if line.startswith(mark)]
+
+        frames = [at for at, line in run.log if line.startswith("HSTREAM_AMD_FRAME ")]
+        records = re.findall(r"^HSTREAM_CALIBRATION stage=(\S+) status=(\S+)", text_of(run), re.M)
+        return dict(
+            what=what, status=run.code, seconds=round(run.log[-1][0], 1) if run.log else 0, pages=pages,
+            announced=announced, restarted=when(RESTARTED), destroyed=when("Destroy pipeline"),
+            recreated=when("Recreate pipeline"), cancelled=when("Scoreboard selection cancelled"),
+            committed=when(COMMITTED), first_pair=round(frames[0], 1) if frames else None, pairs=len(frames),
+            records=[stage + "=" + status for stage, status in records if status != "progress"][-12:],
+            errors=[line.strip()[:200] for _, line in run.log if "ERROR" in line or line.startswith("hstream-cli")][:6],
+            corners=case.corners(), generation=(case.saved().get("rink") or {}).get("stitched_output_generation"))
+
+    shown = [launch("a mask of the first frame on a new game", SMALL)]
+    case.set_corners(None)
+    shown.append(launch("a completion asked of the calibrated game", SMALLER, {"HSTREAM_CALIBRATION_PENDING": "1"}))
+    case.close()
+    return dict(launches=shown)
+
+
 LAYOUTS = {"layout_discard": ("FAKE", False), "layout_preview": ("RENDER", False),
            "layout_preview_discard": ("RENDER,FAKE", False), "layout_archive": ("ENCODE_FILE", False),
            "layout_preview_archive": ("RENDER,ENCODE_FILE", False), "layout_panorama": ("FAKE", True),
@@ -1702,7 +1765,7 @@ def camera_read_case(context, name):
 
 def play_case(context, name):
     """One case, on a game of its own. Returns what it found."""
-    assert name in CASES + CAMERA_CASES, ("no such case", name)
+    assert name in CASES + CAMERA_CASES + READ_CASES, ("no such case", name)
     assert not (context.application and name in CAMERA_CASES), (
         name, "the board's own camera is refused by the one application on every line: the case is the unit's "
               "that plays that camera")
