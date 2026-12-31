@@ -53,7 +53,7 @@ import yaml
 
 from AmdLiveRotationTest import (
     CORNERS, EPOCH, MASK_MADE, MASK_PUBLISHED, RETIRED, Desk, Game, after_frames, frames, line_starting,
-    mask_published, masks_made, said, started_with)
+    mask_published, masks_made, said)
 from AmdOnePassCalibrationTest import launch as calibration_line, set_saved_scalar
 from AmdProgramLifecycleTest import clean_environment, dialogue
 from AmdSavedRotationTest import save_rotation
@@ -958,6 +958,37 @@ def seek_camera(run):
     if answers["seek_after"] == "taken":
         assert passed not in "".join(log), "The recording was passed over for the output the run is on"
     return dict(frames=frames(log), after=answers["seek_after"])
+
+
+def started_with(argument):
+    """The process this invocation started with `argument`, and the processes that one started. A process's
+    children are found by the parent each process names, the field behind the command's name in
+    `/proc/PID/stat`, in one reading of every process: a kernel can be built without the file that lists a
+    task's children, as the Jetson's is, and these cases' twin runs there."""
+    children = {}
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            # The command's name stands in brackets and may hold blanks and brackets: the fields behind its
+            # last closing bracket are the state and the parent.
+            fields = (entry / "stat").read_text().rpartition(") ")[2].split()
+            children.setdefault(int(fields[1]), []).append(int(entry.name))
+        except (OSError, ValueError, IndexError):  # A process that has ended.
+            pass
+
+    def arguments(pid):
+        try:
+            return Path("/proc/%d/cmdline" % pid).read_bytes().split(b"\0")
+        except OSError:
+            return []
+
+    runs = [pid for pid in children.get(os.getpid(), []) if argument.encode() in arguments(pid)]
+    assert len(runs) == 1, ("Not one run was started with " + argument, runs)
+    family = list(runs)
+    for pid in family:
+        family += children.get(pid, [])
+    return family
 
 
 def listed(game):
