@@ -824,9 +824,9 @@ std::optional<std::string> PipelineMadeAgainOnATimer(
 std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& launch);
 
 // Why a launch is not opened for the calibration the start-up sees it make, as the words of a refusal;
-// nothing where it is opened. A bullet that names a part (30c, 30d-b, 30g) is that later part's of the
-// plan's unit 30; what a saved frame plan and a manual set are refused for is no later part's, and a
-// bullet that is final says so:
+// nothing where it is opened. A bullet that names a part (30c, a later part of 30d, 30g) is that part's
+// of the plan's unit 30; what a saved frame plan and a manual set are refused for is no later part's,
+// and a bullet that is final says so:
 //   - a view edit that is not this launch's to play (unit 30g opens the one that is; ViewEditLaunch.h): a
 //     saved request on a line of another reference or on one that names the canvas width; a request that
 //     does not read, whose owner is not the launch's, whose settings the library would not frame, or one of
@@ -846,11 +846,11 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     and no launch of the one application has framed a view at another rotation than its saved output's;
 //   - a camera framed by the rink map behind a view framed again (final; RinkFramingLaunch.h): the reviewed
 //     map is of the view the launch replaces;
-//   - a scoreboard that would find no corners behind a view framed again (30d-b: the corners' page behind
-//     a calibration): a view framed again is a new stitched output, the commit of its passes retires the
-//     corners the game has saved, and the launch's cropper would ask for them at its first picture. Unit
-//     30d plays that behind a new alignment; behind a view edit no launch has. Asked last, behind the
-//     replay's question;
+//   - a scoreboard that would find no corners behind a view framed again (a later part of unit 30d's, the
+//     corners' page behind a calibration): a view framed again is a new stitched output, the commit of its
+//     passes retires the corners the game has saved, and the launch's cropper would ask for them at its
+//     first picture. Unit 30d plays that behind a new alignment; behind a view edit no launch has. Asked
+//     last, behind the replay's question;
 //   - saved maps that do not fit the launch's limits on a launch that makes its alignment again for another
 //     reason than a forced line's word: a pending calibration, a missing file, and a launch one of whose
 //     choices of the solve is not the layers' own, for which the configurator stages no view edit and the

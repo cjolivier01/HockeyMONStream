@@ -9388,6 +9388,33 @@ void TheViewFramedAgain(const fs::path& games) {
         "a view edit of an alignment solved from a frame plan the game does not keep");
     WriteFramedGame(game);
   }
+  // A BENCHMARK OF A GAME WHOSE LOWER LAYER NAMES A VIEW: the account's settings name a width that the saved
+  // maps' record does not, for which the configurator frames the alignment again. A benchmark plays a saved
+  // calibration and makes none: either benchmark's line is refused by the game's name, where the start-up
+  // before this unit saw a playback and the launch ended in the configurator.
+  {
+    const fs::path account = games.parent_path() / "home" / ".hstream" / "hstream.yaml";
+    fs::create_directories(account.parent_path());
+    std::ofstream(account) << "stitching: {max_output_width: 1536}\n";
+    const std::string limits =
+        "a view edit the configurator stages: the saved maps are of other limits than the launch's";
+    const std::vector<std::string> stitching = with(program, {"--benchmark-stitching-only", "-t=1"});
+    refused_for(
+        stitching,
+        "the stitching benchmark of a game that would be calibrated first: saved (" + limits +
+            "): the benchmark plays a saved calibration",
+        "the stitching benchmark of a game whose account names another width than its maps' record");
+    refused_for(
+        with(
+            {"p", "--benchmark-detection"},
+            {"-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--time-limit=86400"}),
+        "the detection benchmark of a game that would be calibrated first: saved (" + limits +
+            "): the benchmark plays a saved calibration",
+        "the detection benchmark of that game");
+    std::error_code gone;
+    fs::remove(account, gone);
+    opened(stitching, "the stitching benchmark of that game where no layer names a width");
+  }
   // A SAVED REQUEST the configurator staged from the line's width, as a stop inside its reframe leaves it:
   // pending from the stage that frames under the request's owner, the width in the game's own settings.
   // The same line is the request's own and is opened; a line that names another width is refused.
