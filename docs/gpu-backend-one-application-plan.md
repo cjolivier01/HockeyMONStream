@@ -24528,9 +24528,10 @@ of a seam's header or of a source that an NVIDIA build compiles. An NVIDIA
 build has seven targets that take a file the unit changes, Python tests of
 cases against their stand-ins, which run on either backend: a Python test's
 source is in no output a build hashes.
-x86-64 and the Jetson count by that sentence. Of the twenty files the unit
-changes against the master it holds, a CUDA rule names ten: the nine Python
-sources of the cases, their stand-ins and their twins
+x86-64 and the Jetson count by that sentence. The unit changes 22 files
+against the master it holds: twenty of the package, and `AGENTS.md` and this
+document, which no rule names. Of the twenty a CUDA rule names ten: the nine
+Python sources of the cases, their stand-ins and their twins
 (`AmdPauseCommandCases.py`, `AmdPauseCommandsStandIn.py`,
 `AmdPauseCommandsCaseTest.py`; `AmdPreviewCases.py`, `AmdPreviewStandIn.py`,
 `AmdPreviewCaseTest.py`; `AmdStitchedPreviewCases.py`,
@@ -24552,7 +24553,8 @@ from PLAYING as from READY, it lets go of every end it kept (`gstbin.c`,
 `gst_bin_change_state_func`: the lines 2860 to 2865 of GStreamer 1.24.2 and
 2858 to 2863 of 1.28.2, whose log line is `clearing EOS elements`). A sink
 that is at its end says its end again when it goes from PAUSED to PLAYING
-(`gstbasesink.c`, lines 5747 to 5754 of 1.24.2 and 5746 of 1.28.2), and the
+(`gstbasesink.c`, lines 5747 to 5754 of 1.24.2 and 5743 to 5750 of 1.28.2),
+and the
 bin looks at its sinks once more when it has said PLAYING. The two versions
 read the same in each of these places. So a pipeline that is paused and
 played behind its sinks' ends gets every end again, and says its own again.
@@ -24570,7 +24572,9 @@ pipeline's, did not come.
 The application's key `p` pauses its pipelines and `r` plays them. A run
 that plays to the recording's own end reads its keys until its pipeline's
 end has come; a bounded run does not: the application ends it itself once
-its pairs are delivered. In a launch of the application as master has it,
+its pairs are delivered. In a launch of the application as master has it
+(built at `66ee54b27`, a commit of unit 29b's that master holds and at which
+the seven files of the sinks' side are master's bytes),
 1.5 seconds before the recording's end with no bound, the key `p` sent when
 GStreamer's own log of `sink_bin` first says an end the bin was given, and
 `r` 0.4 seconds later (`logs/launch-ripper-k1-base-*`,
@@ -24626,7 +24630,7 @@ end comes again.
 | The run's end before the pipeline's | `end_out` is called before the last branch's end reaches GStreamer's bin | `amd_archive_sinks_test` |
 | The threads that finish an output | An output goes only once the thread that finishes it has left it | `amd_archive_sinks_test` |
 | The launch's own channel beside the sink that discards | The stitched monitor's and Program's preview, each through the launch's maker: the output held at the stream's end, the pipeline to PAUSED and back, the output let go: the pipeline's end comes, once, with the run's | `amd_archive_launch_test` (`TestAPauseBetweenTwoEndsUnderAWindow`) |
-| A channel's end said again | The row above | `amd_preview_channel_test` |
+| A channel's end said again | A channel at its end in a pipeline that waits and plays again says its end again, and the pipeline's end comes again | `amd_preview_channel_test` |
 | The mute at the audio's seam | `hmaudio_bin_set_render_muted` reaches the render sink's output in the sense it is asked in | `amd_playing_sides_test` |
 | An archive's flush | The file is flushed once through its open descriptor before the close; a flush that fails is data loss | `amd_archive_outputs_test`, with an `fsync` of the test's own in the C library's place |
 | The encoder's sizes | `hm::query_encoder_dimensions` asks the sizes of the codec's bit depth | `amd_encoder_limits_test` |
@@ -24689,11 +24693,12 @@ branches that end at once and a run without the bin's lines for keys that
 fell between no two ends, by the line that has to have them there; four
 archives that are whole in one moment are accepted.
 
-**The check.** The branch holds master by two merges, each of which git made
-by itself: of the master that has [unit
-29b](#unit-29b-stitched-playback-under-a-window) (`06b9a8769`), and of the
-master that has [unit 25d](#unit-25d-programs-size-on-every-canvas) as well
-(`ee0f57512`). The unit was checked once, at tree `047f91056c34`, from which
+**The check.** The branch holds master by three merges: of the master that
+has [unit 29b](#unit-29b-stitched-playback-under-a-window) (`06b9a8769`) and
+of the master that has [unit 25d](#unit-25d-programs-size-on-every-canvas)
+as well (`ee0f57512`), each of which git made by itself, and of the master
+that has [unit 30a](#unit-30a-calibration-the-stages) (`2cfaac31b`), where
+one file met. The unit was checked once, at tree `047f91056c34`, from which
 the first merge's tree differs in documents alone (`docs/amd-gpu.md` and
 this document, by `git diff --stat` of the two trees). ROCm builds the two
 programs and the package (`logs/build-ripper-r3.txt`,
@@ -24726,10 +24731,12 @@ Error` line (`logs/check-card-ripper-r3.txt`, `logs/rule-ripper-r3-*.log`,
 and the launcher's streaming program, at the tree the first merge took in
 but for documents (`1ff226359742`) and at the checked tree, in one root with
 no cache: of 10,067 outputs 10,028 are the same bytes and 39 differ, none is
-new and none is gone: the 39 are the sides' library, the objects of
-`ArchiveSinks.cpp` and `FakeSinks.cpp` in the sides' builds, the own objects
-of the seven tests the unit changes or whose stand-in output's header it
-changes, the one application's two programs and fifteen tests. The
+new and none is gone: the 39 are the sides' library (4 files), the objects
+of `ArchiveSinks.cpp` and `FakeSinks.cpp` in the sides' builds (8), the own
+objects of the seven tests the unit changes or whose stand-in output's
+header it changes (7), the dependency files of the three tests that gained
+an include (3), and the one application's two programs and fifteen tests
+(17). The
 launcher's two programs and the eight objects of its own sources are the
 same bytes, and the 2,364 compile command lines are identical
 (`logs/shacmp-ripper-rocm-u29b-r3-r3.txt`,
@@ -24762,6 +24769,41 @@ launches, none failed (`logs/tests-ripper-m3-pA.log`,
 bytes it was at the checked tree and the one application's is new
 (`hstream-cli` and `hstream-cli-one` by hash, in the last line of each
 build's log).
+
+The third merge brings unit 30a's files and one change of the owner's to the
+documents and a script
+(https://github.com/cjolivier01/HockeyMONStream/pull/816): 41 files. One
+met, `AGENTS.md`, in two paragraphs: each keeps master's text with this
+unit's edits. Of this unit's other files it changes two, in places of their
+own: `PlayingSidesTest.cpp` and the package's build file. It changes no file
+of the sinks' bin (`ArchiveSinks.cpp` and its header, `ArchiveLaunch.cpp`,
+`ArchiveOutputs.cpp`, `FakeSinks.cpp`, `PreviewChannel.cpp`), of this unit's
+cases or their stand-ins, of the launcher's own sources, of a library or of
+a plugin. The card's runs and the pair by hash were not made again at it.
+
+Behind that merge stands one commit of the review's round (`60a96acd7`): the
+three stand-ins, rows and words of two tests, and comment lines of
+`ArchiveSinks.h` and of the tests' stand-in output. Each stand-in now writes
+GStreamer's line of a bin that lets go of its ends behind its own end, which
+every real launch's log has: the case reads whether its keys fell between
+two ends from the bin's lines, and without that line no twin showed it a log
+shaped as a real one. The header is a program's source and changes in the
+lines its paragraph had: the two programs are the same bytes at the merge
+and at the commit (`hstream-cli` and `hstream-cli-one` by sha256, each built
+at both in one root: `logs/k-rocky.txt`). At the commit, once, on the host
+whose GStreamer is 1.28.2: the five C++ rules its sources are in pass, by
+their checks `amd_archive_sinks_test` 1,364, `amd_archive_launch_test` 522,
+`amd_playing_sides_test` 4,620, `amd_preview_channel_test` 840 and
+`amd_preview_branch_test` 74 (`logs/tests-rocky-k1-own.log`), and the three
+twins play their cases with no failed expectation: the pause's 112, the
+preview's 138 and the stitched preview's 119
+(`logs/tests-rocky-k1-twins.log`). With the case's reading edited to take a
+forgetting behind the bin's own end for one between two ends, each twin
+fails at its row of branches that end at once: the pause's was tried in the
+review, and the preview's and the stitched preview's each play their cases
+with that one expectation failed (`logs/twin-ripper-k1-p07-AmdPreview.log`,
+`logs/twin-ripper-k1-p07-AmdStitchedPreview.log`; a copy of the Python
+files, in a container that reaches no GPU).
 
 Before the first merge the unit's case was played by hand on both Radeons,
 at `8b5a6bb7a` (the unit's code with unit 29b's branch): the case of the
@@ -24803,9 +24845,9 @@ out behind the pipeline's (`h001`), the outputs let go before the threads
 are joined (`h040`), a file closed without its flush (`h106`), the encoder's
 sizes for the other bit depth (`h302`), the mute turned round (`h708`).
 Eight still pass: six change no answer (`h005`: the same answer on every way
-down; `h037`: the same end state; `h039`: not reachable; `h208`: a resume
-asked once more without harm; `h303`: the same value; `h423`: the two do not
-meet), and two are held on a device alone, `h301` by every preview case with
+down; `h037`: the same end state; `h039`: not reachable; `h208`: the same
+value; `h303`: the two do not meet; `h423`: a resume asked once more without
+harm), and two are held on a device alone, `h301` by every preview case with
 sound and `h308` by every case with the stitched archive.
 
 **What no check holds.**
@@ -24820,14 +24862,42 @@ sound and `h308` by every case with the stitched archive.
 - *The Radeon 780M by the build tool.* The pause's set by the build tool was
   played on the Radeon RX 9060 XT alone; on the Radeon 780M the unit's case
   was played by hand, by both programs (above).
-- *The card and the pair at the second merge.* Not made again: by the
-  sentence above.
+- *The card and the pair at the second and third merges and at the round's
+  commit.* Not made again: by the sentences above.
 - *The preview's, the stitched preview's and the seek's case sets.* Not
   played at a merge; the unit's own case of the first two was played by hand
   (above). The unit changes what the sinks' bin does with an end that a
   branch says a second time; a branch's first end is kept back, finished and
   handed on as before.
+- *What else was not run.* The other case sets of the units under this one
+  (Program into the sink that discards, the stitched playback, the four sets
+  of the recordings, the clip's lengths, the managed telemetry, the
+  preview's capture, the decode benchmark by the one application), the six
+  other manual hardware tests that link the sides' library, the kinds, and
+  the ROCm set by test id: the check was cut to what the change can change.
 - *`h301` and `h308`*, the two single edits a device alone holds (above).
+- *GStreamer 1.28 under the rows.* The package's device-free set and every
+  single edit ran on GStreamer 1.24.2. On 1.28.2 there are its sources, read
+  line for line beside 1.24.2's (above), the launches by hand on the Radeon
+  780M, whose host has it, and the five C++ rules and three twins of the
+  round's commit (above); the other rules of the set have not run on it.
+- *A finished branch's first end as handed on.* No row holds that the first
+  end of a branch whose output was finished counts as handed on before it
+  goes on. *The flag `handing`* is held by rows for the last branch alone,
+  which is where the header's promise needs it.
+- *A line played again.* Nothing in a twin holds that a line is played again
+  where its keys came too late: in every accepted row the stand-in has its
+  keys between two ends in its first launch. On a device a second launch was
+  played once (the preview's line on the Radeon RX 9060 XT, by hand).
+- *The twins' fault rows.* The pause's twin has a fault row for each thing
+  the new case holds. The preview's and the stitched preview's have the
+  three that are of the bin (`end_lost`, `ends_at_once`, `no_bin_lines`) and
+  one of their own each; "no key was refused" and "every pair to the
+  recording's end" of both, and "the window drew and was never cleared" of
+  the preview's, have none.
+- *The status of a run that lost its end.* A stand-in whose bin lost an end
+  ends with status 255 where it writes an archive, and the application's
+  status there is 13; no row reads the status.
 
 **Not done here.** The two queues of the sinks' bin, behind which a launch
 with one output hands its picture over ([unit
