@@ -21,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import shutil
 import sys
 import tempfile
 
@@ -28,6 +29,10 @@ RATE = Fraction(60000, 1001)
 # The stand-in's recording, and its clock: a pair every 2 ms.
 RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pairs": 2400, "pace": 0.002}
 START = "3"
+# What the stand-in's pictures measure at the worst one, in dB, where two of its archives differ in the panel of
+# the rink map alone: the two readings of the real pair (MAP_FLOOR of AmdJobCases.py). Panels at one place whose
+# last lines say other words; and a panel that one archive has and the other has not, or has elsewhere.
+PANELS_WORDS_DB, PANEL_DB = 41.2, 24.2
 
 
 def cases():
@@ -54,9 +59,11 @@ def archive(path, frames):
     assert told["frames"] == frames and not told["partial"], ("the archive's pictures", str(path), told, frames)
 
 
-def compare(one, other, kinds):
+def compare(one, other, kinds, floor=None):
     """Why the stand-in's archives in two directories are not the same, or nothing: each directory holds one
-    of each kind that is named and no other, a text of what it holds."""
+    of each kind that is named and no other, a text of what it holds. With `floor`, in dB, two archives that
+    differ in the panel of the rink map alone are measured instead, and differ where the measure is under it;
+    whatever else two archives differ in is a difference with a floor as without one."""
     names = {"program": "program_8k_output", "program-4k": "program_4k_output",
              "program-mobile": "program_mobile_output", "stitched": "stitched_output"}
     differences = []
@@ -69,8 +76,15 @@ def compare(one, other, kinds):
             named = [path for path in found if names[kind] in path.name]
             assert len(named) == 1, ("the archives to compare", [path.name for path in found], kind)
             texts.append(json.loads(named[0].read_text()))
-        differences += [kind + "'s " + key for key in sorted(set(texts[0]) | set(texts[1]))
-                        if texts[0].get(key) != texts[1].get(key)]
+        keys = [key for key in sorted(set(texts[0]) | set(texts[1])) if texts[0].get(key) != texts[1].get(key)]
+        if floor is not None and keys == ["rink_map"]:
+            panels = [told["rink_map"] for told in texts]
+            measure = PANELS_WORDS_DB if all(panels) and panels[0]["place"] == panels[1]["place"] else PANEL_DB
+            if measure < floor:
+                differences.append("%s's pictures measure %.1f dB at the worst one, under the %s dB asked"
+                                   % (kind, measure, floor))
+        else:
+            differences += [kind + "'s " + key for key in keys]
     if not differences:
         return None
     return "the stand-in's archives differ: " + ", ".join(differences)
@@ -120,6 +134,7 @@ def main(arguments):
             "      - --start-time=00:00:01\n    capture_telemetry: true\n"
             "  stitching_calibration:\n    status: complete\n    rink_mask_status: complete\n"
             "rink:\n  mask_frame:\n    selection: -00:00:01\n"
+            "  scoreboard:\n    perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]\n"
             "playback:\n  start_seconds: 1\n")
         for name in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1", ".manifest.lock",
                      ".hstream-config.lock", ".game-operation.lock", ".hstream-rink.lock", ".hstream-stitch.lock"):
@@ -174,7 +189,7 @@ def main(arguments):
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
             accepted(case, True, "the one application held to the launcher", launcher=True)
-        expect(len(module.CASES) == 12, "twelve cases")
+        expect(len(module.CASES) == 15, "fifteen cases")
 
         both = (False, True)
         status, claim, process = ("the finalizer's status",), ("claimed",), ("a process is left",)
@@ -190,6 +205,7 @@ def main(arguments):
                 ("incomplete_recording", "second_run", both, ("the published recording is not closed complete",)),
                 ("fewer_samples", "archives", both, ("the samples",)),
                 ("fewer_samples", "bare", both, ("the archive's pictures",)),
+                ("stops_short", "bare", both, ("the pairs to the recording's end",)),
                 ("artifact", "moved", both, ("an artifact of the calibration changed",)),
                 ("stranger", "label", both, ("changed in the game",)),
                 # The launcher's answer to the job's flag.
@@ -226,6 +242,23 @@ def main(arguments):
                 ("archive_short", "stitched_only", (True,), ("the archive's pictures",)),
                 ("records_anyway", "stitched_only", (True,), ("the receipt's kind",)),
                 ("claim_left", "stitched_only", (True,), claim),
+                # The same job with the game's rink map on its archive: the launcher's two refusals, and a
+                # map the application says it cannot load.
+                ("launcher_plays_the_job", "stitched_map", (False,), ("the program's words",)),
+                ("launcher_plays_the_panorama", "stitched_map", (False,), status),
+                ("refuses_the_stitched_job", "stitched_map", (True,), status),
+                ("map_unavailable", "stitched_map", (True,), ("the job says that its rink map is unavailable",)),
+                # A game whose scoreboard is in use. Drawn at saved corners: the launcher's answer to the flag.
+                # Read with a layout: the readings' timeline, which the application keeps and its run
+                # publishes, and the launcher does not and says so.
+                ("launcher_plays_the_job", "board_drawn", (False,), status),
+                ("launcher_keeps_timeline", "board_read", (False,), ("what was published",)),
+                ("launcher_silent_on_timeline", "board_read", (False,),
+                 ("the launcher's words for the readings' timeline",)),
+                ("no_timeline", "board_read", (True,), ("what was published",)),
+                ("timeline_other_lines", "board_read", (True,),
+                 ("the timeline's lines are not the run's reading records",)),
+                ("timeline_no_first_line", "board_read", (True,), ("the timeline's first line",)),
                 # A job that is stopped: each program's own answer.
                 ("launcher_completes", "terminated", (False,), ("the working archive",)),
                 ("cancel_keeps_claim", "terminated", (False,), ("the game's claim",)),
@@ -242,7 +275,7 @@ def main(arguments):
                 ("number_off", "second_run", both, ("the published names",)),
                 ("label_missing", "label", both, ("the published names",)),
                 ("no_sidecar", "archives", both, ("what was published",)),
-                ("sidecar_kind", "capture_off", both, ("capture_off",)),
+                ("sidecar_kind", "capture_off", both, ("the sidecar's game and kind",)),
                 ("publishes_nothing", "moved", both, ("what was published",)),
                 ("receipt_state", "bare", both, ("the receipt's state",)),
                 ("receipt_not_required", "label", both, ("the receipt's kind",)),
@@ -274,6 +307,30 @@ def main(arguments):
         refused("other_pictures", "stitched_only", True,
                 "the job's archive is not the stitched archive of Program's line", launcher=True)
         refused(None, "stitched_only", True, "the archive's pictures", launcher=True, launcher_fault="archive_short")
+        # The stitched-only job with the rink map on, whose pictures are held to a floor and not to being the
+        # launcher's: a job that says its map is unavailable; an archive without the map's panel, whichever
+        # of the two programs leaves it out, and one with the panel elsewhere, whose pictures are under the
+        # floor; and what a floor of the pictures does not excuse, the time of a picture.
+        within = ("the job's archive with the rink map is not within the floor of the stitched archive of Program's "
+                  "line")
+        refused("map_unavailable", "stitched_map", True, "the job says that its rink map is unavailable",
+                launcher=True)
+        refused("draws_no_map", "stitched_map", True, within, "24.2 dB", launcher=True)
+        refused(None, "stitched_map", True, within, "24.2 dB", launcher=True, launcher_fault="draws_no_map")
+        refused("map_elsewhere", "stitched_map", True, within, "24.2 dB", launcher=True)
+        refused("other_pictures", "stitched_map", True, within, "first_ns", launcher=True)
+        # A scoreboard in use, beside the launcher: an archive without the board, whichever program leaves it
+        # out; readings that are not the launcher's; and a launcher that keeps a timeline.
+        controls = "the job's archives are not the launcher's control's"
+        refused("draws_no_board", "board_drawn", True, controls, "board", launcher=True)
+        refused(None, "board_drawn", True, controls, "board", launcher=True, launcher_fault="draws_no_board")
+        refused("draws_no_board", "board_read", True, controls, "board", launcher=True)
+        refused("other_readings", "board_read", True, "the job's reading records are not the launcher's control's",
+                launcher=True)
+        refused(None, "board_read", True, "what was published", launcher=True,
+                launcher_fault="launcher_keeps_timeline")
+        refused(None, "board_read", True, "the launcher's words for the readings' timeline", launcher=True,
+                launcher_fault="launcher_silent_on_timeline")
 
         try:
             module.play_case(module.Context("/no/such/program", False, "twin", START, scratch / "none", rate=RATE),
@@ -282,6 +339,25 @@ def main(arguments):
             expect("no such case" in str(error), "a case that is none is refused by name: " + str(error))
         else:
             expect(False, "a case that is none is refused")
+        # A game whose scoreboard is not switched off is none the cases play: a case says so by its own line,
+        # before it exports anything.
+        board = scratch / "games" / "board"
+        shutil.copytree(scratch / "games" / "twin", board, symlinks=True)
+        settings = board / "_hockeymon" / "config.yaml"
+        settings.write_text(settings.read_text().replace(
+            "[[0, 0], [0, 0], [0, 0], [0, 0]]", "[[10, 10], [90, 10], [90, 50], [10, 50]]"))
+        try:
+            module.play_case(
+                module.Context(program(programs, "board", True), True, "board", START, scratch / "run-board",
+                               exporter=exporter, rate=RATE, patience=60, archive=archive, compare=compare,
+                               recording=recording, end=end,
+                               finalizer=program(programs, "board-finalizer", True, None, "--finalize")),
+                "bare")
+        except AssertionError as error:
+            expect("the cases' game switches its scoreboard off" in str(error),
+                   "a game whose scoreboard is in use is refused by the case's own line: " + str(error)[:300])
+        else:
+            expect(False, "a game whose scoreboard is in use is refused by the cases")
         print("%d cases played" % count[0], flush=True)
 
     if failures:

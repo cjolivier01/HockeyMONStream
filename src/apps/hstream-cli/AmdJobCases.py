@@ -6,9 +6,10 @@ launcher and for the one application.
 
 CLI is the program under test: the AMD launcher (`hstream-cli` of a ROCm build), asked for the shared graph by
 HSTREAM_AMD_PROGRAM_RUNNER as the other case sets ask it, or, with `--one`, the one application
-(`hstream-cli-one`), which is asked nothing. `--exporter=PATH` is `hstream-job`: every case exports its script
-with it, naming CLI as the script's runner and `--finalizer=PATH`, `hstream-finalize`, as its finalizer, and
-runs the script as it was written. Nothing here writes a job's line: the exporter does.
+(`hstream-cli-one`), which is asked nothing. `--exporter=PATH` is `hstream-job`: every case but `direct`
+exports its script with it, naming CLI as the script's runner and `--finalizer=PATH`, `hstream-finalize`, as its
+finalizer, and runs the script as it was written. `direct` writes the line the exporter writes for its recipe
+itself, and starts it with no finalizer.
 
 A job's line holds the job's flag, `--encode-job`. The AMD launcher has no word for it and refuses it, with its
 status through the finalizer and nothing published; the one application plays the job. So each case that
@@ -52,6 +53,16 @@ The cases:
                 application publishes the archive and no recording, and the archive has to be the stitched
                 archive of Program's line: the launcher's managed run of the same recipe into the 4K copy and
                 the stitched archive
+  stitched_map  the stitched-only job with the game's rink map on its archive (`output.rink-map`). The job
+                says of no map that it is unavailable, and its archive is held to the stitched archive of
+                Program's line with the map on by every rule of the comparer but one: the two panels end in
+                other words (MAP_FLOOR says why), so the pictures are held to a floor, not to being the same
+  board_drawn   a game whose scoreboard is drawn at saved corners (BOARD_CORNERS): the 4K copy, with the board
+                in its picture
+  board_read    the same game with a reading layout in use (BOARD_LAYOUT): the board drawn and read. The one
+                application keeps the readings' timeline and its run publishes it, one file more: a header and
+                the run's reading records, line for line. The launcher keeps none and says so (ANSWERS), and
+                the two programs' reading records are the same lines
   direct        the job's line started without the finalizer, which names no manifest
   watch         a job exported with a browser's watch (`--watch-program`)
   prompts       a job exported with its calibration's prompts kept (`--calibration-prompts`), under the
@@ -61,11 +72,13 @@ The last three the one application refuses at its start-up, before the game is c
 and one line that names what it is; the launcher refuses the flag in each.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
-under HM_GAME_DIR, ffprobe and ffmpeg, and PyYAML. Every case plays a private copy of the game: the recordings
-as links, the saved state copied, and the copy's own job written into its settings; a job publishes into that
-copy. Every script is run with an output root, a user configuration and a model cache of the case's own
-(HSTREAM_AMD_TEST_MODEL_CACHE where that is set, so that a second run compiles nothing), and with a proxy that
-is not there. With HSTREAM_AMD_TEST_LOGS, a directory, what each run printed is kept there.
+under HM_GAME_DIR whose settings switch its scoreboard off (the four zeros at its saved corners, which every
+case holds its copy to: a job is played of a game that plays with its board off), ffprobe and ffmpeg, and
+PyYAML. Every case plays a private copy of the game: the recordings as links, the saved state copied, and the
+copy's own job written into its settings; a job publishes into that copy. Every script is run with an output
+root, a user configuration and a model cache of the case's own (HSTREAM_AMD_TEST_MODEL_CACHE where that is set,
+so that a second run compiles nothing), and with a proxy that is not there. With HSTREAM_AMD_TEST_LOGS, a
+directory, what each run printed is kept there.
 
 amd_job_case_test plays every case against a stand-in program and finalizer (AmdJobStandIn.py), with the real
 exporter: no GPU.
@@ -104,7 +117,7 @@ def lifecycle():
 lifecycle.module = None
 
 CASES = ["bare", "archives", "capture_off", "label", "second_run", "moved", "interrupted", "terminated",
-         "stitched_only", "direct", "watch", "prompts"]
+         "stitched_only", "stitched_map", "board_drawn", "board_read", "direct", "watch", "prompts"]
 
 # The job's flag, and the one line the exporter writes it on: the control is the script without that line.
 FLAG = "--encode-job"
@@ -124,17 +137,21 @@ LOG_LINE = "Encoding job; log: "
 #   stitched_only the control of the stitched-only job, the panorama's line into the stitched archive with no
 #                 flag: the launcher's parser takes no archive on that line; the application is not asked (None):
 #                 its own parser reads the line, and no case plays it
+#   timeline      a run that reads a scoreboard and writes an archive: the application keeps the readings'
+#                 timeline, which its run publishes; the launcher keeps none, and says so in these words
 ANSWERS = {
     "launcher": dict(
         job=dict(code=1, words="Unknown option --encode-job"),
         interrupted=dict(claimed=False),
         terminated=dict(claimed=False, archive=False),
-        stitched_only=dict(code=1, words="Stitched calibration playback supports the RENDER and FAKE sinks")),
+        stitched_only=dict(code=1, words="Stitched calibration playback supports the RENDER and FAKE sinks"),
+        timeline=dict(kept=False, words="the AMD launcher keeps no scoreboard timeline: the run publishes none")),
     "one": dict(
         job=None,
         interrupted=dict(claimed=False),
         terminated=dict(claimed=True, archive=True),
-        stitched_only=None),
+        stitched_only=None,
+        timeline=dict(kept=True, words=None)),
 }
 # The one application's refusals of a job's line, each the whole of what it says: its start-up's sentence
 # around these words (amd_sides/JobLaunch.h, amd_sides/CalibrationLaunch.h). `{}` is the game.
@@ -163,6 +180,35 @@ PUBLICATION_LOCK = ".hm-output-publication.lock"
 # its own way, so the Program archive and the 4K copy are written at the launcher's own key, which both honour
 # and the case's user configuration names, and the stitched archive at its sink's own, which the recipe names.
 PROGRAM_KBPS, STITCHED_BPS = 30000, 60000000
+# The game's rink map on a job's archives: the words a recipe turns it on with, and the record a program says
+# where the map cannot be loaded (amd_sides/ArchiveRinkMap.h), up to its reason.
+MAP_WORDS = ["--options=output.rink-map.enable=true", "--options=output.rink-map.size=compact",
+             "--options=output.rink-map.position=upper-right"]
+MAP_UNAVAILABLE = "HSTREAM_OUTPUT_RINK_MAP status=unavailable"
+# A scoreboard in use, as the comparison of an archive's line with the launcher's gave a copy of the reference
+# game one (docs/gpu-backend-one-application-plan.md, unit 26): four saved corners, which are no board's there,
+# so every field of a reading is nothing; and, for a board that is read, the bundled layout of this name, with
+# the readings printed, so that a run's records can be held to its timeline, and the timeline kept.
+BOARD_CORNERS = [[4800, 1400], [5400, 1400], [5400, 1700], [4800, 1700]]
+BOARD_LAYOUT = ["--options=rink.scoreboard.readings.layout=vallco", "--options=rink.scoreboard.readings.log=true",
+                "--options=rink.scoreboard.readings.record=true"]
+# A reading as a program prints it, and what a timeline's first line says of itself.
+READING = "HSTREAM_SCOREBOARD_READING "
+TIMELINE = "hstream-scoreboard-timeline-v1"
+# The floor the pictures of the stitched-only job's archive with the rink map are held to, against the stitched
+# archive of Program's line with it: the PSNR every picture has to reach, in dB.
+#
+# The two archives are not the same picture, and the difference is the shared application's own. A map's panel
+# ends in a line of words (draw_display/RinkMiniMap.cpp): a frame that carries no snapshot of its players says
+# `WAITING FOR TRACKS`, and one whose snapshot holds no player says `NO TRACKS - TEAMS UNKNOWN`. The stitched
+# archive of Program's line is taken before tracking, so its frames carry no snapshot. On the panorama's line
+# the application's own install of the map's players (OutputRinkMap.cpp, InstallOutputRinkMap) finds neither a
+# play tracker nor a tracker and gives every panorama a snapshot of no player at the stitcher, on either
+# backend. The launcher plays no stitched-only job, so there is no archive of its own to hold this one to.
+#
+# The floor is a bound between two readings of that pair on a Radeon: 41.2 dB at the worst picture with both
+# panels drawn, and 24.2 dB where the job's archive has no panel.
+MAP_FLOOR = 35
 # How long a case's job plays, in seconds: a recipe's limit; what a bare job plays before the recording's end;
 # and the limit of a job that is stopped, with the pairs it has played when it is.
 PLAYED, BARE, STOPPED, STOPPED_AFTER = Fraction(1), Decimal("1.5"), Fraction(20), 20
@@ -295,12 +341,15 @@ def recorded(database):
     return game, completed, outcome, samples
 
 
-def archives_differ(context, one, other, kinds):
+def archives_differ(context, one, other, kinds, floor=None):
     """Why the archives two directories hold of these kinds are not the same, or nothing: the archive comparer's
-    own account (amd_sides/ArchivePairs.py), which has no tolerance."""
+    own account (amd_sides/ArchivePairs.py), which has no tolerance of its own. With `floor`, in dB, pictures
+    that do not decode to the same picture are held to that PSNR, each of them (the comparer's
+    `--pictures-at-least`); every other rule of the comparer stays what it is."""
     assert context.probe, "the archives' comparison needs the clip probe: --probe=PATH"
     comparer = Path(__file__).with_name("amd_sides") / "ArchivePairs.py"
-    done = subprocess.run([sys.executable, "-B", str(comparer), "--probe", context.probe, "--kinds", kinds,
+    asked = ["--pictures-at-least", str(floor)] if floor is not None else []
+    done = subprocess.run([sys.executable, "-B", str(comparer), "--probe", context.probe, "--kinds", kinds, *asked,
                            str(one), str(other)], capture_output=True, text=True, timeout=1800)
     logs = os.environ.get("HSTREAM_AMD_TEST_LOGS")
     if logs:
@@ -330,8 +379,10 @@ class Context:
         self.patience = patience
         # An archive holds this many pictures, and is whole: the harness's own reading of a published clip.
         self.archive = archive or (lambda path, frames: harness.verify_clip(path, frames, remuxed=True))
-        # Why two programs' archives of these kinds are not the same, or nothing.
-        self.compare = compare or (lambda one, other, kinds: archives_differ(self, one, other, kinds))
+        # Why two programs' archives of these kinds are not the same, or nothing; with a floor, in dB, for
+        # pictures that are not the same picture.
+        self.compare = compare or (
+            lambda one, other, kinds, floor=None: archives_differ(self, one, other, kinds, floor))
         self.recording = recording or recorded
         self.end = end or recording_end
         # Whether the programs compile a detector, which two programs that are compared are given one of (a
@@ -442,6 +493,9 @@ class Case:
         self.settings.write_text(json.dumps(dict(schema=1, source_path="", values=dict(runtime=dict(amd=dict(
             model_cache=dict(directory=str(context.cache)), output=dict(bitrate_kbps=PROGRAM_KBPS)))))) + "\n")
         self.work = self.directory / "work"
+        # The game plays with its scoreboard switched off: the four zeros at its saved corners.
+        corners = harness.scoreboard_corners(self.config)
+        assert corners == [[0, 0]] * 4, (name, "the cases' game switches its scoreboard off", corners)
         self.before = harness.saved_state(self.root, context.game)
         self.kept = 0
         # What the case's runs leave in the game's state beside what a playback writes.
@@ -455,6 +509,16 @@ class Case:
         assert same_job == job and same == rest and Decimal(str(start)) == Decimal(str(seconds)), (
             self.name, "the copy's start was not written as meant", start, seconds)
         self.before = lifecycle().saved_state(self.root, self.context.game)
+
+    def board(self, corners):
+        """Makes the copy a game whose scoreboard is in use: these corners saved, and nothing else of it. The
+        harness writes the key's own lines alone and reads the corners back."""
+        harness = lifecycle()
+        job, start, _ = saved_job(self.config)
+        harness.write_scoreboard_corners(self.config, corners)
+        same_job, same_start, _ = saved_job(self.config)
+        assert (job, start) == (same_job, same_start), (self.name, "the copy's corners were not written as meant")
+        self.before = harness.saved_state(self.root, self.context.game)
 
     def environment(self, application, games=None, more=None):
         """The environment a script, or a program's own line, is run in. `games` is the games' root, where the
@@ -551,15 +615,27 @@ def program_lines(ran):
     return [line.strip() for line in ran.printed[:ran.printed.rfind("\n") + 1].splitlines()]
 
 
+def readings(ran):
+    """The scoreboard's readings a run's program printed, each as the text behind the record's name."""
+    return [line[len(READING):] for line in program_lines(ran) if line.startswith(READING)]
+
+
+def keeps_timeline(application, reads):
+    """Whether a run that reads a scoreboard publishes the readings' timeline, by the program that plays it."""
+    return reads and ANSWERS["one" if application else "launcher"]["timeline"]["kept"]
+
+
 def model_keys(ran):
     """The keys a run's program asked its model cache for, with what the cache answered each."""
     found = [lifecycle().MODEL_CACHE_LINE.match(line) for line in program_lines(ran)]
     return [(match.group(1), match.group(2)) for match in found if match]
 
 
-def published(case, ran, kinds, capture, what, label=None, frames=None):
+def published(case, ran, kinds, capture, what, label=None, frames=None, timeline=False):
     """What a run that publishes is held to. Returns what it published, by kind (a sidecar under its
-    archive's kind and `sidecar`), its number and how many pictures each archive holds."""
+    archive's kind and `sidecar`), its number and how many pictures each archive holds. With `timeline` the
+    run keeps its scoreboard's readings and publishes their timeline, one file more: a first line that names
+    the game, and the run's reading records, line for line."""
     context, name = case.context, case.name + what
     text = text_of(ran)
     try:
@@ -575,7 +651,7 @@ def published(case, ran, kinds, capture, what, label=None, frames=None):
         # What the receipt lists: each archive with its sidecar, and the recording where the job records.
         listed = sorted((item["kind"], item.get("video_kind", "")) for item in receipt["artifacts"])
         wanted = sorted([(kind, "") for kind in kinds] + [("sidecar", kind) for kind in kinds] +
-                        ([("telemetry", "")] if capture else []))
+                        ([("telemetry", "")] if capture else []) + ([("scoreboard", "")] if timeline else []))
         assert listed == wanted, (name, "what was published", listed, wanted)
         artifacts = {(item["kind"], item.get("video_kind", "")): Path(item["destination"])
                      for item in receipt["artifacts"]}
@@ -594,11 +670,14 @@ def published(case, ran, kinds, capture, what, label=None, frames=None):
             names[(kind, "")], names[("sidecar", kind)] = video, video + ".hstream-archive.json"
         if capture:
             names[("telemetry", "")] = "%s_telemetry%s.db" % (context.game, suffix)
+        if timeline:
+            names[("scoreboard", "")] = "%s_scoreboard%s.jsonl" % (context.game, suffix)
         assert {key: path.name for key, path in artifacts.items()} == names, (
             name, "the published names", sorted(path.name for path in artifacts.values()), sorted(names.values()))
         for kind in kinds:
             sidecar = json.loads(artifacts[("sidecar", kind)].read_text())
-            assert sidecar["game_id"] == context.game and sidecar["kind"] == ARCHIVES[kind][2], (name, kind, sidecar)
+            assert sidecar["game_id"] == context.game and sidecar["kind"] == ARCHIVES[kind][2], (
+                name, "the sidecar's game and kind", kind, sidecar)
         # The recording: complete, and one sample for each pair.
         if capture:
             game, completed, outcome, samples = context.recording(artifacts[("telemetry", "")])
@@ -610,6 +689,15 @@ def published(case, ran, kinds, capture, what, label=None, frames=None):
         # Each archive holds a picture for each pair, with the camera's sound.
         for kind in kinds:
             context.archive(artifacts[(kind, "")], frames)
+        # The timeline: what its first line says of it, and then the run's reading records, line for line.
+        if timeline:
+            lines = artifacts[("scoreboard", "")].read_text().splitlines()
+            first = json.loads(lines[0]) if lines else {}
+            assert first.get("schema") == TIMELINE and first.get("game_id") == context.game, (
+                name, "the timeline's first line", lines[:1])
+            records = readings(ran)
+            assert records and lines[1:] == records, (
+                name, "the timeline's lines are not the run's reading records", lines[1:3], records[:2])
         return artifacts, number, frames
     except BaseException:
         print(text, file=sys.stderr)
@@ -683,14 +771,15 @@ def one_detector(case, launchers, ours, what):
 
 
 def played(case, *words, kinds=("program-4k",), capture=True, label=None, frames=None, runs=1, output=None,
-           games=None, moved=None, own_control=False):
+           games=None, moved=None, own_control=False, reads=False):
     """A job that publishes, by the case's program in its role (the module's text has the two ways).
 
     `words` are the exporter's; `kinds`, `capture` and `label` what the job publishes; `frames` how many
     pairs it plays, where that is known before it has; `runs` how often the job's script is run; `output`
     where the scripts are written, where that is not beside the game, and `games` the games' root they are
     then run with; `moved` a function that moves the game once its scripts are written and returns its new
-    place; `own_control` whether the one application also plays the control itself.
+    place; `own_control` whether the one application also plays the control itself; `reads` whether the job
+    reads a scoreboard, whose readings' timeline is then each program's own answer (ANSWERS).
     Returns what is told of the case."""
     context = case.context
     held_to_launcher = context.application and context.launcher
@@ -710,26 +799,40 @@ def played(case, *words, kinds=("program-4k",), capture=True, label=None, frames
     told = dict(case=case.name, role=context.role)
     kinds_text = ",".join(kinds)
     theirs = None
+
+    def launchers_timeline(launched):
+        """The launcher's answer to a run that reads a scoreboard: it keeps no timeline, and says so."""
+        answer = ANSWERS["launcher"]["timeline"]
+        assert not reads or answer["words"] in launched.printed, (
+            case.name, "the launcher's words for the readings' timeline", answer["words"], launched.printed[-2000:])
+        assert not reads or readings(launched), (case.name, "the launcher's run printed no reading")
+
     if not context.application:
         # The launcher: its refusal of the job's flag, then the control, which is what it publishes.
         flag_refused(case, job)
         told["job"] = context.answers["job"]["words"]
         launched = case.run([control], False, games)
         artifacts, number, frames = published(case, launched, kinds, capture, " (the control, by the launcher)",
-                                              label, frames)
+                                              label, frames, keeps_timeline(False, reads))
+        launchers_timeline(launched)
         told.update(control=sorted(path.name for path in artifacts.values()), number=number, frames=frames,
                     seconds=round(launched.lasted, 1))
         return told
     if held_to_launcher:
         launched = case.run([control], False, games)
         theirs, their_number, frames = published(
-            case, launched, kinds, capture, " (the control, by the launcher)", label, frames)
+            case, launched, kinds, capture, " (the control, by the launcher)", label, frames,
+            keeps_timeline(False, reads))
+        launchers_timeline(launched)
         told.update(control=sorted(path.name for path in theirs.values()), control_number=their_number,
                     control_seconds=round(launched.lasted, 1))
     for index in range(runs):
         ran = case.run([job], True, games)
         tag = " (the job, by the one application%s)" % (", run %d" % (index + 1) if runs > 1 else "")
-        artifacts, number, frames = published(case, ran, kinds, capture, tag, label, frames)
+        artifacts, number, frames = published(case, ran, kinds, capture, tag, label, frames,
+                                              keeps_timeline(True, reads))
+        if reads:
+            told["readings"] = len(readings(ran))
         told.setdefault("numbers", []).append(number)
         told.setdefault("seconds", []).append(round(ran.lasted, 1))
         told["job"], told["frames"] = sorted(path.name for path in artifacts.values()), frames
@@ -741,10 +844,15 @@ def played(case, *words, kinds=("program-4k",), capture=True, label=None, frames
                                      kept_apart(case, "control-%d" % index, theirs, kinds), kinds_text)
             assert differ is None, (case.name, "the job's archives are not the launcher's control's", differ)
             told["equal_to_the_launchers_control"] = True
+            # A board that is read: the two programs' reading records are the same lines.
+            assert not reads or readings(ran) == readings(launched), (
+                case.name, "the job's reading records are not the launcher's control's", readings(ran)[:2],
+                readings(launched)[:2])
     if own:
         # The one application's own control: the job's line without the flag publishes the same archives.
         ran_own = case.run([own], True, games)
-        mine, _, _ = published(case, ran_own, kinds, capture, " (the control, by the one application)", label, frames)
+        mine, _, _ = published(case, ran_own, kinds, capture, " (the control, by the one application)", label, frames,
+                               keeps_timeline(True, reads))
         differ = context.compare(kept_apart(case, "job-own", artifacts, kinds),
                                  kept_apart(case, "control-own", mine, kinds), kinds_text)
         assert differ is None, (case.name, "the job's archives are not its own control's", differ)
@@ -766,9 +874,10 @@ def bare_case(context, name):
     start = (end - BARE).quantize(Decimal("0.001"))
     case.starts_at(start)
     told = played(case, own_control=True)
-    # The job played to the recording's end: its pairs fill the time from the game's saved start.
+    # The job played to the recording's end: its pairs fill the time from the game's saved start. As many as
+    # fit there, give or take the pair the start lies in and the one the end cuts.
     most = math.ceil((Fraction(end) - Fraction(start)) * context.rate) + 1
-    assert 0 < told["frames"] <= most, (name, "the pairs to the recording's end", told["frames"], most)
+    assert most - 2 <= told["frames"] <= most, (name, "the pairs to the recording's end", told["frames"], most)
     told.update(start=str(start), end=str(end), changed=case.close())
     print(json.dumps(told), flush=True)
 
@@ -933,20 +1042,24 @@ def refused_case(context, name):
     print(json.dumps(told), flush=True)
 
 
-def stitched_only_case(context, name):
+def stitched_only_case(context, name, mapped=False):
     """The stitched archive alone: the exporter writes the panorama's line for it, and the job publishes that
     archive and no recording.
 
     The AMD launcher writes no archive on the panorama's line: its parser turns the control down. So the
     job's archive is held to the stitched archive of Program's line: the launcher's managed run of the same
     recipe into the 4K copy and the stitched archive, on the same game.
+
+    With `mapped` the recipe turns the game's rink map on. The job then says of no map that it is unavailable,
+    and its archive is held to that stitched archive in everything but its pictures being the same: those are
+    held to a floor (MAP_FLOOR, which says what differs in them).
     """
     stitched = ["--options=pipeline.sink5.interpolation-method=default",
                 "--options=pipeline.sink5.bitrate=%d" % STITCHED_BPS]
-    case = Case(context, name, recipe(context, *stitched))
+    case = Case(context, name, recipe(context, *stitched, *(MAP_WORDS if mapped else [])))
     frames = math.ceil(PLAYED * context.rate)
     told = dict(case=name, role=context.role)
-    answer = context.answers[name]
+    answer = context.answers["stitched_only"]
     if not context.application:
         # The launcher: its refusal of the flag, and of the control, an archive on the panorama's line.
         job = case.export(context.cli, False, "--enable-sinks", ARCHIVES["stitched"][0])
@@ -973,11 +1086,36 @@ def stitched_only_case(context, name):
                                     frames=frames)
         told.update(job=sorted(path.name for path in mine.values()), number=number, frames=frames,
                     seconds=round(ran.lasted, 1))
-        if theirs:
+        if mapped:
+            unavailable = [line for line in ran.printed.splitlines() if MAP_UNAVAILABLE in line]
+            assert not unavailable, (name, "the job says that its rink map is unavailable", unavailable[:3])
+        if theirs and mapped:
+            differ = context.compare(kept_apart(case, "job", mine, ["stitched"]),
+                                     kept_apart(case, "program", theirs, ["stitched"]), "stitched", MAP_FLOOR)
+            assert differ is None, (
+                name, "the job's archive with the rink map is not within the floor of the stitched archive of "
+                      "Program's line", MAP_FLOOR, differ)
+            told["pictures_reach_db_of_the_stitched_archive_of_programs_line"] = MAP_FLOOR
+        elif theirs:
             differ = context.compare(kept_apart(case, "job", mine, ["stitched"]),
                                      kept_apart(case, "program", theirs, ["stitched"]), "stitched")
             assert differ is None, (name, "the job's archive is not the stitched archive of Program's line", differ)
             told["equal_to_the_stitched_archive_of_programs_line"] = True
+    told["changed"] = case.close()
+    print(json.dumps(told), flush=True)
+
+
+def board_case(context, name):
+    """A game whose scoreboard is in use: drawn at saved corners, and in `board_read` read with a layout too.
+
+    The job is Program's line into the 4K copy, a line into archives, which plays both. A board that is read
+    makes the one application keep the readings' timeline, which the job's run publishes with its archive; the
+    launcher's control keeps none.
+    """
+    reads = name == "board_read"
+    case = Case(context, name, recipe(context, *(BOARD_LAYOUT if reads else [])))
+    case.board(BOARD_CORNERS)
+    told = played(case, frames=math.ceil(PLAYED * context.rate), reads=reads)
     told["changed"] = case.close()
     print(json.dumps(told), flush=True)
 
@@ -997,8 +1135,10 @@ def play_case(context, name):
         moved_case(context, name)
     elif name in ("interrupted", "terminated"):
         stopped_case(context, name)
-    elif name == "stitched_only":
-        stitched_only_case(context, name)
+    elif name in ("stitched_only", "stitched_map"):
+        stitched_only_case(context, name, mapped=name == "stitched_map")
+    elif name in ("board_drawn", "board_read"):
+        board_case(context, name)
     elif name in ("direct", "watch", "prompts"):
         refused_case(context, name)
     else:

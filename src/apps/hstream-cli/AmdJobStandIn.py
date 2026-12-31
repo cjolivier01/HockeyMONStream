@@ -24,28 +24,35 @@ calibrate under a prompt's variable: one line, status 78, and nothing of the gam
 plays, with the flag as without; the panorama's line it plays as the stitched-only job alone: the job's flag,
 the stitched archive and no other sink, with no detector and no recording.
 
-A run claims the game while it plays and leaves what a playback writes. It begins at the line's start, or at
-the game's saved one (`playback.start_seconds`), with the first pair at or after it, and plays the line's
-limit or to the recording's end. It asks the model cache its user configuration names for one detector: a
-miss by the run that compiles it, a hit after. Each archive of the line is a text in the run's working
-directory that says what it holds: its kind, how many pictures, the first and the last pair's time, and the
-bitrate it was opened at: the launcher's own key's where the user configuration names it, for the Program
-archive and the 4K copy; the sink's own for the stitched archive where the line names one; else each
-program's own. The run records where the line does not switch the recording off: a text that says the game,
-that it is complete, how it ended and its samples. Under a manifest the application registers an archive when
-it opens it and the launcher when it has written it; both register the recording, the line's label and, at
-the end, that the run is encoded.
+A run claims the game while it plays and leaves what a playback writes. It begins at the line's start, or at the
+game's saved one (`playback.start_seconds`), with the first pair at or after it, and plays the line's limit or
+to the recording's end. It asks the model cache its user configuration names for one detector: a miss by the run
+that compiles it, a hit after. Each archive of the line is a text in the run's working directory that says what
+it holds: its kind, how many pictures, the first and the last pair's time, the panel of the game's rink map, and
+the bitrate it was opened at: the launcher's own key's where the user configuration names it, for the Program
+archive and the 4K copy; the sink's own for the stitched archive where the line names one; else each program's
+own. The map's panel is on an archive where the line turns the map on (`output.rink-map.enable`), at the place
+the line names, and its last line says what the archive's frames carry: the players an archive of Program's
+picture places; that the stitched archive of Program's line, which is taken before tracking, waits for tracks;
+and that the stitched-only job's, whose frames the application gives a snapshot of no player, has no tracks. An
+archive of Program's picture has the game's scoreboard drawn on it where the game saves corners that are not all
+nought. Where the line also names a reading layout the board is read, three readings a second, each printed
+where the line asks for it; the application keeps their timeline, a first line that names the game and then the
+readings, and registers it as the run's `scoreboard`, and the launcher keeps none and says so. The run records
+where the line does not switch the recording off: a text that says the game, that it is complete, how it ended
+and its samples. Under a manifest the application registers an archive when it opens it and the launcher when it
+has written it; both register the recording, the line's label and, at the end, that the run is encoded.
 
 An interrupt ends the run behind the pair it has, as a run that reached its limit ends. A termination: the
 launcher cancels, with status 143, nothing under an archive's name and the game unclaimed; the application
 dies by the signal, and its claim and what it wrote of its archives stay.
 
-The finalizer admits a run in the game (a receipt that binds it, under the publication's lock), runs the
-program under the run's manifest in a process group of its own with what it prints kept in the working
-directory (`pipeline.log`), hands an interrupt or a termination on to that group and then counts the run
-failed whatever the program returned, and publishes what an encoded run registered: each output under the
-game's name, its kind's, the run's label and the game's next number, a video with a sidecar; then the working
-directory goes and the receipt says the run is complete.
+The finalizer admits a run in the game (a receipt that binds it, under the publication's lock), runs the program
+under the run's manifest in a process group of its own with what it prints kept in the working directory
+(`pipeline.log`), hands an interrupt or a termination on to that group and then counts the run failed whatever
+the program returned, and publishes what an encoded run registered: each output under the game's name, its
+kind's, the run's label and the game's next number, a video with a sidecar, a recording and a scoreboard's
+timeline with none; then the working directory goes and the receipt says the run is complete.
 """
 
 from decimal import Decimal
@@ -165,12 +172,14 @@ def finalize(words):
         kind = output["kind"]
         if kind == "telemetry":
             destination = game / ("%s_telemetry%s.db" % (game.name, suffix))
+        elif kind == "scoreboard":
+            destination = game / ("%s_scoreboard%s.jsonl" % (game.name, suffix))
         else:
             destination = game / ("%s-%s-with-audio%s.mp4" % (game.name, ARCHIVES[kind][1], suffix))
         shutil.copy2(output["path"], destination)
         artifacts.append(dict(kind=kind, destination=str(destination)))
         print("Published " + str(destination), flush=True)
-        if kind != "telemetry" and fault != "no_sidecar":
+        if kind not in ("telemetry", "scoreboard") and fault != "no_sidecar":
             sidecar = Path(str(destination) + ".hstream-archive.json")
             write(sidecar, dict(schema=1, game_id=game.name, start_time_ms=0,
                                 kind="other" if fault == "sidecar_kind" else ARCHIVES[kind][2]))
@@ -197,6 +206,13 @@ def saved_start(config):
                 if inner.startswith("  start_seconds:"):
                     return Decimal(inner.split(":", 1)[1].strip())
     return Decimal(0)
+
+
+def saved_corners(config):
+    """The scoreboard's corners the game saves, `rink.scoreboard.perspective_polygon` on one line; nothing
+    where it saves none so."""
+    found = re.search(r"^\s*perspective_polygon:\s*(\[.*\])\s*$", config.read_text(), re.M)
+    return json.loads(found.group(1)) if found else None
 
 
 def program(words):
@@ -289,6 +305,8 @@ def program(words):
     first = max(0, math.ceil((begin - told["phase_ns"]) / period))
     left = told["pairs"] - first
     count = left if limit is None else min(left, math.ceil(limit * rate))
+    if fault == "stops_short" and limit is None:
+        count = max(1, count // 2)
     if count <= 0:
         print("hstream-cli: OUT_OF_RANGE: the start has no pair", file=sys.stderr)
         return 1
@@ -346,11 +364,34 @@ def program(words):
         path = work / ("%s-with-audio.hstream-managed-%s.mkv" % (name, uuid.uuid4().hex[:8]))
         opened[kind] = (path, bitrate)
 
+    # The game's rink map on the archives, where the line turns it on. A map that cannot be loaded is said
+    # once, and the archives are written without it.
+    mapped = options.get("output.rink-map.enable") == "true" and fault not in ("draws_no_map", "map_unavailable")
+    if fault == "map_unavailable" and options.get("output.rink-map.enable") == "true":
+        print("HSTREAM_OUTPUT_RINK_MAP status=unavailable message=The launch's settings name no game directory "
+              "for its rink map", file=sys.stderr, flush=True)
+
+    def panel(kind):
+        """The map's panel on an archive: where it stands, and what its last line says of the frames."""
+        if not mapped:
+            return None
+        place = "elsewhere" if fault == "map_elsewhere" else options.get("output.rink-map.position")
+        if kind != "stitched":
+            return dict(place=place, says="the players it places")
+        return dict(place=place, says="no tracks" if stage else "waits for tracks")
+
+    # The game's scoreboard, on Program's line: drawn at the corners the game saves, where they are not all
+    # nought, on an archive of Program's picture; and read there where the line names a layout.
+    corners = None if stage else saved_corners(state / "config.yaml")
+    board = bool(corners) and any(any(point) for point in corners)
+    reads = board and "rink.scoreboard.readings.layout" in options
+
     def archive_text(kind, pictures, partial):
         _, bitrate = opened[kind]
         return dict(kind=kind, frames=pictures - (1 if fault == "archive_short" and not partial else 0),
                     first_ns=times[0] + (1 if fault == "other_pictures" else 0), last_ns=times[pictures - 1],
-                    bitrate=bitrate, sound=True, partial=partial)
+                    bitrate=bitrate, sound=True, partial=partial, rink_map=panel(kind),
+                    board=board and kind != "stitched" and fault != "draws_no_board")
 
     def register(kind, path):
         run = read(manifest)
@@ -401,6 +442,34 @@ def program(words):
         write(database, dict(game=game, completed=0 if fault == "incomplete_recording" else 1,
                              outcome="end-of-stream", samples=played - (1 if fault == "fewer_samples" else 0)))
         register("telemetry", database)
+    # A board that is read: three readings a second from the first pair, printed where the line asks for it.
+    # The application keeps their timeline, a first line that names the game and then the readings, and
+    # registers it; the launcher keeps none, and says so.
+    if reads:
+        layout = options["rink.scoreboard.readings.layout"].capitalize()
+        records = []
+        for third in range(played * 3):
+            index = math.ceil(Fraction(third, 3) * rate)
+            if index >= played:
+                break
+            records.append(json.dumps(dict(
+                schema="hstream-scoreboard-reading-v1", layout=layout,
+                time_ns=times[index] + (1 if fault == "other_readings" else 0), fields={}), separators=(",", ":")))
+        if options.get("rink.scoreboard.readings.log") == "true":
+            for record in records:
+                print("HSTREAM_SCOREBOARD_READING " + record, flush=True)
+        if (application and fault != "no_timeline") or fault == "launcher_keeps_timeline":
+            kept = list(records)
+            if fault == "timeline_other_lines":
+                kept[-1] = kept[-1].replace("time_ns", "time")
+            first = json.dumps(dict(schema="hstream-scoreboard-timeline-v1", game_id=game,
+                                    start_time_ms=times[0] // 10**6), separators=(",", ":"))
+            timeline = work / (game + "_scoreboard.jsonl")
+            timeline.write_text("\n".join(([] if fault == "timeline_no_first_line" else [first]) + kept) + "\n")
+            register("scoreboard", timeline)
+        elif not application and fault != "launcher_silent_on_timeline":
+            print("rink.scoreboard.readings.record is set, and the AMD launcher keeps no scoreboard timeline: the run "
+                  "publishes none.", file=sys.stderr, flush=True)
     print("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (played, max(0, played - 1)), flush=True)
     # An interrupted run is the application's to count failed; the launcher completes it. The finalizer
     # counts either failed.
