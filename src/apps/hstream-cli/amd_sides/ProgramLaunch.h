@@ -34,12 +34,12 @@
 // an authorization left behind. The functions that say what the launcher would calibrate first are kept
 // as the reading of what the AMD launcher would play of the line, and the rule of a line that only plays
 // as what the wider rule is held against; each says so. Refused by name whatever the calibration's state
-// is a launch that replays a recording, one the launcher's
-// admission refuses, one that asks for what the launcher's shared graph plays and the one application has
-// not been shown to play yet (a rotated stitched output), and one whose scoreboard comes from its own
-// camera. A scoreboard in use is played on every line (unit 30d): a reading layout, saved corners at which
-// the board is drawn, and a board without corners, which the shared cropper asks for; what the start-up
-// asks of such a launch before the claim is ScoreboardLaunch.h's. A launch's
+// is what is refused of a replay of a recording (a replay itself is played: RecordingLaunch.h), a launch
+// the launcher's admission refuses, one that asks for what the launcher's shared graph plays and the one
+// application has not been shown to play yet (a rotated stitched output), and one whose scoreboard comes
+// from its own camera. A scoreboard in use is played on every line of Program's (unit 30d): a reading
+// layout, saved corners at which the board is drawn, and a board without corners, which the shared cropper
+// asks for; what the start-up asks of such a launch before the claim is ScoreboardLaunch.h's. A launch's
 // diagnostic drawings are played (unit 28): the players' boxes, the play tracker's drawing and the
 // cropper's play tracking. A camera framed by the rink map and a detector that passes frames by are played
 // (unit 31b): the launcher's admission bounds the detector's interval, and what the launcher refuses of a
@@ -140,10 +140,12 @@ absl::StatusOr<bool> SavedMaskIsTheLaunchs(const ProgramLaunch& launch);
 // launcher would play at once. An error, in the launcher's words, where the launcher itself would end the
 // launch: a record of the maps that does not read, a rotation its settings do not resolve.
 absl::StatusOr<std::optional<std::string>> WhyProgramCalibratesFirst(const ProgramLaunch& launch);
-// What is refused of a Program launch whatever the state of its calibration: a replay, what the launcher's
-// admission refuses, what the one application does not play yet, the scoreboard's own camera and what the
-// launcher's resolvers refuse of a scoreboard's settings, Program's size and the rink map's settings.
-// ProgramLaunchNotPlayed is "calibrating: ...", and then this.
+// What is refused of a Program launch whatever the state of its calibration, in this order: a replay's
+// selection that does not read and what is refused of a replay, which is itself played; what the launcher's
+// admission refuses; what the one application does not play yet; what is refused of a camera framed by the
+// rink map; Program's size where the launcher's resolver refuses it; what the launcher's resolvers refuse
+// of a scoreboard's settings, and the scoreboard's own camera; a size of Program the two programs do not
+// give alike; and the rink map's settings. ProgramLaunchNotPlayed is "calibrating: ...", and then this.
 std::optional<std::string> ProgramNotPlayedWhateverItsCalibration(const ProgramLaunch& launch);
 
 // Why a resolved launch of either playback line, the stitched panorama's or Program's, is not opened for its

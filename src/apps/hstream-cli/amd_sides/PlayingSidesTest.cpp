@@ -6297,6 +6297,14 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "the stitching benchmark of a game without a calibration");
     WriteGame(game, kCompleteSettings);
     opened(benchmark, "the stitching benchmark of a calibrated game");
+    // With the scoreboard layout's variable its line is no line, as the detection benchmark's is not: no
+    // benchmark has been played with a pipeline that pauses at a pause of the process (unit 30d).
+    const fs::path frames = games.parent_path() / "stitching-benchmark-frames";
+    fs::create_directories(frames);
+    setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+    refused(benchmark, "the stitching benchmark with the layout's variable, a directory");
+    unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+    opened(benchmark, "the same benchmark without the variable");
   }
   // Where the calibration's frames are in the recording is the last thing asked of an opened line
   // (CalibrationLaunch.h). The game's cameras are recordings here, with a fifth of a second behind their
@@ -7405,10 +7413,15 @@ void TheScoreboardsOtherDoors(const fs::path& games) {
         cannot + "rink.scoreboard.camera.enabled is no boolean (",
         std::string("Program with its board hidden and a camera's switch that is ") + value);
     refused_beginning(
+        with(program, {"--options=rink.scoreboard.display=none", option}),
+        cannot + "rink.scoreboard.camera.enabled is no boolean (",
+        std::string("Program with no board displayed and a camera's switch that is ") + value);
+    refused_beginning(
         with(panorama, {option}),
         cannot + "rink.scoreboard.camera.enabled is no boolean (",
         std::string("the panorama's line with a camera's switch that is ") + value);
   }
+  opened(with(program, {"--options=rink.scoreboard.display=none"}), "Program with no board displayed");
   opened(with(program, {hidden, "--options=rink.scoreboard.camera.enabled=false"}), "a switch that reads");
 
   // WHAT THE CONFIGURATOR'S MAPPING REFUSES of a board that is neither drawn nor read (the two sizes, the
@@ -7529,6 +7542,129 @@ void TheScoreboardsOtherDoors(const fs::path& games) {
   WriteMaskedGame(game);
 }
 
+
+// The selection's watch as the sources' side tells it (SelectionWatch.h, unit 30d), through the sources' seam
+// and the sinks' question, with no device: a launch whose start-up says that it asks for its scoreboard's
+// corners at its first picture owes that picture from the making of its sources, where its pipeline has a
+// cropper, and a seek is refused until it is out; a pipeline without a cropper owes none; a launch that asks
+// nobody owes none; a seek's replacement of the sources keeps what is owed; and a pipeline that is released
+// owes nothing. Asked after TheScoreboardsOtherDoors, in the environment it leaves.
+void TheSelectionsWatchAtTheSources(const fs::path& games, const Chapters& chapters) {
+  namespace run = hm::application::amd::run;
+  const fs::path game = games / "saved";
+  const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+  const char* const kOwed =
+      "A seek is not taken before the first picture of a launch that asks for the scoreboard's corners there\n";
+  Application application;
+  const auto preview = application.MakePreview();
+  // The start-up's record of a launch of the saved game, with its own file's corners as given.
+  const auto started = [&](const char* corners, const std::string& why) {
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n" +
+            std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: " + corners + "}\n");
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    std::optional<int> finished = 1;
+    Silent(why, [&] { finished = Start(program); });
+    Expect(!finished, why + ": the launch goes on");
+  };
+  // Whether a seek is admitted under the sink that discards, and what the side says of it.
+  const auto seek = [](std::string* said) {
+    gboolean admitted = FALSE;
+    const std::string printed = Written(STDOUT_FILENO, [&] {
+      *said = Written(STDERR_FILENO, [&] { admitted = sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    });
+    Expect(printed.empty(), "the seek's question says nothing on the standard output: " + printed);
+    return admitted != FALSE;
+  };
+  const auto taken = [&](const std::string& why) {
+    std::string said;
+    Expect(seek(&said) && said.empty(), why + ": the seek is taken: " + said);
+  };
+  const auto owed = [&](const std::string& why) {
+    std::string said;
+    Expect(!seek(&said) && said == kOwed, why + ": the seek is refused for the picture that is owed: " + said);
+  };
+  // The sources of a pipeline, made through the seam; released by the caller.
+  const auto made = [&](const std::string& why, bool cropper) {
+    const auto context = Context(games, "watched", chapters);
+    application.stage_contexts[0] = {context};
+    context->config.hmplaycropper_config.enable = cropper ? TRUE : FALSE;
+    SilentButForTheMux(why, [&] {
+      Expect(
+          create_multi_source_bin(2, context->config.multi_source_config, &context->pipeline.multi_src_bin),
+          why + ": the sources are made");
+    });
+    return context;
+  };
+  const auto released = [&](const std::shared_ptr<HmApp>& context, const std::string& why) {
+    Silent(why + ": the sources go", [&] { release_uri_playlist_generation_state(&context->pipeline.multi_src_bin); });
+    application.stage_contexts[0].clear();
+  };
+
+  // A LAUNCH THAT ASKS at its first picture: a drawn board, a game whose own file holds no corners, an
+  // operator to ask.
+  started("~", "Program of a game without corners, with an operator to ask");
+  Expect(hm::application::amd::StartUpKept().asks_at_first_picture, "the start-up's record says that the launch asks");
+  {
+    const std::string why = "a line that asks, its sources made with a cropper";
+    const auto context = made(why, true);
+    owed(why);
+    // A seek's replacement of the sources keeps the pipeline, its cropper and what is owed.
+    NvDsSrcParentBin& bin = context->pipeline.multi_src_bin;
+    if (hm::sources::Element(&bin)) {
+      GstElement* pipeline = gst_pipeline_new(nullptr);
+      Expect(gst_bin_add(GST_BIN(pipeline), hm::sources::Element(&bin)), why + ": a pipeline takes the element");
+      Silent(why + ": a seek's removal", [&] {
+        Expect(hm::sources::SeekRemove(&bin, pipeline), "the source is taken out");
+      });
+      owed(why + ", while a seek has taken its source out");
+      SilentButForTheMux(why + ": a seek's creation", [&] {
+        Expect(
+            hm::sources::SeekCreate(&bin, pipeline, 2, context->config.multi_source_config), "a new source is made");
+      });
+      owed(why + ", behind a seek's new source");
+      // The new element is taken out of this test's pipeline again; the side keeps it until the release.
+      if (GstElement* element = hm::sources::Element(&bin))
+        gst_bin_remove(GST_BIN(pipeline), element);
+      gst_object_unref(pipeline);
+    }
+    // The first picture is out: nothing is owed.
+    const std::string picture = Written(STDOUT_FILENO, [] { run::PictureOut(0); });
+    Expect(picture.rfind("HSTREAM_AMD_FRAME sequence=", 0) == 0, why + ": a picture's record: " + picture);
+    taken(why + ", once a picture is out");
+    released(context, why);
+  }
+  {
+    const std::string why = "a line that asks, its sources made without a cropper";
+    const auto context = made(why, false);
+    taken(why);
+    released(context, why);
+  }
+  {
+    const std::string why = "a line that asks, its sources made with a cropper and released";
+    const auto context = made(why, true);
+    owed(why + ", before the release");
+    released(context, why);
+    taken(why);
+  }
+  // A LAUNCH THAT ASKS NOBODY: the game's own file holds corners.
+  started("[[100, 50], [400, 50], [400, 150], [100, 150]]", "Program of a game with corners");
+  Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "the start-up's record says that it asks nobody");
+  {
+    const std::string why = "a line that asks nobody, its sources made with a cropper";
+    const auto context = made(why, true);
+    taken(why);
+    released(context, why);
+  }
+  WriteMaskedGame(game);
+}
 
 // The arithmetic the offsets are read back by is the configurator's own: the statement stands in its
 // source as media/CutFrameOffset.h writes it. A change of the one is then a change of the other.
@@ -7723,6 +7859,8 @@ int main(int argc, char** argv) {
   ThePlayerScansLines(games);
   // The scoreboard's other doors (unit 30d), in the same environment.
   TheScoreboardsOtherDoors(games);
+  // The selection's watch as the sources' side tells it (unit 30d), behind the start-up's rows.
+  TheSelectionsWatchAtTheSources(games, chapters);
   // And after it: from here on the process is a detection benchmark's launch.
   TheDeviceRecordOfABenchmark(games, chapters);
   std::error_code ignored;

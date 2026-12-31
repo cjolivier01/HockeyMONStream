@@ -2,9 +2,10 @@
 // cropper: an element with the cropper's readable `waiting-for-user-input` and its write-only
 // `scoreboard-reselect`. The page as the phase's two edges say it, nested and out of order; the cropper's own
 // word before its phase is said; the first picture owed from the making of the sources, before the pipeline
-// has its cropper, and owed no more; a pipeline without a cropper; a cropper that is gone; an element
-// without the property; a pipeline made again; that a request is not seen; the lines for the log; and edges
-// and questions from several threads at once.
+// has its cropper, and owed no more; a pipeline made while the cropper of the one before is asked; a
+// pipeline without a cropper; a cropper that is gone; an element without the property; a pipeline made
+// again; that a request is not seen; the lines for the log; and edges and questions from several threads at
+// once.
 //
 // No plugin is loaded, no pipeline is made and no GPU is asked.
 // docs/gpu-backend-one-application-plan.md, unit 30d.
@@ -12,6 +13,7 @@
 
 #include <atomic>
 #include <cstdlib>
+#include <functional>
 #include <iostream>
 #include <string>
 #include <thread>
@@ -50,11 +52,21 @@ struct StandInCropperClass {
 G_DEFINE_TYPE(StandInCropper, stand_in_cropper, GST_TYPE_ELEMENT)
 enum { kWaiting = 1, kReselect };
 
+// What happens, once, while the stand-in is asked for its word: a row puts a pipeline's making there,
+// between the watch's two looks.
+std::function<void()> while_asked;
+
 void stand_in_get(GObject* object, guint id, GValue* value, GParamSpec* spec) {
-  if (id == kWaiting)
+  if (id == kWaiting) {
+    if (while_asked) {
+      const std::function<void()> once = std::move(while_asked);
+      while_asked = nullptr;
+      once();
+    }
     g_value_set_boolean(value, g_atomic_int_get(&reinterpret_cast<StandInCropper*>(object)->waiting) != 0);
-  else
+  } else {
     G_OBJECT_WARN_INVALID_PROPERTY_ID(object, id, spec);
+  }
 }
 void stand_in_set(GObject* object, guint id, const GValue* value, GParamSpec* spec) {
   if (id == kReselect)
@@ -171,6 +183,31 @@ void TheFirstPicture() {
   gst_object_unref(cropper);
 }
 
+// A pipeline that is made while the cropper of the one before is asked: the watch asks the cropper with its
+// lock free, so a making can stand between its two looks. What was read of the old pipeline's cropper, and
+// the count of the old pipeline's pictures, then say nothing of the new one.
+void APipelineMadeMeanwhile() {
+  SelectionWatch& watch = SelectionWatch::OfTheRun();
+  StandInCropper* const cropper = MakeCropper();
+  // The old pipeline's cropper says that its page is open; the new pipeline asks nobody.
+  Make(watch, GST_ELEMENT(cropper), false);
+  Waits(cropper, true);
+  while_asked = [&] { watch.Begin(false); };
+  Expect(watch.Now(7) == Pending::kNone, "the old cropper's word says nothing of a pipeline made meanwhile");
+  Expect(!while_asked, "the pipeline was made while the cropper was asked");
+  // The old pipeline has pictures out; the new one owes its first.
+  Waits(cropper, false);
+  Make(watch, GST_ELEMENT(cropper), false);
+  while_asked = [&] { watch.Begin(true); };
+  Expect(
+      watch.Now(7) == Pending::kFirstPicture,
+      "the old pipeline's pictures say nothing of the first picture a pipeline made meanwhile owes");
+  Expect(watch.Now(0) == Pending::kFirstPicture, "which stays owed");
+  Expect(watch.Now(1) == Pending::kNone, "until a picture of the new pipeline is out");
+  watch.Forget();
+  gst_object_unref(cropper);
+}
+
 void WithoutACropper() {
   SelectionWatch& watch = SelectionWatch::OfTheRun();
   // A stitched playback and a pass of a calibration have no cropper, and the sources' side says so where it
@@ -276,6 +313,7 @@ int main(int argc, char* argv[]) {
   gst_init(&argc, &argv);
   ThePage();
   TheFirstPicture();
+  APipelineMadeMeanwhile();
   WithoutACropper();
   ARequestIsNotSeen();
   TheLines();

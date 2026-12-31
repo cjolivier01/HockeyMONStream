@@ -217,6 +217,7 @@ struct Row {
 
 void TheFirstPicture() {
   const std::string long_label(64, 'a'), label(63, 'a');
+  const std::string long_first = long_label + ".example", first = label + ".example";
   const std::string long_host = std::string(250, 'a') + ".com";
   const std::string longest = label + "." + label + "." + label + "." + std::string(61, 'a');
   const Row rows[] = {
@@ -335,6 +336,16 @@ void TheFirstPicture() {
       {false, false, false, "0.0.0.0", "1", "rink example", FirstPicture::kEnds, kPublicHost, "a space"},
       {false, false, false, "0.0.0.0", "1", long_label.c_str(), FirstPicture::kEnds, kPublicHost, "a label of 64"},
       {false, false, false, "0.0.0.0", "1", label.c_str(), FirstPicture::kAsks, "", "a label of 63"},
+      {false,
+       false,
+       false,
+       "0.0.0.0",
+       "1",
+       long_first.c_str(),
+       FirstPicture::kEnds,
+       kPublicHost,
+       "a label of 64 before a dot"},
+      {false, false, false, "0.0.0.0", "1", first.c_str(), FirstPicture::kAsks, "", "a label of 63 before a dot"},
       {false, false, false, "0.0.0.0", "1", long_host.c_str(), FirstPicture::kEnds, kPublicHost, "a host of 254"},
       {false, false, false, "0.0.0.0", "1", longest.c_str(), FirstPicture::kAsks, "", "a host of 253"},
       // With nobody to ask the selector is not asked for a page, whatever the bind host.
@@ -429,6 +440,8 @@ void TheVariable() {
        {std::string(),
         std::string("frames"),
         std::string("./frames"),
+        // A relative path of a directory that is there: the directory the test runs in.
+        std::string("."),
         (tree.root / "none").string(),
         file.string(),
         std::string(" ") + directory.string()})
@@ -478,6 +491,37 @@ void TheTimeline() {
         refused && refused->rfind("a launch whose scoreboard timeline's directory does not resolve: ", 0) == 0 &&
             refused->find("not its own state directory") != std::string::npos,
         std::string("a game that names a state directory") + (editor ? ", for the editor: " : ": ") + Text(refused));
+  }
+  // The whole question asks the editor's directory where the layout's variable asks for a paused run's
+  // picture, of a launch that reads nothing: without the variable such a launch keeps no timeline.
+  {
+    const fs::path frames = tree.root / "frames-for-the-editor";
+    fs::create_directories(frames);
+    const amd::ScoreboardLine plays;
+    Expect(
+        !amd::ScoreboardLaunchNotOpened(At(plain, within), plays),
+        "the whole question of a launch that reads nothing, without the variable: " +
+            Text(amd::ScoreboardLaunchNotOpened(At(plain, within), plays)));
+    Set(kVariable, frames.c_str());
+    const auto refused = amd::ScoreboardLaunchNotOpened(At(plain, within), plays);
+    Expect(
+        refused && refused->rfind("a launch whose scoreboard timeline's directory does not resolve: ", 0) == 0,
+        "the whole question asks the editor's directory with the variable: " + Text(refused));
+    Set(kVariable, nullptr);
+  }
+  // A managed run's working directory is the one asked, in the place of the account's: one that cannot be
+  // resolved, here behind a link to itself, is the confinement's refusal.
+  {
+    const fs::path loop = tree.root / "a-loop";
+    fs::create_symlink(loop, loop);
+    Set("HSTREAM_JOB_MANIFEST", (loop / "manifest.json").c_str());
+    const auto refused = amd::TimelineDirectoryNotResolved(reads, false);
+    Expect(
+        refused && refused->rfind("a launch whose scoreboard timeline's directory does not resolve: ", 0) == 0 &&
+            refused->find("Cannot resolve requested work directory") != std::string::npos,
+        "a managed run's working directory that cannot be resolved: " + Text(refused));
+    Set("HSTREAM_JOB_MANIFEST", nullptr);
+    Expect(!amd::TimelineDirectoryNotResolved(reads, false), "and the output root's once the run is not managed");
   }
   // With the key off no timeline is kept and nothing is asked.
   const auto unrecorded = Resolved({kShown, layout_option, "rink.scoreboard.readings.record=false"});

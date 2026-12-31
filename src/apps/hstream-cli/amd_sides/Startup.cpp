@@ -1065,10 +1065,7 @@ std::optional<std::string> Playback(
   // first picture. A player scan's graph (unit 31f) has no cropper either: it draws no board and asks for
   // no corners, and is asked as the panorama's line is.
   const hm::application::amd::ScoreboardLine board{
-      launch.calibration_only || scans,
-      seen->Calibrates(),
-      seen->solves && !launch.calibration_only,
-      renders || archives};
+      launch.calibration_only || scans, seen->Calibrates(), seen->solves, renders || archives};
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // The launch's rotation against the game's saved output, for both lines: the application's configurator
