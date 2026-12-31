@@ -152,6 +152,14 @@ void TestTheRecord() {
     upper[10] = 'A';
     request["source_image_sha256"] = YAML::Load("[" + std::string(kHash) + ", " + upper + "]");
     Expect(unread(request).unread == "Invalid representative PNG hash in reframe intent", "a hash in capitals");
+    // Exactly two stills, each a hash of 64 digits.
+    request["source_image_sha256"] =
+        YAML::Load("[" + std::string(kHash) + ", " + std::string(kHash) + ", " + std::string(kHash) + "]");
+    Expect(unread(request).unread == "Reframe intent must identify both representative PNGs", "three stills");
+    request["source_image_sha256"] = YAML::Load("[" + std::string(kHash) + ", " + std::string(kHash).substr(1) + "]");
+    Expect(unread(request).unread == "Invalid representative PNG hash in reframe intent", "a hash of 63 digits");
+    request["source_image_sha256"] = YAML::Load("[" + std::string(kHash) + ", " + std::string(kHash) + "0]");
+    Expect(unread(request).unread == "Invalid representative PNG hash in reframe intent", "a hash of 65 digits");
   }
   // Settings whose saved state is of another kind than a map: no request, and nothing thrown.
   Expect(!amd::ReadViewEditRecord(YAML::Load("{hstream_ui: text}")).present, "hstream_ui is text");
