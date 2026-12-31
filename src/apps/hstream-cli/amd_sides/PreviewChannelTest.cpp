@@ -3917,8 +3917,10 @@ void TestAFailureBehindAFlushThatTookTheEndBack() {
 // that failure on the output's thread without the lock that is held across the pause's call into the
 // output, so the output's thread goes on, the output finishes, and the pause is made. With that lock the
 // two would wait for each other: the test says so and ends there, where it would stand for ever.
+// The order is the output's own word and no time: the first thing the stand-in's Finish does is to say that
+// it was called, and its thread says the error only once that stands.
 void TestAnErrorFromTheOutputsThreadDuringACall() {
-  std::atomic<bool> pausing{false};
+  std::atomic<bool> inside{false};
   Graph graph;
   RouteOwner owner;
   owner.initialize_selection("stitched", 1);
@@ -3931,9 +3933,11 @@ void TestAnErrorFromTheOutputsThreadDuringACall() {
   {
     std::lock_guard<std::mutex> lock(graph.controls->mutex);
     graph.controls->when_at_end = [&] {
-      // Once the pause is inside its call into the output, which waits for this thread.
-      Until([&] { return pausing.load(); }, 10000);
-      g_usleep(200 * G_TIME_SPAN_MILLISECOND);
+      // Not before the pause is inside its call into the output, which then waits for this thread.
+      inside = Until([&] {
+        const std::vector<std::string> calls = graph.controls->Calls();
+        return std::find(calls.begin(), calls.end(), "finish") != calls.end();
+      });
       GST_ELEMENT_ERROR(handoff, STREAM, FAILED, ("the sink's own words"), ("%s", "while its output finished"));
     };
   }
@@ -3947,11 +3951,12 @@ void TestAnErrorFromTheOutputsThreadDuringACall() {
   std::atomic<bool> answered{false};
   absl::StatusOr<bool> paused = false;
   std::thread pauser([&] {
-    pausing = true;
     paused = PausePreviewChannel(graph.channel, true);
     answered = true;
   });
-  const bool made = Until([&] { return answered.load(); }, 8000);
+  // The output's thread gives the pause ten seconds to come into the output, and the pause is given that
+  // and eight more to be made.
+  const bool made = Until([&] { return answered.load(); }, 18000);
   Expect(made, "the pause is made though the output's thread said an error while the pause waited for it");
   if (!made) {
     // The output's thread and the pause wait for each other: nothing here can be taken down.
@@ -3959,6 +3964,7 @@ void TestAnErrorFromTheOutputsThreadDuringACall() {
     std::_Exit(1);
   }
   pauser.join();
+  Expect(inside.load(), "the output's thread said its error once the pause was inside its call into the output");
   Expect(paused.ok() && *paused, "and it answers as a pause that was made");
   Expect(!PreviewChannelRoute(graph.channel).active(), "the channel has failed by that error");
   Expect(!LookAtPreviewChannel(graph.channel), "a failed channel owes nothing");
