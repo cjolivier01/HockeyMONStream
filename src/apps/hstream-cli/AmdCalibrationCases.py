@@ -115,8 +115,8 @@ CLAIM_LEAVES = (".game-operation.lock", ".hstream-config.lock", ".hstream-rink-j
 #                  publish its rink mask over the output the game has saved
 #   restart_edit   who holds a game that is edited while its playback restarts: the launcher's own check of
 #                  its four edits (AmdOnePassCalibrationTest.check_db_restart_edit), which holds the launcher's
-#                  records and the words of its three refusals. What the application says of those edits is its
-#                  own lines' to say, and no launch of it has played them: nothing stands here until one has.
+#                  records and the words of its three refusals. What the application says of the mask's two
+#                  edits is the prompts' cases' (AmdPromptCases.py, `restart_edit`); nothing stands here.
 #   archives       the archives a Program line with outputs names beside its preview: Program's archive for
 #                  the launcher, whose own runner writes no stitched archive; Program's and the stitched one
 #                  for the application
@@ -179,7 +179,7 @@ ANSWERS = {
 NOT_PLAYED = {
     "one": dict(restart_edit="the edits of a game while its playback restarts are the launcher's own check, made "
                              "with a prompt's variable and a telemetry database: the application's answers to "
-                             "them are not written"),
+                             "the mask's two edits are the prompts' cases' (AmdPromptCases.py, restart_edit)"),
     "launcher": dict(framed_refused="the launcher's own runner takes no camera framed by the rink map; on the "
                                     "graph of its that frames it calibrates such a game and then ends at the "
                                     "map's load, which this case does not play"),

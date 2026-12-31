@@ -53,6 +53,7 @@
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
+#include "src/apps/hstream-cli/amd_sides/PromptLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 
 namespace hm::application::amd {
@@ -653,7 +654,11 @@ std::optional<std::string> SolveToolMissing(const YAML::Node& document) {
     const auto renderer = hm::stitching::read_canvas_renderer(document);
     if (!renderer.ok())
       return std::nullopt;
-    if (*renderer == hm::stitching::CanvasRenderer::kNative)
+    // A framing that crops by the content is rendered by nona and enblend whatever renderer is named: the
+    // in-process renderer is never asked for it. A framing that does not read is the solve's own to refuse.
+    const auto framing = hm::stitching::read_stitch_projection_framing(document);
+    const bool by_the_content = framing.ok() && framing->auto_crop;
+    if (*renderer == hm::stitching::CanvasRenderer::kNative && !by_the_content)
       return missing("HM_PANO_TRAFO", "pano_trafo");
     for (const auto& [variable, tool] : {std::pair{"HM_NONA", "nona"}, std::pair{"HM_ENBLEND", "enblend"}})
       if (const auto none = missing(variable, tool))
@@ -1025,7 +1030,7 @@ std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
     const SeenCalibration& seen,
-    bool /*writes_or_shows*/,
+    bool writes_or_shows,
     bool managed) {
   const std::string name = launch.game.filename().string();
   try {
@@ -1106,14 +1111,24 @@ std::optional<std::string> CalibrationOfALaterPart(
     }
     if (!seen.Calibrates())
       return std::nullopt;
-    // The prompts of a calibration: its leveling, its crop and its ice mask's review. The stitching library
-    // takes each variable for the request where its value is 1.
-    for (const char* prompt :
-         {"HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW"}) {
-      const char* asked = std::getenv(prompt);
-      if (asked && std::string_view(asked) == "1")
-        return std::string("calibrating with a prompt: ") + prompt + " asks for it, and " + name +
-            " would be calibrated (" + seen.why + ") with its operator's leveling, crop or ice-mask review";
+    // The prompts of a calibration: its leveling, its crop and its ice mask's review, each asked where its
+    // variable is 1. Played on a calibration that has an owner, with the two tools an answer can call for;
+    // refused by name where it has none (PromptLaunch.h).
+    if (auto refused = PromptedCalibrationNotOpened(launch, line, seen))
+      return refused;
+    // A prompt beside what unit 30b opens (30g: a prompt under outputs comes with the view edit). A prompted
+    // calibration is played where no output stands on the graph that calibrates and under no manifest (unit
+    // 30f); a calibration in the line's own graph under an archive or a preview, and one in a managed run,
+    // where it is asked no prompt (unit 30b). No launch has played the two together: an operator's answer
+    // while a retired graph's outputs stand closed, or under a finalizer.
+    if (PromptsOf(PromptsTheEnvironmentAsksFor(), ReadPromptedCalibration(launch, seen)).Any()) {
+      if (seen.in_its_own_graph && writes_or_shows)
+        return "calibrating with a prompt in the graph that plays, with an archive or a preview on it: " + name +
+            " would be calibrated in the launch's own graph (" + seen.why + ") and asked its operator's answer there";
+      if (managed)
+        return "calibrating with a prompt in a managed run: " + name +
+            " would be calibrated before the run that is published (" + seen.why +
+            ") and asked its operator's answer there";
     }
     // A managed run of the panorama's line: the line writes no archive and records nothing, so a run of it
     // has nothing to publish. (The start-up takes that line under a manifest for no line before it asks.)

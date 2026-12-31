@@ -4592,34 +4592,56 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(with({"--force-reconfigure"}), "a forced panorama of the same game frames nothing");
       masked("");
     }
-    // The review of a saved ice mask (unit 30a: the prompts are a later part's). With the variable of the
-    // mask's review at exactly 1, a saved mask that is not marked reviewed is one the application's
-    // configurator makes again under the prompt, and the AMD launcher opens its review: the start-up sees the
-    // launch calibrate and refuses it by name as every calibration under a prompt's variable, on Program's
-    // line and on the panorama's line with its mask. With the mask marked, or the variable at another
-    // value, each line plays. The panorama alone makes no mask and is not asked.
+    // The review of a saved ice mask (unit 30f: the prompts). With the variable of the mask's review at exactly
+    // 1, a saved mask that is not marked reviewed is one the application's configurator makes again under the
+    // prompt, and the AMD launcher opens its review before it plays: the start-up sees the launch calibrate.
+    // This game's calibration has an owner, and the launch is opened, on Program's line and on the panorama's
+    // line with its mask. The same game with no saved state, as the application leaves one it calibrated
+    // itself, has none, and is refused by name. With the mask marked, or the variable at another value, each
+    // line plays. The panorama alone makes no mask and is not asked.
     {
-      const auto marked = [&](const std::string& mark) {
+      const auto marked = [&](const std::string& mark, bool owned = true) {
         masked("");
-        if (mark.empty())
-          return;
         const fs::path config = game / "_hockeymon" / "config.yaml";
-        std::ifstream input(config);
-        std::string text((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
-        const std::string head = "mask_frame: {";
-        text.replace(text.find(head), head.size(), head + "manually_reviewed: " + mark + ", ");
+        std::string text;
+        {
+          std::ifstream input(config);
+          text.assign((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        }
+        if (!mark.empty()) {
+          const std::string head = "mask_frame: {";
+          text.replace(text.find(head), head.size(), head + "manually_reviewed: " + mark + ", ");
+        }
+        if (!owned) {
+          const std::string state =
+              "hstream_ui:\n  stitching_calibration:\n    status: complete\n"
+              "    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n    rink_mask_status: complete\n";
+          const size_t at = text.find(state);
+          Expect(at != std::string::npos, "the fixture's settings hold the calibration's saved state");
+          if (at != std::string::npos)
+            text.erase(at, state.size());
+        }
         std::ofstream(config) << text;
       };
-      const std::string unreviewed =
-          "calibrating with a prompt: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and saved would be calibrated (the "
-          "saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
-          "(rink.mask_frame.manually_reviewed)) with its operator's leveling, crop or ice-mask review";
+      const std::string unowned =
+          "calibrating with a prompt and no owner: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and saved would be "
+          "calibrated (the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its "
+          "review (rink.mask_frame.manually_reviewed)) under no owner: a prompt is answered for a calibration that "
+          "has an owner, and no launch of the one application has played one that has none; the AMD launcher "
+          "reserves an owner for every calibration";
       const std::vector<std::string> masking = with({"--stitching-calibration-with-ice-mask"});
       setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
       marked("");
-      refused_for(program, unreviewed, "Program under the review's variable, its saved mask not marked reviewed");
-      refused_for(masking, unreviewed, "the panorama with its mask under the review's variable, the mask not marked");
+      opened(program, "Program under the review's variable, its saved mask not marked reviewed, under an owner");
+      opened(masking, "the panorama with its mask under the review's variable, the mask not marked, under an owner");
       opened(playback, "a stitched playback under the review's variable makes no mask and is not asked");
+      marked("", false);
+      refused_for(
+          program, unowned, "Program under the review's variable, the mask not marked, of a game with no owner");
+      refused_for(masking, unowned, "and the panorama with its mask of that game");
+      opened(playback, "a stitched playback of that game makes no mask and is not asked");
+      marked("true", false);
+      opened(program, "Program under the review's variable, the mask marked reviewed, of a game with no owner");
       marked("true");
       opened(program, "Program under the review's variable, its saved mask marked reviewed");
       opened(masking, "the panorama with its mask under the review's variable, the mask marked reviewed");
@@ -4627,6 +4649,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       marked("");
       opened(program, "the variable at another value, the saved mask not marked reviewed");
       opened(masking, "and the panorama with its mask");
+      marked("", false);
+      opened(program, "the variable at another value, the mask not marked, of a game with no owner");
       marked("true");
       opened(program, "the variable at another value, the saved mask marked reviewed");
       unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
@@ -7000,15 +7024,63 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
               said.find("a launch the application refuses once the game is claimed: ") != std::string::npos,
           why + ": " + said);
     }
-    // A prompt's variable on a launch that calibrates.
+    // A prompt's variable on a launch that calibrates (unit 30f). A calibration that has an owner is opened,
+    // and a forced line of a game that had one is given a new one, where the two tools an answer can call for
+    // are there. A calibration that has none is refused by name: the same game with no saved state. A line
+    // that plays is asked neither.
     setenv("HSTREAM_RINK_LEVELING_FLOW", "1", 1);
+    opened(with({"--force-reconfigure"}), "a forced line under the leveling's variable, of a game that had an owner");
+    opened(with({}), "which a line that plays is not asked about");
+    setenv("HM_NONA", "/no/such/tool", 1);
     refused_for(
         with({"--force-reconfigure"}),
-        "calibrating with a prompt: HSTREAM_RINK_LEVELING_FLOW asks for it, and saved would be calibrated "
-        "(--force-reconfigure) with its operator's leveling, crop or ice-mask review",
-        "a forced line under the leveling prompt's variable");
-    opened(with({}), "which a line that plays is not asked about");
+        "calibrating with a prompt without Hugin's tools: HM_NONA is not executable: /no/such/tool (an operator's "
+        "answer can ask for the crop by the content, or for a geometry the in-process renderer declines, and nona "
+        "and enblend render both)",
+        "the same line where a tool an answer can call for is not there");
+    opened(with({}), "a line that plays is asked for no tool");
+    setenv("HM_NONA", "/bin/true", 1);
+    // The launch's line reaches the owner's question. A saved calibration under an owner whose status is
+    // neither pending nor complete has no owner by itself: a line that is not forced is refused for it, and
+    // a forced line, for which the configurator stages a new owner, is not.
+    WriteGame(game, replaced("    status: complete\n", "    status: other\n"));
+    {
+      const std::string why =
+          "a line under the leveling's variable, of a saved calibration that is neither pending "
+          "nor complete";
+      std::optional<int> finished;
+      std::string said = Says(why, [&] { finished = Start(with({})); });
+      Expect(
+          finished && *finished == 78 && said.find("calibrating with a prompt and no owner: ") != std::string::npos,
+          why + ": " + said);
+      said = Says(why + ", forced", [&] { finished = Start(with({"--force-reconfigure"})); });
+      Expect(
+          said.find("calibrating with a prompt and no owner") == std::string::npos,
+          why + ", forced: the line's new owner opens the owner's question: " + said);
+    }
+    WriteGame(game, kCompleteSettings);
+    {
+      const std::string state =
+          "hstream_ui:\n  stitching_calibration:\n    status: complete\n"
+          "    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n";
+      std::string unowned = kCompleteSettings;
+      const size_t at = unowned.find(state);
+      Expect(at != std::string::npos, "the complete settings hold the calibration's saved state");
+      if (at != std::string::npos)
+        unowned.erase(at, state.size());
+      WriteGame(game, unowned);
+    }
+    refused_for(
+        with({"--force-reconfigure"}),
+        "calibrating with a prompt and no owner: HSTREAM_RINK_LEVELING_FLOW asks for it, and saved would be "
+        "calibrated (--force-reconfigure) under no owner: the solve would end at its prompt with the game written "
+        "(Interactive rink leveling requires a reserved stitching calibration generation); the AMD launcher "
+        "reserves an owner for every calibration",
+        "a forced line under the leveling's variable, of a game with no owner");
+    opened(with({}), "and that game is played under the variable");
     unsetenv("HSTREAM_RINK_LEVELING_FLOW");
+    opened(with({"--force-reconfigure"}), "the forced line of that game without the variable");
+    WriteGame(game, kCompleteSettings);
     // A saved frame plan: a launch that solves on such a game, and a count by the line that is not the
     // plan's number of pairs.
     WriteGame(
