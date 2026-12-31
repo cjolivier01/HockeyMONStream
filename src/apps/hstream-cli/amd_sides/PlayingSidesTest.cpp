@@ -2221,15 +2221,22 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
   runs("with nothing said");
   // The reader lent across a seek (unit 29d, LentReader.h). No source here is started, so no thread leaves a
   // reader and a removal lends none. One that stands lent, a stand-in told by its offsets, is taken by the
-  // next making, whose element is given it.
+  // next making, whose element is given it: the element says what the reader it holds was made from, and
+  // no element here starts, so each holds what it was given until it goes.
+  const auto given = [&]() -> double {
+    const auto held = Element(&bin) ? VaStereoSourceElement::GivenReaderConfig(Element(&bin)) : std::nullopt;
+    return held ? held->frame_offsets[0] : -1;
+  };
   {
     auto& slot = hm::application::amd::LentReaderOfTheProcess();
     Expect(!slot.Holds(), "no reader stands lent where no source ran");
+    Expect(given() == -1, "and a source made with none lent was given none");
     hm::program::VaStereoLentReader stood;
     stood.config.frame_offsets = {1.5, 0};
     slot.Put(std::move(stood));
     replace("with a reader lent");
-    Expect(!slot.Holds(), "the making takes the reader that stood lent, for its element");
+    Expect(!slot.Holds(), "the making takes the reader that stood lent");
+    Expect(given() == 1.5, "and gives it to the element it made");
     // A seek's source is made from what the source it replaces was made from, and reads nothing anew. The
     // stitcher's depth is what tells here: a pipeline's first source reads it, no configuration of a seek
     // says it, and no run changes it. Said otherwise between two seeks, it leaves the seek's source the
@@ -2250,6 +2257,7 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
     Expect(
         format() == GST_VIDEO_FORMAT_P010_10LE,
         "a seek's source is made from what the source before it was made from, and not read anew");
+    Expect(given() == -1, "and the source made with no reader lent is given none");
     // A later chapter is the reader's to ask and not the side's: no source's making reads its header. With
     // the left camera's second chapter away a seek's source is made all the same, from what was kept.
     const fs::path away = chapters.left_second.string() + ".away";
@@ -2370,7 +2378,7 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
       lent_at_the_stop = slot.Holds();
     });
     Expect(lent_at_the_stop, "a stop while the bin has no source leaves the lent reader where it stands");
-    Expect(!slot.Holds(), "and the source made behind the stop is given it");
+    Expect(!slot.Holds() && given() == 2.5, "and the source made behind the stop is given it");
     runs("behind a stop that came while the bin had no source");
   }
   // A seek's source is made in a graph that plays, whatever the application last said at its sinks and
@@ -2600,8 +2608,8 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
     Expect(create_multi_source_bin(2, configs, &bin), "the source is made again");
   });
   Expect(
-      !hm::application::amd::LentReaderOfTheProcess().Holds(),
-      "a pipeline's first source takes the reader that stands lent, as a seek's does");
+      !hm::application::amd::LentReaderOfTheProcess().Holds() && given() == 3.5,
+      "a pipeline's first source takes the reader that stands lent and is given it, as a seek's is");
   Silent("what a source made again keeps", [&] {
     Expect(uri_playlist_calibration_idle_time_us(&bin) == G_MAXINT64, "a source made again keeps no phase");
   });

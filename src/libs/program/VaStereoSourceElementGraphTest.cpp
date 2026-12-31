@@ -855,8 +855,11 @@ void TestALentReader(const Files& files) {
     Expect(
         lent && !VaStereoSourceElement::GiveReader(second.element, std::move(*lent)),
         "a source that has not started takes the reader it is given");
+    Expect(
+        VaStereoSourceElement::GivenReaderConfig(second.element).has_value(), "and holds it until its thread has it");
     Expect(second.Play() && second.Ends(), "the second source plays to the recording's end");
     Expect(VaStereoSourceElement::UsedGivenReader(second.element), "from the reader it was given");
+    Expect(!VaStereoSourceElement::GivenReaderConfig(second.element), "which the element holds no longer");
     Expect(PlayedFrom(second, 5, kPairs - 5), "the pairs from its own start, from time and sequence nought");
     Expect(
         VaStereoSourceElement::FirstPairTime(second.element) == 5 * kFrame, "its first pair's time is its own start");

@@ -318,6 +318,10 @@ void TestALentReader() {
       !VaStereoSourceElement::UsedGivenReader(element) && !VaStereoSourceElement::UsedGivenReader(other) &&
           !VaStereoSourceElement::UsedGivenReader(nullptr),
       "nothing has used a reader it was given");
+  Expect(
+      !VaStereoSourceElement::GivenReaderConfig(element) && !VaStereoSourceElement::GivenReaderConfig(other) &&
+          !VaStereoSourceElement::GivenReaderConfig(nullptr),
+      "and an element that was given none holds none");
   // What is given to another bin, or to nothing, comes back as it was.
   VaStereoLentReader lent;
   lent.config.frame_offsets = {1.5, 0};
@@ -326,6 +330,9 @@ void TestALentReader() {
   if (back)
     back = VaStereoSourceElement::GiveReader(nullptr, std::move(*back));
   Expect(back && back->config.frame_offsets[0] == 1.5, "a reader given to nothing comes back");
+  Expect(
+      !VaStereoSourceElement::GivenReaderConfig(other) && !VaStereoSourceElement::GivenReaderConfig(element),
+      "and no element holds what came back");
   // An element that has not started takes it: it is its thread's from then on, and is not what the
   // thread leaves.
   if (back)
@@ -334,10 +341,17 @@ void TestALentReader() {
         "an element that has not started takes what it is given");
   Expect(!VaStereoSourceElement::TakeReader(element), "what an element was given is not what its thread left");
   Expect(!VaStereoSourceElement::UsedGivenReader(element), "and nothing has used it before a thread runs");
+  // What it holds is told by what the reader was made from.
+  const auto given_offset = [&]() -> double {
+    const auto held = VaStereoSourceElement::GivenReaderConfig(element);
+    return held ? held->frame_offsets[0] : -1;
+  };
+  Expect(given_offset() == 1.5, "the element holds the reader it was given, told by what it was made from");
   // A second one takes the first one's place.
   VaStereoLentReader second;
   second.config.frame_offsets = {2.5, 0};
   Expect(!VaStereoSourceElement::GiveReader(element, std::move(second)), "a second reader in the first one's place");
+  Expect(given_offset() == 2.5, "and the element holds the second");
   // Dropped before it starts, the element lets go of what it was given, at once.
   Expect(
       Milliseconds([&] { gst_object_unref(element); }) < 2000,

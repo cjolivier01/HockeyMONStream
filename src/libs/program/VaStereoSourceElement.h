@@ -229,6 +229,11 @@ class VaStereoSourceElement {
   // was given. Returns what was not taken: `lent` itself for an element that has started and for one that
   // is no stereo source, nothing otherwise.
   static std::optional<VaStereoLentReader> GiveReader(GstElement* element, VaStereoLentReader lent);
+  // What the reader that the element holds from GiveReader was made from. The element holds it until its
+  // thread takes it, which a thread that starts does once it has the device, or until the element goes.
+  // Nothing for an element that holds none, and for one that is no stereo source. It is how an owner's
+  // test tells that an element was given a reader, and which.
+  static std::optional<gpu::VaStereoVideoConfig> GivenReaderConfig(GstElement* element);
   // Whether the element's thread plays from a reader it was given. False until the thread has placed that
   // reader, and where it made its own.
   static bool UsedGivenReader(GstElement* element);

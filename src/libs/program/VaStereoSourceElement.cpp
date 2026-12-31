@@ -631,6 +631,14 @@ std::optional<VaStereoLentReader> VaStereoSourceElement::GiveReader(GstElement* 
   return std::nullopt;
 }
 
+std::optional<gpu::VaStereoVideoConfig> VaStereoSourceElement::GivenReaderConfig(GstElement* element) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return std::nullopt;
+  std::lock_guard lock(source->mutex);
+  return source->given ? std::optional<gpu::VaStereoVideoConfig>(source->given->config) : std::nullopt;
+}
+
 bool VaStereoSourceElement::UsedGivenReader(GstElement* element) {
   auto* source = element ? Of(element) : nullptr;
   if (!source)
