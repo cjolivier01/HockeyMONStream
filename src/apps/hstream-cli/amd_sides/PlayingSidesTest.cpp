@@ -3709,7 +3709,6 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   for (const char* option :
        {"stitching.control_point_selection=legacy",
         "stitching.projection=cylindrical",
-        "pipeline.hmstitcher.properties.high-bit-depth=0",
         "hstream_ui.stitching_calibration.frame_count=3",
         "game.videos.left=other.mp4",
         "video_in.rotate_degrees=90"}) {
@@ -3824,7 +3823,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       line.push_back(word);
       return line;
     };
-    for (const char* option : {"stitching.projection=cylindrical", "pipeline.hmstitcher.properties.high-bit-depth=0"}) {
+    for (const char* option : {"stitching.projection=cylindrical", "hstream_ui.camera_controls.Use_10_Bit_Grading=0"}) {
       const std::string key = std::string(option).substr(0, std::string(option).find('='));
       refused_for(program_with(std::string("--options=") + option), naming(key), "Program that names " + key);
     }
@@ -3843,6 +3842,55 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         program_with("--options=pipeline.hmstitcher.private-properties.high-bit-depth=0"),
         naming("pipeline.hmstitcher.private-properties.high-bit-depth"),
         "Program that names another private property of the stitcher");
+    // The desktop's main window's two settings of the calibration (unit 30h, WindowLine.h), through the
+    // start-up, on both lines: each is open where naming it changes nothing the configurator decides.
+    {
+      const std::string method = "--options=stitching.sync_method=";
+      const std::string precision = "--options=pipeline.hmstitcher.properties.high-bit-depth=";
+      // The method the launch resolves without the line's word: the baseline's.
+      opened(program_with(method + "audio"), "Program that names the method the game is saved with");
+      opened(with({method + "audio"}), "a stitched playback that names the method the game is saved with");
+      const std::string again =
+          "synchronizing the cameras again: the launch's options or overlay name stitching.sync_method=imu, and the "
+          "settings of saved under the launch's own give audio; for another method than a game's cameras were "
+          "synchronized with the application's configurator can drop the game's saved camera roles and offsets and "
+          "synchronize the cameras again, which a line that plays does not";
+      refused_for(program_with(method + "imu"), again, "Program that names another method");
+      refused_for(with({method + "imu"}), again, "a stitched playback that names another method");
+      // The precision's mode the launch resolves without the line's word: nothing is read, and the frame this
+      // game's mask names is one that does not read.
+      opened(program_with(precision + "auto"), "Program that names the precision's own mode");
+      opened(with({precision + "auto"}), "a stitched playback that names the precision's own mode");
+      // Another mode. The panorama alone makes no mask, so nothing compares its precision; Program's is held to
+      // the frame its rink mask keeps.
+      opened(with({precision + "0"}), "a stitched playback at eight bits");
+      refused_for(
+          program_with(precision + "0"),
+          "making the rink mask again at another precision: the launch's options or overlay name "
+          "pipeline.hmstitcher.properties.high-bit-depth=0, and the frame the rink mask of saved keeps does not read "
+          "(Rink-mask input manifest differs from its reference)",
+          "Program at another precision than its game resolves, over a kept frame that does not read");
+      const std::string unread = "a stitch precision that does not read: pipeline.hmstitcher.properties.high-bit-depth "
+                                 "must be auto, true, false, 1, or 0";
+      refused_for(program_with(precision + "2"), unread, "Program with a precision that names no mode");
+      refused_for(with({precision + "2"}), unread, "a stitched playback with a precision that names no mode");
+      // Both, as the window writes them on every line.
+      {
+        std::vector<std::string> line = program_with(method + "audio");
+        line.push_back(precision + "auto");
+        opened(line, "Program with the window's two settings at what the game is saved with");
+      }
+      // A launch the start-up sees calibrate names neither: its table is closed.
+      for (const char* key : {"stitching.sync_method=audio", "pipeline.hmstitcher.properties.high-bit-depth=auto"}) {
+        const std::string name = std::string(key).substr(0, std::string(key).find('='));
+        refused_for(
+            with({"--force-reconfigure", std::string("--options=") + key}),
+            "calibrating: the launch's options or overlay name " + name +
+                ", and a launch that calibrates saved names only the settings its table opens "
+                "(kOpenCalibrationSettings)",
+            "a forced calibration that names " + name);
+      }
+    }
     // The mask's frame time (unit 30a): another than the saved mask's makes the mask again, in passes of
     // their own where it is a time; the mask's own, named, makes nothing. A mask of the first frame is made
     // in the launch's own graph: made again where the launch is paced or plays from elsewhere than the

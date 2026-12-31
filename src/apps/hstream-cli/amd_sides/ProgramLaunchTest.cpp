@@ -1515,8 +1515,8 @@ int main(int argc, char** argv) {
           // into the game's settings.
           "stitching.rink_mask_frame_time=00:01:00",
           "stitching.rink_mask_frame_time=-1",
-          // The stitcher's bit depth.
-          "pipeline.hmstitcher.properties.high-bit-depth=0",
+          // The stitcher's bit depth by the controls' older key; the stitcher's own key is a line of the
+          // table (unit 30h).
           "hstream_ui.camera_controls.Use_10_Bit_Grading=0",
           // The calibration's state, and what else the solve is made from.
           "hstream_ui.stitching_calibration.status=pending",
@@ -1599,7 +1599,11 @@ int main(int argc, char** argv) {
         {"pipeline.hmstitcher.gpu-id", "1"},
         {"pipeline.hmstitcher.num-output-buffers", "2"},
         {"hstream_ui.job.capture_telemetry", "false"},
-        {"pipeline.hmstitcher.private-properties.emit-frame-pair-meta", "1"}};
+        {"pipeline.hmstitcher.private-properties.emit-frame-pair-meta", "1"},
+        // Unit 30h: the two settings the desktop's main window names on every line. This rule opens each for
+        // whatever it holds; what its value may be is the start-up's own question (WindowLine.h).
+        {"stitching.sync_method", "imu"},
+        {"pipeline.hmstitcher.properties.high-bit-depth", "0"}};
     std::set<std::string> opened;
     for (const amd::OpenSetting& open : amd::kOpenPlaybackSettings) {
       const std::string key = open.key;
@@ -1838,7 +1842,19 @@ int main(int argc, char** argv) {
         Quoted(Between(counted, "for (const char* path :", "if (explicit_value_rank(path) < 3)")),
         "the frame count's spellings",
         4);
-    refused_keys(Matches(configurator_source, "add_mode_candidate\\(\"([^\"]+)\","), "the bit depth's keys", 2);
+    {
+      // The bit depth's two keys, read where the configurator names them. The controls' older key is refused.
+      // The stitcher's own is a line of the table since unit 30h, which the desktop's main window names on
+      // every line: what it may hold is the start-up's own question (WindowLine.h).
+      const std::vector<std::string> depth = Matches(configurator_source, "add_mode_candidate\\(\"([^\"]+)\",");
+      Expect(
+          depth.size() == 2 && depth[0] == "pipeline.hmstitcher.properties.high-bit-depth",
+          "the bit depth's two keys are found in the source, the stitcher's own first");
+      if (depth.size() == 2) {
+        Expect(amd::PlaybackMayName(depth[0]), "the bit depth's key of the stitcher is a line of the table");
+        refused_keys({depth[1]}, "the bit depth's key of the controls", 1);
+      }
+    }
     const std::string widths =
         Between(configurator_source, "absl::Status Configurator::map_stitch_max_output_width()", "\n}\n");
     std::vector<std::string> width_keys = Matches(widths, "get_node\\(config_, \"([^\"]+)\"\\)");

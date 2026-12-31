@@ -1525,13 +1525,29 @@ def main():
 
     for option in ("hstream_ui.stitching_calibration.frame_count=3", "pipeline.hmstitcher.calibration_frame_count=3",
                    "stitching.control_point_selection=legacy", "stitching.projection=cylindrical",
-                   "stitching.sync_method=audio", "pipeline.hmstitcher.show=1",
-                   "pipeline.hmstitcher.properties.high-bit-depth=0",
+                   "pipeline.hmstitcher.show=1",
                    "hstream_ui.camera_controls.Use_10_Bit_Grading=0", "game.videos.left=other.mp4",
                    "video_in.rotate_degrees=90"):
         key = option.split("=")[0]
         playback_refused(["--options=" + option], naming(key), f"a stitched playback that names {key}", complete)
         program_refused(["--options=" + option], naming(key), f"Program that names {key}", switched_off)
+    # The desktop's main window's two settings of the calibration (unit 30h): the cameras' synchronization
+    # method and the stitcher's precision are lines of the playback's table, and each is open only where naming
+    # it changes nothing the configurator decides. A launch that names the method the game is saved with, or
+    # the precision's own mode, is opened and needs a device. Refused by name, with everything as it was:
+    # another method, and a precision that names no mode.
+    another_method = ("synchronizing the cameras again: the launch's options or overlay name "
+                      "stitching.sync_method=imu, and the settings of game under the launch's own give audio; for "
+                      "another method than a game's cameras were synchronized with the application's configurator "
+                      "can drop the game's saved camera roles and offsets and synchronize the cameras again, which a "
+                      "line that plays does not")
+    no_mode = ("a stitch precision that does not read: pipeline.hmstitcher.properties.high-bit-depth must be auto, "
+               "true, false, 1, or 0")
+    for option, words, what in (("stitching.sync_method=imu", another_method, "names another synchronization method"),
+                                ("pipeline.hmstitcher.properties.high-bit-depth=2", no_mode,
+                                 "names a stitch precision that is no mode")):
+        playback_refused(["--options=" + option], words, f"a stitched playback that {what}", complete)
+        program_refused(["--options=" + option], words, f"Program that {what}", switched_off)
     # The stitcher's own switch: the stitched playback is refused by the key, Program by the launcher's
     # admission, which is asked first and has its own words for a stitcher that is off.
     playback_refused(["--options=pipeline.hmstitcher.enable=0"], naming("pipeline.hmstitcher.enable"),

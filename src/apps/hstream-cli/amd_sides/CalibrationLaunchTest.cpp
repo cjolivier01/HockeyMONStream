@@ -344,18 +344,18 @@ void TheTable() {
   }
   for (const char* key : {"playback.start_seconds", "video_out.output_width", "pipeline.source1.enable"})
     Expect(amd::CalibratingLineMayName(key), std::string("a setting outside the calibration's: ") + key);
-  // Every other setting of the calibration stays closed for both: the desktop's four among them, a key
-  // that holds open ones below it, and a key that holds the calibration's settings below it.
+  // Every other setting of the calibration stays closed for both: two of the desktop's among them (its
+  // other two are lines of the playback's table since unit 30h), a key that holds open ones below it, and a
+  // key that holds the calibration's settings below it.
   for (const char* key :
-       {"stitching.sync_method",
-        "stitching.control_point_selection",
+       {"stitching.control_point_selection",
         "stitching.control_point_filtering",
         "stitching.control_point_resolution",
         "stitching.mapping_backend",
         "stitching.rink_mask_input.max_raw_bytes",
         "stitching.input_cameras",
         "pipeline.hmstitcher.show",
-        "pipeline.hmstitcher.properties.high-bit-depth",
+        "pipeline.hmstitcher.properties.high_bit_depth",
         "pipeline.hmstitcher.calibration-frame-counts",
         "pipeline.hmstitcher.private-properties.calibration-frame-count",
         "hstream_ui.stitching_calibration.status",
@@ -1112,10 +1112,10 @@ void TheSides(const fs::path& configs, const fs::path& root) {
   }
   // A setting of the calibration that the table does not open.
   Expect(
-      Said(asked({"stitching.sync_method=audio"}, Program())) ==
-          "calibrating: the launch's options or overlay name stitching.sync_method, a setting the stitching's "
+      Said(asked({"stitching.mapping_backend=nona"}, Program())) ==
+          "calibrating: the launch's options or overlay name stitching.mapping_backend, a setting the stitching's "
           "calibration of game is made from, and a line that may calibrate names only those its table opens",
-      "a setting the table does not open: " + Said(asked({"stitching.sync_method=audio"}, Program())));
+      "a setting the table does not open: " + Said(asked({"stitching.mapping_backend=nona"}, Program())));
 
   // Program's size is the launcher's own box of it, asked where the cropper is in the graph: on Program's
   // line and not on the panorama's, and not where the line switches the cropper off. The switch reads as

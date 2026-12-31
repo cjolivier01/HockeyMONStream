@@ -296,6 +296,19 @@ inline constexpr OpenSetting kOpenPlaybackSettings[] = {
     {"pipeline.hmstitcher.private-properties.emit-frame-pair-meta",
      "whether the stitcher says each frame's two camera frames, which a capture's receipt names: no calibration "
      "reads it"},
+    // Unit 30h, whose literal lines play them (amd_window_line_one_test): the two settings of the calibration
+    // that the desktop's main window names on every line it writes (HStreamWindow.cpp). For another method
+    // the configurator can synchronize a game's cameras again, and for another precision it makes a rink mask
+    // of a selected time again. So neither is open for whatever it holds: on a line the start-up sees play,
+    // a question of its own holds each to what the launch resolves without the line's word for it, and the
+    // precision, where the operator moved it, to the frame the game's rink mask keeps (WindowLine.h,
+    // WindowLineNotPlayed); any other value is refused there by name.
+    {"stitching.sync_method",
+     "the cameras' synchronization method, which the desktop names on every line: WindowLineNotPlayed holds it to "
+     "the method the launch resolves without the line's word"},
+    {"pipeline.hmstitcher.properties.high-bit-depth",
+     "the stitcher's precision, which the desktop names on every line: WindowLineNotPlayed holds its mode to the "
+     "one the launch resolves without the line's word, or its precision to the frame the rink mask keeps"},
 };
 
 // Whether a playback line's options and overlay may name the setting at `path`, a dotted path as the

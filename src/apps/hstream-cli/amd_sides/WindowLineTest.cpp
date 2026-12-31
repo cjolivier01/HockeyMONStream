@@ -101,6 +101,34 @@ void SaveWithKeptFrame(const Tree& tree, const std::string& id, const std::funct
   });
 }
 
+void TheTables() {
+  // The two keys are lines of the playback's table, and of no other: a launch the start-up sees calibrate
+  // names neither.
+  for (const char* key : {kMethod, kPrecision}) {
+    Expect(amd::PlaybackMayName(key), std::string("a playback line may name ") + key);
+    Expect(amd::CalibratingLineMayName(key), std::string("a line that may calibrate and plays may name ") + key);
+    Expect(!amd::CalibrationMayName(key), std::string("a launch that calibrates may not name ") + key);
+  }
+  Expect(
+      std::string(amd::kSynchronizationMethod) == kMethod && std::string(amd::kStitchPrecision) == kPrecision,
+      "the two keys are the ones the window writes");
+  const auto launch = Resolved({std::string(kMethod) + "=audio", std::string(kPrecision) + "=auto"});
+  Expect(
+      !amd::CalibratingLineNamesMore(launch),
+      "a line that plays is not refused for naming the two: " + Text(amd::CalibratingLineNamesMore(launch)));
+  Expect(
+      Says(amd::CalibrationNamesOutsideItsTable(launch), "calibrating: the launch's options or overlay name "),
+      "a launch that calibrates is refused for naming one: " + Text(amd::CalibrationNamesOutsideItsTable(launch)));
+  // Their other spellings stay what they were: no line of a table.
+  for (const char* other :
+       {"stitching.sync-method",
+        "pipeline.hmstitcher.high-bit-depth",
+        "pipeline.hmstitcher.properties.high_bit_depth",
+        "pipeline.hmstitcher.private-properties.high-bit-depth",
+        "hstream_ui.camera_controls.Use_10_Bit_Grading"})
+    Expect(!amd::PlaybackMayName(other), std::string("another spelling is not opened: ") + other);
+}
+
 void TheMethod(const Tree& tree) {
   const auto asked = [](const std::vector<std::string>& options, const fs::path& overlay = {}) {
     return amd::SynchronizationIsNotTheSavedGames(Resolved(options, overlay));
@@ -439,6 +467,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   Tree tree = MakeTree("window-line", argv + 1);
+  TheTables();
   TheMethod(tree);
   TheModes();
   ThePrecision(tree);

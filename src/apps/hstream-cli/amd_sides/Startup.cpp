@@ -232,7 +232,23 @@
 //    GStreamer's registry under the account's cache where it is not there yet.
 //    Nothing thrown leaves the start-up's reading of a playback: whatever a reader throws before the game
 //    is claimed is a refusal by name with the refusal's status (PlaybackRead).
-// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 31b, 31c and 31e.
+// 14. The desktop's main window's line, where it plays (unit 30h, WindowLine.h). The window names two settings
+//    of the calibration on every line it writes, and item 6 opens such a setting only by a table's line. The
+//    two are lines of the playback's table (kOpenPlaybackSettings) and are asked a question of their own on
+//    every line the start-up sees play, because each is open only where naming it changes nothing the
+//    configurator decides. The cameras' synchronization method (`stitching.sync_method`): the method the
+//    launch resolves without the line's own word for it, the game's, else the account's, else the baseline's.
+//    With another the configurator can drop a game's saved camera roles and offsets and synchronize its
+//    cameras again. The stitcher's precision (`pipeline.hmstitcher.properties.high-bit-depth`): the mode the
+//    launch resolves without the line's word, which is what the window's own Play names, the window loading
+//    its control from the saved game; and where the mode is another, the precision the line gives is the one
+//    of the frame the game's rink mask keeps, where the launch plays a mask that keeps one. With another
+//    precision the configurator makes that mask again. Either is refused by name otherwise, and both on a
+//    launch the start-up sees calibrate, whose table is closed: the window's line that calibrates is a later
+//    part's (30i). The AMD launcher reads neither key on a line that plays: it synchronizes nothing there and
+//    stitches at ten bits whatever the line says. What else the window's line holds is the items' above;
+//    amd_sides/WindowLine.py lists it word by word, held to the window's source by a test.
+// docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 30h, 31b, 31c and 31e.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -292,6 +308,7 @@
 #include "src/apps/hstream-cli/amd_sides/SettingsBesideAPreview.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/WindowLine.h"
 
 // Xlib's call that says threads use it (X11/Xlib.h), declared here without the header: the header's macros
 // take names this file has of its own.
@@ -986,6 +1003,14 @@ std::optional<std::string> Playback(
   if (const auto refused =
           hm::application::amd::CalibratingLaunchNotOpened(*resolved, calibrating, *configs, seen->Calibrates()))
     return *refused;
+  // The desktop's main window's line (unit 30h): the two settings of the calibration that the window names on
+  // every line it writes are open on a line that plays where naming them changes nothing the configurator
+  // decides. The cameras' synchronization method, where it is the method the launch resolves without the
+  // line's word; the stitcher's precision, where its mode is, or, where the operator moved it, where the frame
+  // the game's rink mask keeps is of the precision the line gives (WindowLine.h). A launch the start-up sees
+  // calibrate was refused for either just above, by its closed table.
+  if (const auto window = hm::application::amd::WindowLineNotPlayed(*resolved, calibrating, *seen))
+    return *window;
   // Behind what the line may name: this unit opens no solve that a changed choice asks for, a matcher or a
   // filter of the control points that is not the saved calibration's own, and a count that is not the one
   // the configurator saves for a reference by the line. The configurator would refuse such a launch once
