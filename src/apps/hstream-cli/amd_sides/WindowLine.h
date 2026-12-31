@@ -16,10 +16,10 @@
 // because the application's configurator, as on NVIDIA, can make a calibration again for one. The two are open
 // on a line the start-up sees play WHERE NAMING THEM CHANGES NOTHING OF THE GAME THAT THE CONFIGURATOR DECIDES,
 // and each has its question here, asked with the readers the configurator decides by: the method where it is
-// the launch's without the word; the precision where its mode is, or where the word gives ten bits and no kept
-// frame is of eight. Eight bits by the launch's own word is refused on every line: no launch of this
-// application has stitched at eight bits yet. A line the start-up sees calibrate names neither: the table of
-// such a line is closed (CalibrationLaunch.h, kOpenCalibrationSettings).
+// the launch's without the word; the precision where its mode is, or where no kept frame is of another
+// precision than the word gives. Eight bits by the launch's own word is opened as ten bits is: an eight-bit
+// stitch plays (unit 30k). A line the start-up sees calibrate names neither: the table of such a line is
+// closed (CalibrationLaunch.h, kOpenCalibrationSettings).
 //
 // What else the window's line holds is the merged units' to read, word by word: amd_sides/WindowLine.py has the
 // list, with the statement of the window's source that makes each word, key and variable, and
@@ -88,24 +88,21 @@ std::optional<StitchPrecisionMode> ResolveStitchPrecisionMode(
 //       line gives decides, and for `auto` it is read: every saved chapter's header, with the configurator's
 //       own reader (hm::stitching::ReadCameraTrackFormat, which remembers a header for the process, so the
 //       application's own ask opens no chapter a second time).
-//       EIGHT BITS, forced or the cameras', is refused by name on every line, whatever a kept frame is of:
-//       the sources decode for the ten-bit stitch, the tone moves to the cropper and a board's corners are
-//       handed to a ten-bit stitcher alone, and no launch of this application has stitched at eight bits. A
-//       line is opened with the launch that plays it. (Eight bits that the game's own settings give is rule
-//       (i)'s: the start-up asks nothing of it, with the line's word or without.)
-//       TEN BITS is held to the kept frame's precision, where `line` makes a rink mask, the launch's mask is
-//       of a selected time and the saved game names a kept frame (`rink.mask_frame.input_id`): the frame is
-//       read with the stitching library's own reader (hm::stitching::InspectRinkMaskInput, which hashes its
-//       file once and writes nothing; `half4-bits` is ten bits and `rgba8` eight). Where nothing is compared
-//       (a mask of the first frame, the panorama's line without its mask, a game that names no kept frame),
-//       the launch plays at the ten bits named.
+//       The precision is held to the kept frame's, eight bits as ten, where `line` makes a rink mask, the
+//       launch's mask is of a selected time and the saved game names a kept frame
+//       (`rink.mask_frame.input_id`): the frame's format is read from its manifest, held to the name the game
+//       gives the frame and to its payload's length (KeptFrameFormat.h; `half4-bits` is ten bits and `rgba8`
+//       eight); no byte of the payload is read. Where nothing is compared (a mask of the first frame, the
+//       panorama's line without its mask, a game that names no kept frame), the launch plays at the
+//       precision named.
+// The start-up asks the precision of every line before this question (unit 30k, StitchPrecision.h): there a
+// kept frame of another precision than the launch's makes the launch one that is seen to make its mask. That
+// question is of the launch as rule (i) leaves it, the line without the key; a launch whose word moves the
+// mode (LaunchMovesTheStitchPrecision) it leaves to rule (ii), which refuses the same kept frame by name.
 //   - "a stitch precision that does not read: ..." in the configurator's words, for a value that names no
 //     mode;
-//   - "stitching at eight bits by the launch's own word: ..." with the key, its value and the mode the
-//     launch resolves without it;
-//   - "making the rink mask again at another precision: ..." where the kept frame is of eight bits and the
-//     line gives ten, and where the kept frame does not read: a line that calibrates is a later part's
-//     (30i);
+//   - "making the rink mask again at another precision: ..." where the kept frame is of another precision
+//     than the line gives, and where the kept frame does not read;
 //   - "stitching at a precision the launch's own word gives: ..." (or, where a kept frame or the stitched
 //     archive is compared, the sentence above) where `auto` meets a game that saves no cameras or a chapter
 //     whose header gives no depth: the configurator asks a decoder then, once the game is claimed;
@@ -119,6 +116,12 @@ std::optional<StitchPrecisionMode> ResolveStitchPrecisionMode(
 // statements as they stand in configurator.cpp, and amd_window_line_test holds each to standing there once.
 // The AMD launcher reads none of this: it stitches at ten bits whatever the key says.
 std::optional<std::string> StitchPrecisionIsNotTheKeptFrames(const ProgramLaunch& launch, const CalibratingLine& line);
+
+// Whether the launch's own options or overlay give the stitcher's precision another mode than the launch
+// resolves without them: the launch rule (ii) above answers for. False where the launch names no precision
+// and where it names the mode the layers under its own give (rule (i)); true for a word that names no mode,
+// which the question above refuses. Nothing of the game is read.
+bool LaunchMovesTheStitchPrecision(const ProgramLaunch& launch);
 
 // The configurator's statements that the two functions above write a second time.
 inline constexpr const char* kStitchPrecisionStatements[] = {

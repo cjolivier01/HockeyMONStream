@@ -29,8 +29,8 @@ which is where it records, and a launch that is no managed run is given a runtim
                         with: the launcher plays it, the application refuses it before the game is claimed
     another_precision   default_play with the precision's box moved to the other precision than the frame the
                         game's rink mask keeps: the launcher plays it, the application refuses it before the
-                        game is claimed: eight bits by the line's own word in a sentence of their own, ten
-                        bits over a frame kept at eight as the mask made again
+                        game is claimed, as the mask made again: eight bits over a frame kept at ten, ten
+                        bits over a frame kept at eight
     moved_precision     default_play with the box moved to the kept frame's own precision: both play it; the
                         application reads the kept frame before the game is claimed
 
@@ -120,15 +120,11 @@ PRECISION = ("making the rink mask again at another precision: the launch's opti
              "pipeline.hmstitcher.properties.high-bit-depth=%s, which stitches at %s, and the rink mask of %s keeps "
              "the frame it was made from at %s (%s): the application's configurator makes the mask again for "
              "another precision, which a line that plays does not")
-EIGHT_BITS = ("stitching at eight bits by the launch's own word: the launch's options or overlay name "
-              "pipeline.hmstitcher.properties.high-bit-depth=%s, which stitches at eight bits, and the settings of "
-              "%s under the launch's own give %s; a stitch at eight bits that a launch's own word asks for is not "
-              "played yet")
 NO_FILTER = ("hstream-cli: INVALID_ARGUMENT: The stitched archive needs a scaling filter: "
              "pipeline.sink5.interpolation-method")
 ANSWERS = {
     "launcher": dict(refused=None, stitched_archive=NO_FILTER),
-    "one": dict(refused=dict(method=METHOD, precision=PRECISION, eight_bits=EIGHT_BITS), stitched_archive=None),
+    "one": dict(refused=dict(method=METHOD, precision=PRECISION), stitched_archive=None),
 }
 # The two formats a rink mask's frame is kept in, and the precision each is.
 KEPT = {"half4-bits": "ten bits", "rgba8": "eight bits"}
@@ -512,12 +508,13 @@ def play_case(context, name):
         assert kept in KEPT, (name, "the case needs a game whose rink mask keeps its frame", kept)
         ten = kept == "half4-bits"
         if name == "moved_precision":
-            # The kept frame's own precision by the box, where that is ten bits; a game whose mask keeps an
-            # eight-bit frame has no such line that plays: eight bits by the line's own word are refused.
+            # The kept frame's own precision by the box, where that is ten bits: the case is of a game whose
+            # mask keeps a ten-bit frame, as the reference game's does.
             assert ten, (name, "the case needs a game whose rink mask keeps a ten-bit frame", kept)
             plays_case(line, precision="1")
         elif ten:
-            refused_case(line, EIGHT_BITS % ("0", game, line.mode), precision="0")
+            # Eight bits by the line's own word is held to the kept frame as ten bits is (unit 30k).
+            refused_case(line, PRECISION % ("0", "eight bits", game, KEPT[kept], kept), precision="0")
         else:
             refused_case(line, PRECISION % ("1", "ten bits", game, KEPT[kept], kept), precision="1")
 

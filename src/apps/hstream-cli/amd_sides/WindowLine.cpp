@@ -1,8 +1,8 @@
 // What the AMD start-up reads of the main window's line, where the line plays (WindowLine.h): the two settings
 // of the calibration the window names on every line, each held to what the launch resolves without the line's
-// own word for it; and the stitcher's precision, where the operator moved it: eight bits refused, ten bits held
-// to the frame the game's rink mask keeps. Nothing here writes anything. Rule (ii) of the precision reads the
-// kept frame's file and, for `auto`, the saved chapters' headers; nothing else opens a file.
+// own word for it; and the stitcher's precision, where the operator moved it, held to the frame the game's
+// rink mask keeps, eight bits as ten. Nothing here writes anything. Rule (ii) of the precision reads the kept
+// frame's manifest and, for `auto`, the saved chapters' headers; nothing else opens a file.
 // docs/gpu-backend-one-application-plan.md, unit 30h.
 #include "src/apps/hstream-cli/amd_sides/WindowLine.h"
 
@@ -18,8 +18,8 @@
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
 #include "hstream/src/libs/stitching/ImuSynchronization.h"
-#include "hstream/src/libs/stitching/RinkMaskInputStore.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
+#include "src/apps/hstream-cli/amd_sides/KeptFrameFormat.h"
 
 namespace hm::application::amd {
 namespace {
@@ -29,10 +29,6 @@ constexpr int kLaunchRank = 3;
 
 // The sink of the stitched archive, by the name the line's option takes.
 constexpr char kStitchedArchive[] = "ENCODE_STITCHED_FILE";
-
-// The two formats a rink mask's frame is kept in (RinkMaskInputStore.h), by the precision of the stitch.
-constexpr char kKeptAtTenBits[] = "half4-bits";
-constexpr char kKeptAtEightBits[] = "rgba8";
 
 // Whether `path` is the key `root` or a key below it.
 bool IsOrBelow(std::string_view path, std::string_view root) {
@@ -79,11 +75,6 @@ std::string Said(const std::optional<YAML::Node>& value) {
   if (value->IsSequence())
     return "a list";
   return value->Scalar();
-}
-
-// A mode by the word the settings spell it with.
-const char* ModeName(StitchPrecisionMode mode) {
-  return mode == StitchPrecisionMode::kAuto ? "auto" : mode == StitchPrecisionMode::kOn ? "true" : "false";
 }
 
 const char* Bits(bool ten) {
@@ -167,6 +158,23 @@ std::optional<StitchPrecisionMode> ResolveStitchPrecisionMode(
   return ReadStitchPrecisionMode(selected->value);
 }
 
+bool LaunchMovesTheStitchPrecision(const ProgramLaunch& launch) {
+  const hm::config::ProgramConfiguration& resolved = launch.Restored();
+  if (!TheLaunchNames(resolved, kStitchPrecision))
+    return false;
+  try {
+    // The launch's mode is its own word: no rank is above the launch's, and of two keys of one rank the
+    // stitcher's own is taken. The mode without it is the one the layers under the launch's resolve.
+    const auto named = get_node(resolved.values, kStitchPrecision);
+    const auto mode = named ? ReadStitchPrecisionMode(*named) : std::nullopt;
+    const WithoutItsOwnWord under = UnderTheLaunchsOwnWord(resolved);
+    const auto without = ResolveStitchPrecisionMode(under.document, under.ranks);
+    return !(mode && without && *without == *mode);
+  } catch (const std::exception&) {
+    return true;
+  }
+}
+
 std::optional<std::string> StitchPrecisionIsNotTheKeptFrames(const ProgramLaunch& launch, const CalibratingLine& line) {
   const hm::config::ProgramConfiguration& resolved = launch.Restored();
   if (!TheLaunchNames(resolved, kStitchPrecision))
@@ -193,9 +201,7 @@ std::optional<std::string> StitchPrecisionIsNotTheKeptFrames(const ProgramLaunch
       return eight_bit_archive(key + "=" + named->Scalar() + " stitches at eight bits");
     // (i) The mode the launch resolves without its own word is the line's: the launch is the line without
     // the key.
-    const WithoutItsOwnWord under = UnderTheLaunchsOwnWord(resolved);
-    const auto without = ResolveStitchPrecisionMode(under.document, under.ranks);
-    if (without && *without == *mode)
+    if (!LaunchMovesTheStitchPrecision(launch))
       return std::nullopt;
     // (ii) Another mode. What the configurator compares the precision with: the frame a rink mask of a
     // selected time keeps, where the line makes a mask and the saved game names that frame.
@@ -238,28 +244,19 @@ std::optional<std::string> StitchPrecisionIsNotTheKeptFrames(const ProgramLaunch
     }
     if (archive && !ten_bits)
       return eight_bit_archive(key + "=" + named->Scalar() + " stitches at the cameras' eight bits");
-    // Eight bits by the launch's own word, on every line and whatever a kept frame is of: no launch of this
-    // application has stitched at eight bits yet (its sources decode for the ten-bit stitch, the tone moves to
-    // the cropper, and a board's corners are handed to a ten-bit stitcher alone), and a line is opened with
-    // the launch that plays it. Eight bits that the game's own settings give, with the line's word or
-    // without, is not asked here: the mode is then the one the launch resolves without the word.
-    if (!ten_bits)
-      return "stitching at eight bits by the launch's own word: " + said + ", which stitches at " +
-          (*mode == StitchPrecisionMode::kAuto ? "the cameras' eight bits" : "eight bits") + ", and the settings of " +
-          game + " under the launch's own give " + (without ? ModeName(*without) : "no mode that reads") +
-          "; a stitch at eight bits that a launch's own word asks for is not played yet";
-    // Ten bits by another mode's word: opened where nothing is compared, or the kept frame is of ten bits.
+    // Eight bits by the launch's own word is opened as ten bits is (unit 30k): an eight-bit stitch plays, by
+    // the launches of that unit. Another mode's word is opened where nothing is compared, or the kept frame is
+    // of the precision the word gives. The start-up's own question of every line (StitchPrecision.h) leaves
+    // the launch whose word moves the mode to this rule.
     if (!kept_frame)
       return std::nullopt;
-    const auto limits = hm::stitching::ReadRinkMaskInputLimits(resolved.values);
-    if (!limits.ok())
-      return again + ", and the limits of the frame the rink mask of " + game + " keeps do not read (" +
-          std::string(limits.status().message()) + ")";
-    const auto kept = hm::stitching::InspectRinkMaskInput(launch.game, *kept_frame, *limits);
+    // The kept frame's format from its manifest, held to the name the game gives the frame and to the
+    // payload's length (KeptFrameFormat.h): no byte of the payload is read for it.
+    const auto kept = KeptFrameFormat(launch.game, *kept_frame);
     if (!kept.ok())
       return again + ", and the frame the rink mask of " + game + " keeps does not read (" +
           std::string(kept.status().message()) + ")";
-    const std::string& format = kept->description.format;
+    const std::string& format = *kept;
     if (format == (ten_bits ? kKeptAtTenBits : kKeptAtEightBits))
       return std::nullopt;
     return again + ", which stitches at " + Bits(ten_bits) + ", and the rink mask of " + game +

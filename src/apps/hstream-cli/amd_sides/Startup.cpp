@@ -348,6 +348,7 @@
 #include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/SettingsBesideAPreview.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
+#include "src/apps/hstream-cli/amd_sides/StitchPrecision.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/WindowLine.h"
 
@@ -982,9 +983,24 @@ std::optional<std::string> Playback(
       read->benchmark_detection,
       scans,
       materializes};
-  const auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
+  auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
   if (!seen.ok())
     return std::string(line_is) + " whose settings do not resolve: " + std::string(seen.status().message());
+  // The stitch's precision (unit 30k), on every line: the configurator stitches at eight bits where the
+  // cameras are eight-bit under `auto`, where the game was saved with the ten-bit box off and where the line
+  // says so, and the application plays an eight-bit stitch. Two things of it are the start-up's to see
+  // (StitchPrecision.h). The stitched archive is the ten-bit panorama's: at eight bits the sinks' side would
+  // refuse the first panorama, once the game is claimed, and the launch is refused here in those words. And
+  // where the game's rink mask is of a selected time, the frame it keeps is of the precision of the stitch
+  // that made it: the configurator makes the mask again, in passes of their own, for a kept frame of another
+  // precision than the launch's (a game the AMD launcher calibrated keeps a ten-bit frame whatever its
+  // cameras), and that pass replaces the kept frame and the mask's files. Such a launch is one the start-up
+  // sees make its mask, from here on: what follows opens of it what a launch that makes its mask is opened
+  // for, and refuses the rest by its own words. The one launch left to a later question is the line whose
+  // own word gives the precision another mode than the launch has without it: the window's rule, below,
+  // holds that word to the kept frame and refuses the launch by name.
+  if (const auto precision = hm::application::amd::PrecisionNotPlayed(*resolved, calibrating, &*seen))
+    return *precision;
   // A benchmark plays a saved calibration and makes none. The application's configurator ends the stitching
   // benchmark for a game whose calibration is not complete, once the game is claimed and before it writes
   // (Configurator::prepare_stitching_benchmark); it asks that of the stitching benchmark alone, and a
@@ -1102,9 +1118,11 @@ std::optional<std::string> Playback(
   // The desktop's main window's line (unit 30h): the two settings of the calibration that the window names on
   // every line it writes are open on a line that plays where naming them changes nothing the configurator
   // decides. The cameras' synchronization method, where it is the method the launch resolves without the
-  // line's word; the stitcher's precision, where its mode is, or, where the operator moved it to ten bits,
-  // where no kept frame is of eight. Eight bits by the line's own word is refused (WindowLine.h). A launch
-  // the start-up sees calibrate was refused for either just above, by its closed table.
+  // line's word; the stitcher's precision, where its mode is, or, where the operator moved it, where no kept
+  // frame is of another precision than the line gives (WindowLine.h): eight bits by the line's own word is
+  // held to the kept frame as ten is (unit 30k). A launch the start-up sees calibrate was refused for either
+  // just above, by its closed table; the line at the game's own mode over a kept frame of another precision
+  // is such a launch (the precision's question, above).
   if (const auto window = hm::application::amd::WindowLineNotPlayed(*resolved, calibrating, *seen))
     return *window;
   // Behind what the line may name: this unit opens no solve that a changed choice asks for, a matcher or a
