@@ -1,6 +1,6 @@
 // The exported job, at the start of a launch (JobLaunch.h): what a line with the job's flag may not hold,
 // and the line as the AMD launcher's parser is handed it.
-// docs/gpu-backend-one-application-plan.md, unit 31g.
+// docs/gpu-backend-one-application-plan.md, units 31g and 31j.
 #include "src/apps/hstream-cli/amd_sides/JobLaunch.h"
 
 #include <algorithm>

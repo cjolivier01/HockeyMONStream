@@ -76,7 +76,7 @@
 // off ("An encoding job requires a game and complete configuration"), and a structural file that is the
 // bundled one under a name that ends in neither `.yaml` nor `.yml`, which the application's parser refuses
 // of a job before anything is claimed.
-// docs/gpu-backend-one-application-plan.md, unit 31g.
+// docs/gpu-backend-one-application-plan.md, units 31g and 31j.
 namespace hm::application::amd {
 
 // The job's flag by its long name: both the application's table and the exporter write it bare.

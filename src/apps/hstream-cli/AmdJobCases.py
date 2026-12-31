@@ -74,7 +74,8 @@ The cases:
   corners_page  the same game with neither variable, as the exported script runs by itself: the selector's
                 page opens at the job's first picture, and its address is a line of the run's log. The case
                 stands beside the job as its operator: it reads the address there and saves corners
-                (BOARD_CORNERS) over HTTP. The job goes on, draws the board at them and saves them
+                (BOARD_CORNERS) over HTTP. The job goes on and saves them, and its archive is the control's;
+                that the board is in the pictures is asked by no case
   direct        the job's line started without the finalizer, which names no manifest
   watch         a job exported with a browser's watch (`--watch-program`)
   prompts       a job exported with its calibration's prompts kept (`--calibration-prompts`), under the
@@ -91,7 +92,8 @@ out, between the two, what the control's run saved.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR whose settings switch its scoreboard off (the four zeros at its saved corners, which every
-case holds its copy to: a job is played of a game that plays with its board off), ffprobe and ffmpeg, and
+case holds its copy to before it makes the copy the game it plays: one with its board off, one with corners
+saved, or one whose corners nobody has chosen), ffprobe and ffmpeg, and
 PyYAML. Every case plays a private copy of the game: the recordings as links, the saved state copied, and the
 copy's own job written into its settings; a job publishes into that copy. Every script is run with an output
 root, a user configuration and a model cache of the case's own (HSTREAM_AMD_TEST_MODEL_CACHE where that is set,
@@ -1240,12 +1242,13 @@ def corners_case(context, name):
 
     `corners_detached`: nobody is asked and nothing is saved. `corners_unasked`: the four zeros that switch the
     scoreboard off are saved. `corners_page`: the selector's page opens; the case's operator reads its address
-    in the run's log and saves BOARD_CORNERS there, and the job draws the board at them and saves them. No run
-    opens a page but there, and there each run opens one, once, with an empty draft.
+    in the run's log and saves BOARD_CORNERS there, and the job saves them. No run opens a page but there, and
+    there each run opens one, once, with an empty draft.
 
     The control and the job each meet a game without corners: between the two the case takes out what the
-    control's run saved. The job's archive is the launcher's control's in each: without a board in the first
-    two, with the board at the saved corners in the third.
+    control's run saved. The job's archive is the launcher's control's in each. That an archive has no board
+    in the first two and the board at the saved corners in the third is asked by no case: the two archives
+    are held to each other, and the corners to what the run left in the game.
     """
     case = Case(context, name, recipe(context))
     case.unselected()

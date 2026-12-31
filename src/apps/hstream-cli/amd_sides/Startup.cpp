@@ -422,7 +422,7 @@
 //    claim, what the outputs do not write of the archive's sink, and the manifest's kind. Where a question
 //    asks whether a line writes or shows, the stitched-only job writes.
 // docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 30b, 30c, 30d, 30h, 31b, 31c, 31e,
-// 31f and 31g.
+// 31f, 31g and 31j.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
