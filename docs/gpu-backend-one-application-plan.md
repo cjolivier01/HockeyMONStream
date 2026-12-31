@@ -35319,10 +35319,12 @@ three more sources of the desktop to the test that reads them.
 
 Since [unit 30k](#unit-30k-eight-bits) the one application plays a stitch at
 eight bits, and eight bits by the line's own word is held to the frame the
-game's rink mask keeps as ten bits is. What this section says of eight bits
-by the line's own word, of its sentence and of the case `another_precision`
-is of the unit as it was built; what the start-up and the cases do now is
-in that unit's section.
+game's rink mask keeps as ten bits is, and rule 2 reads that frame's format
+from its manifest. What this section says of eight bits by the line's own
+word, of its sentence and of the case `another_precision`, and what it says
+of rule 2 reading the kept frame with the library's reader, which hashes
+the kept file (the `moved_precision` reading among it), is of the unit as it
+was built; what the start-up and the cases do now is in that unit's section.
 
 **For NVIDIA nothing that is built changes.** The unit changes no line of a
 shared file, of a seam's header or of a source an NVIDIA build compiles, and
@@ -36207,7 +36209,9 @@ application plays the stitched playback, then Program, its archive and the
 preview, each after making the mask again for `rgba8`, and the turned
 playback, and refuses the stitched archive with
 `(pipeline.hmstitcher.properties.high-bit-depth=auto stitches at the
-cameras' eight bits)`. On the Radeon 780M the stitched playback at eight
+cameras' eight bits)`. That the preview writes no archive was held with the
+box off against a name that ends in `.mp4` alone, and on the game of
+eight-bit cameras against both names. On the Radeon 780M the stitched playback at eight
 bits plays sixteen pairs by each program, by the build tool at `7315cd8d5`
 (`logs/rule-rocky-k4-amd_eight_bit_lifecycle_test.log`,
 `logs/rule-rocky-k4-amd_eight_bit_one_test.log`).
@@ -36261,6 +36265,19 @@ game) and is not taken here.
 - *A board read at eight bits.* No case reads a board on a device at eight
   bits: what the stitcher is given there and what the reader reads are the
   shared lines' (above).
+- *A turned picture.* The case `turned` holds what each program leaves of
+  the saved output; for the application the dropped mask shows that its
+  configurator took the angle. It holds nothing of the launcher's turn,
+  whose answer holds with the option ignored, and no case and no line of a
+  launch's text shows a turned picture.
+- *Program at eight bits by the line's own word, where the start-up opens
+  it* (a frame kept at eight bits, a mask of the first frame, no kept frame)
+  was played by no launch: the case `word` plays the panorama's line and is
+  refused on Program's. Rows hold the start-up's answer.
+- *Five checks of the cases that their twin does not hold:* no `MIOpen
+  Error` in a launch's text; no pair in a refused launch; the launcher's
+  Program leaves the kept frame, on the game's own mode and by the line's
+  word; exactly one archive. The cases assert each on a device.
 - *A job at eight bits.* No exported job was played at eight bits on a
   device: rows hold what the start-up answers a job's line.
 - *A benchmark and a player scan at eight bits.* Neither was launched. A
