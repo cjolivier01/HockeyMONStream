@@ -31,10 +31,9 @@ its input once its pipeline plays, so no request can be put before that picture.
 The page is the selector's local page, which the desktop's dialog and a browser open. The run prints its
 address and the case answers it by HTTP as they do: no display and no browser.
 
-CAMERA_CASES are the board's own camera's two (`scoreboard_camera`, `scoreboard_readings`), by role, for the
-unit that plays that camera: the one application refuses the camera on every line until then, and its role
-is not asked for them. `camera_read` holds the readings of the four displays, and not the archive's
-pictures, which the lifecycle harness's case holds too.
+CAMERA_CASES are the board's own camera's two (`scoreboard_camera`, `scoreboard_readings`), by role: the one
+application plays that camera from unit 31i on, and either role is asked for them. `camera_read` holds the
+readings of the four displays, and not the archive's pictures, which the lifecycle harness's case holds too.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR that has its rink mask and its stitched snapshot, with two seconds and more of recording
@@ -83,7 +82,8 @@ CASES = [
     # The picture a paused run keeps for the layout's editor.
     "layout_discard", "layout_preview", "layout_preview_discard", "layout_archive", "layout_preview_archive",
     "layout_panorama", "layout_panorama_preview", "layout_pause_page", "layout_calibration"]
-# The board's own camera: the cases of the unit that plays it by the one application.
+# The board's own camera, which either program plays (unit 31i). No stand-in makes a recording's colours:
+# the cases are a device's, and the cases' own test plays none of them.
 CAMERA_CASES = ["camera_drawn", "camera_read"]
 
 # The desktop's channels of a Program launch and of a stitched playback, and a launch that plays no sound.
@@ -2086,9 +2086,6 @@ def camera_read_case(context, name):
 def play_case(context, name):
     """One case, on a game of its own. Returns what it found."""
     assert name in CASES + CAMERA_CASES, ("no such case", name)
-    assert not (context.application and name in CAMERA_CASES), (
-        name, "the board's own camera is refused by the one application on every line: the case is the unit's "
-              "that plays that camera")
     began = time.monotonic()
     function = (layout_case if name in LAYOUTS else under_outputs_case if name in UNDER
                 else globals()[name + "_case"])
@@ -2099,8 +2096,8 @@ def play_case(context, name):
 
 
 def cases_of(application):
-    """The cases a role plays where none is named: the launcher the camera's two as well."""
-    return list(CASES) if application else CASES + CAMERA_CASES
+    """The cases a role plays where none is named: every case and the camera's two, by either program."""
+    return CASES + CAMERA_CASES
 
 
 def main(arguments):

@@ -5,7 +5,7 @@ launcher, and for the one application in its own role. This holds the cases them
 plays and answers as each of the two does (AmdScoreboardStandIn.py), which every case of a role has to
 accept, and to the same program doing one thing wrong, which the case named beside each fault has to refuse,
 for the reason named. The board's own camera's two cases read a recording's colours, which no stand-in makes:
-they are written for a device, and held here to being the launcher's.
+they are written for a device, and held here to being listed for both roles.
 """
 
 import contextlib
@@ -171,8 +171,8 @@ def main():
             accepted(case, True, "the one application's role")
         expect(len(cases.CASES) == 37 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
                "thirty-seven cases, and the camera's two")
-        expect(cases.cases_of(True) == cases.CASES and cases.cases_of(False) == cases.CASES + cases.CAMERA_CASES,
-               "the launcher plays the camera's two where no case is named, and the one application does not")
+        expect(cases.cases_of(True) == cases.CASES + cases.CAMERA_CASES == cases.cases_of(False),
+               "either program plays the camera's two where no case is named")
         # Beside the one application the launcher plays the same line, and the two are compared.
         found = accepted("forms_discard", True, "the one application with a launcher beside it", launcher=True)
         expect(found.get("control") is True, "forms_discard with a launcher beside it compares the two")
@@ -365,10 +365,8 @@ def main():
                  "timeline_other_way")
         accepted("reselect_open", True, "a capture that comes late, in a run with none", "capture_late")
         accepted("layout_discard", False, "a restart said late, in a run that calibrates nothing", "restart_late")
-        # A case that is none, and the camera's two in the application's role.
-        for none, application, words in (("select_none", False, "no such case"), ("none", True, "no such case"),
-                                         ("camera_drawn", True, "the board's own camera"),
-                                         ("camera_read", True, "the board's own camera")):
+        # A case that is none.
+        for none, application, words in (("select_none", False, "no such case"), ("none", True, "no such case")):
             try:
                 play(none, application)
             except AssertionError as error:
