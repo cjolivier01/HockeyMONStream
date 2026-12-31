@@ -1762,19 +1762,53 @@ def main():
                f"{name}: refused by name with 78: {run.status} {run.err!r}")
         expect(run.out == "" and run.made == [] and (run.notes, run.diagnostics) == ([], 0),
                f"{name}: everything is as it was: {run.out!r} {run.made} {run.notes}")
-    # The review of a saved ice mask is a later part's (the prompts): where the environment asks for it as the
-    # stitching library reads the request and the saved mask is not marked reviewed, the application's
-    # configurator makes the mask again under the prompt and the AMD launcher opens the saved mask's review.
-    # The start-up sees the launch calibrate and refuses it by name as every calibration under a prompt's
-    # variable, on Program's line and on the panorama's line with its mask, with everything as it was.
-    unreviewed = ("calibrating with a prompt: HSTREAM_RINK_MASK_PAINT_FLOW asks for it, and game would be calibrated "
-                  "(the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
-                  "(rink.mask_frame.manually_reviewed)) with its operator's leveling, crop or ice-mask review")
-    program_refused([], unreviewed, "Program under the review's variable, its saved mask not marked reviewed",
-                    switched_off, HSTREAM_RINK_MASK_PAINT_FLOW="1")
+    # The review of a saved ice mask (unit 30f: the prompts): where the environment asks for it as the stitching
+    # library reads the request and the saved mask is not marked reviewed, the application's configurator makes
+    # the mask again under the prompt and the AMD launcher opens the saved mask's review. The start-up sees the
+    # launch calibrate. A calibration that has an owner is opened under its prompt, which needs a device and
+    # is not made here. A game with no saved state, as the application leaves one it calibrated itself, has no
+    # owner: it is refused by name, on Program's line and on the panorama's line with its mask, with
+    # everything as it was; and so is a forced line under the leveling's variable.
+    saved_state = ("hstream_ui:\n  stitching_calibration:\n    status: complete\n"
+                   "    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n    rink_mask_status: complete\n")
+    unowned = program_game(program_settings(saved_state, "") +
+                           "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n")
+
+    def no_owner(variable, why, ends):
+        return ("calibrating with a prompt and no owner: " + variable + " asks for it, and game would be calibrated "
+                "(" + why + ") under no owner: " + ends + "; the AMD launcher reserves an owner for every "
+                "calibration")
+    unplayed = ("a prompt is answered for a calibration that has an owner, and no launch of the one application has "
+                "played one that has none")
+    unreviewed = no_owner("HSTREAM_RINK_MASK_PAINT_FLOW",
+                          "the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its "
+                          "review (rink.mask_frame.manually_reviewed)", unplayed)
+    program_refused([], unreviewed,
+                    "Program under the review's variable, the saved mask not marked reviewed, a game with no owner",
+                    unowned, HSTREAM_RINK_MASK_PAINT_FLOW="1")
     playback_refused(["--stitching-calibration-with-ice-mask"], unreviewed,
-                     "the panorama with its mask under the review's variable, the saved mask not marked reviewed",
-                     switched_off, HSTREAM_RINK_MASK_PAINT_FLOW="1")
+                     "the panorama with its mask under the review's variable, the mask not marked, a game with no "
+                     "owner", unowned, HSTREAM_RINK_MASK_PAINT_FLOW="1")
+    playback_refused(["--force-reconfigure"],
+                     no_owner("HSTREAM_RINK_LEVELING_FLOW", "--force-reconfigure",
+                              "the solve would end at its prompt with the game written (Interactive rink leveling "
+                              "requires a reserved stitching calibration generation)"),
+                     "a forced line under the leveling's variable, a game with no owner",
+                     unowned, HSTREAM_RINK_LEVELING_FLOW="1")
+    playback_refused(["--force-reconfigure"],
+                     no_owner("HSTREAM_PROJECTION_CROP_FLOW", "--force-reconfigure",
+                              "the solve would end at its prompt with the game written (Interactive cropping "
+                              "requires a reserved calibration generation)"),
+                     "a forced line under the crop's variable, a game with no owner",
+                     unowned, HSTREAM_PROJECTION_CROP_FLOW="1")
+    # A calibration under its owner whose operator could ask for a tool that is not there: refused before the
+    # game is claimed, with everything as it was.
+    playback_refused(["--force-reconfigure"],
+                     "calibrating with a prompt without Hugin's tools: HM_ENBLEND is not executable: /no/such/tool "
+                     "(an operator's answer can ask for the crop by the content, or for a geometry the in-process "
+                     "renderer declines, and nona and enblend render both)",
+                     "a forced line under the crop's variable, under an owner, with a tool an answer can call for "
+                     "missing", complete, HSTREAM_PROJECTION_CROP_FLOW="1", HM_ENBLEND="/no/such/tool")
     # A key as it is written is not the setting: the resolver's setter and the application's drop an empty
     # component of a key, so this is the archive's switch, refused as the plain spelling is.
     playback_refused(["--options=pipeline..sink5.enable=1"], switched("pipeline.sink5.enable"),
