@@ -61,6 +61,7 @@
 #include "src/apps/hstream-cli/amd_sides/ChapterLengthsAhead.h"
 #include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
 #include "src/apps/hstream-cli/amd_sides/LauncherStitcher.h"
+#include "src/apps/hstream-cli/amd_sides/LentReader.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewAttach.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewBranch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewTestOutput.h"
@@ -2217,6 +2218,66 @@ void TheSourcesASeekReplaces(const fs::path& games, const Chapters& chapters) {
       run::PicturesOut() == 0 && !run::Positioned(),
       "the new source's pairs count from nought, from a start of its own");
   runs("with nothing said");
+  // The reader lent across a seek (unit 29d, LentReader.h). No source here is started, so no thread leaves a
+  // reader and a removal lends none. One that stands lent, a stand-in told by its offsets, is taken by the
+  // next making, whose element is given it. And a seek's source is made from what the source it replaces
+  // was made from: with a chapter's file away, whose header a pipeline's first source reads, a seek's source
+  // is made all the same.
+  {
+    auto& slot = hm::application::amd::LentReaderOfTheProcess();
+    Expect(!slot.Holds(), "no reader stands lent where no source ran");
+    hm::program::VaStereoLentReader stood;
+    stood.config.frame_offsets = {1.5, 0};
+    slot.Put(std::move(stood));
+    replace("with a reader lent");
+    Expect(!slot.Holds(), "the making takes the reader that stood lent, for its element");
+    const fs::path away = chapters.left_first.string() + ".away";
+    fs::rename(chapters.left_first, away);
+    replace("with a chapter's file away");
+    fs::rename(away, chapters.left_first);
+    Expect(!slot.Holds(), "and a source that never ran lends none");
+    // What a source was made from is used again only while the configurations name the same cameras: a seek
+    // whose left camera has its second chapter alone is made from that list, read anew, and the seek behind
+    // it, under the list the camera had, from that list again.
+    const auto left_chapters = [&]() -> std::vector<std::string> {
+      const auto* settings = Element(&bin) ? VaStereoSourceElement::Settings(Element(&bin)) : nullptr;
+      std::vector<std::string> names;
+      if (settings)
+        for (const auto& chapter : settings->cameras[0].chapters)
+          names.push_back(chapter.filename().string());
+      return names;
+    };
+    const std::vector<std::string> both{
+        chapters.left_first.filename().string(), chapters.left_second.filename().string()};
+    Expect(left_chapters() == both, "a seek's source is made of its camera's chapters");
+    gchar* const whole = configs[0].uri_list;
+    configs[0].uri_list = g_strdup(("file://" + chapters.left_second.string()).c_str());
+    replace("with another list of chapters");
+    Expect(
+        left_chapters() == std::vector<std::string>{chapters.left_second.filename().string()},
+        "a seek whose configurations name other chapters is made from them, read anew");
+    g_free(configs[0].uri_list);
+    configs[0].uri_list = whole;
+    replace("with the list the camera had");
+    Expect(left_chapters() == both, "and the seek behind it from the list the camera has");
+    // A stop during the lend, behind the pause key. The pipeline's reason is the bin's and no reader's: said
+    // before the source goes, it stands while the bin has no source; the side's graceful stop ends it there,
+    // where it finds no element to finish; the reader that stands lent is not the stop's to take; and the
+    // source that is made then measures its waits on a clock that runs.
+    Silent("the pipeline's pause before a seek", [&] { set_uri_playlist_waits_paused(&bin, TRUE); });
+    stands("in a paused pipeline, before the seek");
+    bool lent_at_the_stop = false;
+    replace("with a stop during the lend", [&] {
+      hm::program::VaStereoLentReader left;
+      left.config.frame_offsets = {2.5, 0};
+      slot.Put(std::move(left));
+      stop_uri_playlist_sources_gracefully(&bin);
+      lent_at_the_stop = slot.Holds();
+    });
+    Expect(lent_at_the_stop, "a stop while the bin has no source leaves the lent reader where it stands");
+    Expect(!slot.Holds(), "and the source made behind the stop is given it");
+    runs("behind a stop that came while the bin had no source");
+  }
   // A seek's source is made in a graph that plays, whatever the application last said at its sinks and
   // whatever record the graph had: the two words are read for a graph's first sources alone, nothing of the
   // document is read for them, and the record the sides are told is the playback's.
