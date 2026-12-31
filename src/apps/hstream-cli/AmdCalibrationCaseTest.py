@@ -164,7 +164,7 @@ def main():
                {"one": ["restart_edit"], "launcher": ["framed_refused"]}, "one case is not played by each role")
         refused(None, "restart_edit", True, "not played by this program")
         refused(None, "framed_refused", False, "not played by this program")
-        expect(len(module.CASES) == 35, "thirty-five cases")
+        expect(len(module.CASES) == 38, "thirty-eight cases")
         # The case that solves from an edited match set needs the program that makes one, and says so.
         count[0] += 1
         bare = module.Context(program(programs, "one-bare", answers_of("one"), True), True, source, START,
@@ -419,7 +419,28 @@ def main():
                 ("kept_other", "kept_outputs", True, ("the status", "0")),
                 ("kept_other", "monitor_kept", True, ("the status", "0")),
                 ("kept_other", "kept_outputs", False, ("the status", "78")),
-                ("kept_other", "monitor_kept", False, ("the status", "78"))):
+                ("kept_other", "monitor_kept", False, ("the status", "78")),
+                # Where the alignment stands the outputs are the kept graph's, by both programs: an
+                # application that refuses such a line, as it did before unit 30m.
+                ("kept_stands_refused", "kept_completed", True, ("the status", "78")),
+                ("kept_stands_refused", "kept_owed", True, ("the status", "78")),
+                ("kept_stands_refused", "kept_monitor", True, ("the status", "78")),
+                # What the outputs of a graph that plays are held to holds on the kept one.
+                ("archive_missing", "kept_completed", False, ("the archives written",)),
+                ("stitched_missing", "kept_owed", True, ("the archives written",)),
+                ("archive_short", "kept_owed", False, ("the pictures of",)),
+                ("layer_unloaded", "kept_completed", True, ("the Rink layer's mask",)),
+                ("no_draw", "kept_monitor", True, ("the pictures the channel drew",)),
+                ("monitor_archives", "kept_monitor", False, ("an archive was written",)),
+                ("completion_masks", "kept_completed", True, ("the launch replaced the mask",)),
+                ("completion_masks", "kept_monitor", False, ("the launch replaced the mask",)),
+                ("completed_other", "kept_completed", False, ("the stages of a completion",)),
+                ("tracks_in_panorama", "kept_monitor", True, ("the track observations",)),
+                # And its pairs are counted as each program counts a kept graph's: the application more than
+                # the line's limit, the launcher the limit's.
+                ("kept_at_limit", "kept_completed", True, ("the pairs against the line's limit",)),
+                ("kept_at_limit", "kept_monitor", True, ("the pairs against the line's limit",)),
+                ("kept_past_limit", "kept_owed", False, ("the pairs against the line's limit",))):
             refused(fault, case, application, *named)
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.

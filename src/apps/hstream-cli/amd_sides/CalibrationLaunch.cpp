@@ -1486,7 +1486,10 @@ std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
     const CalibratingLine& line,
     const SeenCalibration& seen,
     bool writes_or_shows) {
-  if (!seen.in_its_own_graph || !writes_or_shows)
+  // Only a launch that makes its alignment: where the alignment stands (a rink mask of the first frame that
+  // is owed, a completion) the kept graph's stitcher starts with the game's maps, has its canvas there and
+  // says its caps once.
+  if (!seen.in_its_own_graph || !seen.solves || !writes_or_shows)
     return std::nullopt;
   // The pace: the line's own word, else the settings' as the application reads it. What does not read as a
   // YAML boolean is no pace.

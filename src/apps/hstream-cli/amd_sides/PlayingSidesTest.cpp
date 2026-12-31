@@ -5691,24 +5691,23 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // A calibration a desktop left pending is completed in the launch's own graph, and the start-up hands
     // the request on to what it sees of the calibration: of this game, which has its mask, the line into an
     // archive calibrates under the request alone, in the graph the line asks for (unit 30b). From the
-    // recording's beginning the application would keep that graph, and an archive on a kept graph is refused
-    // by name; from after the beginning it makes the graph again, and the line goes on. Without the request
-    // nothing is calibrated.
+    // recording's beginning the application keeps that graph, and from after the beginning it makes the
+    // graph again: the line goes on both ways, because the alignment stands and the kept graph's stitcher
+    // has its canvas where it starts (unit 30m). Without the request nothing is calibrated.
     {
       const std::vector<std::string> archive{
           "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"};
       std::vector<std::string> later = archive;
       later.push_back("--start-time=1");
       setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
-      refused_for(
+      opened(
           archive,
-          KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
-          "a calibration left pending for Program into an archive, of a game with its mask");
+          "a calibration left pending for Program into an archive, of a game with its mask: the application keeps "
+          "the graph, whose alignment stands");
       opened(later, "the same from a second in: the graph that calibrates is made again");
-      // The reference the kept graph is decided by is the one the configurator leaves in the document it
-      // loads: the reference the saved calibration's claim is bound to, which it writes over the layers,
-      // and where the calibration has no claim what the layers say. A claim and the account's settings that
-      // say two things, both ways.
+      // Whichever reference the saved calibration's claim is bound to, and whatever the account's settings
+      // say of one: the application keeps the graph or makes it again by them, and the line goes on both
+      // ways.
       {
         const fs::path account = games.parent_path() / "home" / ".hstream" / "hstream.yaml";
         fs::create_directories(account.parent_path());
@@ -5719,14 +5718,10 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
               "      stitch_frame_time: '" +
                   time + "'\n");
         };
-        const std::string completion = "a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)";
         claimed("00:00:00");
-        refused_for(archive, KeptGraph(completion), "a claim bound to the beginning, where no layer names a reference");
+        opened(archive, "a claim bound to the beginning, where no layer names a reference: the graph is kept");
         std::ofstream(account) << "stitching: {stitch_frame_time: '00:10:00'}\n";
-        refused_for(
-            archive,
-            KeptGraph(completion),
-            "a claim bound to the beginning under an account that names ten minutes: the application keeps the graph");
+        opened(archive, "a claim bound to the beginning under an account that names ten minutes: kept too");
         masked("");
         opened(archive, "no claim under that account: the graph is made again");
         std::error_code gone;
@@ -6361,14 +6356,15 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           "a preview's line that names a frame count");
       // A calibration in the launch's own graph with a preview on it (unit 30b): the mask of the first frame
       // is made in the graph the line asks for, alone, with the sink that discards and with an archive. Not
-      // paced and from the recording's beginning the application would keep that graph: refused by name.
-      // Paced, or from after the beginning, it makes the graph again and the line goes on.
+      // paced and from the recording's beginning the application keeps that graph; paced, or from after the
+      // beginning, it makes the graph again. The line goes on each way: the alignment stands, so the kept
+      // graph's stitcher has its canvas where it starts (unit 30m).
       for (const char* sinks : {"RENDER", "RENDER,FAKE", "RENDER,ENCODE_FILE"}) {
-        refused_for(
+        draws(
             preview(sinks, {first_frame}),
-            KeptGraph(other_time),
-            std::string("a mask of the first frame under a preview, from the beginning: ") + sinks);
-        Expect(!hm::gpu_preview::renderer_available(), "a launch that is refused has no renderer");
+            "egl - -",
+            std::string("a mask of the first frame that is owed under a preview, from the beginning: ") + sinks);
+        unprepared();
         draws(
             preview(sinks, {first_frame, "--render-realtime"}),
             "egl - -",
@@ -6526,24 +6522,23 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(and_also(archived, and_also(tracks, {plan})), "and with a camera planned over them");
       // A managed run of a launch that calibrates (unit 30b): its mask made again, in passes of their own
       // or in the graph the line asks for, and a calibration a desktop left pending. In that graph, from
-      // the recording's beginning, the application would keep the graph with the archive on it: refused by
-      // name, under a manifest as without one; from after the beginning the run goes on. With a recording's
-      // replay such a launch is refused in the application's own sentence.
+      // the recording's beginning, the application keeps the graph with the archive on it, and from after
+      // the beginning it makes the graph again: the run goes on both ways, under a manifest as without one,
+      // because the alignment stands (unit 30m). With a recording's replay such a launch is refused in the
+      // application's own sentence.
       opened(
           and_also(archived, {"--options=stitching.rink_mask_frame_time=-2"}),
           "a managed run whose mask is made again in passes");
-      refused_for(
+      opened(
           and_also(archived, {first_frame}),
-          KeptGraph(other_time),
-          "a managed run whose mask is made again in the launch's own graph, from the beginning");
+          "a managed run whose mask is made again in the launch's own graph, from the beginning: the graph is kept");
       opened(
           and_also(archived, {first_frame, "--start-time=1"}),
           "a managed run whose mask is made again in the launch's own graph, from a second in");
       setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
-      refused_for(
+      opened(
           archived,
-          KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
-          "a managed run that completes a calibration left pending, from the beginning");
+          "a managed run that completes a calibration left pending, from the beginning: the graph is kept");
       opened(
           and_also(archived, {"--start-time=1"}),
           "a managed run that completes a calibration left pending, from a second in");
@@ -6792,13 +6787,14 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         naming("stitching.projection"),
         "an archive's line with the rink map and a projection is refused for the projection");
     // A calibration in the launch's own graph with an archive on it (unit 30b): a mask of the first frame is
-    // made in the graph the line asks for, which the application keeps from the recording's beginning
-    // (refused by name) and makes again from after it (the archives are the second graph's); the passes of
-    // a mask of a selected time discard, and the archives are then a saved game's playback.
+    // made in the graph the line asks for, which the application keeps from the recording's beginning (the
+    // archives are that graph's: the alignment stands, unit 30m) and makes again from after it (the archives
+    // are the second graph's); the passes of a mask of a selected time discard, and the archives are then a
+    // saved game's playback.
     {
       std::vector<std::string> first = archived;
       first.push_back(first_frame);
-      refused_for(first, KeptGraph(other_time), "an archive's line with a mask of the first frame, from the beginning");
+      opened(first, "an archive's line with a mask of the first frame, from the beginning: the graph is kept");
       first.push_back("--start-time=1");
       opened(first, "an archive's line with a mask of the first frame, from a second in: the graph is made again");
       std::vector<std::string> timed = archived;
@@ -7080,13 +7076,16 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(stitched_into("FAKE", {option}), std::string("a stitched playback without a window with ") + option);
     {
       // A completion a desktop asks for, and a calibration that is pending under its owner: each is made in
-      // the launch's own graph, under the monitor: at the source's pace the line goes on, and not paced from
-      // the recording's beginning it is refused by name.
+      // the launch's own graph, under the monitor. A completion goes on at the source's pace and, not paced,
+      // from the recording's beginning, where the application keeps the graph: the alignment stands (unit
+      // 30m). A pending calibration makes its alignment: at the source's pace the line goes on, and not paced
+      // from the recording's beginning it is refused by name.
       setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
-      refused_for(
+      draws(
           stitched_into("RENDER"),
-          KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
+          "egl - -",
           "a stitched playback under a window with a completion asked, from the beginning");
+      unprepared();
       draws(
           stitched_into("RENDER", {"--render-realtime"}),
           "egl - -",

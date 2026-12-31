@@ -961,8 +961,8 @@ inline constexpr char kPlanFixesTheReference[] =
 // by the scan's clock. No launch of the one application has shown that.
 std::optional<std::string> SavedSolveInputsRefused(const ProgramLaunch& launch, const SeenCalibration& seen);
 
-// Why a launch that calibrates in the graph it asks for is not opened with an archive, a preview or the
-// stitched monitor on that graph, as the words of a refusal; nothing where it is opened (unit 30b).
+// Why a launch that makes its alignment in the graph it asks for is not opened with an archive, a preview or
+// the stitched monitor on that graph, as the words of a refusal; nothing where it is opened (units 30b, 30m).
 //
 // The application makes such a graph again once its calibration is complete, or keeps it and goes on
 // playing in it. It keeps it where the launch is not paced, plays from the recording's beginning and has
@@ -977,9 +977,16 @@ std::optional<std::string> SavedSolveInputsRefused(const ProgramLaunch& launch, 
 // another size than their caps, which the launcher's output refuses (program/VaProgramBridge: `Program
 // surface disagrees with its negotiated caps`), and the launch ends there, behind the calibration it made.
 // Both were launched and ended so; Program's own outputs, whose caps are of Program's size from the start,
-// no launch has reached on such a graph. So an output on a kept graph is refused by name before the claim,
-// whichever it is, under a manifest as without one. The AMD launcher calibrates such a line in passes of
-// its own and plays it.
+// no launch has reached on such a graph. So an output on a kept graph whose launch makes its alignment is
+// refused by name before the claim, whichever it is, under a manifest as without one. The AMD launcher
+// calibrates such a line in passes of its own and plays it.
+//
+// A kept graph whose alignment stands is not that graph (unit 30m): a rink mask of the first frame that is
+// owed on a calibrated game, and a completion a desktop asks for. Its stitcher starts with the game's saved
+// maps, has its canvas where it starts and says its caps once, so every output on it is given pictures of
+// the size its caps name. Nothing is said of such a launch: Program's line was played so into its archives
+// and under a preview, and the panorama's under its monitor (the calibration's cases kept_completed,
+// kept_owed and kept_monitor).
 //
 // The three facts are read as the application reads them (PipelineApp.cpp):
 //   - the pace: the line's `--render-realtime`, or `playback.realtime` of the launch's settings where it

@@ -277,9 +277,11 @@
 //    launch's. What the outputs ask of a launch's settings is asked of every Program line before the claim,
 //    whatever the start-up sees of its calibration: the archives' and the preview's questions, and what the
 //    line asks of a recording. Three things of such a launch are refused by name. An output on a graph the
-//    application keeps: the stitched monitor and the stitched archive end such a launch at their first
-//    picture, and no launch has reached Program's own outputs there (CalibrationLaunch.h,
-//    OutputsOnAGraphTheCalibrationKeeps); the AMD launcher calibrates such a line in passes and plays it. A
+//    application keeps, where the launch makes its alignment in it: the stitched monitor and the stitched
+//    archive end such a launch at their first picture, and no launch has reached Program's own outputs there
+//    (CalibrationLaunch.h, OutputsOnAGraphTheCalibrationKeeps); the AMD launcher calibrates such a line in
+//    passes and plays it. Where the alignment stands (a mask of the first frame that is owed, a completion)
+//    the outputs are the kept graph's, and the line goes on (unit 30m). A
 //    recording's replay on a launch of Program that calibrates, in the application's own sentence: the
 //    application ends that launch once it holds the game, and the AMD launcher before it reserves a calibration,
 //    so it is no part's to open. And a camera framed by the rink map on a launch that makes its alignment:
@@ -1391,9 +1393,9 @@ std::optional<std::string> Playback(
   // and the game's own reference.
   if (const auto bound = hm::application::amd::SavedCalibrationBindsAnother(*resolved, calibrating, *seen))
     return *bound;
-  // An archive, a preview or the stitched monitor on a graph that calibrates and that the application keeps
-  // (unit 30b): refused by name. On a graph it makes again the outputs are the second graph's, and the line
-  // goes on.
+  // An archive, a preview or the stitched monitor on a graph that the application keeps and whose launch
+  // makes its alignment in it (units 30b, 30m): refused by name. On a graph it makes again the outputs are
+  // the second graph's, and on a kept graph whose alignment stands they are that graph's: the line goes on.
   if (const auto kept =
           hm::application::amd::OutputsOnAGraphTheCalibrationKeeps(
               *resolved, calibrating, *seen, renders || archives || stitched_job))

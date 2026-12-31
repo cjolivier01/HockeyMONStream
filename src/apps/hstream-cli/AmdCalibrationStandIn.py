@@ -47,7 +47,8 @@ whatever the line's sinks are. The application calibrates in the graph the line 
 the first frame, where none is made, and where a completion is asked for: it retires that graph, with every
 output closed, and makes it again, or keeps it where the launch is not paced, begins at the recording's start
 and has its reference there. A graph it would keep with an archive, a preview or the monitor on the line it
-refuses before it takes the game. A recording's replay on Program's line of a game that is calibrated first is
+refuses before it takes the game where the launch makes its alignment there; where the alignment stands (a
+mask alone, a completion) the outputs are the kept graph's. A recording's replay on Program's line of a game that is calibrated first is
 refused by both, each in its own words, the application before it takes the game; so is, by the application, a
 launch that makes the alignment of a game whose own settings frame the camera by the rink map.
 
@@ -664,7 +665,10 @@ class Launch:
                         "replaces (hm::application::StartUp)" % self.game.name)
         own, kept = self.own_graph(what)
         outputs = any(sink == "RENDER" or sink.startswith("ENCODE_") for sink in self.sinks())
-        if own and kept and outputs and self.application != (self.fault == "kept_other"):
+        # Only a launch that makes its alignment in the graph it keeps; a faulty application refuses one whose
+        # alignment stands as well.
+        solves = what == "solve" or (self.application and self.fault == "kept_stands_refused")
+        if own and kept and outputs and solves and self.application != (self.fault == "kept_other"):
             return 78, ("The AMD application does not yet support an archive, a preview or the stitched monitor "
                         "on a graph that calibrates and goes on playing: %s would be calibrated in the launch's "
                         "own graph (hm::application::StartUp)" % self.game.name)
@@ -804,7 +808,21 @@ class Launch:
             # An archive on the line is written by the playback, under the name the role's program gives it:
             # a text that says how many pictures it holds, which the cases' test reads in ffprobe's place.
             sinks = self.sinks()
-            held = PAIRS - 1 if self.fault == "archive_short" else PAIRS
+            # A calibration with several pairs in the graph that goes on playing (one the application makes
+            # in the launch's own graph and keeps: own_graph): the application's records begin with the last
+            # pair its stitcher took, the launcher's, which calibrates in passes, with the first. A faulty
+            # program begins as the other does.
+            own, stays = self.own_graph(what)
+            kept = what == "solve" and own and stays
+            taken = self.count() - 1 if kept else 0
+            first = taken if self.application != (self.fault in ("kept_from_first", "kept_from_last")) else 0
+            # How many pairs a launch says whose graph the application keeps, whatever was made in it (an
+            # alignment, a mask alone, a completion): the launcher the pairs of the line's limit; the
+            # application, whose kept graph is not bounded by a count of pairs, some more. A faulty program
+            # says as many as the other does. An archive holds a picture for each pair the run says.
+            more = own and stays and self.application != (self.fault in ("kept_at_limit", "kept_past_limit"))
+            said = PAIRS + 7 if more else PAIRS
+            held = said - 1 if self.fault == "archive_short" else said
             if ("ENCODE_FILE" in sinks and self.fault != "archive_missing") or (
                     "RENDER" in sinks and self.fault in ("preview_archives", "monitor_archives")):
                 self.archive("program_8k_output-with-audio.mkv" if self.application else "program_8k_output.mp4", held)
@@ -818,19 +836,6 @@ class Launch:
                 layers = os.environ.get("HSTREAM_UI_PREVIEW_OVERLAYS", "").split(",")
                 if "rink" in layers and channel == "program" and self.fault != "layer_unloaded":
                     say("HSTREAM_PREVIEW_OVERLAY channel=program rink-mask=%s status=loaded" % (self.state / MASK))
-            # A calibration with several pairs in the graph that goes on playing (one the application makes
-            # in the launch's own graph and keeps: own_graph): the application's records begin with the last
-            # pair its stitcher took, the launcher's, which calibrates in passes, with the first. A faulty
-            # program begins as the other does.
-            own, stays = self.own_graph(what)
-            kept = what == "solve" and own and stays
-            taken = self.count() - 1 if kept else 0
-            first = taken if self.application != (self.fault in ("kept_from_first", "kept_from_last")) else 0
-            # How many pairs such a launch says: the launcher the pairs of the line's limit; the application,
-            # whose kept graph is not bounded by a count of pairs, some more. A faulty program says as many
-            # as the other does.
-            more = kept and self.application != (self.fault in ("kept_at_limit", "kept_past_limit"))
-            said = PAIRS + 7 if more else PAIRS
             for pair in range(said):
                 # A faulty program leaves a number out of its records' count, or says one record half a
                 # period late.
