@@ -81,10 +81,15 @@ def main(arguments):
     for path in files:
         source = path.read_text()
         name = str(path.relative_to(directory))
-        made[name] = makers(source)
+        try:
+            made[name], found = makers(source), sessions(source)
+        except SyntaxError as error:
+            # A file that does not read is a failed expectation of this test, not an error of its own.
+            expect(False, "%s does not read as Python, so its launches are not read: %s" % (name, error))
+            continue
         if path.name == own:
             continue
-        for line, function in sessions(source):
+        for line, function in found:
             started += 1
             expect(name == HOME and function == MAKER,
                    "%s:%d starts a session itself: a launch in a session of its own is made by %s (%s)" % (
