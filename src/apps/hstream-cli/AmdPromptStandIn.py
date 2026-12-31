@@ -218,7 +218,8 @@ class Launch(base.Launch):
             # The alignment is published before its mask is made: complete, its mask pending, and its
             # geometry reviewed.
             calibration = saved.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})
-            calibration.update(status="complete", rink_mask_status="pending", invalidation_id=owner)
+            calibration.update(status="complete", rink_mask_status="pending", invalidation_id=owner,
+                               playback_start=self.values.get("start-time", "0"))
             for key in ("stale_from", "artifacts_invalidated"):
                 calibration.pop(key, None)
             saved["hstream_ui"]["projection_crop_geometry"] = self.geometry(saved)
@@ -255,6 +256,12 @@ class Launch(base.Launch):
         if what in ("refuse", "stuck"):
             return what, owner
         calibration = (saved.get("hstream_ui") or {}).get("stitching_calibration") or {}
+        # A pending calibration is bound to the place its inputs were captured from: a launch that finishes
+        # it from another place is refused, by either program.
+        bound = calibration.get("playback_start")
+        if (what == "solve" and calibration.get("status") == "pending" and bound is not None and
+                "force-reconfigure" not in self.flags and float(bound) != float(self.values.get("start-time", "0"))):
+            return "refuse", (1, "hstream-cli: ABORTED: Playback start differs from the reserved calibration inputs")
         if self.application:
             # A forced line of a game that had an owner is calibrated under a new one.
             if "force-reconfigure" in self.flags and calibration.get("invalidation_id"):

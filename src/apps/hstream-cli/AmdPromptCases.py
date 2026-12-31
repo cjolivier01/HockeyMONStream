@@ -288,10 +288,25 @@ class Case(calibration.Case):
         env.update(more)
         return env
 
-    def desk_game(self):
+    def desk_game(self, start=None):
         """A game as a desktop leaves one it has published for a calibration and not cleaned yet: calibrated
-        under an owner, then pending from its first stage. Returns the owner and the maps as they stand."""
-        self.calibrated(owned=True)
+        under an owner, then pending from its first stage. A pending calibration is bound to the place its
+        inputs were captured from, so the game is calibrated where the case's own launch begins: at `start`,
+        or where every case begins. Returns the owner and the maps as they stand."""
+        if start is None:
+            self.calibrated(owned=True)
+        else:
+            # As `calibrated` makes it, from another place: by the AMD launcher where the program under test
+            # saves no owner for a solve of its own.
+            args, answers = self.line(start=start), self.context.answers
+            if answers["state"] != "always":
+                assert self.context.launcher, (self.name, "this case begins from a calibration saved under an "
+                                               "owner: name the AMD launcher with --launcher=PATH")
+                args, answers = [self.context.launcher] + args[1:], calibration.ANSWERS["launcher"]
+            run = self.launch(args)
+            self.ended_well(run, "the calibration the case begins from")
+            self.played(run, "the calibration the case begins from", answers=answers)
+            assert self.owner(), (self.name, "the calibration the case begins from has no owner", self.state_saved())
         owner, maps = self.owner(), self.maps()
         self.mark(status="pending", rink_mask_status="pending", stale_from="input", artifacts_invalidated="false")
         return owner, maps
@@ -440,7 +455,7 @@ def desk_outputs(case):
 def one_pass(case, start, what):
     """A desktop's calibration with a rink mask of the first frame: one pass in the graph the launch asks for,
     with every prompt asked in that graph, the mask's among them, which is painted here with one stroke."""
-    owner, maps = case.desk_game()
+    owner, maps = case.desk_game(start)
     replies = [("leveling", LEVEL), ("crop", CROP), ("paint", STROKE)]
     run, operator = case.prompted(
         case.line("--clean-expected-invalidation-id=" + owner, "--options=stitching.rink_mask_frame_time=auto",
