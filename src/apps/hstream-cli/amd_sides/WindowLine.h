@@ -147,7 +147,9 @@ inline constexpr const char* kStitchPrecisionStatements[] = {
 
 // Why the main window's line is not played for a setting of the calibration it names, of the two questions
 // above; nothing where it is. For a launch the start-up sees play: one it sees calibrate is refused for either
-// key by the closed table before this is asked, and is not asked here.
+// key by the closed table before this is asked, and is not asked here. A launch it sees turn the saved output
+// with nothing calibrated (unit 30c) is given that table too, so it has named neither key when this is
+// asked of it, and the two questions find nothing.
 std::optional<std::string> WindowLineNotPlayed(
     const ProgramLaunch& launch,
     const CalibratingLine& line,

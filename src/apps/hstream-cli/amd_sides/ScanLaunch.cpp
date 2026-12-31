@@ -181,6 +181,24 @@ std::optional<std::string> ScanNeedsACalibration(const ProgramLaunch& launch, bo
   return std::nullopt;
 }
 
+std::optional<std::string> ScanOfATurnedOutput(const ProgramLaunch& launch) {
+  // Refused in the sentence the launcher's admission has for a turned output on Program's line. The angle is
+  // the one every AMD graph gives its stitcher, by the launcher's resolver, which reads a nought written
+  // -0.0 as nought. The one application plays a turned output on Program's line and the panorama's (unit
+  // 30c); no launch of it has scanned one.
+  try {
+    const auto rotation = hm::program::ResolveCalibrationRotation(launch.configuration);
+    if (!rotation.ok())
+      return "a player scan the AMD launcher refuses: " + std::string(rotation.status().message());
+    if (*rotation != 0)
+      return std::string("a player scan of a turned stitched output, which the one application does not scan yet: ") +
+          kProgramNeedsAnUnturnedOutput;
+  } catch (const std::exception& error) {
+    return std::string("a player scan whose settings do not read: ") + error.what();
+  }
+  return std::nullopt;
+}
+
 std::optional<std::string> ScanNotRun(const ProgramLaunch& launch) {
   const std::string game = launch.game.filename().string();
   try {
@@ -211,17 +229,10 @@ std::optional<std::string> ScanNotRun(const ProgramLaunch& launch) {
         if (IsOrBelow(named.first, setting.key))
           return std::string("a player scan whose settings name ") + setting.key +
               ", which the two AMD programs read in two places: " + setting.why;
-    // The stitched output: a scan of a turned one is a later part's (unit 30c), refused in the sentence the
-    // launcher's admission has for it on Program's line, whichever layer names the rotation. The angle is the
-    // one every AMD graph gives its stitcher, by the launcher's resolver, which reads a nought written -0.0
-    // as nought.
+    // The stitched output: a turned one is not scanned, whichever layer names the rotation.
     const std::string refuses = "a player scan the AMD launcher refuses: ";
-    const auto rotation = hm::program::ResolveCalibrationRotation(launch.configuration);
-    if (!rotation.ok())
-      return refuses + std::string(rotation.status().message());
-    if (*rotation != 0)
-      return std::string("a player scan of a turned stitched output, which the one application does not scan yet: ") +
-          kProgramNeedsAnUnturnedOutput;
+    if (const auto turned = ScanOfATurnedOutput(launch))
+      return *turned;
     // A recording: read as the application reads it on every line, and not replayed by a scan, which is
     // no graph of Program's and replays no tracks.
     const std::string claimed = "a player scan the application refuses once the game is claimed: ";

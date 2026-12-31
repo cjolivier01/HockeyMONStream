@@ -148,6 +148,12 @@ class Channel {
     return drawing_;
   }
 
+  // Whether the Rink layer is asked for.
+  bool WantsRink() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return wanted_.rink;
+  }
+
   // The layers were set: the output draws them from its next picture on. One it refuses them is put back
   // to what the output draws, so that whoever set them reads that they did not take.
   void ApplyLayers() {
@@ -1650,6 +1656,22 @@ std::optional<PreviewDraws> PreviewChannelDrawn(GstElement* element) {
 std::optional<std::pair<int, int>> PreviewChannelSize(GstElement* element) {
   Channel* channel = ChannelOf(element);
   return channel ? channel->Size() : std::nullopt;
+}
+
+void FollowPreviewChannelOutput(GstElement* element) {
+  Channel* channel = ChannelOf(element);
+  if (!channel || !channel->WantsRink())
+    return;
+  // The layers are given again as a set of them gives them: the mask is asked for the output that plays
+  // now, and the output is handed it. The element is kept until the call has run.
+  gst_element_call_async(
+      element,
+      +[](GstElement* kept, gpointer) {
+        if (Channel* following = ChannelOf(kept))
+          following->ApplyLayers();
+      },
+      nullptr,
+      nullptr);
 }
 
 // What a watch keeps. Its timeout holds it too, so a turn that is under way when the watch goes finds it.
