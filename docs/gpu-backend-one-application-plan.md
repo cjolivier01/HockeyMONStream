@@ -31762,16 +31762,19 @@ Not built. Its row is in [the order](#the-order).
 
 ### Unit 30e: the solves Stitching Experiments asks for
 
-Built. A part of [row 30b](#unit-30b-calibration-under-the-desktop), cut out
-on December 30, 2026 as a pull request of its own: what the Stitching
-Experiments dialog asks of a calibration. Its Players batch needs this unit,
-[unit 31f](#unit-31f-the-player-scan)'s scan, and one line that stays refused
-here: the dialog asks for no launch that retains a plan's frames, so its own
-first solve of a Players candidate is a solve from a saved plan without its
-retained frames. The next cut of that row opens it.
+Built. One of the units that row 30b of December 28, 2026 was cut into on
+December 30, 2026 ([the order](#the-order)), a pull request of its own: what
+the Stitching Experiments dialog asks of a calibration. Its Players batch
+needs this unit, [unit 31f](#unit-31f-the-player-scan)'s scan, and one line
+that stays refused here: the dialog asks for no launch that retains a plan's
+frames, so its own first solve of a Players candidate is a solve from a saved
+plan without its retained frames.
+[Unit 30i](#unit-30i-the-desktops-line-that-calibrates) opens it.
 
 Start-up only. The code is in `src/apps/hstream-cli/amd_sides`
-(`CalibrationLaunch.*`, `Startup.cpp`), in the sides' tests and in the
+(`CalibrationLaunch.*`, `Startup.cpp`, and a few lines of `ScanLaunch.*` where
+the unit meets [unit 31f](#unit-31f-the-player-scan)), in the sides' tests
+and in the
 calibration's cases, with one helper of the cases
 (`amd_cases/EditedMatchSet.cpp`) and one name more in an `exports_files` list
 of `src/apps/hstream-ui/BUILD.bazel`. No seam's header changes, none of the
@@ -31783,8 +31786,8 @@ master, file by file, with the rules that name each:
 
 | The file | The rules that name it |
 | --- | --- |
-| `src/apps/hstream-cli/amd_sides/CalibrationLaunch.cpp`, `CalibrationLaunch.h`, `Startup.cpp` | the sides' library and the two programs it is compiled into (`amd_sides`, `hstream-cli-one`, `configurator_guard_one`) and the sides' tests: AMD-only, each |
-| `amd_sides/CalibrationLaunchTest.cpp`, `PlayingSidesTest.cpp`, `OneApplicationLaunchTest.py` | `amd_calibration_launch_test`, `amd_playing_sides_test`, `one_application_launch_test`: AMD-only |
+| `src/apps/hstream-cli/amd_sides/CalibrationLaunch.cpp`, `CalibrationLaunch.h`, `Startup.cpp`, `ScanLaunch.cpp`, `ScanLaunch.h` | the sides' library and the two programs it is compiled into (`amd_sides`, `hstream-cli-one`, `configurator_guard_one`) and the sides' tests: AMD-only, each |
+| `amd_sides/CalibrationLaunchTest.cpp`, `PlayingSidesTest.cpp`, `ScanLaunchTest.cpp`, `OneApplicationLaunchTest.py` | `amd_calibration_launch_test`, `amd_playing_sides_test`, `amd_scan_launch_test`, `one_application_launch_test`: AMD-only |
 | `src/apps/hstream-cli/amd_cases/EditedMatchSet.cpp` | `amd_edited_match_set`, a new program of the cases: AMD-only |
 | `AmdCalibrationCases.py`, `AmdCalibrationStandIn.py`, `AmdCalibrationCaseTest.py` | the cases' two rules, AMD-only, and the portable twin `amd_calibration_case_test`: a Python test, whose outputs are its launcher and its list of files, which name the same files as before |
 | `src/apps/hstream-cli/BUILD.bazel` | the arguments and data of `amd_calibration_launch_test` and of the cases' two rules, the new program's rule, comments: AMD-only rules alone |
@@ -31805,13 +31808,18 @@ kinds under CUDA: 1,561 rules at the base and 1,562 at the head; a CUDA build
 has 1,308 of them at both and leaves out 252 and 253 as AMD-only, the new
 program, and one by a constraint of its own; no problem at either. The Jetson
 is carried by the table above: no file there is one a Jetson build's rule
-names with another attribute or input than at master.
+names with another attribute or input than at master. At the unit's merge of
+master (below) the kinds under CUDA were read again and the portable twin ran
+under the CUDA build: 1,580 rules, of which a CUDA build has 1,311 and leaves
+out 268 as AMD-only and 1 by a constraint of its own, no problem; 231 cases
+played by the build tool, none failed.
 
 **The launcher keeps its bytes.** Under ROCm the AMD launcher's two programs
 and the objects of their own four sources, ten files, are the same bytes at
 master `576b9d4c3` and at the tree of `cf0766a14`: both built on `ripper` in
 one root, the files copied as shipped right after each build, ten of ten equal
-by SHA-256. The unit changes no source the launcher links.
+by SHA-256. The same at the unit's merge of master, against that master: ten of
+ten the same bytes. The unit changes no source the launcher links.
 
 **What is opened**, each kind with a launch for real on the Radeon RX 9060 XT,
 the game listed before and after where a launch is refused:
@@ -31833,7 +31841,7 @@ the game listed before and after where a launch is refused:
 | A line whose reference is another time than the game's, forced or not, with another matcher, filtering or selection's method than the saved calibration's, at the saved maps' canvas width | `calibrating again at another reference with another choice than the saved calibration's: ...` | A launch of the line that is not forced, by the one application, ended with status 10: the solve complete at the new reference, then a pass that framed the saved alignment again (`Reusing saved alignment to generate the edited view`), then the mask's pass, which made its mask (`stage=rink-mask status=complete message=Ice surface calibration is ready`), and one line later the application's count of three preparation passes ended the launch (`ABORTED: Rink mask preparation did not produce a reusable mask`). Which of the choices brings the view's pass is not found. With the saved calibration's own choices such a line solves and plays ([unit 30a](#unit-30a-calibration-the-stages)'s case `reference_edit`). A forced line of another reference lies between that launch and the forced line of the game's own reference, which ended well: no launch has played it, and by the application's steps the forcing word does not reach the pass that frames again. Whether NVIDIA's application ends the same way was not read: the configurator is shared |
 | The same line with another canvas width, forced or not | `calibrating: the AMD launcher would calibrate GAME before it plays ... (the saved maps are of another canvas width)`, as since unit 30a | The same end, shown by a launch that was not forced, with the width at 1536. The AMD launcher calibrates again on that line, for the canvas, at the line's reference: a listed difference |
 | Any other line that is not forced, with another choice or width | as since unit 30a | the configurator refuses it once the game is written, or makes an alignment whose rink mask it cannot publish |
-| A saved frame plan without its retained frames, on a launch that solves | `calibrating a game that saves a frame plan without its retained frames: ...` | the stitcher would take the plan's pairs from the stream, by each frame's decoded identity or the wrapped scan's clock. The dialog's own first solve of a Players candidate is this line: the dialog asks for no launch that retains the frames. The next cut of row 30b opens it |
+| A saved frame plan without its retained frames, on a launch that solves | `calibrating a game that saves a frame plan without its retained frames: ...` | the stitcher would take the plan's pairs from the stream, by each frame's decoded identity or the wrapped scan's clock. The dialog's own first solve of a Players candidate is this line: the dialog asks for no launch that retains the frames. [Unit 30i](#unit-30i-the-desktops-line-that-calibrates) opens it |
 | Manual control points on a line whose reference is another time than the game's | `calibrating a game that saves manual control points at another reference: ...` | for such a line the configurator publishes the game as pending at the line's reference with the set kept (`reconcile_stitch_frame_time_override`: only a frame plan stops it) and cleans that generation, and the stitcher then refuses the set (`Edited matches belong to different camera sources, synchronization, reference time or frame count`): the game would be left pending under a new owner, with no maps. Read from the code, with the configurator's own function on a test's game; no launch |
 | A forced line that names the saved calibration's owner, with another matcher, filtering or method than that owner's claim records | the configurator's own (`Stitching backend choices were superseded for this calibration generation`), with both values | the configurator stages a new owner only where the line names none, so it reserves the line's choices under the named owner, and the library refuses them once the game is claimed, before the forced clean. Where the library does not refuse, the line is opened: a claim that records no method takes the launch's, and a saved owner without a claim has none to reserve against. No launch; rows held to the library's own reservation |
 | A saved calibration whose claim records no selection's method, on a line whose method is not the one of then | `calibrating for a selection's method the saved calibration does not record: ...`, with the line that plays a complete calibration as it is, or makes a pending one with that method | the configurator would not refuse it: the library records the launch's method in such a claim, and the calibration is made again with it, or the pending one is made with it. On a line that is not forced no launch of the one application has made a calibration again for a choice |
@@ -31948,9 +31956,11 @@ take it too, where the units before refused it as a launch.
 selection's method on its solve's line and on the line that only retains a
 plan's frames (`ExperimentTaskRuntime.cpp`), as the dialog names it on its
 own. On a line that calibrates the key is a line of the closed table from this
-unit on, compared with the saved calibration's as any choice is. The line that
-retains a plan's frames is [unit 31f](#unit-31f-the-player-scan)'s to open;
-with both units on master it names the key by this table's line. The task also
+unit on, compared with the saved calibration's as any choice is: the key is of
+the closed table for every line that solves. The line that only retains a
+plan's frames, [unit 31f](#unit-31f-the-player-scan)'s, solves nothing and is
+refused the key by name, with the line to write: no launch has retained a
+plan's frames with the key named. The task also
 names `--gpu-id` where a workflow runs it. The AMD launcher's parser does not
 take that option, so a line with it is none the start-up opens: it stays
 refused, and the task itself refuses every GPU stage on a ROCm profile today.
@@ -31967,10 +31977,10 @@ cutover, beside [unit 30a](#unit-30a-calibration-the-stages)'s:
 | A game that saves a frame plan or an edited match set of which one of the stitcher's preconditions fails | its stitcher ends the launch once the game is claimed and written (read from the code; no launch) | refused before the claim |
 | The dialog's preview of such a game | takes the calibration's way in for the mask that was left out, makes nothing, says `calibration complete`, `playback-restart started` and `complete`, and writes the game's settings | plays the saved calibration: no record, the settings as they were |
 
-**The cases.** `AmdCalibrationCases.py` plays twenty-seven cases, five of them
-this unit's, each by its role, with what each program answers where the two
-differ (`ANSWERS`: `reference_choice`, `reference_width`, `unmasked`,
-`shown`):
+**The cases.** `AmdCalibrationCases.py` plays thirty-four cases at the merge,
+five of them this unit's, each by its role, with what each program answers
+where the two differ (`ANSWERS`: `reference_choice`, `reference_width`,
+`unmasked`, `shown`):
 
 | The case | What it plays |
 | --- | --- |
@@ -32005,19 +32015,24 @@ calibrates; and a solve that keeps no snapshot of its matches.
 
 **What was run**, the unit's check. The code's first commit is `cf0766a14`, on
 master `576b9d4c3`. The commits after it change the sides, their tests and the
-cases, and no source the launcher links. Each row names its tree:
+cases, and no source the launcher links. The unit then merges master
+`0f1ff8b20`: "the merge" below is `e98e1a676`. Its check ran once, at the merge's
+tree but for `AGENTS.md` and the two documents under `docs/`, which no rule of
+the package names. Each row names its tree:
 
 | What | Where | The result |
 | --- | --- | --- |
-| The build under ROCm: everything of `//src/apps/hstream-cli` that the configuration builds, and by name the two programs and the cases' rules, which are manual | `ripper`, at the first commit | built |
-| The package's device-free set, once: every test rule of `//src/apps/hstream-cli` that is not manual and not NVIDIA's | `ripper`, with no GPU in reach, at the first commit | 90 rules, each exit 0; among them `amd_calibration_launch_test` 3,751 checks, `amd_playing_sides_test` 4,653 checks, `one_application_launch_test` 835 launches, `amd_calibration_case_test` 179 cases, `amd_program_launch_test` 940 checks, `amd_stitched_launch_test` 71 checks, `amd_sides_test` 340 checks, `amd_sides_capture_test` 341 checks, `amd_calibration_record_test` 208 checks, `amd_calibration_pairs_test` 69 checks: none failed |
-| The target kinds under ROCm | `ripper`, at the first commit | 1,562 rules, no problem: a ROCm build has 1,201 of them and leaves out 361 as NVIDIA-only |
+| The build under ROCm: everything of `//src/apps/hstream-cli` that the configuration builds, and by name the two programs and the cases' rules, which are manual | `ripper`, at the first commit and at the merge | built |
+| The package's device-free set, once: every test rule of `//src/apps/hstream-cli` that is not manual and not NVIDIA's | `ripper`, with no GPU in reach, at the first commit | 90 rules, each exit 0 |
+| The device-free tests that link what the unit changes, once: the package's test rules that are not manual and not NVIDIA's and that depend on a file in which the merge differs from the master it merges | `ripper`, with no GPU in reach, at the merge | 52 rules, each exit 0; among them `amd_calibration_launch_test` 4,416 checks, `amd_playing_sides_test` 5,277 checks, `one_application_launch_test` 854 launches, `amd_calibration_case_test` 231 cases, `amd_scan_launch_test` 357 checks, `amd_program_launch_test` 940 checks, `amd_stitched_launch_test` 71 checks, `amd_sides_test` 359 checks, `amd_sides_capture_test` 360 checks, `amd_calibration_record_test` 287 checks, `amd_calibration_pairs_test` 69 checks: none failed |
+| The target kinds under ROCm | `ripper`, at the first commit and at the merge | no problem at either: 1,562 rules at the first commit, of which a ROCm build has 1,201; at the merge 1,580, of which it has 1,219 and leaves out 361 as NVIDIA-only |
 | The unit's five cases by role, by the build tool as committed, once | the Radeon RX 9060 XT: `neural`, `forced_choice` and `reference_choice` at the first commit; `candidate` and `edited`, which play the dialog's lines, at `a6c69de17`, with the dialog's blend on those lines | the table below |
 | Program's preview line with `--show` and without it, by the one application, by hand: on a game it calibrated, into no window, the sound to a device that plays nothing | the Radeon RX 9060 XT, at `a6c69de17` | 15 pairs each, the same records, and the same last record; no calibration's record on either |
 | The dialog's own solves, through a runner by line: the test's player smoke, the scan and Program by the launcher, a launch that retains a plan's frames by the launcher, which the dialog does not ask for and the runner made before each Players solve as the workflow's task makes one, and each solve by the one application | the Radeon RX 9060 XT, at an earlier tree of the unit | the baseline's solve with its mask and both Players candidates' solves from a saved plan with its retained frames ended complete; the smoke was not run to its end |
-| The launcher's ten files under ROCm, master against the first commit | `ripper` | ten of ten the same bytes |
-| x86-64 by hash, master against the first commit, and the kinds under CUDA | `monster` | 10,000 outputs the same, none differs; no problem of a kind |
-| The portable twin, once, with no build and no display | the Jetson (`stubby`), at the files of `ea61e8680` | 186 cases played, none failed |
+| The launcher's ten files under ROCm: master `576b9d4c3` against the first commit, and the master the unit merges against the merge | `ripper` | ten of ten the same bytes, each time |
+| x86-64 by hash, master `576b9d4c3` against the first commit, and the kinds under CUDA | `monster` | 10,000 outputs the same, none differs; no problem of a kind |
+| The kinds under CUDA, and the portable twin under the CUDA build | `monster`, at the merge | 1,580 rules, of which a CUDA build has 1,311 and leaves out 268 as AMD-only and 1 by a constraint of its own, no problem; 231 cases played by the build tool, none failed |
+| The portable twin, once, with no build and no display | the Jetson (`stubby`), at the merge's files | 231 cases played, none failed |
 
 | The case | The one application | The AMD launcher |
 | --- | --- | --- |
@@ -32038,6 +32053,29 @@ start-up's answer to a line whose reference is another time than the game's,
 which the dialog does not send, in where the cases' helper's source stands, and
 in the cases. The cases `candidate` and `edited` play the dialog's solve line
 at `a6c69de17`.
+
+**At the merge.** The master the unit merges holds five units that merged
+after its first commit: [31f](#unit-31f-the-player-scan),
+[31d](#unit-31d-both-lifecycle-lists),
+[24b](#unit-24b-the-chapters-lengths-read-ahead),
+[30f](#unit-30f-the-prompts) and
+[30b](#unit-30b-outputs-on-a-graph-a-calibration-retires). What met, each
+resolved by hand:
+
+| Place | What met | What the merge has |
+| --- | --- | --- |
+| `amd_sides/CalibrationLaunch.cpp`, `CalibrationOfALaterPart` | this unit's questions of a saved frame plan and of what a game saves for a solve; unit 31f's line that only retains a plan's frames, for which a plan without its frames is opened | this unit's questions; a materialization's line is not asked a solve's preconditions and keeps unit 31f's two refusals by name: manual control points, and frames that are retained already |
+| the same file, `CalibratingLaunchNotOpened` | this unit's rule of the stitching benchmark's line; unit 31f's, that a scan's line is not asked there what it names | both. And a materialization's line stays refused the control points' selection by name, with the line to write: unit 31f refused it as a key outside the closed table, and this unit's table has the key for a line that solves |
+| `amd_sides/CalibrationLaunch.h` | the closed table: this unit's nine keys, unit 30b's one; the comments of what stays refused of a calibration, which units 30f and 30b rewrote | unit 30b's key, then this unit's nine; one comment with each unit's bullets; both units' new questions |
+| `amd_sides/Startup.cpp` | the head comment's items of what is refused; the question of a matcher's model | each unit's sentences; the model is not asked of a materialization's line, which looks for no control points |
+| `amd_sides/ScanLaunch.cpp`, `ScanLaunch.h`, `ScanLaunchTest.cpp`, which git merges with no conflict | unit 31f's rule that a scan's line names what a line that plays may and two keys more; this unit's table, which has both keys for a line that plays | a scan's line names what a line that plays may, less a key below the selection, which unit 31f refused on that line |
+| `amd_sides/CalibrationLaunchTest.cpp` | the table's count and its sets; both sides' new functions and statements | twenty-three keys; every function and statement; unit 31f's rows of a saved plan say this unit's words, and Program's line that names the stitcher's show is opened |
+| `amd_sides/PlayingSidesTest.cpp`, with no conflict | unit 31f's rows that Program's line is refused the stitcher's show and the selection, and that the panorama's line which solves from a plan is refused whole | Program's line is opened; the panorama's line is refused in the words of the stitcher's precondition that the row's plan fails |
+| `AmdCalibrationCases.py`, `AmdCalibrationStandIn.py`, `AmdCalibrationCaseTest.py` | the cases' list, the table of what each program answers and the cases themselves: this unit's five, unit 30b's seven | thirty-four cases, both units' answers and faults |
+| `AGENTS.md`, `docs/amd-gpu.md`, this plan | the paragraph of the one application, the calibration's section, the order's rows and what follows them | each unit's sentences; the rows 30e to 30i as unit 30b wrote them, with this unit's own row, and this section in the place of its heading there |
+
+No case was played on a card for the merge: none of the unit's cases seeks, and
+none counts a launch's threads or the time a refused launch takes to end.
 
 **Not run, and why.**
 

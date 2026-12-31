@@ -2789,7 +2789,7 @@ Refused by name before the claim, each a later part of the plan's [unit
 30](gpu-backend-one-application-plan.md#unit-30-calibration): a view edit
 that is pending; saved maps of another canvas width, on every launch of
 such a game but a forced one; a saved frame plan without its retained frames
-on a launch that solves; a scoreboard whose saved corners a new
+on a line that solves from it; a scoreboard whose saved corners a new
 alignment would retire; a calibration that is asked a prompt in the line's
 own graph under an archive or a preview, or in a managed run (30g: each
 unit plays one of the two alone); and a turned output. A calibration under a
@@ -3288,10 +3288,12 @@ application has retained one, and the start-up refuses it by name (`a
 materialization the one application does not run yet: the frame plan GAME
 saves names no scan clock ...`). The launch retains the plan's frames, says
 `HSTREAM_MATERIALIZATION status=complete selection=FINGERPRINT` and ends
-with the calibration still pending. It solves nothing: the launcher solves
-from the retained frames (`reusing N retained calibration frame pairs ...
-without recapture`), and the application's own solve from them is not
-opened yet. The line is the one the distributed workflow's task writes
+with the calibration still pending. It solves nothing: a solve from the
+retained frames is a line of its own, which the launcher runs (`reusing N
+retained calibration frame pairs ... without recapture`) and the application
+from unit 30e on ([A calibration in the one
+application](#a-calibration-in-the-one-application)). The line is the one the
+distributed workflow's task writes
 without two of its words, the control points' selection among its options
 and `--gpu-id`, which the application's AMD start-up refuses on such a
 line; that task refuses every GPU stage on a ROCm profile, so no product
