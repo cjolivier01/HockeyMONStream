@@ -7,7 +7,7 @@
 // camera's first on), which is OpenCV's capture with no backend named: no plugin is loaded while OpenCV's
 // FFmpeg opens a chapter, and for one it does not open OpenCV tries its other backends, of which the
 // system's build has GStreamer's, in this process and before the claim.
-// docs/gpu-backend-one-application-plan.md, units 30a and 30j.
+// docs/gpu-backend-one-application-plan.md, units 30a, 30c and 30j.
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 
 #include <algorithm>
@@ -34,7 +34,6 @@
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputConfig.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
-#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
@@ -224,11 +223,16 @@ bool CalibrationMayName(const std::string& path) {
       });
 }
 
-std::optional<std::string> CalibrationNamesOutsideItsTable(const ProgramLaunch& launch) {
+std::optional<std::string> CalibrationNamesOutsideItsTable(const ProgramLaunch& launch, bool turns_alone) {
   for (const auto& [path, rank] : launch.configuration.ranks) {
-    if (rank >= kLaunchRank && !CalibrationMayName(path))
-      return "calibrating: the launch's options or overlay name " + path + ", and a launch that calibrates " +
-          launch.game.filename().string() + " names only the settings its table opens (kOpenCalibrationSettings)";
+    if (rank < kLaunchRank || CalibrationMayName(path))
+      continue;
+    if (turns_alone)
+      return "turning the stitched output: the launch's options or overlay name " + path +
+          ", and a launch that turns the saved output of " + launch.game.filename().string() +
+          " names only the settings the calibration's table opens (kOpenCalibrationSettings)";
+    return "calibrating: the launch's options or overlay name " + path + ", and a launch that calibrates " +
+        launch.game.filename().string() + " names only the settings its table opens (kOpenCalibrationSettings)";
   }
   return std::nullopt;
 }
@@ -324,6 +328,13 @@ std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& laun
       if (!reads)
         return unread(std::string(key) + " is no switch: it reads as 0, 1 or a boolean");
     }
+    // The rotation, by the two keys its option writes: the launcher's resolver reads each value as the
+    // configurator's own reader does, one finite number, but for an option's text that is one of YAML's
+    // nulls, which is nothing to the resolver and a text that is no number to the configurator.
+    if (const auto rotation = hm::program::ResolveCalibrationRotation(launch.configuration); !rotation.ok())
+      return unread(std::string(rotation.status().message()));
+    if (const auto text = turned::RotationOptionIsNoNumber(launch))
+      return unread(*text);
     // The blend, as the configurator maps it: the launcher's resolver over the launch's saved layers and its
     // own, and the mode it gives as the live stitcher takes one.
     if (launch.configuration.layers.size() >= 3) {
@@ -834,6 +845,17 @@ std::optional<std::string> SavedMaskIsNotPlayed(const ProgramLaunch& launch, con
   return std::nullopt;
 }
 
+// Why a launch turns the saved output, in a few words, by what the reading of the turn saw.
+std::string WhyItTurns(const turned::Seen& turn) {
+  const std::string to = turned::Degrees(turn.angle.configured);
+  if (turn.turn == turned::Turn::kDropsByName)
+    return "the saved output is rotated by " + (turn.saved ? turned::Degrees(*turn.saved) : std::string("another")) +
+        " degrees and the launch's by " + to;
+  return "the game's record of the rotation its rink mask was made for is " +
+      (turn.record ? "of " + turned::Degrees(*turn.record) + " degrees" : std::string("none")) +
+      " and the launch's stitched output is rotated by " + to;
+}
+
 } // namespace
 
 std::optional<std::string> SolveSwitchUnknown(const YAML::Node& document) {
@@ -979,6 +1001,31 @@ absl::StatusOr<SeenCalibration> SeeCalibration(
         }
       }
     }
+    // The turn (unit 30c): the launch's rotation against the game's record and its saved output's name, by
+    // the configurator's rule. The saved mask of another rotation is dropped once the game is claimed, so a
+    // line that makes a mask makes it, alone where nothing above calibrates; a line that makes none has
+    // written its game all the same.
+    const auto turn = turned::SeeTurn(launch);
+    if (!turn.ok())
+      return turn.status();
+    seen.turn = *turn;
+    seen.turns = turn->Drops();
+    if (seen.turns) {
+      const std::string why = WhyItTurns(*turn);
+      if (makes_mask && !seen.solves && !seen.masks)
+        mask(why);
+      else if (seen.why.empty())
+        seen.why = why;
+    }
+    // A saved output of another rotation that a rotation in progress keeps: the configurator leaves it, and
+    // its mask with it, to the process that authorized it. That mask is not the launch's output's: the
+    // configurator's mask preflight compares the saved output's whole name with the launch's, so a line that
+    // makes a mask is asked for one, and its claim marks the saved state's mask pending before the pass.
+    // The launch makes a mask, then, and writes its game: it is refused for the rotation in progress.
+    if (turn->kept_for_a_rotation_in_progress && makes_mask && !seen.solves && !seen.masks)
+      mask(
+          "the saved output is rotated by " + turned::Degrees(turn->saved.value()) +
+          " degrees, kept for a rotation in progress, and the launch's by " + turned::Degrees(turn->angle.configured));
     // A mask of a selected time is made in passes of their own, and so is the alignment before it.
     const bool passes = seen.masks && *time != "auto";
     seen.in_its_own_graph = seen.solves || seen.masks ? !passes : completion_asked;
@@ -1382,6 +1429,13 @@ std::optional<std::string> CalibrationOfALaterPart(
     if (managed && line.calibration_only)
       return "calibrating in a managed run: " + name + " would be calibrated before the run that is published (" +
           seen.why + ")";
+    if (!line.calibration_only && seen.turns) {
+      // A turn before a recording's replay, in the turn's own name: the recording is of the output the launch
+      // leaves, whatever a later part opens of a calibration before a replay. A selection that does not read
+      // is the playing line's question's.
+      if (const auto replayed = turned::TurnBeforeAReplay(launch, seen.turn); replayed.ok() && *replayed)
+        return **replayed;
+    }
     if (!line.calibration_only) {
       // A recording's replay on a launch of Program that calibrates: no part's to open. The application
       // refuses it once it holds the game and its configurator has written, and the AMD launcher before it
@@ -1391,36 +1445,6 @@ std::optional<std::string> CalibrationOfALaterPart(
       if (replay.ok() && replay->mode != hm::recording::ReplayMode::kOff)
         return std::string("a launch the application refuses once the game is claimed: ") + kReplayNeedsCalibration +
             " (" + name + " would be calibrated first: " + seen.why + ")";
-    }
-    if (!line.calibration_only && seen.solves) {
-      // A new alignment is a new stitched output, and the corners a game has saved are of the output it
-      // replaces: the configurator retires them, and a launch that draws or reads the board then asks for
-      // them at its first picture. Whether the launch draws or reads a board is the launcher's own question,
-      // asked of the launch with the saved corners and without them: a game without corners is refused by
-      // that question's own words, as on a line that plays.
-      const auto with = hm::program::ProgramScoreboardUnselected(launch.configuration);
-      if (!with.ok())
-        return "a Program launch the AMD launcher refuses: " + std::string(with.status().message());
-      if (!*with) {
-        // A copy of the document of its own: an assignment to the copied handle would give the launch's own
-        // document the copy's content, and what is taken out below would be gone from the launch.
-        hm::config::ProgramConfiguration bare = launch.configuration;
-        bare.values.reset(YAML::Clone(launch.configuration.values));
-        // In a resolved document neither section is left empty by this, so neither is taken away.
-        hm::remove_yaml_key_path(bare.values, {"rink", "scoreboard", "perspective_polygon"});
-        hm::remove_yaml_key_path(bare.values, {"pipeline", "hmplaycropper", "scoreboard-perspective-polygon"});
-        // The same question of the same settings: of the corners it reads whether their place is null and
-        // nothing else, and nothing it reads before that is changed by taking them out, so what answered
-        // with them answers without them and no row can make it fail here. Were it to, that is the
-        // launcher's refusal and no answer of either kind.
-        const auto without = hm::program::ProgramScoreboardUnselected(bare);
-        if (!without.ok())
-          return "a Program launch the AMD launcher refuses: " + std::string(without.status().message());
-        if (*without)
-          return "selecting the scoreboard's corners: the launch draws or reads a scoreboard, and the new alignment "
-                 "of " +
-              name + " retires the corners the game has saved (" + seen.why + ")";
-      }
     }
   } catch (const std::exception& error) {
     return "a launch the AMD launcher refuses: Program startup configuration: " + std::string(error.what());
@@ -2006,14 +2030,17 @@ std::optional<std::string> CalibratingLaunchNotOpened(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
     const std::filesystem::path& config_directory,
-    bool calibrates) {
-  // What the line names: the closed table for a launch the start-up sees calibrate, with the value of each
-  // of its keys as the application reads it; the wider rule of a line that plays for one it does not. And
-  // its sinks and sources by its two options alone, whatever the line: what is shaped below is then what
-  // the application shapes.
+    bool calibrates,
+    bool turns_alone) {
+  // What the line names: the closed table for a launch the start-up sees calibrate or turn the saved output,
+  // with the value of each of its keys as the application reads it; the wider rule of a line that plays for
+  // one it does not. And its sinks and sources by its two options alone, whatever the line: what is shaped
+  // below is then what the application shapes.
   // A player scan's line was asked what it names by its own rule (ScanLaunch.h).
+  const bool writes = calibrates || turns_alone;
   if (!line.scan)
-    if (const auto named = calibrates ? CalibrationNamesOutsideItsTable(launch) : CalibratingLineNamesMore(launch))
+    if (const auto named =
+            writes ? CalibrationNamesOutsideItsTable(launch, turns_alone) : CalibratingLineNamesMore(launch))
       return named;
   // A materialization's line (unit 31f) retains a plan's frames and solves nothing. The control points'
   // selection is a key of the closed table for a line that solves (unit 30e); no launch has retained a plan's
@@ -2027,12 +2054,13 @@ std::optional<std::string> CalibratingLaunchNotOpened(
   if (line.benchmark && !line.detection)
     if (const auto overridden = StitchingBenchmarkOverridesTheCalibration(launch))
       return overridden;
-  if (calibrates)
+  if (writes)
     if (const auto unread = CalibrationValueDoesNotRead(launch, line))
       return unread;
-  // The desktop's constants at the one value its source writes: all six on a line that calibrates, the
-  // stitcher's own preview on a line that plays.
-  if (const auto constant = DesktopConstantIsAnother(launch, calibrates))
+  // The desktop's constants at the one value its source writes: all six on a line that calibrates or turns
+  // the saved output, which is given the closed table as a calibrating one is (unit 30c), the stitcher's own
+  // preview on a line that plays.
+  if (const auto constant = DesktopConstantIsAnother(launch, writes))
     return constant;
   if (const auto switched = LineNamesItsSinksOrSources(launch, line.benchmark, line.scan || line.materializes))
     return switched;

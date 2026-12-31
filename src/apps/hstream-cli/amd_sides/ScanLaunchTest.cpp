@@ -619,8 +619,9 @@ void TestTheScansLaunch(const Tree& tree) {
       turns["stitching"]["post_stitch_rotate_degrees"] = 17.3;
       Write(tree.settings, turns);
       Refused({}, turned, "a scan of a game whose own settings turn the stitched output");
-      // An option that takes the rotation back is passed by this reading: the saved output's own rotation
-      // is asked of every line where the start-up asks it (ProgramLaunch.h, LaunchTurnsTheSavedOutput).
+      // An option that takes the rotation back is passed by this reading: a launch of another rotation than
+      // the saved output's is one the start-up sees calibrate (unit 30c), and a scan of a game that would be
+      // calibrated first is refused where the start-up asks that (ScanNeedsACalibration).
       Opened({rotation + "=0"}, "a scan of that game whose options name nought, as far as this reading goes");
       Write(tree.settings, tree.saved);
       const fs::path overlay = tree.root / "turned.yaml";
@@ -648,6 +649,20 @@ void TestTheScansLaunch(const Tree& tree) {
         {rotation + "=17.3", "stitching.projection=cylindrical"},
         named + "stitching.projection" + none,
         "a scan that names a setting and turns the output");
+    // The rotation's question by itself, as the start-up asks it ahead of what it sees of the calibration
+    // (unit 30c, a launch that turns the saved output calibrates): nothing for a nought, the same two
+    // sentences for anything else, and nothing of what else the line names.
+    Expect(!scan::ScanOfATurnedOutput(Resolved({})), "asked by itself, the rotation passes a launch that names none");
+    Expect(!scan::ScanOfATurnedOutput(Resolved({rotation + "=-0.0"})), "and a nought written -0.0");
+    Expect(
+        scan::ScanOfATurnedOutput(Resolved({rotation + "=17.3"})) == turned,
+        "asked by itself, a rotation is refused in the admission's sentence");
+    Expect(
+        scan::ScanOfATurnedOutput(Resolved(unread)) == refuses + std::string(angle.status().message()),
+        "and one that does not resolve in the resolver's words");
+    Expect(
+        scan::ScanOfATurnedOutput(Resolved({rotation + "=17.3", "stitching.projection=cylindrical"})) == turned,
+        "and it asks nothing of what else the line names");
   }
 
   // WHAT THE TWO PROGRAMS READ IN TWO PLACES is not named, by any layer: the field mask's two ratios by the

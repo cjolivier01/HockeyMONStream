@@ -20,9 +20,9 @@
 // limit and without the stage's flag, which the application sets for itself. The start-up reads such a
 // line as the stitched playback's from its table of options on, and so opens it under the stitched
 // playback's rules for the line's words, its environment and its game (the saved output's rotation, the saved
-// maps' canvas, no rotation left authorized, of the calibration's settings only what a line may name; a game it
-// would calibrate is refused by name) and refuses it in the stitched playback's words (settings that do not resolve
-// are "a stitched playback whose settings do not resolve"). Of what the AMD launcher's own benchmark ends a
+// maps' canvas, a rotation left authorized, of the calibration's settings only what a line may name; a game it
+// would calibrate or turn is refused by name) and refuses it in the stitched playback's words (settings that do
+// not resolve are "a stitched playback whose settings do not resolve"). Of what the AMD launcher's own benchmark ends a
 // launch for, three things are refused here before the claim, in the launcher's words, read from the
 // resolved launch: a stitched output that is rotated, a launch whose stitching is off, and a launch that
 // replays a recording, which has no detector to measure.
