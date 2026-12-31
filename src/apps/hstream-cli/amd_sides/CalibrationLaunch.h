@@ -696,8 +696,11 @@ std::optional<std::string> CalibrationOfALaterPart(
 //     benchmark's, which is what else the application asks there;
 //   - the start: the line's `--start-time`, else `playback.start_seconds` of the launch's settings
 //     (hm::program::ResolveProgramPlaybackStart, whose arithmetic is the application's);
-//   - the reference: the line's `--stitch-frame-time`, else `stitching.stitch_frame_time` of the settings
-//     as the configurator resolves them (calibration::ReferenceTime).
+//   - the reference: the line's `--stitch-frame-time`, else `stitching.stitch_frame_time` as the
+//     configurator leaves it in the document it loads (calibration::ReferenceTime of that key): the
+//     launch's own options or overlay where they name it; else the reference the saved calibration's claim
+//     is bound to, which the configurator writes over the layers when it loads the game
+//     (hm::stitching::checked_stitch_frame_reference); else what the layers say.
 // A fact that does not read takes no graph out of the kept kind: only a pace, a start or a reference that
 // is read, and is one for which the application makes the graph again, opens the line.
 //
@@ -742,7 +745,10 @@ std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
 // (hm::program::HasSavedProgramCalibrationSources) and the launch calibrates with them: not under
 // `--force-reconfigure` and not where the launch's source starts are other than the ones the saved offsets
 // were made for, because the cameras are then synchronized again. The cameras and their offsets are read
-// from the saved game itself. The recording is read with the application's own readers, and what one of
+// from the saved game itself. The reference is the line's, else the one the configurator leaves in the
+// document it loads: the saved claim's where the calibration has one, else the layers'
+// (OutputsOnAGraphTheCalibrationKeeps reads it the same way). The recording is read with the application's
+// own readers, and what one of
 // them remembers of a chapter it remembers for the process, so that the application's own ask behind the
 // claim opens that chapter no second time:
 //   - the header of each camera's first chapter (hm::stitching::ReadCameraTrackFormat, which remembers

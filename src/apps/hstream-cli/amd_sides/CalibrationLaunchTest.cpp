@@ -51,6 +51,7 @@
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 #include "hstream/src/libs/tracking/LookAheadCamera.h"
 #include "src/apps/hstream-cli/DetectionBenchmark.h"
+#include "src/apps/hstream-cli/StitchFrameTimePlan.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
@@ -4435,6 +4436,53 @@ void TheFrames(const fs::path& settings, const fs::path& game, const YAML::Node&
         "the line's reference stands before the settings'");
     write(cameras);
   }
+  {
+    // The reference of a saved claim. The configurator writes the reference a saved calibration's claim is
+    // bound to over the layers when it loads the game, and the application places its frames for that one:
+    // a claim and a lower layer that say two things, both ways, and the launch's own option over a claim.
+    const fs::path account = fs::path(std::getenv("HOME")) / ".hstream" / "hstream.yaml";
+    fs::create_directories(account.parent_path());
+    const auto claimed = [&](const char* time) {
+      YAML::Node bound = YAML::Clone(cameras);
+      bound["hstream_ui"]["stitching_calibration"]["backend_generation"]["invalidation_id"] = "solve";
+      bound["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] = time;
+      write(bound);
+    };
+    const auto layered = [&](const char* time) {
+      std::ofstream(account) << "stitching: {stitch_frame_time: '" << time << "'}\n";
+    };
+    claimed("00:00:01");
+    row(outside({first_frame}, Program(), solves),
+        place_outside("stitching.stitch_frame_time 00:00:01"),
+        "a claim bound to a reference past the recording, where no layer names one");
+    row(outside({first_frame}, named(Program(), "00:00:00.100"), solves),
+        "nothing",
+        "the line's reference stands before the claim's");
+    row(outside({first_frame, "stitching.stitch_frame_time=00:00:00.100"}, Program(), solves),
+        "nothing",
+        "and so does the launch's own option, which the application applies behind the game's load");
+    claimed("00:00:00.100");
+    layered("00:00:01");
+    row(outside({first_frame}, Program(), solves),
+        "nothing",
+        "a claim bound to a reference in the recording, under an account that names one past it");
+    claimed("-00:00:01");
+    row(outside({first_frame}, Program(), solves),
+        reference_outside("stitching.stitch_frame_time -00:00:01"),
+        "a claim bound to a reference from the end that is outside, under that account");
+    write(cameras);
+    row(outside({first_frame}, Program(), solves),
+        place_outside("stitching.stitch_frame_time 00:00:01"),
+        "no claim: the account's reference past the recording is the one");
+    claimed("00:00:01");
+    layered("00:00:00.100");
+    row(outside({first_frame}, Program(), solves),
+        place_outside("stitching.stitch_frame_time 00:00:01"),
+        "a claim bound to a reference past the recording, under an account that names one in it");
+    std::error_code gone;
+    fs::remove(account, gone);
+    write(cameras);
+  }
 
   {
     // A mask's time an earlier launch generated into the game's settings is taken back first: the frame that
@@ -4736,6 +4784,93 @@ void TheShapes(const fs::path& configs) {
   }
 }
 
+// The reference a saved calibration's claim is bound to, and the graph the application keeps (unit 30b,
+// OutputsOnAGraphTheCalibrationKeeps). The application's configurator writes the claim's reference over the
+// layers when it loads the game, and the application asks its rule with what the document then holds. Each
+// row gives the game a claim, the account a reference, or both, asks the start-up's question of a completion
+// under an archive from the recording's beginning, then loads the application's own configurator for the same
+// game and asks the application's rule of the document that load leaves. The two agree, both ways: where
+// the application keeps the graph the start-up refuses the line, and where it makes the graph again the
+// start-up says nothing.
+void TheClaimsReference(const fs::path& settings, const fs::path& home, const YAML::Node& saved) {
+  const auto write = [&](const YAML::Node& game) { std::ofstream(settings) << game << '\n'; };
+  const fs::path account = home / ".hstream" / "hstream.yaml";
+  fs::create_directories(account.parent_path());
+  const std::string kept =
+      "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: game would be "
+      "calibrated in the launch's own graph (a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)), "
+      "which the application keeps where the launch is not paced, plays from the recording's beginning and has its "
+      "calibration's reference there";
+  const auto bind = [&](const char* claimed, const char* layered) {
+    YAML::Node bound = YAML::Clone(saved);
+    if (claimed) {
+      bound["hstream_ui"]["stitching_calibration"]["backend_generation"]["invalidation_id"] = "solve";
+      bound["hstream_ui"]["stitching_calibration"]["backend_generation"]["stitch_frame_time"] = claimed;
+    }
+    write(bound);
+    std::error_code gone;
+    fs::remove(account, gone);
+    if (layered)
+      std::ofstream(account) << "stitching: {stitch_frame_time: '" << layered << "'}\n";
+  };
+  // The start-up's question, of a completion asked for a line into an archive.
+  const auto asks = [&](const std::vector<std::string>& options) -> std::string {
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    if (!launch.ok())
+      return "unresolved: " + launch.status().ToString();
+    const amd::CalibratingLine line = Program({"ENCODE_FILE"});
+    const auto seen = asking::SeeCalibration(*launch, line, /*asked=*/true);
+    if (!seen.ok())
+      return "unseen: " + std::string(seen.status().message());
+    return Said(asking::OutputsOnAGraphTheCalibrationKeeps(*launch, line, *seen, true));
+  };
+  struct Row {
+    const char* claimed;
+    const char* layered;
+    bool keeps;
+    const char* what;
+  };
+  for (const Row& row :
+       {Row{"00:00:00", "00:10:00", true, "a claim bound to the beginning under an account that names ten minutes"},
+        Row{"00:10:00", nullptr, false, "a claim bound to ten minutes where no layer names a reference"},
+        Row{"00:10:00", "00:00:00", false, "a claim bound to ten minutes under an account that names the beginning"},
+        Row{"00:00:00", nullptr, true, "a claim bound to the beginning where no layer names a reference"},
+        Row{nullptr, "00:10:00", false, "no claim, and an account that names ten minutes"},
+        Row{nullptr, nullptr, true, "no claim, and no layer that names a reference"}}) {
+    bind(row.claimed, row.layered);
+    const std::string said = asks({});
+    Expect(
+        said == (row.keeps ? kept : std::string("nothing")),
+        std::string(row.what) + ": the start-up " + (row.keeps ? "refuses the kept graph" : "says nothing") + ": " +
+            said);
+    // The application's side: the document its configurator has loaded, read as the application reads it
+    // (PipelineApp.cpp, configured_stitch_frame_time, which calibration::ReferenceTime is word for word), and
+    // the application's own rule for an unpaced launch from the recording's beginning.
+    const auto context = Context("game");
+    const auto theirs = amd::calibration::ReferenceTime(context->configurator().config());
+    const bool made_again = theirs.ok() &&
+        !hm::pipeline_internal::stitch_frame_rewind_candidates(0, *theirs, {{true, false, false}}, false).empty();
+    Expect(
+        theirs.ok() && made_again == !row.keeps,
+        std::string(row.what) + ": the application " + (row.keeps ? "keeps the graph" : "makes the graph again") +
+            " by the document its configurator loads: " +
+            (theirs.ok() ? std::to_string(*theirs) + " ns" : std::string(theirs.status().message())));
+  }
+  // The launch's own option stands over the claim: the application applies a line's options behind the
+  // game's load (PipelineApp.cpp, apply_config_options behind load_config).
+  bind("00:00:00", nullptr);
+  Expect(
+      asks({"stitching.stitch_frame_time=00:00:05"}) == "nothing",
+      "the launch's own reference over a claim bound to the beginning: the graph is made again");
+  bind("00:10:00", nullptr);
+  Expect(
+      asks({"stitching.stitch_frame_time=00:00:00"}) == kept,
+      "the launch's own reference, the beginning, over a claim bound to ten minutes: the graph is kept");
+  std::error_code gone;
+  fs::remove(account, gone);
+  write(saved);
+}
+
 int main(int argc, char** argv) {
   if (argc != 7) {
     std::cout << "expected the baseline, the application's file, the camera's, two inference files and the "
@@ -4808,6 +4943,7 @@ int main(int argc, char** argv) {
   TheShapes(configs);
   // Last: a context's configurator is loaded here, which the readings above do without.
   TheShaping(configs);
+  TheClaimsReference(settings, home, saved);
 
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

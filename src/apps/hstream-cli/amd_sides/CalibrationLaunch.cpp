@@ -1146,6 +1146,35 @@ std::optional<std::string> CalibrationOfALaterPart(
   return std::nullopt;
 }
 
+namespace {
+// The calibration's reference of a launch whose line names none, as the application's configurator leaves it
+// in the document it has loaded: a document that holds `stitching.stitch_frame_time` alone, or nothing of it
+// where neither a layer nor a claim names one. Where the saved calibration's claim is bound to a reference,
+// the configurator writes that one over the layers when it loads the game, in the spelling the library's
+// checked reader gives it (Configurator::load_config, hm::stitching::checked_stitch_frame_reference); the
+// launch's own options and overlay are applied behind the game's load and still say theirs over it. So the
+// order is the launch's own leaves, then the claim, then the layers. Nothing where the checked reader refuses
+// the game, whose load the configurator then refuses: a claim's reference that does not read, or the game's
+// own key at another time than the claim's.
+std::optional<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch) {
+  static constexpr char kKey[] = "stitching.stitch_frame_time";
+  const hm::config::ProgramConfiguration& resolved = launch.Restored();
+  YAML::Node document(YAML::NodeType::Map);
+  if (!TheLaunchNames(resolved, kKey)) {
+    const auto bound = hm::stitching::checked_stitch_frame_reference(launch.saved);
+    if (!bound.ok())
+      return std::nullopt;
+    if (*bound) {
+      document["stitching"]["stitch_frame_time"] = **bound;
+      return document;
+    }
+  }
+  if (const auto layered = get_node(resolved.values, kKey))
+    document["stitching"]["stitch_frame_time"] = YAML::Clone(*layered);
+  return document;
+}
+} // namespace
+
 std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
@@ -1171,13 +1200,15 @@ std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
   } else if (const auto start = hm::program::ResolveProgramPlaybackStart(launch.configuration); start.ok()) {
     start_ns = *start;
   }
-  // The reference: the line's, else the settings' as the configurator resolves them.
+  // The reference: the line's, else the one the configurator leaves in the document it loads, which is the
+  // saved claim's where the calibration has one and the layers' where it has none (ReferenceAsConfigured).
   int64_t reference_ns = 0;
   try {
     if (line.reference) {
       reference_ns = hm::stitch_frame_time_to_nanoseconds(*line.reference);
-    } else if (const auto reference = calibration::ReferenceTime(launch.Restored().values); reference.ok()) {
-      reference_ns = *reference;
+    } else if (const auto configured = ReferenceAsConfigured(launch)) {
+      if (const auto reference = calibration::ReferenceTime(*configured); reference.ok())
+        reference_ns = *reference;
     }
   } catch (const std::exception&) {
   }
@@ -1213,20 +1244,24 @@ std::optional<std::string> CalibrationFrameOutsideRecording(
         get_node(document, "game.stitching.input_start_times").value_or(YAML::Node()));
     if (!asked.ok() || !made.ok() || *asked != *made)
       return std::nullopt;
-    // The reference, as the application has it: the line's, else the settings'. And the time of a mask
-    // that is made, where it is a selected one.
+    // The reference, as the application has it: the line's, else the one the configurator leaves in the
+    // document it loads, which is the saved claim's where the calibration has one and the layers' where it
+    // has none (ReferenceAsConfigured). And the time of a mask that is made, where it is a selected one.
     int64_t reference_ns;
     std::string reference_text;
     if (line.reference) {
       reference_ns = hm::stitch_frame_time_to_nanoseconds(*line.reference);
       reference_text = "--stitch-frame-time " + *line.reference;
     } else {
-      const auto reference = calibration::ReferenceTime(document);
+      const auto configured = ReferenceAsConfigured(launch);
+      if (!configured)
+        return std::nullopt;
+      const auto reference = calibration::ReferenceTime(*configured);
       if (!reference.ok())
         return std::nullopt;
       reference_ns = *reference;
-      reference_text =
-          "stitching.stitch_frame_time " + hm::get_node_value(document, "stitching.stitch_frame_time", std::string());
+      reference_text = "stitching.stitch_frame_time " +
+          hm::get_node_value(*configured, "stitching.stitch_frame_time", std::string());
     }
     std::optional<int64_t> mask_ns;
     std::string mask_text;

@@ -4083,10 +4083,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       opened(referenced, "the same with a reference that is not the beginning: the graph is made again");
     }
     // The same game, its settings with one line more: its mask and its maps' record are written again.
-    const auto masked = [&](const std::string& more) {
+    // `claim`: lines of the saved calibration's own state, which stand behind its owner.
+    const auto masked = [&](const std::string& more, const std::string& claim = std::string()) {
       WriteGame(
           game,
-          std::string(kCompleteSettings) +
+          std::string(kCompleteSettings) + claim +
               "    rink_mask_status: complete\n"
               "rink:\n" +
               std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
@@ -4121,6 +4122,39 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
           "a calibration left pending for Program into an archive, of a game with its mask");
       opened(later, "the same from a second in: the graph that calibrates is made again");
+      // The reference the kept graph is decided by is the one the configurator leaves in the document it
+      // loads: the reference the saved calibration's claim is bound to, which it writes over the layers,
+      // and where the calibration has no claim what the layers say. A claim and the account's settings that
+      // say two things, both ways.
+      {
+        const fs::path account = games.parent_path() / "home" / ".hstream" / "hstream.yaml";
+        fs::create_directories(account.parent_path());
+        const auto claimed = [&](const std::string& time) {
+          masked(
+              "",
+              "    backend_generation:\n      invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n"
+              "      stitch_frame_time: '" +
+                  time + "'\n");
+        };
+        const std::string completion = "a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)";
+        claimed("00:00:00");
+        refused_for(archive, KeptGraph(completion), "a claim bound to the beginning, where no layer names a reference");
+        std::ofstream(account) << "stitching: {stitch_frame_time: '00:10:00'}\n";
+        refused_for(
+            archive,
+            KeptGraph(completion),
+            "a claim bound to the beginning under an account that names ten minutes: the application keeps the graph");
+        masked("");
+        opened(archive, "no claim under that account: the graph is made again");
+        std::error_code gone;
+        fs::remove(account, gone);
+        claimed("00:10:00");
+        opened(archive, "a claim bound to ten minutes, where no layer names a reference: the graph is made again");
+        std::ofstream(account) << "stitching: {stitch_frame_time: '00:00:00'}\n";
+        opened(archive, "a claim bound to ten minutes under an account that names the beginning: made again too");
+        fs::remove(account, gone);
+        masked("");
+      }
       setenv("HSTREAM_CALIBRATION_PENDING", "0", 1);
       opened(archive, "the same line with the request at nought");
       unsetenv("HSTREAM_CALIBRATION_PENDING");
