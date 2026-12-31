@@ -47,7 +47,7 @@ from AmdOnePassCalibrationTest import check_db_restart_edit, launch, request_own
 from AmdProgramLifecycleTest import clean_environment
 
 CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "stopped", "owner_stopped",
-         "restart", "kept", "restart_edit", "completed", "forced", "reference", "owner", "with_mask", "desk_pending",
+         "restart", "kept", "kept_four", "restart_edit", "completed", "forced", "reference", "owner", "with_mask", "desk_pending",
          "archive", "preview", "reference_edit", "choice_edit", "maps_gone"]
 
 # The stages of a solve and of a rink mask, by the names the stitcher's records give them.
@@ -354,9 +354,9 @@ class Case:
         text = text_of(run)
         records = re.findall(r"^HSTREAM_CALIBRATION stage=(calibration|playback-restart) status=(\S+)", text, re.M)
         assert records == answers["restart"], (self.name, what, "the restart's records", records)
-        summary = re.search(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=(\d+)$", text, re.M)
-        assert summary, (self.name, what, "the last record", text[-3000:])
-        counted, observed = int(summary[1]), int(summary[2])
+        summaries = re.findall(r"^HSTREAM_AMD_COMPLETE frames=(\d+) track-observations=(\d+)$", text, re.M)
+        assert len(summaries) == 1, (self.name, what, "the last record, once", summaries, text[-3000:])
+        counted, observed = int(summaries[0][0]), int(summaries[0][1])
         assert (observed > 0) == tracks, (self.name, what, "the track observations", observed)
         # A graph that prepares the calibration says no pair: the first one is the playback's.
         first = text.find("HSTREAM_AMD_FRAME ")
@@ -591,6 +591,31 @@ def kept(case):
     frames = case.played(run, "a first-frame mask at the start")
     case.solved(run, "a first-frame mask at the start")
     return dict(frames=frames)
+
+
+def kept_four(case):
+    """`kept` with the baseline's four calibration pairs, where every other case's line names one. With four
+    the stitcher takes batches that it does not hand on while it calibrates, and the application's source,
+    which keeps its cameras open until every pair it took has come out, has to count those as out: the
+    launch ends well, with its last record, and names no pair that did not come. The records count from
+    nought, each a period behind the one before; which pair of the recording they begin with is each
+    program's own, and is returned."""
+    line = case.line("--options=stitching.rink_mask_frame_time=auto", start="0")
+    four = [word.replace("calibration-frame-count=1", "calibration-frame-count=4")
+            .replace("calibration_frame_count=1", "calibration_frame_count=4") for word in line]
+    assert four != line, (case.name, "the line names its frame count", line)
+    what = "a first-frame mask at the start, four calibration pairs"
+    run = case.launch(four)
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved(run, what)
+    text = text_of(run)
+    records = [(int(sequence), int(at)) for sequence, at in
+               re.findall(r"^HSTREAM_AMD_FRAME sequence=(\d+) time-ns=(\d+)", text, re.M)]
+    assert [sequence for sequence, _ in records] == list(range(frames)), (case.name, what, "the sequences", records[:8])
+    steps = sorted({later - earlier for (_, earlier), (_, later) in zip(records, records[1:])})
+    assert steps and steps[0] > 0 and steps[-1] - steps[0] <= 1, (case.name, what, "a period between two records", steps)
+    return dict(frames=frames, first_ns=records[0][1], period_ns=steps[0])
 
 
 def restart_edit(case):

@@ -131,7 +131,7 @@ def main():
         expect(list(module.NOT_PLAYED) == ["one"] and list(module.NOT_PLAYED["one"]) == ["restart_edit"],
                "one case is not played by one role")
         refused(None, "restart_edit", True, "not played by this program")
-        expect(len(module.CASES) == 22, "twenty-two cases")
+        expect(len(module.CASES) == 23, "twenty-three cases")
         # A case that begins from a calibration saved under an owner needs the launcher in the application's
         # role, and says so by name where it is not given it.
         count[0] += 1
@@ -204,6 +204,14 @@ def main():
                 # A calibration in the graph that goes on playing is played by both programs.
                 ("kept_refused", "kept", False, ("the status",)),
                 ("kept_refused", "kept", True, ("the status",)),
+                # The same with the baseline's four calibration pairs: played by both, its records counted
+                # from nought with no number left out, and its last record said once.
+                ("kept_refused", "kept_four", False, ("the status",)),
+                ("kept_refused", "kept_four", True, ("the status",)),
+                ("pair_skipped", "kept_four", False, ("the sequences",)),
+                ("pair_skipped", "kept_four", True, ("the sequences",)),
+                ("last_twice", "kept_four", True, ("the last record, once",)),
+                ("last_twice", "kept", False, ("the last record, once",)),
                 # An archive or a preview on the line of a game that is calibrated in passes first.
                 ("archive_missing", "archive", False, ("the archives written",)),
                 ("archive_missing", "archive", True, ("the archives written",)),

@@ -531,12 +531,16 @@ class Launch:
                 name = "program_8k_output-with-audio.mkv" if self.application else "program_8k_output.mp4"
                 (output / name).write_text("%d pictures\n" % (PAIRS - 1 if self.fault == "archive_short" else PAIRS))
             for pair in range(PAIRS):
-                say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (pair, pair * 16683333))
+                # A faulty program leaves a number out of its records' count.
+                sequence = pair + 1 if self.fault == "pair_skipped" and pair >= 3 else pair
+                say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, pair * 16683333))
             tracks = 0 if "stitching-calibration-only" in self.flags else 247
             if self.fault == "tracks_in_panorama":
                 tracks = 247
-            say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (
-                PAIRS - 1 if self.fault == "fewer_pairs" else PAIRS, tracks))
+            # The last record is said once; a faulty program says it twice.
+            for _ in range(2 if self.fault == "last_twice" else 1):
+                say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (
+                    PAIRS - 1 if self.fault == "fewer_pairs" else PAIRS, tracks))
             return 3 if self.fault == "status" else 0
         except Stopped as stopped:
             if self.fault == "failed_on_stop":
