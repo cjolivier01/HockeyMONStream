@@ -275,7 +275,8 @@ class Launch(base.Launch):
             # or none. Under none a solve ends at the leveling or the crop it may not ask.
             present = all((self.state / name).exists() for name in ALIGNMENT)
             if (what == "solve" and present and self.stale() and "force-reconfigure" not in self.flags and
-                    calibration.get("status") in (None, "complete") and self.named_reference() is None):
+                    calibration.get("status") in (None, "complete") and self.named_reference() is None and
+                    (self.state / MASK).exists()):
                 if owner is None and (self.asks["leveling"] or self.asks["crop"]) and self.fault != "stale_asks":
                     return "stale-unowned", None
                 return what, owner
@@ -304,9 +305,10 @@ class Launch(base.Launch):
             # would take the game, and has written nothing.
             if self.fault == "claimed_writes":
                 self.config.write_text(self.config.read_text() + "# seen\n")
-            say("hstream-cli: FAILED_PRECONDITION: Game is owned by pipeline %s; wait for confirmed completion or "
+            say("FAILED_PRECONDITION: Game is owned by pipeline %s; wait for confirmed completion or "
                 "cancellation cleanup" % yaml.safe_load(self.claim.read_text()).get("owner"))
-            sys.exit(1)
+            # The application ends with the number of the status it was refused with; the launcher with one.
+            sys.exit(9 if self.application else 1)
         super().take()
         if self.fault == "plays_asks" and self.planned == "play" and any(self.asks.values()):
             # A line that plays is asked nothing; a faulty program asks all the same.
@@ -370,16 +372,20 @@ class Launch(base.Launch):
             self.give_back()
             return 13
         if what == "stale-unowned":
-            # The configurator marks the game for its calibration, which takes its rink mask away, and the
-            # solve ends at the first prompt it may not ask: the leveling's, else the crop's.
+            # The configurator marks the game for its calibration, which takes its rink mask and the name of
+            # the stitched output away, and the solve ends at the first prompt it may not ask: the leveling's,
+            # else the crop's.
             self.take()
             if self.fault != "stale_keeps_mask":
                 (self.state / MASK).unlink(missing_ok=True)
-            say("HSTREAM_CALIBRATION stage=calibration status=failed message=" + (
+            (saved.get("rink") or {}).pop("stitched_output_generation", None)
+            self.write(saved)
+            say("HSTREAM_CALIBRATION stage=calibration status=failed message=FAILED_PRECONDITION: " + (
                 "Interactive rink leveling requires a reserved stitching calibration generation"
                 if self.asks["leveling"] else "Interactive cropping requires a reserved calibration generation"))
+            say("INTERNAL: App run failed")
             self.give_back()
-            return 1
+            return 13
         # The plan is made once: what follows is the calibration's stand-in's own run, with this plan.
         self.plan = lambda _: (what, owner)
         try:

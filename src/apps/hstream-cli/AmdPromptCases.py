@@ -114,7 +114,10 @@ HELD = 35.0
 #               game whose calibration is saved under an owner (`owned`) is calibrated again under that owner
 #               (`calibrates`). A game the application calibrated itself has none (`own`): the solve ends at
 #               the crop it may not ask, behind the game's writes (`fails`, with a status, the words, and
-#               what the game is left as: whether its maps and its mask are still there)
+#               what the game is left as: its maps as they were, its rink mask gone, and its settings without
+#               the name of the stitched output the mask was of). From then on the start-up sees a game that
+#               would be calibrated: under the variable the next launch is refused before the claim, and
+#               without it the game is calibrated and played
 #   review      a saved rink mask that is not marked reviewed, under the paint's variable: the launcher
 #               `reviews` the saved mask before it plays Program, with no stage of a calibration; the
 #               application's configurator finds that mask not configured, and the mask is made again under
@@ -146,10 +149,10 @@ ANSWERS = {
         no_owner=("refuses", 78, "calibrating with a prompt and no owner"),
         stopped={signal.SIGINT: dict(code=1, claimed=False, directory=False, link=False),
                  signal.SIGTERM: dict(code=-signal.SIGTERM, claimed=True, directory=True, link=True)},
-        claimed=("refuses", 1, "Game is owned by"),
+        claimed=("refuses", 9, "Game is owned by"),
         stale=dict(owned=("calibrates",),
-                   own=("fails", 1, "Interactive cropping requires a reserved calibration generation",
-                        dict(maps=True, mask=False))),
+                   own=("fails", 13, "Interactive cropping requires a reserved calibration generation",
+                        dict(maps=True, mask=False, output=False))),
         review="remakes", review_stop="claimed",
         reference=("solves",),
         restart_edit=dict(png=("plays",), selection=("plays",))),
@@ -836,9 +839,22 @@ def stale_prompted(case):
             assert not run.left, (game.name, what, "a process is left", run.left)
             assert not game.owner(), (game.name, what, "an owner was given", game.owner())
             there = dict(maps=all((game.state / name).exists() for name in calibration.MAPS),
-                         mask=(game.state / "rink_mask_0.png").exists())
+                         mask=(game.state / "rink_mask_0.png").exists(),
+                         output=bool((game.saved().get("rink") or {}).get("stitched_output_generation")))
             assert there == left, (game.name, what, "what the game is left as", there, left)
-            found[kind] = dict(answer=answer_[0], frames=0, left=there)
+            assert game.maps() == maps, (game.name, what, "the maps were written")
+            # The game is now one the start-up sees calibrate. Under the variable the next launch is refused
+            # before the claim, the game as it was left; without the variable the game is calibrated and
+            # played.
+            _, status, words = case.context.prompts["no_owner"]
+            before = game.listing()
+            again = game.launch(game.line(), Operator(game, {}).steps(), dict(CROP_ALONE))
+            unplayed(game, again, status, words, before, what + ", launched again under the variable")
+            plain = game.launch(game.line())
+            game.ended_well(plain, what + ", launched without the variable")
+            frames = game.played(plain, what + ", launched without the variable")
+            game.solved(plain, what + ", launched without the variable")
+            found[kind] = dict(answer=answer_[0], frames=frames, left=there)
     return dict(frames=sum(entry["frames"] for entry in found.values()),
                 **{kind: entry["answer"] for kind, entry in found.items()},
                 prompts={kind: entry.get("prompts") for kind, entry in found.items()})
@@ -953,7 +969,7 @@ def restart_edit(case):
         held_file.write(text.encode())
         held_file.truncate()
 
-    found = {}
+    found, tracks = {}, {}
     env = dict(PAINT, HSTREAM_CALIBRATION_PENDING="1", HSTREAM_CALIBRATION_INVALIDATION_ID=owner)
     for edit, change in (("png", replace_picture), ("selection", replace_selection)):
         what = "the mask's %s edited while the playback restarts" % edit
@@ -971,6 +987,9 @@ def restart_edit(case):
         if answer_[0] == "plays":
             case.ended_well(run, what)
             found[edit] = case.played(run, what)
+            # What the playback tracked, for the record: it plays with the mask it finds.
+            tracks[edit] = int(re.search(r"^HSTREAM_AMD_COMPLETE frames=\d+ track-observations=(\d+)$", text,
+                                         re.M)[1])
         else:
             case.ended(run, answer_[1], what)
             assert answer_[2] in text, (case.name, what, "the refusal's words", text[-3000:])
@@ -979,7 +998,7 @@ def restart_edit(case):
         # Put back, for the edit after it.
         case.config.write_bytes(settings)
         mask.write_bytes(picture)
-    return dict(png=found["png"], selection=found["selection"],
+    return dict(png=found["png"], selection=found["selection"], tracks=tracks,
                 answers={edit: answer_[0] for edit, answer_ in answers.items()})
 
 
