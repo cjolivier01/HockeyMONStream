@@ -23,9 +23,12 @@ A GAME WHOSE CALIBRATION IS SAVED UNDER AN OWNER. The launcher saves the state o
 saves none for a solve of its own. So the game of an invocation in the application's role has no saved
 state, and what the application does with one is not shown there. With `--launcher=LAUNCHER` the
 application's invocation plays a game that LAUNCHER, the AMD launcher, calibrated: a game with a saved state
-under an owner, as every game the launcher or a desktop calibrated has. The cases that hold what a launch
-leaves of that state (`turned`, `saved_another`, `saved_stopped`) say the state they found in what they
-return, before and after.
+under an owner, as every game the launcher or a desktop calibrated has. What a launch leaves of that state
+is the game's and no program's own answer: with a state saved under an owner, either program leaves it
+complete under that owner behind a launch at another rotation, and marks the mask pending where such a
+launch is stopped in its mask's pass; a game without a saved state has none afterwards. The cases that hold
+it (`saved_another`, `saved_stopped`) and the rotation during Play (`turned`) say the state they found in
+what they return.
 
 What both programs are held to alike is written once. Where the answer is the launcher's own, the case
 names what each program says (ANSWERS): those are the differences between the two, and nothing else is.
@@ -150,9 +153,6 @@ NOT_YET = "The AMD application does not yet support "
 #                  again: the launcher's own sentence, with both angles; the application's configurator's,
 #                  where it drops the mask by the saved output's name, and nothing where it drops by its
 #                  record
-#   state_kept     whether such a launch leaves the saved calibration's state complete under its owner, which
-#                  the launcher's reservation writes; the application's configurator drops the output and
-#                  leaves the state as it was
 #   panorama       the stitched panorama alone at another rotation: the launcher plays it and leaves the game
 #                  as it was (`leaves`); the application's configurator drops the saved mask, the still and
 #                  the corners for it, as on NVIDIA (`drops`)
@@ -168,9 +168,6 @@ NOT_YET = "The AMD application does not yet support "
 #                  record with it; the application says no record of a calibration for any of them
 #   unowned        a game whose saved calibration names no owner, at another rotation: the launcher refuses
 #                  it with both angles; the application's configurator asks for no owner and turns it
-#   stopped_pass   what a launch at another rotation that is stopped in its mask's pass leaves of the saved
-#                  mask's state: the launcher marks the mask pending; the application leaves the saved
-#                  state saying complete, beside the record and no mask
 ANSWERS = {
     "launcher": dict(
         restart=[("calibration", "complete"), ("playback-restart", "started"), ("playback-restart", "complete")],
@@ -181,7 +178,7 @@ ANSWERS = {
         stale_epoch="superseded", epoch_in_batch=("refused", "the last of its command"),
         failed_batch="runtime command failed: hmstitcher0 exposure",
         stop_in_mask="finishes", seek_after="passed", replay_turn="refuses", stale_record="plays",
-        another="sentence", state_kept=True,
+        another="sentence",
         panorama="leaves", stitched_restart=True,
         refused_first=dict(
             status=1, reserved=True,
@@ -190,7 +187,7 @@ ANSWERS = {
             digits=("A rink mask is not made for a stitched output rotated by 12.345678 degrees",
                     "Set the rotation to 12.3457 degrees"),
             keys="asks for another rotation, where the AMD runners do not read it"),
-        unowned=("refuses", 1, "saved for one rotated by"), stopped_pass="pending"),
+        unowned=("refuses", 1, "saved for one rotated by")),
     "one": dict(
         restart=[("calibration", "complete"), ("playback-restart", "complete")],
         shared_graph=None, admitted=False, ready=None, start_gate=False,
@@ -199,14 +196,13 @@ ANSWERS = {
         paused_epoch=("taken", None), pause_settles=False, stale_epoch=None, epoch_in_batch=("taken", None),
         failed_batch="runtime command failed: ",
         stop_in_mask="ends", seek_after="taken", replay_turn="ends", stale_record="masks", another="configurator",
-        state_kept=False,
         panorama="drops", stitched_restart=False,
         refused_first=dict(
             status=REFUSED_AT_START, reserved=False, replay=None, limit=None,
             digits=("turning the stitched output by an angle of more than six digits",
                     "12.3457 for this one"),
             keys="asks for another rotation, where the AMD runners do not read it"),
-        unowned=("turns",), stopped_pass="complete"),
+        unowned=("turns",)),
 }
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
@@ -1782,11 +1778,15 @@ def turned_to(run, log, angle, what, alignment, was):
         what, "a launch's angle was saved")
     assert game.corners() is None, (what, "the corners stayed", game.corners())
     assert (game.state / "stitching_generation_id").read_bytes() == alignment, (what, "the launch replaced the maps")
-    if answers["state_kept"]:
-        kept, before = now["hstream_ui"]["stitching_calibration"], was["hstream_ui"]["stitching_calibration"]
-        assert kept["invalidation_id"] == before["invalidation_id"], (what, kept)
-        assert kept["status"] == kept["rink_mask_status"] == "complete", (what, kept)
-    return dict(before=calibration_state(was), after=calibration_state(now))
+    # The saved calibration's state is the game's: one saved under an owner stays complete under that owner,
+    # and a game that saves none has none afterwards.
+    kept, before = calibration_state(now), calibration_state(was)
+    if run.owned:
+        assert kept.get("invalidation_id") == before["invalidation_id"], (what, "the saved state's owner", kept)
+        assert kept.get("status") == kept.get("rink_mask_status") == "complete", (what, "the saved state", kept)
+    else:
+        assert kept == before, (what, "a game without a saved state under an owner got one", before, kept)
+    return dict(before=before, after=kept)
 
 
 def stitched_says(run, log, what):
@@ -1906,12 +1906,14 @@ def saved_stopped(run):
     assert left["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] == angle, left["stitching"]
     assert left["stitching"].get("post_stitch_rotate_degrees") == was["stitching"].get("post_stitch_rotate_degrees"), (
         "A launch's angle was saved")
+    # The saved calibration's state is the game's: where it is saved under an owner the stopped launch has
+    # marked the mask pending; a game that saves none has none.
     state, before = calibration_state(left), calibration_state(was)
-    if answers["stopped_pass"] == "pending":
-        assert state.get("rink_mask_status") == "pending", state
-    elif not run.owned:
-        # A game the application calibrated itself saves no state, and the stopped launch wrote none.
-        assert not before and not state, (state, before)
+    if run.owned:
+        assert state.get("rink_mask_status") == "pending", (
+            "a launch stopped in its mask's pass left the mask's state", state)
+    else:
+        assert state == before, ("a game without a saved state under an owner got one", before, state)
     resumed = run.launch(run.line(turn))
     assert records(resumed, answers["restart"]) > 0, "The launch after a stopped one did not play"
     made = game.saved()

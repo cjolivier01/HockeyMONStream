@@ -4,7 +4,9 @@ AmdRotationCases.py is what says, on real hardware, that a game's stitched outpu
 and by a launch, and what each turn leaves in the game: for the AMD launcher, and for the one application
 in its own role. This holds the cases themselves: to a program that plays and turns as each of the two does
 (AmdRotationStandIn.py), which every case has to accept in its role, and to the same program doing one
-thing wrong, which the case named beside each fault has to refuse, for the reason named.
+thing wrong, which the case named beside each fault has to refuse, for the reason named. A third role,
+`saved`, is the application's on a game the launcher calibrated: a game whose calibration is saved under an
+owner, of which the three cases that hold what a launch leaves of that state are played.
 """
 
 import contextlib
@@ -17,6 +19,9 @@ import sys
 import tempfile
 
 START = "60"
+
+# The cases of the role `saved`: what a launch leaves of a calibration's state that is saved under an owner.
+SAVED = ("turned", "saved_another", "saved_stopped")
 
 # The stand-in doing one thing wrong, the case that refuses it, in which role, and words of the reason.
 # A fault whose case is `calibrate` is refused where the invocation's game is calibrated. `quiet` is for a
@@ -96,6 +101,17 @@ FAULTS = (
     ("reserved_other", "saved_refused", "launcher", ("a refused launch's records of a calibration",), None),
     ("reserved_other", "saved_refused", "one", ("a refused launch's records of a calibration",), None),
     ("stopped_keeps_mask", "saved_stopped", "one", ("a stopped launch left the old output",), None),
+    # The saved calibration's state is the game's. One saved under an owner stays complete under that owner
+    # behind a launch at another rotation, and has its mask marked pending behind one stopped in its mask's
+    # pass, whichever program plays; a game that saves none gets none.
+    ("owned_state_lost", "saved_another", "launcher", ("the saved state's owner",), None),
+    ("owned_state_lost", "saved_another", "saved", ("the saved state's owner",), None),
+    ("stop_not_pending", "saved_stopped", "launcher",
+     ("a launch stopped in its mask's pass left the mask's state",), None),
+    ("owned_stop_complete", "saved_stopped", "saved",
+     ("a launch stopped in its mask's pass left the mask's state",), None),
+    ("state_written", "saved_another", "one", ("a game without a saved state under an owner got one",), None),
+    ("state_written", "saved_stopped", "one", ("a game without a saved state under an owner got one",), None),
     # The panorama at another rotation, and a game without an owner, are each program's own.
     ("panorama_other", "saved_panorama", "launcher",
      ("The panorama at another rotation changed the saved game",), None),
@@ -166,12 +182,15 @@ def main():
         count = [0]
 
         def invocation(role, fault=None, quiet=None):
-            """An invocation's run with the stand-in in `role`, and that stand-in doing `fault` wrong."""
+            """An invocation's run with the stand-in in `role`, and that stand-in doing `fault` wrong. In the
+            role `saved` the stand-in is the application's and the launcher's calibrates the game."""
             count[0] += 1
-            good = program(programs, "%s-%d" % (role, count[0]), role)
-            faulty = program(programs, "%s-%s-%d" % (role, fault, count[0]), role, fault) if fault else good
-            run = module.Run(good, role == "one", desk, source, START, scratch / ("run-%d" % count[0]),
-                             str(snapshot), reads=reads, patience=120, quiet=quiet)
+            plays = "one" if role == "saved" else role
+            good = program(programs, "%s-%d" % (role, count[0]), plays)
+            faulty = program(programs, "%s-%s-%d" % (role, fault, count[0]), plays, fault) if fault else good
+            launcher = program(programs, "calibrates-%d" % count[0], "launcher") if role == "saved" else None
+            run = module.Run(good, plays == "one", desk, source, START, scratch / ("run-%d" % count[0]),
+                             str(snapshot), reads=reads, patience=120, quiet=quiet, launcher=launcher)
             return run, faulty
 
         def quietly(function):
@@ -182,15 +201,20 @@ def main():
                 except Exception as error:
                     return None, str(error)
 
-        # A program that plays and turns as each of the two does is accepted by every case its role plays.
-        for role in ("launcher", "one"):
-            names = [name for name in module.CASES if name not in module.NOT_PLAYED.get(role, {})]
+        # A program that plays and turns as each of the two does is accepted by every case its role plays,
+        # and the application's on a game the launcher calibrated by the three cases of that game's state.
+        for role in ("launcher", "one", "saved"):
+            names = list(SAVED) if role == "saved" else [
+                name for name in module.CASES if name not in module.NOT_PLAYED.get(role, {})]
             run, _ = invocation(role, quiet=30)
             failed, error = quietly(lambda: module.play(run, names))
             expect(error is None, "the %s's role: its game is calibrated: %s" % (role, (error or "")[:900]))
             for name, why in (failed or {}).items():
                 expect(False, "the %s's role: %s is accepted: %s" % (role, name, why[:900]))
             expect(not run.game.claimed(), "the %s's role: the desk's claim is given back" % role)
+            # Whose calibration the game's is: saved under an owner by the launcher, and not by the application.
+            expect(run.owned == (role != "one"), "the %s's role: the game's state is saved under an owner: %s" % (
+                role, run.owned))
         expect(len(module.CASES) == 31 and len(module.LIVE) == 21,
                "thirty-one cases, twenty-one of them during Play")
         expect(list(module.NOT_PLAYED) == ["one"] and list(module.NOT_PLAYED["one"]) == ["end_deadline"],

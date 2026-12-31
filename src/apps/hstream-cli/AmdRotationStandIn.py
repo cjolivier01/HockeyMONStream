@@ -347,6 +347,11 @@ class Launch:
         self.wait(0.15)
         self.record("rink-mask", "complete", "done")
         self.publish(game, angle)
+        # A state saved under an owner says the mask complete again, where a stopped launch left it pending.
+        state = (game.get("hstream_ui") or {}).get("stitching_calibration") or {}
+        if state.get("invalidation_id"):
+            state["rink_mask_status"] = "complete"
+            state.pop("artifacts_invalidated", None)
         self.saved.write(game)
 
     def prepare(self):
@@ -375,6 +380,8 @@ class Launch:
         rink = game.setdefault("rink", {})
         stitching = game.setdefault("stitching", {})
         state = (game.get("hstream_ui") or {}).get("stitching_calibration") or {}
+        # Whether the game's calibration is saved under an owner: the launcher's is, and a desktop's.
+        owned = bool(state.get("invalidation_id"))
         # A rotation under one of the stitcher's own keys that is not the launch's.
         for key, value in self.options.items():
             if re.fullmatch(r"pipeline\.hmstitcher\.(properties|private-properties)\.(post[-_])?stitch[-_]rotate[-_]"
@@ -436,7 +443,6 @@ class Launch:
                 self.refuse(limits,
                             "calibrating: the launch's options or overlay name stitching.rink_mask_input."
                             "max_raw_bytes", code="INVALID_ARGUMENT")
-            owned = bool(state.get("invalidation_id"))
             unowned_refuses = not self.application
             if self.fault == "unowned_other":
                 unowned_refuses = not unowned_refuses
@@ -480,11 +486,23 @@ class Launch:
             if not self.application and makes_mask:
                 say("hstream-cli: This launch's stitched output is rotated by %s degrees and the game's rink mask "
                     "was made for %s: making the mask again." % (shortest(angle), shortest(saved_angle)))
-                game.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})["rink_mask_status"] = (
-                    "pending")
+                if self.fault != "stop_not_pending":
+                    game.setdefault("hstream_ui", {}).setdefault("stitching_calibration", {})[
+                        "rink_mask_status"] = "pending"
             elif self.application and saved_angle is not None and saved_angle != angle and record == angle:
                 say("Dropping the saved rink mask: it is of another rotation of the stitched output than this "
                     "launch's")
+            # A state saved under an owner: the application's configurator marks the mask pending before the
+            # mask's pass too, with the artifacts it dropped; a game that saves no state gets none.
+            marks = self.application and makes_mask and owned
+            if self.fault == "owned_stop_complete":
+                marks = False
+            if marks:
+                game["hstream_ui"]["stitching_calibration"].update(rink_mask_status="pending",
+                                                                    artifacts_invalidated=True)
+            if self.application and makes_mask and self.fault == "state_written" and not owned:
+                game.setdefault("hstream_ui", {})["stitching_calibration"] = dict(
+                    status="complete", rink_mask_status="pending")
             if self.fault != "stopped_keeps_mask":
                 self.drop(game, angle)
             self.saved.write(game)
@@ -497,6 +515,11 @@ class Launch:
                 self.publish(game, angle)
                 if not self.application:
                     game["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "complete"
+                elif marks:
+                    game["hstream_ui"]["stitching_calibration"]["rink_mask_status"] = "complete"
+                    game["hstream_ui"]["stitching_calibration"].pop("artifacts_invalidated")
+                if owned and self.fault == "owned_state_lost":
+                    game["hstream_ui"]["stitching_calibration"]["invalidation_id"] = str(uuid.uuid4())
                 self.saved.write(game)
                 self.restart()
         elif masks:
