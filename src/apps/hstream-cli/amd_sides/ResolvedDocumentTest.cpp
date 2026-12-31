@@ -1437,11 +1437,16 @@ void TheArchivesOfAStage(const fs::path& games) {
   // The rink map on an archive (unit 31b). The map is loaded when the sinks are made, before the launch's own
   // settings are read, and a map that cannot be loaded is one line and no refusal: the launch goes on without
   // it. With the settings that do not read still in place, each case ends at their reader's refusal, behind
-  // the map's line. This context's document names no game for the map; then it names the context's own
-  // game, which has no saved map, and the line carries the load's reason.
+  // the map's line. First a document that names no game for the map, by the play tracker's key or by the
+  // stitcher's; then one that names the context's own game, which has no saved map, by the stitcher's key
+  // alone, as the panorama's stage does (the stitched-only job, unit 31g), and by the play tracker's: the
+  // line carries the load's reason.
   const YAML::Node pipeline = YAML::Clone(document["pipeline"]);
   const std::string record = "HSTREAM_OUTPUT_RINK_MAP status=unavailable message=";
   document["output"]["rink-map"]["enable"] = true;
+  if (document["pipeline"]["ds-playtracker"]["private-properties"].IsMap())
+    document["pipeline"]["ds-playtracker"]["private-properties"].remove("rink-camera-game-directory");
+  document["pipeline"]["hmstitcher"].remove("config-file");
   refused(
       record + "The launch's settings name no game directory for its rink map\n" + unread_words,
       "the rink map on an archive of a stage whose document names no game");
@@ -1452,19 +1457,22 @@ void TheArchivesOfAStage(const fs::path& games) {
       &shown,
       unread_words,
       "the rink map named, for a render sink alone: no map is loaded and nothing is said of one");
-  document["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"] =
-      (games / "archives").string();
-  {
+  const auto of_a_game_without_a_map = [&](const std::string& why) {
     gboolean made = TRUE;
     const std::string said = Said([&] { made = create_sink_bin(1, &sink, place, 0); });
-    Expect(!made && !place->bin, "the rink map of a game that has none: no bin, by the settings that do not read");
+    Expect(!made && !place->bin, why + ": no bin, by the settings that do not read");
     const size_t line = said.find('\n');
     Expect(
         said.rfind(record, 0) == 0 && line != std::string::npos && line > record.size() &&
-            said.substr(line + 1) == unread_words,
-        "the rink map of a game that has none is said in one line with the load's reason, and the launch goes on: " +
-            said);
-  }
+            said.find("name no game directory") == std::string::npos && said.substr(line + 1) == unread_words,
+        why + " is said in one line with the load's reason, and the launch goes on: " + said);
+  };
+  document["pipeline"]["hmstitcher"]["config-file"] = (games / "archives").string();
+  of_a_game_without_a_map("the rink map of a game that has none, named by the stitcher's key alone");
+  document["pipeline"]["hmstitcher"].remove("config-file");
+  document["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"] =
+      (games / "archives").string();
+  of_a_game_without_a_map("the rink map of a game that has none, named by the play tracker's key");
   document["output"]["rink-map"] = YAML::Clone(shipped);
   document["pipeline"] = pipeline;
   document["runtime"]["amd"] = YAML::Clone(amd);
