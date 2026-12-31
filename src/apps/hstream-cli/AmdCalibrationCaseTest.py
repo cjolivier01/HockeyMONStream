@@ -78,9 +78,10 @@ def main():
         # And a program that makes an edited match set as far as the stand-in holds one: the set the source
         # game names as its snapshot, written again as an edited one under a name of its own, into the
         # source game and into the game that is solved from it.
-        editor = tools / "editor"
-        editor.write_text(
-            "#!%s -B\n"
+        # Started through a shell's line, as the stand-in's launchers are: an interpreter's path that a test
+        # of the build tool runs under is longer than the kernel reads of a script's first line.
+        edits = tools / "editor.py"
+        edits.write_text(
             "import hashlib, pathlib, sys, yaml\n"
             "source, destination = (pathlib.Path(game) / '_hockeymon' for game in sys.argv[1:3])\n"
             "saved = yaml.safe_load((source / 'config.yaml').read_text())\n"
@@ -92,7 +93,10 @@ def main():
             "for state in (source, destination):\n"
             "    (state / 'calibration-matches' / 'sets').mkdir(parents=True, exist_ok=True)\n"
             "    (state / 'calibration-matches' / 'sets' / edited).write_text(yaml.safe_dump(dict(manual=True)))\n"
-            "print(edited)\n" % sys.executable)
+            "print(edited)\n")
+        editor = tools / "editor"
+        editor.write_text("#!/bin/sh\nexec {} -B {} \"$@\"\n".format(
+            shlex.quote(sys.executable), shlex.quote(str(edits))))
         editor.chmod(0o755)
         # And an `ffprobe` that reads how many pictures the stand-in's archive says it holds.
         ffprobe = tools / "ffprobe"
