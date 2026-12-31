@@ -1148,15 +1148,13 @@ std::optional<std::string> Playback(
   // calibrate, as Program's line of the same game would, or the saved maps are of another canvas, the scan
   // is refused here by the game's name and in the application's own sentence, which the application says
   // only once its configurator has had the game. What the start-up does not see is the application's to
-  // end there. A launch that turns the saved output is one that calibrates (unit 30c), and a scan's line is
-  // asked for its rotation first: a scan at a rotation is refused by the rotation's name, which a
-  // calibration would not mend, and a scan at nought of a game whose saved output is turned by the game's.
-  if (scans) {
-    if (const auto turned = hm::application::amd::scan::ScanOfATurnedOutput(*resolved))
-      return *turned;
-    if (const auto first = hm::application::amd::scan::ScanNeedsACalibration(*resolved, seen->Calibrates(), seen->why))
+  // end there. A launch of another rotation than the saved output's turns that output (unit 30c): the
+  // configurator drops the saved mask once the game is claimed, whether the line then makes one or not, so a
+  // scan of such a launch is refused the same way, with the two angles. A scan at the rotation the saved
+  // output is of is scanned (unit 31h).
+  if (scans)
+    if (const auto first = hm::application::amd::scan::ScanNeedsACalibration(*resolved, seen->Writes(), seen->why))
       return *first;
-  }
   // A materialization (unit 31f): the stitcher's own preconditions, asked of the saved game before the claim
   // (the stitcher's owner is the line's, the calibration is pending under it, the game saves a frozen frame
   // plan), and the plan's count and reference as the line names them (ScanLaunch.h). Behind them the line
@@ -1175,9 +1173,7 @@ std::optional<std::string> Playback(
     // A scan's line (unit 31f): what its options and overlay name, the settings the two programs read in
     // two places, the recording it reads and does not replay, and the model cache its report names the
     // compiled detector by (ScanLaunch.h). None of Program's questions is its own: its graph has neither
-    // the tracker, the play tracker nor the cropper, and the launcher's admission is Program's; a turned
-    // output, which the application plays on Program's line (unit 30c) and does not scan, was asked above
-    // in the sentence that admission has for it.
+    // the tracker, the play tracker nor the cropper, and the launcher's admission is Program's.
     if (const auto refused = hm::application::amd::scan::ScanNotRun(*resolved))
       return *refused;
   } else if (!launch.calibration_only) {

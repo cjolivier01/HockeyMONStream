@@ -15,7 +15,6 @@
 #include <vector>
 
 #include "hstream/src/libs/common/ConfigPath.h"
-#include "hstream/src/libs/program/AmdProgramAdmission.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
@@ -602,34 +601,29 @@ void TestTheScansLaunch(const Tree& tree) {
       named + "stitching.projection" + none,
       "a scan that names a setting and turns the cache off");
 
-  // THE STITCHED OUTPUT IS NOT TURNED: a launch whose rotation resolves to anything but nought is refused in
-  // the sentence the launcher's admission has for a turned output on Program's line, whichever layer names
-  // the rotation.
+  // THE STITCHED OUTPUT MAY BE TURNED (unit 31h): this reading passes a launch at a rotation, whichever layer
+  // names it. Whether the game's saved output is of that rotation is what the start-up sees of the
+  // calibration, and a scan of a launch that would turn the saved output is refused where the start-up asks
+  // that (ScanNeedsACalibration; amd_playing_sides_test has the rows).
   {
-    const std::string turned =
-        std::string("a player scan of a turned stitched output, which the one application does not scan yet: ") +
-        scan::kProgramNeedsAnUnturnedOutput;
     const std::string rotation = "stitching.post_stitch_rotate_degrees";
-    Refused({rotation + "=17.3"}, turned, "a scan whose options turn the stitched output");
-    Refused({rotation + "=-5"}, turned, "a scan whose options turn it the other way");
-    Refused(With(desktops, {rotation + "=1.5"}), turned, "the desktop's scan with a rotation beside its settings");
+    Opened({rotation + "=17.3"}, "a scan whose options turn the stitched output");
+    Opened({rotation + "=-5"}, "a scan whose options turn it the other way");
+    Opened(With(desktops, {rotation + "=1.5"}), "the desktop's scan with a rotation beside its settings");
     {
       // By the game's own settings, as a game whose saved output is turned has them, and by an overlay.
       YAML::Node turns = YAML::Clone(tree.saved);
       turns["stitching"]["post_stitch_rotate_degrees"] = 17.3;
       Write(tree.settings, turns);
-      Refused({}, turned, "a scan of a game whose own settings turn the stitched output");
-      // An option that takes the rotation back is passed by this reading: a launch of another rotation than
-      // the saved output's is one the start-up sees calibrate (unit 30c), and a scan of a game that would be
-      // calibrated first is refused where the start-up asks that (ScanNeedsACalibration).
+      Opened({}, "a scan of a game whose own settings turn the stitched output");
       Opened({rotation + "=0"}, "a scan of that game whose options name nought, as far as this reading goes");
       Write(tree.settings, tree.saved);
       const fs::path overlay = tree.root / "turned.yaml";
       Write(overlay, YAML::Load("stitching: {post_stitch_rotate_degrees: 2}"));
-      Refused({}, turned, "a scan whose overlay turns the stitched output", overlay);
+      Opened({}, "a scan whose overlay turns the stitched output", overlay);
       fs::remove(overlay);
     }
-    // A nought is no rotation, however it is written: the launcher's resolver reads each as nought.
+    // A nought, however it is written: the launcher's resolver reads each as nought.
     for (const char* nought : {"0", "0.0", "-0.0", "-0"})
       Opened({rotation + "=" + nought}, std::string("a scan whose options name the rotation ") + nought);
     // A rotation that does not resolve, in the resolver's words.
@@ -637,32 +631,23 @@ void TestTheScansLaunch(const Tree& tree) {
     const auto angle = hm::program::ResolveCalibrationRotation(Resolved(unread).configuration);
     Expect(!angle.ok(), "a rotation that is a word does not resolve");
     Refused(unread, refuses + std::string(angle.status().message()), "a scan whose rotation does not resolve");
-    // The sentence is the one the launcher's admission says of the same launch, asked as the start-up asks
-    // it of Program's line for what the one application does not play yet.
-    const absl::Status admission = hm::program::ValidateAmdProgramAdmission(
-        Resolved({rotation + "=17.3"}).configuration, true, true, true, true, /*rotates_output=*/false);
-    Expect(
-        !admission.ok() && admission.message() == scan::kProgramNeedsAnUnturnedOutput,
-        "the sentence is the launcher's admission's of the same launch: " + admission.ToString());
-    // What the line names comes first, and a setting read in two places before the rotation.
+    // What the line names comes first.
     Refused(
         {rotation + "=17.3", "stitching.projection=cylindrical"},
         named + "stitching.projection" + none,
         "a scan that names a setting and turns the output");
-    // The rotation's question by itself, as the start-up asks it ahead of what it sees of the calibration
-    // (unit 30c, a launch that turns the saved output calibrates): nothing for a nought, the same two
-    // sentences for anything else, and nothing of what else the line names.
-    Expect(!scan::ScanOfATurnedOutput(Resolved({})), "asked by itself, the rotation passes a launch that names none");
-    Expect(!scan::ScanOfATurnedOutput(Resolved({rotation + "=-0.0"})), "and a nought written -0.0");
+    // The scan that would write its game: refused by the game's name, with the reason the start-up saw,
+    // whether Program's line of the launch would calibrate or turn the saved output.
+    const std::string first =
+        "a player scan of a game that would be calibrated first: " + Resolved({}).game.filename().string() + " (";
+    const std::string sentence = std::string("): ") + scan::kScanNeedsACalibration;
     Expect(
-        scan::ScanOfATurnedOutput(Resolved({rotation + "=17.3"})) == turned,
-        "asked by itself, a rotation is refused in the admission's sentence");
+        scan::ScanNeedsACalibration(Resolved({rotation + "=17.3"}), true, "the saved output is rotated by 0") ==
+            first + "the saved output is rotated by 0" + sentence,
+        "a scan of a launch that would turn the saved output is one of a game that would be calibrated first");
     Expect(
-        scan::ScanOfATurnedOutput(Resolved(unread)) == refuses + std::string(angle.status().message()),
-        "and one that does not resolve in the resolver's words");
-    Expect(
-        scan::ScanOfATurnedOutput(Resolved({rotation + "=17.3", "stitching.projection=cylindrical"})) == turned,
-        "and it asks nothing of what else the line names");
+        !scan::ScanNeedsACalibration(Resolved({rotation + "=17.3"}), false, ""),
+        "and one of a launch that writes nothing of its game is scanned");
   }
 
   // WHAT THE TWO PROGRAMS READ IN TWO PLACES is not named, by any layer: the field mask's two ratios by the
