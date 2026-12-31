@@ -45,15 +45,57 @@ def baseline():
     raise AssertionError("the baseline is not among the test's data")
 
 
-def program(directory, name, application, structural, fault=None, mode=None):
-    """A launcher for the stand-in in one role, with one fault or none; `mode` makes it the finalizer."""
-    told = dict(RECORDING, application=application, fault=fault, structural=str(structural))
+def program(directory, name, application, structural, fault=None, mode=None, control=False):
+    """A launcher for the stand-in in one role, with one fault or none; `mode` makes it the finalizer, and
+    `control` the program of a case's launch without the scoreboard layout's variable."""
+    told = dict(RECORDING, application=application, fault=fault, structural=str(structural), control=control)
     path = directory / name
     path.write_text("#!/bin/sh\nWINDOW_LINE_STAND_IN={} exec {} -B {} {}\"$@\"\n".format(
         shlex.quote(json.dumps(told)), shlex.quote(sys.executable),
         shlex.quote(str(Path(__file__).with_name("AmdWindowLineStandIn.py"))), (mode + " ") if mode else ""))
     path.chmod(0o755)
     return str(path)
+
+
+def pairs(one, other, kind):
+    """What the archive comparer says of two launches' archives of one kind (amd_sides/ArchivePairs.py --json),
+    made for the stand-in's archives: each holds its pairs, the rate it is encoded at, which pictures they are,
+    their times and the codec. Pictures are the same pictures where the rate and the pictures are; the pictures
+    and the times that are compared are the ones both archives hold."""
+    def read(directory):
+        found = [path for path in Path(directory).iterdir() if "program_8k_output" in path.name]
+        assert kind == "program" and len(found) == 1, ("the twin's comparer", kind, str(directory), found)
+        return json.loads(found[0].read_text())
+
+    a, b = read(one), read(other)
+    shared = min(a["frames"], b["frames"])
+    same = shared if (a["kbps"], a["picture"]) == (b["kbps"], b["picture"]) else 0
+    apart = 0 if a["times"] == b["times"] else shared
+    differences = []
+    track = []
+    if a["codec"] != b["codec"]:
+        # Another codec is a fact of the stream and of the track, as the comparer reads both.
+        differences.append("DIFFERS %s video: codec_name A=%s B=%s" % (kind, a["codec"], b["codec"]))
+        track.append("codec A=%s B=%s" % (a["codec"], b["codec"]))
+    if a["frames"] != b["frames"]:
+        track.append("frames A=%d B=%d; video_duration_ns A=%d B=%d" % (
+            a["frames"], b["frames"], a["frames"] * 16683333, b["frames"] * 16683333))
+    if track:
+        differences.append("DIFFERS %s track: %s" % (kind, "; ".join(track)))
+    if a["frames"] != b["frames"]:
+        differences.append("DIFFERS %s times: A has %d pictures and B %d; of the first %d, %d are at another time" % (
+            kind, a["frames"], b["frames"], shared, apart))
+    elif apart:
+        differences.append("DIFFERS %s times: %d of %d pictures are at another time" % (kind, apart, shared))
+    if same != shared or a["frames"] != b["frames"]:
+        differences.append("DIFFERS %s pictures: %d of %d decode to the same picture" % (kind, same, shared))
+    for side, archive in (("A", a), ("B", b)):
+        if archive.get("rule"):
+            differences.append("DIFFERS %s rules in %s: %s" % (kind, side, archive["rule"]))
+    numbers = dict(pictures_a=a["frames"], pictures_b=b["frames"], times_apart=apart, pictures_the_same=same)
+    if same != shared:
+        numbers["psnr_least"] = 41.5
+    return dict(differences=differences, kinds={kind: numbers})
 
 
 def main():
@@ -98,15 +140,22 @@ def main():
         programs.mkdir()
         count = [0]
 
-        def play(case, application, fault=None, finalizer_fault=None):
+        def play(case, application, fault=None, finalizer_fault=None, launcher_fault=None, alone=False):
             count[0] += 1
             role = "one" if application else "launcher"
-            tag = "%s-%s-%d" % (role, fault or finalizer_fault or "plays", count[0])
+            tag = "%s-%s-%d" % (role, fault or finalizer_fault or launcher_fault or "plays", count[0])
+            # The application's rule has the launcher beside it, and the probe the comparer needs; `alone` is
+            # the application without them.
+            beside = dict(launcher=program(programs, tag + "-launcher", False, structural, launcher_fault),
+                          probe="the twin has its own comparer") if application and not alone else {}
             context = module.rest.Context(
                 program(programs, tag, application, structural, fault), application, "twin", START,
                 scratch / ("run-%d" % count[0]), rate=RATE, patience=60, structural=structural,
-                finalizer=program(programs, tag + "-finalizer", application, structural, finalizer_fault, "--finalize"))
+                finalizer=program(programs, tag + "-finalizer", application, structural, finalizer_fault, "--finalize"),
+                **beside)
             context.answers_of_the_window = module.ANSWERS[context.role]
+            context.without_the_variable = program(programs, tag + "-control", application, structural, control=True)
+            context.pairs_of_the_window = pairs
             # The cases print one line a launch; a twin's are not this test's output.
             with contextlib.redirect_stdout(io.StringIO()):
                 module.play_case(context, case)
@@ -136,9 +185,10 @@ def main():
             accepted(case, True, "the one application's role")
         expect(len(module.CASES) == 9, "nine cases")
 
-        # The lines the cases build are the window's for the twin's game: the game's own method, its reference
-        # behind the method's word on Program's line and left out of the stitched line, the older control's
-        # value, and the kept frame's precision read.
+        # The lines the cases build are the window's for the twin's game, whole: the game's own method, its
+        # reference behind the method's word on Program's line and on the stitched line, `--show` on a line with
+        # a preview, the stitched preview's whole group, the layout's variable, the older control's value, and
+        # the kept frame's precision read.
         context = module.rest.Context(
             program(programs, "read", True, structural), True, "twin", START, scratch / "read", rate=RATE,
             structural=structural)
@@ -150,9 +200,13 @@ def main():
         expect("--start-time=00:00:03" in words and "--options=rink.camera.zoom_in_aggressiveness=100" in words,
                "the start as the window writes it, and the older control's value: %s" % words)
         stitched = line.words(line.play(calibration_mode=True))
-        expect(not any(word.startswith("--stitch-frame-time=") for word in stitched) and "--show" not in stitched
-               and not any("pipeline.hmstitcher.show" in word for word in stitched),
-               "the stitched line without its reference and without what is held back: %s" % stitched)
+        at = stitched.index("--options=stitching.sync_method=audio")
+        expect(stitched[at + 1] == "--stitch-frame-time=00:04:30" and "--show" in stitched
+               and "--options=" + module.window.CONSTANT_GROUP in stitched and "--show" in words,
+               "the stitched line with its reference, `--show` and the stitched preview's whole group: %s" % stitched)
+        frames = line.environment(line.play()).get(module.window.LAYOUT_FRAMES)
+        expect(frames and Path(frames).is_dir() and Path(frames).is_absolute(),
+               "the layout's variable at a directory of the case's own: %s" % frames)
         expect(line.kept == "half4-bits" and line.method == "audio" and line.mode == "auto",
                "the kept frame, the method and the precision's mode are read")
         # The words the window writes in a line's state: no timeline for a Play without an archive, and the
@@ -204,8 +258,23 @@ def main():
                 ("records_in_the_first", "exports_alone", both, ("the recording's directory is the run's own",)),
                 ("names_a_database", "render_off", both, ("a launch that records nothing named a database",)),
                 ("writes_where_it_stands", "render_off", both, ("the launch left a file where it stood",)),
+                ("keeps_a_picture", "nothing", both, ("kept a picture for the layout",)),
+                ("keeps_a_picture", "stitched", both, ("kept a picture for the layout",)),
+                # No line writes a scoreboard timeline: published by a managed run, said, or left as a file.
+                ("writes_a_timeline", "default_play", both, ("a scoreboard timeline was published",)),
+                ("writes_a_timeline", "exports_alone", both, ("a scoreboard timeline was published",)),
+                ("writes_a_timeline", "nothing", both, ("a scoreboard timeline was written",)),
+                ("writes_a_timeline", "stitched", both, ("a scoreboard timeline was written",)),
+                ("leaves_a_timeline", "render_off", both, ("a scoreboard timeline was written",)),
+                ("writes_a_timeline", "another_method", (False,), ("a scoreboard timeline was published",)),
+                # The Program archive beside the application's own without the layout's variable: the same
+                # pictures; and no launch without the rate its archive is encoded at.
+                ("variable_changes_the_picture", "exports_alone", (True,),
+                 ("the pictures both archives hold are not the same pictures", "without the layout's variable")),
+                ("no_rate", "exports_alone", (True,), ("the rate each launch encodes at",)),
                 # A line the application refuses and the launcher plays.
                 ("launcher_refuses", "another_method", (False,), ("the line was refused",)),
+                ("keeps_a_picture", "another_method", (False,), ("kept a picture for the layout",)),
                 ("launcher_refuses", "another_precision", (False,), ("the line was refused",)),
                 ("method_plays", "another_method", (True,), ("the status of a refused launch",)),
                 ("method_words", "another_method", (True,), ("the refusal",)),
@@ -213,6 +282,7 @@ def main():
                 ("method_claims", "another_method", (True,), ("claimed, or a process is left",)),
                 ("method_writes", "another_method", (True,), ("the refused launch changed the game",)),
                 ("method_makes", "another_method", (True,), ("a refused launch made its output directory",)),
+                ("method_keeps", "another_method", (True,), ("kept a picture for the layout",)),
                 ("precision_plays", "another_precision", (True,), ("the status of a refused launch",)),
                 ("precision_words", "another_precision", (True,), ("the refusal",)),
                 ("precision_writes", "another_precision", (True,), ("the refused launch changed the game",)),
@@ -228,24 +298,59 @@ def main():
                 ("filter_pair", "paced_exports", (False,), ("a pair was played",)),
                 ("filter_claim_left", "paced_exports", (False,), ("claimed, or a process is left",)),
                 ("filter_writes", "paced_exports", (False,), ("an artifact of the calibration changed",)),
+                ("filter_keeps", "paced_exports", (False,), ("kept a picture for the layout",)),
+                ("filter_timeline", "paced_exports", (False,), ("a scoreboard timeline was written",)),
                 ("filter_by_the_application", "paced_exports", (True,), ("the status",))):
             for application in roles:
                 refused(fault, case, application, *named)
+        # The Program archive beside the launcher's of the same line: nothing differs that no stop explains, the
+        # pictures both archives hold are at the same times, and at one rate they are the same pictures.
+        for fault, named in (
+                ("other_times", ("the pictures both archives hold are at other times", "the launcher's")),
+                ("another_codec", ("the archives differ in what no stop explains", "the launcher's")),
+                ("the_others_rate", ("the pictures both archives hold are not the same pictures", "the launcher's"))):
+            refused(None, "exports_alone", True, *named, launcher_fault=fault)
+        # A rule that an archive breaks by itself is no difference of two launches: it is said, not refused.
+        # And without the launcher beside it the application plays that line as any other.
+        for what, more in (("with an archive of the launcher's that breaks a rule of its own",
+                            dict(launcher_fault="breaks_a_rule")),
+                           ("alone", dict(alone=True))):
+            try:
+                play("exports_alone", True, **more)
+            except AssertionError as error:
+                expect(False, "the application %s plays exports_alone: %s" % (what, str(error)[:600]))
         # A line that lacks a word the window writes in its state is no line of the window's: the stand-in
         # plays none, in either role.
         builder = module.window
-        for what, name, replaced, case in (
-                ("the run's own directory behind the line", "started_words", lambda play, run: [], "default_play"),
-                ("Keep timeline's word", "words",
-                 lambda play, settings, held_back=builder.HELD_BACK, made=builder.words: [
-                     word for word in made(play, settings, held_back)
+        group = "--options=" + builder.CONSTANT_GROUP
+        short = "--options=" + ",".join(
+            item for item in builder.CONSTANT_GROUP.split(",") if item != builder.GROUPS_CALIBRATION_KEY)
+        for what, owner, name, replaced, case in (
+                ("the run's own directory behind the line", builder, "started_words", lambda play, run: [],
+                 "default_play"),
+                ("Keep timeline's word", builder, "words",
+                 lambda play, settings, made=builder.words: [
+                     word for word in made(play, settings)
                      if not word.startswith("--options=rink.scoreboard.readings.record=")], "nothing"),
-                ("the runtime cache", "environment",
+                ("`--show`", builder, "words",
+                 lambda play, settings, made=builder.words: [
+                     word for word in made(play, settings) if word != "--show"], "default_play"),
+                ("the group's one setting of the calibration", builder, "words",
+                 lambda play, settings, made=builder.words: [
+                     short if word == group else word for word in made(play, settings)], "stitched"),
+                ("the reference's word", module.Line, "words",
+                 lambda self, play, made=module.Line.words: [
+                     word for word in made(self, play) if not word.startswith("--stitch-frame-time=")], "stitched"),
+                ("the runtime cache", builder, "environment",
                  lambda *given, made=builder.environment, **named: {
                      key: value for key, value in made(*given, **named).items()
-                     if key != builder.RUNTIME_CACHE}, "nothing")):
-            kept = getattr(builder, name)
-            setattr(builder, name, replaced)
+                     if key != builder.RUNTIME_CACHE}, "nothing"),
+                ("the layout's variable", builder, "environment",
+                 lambda *given, made=builder.environment, **named: {
+                     key: value for key, value in made(*given, **named).items()
+                     if key != builder.LAYOUT_FRAMES}, "nothing")):
+            kept = getattr(owner, name)
+            setattr(owner, name, replaced)
             try:
                 for application in both:
                     try:
@@ -257,11 +362,11 @@ def main():
                     else:
                         expect(False, "a line without %s is played" % what)
             finally:
-                setattr(builder, name, kept)
-        # The scoreboard layout's variable, which the window sets for every native launch and the cases' lines
-        # leave out. With it at a directory the line is played in both roles (unit 30d). At a value that is no
-        # absolute path of a directory the launcher plays the line and the application refuses it by name,
-        # which no case expects of that line.
+                setattr(owner, name, kept)
+        # The scoreboard layout's variable, which the window sets for every native launch and a case's line
+        # has at a directory of its own. At another directory the line is played in both roles (unit 30d). At a
+        # value that is no absolute path of a directory the launcher plays the line and the application refuses
+        # it by name, which no case expects of that line.
         frames = scratch / "layout-frames"
         frames.mkdir()
         made = builder.environment
