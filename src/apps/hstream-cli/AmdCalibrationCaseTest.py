@@ -211,6 +211,9 @@ def main():
                 ("pair_skipped", "kept_four", False, ("the sequences",)),
                 ("pair_skipped", "kept_four", True, ("the sequences",)),
                 ("last_twice", "kept_four", True, ("the last record, once",)),
+                # Which pair its records begin with is each program's own: the other's is refused.
+                ("kept_from_first", "kept_four", True, ("the pair the records begin with",)),
+                ("kept_from_last", "kept_four", False, ("the pair the records begin with",)),
                 ("last_twice", "kept", False, ("the last record, once",)),
                 # An archive or a preview on the line of a game that is calibrated in passes first.
                 ("archive_missing", "archive", False, ("the archives written",)),

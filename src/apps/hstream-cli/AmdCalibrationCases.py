@@ -106,6 +106,11 @@ PAST_END = "23:59:59"
 #                  `solves` again, under a new owner; the application, whose game has no owner, `refuses`
 #                  before it claims the game, with a status and words: the alignment made again could not
 #                  publish its rink mask over the output the game has saved
+#   kept_from      the pair a launch's records begin with where it calibrates with more than one pair in
+#                  the graph it asks for, from the recording's beginning: the launcher makes that calibration
+#                  in passes and plays from the recording's `first` pair; the application keeps the graph
+#                  that calibrated, whose stitcher hands on the `last taken` of its calibration pairs as its
+#                  first output, and its records begin there
 #   restart_edit   who holds a game that is edited while its playback restarts: the launcher's own check of
 #                  its four edits (AmdOnePassCalibrationTest.check_db_restart_edit), which holds the launcher's
 #                  records and the words of its three refusals. What the application says of those edits is its
@@ -119,7 +124,8 @@ ANSWERS = {
                      interrupted=128 + signal.SIGINT, mask_only="masks", forced_owner="new",
                      completed={}, restart_edit=check_db_restart_edit,
                      reference_edit=("refuses", 1, REFERENCE_FIXED), past_end=(1, REFERENCE_FIXED),
-                     choice_edit=("plays",), reference_count=(1, REFERENCE_FIXED), maps_gone=("solves",)),
+                     choice_edit=("plays",), reference_count=(1, REFERENCE_FIXED), maps_gone=("solves",),
+                     kept_from="first"),
     "one": dict(state="owned", stale=("calibrates",), pending_owner="kept",
                 restart=[("calibration", "complete"), ("playback-restart", "complete")],
                 interrupted=1, mask_only="plays", forced_owner="none",
@@ -131,7 +137,8 @@ ANSWERS = {
                                   own="calibrating again for another choice of the calibration",
                                   generated="calibrating again for another choice of the calibration")),
                 reference_count=(78, "a calibration's frame count that a reference by the line would save as another"),
-                maps_gone=("refuses", 78, "calibrating a game whose saved output the solve could not replace")),
+                maps_gone=("refuses", 78, "calibrating a game whose saved output the solve could not replace"),
+                kept_from="last taken"),
 }
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
@@ -599,7 +606,7 @@ def kept_four(case):
     which keeps its cameras open until every pair it took has come out, has to count those as out: the
     launch ends well, with its last record, and names no pair that did not come. The records count from
     nought, each a period behind the one before; which pair of the recording they begin with is each
-    program's own, and is returned."""
+    program's own (`kept_from`): the first, or the last of the four the stitcher took."""
     line = case.line("--options=stitching.rink_mask_frame_time=auto", start="0")
     four = [word.replace("calibration-frame-count=1", "calibration-frame-count=4")
             .replace("calibration_frame_count=1", "calibration_frame_count=4") for word in line]
@@ -615,7 +622,11 @@ def kept_four(case):
     assert [sequence for sequence, _ in records] == list(range(frames)), (case.name, what, "the sequences", records[:8])
     steps = sorted({later - earlier for (_, earlier), (_, later) in zip(records, records[1:])})
     assert steps and steps[0] > 0 and steps[-1] - steps[0] <= 1, (case.name, what, "a period between two records", steps)
-    return dict(frames=frames, first_ns=records[0][1], period_ns=steps[0])
+    # The launch begins at the recording's start, so a pair's place in the recording is its time in periods.
+    begins = records[0][1] // steps[0]
+    wanted = {"first": 0, "last taken": 3}[case.context.answers["kept_from"]]
+    assert begins == wanted, (case.name, what, "the pair the records begin with", begins, wanted, records[0])
+    return dict(frames=frames, first_ns=records[0][1], period_ns=steps[0], begins=begins)
 
 
 def restart_edit(case):

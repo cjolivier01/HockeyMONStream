@@ -530,10 +530,15 @@ class Launch:
                 output.mkdir(parents=True, exist_ok=True)
                 name = "program_8k_output-with-audio.mkv" if self.application else "program_8k_output.mp4"
                 (output / name).write_text("%d pictures\n" % (PAIRS - 1 if self.fault == "archive_short" else PAIRS))
+            # A calibration with several pairs in the graph that goes on playing: the application's records
+            # begin with the last pair its stitcher took, the launcher's, which calibrates in passes, with
+            # the first. A faulty program begins as the other does.
+            taken = self.count() - 1 if what == "solve" and self.kept_graph() else 0
+            first = taken if self.application != (self.fault in ("kept_from_first", "kept_from_last")) else 0
             for pair in range(PAIRS):
                 # A faulty program leaves a number out of its records' count.
                 sequence = pair + 1 if self.fault == "pair_skipped" and pair >= 3 else pair
-                say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, pair * 16683333))
+                say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, (first + pair) * 16683333))
             tracks = 0 if "stitching-calibration-only" in self.flags else 247
             if self.fault == "tracks_in_panorama":
                 tracks = 247
