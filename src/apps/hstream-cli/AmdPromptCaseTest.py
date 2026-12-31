@@ -21,6 +21,11 @@ import tempfile
 START = "60"
 # How long the cases' held prompts are held here: the stand-in has no deadline to outlast.
 HELD = 0.3
+# The hold against a stand-in whose prompt gives up by itself: long, because the operator's hold ends when the
+# launch does, whenever that is. The order is the launch's end and no pace of this host.
+HELD_UNTIL_THE_END = 20.0
+# The faults of a stand-in whose prompt gives up by itself, which the hold above is for.
+GIVES_UP = ("prompt_deadline", "prompt_deadline_keeps_directory", "prompt_looks_late")
 
 
 def cases():
@@ -145,7 +150,8 @@ def main():
             launcher = (program(programs, "premise-%d" % count[0], answers_of("launcher"), False, None, holds)
                         if application else None)
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
-                                     str(snapshot), patience=60, launcher=launcher, held=HELD)
+                                     str(snapshot), patience=60, launcher=launcher,
+                                     held=HELD_UNTIL_THE_END if fault in GIVES_UP else HELD)
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
 
@@ -300,8 +306,30 @@ def main():
                 ("review_writes", "review", False, ("the game's settings were written",)),
                 ("terminate_other", "review", True, ("the status",)),
                 # A prompt has no deadline.
-                ("prompt_deadline", "prompt_held", False, ("the launch ended while its prompt was held", "13")),
-                ("prompt_deadline", "prompt_held", True, ("the launch ended while its prompt was held", "13")),
+                ("prompt_deadline", "prompt_held", False,
+                 ("the launch ended while its prompt was held", "'leveling', 13")),
+                ("prompt_deadline", "prompt_held", True,
+                 ("the launch ended while its prompt was held", "'leveling', 13")),
+                # The operator watches the launch while it holds: a prompt that gives up and leaves its
+                # directory is refused when the launch ends, not written into.
+                ("prompt_deadline_keeps_directory", "prompt_held", False,
+                 ("the launch ended while its prompt was held", "'leveling', 13")),
+                ("prompt_deadline_keeps_directory", "prompt_held", True,
+                 ("the launch ended while its prompt was held", "'leveling', 13")),
+                # The hold against a prompt that gives up lasts until the launch ends: a stand-in that looks
+                # for its answer late would take the answer of an operator that held it for a moment only.
+                ("prompt_looks_late", "prompt_held", False,
+                 ("the launch ended while its prompt was held", "'leveling', 13")),
+                ("prompt_looks_late", "prompt_held", True,
+                 ("the launch ended while its prompt was held", "'leveling', 13")),
+                # An answer whose directory is gone is the case's expectation, with the launch's status, and no
+                # error of the file system: whether the operator's hold ends before the launch does or after.
+                ("prompt_directory_gone", "prompt_held", False,
+                 ("the launch ended while its prompt was held", "'leveling', 13",
+                  "the prompt's directory was gone when its answer was written")),
+                ("prompt_directory_gone", "prompt_held", True,
+                 ("the launch ended while its prompt was held", "'leveling', 13",
+                  "the prompt's directory was gone when its answer was written")),
                 # A line's reference that is another time: each program's own answer.
                 ("reference_edit_other", "other_reference", False, ("the status",)),
                 ("reference_edit_other", "other_reference", True, ("the status",)),
