@@ -628,6 +628,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/RecordingLaunch.h",
     "amd_sides/StitchedMonitor.h",
     "amd_sides/StitchedLaunch.h",
+    "amd_sides/LaunchForms.h",
     "amd_sides/ArchiveRinkMap.h",
     "amd_sides/RinkFramingLaunch.h",
     "amd_sides/DetectorInterval.h",
@@ -4188,4 +4189,22 @@ py_test(
     ],
     main = "AmdCalibrationCaseTest.py",
     imports = ["."],
+)
+
+# The line's remaining forms on AMD (docs/gpu-backend-one-application-plan.md, unit 31h). The source is a side
+# like the others, taken by the glob of HSTREAM_AMD_SIDES_SRCS.
+
+# The forms of a launch's line that the one application does not take: a row for every sentence, with the
+# word as the line spells it and what to write instead; the order in which a line's words are asked; the
+# words that are not named because a unit opens them; every set of sinks a line can name; the scaled window;
+# and the three questions of a launch's settings on documents of the test's own. Words alone: no launch, no
+# game, no GPU.
+cc_test(
+    name = "amd_launch_forms_test",
+    size = "small",
+    srcs = ["amd_sides/LaunchFormsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
