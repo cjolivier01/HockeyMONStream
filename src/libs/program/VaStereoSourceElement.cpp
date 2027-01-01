@@ -1,5 +1,7 @@
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 
+#include <sys/stat.h>
+
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -13,6 +15,59 @@
 #include "hstream/src/libs/gpu/vaapi/VaStereoVideo.h"
 
 namespace hm::program {
+
+bool operator==(const VaStereoChapterIdentity& a, const VaStereoChapterIdentity& b) {
+  return a.device == b.device && a.inode == b.inode && a.size == b.size && a.modified_s == b.modified_s &&
+      a.modified_ns == b.modified_ns && a.changed_s == b.changed_s && a.changed_ns == b.changed_ns;
+}
+
+namespace {
+// One chapter's file as a stat of its path shows it now; nothing where the path cannot be asked.
+std::optional<VaStereoChapterIdentity> ReadChapter(const std::filesystem::path& file) {
+  struct stat now{};
+  if (stat(file.c_str(), &now))
+    return std::nullopt;
+  return VaStereoChapterIdentity{
+      static_cast<uint64_t>(now.st_dev),
+      static_cast<uint64_t>(now.st_ino),
+      static_cast<int64_t>(now.st_size),
+      static_cast<int64_t>(now.st_mtim.tv_sec),
+      static_cast<int64_t>(now.st_mtim.tv_nsec),
+      static_cast<int64_t>(now.st_ctim.tv_sec),
+      static_cast<int64_t>(now.st_ctim.tv_nsec)};
+}
+} // namespace
+
+std::optional<VaStereoChapterIdentities> ReadVaStereoChapters(
+    const std::array<std::vector<std::filesystem::path>, 2>& chapters) {
+  VaStereoChapterIdentities seen;
+  for (size_t camera = 0; camera < 2; ++camera) {
+    seen[camera].reserve(chapters[camera].size());
+    for (const auto& file : chapters[camera]) {
+      const auto chapter = ReadChapter(file);
+      if (!chapter)
+        return std::nullopt;
+      seen[camera].push_back(*chapter);
+    }
+  }
+  return seen;
+}
+
+bool VaStereoChaptersAre(
+    const std::array<std::vector<std::filesystem::path>, 2>& chapters,
+    const VaStereoChapterIdentities& seen) {
+  for (size_t camera = 0; camera < 2; ++camera) {
+    if (chapters[camera].empty() || chapters[camera].size() != seen[camera].size())
+      return false;
+    for (size_t chapter = 0; chapter < chapters[camera].size(); ++chapter) {
+      const auto now = ReadChapter(chapters[camera][chapter]);
+      if (!now || *now != seen[camera][chapter])
+        return false;
+    }
+  }
+  return true;
+}
+
 namespace {
 
 // What the element's functions and its thread share. The thread reads the settings and the position
@@ -41,6 +96,11 @@ struct Source {
   bool held = false, standing = false;
   // The end of the stream is queued behind the pairs taken.
   bool ended = false;
+  // A reader the element was given before its start, for its thread to use or to destroy; whether the
+  // thread used it; and the reader the thread left when it ended in order or by an interruption, until it
+  // is taken. What is here when the element goes ends with it.
+  std::optional<VaStereoLentReader> given, left;
+  bool used_given = false;
   std::atomic<bool> interrupted{false};
   std::thread thread;
 };
@@ -67,8 +127,27 @@ void InterruptSource(Source& source) {
   source.changed.notify_all();
 }
 
-// The thread's work: the reader's whole life.
-absl::Status Play(Source& source) {
+// Whether two readers' decoders are configured alike, value for value.
+bool SameDecoders(const gpu::VaVideoReaderConfig& a, const gpu::VaVideoReaderConfig& b) {
+  return a.codec == b.codec && a.format == b.format && a.render_node == b.render_node &&
+      a.maximum_queued_frames == b.maximum_queued_frames && a.operation_timeout == b.operation_timeout &&
+      a.cancellation_poll_interval == b.cancellation_poll_interval &&
+      a.maximum_output_surfaces == b.maximum_output_surfaces && a.read_ahead.time == b.read_ahead.time &&
+      a.read_ahead.bytes == b.read_ahead.bytes && a.read_ahead.buffers == b.read_ahead.buffers;
+}
+
+// Whether a reader that was made from `made` is the reader a source configured by `wanted` would make:
+// the same chapters and frame offsets, which the reader itself answers for, and the same decoders.
+bool ReaderServes(const VaStereoLentReader& lent, const gpu::VaStereoVideoConfig& wanted) {
+  return lent.reader && lent.reader->uses_sources(wanted.chapters, wanted.frame_offsets) &&
+      lent.config.chapters == wanted.chapters && lent.config.frame_offsets == wanted.frame_offsets &&
+      SameDecoders(lent.config.readers[0], wanted.readers[0]) &&
+      SameDecoders(lent.config.readers[1], wanted.readers[1]);
+}
+
+// The thread's work. The reader it works with is `kept`'s from the moment there is one, and stays there
+// when the work ends, however it ends: the thread decides then whether the reader is left or destroyed.
+absl::Status Play(Source& source, VaStereoLentReader* kept) {
   const auto& settings = source.settings;
   // The device's render node, as the reader's owners name it.
   char pci[32]{};
@@ -90,25 +169,62 @@ absl::Status Play(Source& source) {
     config.chapters[camera] = settings.cameras[camera].chapters;
   }
   GstClockTime start;
+  std::optional<VaStereoLentReader> given;
   {
     std::lock_guard lock(source.mutex);
     config.frame_offsets = source.offsets;
     start = source.start;
+    given = std::move(source.given);
+    source.given.reset();
   }
-  auto reader = gpu::VaStereoVideo::Create(config, [&] { return source.interrupted.load(); });
-  if (!reader.ok())
-    return reader.status();
-  for (size_t camera = 0; camera < 2; ++camera) {
-    const auto& track = (*reader)->video_info(camera);
-    const auto& named = settings.cameras[camera];
-    if (int64_t(track.fps_n) * named.fps_d != int64_t(named.fps_n) * track.fps_d)
-      return absl::FailedPreconditionError(
-          "Camera " + std::to_string(camera) + " plays at " + std::to_string(track.fps_n) + "/" +
-          std::to_string(track.fps_d) + " frames a second, and its source was made for " + std::to_string(named.fps_n) +
-          "/" + std::to_string(named.fps_d));
+  // The reader `kept` holds, placed: each camera plays at the rate the source was made for, and the reader
+  // stands at the first pair at or after the source's start.
+  const auto place = [&]() -> absl::Status {
+    for (size_t camera = 0; camera < 2; ++camera) {
+      const auto& track = kept->reader->video_info(camera);
+      const auto& named = settings.cameras[camera];
+      if (int64_t(track.fps_n) * named.fps_d != int64_t(named.fps_n) * track.fps_d)
+        return absl::FailedPreconditionError(
+            "Camera " + std::to_string(camera) + " plays at " + std::to_string(track.fps_n) + "/" +
+            std::to_string(track.fps_d) + " frames a second, and its source was made for " +
+            std::to_string(named.fps_n) + "/" + std::to_string(named.fps_d));
+    }
+    return kept->reader->Seek(start);
+  };
+  // The reader the element was given, where it is the reader this source would make now: it has only to
+  // be placed. A reader holds a chapter to what it read of it when it was made only where it opens that
+  // chapter, so a chapter that changed since, and that this source is not placed in, would end the run
+  // where the reading comes to it, when a reader made now reads it as it is and plays on. So every
+  // chapter is asked first, by one stat each (VaStereoChaptersAre). A given reader of other cameras or
+  // other settings, one of whose chapters has changed, and one that cannot be placed, ends before a new
+  // one is made, so that there are never two; the source then goes on as one that was given none, and
+  // says what such a source says.
+  if (given && ReaderServes(*given, config) && VaStereoChaptersAre(config.chapters, given->chapters)) {
+    kept->reader = std::move(given->reader);
+    kept->config = config;
+    kept->chapters = std::move(given->chapters);
+    if (place().ok()) {
+      std::lock_guard lock(source.mutex);
+      source.used_given = true;
+    } else {
+      kept->reader.reset();
+    }
   }
-  if (const auto positioned = (*reader)->Seek(start); !positioned.ok())
-    return positioned;
+  given.reset();
+  if (!kept->reader) {
+    // Each chapter as it is before the reader reads it, for the source this reader may be given to: a
+    // chapter that changes between this and the reader's own look at it is then one that has changed.
+    auto seen = ReadVaStereoChapters(config.chapters);
+    auto made = gpu::VaStereoVideo::Create(config, [&] { return source.interrupted.load(); });
+    if (!made.ok())
+      return made.status();
+    kept->reader = std::move(*made);
+    kept->config = config;
+    kept->chapters = seen ? std::move(*seen) : VaStereoChapterIdentities{};
+    if (const auto placed = place(); !placed.ok())
+      return placed;
+  }
+  gpu::VaStereoVideo* const reader = kept->reader.get();
   auto& pump = source.chain->pump();
   const auto poll = std::chrono::nanoseconds(settings.cancellation_poll);
   for (;;) {
@@ -146,7 +262,7 @@ absl::Status Play(Source& source) {
       continue;
     // The recording's end is looked for before a pair is pushed: a push that finds no pair queues the end
     // with it, and the end waits for the pairs before it (below the loop).
-    const auto following = (*reader)->Peek();
+    const auto following = reader->Peek();
     if (!following.ok())
       return following.status();
     if (!*following) {
@@ -167,7 +283,7 @@ absl::Status Play(Source& source) {
             VaStereoFirstPair{(*following)->time, {(*following)->cameras[0].info, (*following)->cameras[1].info}};
     }
     gpu::StereoPairTiming timing{};
-    const auto next = pump.PushNext(**reader, &timing);
+    const auto next = pump.PushNext(*reader, &timing);
     if (!next.ok())
       return next.status();
     // The look keeps the pair it found, and the push reads that pair or fails (VaStereoVideo::Read); only
@@ -222,9 +338,19 @@ absl::Status Play(Source& source) {
 
 void Run(HmVaStereoSource* element) {
   auto& source = *element->source;
-  const auto status = Play(source);
+  VaStereoLentReader kept;
+  const auto status = Play(source, &kept);
+  // The reader is left with the element where the work ended in order, or by the owner's interruption:
+  // it is whole then, at worst unplaced by a read that was interrupted, and the source that follows places
+  // it. A reader the work failed with, or could not place, is retired or stands nowhere: it ends here, on
+  // its thread, before the thread is seen to have ended.
+  const bool whole = kept.reader && (status.ok() || (absl::IsAborted(status) && source.interrupted.load()));
+  if (!whole)
+    kept.reader.reset();
   {
     std::lock_guard lock(source.mutex);
+    if (whole)
+      source.left = std::move(kept);
     source.at_work = false;
   }
   source.changed.notify_all();
@@ -475,6 +601,50 @@ uint64_t VaStereoSourceElement::Pairs(GstElement* element) {
     return 0;
   std::lock_guard lock(source->mutex);
   return source->pairs;
+}
+
+std::optional<VaStereoLentReader> VaStereoSourceElement::TakeReader(GstElement* element) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return std::nullopt;
+  std::lock_guard lock(source->mutex);
+  if (source->at_work || !source->left)
+    return std::nullopt;
+  std::optional<VaStereoLentReader> taken = std::move(source->left);
+  source->left.reset();
+  return taken;
+}
+
+std::optional<VaStereoLentReader> VaStereoSourceElement::GiveReader(GstElement* element, VaStereoLentReader lent) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return std::optional<VaStereoLentReader>(std::move(lent));
+  // What the element was given before, if anything, ends outside the lock.
+  std::optional<VaStereoLentReader> before;
+  {
+    std::lock_guard lock(source->mutex);
+    if (source->started)
+      return std::optional<VaStereoLentReader>(std::move(lent));
+    before = std::move(source->given);
+    source->given = std::move(lent);
+  }
+  return std::nullopt;
+}
+
+std::optional<gpu::VaStereoVideoConfig> VaStereoSourceElement::GivenReaderConfig(GstElement* element) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return std::nullopt;
+  std::lock_guard lock(source->mutex);
+  return source->given ? std::optional<gpu::VaStereoVideoConfig>(source->given->config) : std::nullopt;
+}
+
+bool VaStereoSourceElement::UsedGivenReader(GstElement* element) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return false;
+  std::lock_guard lock(source->mutex);
+  return source->used_given;
 }
 
 } // namespace hm::program

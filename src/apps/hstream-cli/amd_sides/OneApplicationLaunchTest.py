@@ -210,8 +210,6 @@ JOB_MAP_UNRESOLVED = ("a stitched-only job whose rink map's settings do not reso
                       "position or pool-frames (2..32)")
 JOB_FILMED = ("an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled): "
               "the one application plays no scoreboard's camera yet")
-JOB_UNSELECTED = ("an encode job that would ask for its scoreboard's corners (--encode-job; the launch draws or reads "
-                  "a scoreboard and game has no saved corners): a job runs with nobody to choose them")
 JOB_OUTPUTS_UNRESOLVED = ("a stitched-only job whose outputs' settings do not resolve: Invalid Program output "
                           "configuration: Output setting must fit a positive integer: "
                           "runtime.amd.output.keyframe_interval")
@@ -2315,16 +2313,24 @@ def main():
     # A cleanup's word beside the job's flag is no playback's line: the launcher's reading stays the one of
     # the line as it is, and the launch ends in the parser's words for the flag, as a cleanup that is none.
     turned_down(["-g", "game", "--clean", "--encode-job"], "INVALID_ARGUMENT: Unknown option --encode-job")
-    # A job's scoreboard (JobsScoreboardNotPlayed): a job plays no scoreboard's camera and has nobody to choose
-    # a board's corners, each by the job's name. A board that is drawn at saved corners is played by a job as
-    # by every line into archives: such a line goes on and needs a device, so here it also names a closed key,
-    # and the refusal names that key: the board is not what refuses the job.
+    # A job's scoreboard. A job plays no scoreboard's camera, by the job's name (JobsScoreboardNotPlayed).
+    # Corners nobody has chosen are the line's own question (unit 31j): a job is answered as the same line
+    # without the flag, by the environment it runs in. A job that asks, asks nobody or saves the zeros goes on
+    # and needs a device; here it is refused where the line is: under a page the selector could not serve,
+    # and with a layout in use and nobody to ask, each in the line's own sentence and not by the job's name.
+    # A board that is drawn at saved corners is played by a job as by every line into archives: such a line
+    # goes on and needs a device, so here it also names a closed key, and the refusal names that key: the
+    # board is not what refuses the job.
     job_refused([*job, "--options=rink.scoreboard.camera.enabled=true"], JOB_FILMED,
                 "a job with the scoreboard's own camera", running, **under)
     unselected = dict(program)
     unselected["~/run.yaml"] = running["~/run.yaml"]
-    job_refused(job, JOB_UNSELECTED, "a job of a game whose scoreboard's corners nobody has chosen", unselected,
-                **under)
+    job_refused(job, selector, "a job of a game whose scoreboard's corners nobody has chosen, under a page the "
+                "selector could not serve", unselected, **under, **unserved)
+    for variable in ("HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"):
+        job_refused([*job, "--options=rink.scoreboard.readings.layout=" + layout], unasked,
+                    f"a job that reads a board without corners, under {variable}", unselected, **under,
+                    **{variable: "1"})
     drawn_under = dict(drawn)
     drawn_under["~/run.yaml"] = running["~/run.yaml"]
     job_refused([*job, counted], naming("stitching.mapping_backend"),
