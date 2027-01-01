@@ -182,6 +182,15 @@ inline constexpr char kLooksRead[] = "looks.read"; // how many looks the gate ke
 absl::StatusOr<std::string> EvidenceText(const EvidenceMeta& meta, std::string_view key);
 absl::StatusOr<int64_t> EvidenceInteger(const EvidenceMeta& meta, std::string_view key);
 
+// Whether a shift list can state what evidence states of its run. A solve copies the game's id, the file names
+// of the run's database and of its archive and the cameras' chapters from the evidence into the run's list,
+// and a list keeps its rules for them (ShiftList.h: each is UTF-8, and a file's name is one without a path):
+// a list that does not is refused when it is written, which is after the scan and after the solve. So a scan
+// asks this of what it is bound to before it reads a picture, and a solve of the evidence it is given before
+// it solves. InvalidArgument, "a shift list cannot state this run: " and the list's own rule, which names the
+// list's member and never repeats its text. A key the rows lack is not asked.
+absl::Status CheckEvidenceNames(const EvidenceMeta& meta);
+
 // Everything a file holds. Instants in order of k; looks by instant and ordinal; reads by look, reader and
 // band; tracks by sample and ordinal; play and periods in time order.
 struct Evidence {
@@ -275,12 +284,18 @@ class EvidenceWriter {
 // file system (a file of that name is replaced), and a `destination` that exists is replaced whole.
 // FailedPrecondition for a work file that is not complete, is still being written or is no evidence file:
 // nothing is written then. A copy that cannot be made, written, synced or renamed is removed and the
-// destination stays as it was; the status has the system's code and says which of them failed. A status
-// after the rename is of the directory's sync: the file is in its place. The work file stays where it is.
+// destination stays as it was; the status has the system's code and says which of them failed. One failure
+// comes after the rename, the directory's sync: the file is then in its place, whole, and is not taken back.
+// The answer has the system's code too, says that the file stands and what failed after it had its name, and
+// `PublishedUnflushed` tells it from every other. The work file stays where it is.
 absl::Status PublishEvidence(
     const std::filesystem::path& work_file,
     const std::filesystem::path& staging_file,
     const std::filesystem::path& destination);
+// Whether a publication's answer is of a file that is published all the same: it has its name and holds every
+// byte, and the sync of its directory after that failed. A caller that gets it has published the file: it
+// does what follows a publication, and fails.
+bool PublishedUnflushed(const absl::Status& status);
 
 // Reads a published file, read-only, and leaves nothing beside it. NotFound for a file that is not there.
 // FailedPrecondition names a file that is not evidence (no SQLite database, another application id), one of

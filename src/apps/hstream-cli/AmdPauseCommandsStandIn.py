@@ -112,9 +112,10 @@ def main():
     if not application and os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER") != "streaming":
         print("the launcher was not asked for the shared graph", file=sys.stderr)
         return 78
-    if application and "HSTREAM_AMD_PROGRAM_RUNNER" in os.environ:
-        print("the application refuses a launch under a runner's name", file=sys.stderr)
-        return 78
+    if application and os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER"):
+        # The application has one Program graph: it plays under the launcher's runner variable and says so.
+        print("AMD session: HSTREAM_AMD_PROGRAM_RUNNER=%s is ignored: this program has one Program graph."
+              % os.environ["HSTREAM_AMD_PROGRAM_RUNNER"], file=sys.stderr)
 
     rate = Fraction(*told["rate"])
     period = Fraction(10**9) / rate

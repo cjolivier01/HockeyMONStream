@@ -20,10 +20,13 @@ document describes what exists of that, as ten commands of one tool:
   and `correct --sheet` takes the sheet back with what a person changed in
   it: a second way to correct.
 - `hstream-shifts scan` reads the sweater numbers of a finished run into the
-  run's evidence file, which is what shifts are found from.
+  run's evidence file, which is what shifts are found from. The tool starts a
+  program of its own for it, `hstream-shifts-scan`, which stands beside the
+  tool.
 - `hstream-shifts solve` finds each player's shifts from that evidence and the
   game's roster, and writes them as the run's list.
-- `hstream-shifts detect` is the two in one: it scans a run and solves it.
+- `hstream-shifts detect` is the two in one: it scans a run, in that same
+  program, and then solves it, in the tool.
   `docs/shift-detection.md` describes what a scan and a solve do, how well,
   and what they get wrong.
 
@@ -81,7 +84,8 @@ HSTREAM_SHIFTS stage=solve done=4 total=4
 solved shifts-3.evidence with the roster of revision 1: 20 skaters, 80 shifts of which 0 without a read, 14 candidates: /home/me/Videos/game-a/_hockeymon/shifts/shifts-3.json
 home: 10 skaters, 40 shifts; fewer than five named in 0.0% of the play
 away: 10 skaters, 40 shifts; fewer than five named in 0.0% of the play; nobody on the roster, its numbers taken from the evidence: 31,32,33,34,35,36,37,38,39,41
-warning: the roster lists no player of away: its 10 numbers are what the evidence shows on the other sweaters, a goalie's among them as a skater's. `roster --set away=LIST` says who played
+warning: the roster lists no player of away: its 10 numbers are what the evidence shows on the other sweaters, a goalie's among them as a skater's. A solve with away on the roster takes the roster's numbers instead
+`hstream-shifts roster /home/me/Videos/game-a --set away=LIST` says who played for away
 reading the evidence took 0.0 s, the solve 0.2 s; peak memory 80.9 MB
 ```
 
@@ -778,15 +782,17 @@ line, and either is refused where it is not UTF-8: `game_id must be UTF-8`,
 `source.archive.name must be UTF-8`, by the names of the list's members they
 would be. No command reads a list that holds a text in another encoding.
 
-Not checked: whether a number is on a roster, since a game has no roster
-document yet; and whether two intervals of one player overlap. They are kept
-as they are, and `list` counts the time they share once.
+Not checked: whether a number is on the game's roster, and whether two
+intervals of one player overlap. Both are kept as they are. `list` names a
+player with a shift who is not on the roster among its checks, where the
+roster lists his side's players ("Look at a list"), and counts the time two
+intervals share once.
 
 ### Look at a list
 
 ```
 hstream-shifts list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json]
-    [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]]
+    [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]] [--follow-stdin]
 ```
 
 `list` never prints a list as it was written: the game's corrections are
@@ -1017,6 +1023,19 @@ with status 75 and the owner's record. An owner's record outlives a run that
 died; the desktop's **Review ownership** releases such a game. The look takes
 no claim of its own.
 
+A list gets its name by one call, after every byte of it is written and
+synchronized. The flush of `_hockeymon/shifts` comes after that, and it is
+what makes the name itself last through a power cut. Where that flush fails,
+the list is there, whole, and it stays, and the inventory is refreshed for it;
+the import says so and ends with status 1:
+
+```
+hstream-shifts import: GAME/_hockeymon/shifts/imported-first.json holds the whole document and has its name, but a step after that failed: cannot synchronize GAME/_hockeymon/shifts: Input/output error. The file is left as it is
+```
+
+The same import again replaces the list. `roster` and `correct` say the same
+line of their documents ("A game's roster", "Correct a list").
+
 Two commands that change one game's shift documents take turns through
 `_hockeymon/shifts/.lock`. The second waits and says once a second that it
 does; with `--no-wait` it ends with status 75 instead. Every command takes
@@ -1064,7 +1083,7 @@ the output is gone, it says what the system said and ends with status 1.
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the list is written; the list is printed |
-| 1 | it failed: a file could not be read or written, `list` could not write its output, or a document in the game is not JSON |
+| 1 | it failed: a file could not be read or written, `list` could not write its output, or a document in the game is not JSON. The list is not written, unless the import's line says that it is: a step that failed after the list had its name ("What the commands do to a game") |
 | 64 | the command line is not one the tool takes |
 | 65 | refused by name: a line or a member of the imported file, a game id or an archive name that is not UTF-8, an archive start that is neither recorded nor given, a given start that is not the recorded one, a document of another schema, more than one list to choose from; for `list` also corrections that were made on another clock, and a player whose clips are asked for and who has none |
 | 69 | the game directory, the file to import or the list asked for is not there; for `list` also a player the list does not hold, and a video whose chapters are asked for |
@@ -1150,6 +1169,23 @@ home:17: 2 of 4 shifts: 2 left out as uncertain
   shift 2: on the ice 00:15:02.000 to 00:15:41.000, shown from 00:14:59.000 for 00:00:47.000, at 00:00:56.749 of the video, imported
 home:17: would write /home/me/Videos/game-a/shifts/game-a-shifts-home-17-program_4k-3-v1.mp4: 00:01:43.749 of video in 2 ranges, 382644318 bytes; its ranges begin 1.874 s early on average and 2.286 s at most; 1200000000000 bytes are free
 ```
+
+A dry run refuses what the cut refuses before it stages a video, in the cut's
+words and with its status, and prints no plan for such a video: a sidecar
+that would not keep a sidecar's rules, as an archive whose name is not UTF-8
+gives one; a `GAME/shifts` that is a symbolic link or no directory of the
+game, or that lies on another filesystem than the game's private state; a
+video larger than the free space. It does not ask who owns the game and takes
+no lock, since both are about writing: a dry run of a game that an operation
+owns prints its plan.
+
+What a dry run prints is its result, as what `list` prints is. It ends with
+status 0 only when all of it is written; where a write fails, on a full disk
+or because whoever read the output is gone, it says what the system said and
+ends with status 1. A cut prints the same lines for whoever reads them and
+goes on where nobody does: its result is the video. The synopsis that
+`--help` prints, of the tool or of one command, is a result in the same
+sense: it ends with status 1 where it cannot be written.
 
 ### Which shifts a video holds
 
@@ -1583,7 +1619,10 @@ so far to the share before the file was removed.
 ### Stopping it and what it returns
 
 `video` stops as `cut` and `import` do, and looks for a stop before each
-player's plan as well, in a dry run too. A cut that is stopped has published
+player's plan as well. A dry run is stopped where it prints, as `list` is:
+before every piece of its plan, and within a tenth of a second while its
+output is not ready for more; it then says that it was stopped before the plan
+was printed to its end. A cut that is stopped has published
 nothing; players cut before it keep their videos. Within a video a stop is
 taken between two pieces of the copy, 4 MiB each, and after the video's
 synchronization where it arrives during that. What was staged is then closed
@@ -1595,9 +1634,9 @@ closed: no file of the game gets such a descriptor's number.
 | Exit status | Meaning |
 | --- | --- |
 | 0 | every video asked for is written or was current; with `--dry-run`, every plan is printed |
-| 1 | it failed: a file could not be read or written, a document of the game is not JSON, or the game's inventory could not be refreshed after the videos were written. The video it failed at is not in `GAME/shifts`, unless the command's line says that it is published: a step that failed after the video had its name ("Where a video is written and what it is called") |
+| 1 | it failed: a file could not be read or written, a document of the game is not JSON, a dry run could not write its plan to the standard output, or the game's inventory could not be refreshed after the videos were written. The video it failed at is not in `GAME/shifts`, unless the command's line says that it is published: a step that failed after the video had its name ("Where a video is written and what it is called") |
 | 64 | the command line is not one the tool takes |
-| 65 | refused by name: an archive that is not the file the list knew, or whose start is recorded nowhere; two archives of the kind asked for; corrections of a kind this build does not know, or made on another clock; a `GAME/shifts` that is no directory of the game; a video larger than the free space; a player who was named and has no shift to cut |
+| 65 | refused by name: an archive that is not the file the list knew, or whose start is recorded nowhere; two archives of the kind asked for; corrections of a kind this build does not know, or made on another clock; a `GAME/shifts` that is no directory of the game; a video larger than the free space; an archive whose name is not UTF-8, which a video's sidecar cannot name; a player who was named and has no shift to cut |
 | 69 | not there: the game directory, the list, an archive to cut from, a player the list does not hold, a side without a shift; with `--own` the game's roster, its own side, or a dressed skater of that side |
 | 75 | try again later: an operation owns the game, its admission stayed busy, `--no-wait` met another shift command, the game's shift documents kept changing while a video was planned, or the archive changed after the command had read its index |
 | 78 | a key of `shifts.video`, `shifts.correct` or `shifts.review` in the baseline is missing or malformed, said by its name; or `workflow.poll_interval_ms` is |
@@ -1607,7 +1646,10 @@ With several players, one who is not in the list or has nothing to cut does
 not stop the others: the rest are cut, and the status is the first such
 finding's. It stays that where the inventory cannot be refreshed after the
 videos are written, which is said. With `--team` a player with nothing to cut
-is one line and no finding. Anything else ends the command at that player.
+is one line and no finding. That line is on standard output for a player who
+was named too: it is his line among the players' lines, which the line that
+sums up counts, and the status says that he was refused. Anything else ends
+the command at that player.
 
 The 75 for an archive that changed is `cut`'s: the archive's size is compared
 with the size its index was read at, when a video is planned and when its
@@ -1640,7 +1682,7 @@ is read, and none has a fallback in the program.
 ```
 hstream-shifts roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME]
     [--known-as SOURCE SIDE:NUMBER=OTHER ...] [--show] [--no-wait] [--follow-stdin]
-hstream-shifts roster GAME --suggest [--run N]
+hstream-shifts roster GAME --suggest [--run N] [--follow-stdin]
 ```
 
 `GAME/_hockeymon/shifts/roster.json` says which numbers each side wore in the
@@ -1698,7 +1740,19 @@ away:
   than one; no other option goes with `--suggest`. `docs/shift-detection.md`,
   "Without a roster", has the rules and how good they were measured to be.
 
-What the roster says already is not written again, and the revision stays.
+What `roster GAME` alone prints is its result, as what `list` prints is, and
+so is what `--suggest` prints (and what `detect` prints of it for a game
+without a roster): it
+ends with status 0 only when all of it is written, says what the system said
+and ends with status 1 where a write fails, and is stopped where it prints. A
+command that changes the roster says its lines, the roster `--show` asks for
+among them, for whoever reads them and goes on where nobody does: its result
+is the document.
+
+What the roster says already is not written again, and the revision stays. A
+side that is typed for the first time is written, also where it is typed
+without players: the document gains the side and its next revision, and
+`roster GAME` shows the sides it showed.
 
 The document is one JSON object, schema `hstream-shift-roster-v1`, 64 KiB at
 most:
@@ -1739,7 +1793,16 @@ and so does what the document says of a player whose number stays.
 `roster` reads, changes and saves the roster under the game's shift lock, and
 a save is refused where the file is no longer what the edit began from
 ("Another editor saved this roster. Reopen before saving."), the rule the
-corrections have.
+corrections have. Before it takes the lock, which makes a game's private
+state, it tries the edit once on the roster as it stands: a command that is
+refused, as a copy into a game that says no own side is, leaves a game without
+private state as it was.
+
+A roster that has its name is saved, also where a step after that fails: the
+flush of its directory ("What the commands do to a game"), or the refresh of
+the inventory. The command then says which step failed, prints what it prints
+after a save, and ends with status 1. The same words again find that the
+roster says them already.
 
 A detected list records the roster it was made with as a hash over each side's
 numbers with their roles and whether they are dressed, home before away and a
@@ -1750,7 +1813,7 @@ as it is.
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the roster is saved, or shown, or says that already |
-| 1 | it failed: a file could not be read or written, a roster is not JSON, or the inventory could not be refreshed after the save |
+| 1 | it failed: a file could not be read or written, a roster is not JSON, the roster or the suggestion that was asked for could not be written to the standard output, or a step failed after the save, where the line says that the roster is saved: its directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes: a side that is not written as one among it, and a `--known-as` that is not `SOURCE SIDE:NUMBER=OTHER` |
 | 65 | refused by name: a roster of another schema or one that breaks a rule, a copy from a roster that says no own side, a copy into a game that says none, a number of a source that another player of the side is known by already |
 | 69 | not there: the game directory, the game's roster where it is to be shown, the other game or its roster, the evidence a suggestion is read from, the player a `--known-as` names |
@@ -1763,6 +1826,7 @@ as it is.
 ```
 hstream-shifts solve GAME [--run N] [--from TIME] [--to TIME] [--no-wait] [--follow-stdin]
 hstream-shifts solve --evidence FILE --roster FILE --out FILE [--game-start TIME] [--from TIME] [--to TIME]
+    [--follow-stdin]
 hstream-shifts detect GAME [--run N] [--work-dir DIR] [--game-id ID] [--no-wait] [--follow-stdin]
 ```
 
@@ -1803,6 +1867,11 @@ What it says:
   whose sweaters show no number, fewer than three decoders with a say, a run
   that drew into its own picture, a frame rate the play was not measured at,
   a detector that boxes bodies twice, a solve between two game times.
+  A warning is a sentence of the list, which a window and a page show as
+  well: it says what is so and names no command. Under the warnings `solve`
+  says how a command answers two of them, a line each: `roster GAME --set
+  SIDE=LIST` for a side nobody typed, `correct` with `--same-as` or `--on`
+  for a player whose sweater shows no number.
 - Last, how long reading the evidence and the solve took, and the most memory
   the process held.
 
@@ -1850,10 +1919,29 @@ and `--game-id` as `scan` takes them. A game that holds the run's evidence
 already is not scanned again, so `detect` after a roster was typed solves
 and no more. For a game whose roster lists nobody it prints the two sides
 `roster --suggest` prints, says how to type a roster, and ends with status
-69; the numbers that were read are the scan's own last line. A `detect` that
-is stopped ends as the command it is in ends: a stopped scan keeps its work
-to go on from, a stopped solve writes nothing, and a scan that was through
-has left the run's evidence in the game.
+69; the numbers that were read are the scan's own last line.
+
+The two halves are two processes. The scan is the program `scan` starts,
+`hstream-shifts-scan` beside the tool (`docs/shift-detection.md`, "A program
+of its own"): `detect` starts it with the scan's words and with its own
+standard input, output and error, and waits for it. The solve runs in the
+tool itself, and only after a scan that ended with status 0. Any other end
+of the scan is the end of `detect`: it ends as `scan` ends there, with the
+same lines and the same status, and nothing is suggested or solved. That
+holds where the program is not there, too: status 69, by the program's
+name. `solve` and `roster --suggest` start no program and work without it.
+
+A stop is one stop for the two. SIGINT or SIGTERM sent to the tool goes on
+to the scan, which says what it kept and ends, and `detect` ends with the
+scan's status; a `detect` after that goes on from what the scan kept. A stop
+that finds the scan through ends `detect` there, before anything is
+suggested or solved, with status 130 and the line `stopped after the scan,
+whose evidence is in the game; no list was written`. Under `--follow-stdin`
+the scan reads the standard input while it runs and the tool reads it from
+then on, so the end of that input, or a line `q`, stops whichever of the two
+is at work. A stop during the solve is the solve's, which writes nothing. A
+stop that reaches the tool before it has started the scan starts none:
+`stopped; nothing was written`, status 130.
 
 What `solve` leaves in a game is the list, saved as an import's is: whole
 through `work/`, under the shift lock, with the inventory refreshed ("What
@@ -1867,13 +1955,19 @@ one file's hash and hold another's shifts.
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the list is written |
-| 1 | it failed: a file could not be read or written, an evidence file is damaged, a roster is not JSON, or the inventory could not be refreshed after the save |
+| 1 | it failed: a file could not be read or written, an evidence file is damaged, a roster is not JSON, or a step failed after the save, where the line says that the list has its name: its directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes: a game beside the three files, `--game-start` with a game, a `--to` that is not after `--from` |
-| 65 | refused by name: a file that is no evidence, one of another version or one its scan did not complete; a roster of another schema, one that breaks a rule, or one with two dressed players of a side under one number; the evidence of more than one run and no `--run`; an evidence that states no start and no `--game-start`, or another start than the one given; a `--from` and a `--to` with nothing of the run between them; a reader or a band of the baseline that the evidence does not know |
+| 65 | refused by name: a file that is no evidence, one of another version or one its scan did not complete; an evidence whose game's id or files' names a list cannot state, as names that are not UTF-8 (`a shift list cannot state this run: ...`), which a scan refuses today and an earlier one did not; a roster of another schema, one that breaks a rule, or one with two dressed players of a side under one number; the evidence of more than one run and no `--run`; an evidence that states no start and no `--game-start`, or another start than the one given; a `--from` and a `--to` with nothing of the run between them; a reader or a band of the baseline that the evidence does not know |
 | 69 | not there: the game directory, the run's evidence, the game's roster or a player on it, the solver's model of the baseline's name; for `detect`, also what `scan` lacks |
 | 75 | try again later: an operation owns the game, `--no-wait` met another shift command, or the evidence changed while it was read |
 | 78 | a key of the baseline's `shifts.solver` is missing or malformed, or `workflow.poll_interval_ms`, which a solve without a game does not read |
-| 130 | it was stopped, and nothing was written |
+| 130 | it was stopped, and no list was written |
+
+`detect` ends with its scan's status where the scan does not end with 0, so
+for `detect` each status also means what it means for a scan
+(`docs/shift-detection.md`, "What a scan says"): a scan that was stopped
+says what it kept, and one that failed after its evidence had its name has
+published it.
 
 ## Correct a list
 
@@ -1991,18 +2085,27 @@ next version, and `list` prints its first bytes.
 
 `correct` writes `_hockeymon/shifts/corrections.json` as `import` writes a
 list: it looks for an owner of the game first, takes the shift lock, reads,
-changes and saves under it, and refreshes the inventory once. The first
-command takes the document's `clock` from the list in use, without the list's
-origin, which is a run's; a later one adds what the list in use states and the
-document lacks. Where the two share no member, the command says that the
-clock is taken on trust. Corrections that were made on another clock than
-the list's are not applied, and nothing is written: the command says which
-member differs and by how much.
+changes and saves under it, and refreshes the inventory once. Which list it
+reads is asked before the lock as well: the lock makes a game's private state,
+and a command that is refused for the list leaves a game without that state as
+it was. The first command takes the document's `clock` from the list in use,
+without the list's origin, which is a run's; a later one adds what the list in
+use states and the document lacks. Where the two share no member, the command
+says that the clock is taken on trust. Corrections that were made on another
+clock than the list's are not applied, and nothing is written: the command
+says which member differs and by how much.
+
+Corrections that have their name are saved, also where a step after that
+fails: the flush of their directory ("What the commands do to a game"), or the
+refresh of the inventory. The command then says which step failed, prints what
+it prints after a save, and ends with status 1. Its word is written: the same
+command again finds that the list says that already, and a second `--undo`
+takes back the command before.
 
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the statements are written, or the list said that already |
-| 1 | it failed: a file could not be read or written, a document is not JSON, or the inventory could not be refreshed after the save |
+| 1 | it failed: a file could not be read or written, a document is not JSON, or a step failed after the save, where the line says that the corrections are saved: their directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes |
 | 65 | refused by name: a number the video or the player does not have, with what it has; a number that is another span in the newest video; a time that is no position, or lies over a join; a list without an archive that is given no `--clock game`; a shift given to the player who has it; a line-mate with no shift a video holds; a list on another clock; a document of another schema; for `--sheet`, a file that is no sheet, a row of it by its line and column, and a sheet whose list or corrections are no longer the ones it was written for |
 | 69 | not there: the game directory, a list, the video's sidecar, a player the list does not hold, anything to undo or to redo, the sheet |
@@ -2345,16 +2448,28 @@ first, eight were right, against four or five in twenty drawn at random.
 ## Building it
 
 The tool needs neither a GPU nor Qt. It builds for both GPU backends and on
-the Jetson, where `scan` alone does not run: it needs a software decoder,
-which the Jetson's libavcodec lacks, and says so.
+the Jetson, where `scan` does not run and `detect` ends as its scan does: a
+scan needs a software decoder, which the Jetson's libavcodec lacks, and says
+so.
 
 ```
 make hstream-shifts
 bazel-bin/src/apps/hstream-shifts/hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt
 ```
 
+The tool is two programs. `hstream-shifts` takes every command, and links
+neither a decoder nor a model's runtime. The scan itself is
+`hstream-shifts-scan`, which needs both; `hstream-shifts scan` starts it from
+beside the tool's own file and ends with its status, and `detect` starts it
+the same way for its scan
+(`docs/shift-detection.md`, "A program of its own").
+`make hstream-shifts` builds the two into one directory, and whoever copies
+the tool elsewhere copies both: without the second, `scan` and `detect` end
+with status 69 and name the file that is missing, and the other commands
+work.
+
 It is not in the packages yet. On an AMD host, for which no package is made,
-`make perf-rocm` builds it with the rest. `import`, `video`, `correct`, `scan`,
+`make perf-rocm` builds both with the rest. `import`, `video`, `correct`, `scan`,
 `solve`, `detect`, `sheet`, a `roster` that changes something or suggests, and
 `list`, but for its chapters, read the
 bundled `configs/baseline.yaml`, which a build in a checkout finds by itself.
@@ -2471,10 +2586,21 @@ says it held against the kernel's count, a list that cannot be written, an
 evidence that changes while a solve reads it, a solve that waits for the
 shift lock and one that is stopped, a side nobody typed, what
 `roster --suggest` prints and refuses, and then
-`list`, `correct` and `video` on the detected list; and `detect` on the
+`list`, `correct` and `video` on the detected list. It holds `detect` to its
+two processes on every host, with a copy of the tool in a directory of its
+own: without the scan's program, where `detect` ends with 69 by the
+program's name and `solve` and `roster --suggest` give what they give beside
+it; and beside a script that stands in for the program, which shows what the
+scan is handed, that the solve follows a scan that ended well and no other,
+that the scan is the tool's child in the tool's process group, and what a
+stop does: sent to the tool alone, finding the scan through, as the end of
+the standard input or a line `q` under `--follow-stdin`, and a tool that is
+killed. And it runs `detect` on the
 scan's made-up run, where the host can scan it: without a roster, with one,
-with the run and the game's id it hands to its scan, and with what it can
-meet once the scan is done. `Sheet.cpp` has `sheet` and what
+with the run and the game's id it hands to its scan, with what it can
+meet once the scan is done, and stopped while the real program scans; on a
+build that decodes no picture it holds `detect` to the scan's refusal.
+`Sheet.cpp` has `sheet` and what
 `correct --sheet` asks of a sheet: the file read, and its statements as the
 one correction `Correct.cpp` then shows, or saves as it saves a verb's.
 `//src/apps/hstream-shifts:shifts_sheet_tool_test` (`ShiftsSheetToolTest.py`,

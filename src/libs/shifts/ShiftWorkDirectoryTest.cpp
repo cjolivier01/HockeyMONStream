@@ -222,6 +222,23 @@ void Chosen(const fs::path& root) {
   Check(absl::IsFailedPrecondition(ChooseWorkDirectory(request).status()), "nor a relative one");
   request.named = file;
   Check(absl::IsFailedPrecondition(ChooseWorkDirectory(request).status()), "nor a file");
+  // The same answer before a command's long work, from a check that makes nothing.
+  {
+    const absl::Status absent = CheckNamedWorkDirectory(root / "absent");
+    Check(
+        absl::IsFailedPrecondition(absent) &&
+            absent.message() == (root / "absent").string() + " is not the full path of a directory that is there",
+        "a named directory that is not there, asked ahead: " + std::string(absent.message()));
+    Check(
+        absl::IsFailedPrecondition(CheckNamedWorkDirectory("relative")) &&
+            absl::IsFailedPrecondition(CheckNamedWorkDirectory(file)),
+        "nor a relative one or a file, asked ahead");
+    fs::create_directories(root / "untouched");
+    Check(
+        CheckNamedWorkDirectory(root / "untouched").ok() && fs::is_empty(root / "untouched") &&
+            !fs::exists(root / "absent"),
+        "a directory that is there is taken, and the check makes nothing in it");
+  }
   // A relative path is no place where it names a directory from where the command stands, either: neither as
   // the directory a person names nor as a place to look at.
   {

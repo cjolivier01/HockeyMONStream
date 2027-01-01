@@ -52,6 +52,10 @@ import types
 import urllib.request
 from pathlib import Path
 
+# ONNX Runtime's package sends what a process runs to Microsoft unless this is set before it is imported
+# (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
 UPSTREAM_REPOSITORY = "https://github.com/baudm/parseq"
 UPSTREAM_REVISION = "83abcc0522829c49a3a0932a95baf5c3c3f95465"
 # The upstream files this script runs, as they are at that revision.

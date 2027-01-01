@@ -253,12 +253,17 @@ int Correct(const std::vector<std::string>& words) {
   waiting.told = [] { Say("waiting for another shift command that changes this game"); };
   if (const absl::Status free = shifts::CheckGameIsFree(game, settings->patience, waiting.cancelled); !free.ok())
     return Fail(free);
+  // Which list is asked before the lock as well: taking the lock makes the game's private state and its shift
+  // directory, and a command that is refused for the list leaves a game without them as it was.
+  if (const auto chosen = shifts::ChooseList(game, named, run); !chosen.ok())
+    return Fail(chosen.status());
   std::string said;
   std::vector<shifts::PlayerKey> players;
   shifts::ShiftList list;
   std::string list_name;
   shifts::EffectiveList before, after;
   std::vector<shifts::PublishedVideo> videos;
+  int status = kDone;
   {
     // The corrections are read, changed and saved under the lock, so no other command's save lies between.
     auto lock = shifts::ShiftLock::Take(game, waiting);
@@ -326,14 +331,19 @@ int Correct(const std::vector<std::string>& words) {
     if (StopRequested())
       return Fail(absl::CancelledError(""));
     if (const absl::Status written = shifts::SaveCorrections(lock->get(), game, shown->corrections, tree);
-        !written.ok())
-      return Fail(written);
+        !written.ok()) {
+      // Corrections that have their name are saved, whatever failed after that: the command says what failed,
+      // goes on as after a save, and fails. Told only that it failed, a person takes back a second command.
+      if (!shifts::SavedUnflushed(written))
+        return Fail(written);
+      Say(std::string(written.message()));
+      status = kFailed;
+    }
     list = std::move(shown->list);
     list_name = shown->chosen.name;
     before = std::move(shown->effective);
   }
   // Once, when the command has written, and outside the lock: a refresh rescans all of the game's state.
-  int status = kDone;
   if (const absl::Status refreshed = game_storage::RefreshManifest(game, "shifts"); !refreshed.ok()) {
     Say("the corrections are saved, but the game's inventory could not be refreshed: " +
         std::string(refreshed.message()));

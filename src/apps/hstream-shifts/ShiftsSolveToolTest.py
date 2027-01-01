@@ -6,17 +6,33 @@ On evidence written here, so on every host: one of the solver's made-up games
 file, an archive written by hand under the name the evidence states, and a roster typed with `roster`. What
 `solve` takes and refuses with each exit status it can give, the list it writes with explicit files and into a
 game, what the inventory then names, a solve stopped before it writes, a side nobody typed, and then the way a
-person goes on: `list`, `list --review`, `correct`, `video`.
+person goes on: `list`, `list --review`, `correct`, `video`. A list's warnings name no command, and the tool says
+under them how a command answers two; what `roster --suggest` prints is a result, which fails where it cannot
+be written; evidence whose names no list can state is refused where it is opened; and a solve whose list has
+its name where the flush of the shift directory fails says so, lists it and fails.
+
+`detect` scans in the program the tool starts for a scan, hstream-shifts-scan, and solves in the tool's own
+process. On every host, with a copy of the tool in a directory of its own: without the program `detect` ends
+by the program's name with the status of something missing, and `solve` and `roster --suggest` work as they
+do beside it; with a script of the program's name that stands in for it, what the scan is handed, a scan
+that ends well and is followed by the solve, a scan's status that ends the detection, the scan as the tool's
+child in the tool's process group, a stop sent to the tool alone, which is the scan's and the detection's,
+a stop that finds the scan through, a stop that reaches the tool before it starts the scan, a tool that is
+killed, and the standard input under --follow-stdin.
 
 On the scan's made-up run (ShiftsToolTest.py: a telemetry database from the shipped schema, an archive this
 host's ffmpeg encodes, a graph that stands in for the reader): `detect` on a game without a roster, which
 scans, prints what the evidence suggests and ends with the status of something missing; `roster --suggest`;
 the roster typed; `detect` again, which finds the scan done and solves; then `list`, `correct` and `video` on
-the detected list. These cases say SKIPPED where the host cannot scan, as the scan's own do.
+the detected list; and a detection stopped while the real program scans. These cases say SKIPPED where the
+host cannot scan, as the scan's own do; on a build that decodes no picture `detect` is held to the scan's
+refusal there. And on every build, with the real program: `detect` of a game whose name is not UTF-8 ends
+where its scan starts, with the scan's refusal, and leaves nothing.
 
 Every game, player and number is made up.
 """
 
+import errno
 import hashlib
 import importlib.util
 import json
@@ -25,12 +41,14 @@ from pathlib import Path
 import re
 import resource
 import shutil
+import signal
 import sqlite3
 import struct
 import subprocess
 import sys
 import tempfile
 import traceback
+import types
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -280,7 +298,7 @@ def shifts_in(document):
 
 
 def solve_usage(made):
-    usage = f"Usage: hstream-shifts {SOLVE} [--no-wait] [--follow-stdin]\n"
+    usage = base.usage_of(SOLVE)
     takes = "solve takes a game directory, or --evidence FILE --roster FILE --out FILE"
     together = "--evidence FILE, --roster FILE and --out FILE go together: a solve without a game takes all three"
     one = ("a solve takes a game directory, with --run N where it has more than one run's evidence, or the three "
@@ -635,8 +653,68 @@ def solve_in_a_game(made, by_files):
     return game
 
 
+def solve_after_the_name(made):
+    """A solve of a game whose list has its name, where the step after that fails: the flush of the shift
+    directory, which is what makes the name last through a power cut. The list stands and the command says so,
+    in the line `import` says of its list, lists it in the game's inventory and fails."""
+    plain = made.new_game()
+    assert made.games.run("solve", plain).returncode == DONE
+    written = json.loads((plain / "_hockeymon" / "shifts" / "shifts-3.json").read_text())
+
+    game = made.new_game()
+    shifts = game / "_hockeymon" / "shifts"
+    listed = shifts / "shifts-3.json"
+    result = base.unflushed(made.games, game, "solve", game)
+    assert (result.returncode, result.stderr) == (
+        FAILED, f"hstream-shifts solve: {base.left_unflushed(listed)}\n"), result
+    # The solve's steps were said; its summary, which is of a solve that ended well, is not.
+    steps, lines = progress(result.stdout)
+    assert steps == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)] and lines == [], result.stdout
+    document = json.loads(listed.read_text())
+    assert {**document, "created_utc": ""} == {**written, "created_utc": ""}, "the list that stands is the solve's"
+    assert base.tree(game) == base.tree(plain) and base.inventory(game) == base.inventory(plain), base.tree(game)
+    assert ("_hockeymon/shifts/shifts-3.json", "file", "saved-state", "shifts") in base.inventory(game), (
+        base.inventory(game))
+    # `list` reads it, and the same solve again replaces it and ends well.
+    assert made.games.run("list", game).returncode == DONE
+    solved_lines(made.games.run("solve", game), "shifts-3.evidence", listed)
+    # Where the inventory cannot be refreshed either, both are said, in one line: the list is there all the same.
+    game = made.new_game()
+    listed = game / "_hockeymon" / "shifts" / "shifts-3.json"
+    # A directory in the place of the inventory's lock, which the roster's save left as a file.
+    (game / "_hockeymon" / ".manifest.lock").unlink()
+    (game / "_hockeymon" / ".manifest.lock").mkdir()
+    result = base.unflushed(made.games, game, "solve", game)
+    assert result.returncode == FAILED and result.stderr.startswith(
+        f"hstream-shifts solve: {base.left_unflushed(listed)}. And the game's inventory could not be refreshed: "), (
+            result)
+    assert result.stderr.count("\n") == 1 and base.shifts_of(json.loads(listed.read_text())) == base.shifts_of(
+        written), result
+
+
 def solve_refusals(made):
     """What keeps a solve of a game from writing, each with its status; nothing is written."""
+    # Evidence an earlier scan made of a run whose names are no text: a list could not state them, so the solve
+    # refuses where it opens the evidence, in the words a scan of such a run is refused in, before it solves.
+    for key, value, rule in (("archive.name", b"game-\xe9-program_4k_output-with-audio-3.mp4",
+                              "source.archive.name must be UTF-8"),
+                             ("game.id", b"game-\xe9", "game_id must be UTF-8")):
+        named = made.root / f"named-{key}.evidence"
+        shutil.copyfile(made.evidence, named)
+        evidence = sqlite3.connect(named)
+        evidence.execute("UPDATE meta SET value = CAST(? AS TEXT) WHERE key = ?", (value, key))
+        assert evidence.total_changes == 1, key
+        evidence.commit()
+        evidence.close()
+        out = made.root / "named.json"
+        said = f"hstream-shifts solve: a shift list cannot state this run: {rule}\n"
+        result = made.games.run("solve", "--evidence", named, "--roster", made.roster(), "--out", out)
+        assert (result.returncode, result.stdout, result.stderr) == (REFUSED, "", said), (key, result)
+        assert not out.exists(), key
+        game = made.new_game(evidence=named)
+        result = made.games.run("solve", game)
+        assert (result.returncode, result.stdout, result.stderr) == (REFUSED, "", said), (key, result)
+        assert base.tree(game / "_hockeymon" / "shifts") == [".lock", "roster.json", "shifts-3.evidence", "work"], key
     # No evidence; no roster; a roster of nobody.
     game = made.new_game(name=None)
     result = made.games.run("solve", game)
@@ -897,11 +975,43 @@ def a_side_nobody_typed(made):
     assert re.fullmatch(r"away: 10 skaters, \d+ shifts; fewer than five named in \d+\.\d% of the play; nobody on the "
                         r"roster, its numbers taken from the evidence: " + AWAY, lines[2]), lines[2]
     warning = ("warning: the roster lists no player of away: its 10 numbers are what the evidence shows on the other "
-               "sweaters, a goalie's among them as a skater's. `roster --set away=LIST` says who played")
-    assert lines[3] == warning and len(lines) == 5, lines
+               "sweaters, a goalie's among them as a skater's. A solve with away on the roster takes the roster's "
+               "numbers instead")
+    # The list's warning says what is so and names no command: a window and a page show it. The tool, which
+    # is at a terminal, adds how a command answers it.
+    answer = f"`hstream-shifts roster {game} --set away=LIST` says who played for away"
+    assert lines[3:5] == [warning, answer] and len(lines) == 6, lines
     document = json.loads((shifts / "shifts-3.json").read_text())
     assert numbers(document, "away") == away and numbers(document, "home") == home, document["players"]
     assert document["warnings"] == [warning[len("warning: "):]], document["warnings"]
+    assert not [text for text in document["warnings"] if "`" in text or "--" in text], document["warnings"]
+    # `list` prints the list's warnings as the list has them.
+    result = made.games.run("list", game)
+    assert result.returncode == DONE and warning + "\n" in result.stdout and answer not in result.stdout, result
+    # A player whose sweater shows no number: the list says that he has no shift, and the tool how a command
+    # gives him one. Solved by its files, the tool names no game.
+    out = made.root / "unread.json"
+    unread = made.roster(home=HOME + ",u1")
+    result = made.games.run("solve", "--evidence", made.long, "--roster", unread, "--out", out)
+    assert result.returncode == DONE and result.stderr == "", result
+    _, lines = progress(result.stdout)
+    stored = "home: 1 player wears no number a reader reads and has no shift here: only a person's correction gives one"
+    assert lines[3:5] == ["warning: " + stored, "`hstream-shifts correct GAME --player SIDE:NUMBER --same-as "
+                          "SIDE:NUMBER`, or `--on A-B`, gives a player without a number a shift"], lines
+    assert json.loads(out.read_text())["warnings"] == [stored], out.read_text()[-600:]
+
+    # What `roster --suggest` prints is its result, as what `list` prints is: it fails where it cannot be
+    # written, and it is stopped before it prints.
+    with open("/dev/full", "wb") as full:
+        result = subprocess.run([str(made.games.tool), "roster", str(game), "--suggest"], stdout=full, text=True,
+                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=made.games.environment(None),
+                                timeout=60)
+    assert (result.returncode, result.stderr) == (
+        FAILED, "hstream-shifts roster: cannot write the suggestion to the standard output: "
+        f"{os.strerror(errno.ENOSPC)}\n"), result
+    result = made.games.run("roster", game, "--suggest", "--follow-stdin")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        STOPPED, "", "hstream-shifts roster: stopped before the suggestion was printed to its end\n"), result
     assert all(player["shifts"] for player in document["players"]), "every player of both sides has a shift"
     # `list` shows the warning, and has no roster's side to check away against.
     result = made.games.run("list", game)
@@ -938,7 +1048,7 @@ def a_side_nobody_typed(made):
                         "the other sweaters to suggest one: away has no player, and a number both sides wear cannot "
                         "be placed"), lines[3]
     # What `roster --suggest` takes and refuses.
-    usage = f"Usage: hstream-shifts {base.ROSTER} [--no-wait] [--follow-stdin]\n"
+    usage = base.usage_of(base.ROSTER)
     alone = "--suggest prints the numbers a scan read and writes nothing: it goes with --run N alone"
     for words, said in ((("--suggest", "--show"), alone), (("--suggest", "--set", "home=4"), alone),
                         (("--suggest", "--own", "home"), alone), (("--suggest", "--copy-from", game), alone),
@@ -1013,6 +1123,327 @@ def a_side_nobody_typed(made):
         "hstream-shifts roster: ") and "is not a shift evidence file" in result.stderr, result
 
 
+DETECT_STOPPED = "hstream-shifts detect: stopped after the scan, whose evidence is in the game; no list was written\n"
+
+
+def detect_program(made):
+    """`detect` scans in the program the tool starts for a scan, hstream-shifts-scan, and solves in the tool's
+    own process; `solve` and `roster --suggest` start no program.
+
+    No picture is read here, so this runs on every host: a copy of the tool stands in a directory of its own,
+    first without the program and then beside a script of the program's name that stands in for it. What the
+    scan is handed, what its end makes of the detection, and a stop, which is one stop for the two.
+    """
+    tool = made.games.tool
+    program = tool.with_name("hstream-shifts-scan")
+    assert program.is_file(), f"{program} is not built beside the tool: the tool's data names it"
+    alone = made.root / "alone"
+    alone.mkdir()
+    copied = alone / tool.name
+    shutil.copy2(tool, copied)
+    environment = made.games.environment(None)
+
+    def run(*arguments, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        options.setdefault("env", environment)
+        return subprocess.run([str(copied), *map(str, arguments)], text=True, capture_output=True, timeout=60,
+                              **options)
+
+    # Without the program beside it, the tool's `detect` ends as its `scan` does: by the program's name, with
+    # the status of something missing, and before anything is solved, though the game holds all a solve
+    # needs. The program stands on PATH here and is not taken from there.
+    game = made.new_game()
+    shifts = game / "_hockeymon" / "shifts"
+    held = [".lock", "roster.json", "shifts-3.evidence", "work"]
+    assert base.tree(shifts) == held, base.tree(shifts)
+    on_path = {**environment, "PATH": f"{program.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    missing = (f"hstream-shifts scan: {alone}/hstream-shifts-scan is not there: the scan is a program of its own, "
+               "which is built and installed beside hstream-shifts\n")
+    for words in ((game,), (game, "--run", "3"), (game, "--no-wait"), (game, "--work-dir", made.root)):
+        result = run("detect", *words, env=on_path)
+        assert (result.returncode, result.stdout, result.stderr) == (MISSING, "", missing), (words, result)
+    assert base.tree(shifts) == held, base.tree(shifts)
+    # A solve and a suggestion need no program. The copied tool alone gives what the tool beside its program
+    # gives: the list of a game's solve but for when it was made, a solve by files, and the suggestion's text.
+    result = run("solve", game)
+    solved_lines(result, "shifts-3.evidence", shifts / "shifts-3.json")
+    beside = made.new_game()
+    assert made.games.run("solve", beside).returncode == DONE
+    ours = json.loads((shifts / "shifts-3.json").read_text())
+    theirs = json.loads((beside / "_hockeymon" / "shifts" / "shifts-3.json").read_text())
+    assert ours.pop("created_utc") and theirs.pop("created_utc") and ours == theirs, "a solve without the program"
+    out = made.root / "alone.json"
+    result = run("solve", "--evidence", made.evidence, "--roster", shifts / "roster.json", "--out", out)
+    solved_lines(result, "shifts-3.evidence", out)
+    typed = made.new_game(away=None, evidence=made.long, archive=False)
+    result = run("roster", typed, "--suggest")
+    expected = made.games.run("roster", typed, "--suggest")
+    assert (result.returncode, result.stderr) == (DONE, "") and result.stdout == expected.stdout, result
+    assert result.stdout.startswith("the numbers shifts-3.evidence shows again and again, on each of two sweater "
+                                    "colours:\n"), result.stdout
+
+    def stands_in(script):
+        (alone / program.name).write_text("#!/bin/sh\n" + script)
+        (alone / program.name).chmod(0o755)
+
+    def begun(of):
+        """The copied tool's `detect` of a game, started as the leader of a process group and a session of its
+        own; the script that stands in has said that it started, and its own process number."""
+        process = subprocess.Popen([str(copied), "detect", str(of)], env=environment, text=True,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   start_new_session=True)
+        line = process.stdout.readline().split()
+        assert line[:1] == ["started"] and len(line) == 2, line
+        return process, int(line[1])
+
+    def gone(script):
+        """Holds that the script has ended, within half a minute; a script that has not is ended here."""
+        try:
+            base.wait_until(lambda: base.ended(script), "the program to end")
+        finally:
+            if not base.ended(script):
+                os.kill(script, signal.SIGKILL)
+
+    def ends(process, script, number):
+        """What the tool and the script said when the tool has ended, within half a minute."""
+        try:
+            output, errors = process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            gone(script)
+            raise AssertionError(f"signal {number} to the tool did not end the detection") from None
+        gone(script)
+        return process.returncode, output, errors
+
+    # A scan that ends well is followed by the solve, in the tool's own process: the script solves nothing.
+    # The program was handed what a scan takes of a detection's words, after `--no-wait` as the command was
+    # given it and with the game after `--`.
+    stands_in('printf "%s\\n" "$@"\n')
+    game = made.new_game()
+    shifts = game / "_hockeymon" / "shifts"
+    for words, handed in (
+            (("--no-wait", "--run", "3", "--work-dir", made.root, "--game-id", "game-a"),
+             ["--no-wait", "--game-id", "game-a", "--work-dir", str(made.root), "--run", "3", "--", str(game)]),
+            ((), ["--", str(game)])):
+        result = run("detect", game, *words)
+        said = result.stdout.splitlines(keepends=True)
+        assert said[:len(handed)] == [word + "\n" for word in handed], (words, result)
+        result.stdout = "".join(said[len(handed):])
+        solved_lines(result, "shifts-3.evidence", shifts / "shifts-3.json")
+        assert base.tree(shifts) == [".lock", "roster.json", "shifts-3.evidence", "shifts-3.json", "work"], (
+            base.tree(shifts))
+        (shifts / "shifts-3.json").unlink()
+    # The run a detection is told is the run it solves; without one, where the game holds the evidence of
+    # two, the solve asks which, and its status is the detection's.
+    shutil.copyfile(made.evidence, shifts / "shifts-5.evidence")
+    result = run("detect", game, "--run", "5")
+    assert result.returncode == DONE and result.stdout.startswith(f"--run\n5\n--\n{game}\n"), result
+    assert "solved shifts-5.evidence with the roster of revision 1: " in result.stdout, result.stdout
+    assert (shifts / "shifts-5.json").exists() and not (shifts / "shifts-3.json").exists(), base.tree(shifts)
+    result = run("detect", game)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        REFUSED, f"--\n{game}\n", f"hstream-shifts solve: {game} has the evidence of more than one run: "
+        "shifts-3.evidence, shifts-5.evidence. Say which with --run N\n"), result
+
+    # A scan that does not end well ends the detection with its status, whatever that is: the tool says
+    # nothing of its own, and suggests and solves nothing.
+    game = made.new_game()
+    shifts = game / "_hockeymon" / "shifts"
+    for status in (FAILED, 7, REFUSED, MISSING, TRY_LATER, STOPPED):
+        stands_in(f'echo "what a scan says"\necho "and why it ended" >&2\nexit {status}\n')
+        result = run("detect", game)
+        assert (result.returncode, result.stdout, result.stderr) == (
+            status, "what a scan says\n", "and why it ended\n"), (status, result)
+    assert base.tree(shifts) == held, base.tree(shifts)
+
+    # One process tree and one stop. The scan is the tool's child, in the tool's process group and session,
+    # so whoever signals the tool's group reaches both; and a stop sent to the tool's process alone is sent on
+    # to the scan, whose status is the detection's. Nothing is solved after it.
+    stands_in("trap 'echo stopped; exit 42' TERM INT\necho started $$\nwhile :; do sleep 0.02; done\n")
+    for number in (signal.SIGTERM, signal.SIGINT):
+        process, script = begun(game)
+        parent, group, session = Path(f"/proc/{script}/stat").read_text().rsplit(")", 1)[1].split()[1:4]
+        assert (int(parent), int(group), int(session)) == (process.pid,) * 3, (parent, group, session, process.pid)
+        process.send_signal(number)
+        assert ends(process, script, number) == (42, "stopped\n", ""), number
+    # A tool that is killed sends nothing on: the system stops the scan, as it stops the scan of `scan`.
+    process, script = begun(game)
+    process.kill()
+    assert process.wait(timeout=30) == -signal.SIGKILL, process.returncode
+    gone(script)
+    assert process.stdout.read() == "stopped\n" and process.stderr.read() == "", process
+    process.stdout.close()
+    process.stderr.close()
+    assert base.tree(shifts) == held, base.tree(shifts)
+    # A stop that finds the scan through: the program ends well all the same, and the stop is the tool's
+    # too. The detection ends there and says so; it solves nothing for a game with a roster and suggests
+    # nothing for a game without one.
+    stands_in("trap 'echo through; exit 0' TERM INT\necho started $$\nwhile :; do sleep 0.02; done\n")
+    bare = made.new_game(home=None, away=None)
+    for of, number in ((game, signal.SIGTERM), (game, signal.SIGINT), (bare, signal.SIGTERM)):
+        process, script = begun(of)
+        process.send_signal(number)
+        assert ends(process, script, number) == (STOPPED, "through\n", DETECT_STOPPED), (of, number)
+    assert base.tree(shifts) == held, base.tree(shifts)
+    assert base.tree(bare / "_hockeymon" / "shifts") == ["shifts-3.evidence"], base.tree(bare / "_hockeymon")
+    # Without a stop the game without a roster is answered with what the evidence suggests.
+    stands_in("exit 0\n")
+    result = run("detect", bare)
+    assert result.returncode == MISSING and result.stdout != "" and result.stderr.startswith(
+        "hstream-shifts detect: the game has no roster, and shifts are found for the numbers of one: "), result
+    # That suggestion is a result: where it cannot be written the detection fails, and says which text it was.
+    with open("/dev/full", "wb") as full:
+        result = subprocess.run([str(copied), "detect", str(bare)], stdout=full, stderr=subprocess.PIPE, text=True,
+                                stdin=subprocess.DEVNULL, env=environment, timeout=60)
+    assert (result.returncode, result.stderr) == (
+        FAILED, "hstream-shifts detect: cannot write the suggestion to the standard output: "
+        f"{os.strerror(errno.ENOSPC)}\n"), result
+    # A detection's solve whose list has its name where the flush of the shift directory fails: the solve's
+    # line and the status of a failure, and the list stands.
+    flushed = made.new_game()
+    listed = flushed / "_hockeymon" / "shifts" / "shifts-3.json"
+    shim = base.slow(types.SimpleNamespace(directory=flushed / "_hockeymon" / "shifts"), directory_error=errno.EIO)
+    result = run("detect", flushed, env={**environment, **{name: shim[name] for name in (
+        "LD_PRELOAD", "HSTREAM_SLOW_FILES_IN", "HSTREAM_DIRECTORY_FSYNC_ERROR")}})
+    assert (result.returncode, result.stderr) == (
+        FAILED, f"hstream-shifts solve: {base.left_unflushed(listed)}\n"), result
+    assert json.loads(listed.read_text())["source"]["kind"] == "detected" and (
+        "_hockeymon/shifts/shifts-3.json", "file", "saved-state", "shifts") in base.inventory(flushed), (
+            base.inventory(flushed))
+
+    # A stop that reaches the tool after it has set its answer to one and before it starts the scan's program
+    # starts no scan, and so no detection: the scan's line, and nothing suggested or solved. The shim makes
+    # the tool wait where it looks for the program, and the stop is sent into that wait.
+    stands_in("echo started\nexit 0\n")
+    slowed = {**environment, "LD_PRELOAD": str(base.SHIM), "HSTREAM_SLOW_ACCESS_OF": str(alone / program.name),
+              "HSTREAM_SLOW_ACCESS_MS": "60000"}
+    for number in (signal.SIGTERM, signal.SIGINT):
+        process = subprocess.Popen([str(copied), "detect", str(game)], text=True, stdin=subprocess.DEVNULL,
+                                   env=slowed, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            base.wait_until(lambda: base.handles(process.pid, number) and base.sleeps(process.pid),
+                            "the tool to look for the program")
+            process.send_signal(number)
+            output, errors = process.communicate(timeout=30)
+        finally:
+            if process.poll() is None:
+                process.kill()
+        assert (process.returncode, output, errors) == (
+            STOPPED, "", "hstream-shifts scan: stopped; nothing was written\n"), (number, process.returncode, errors)
+    assert base.tree(shifts) == held, base.tree(shifts)
+
+    # Under --follow-stdin the program is handed the switch and the standard input, and the tool reads that
+    # input once the program has ended. Its end stops the detection there, and so does a line `q` that the
+    # scan left unread; an input that stays open and says nothing stops nothing.
+    stands_in('printf "%s\\n" "$@"\n')
+    handed = f"--follow-stdin\n--\n{game}\n"
+    result = run("detect", game, "--follow-stdin")
+    assert (result.returncode, result.stdout, result.stderr) == (STOPPED, handed, DETECT_STOPPED), result
+
+    def followed(text):
+        """`detect --follow-stdin` with a standard input that holds `text` and stays open until the command
+        has ended."""
+        read_end, write_end = os.pipe()
+        try:
+            os.write(write_end, text)
+            return run("detect", game, "--follow-stdin", stdin=read_end)
+        finally:
+            os.close(read_end)
+            os.close(write_end)
+
+    for text in (b"q\n", b"quit\r\n", b"a line that stops nothing\nq\n"):
+        result = followed(text)
+        assert (result.returncode, result.stdout, result.stderr) == (STOPPED, handed, DETECT_STOPPED), (text, result)
+    assert base.tree(shifts) == held, base.tree(shifts)
+    result = followed(b"a line that stops nothing\n")
+    assert result.stdout.startswith(handed), result
+    result.stdout = result.stdout[len(handed):]
+    solved_lines(result, "shifts-3.evidence", shifts / "shifts-3.json")
+
+
+def detect_of_a_run_no_list_can_state(scans):
+    """A game whose directory is named in another encoding than UTF-8, with a run that recorded the name as
+    its id: `detect` ends as `scan` does there, with the real program's refusal where its scan starts, before
+    a model is opened or a picture read, and with the status of something refused. It solves nothing and
+    leaves nothing: a list of that run could not be written."""
+    games = scans.games
+    drawn = games.new()
+    base.written(scans.maker, "h264", drawn / base.SCAN_ARCHIVE)
+    base.write_run(drawn / base.SCAN_DATABASE, games.schema, 120, rate=(30, 1))
+    latin = os.fsencode(games.new().parent) + b"/game-\xe9"
+    os.mkdir(latin)
+    with open(latin + b"/game-\xe9-program_4k_output-with-audio-3.mp4", "wb") as copy:
+        copy.write((drawn / base.SCAN_ARCHIVE).read_bytes())
+    shutil.copyfile(drawn / base.SCAN_DATABASE, latin + b"/game-\xe9_telemetry-3.db")
+    recorded = sqlite3.connect(os.fsdecode(latin + b"/game-\xe9_telemetry-3.db"))
+    recorded.execute("UPDATE runs SET game_id = CAST(? AS TEXT)", (b"game-\xe9",))
+    recorded.commit()
+    recorded.close()
+    held = sorted(os.listdir(latin))
+    result = subprocess.run([os.fsencode(games.tool), b"detect", latin, b"--work-dir",
+                             os.fsencode(scans.work_of(drawn))], env=scans.environment(None, None),
+                            capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        REFUSED, b"", b"hstream-shifts scan: a shift list cannot state this run: game_id must be UTF-8\n"), result
+    assert sorted(os.listdir(latin)) == held and scans.kept(drawn) == [], (os.listdir(latin), scans.kept(drawn))
+
+
+def detect_without_a_decoder(scans):
+    """A build that decodes no picture in software: `detect` ends as `scan` does there, in the words of the
+    real program and with the status of something missing, and solves nothing though the game has a roster."""
+    games = scans.games
+    game = games.new()
+    base.written(scans.maker, "h264", game / base.SCAN_ARCHIVE)
+    base.write_run(game / base.SCAN_DATABASE, games.schema, 120, rate=(30, 1))
+    assert scans.run("roster", game, "--set", "home=17", "--own", "home").returncode == DONE
+    shifts = game / "_hockeymon" / "shifts"
+    held = base.tree(shifts)
+    scanned = scans.scan(game)
+    assert scanned.returncode == MISSING and scanned.stdout == "", scanned
+    (line,) = base.said(scanned.stderr)
+    assert line.startswith("hstream-shifts scan: this build cannot decode the archive's pictures: "), line
+    result = scans.run("detect", game, "--work-dir", scans.work_of(game))
+    assert (result.returncode, result.stdout, base.said(result.stderr)) == (MISSING, "", [line]), result
+    assert base.tree(shifts) == held and scans.kept(game) == [], (base.tree(shifts), scans.kept(game))
+
+
+def detect_stopped_in_its_scan(scans):
+    """A stop that is sent to the tool alone while its `detect` scans, with the real program: the scan is a
+    process of its own, the program beside the tool, with the tool's standard input, output and error; the
+    stop is sent on to it, and the detection ends with the scan's status and solves nothing. The next
+    detection scans and solves."""
+    config = scans.baseline((("shifts", "scan", "minimum_look_interval_ms"), "0"))
+    game = scans.game()
+    work = scans.work_of(game)
+    assert scans.run("roster", game, "--set", "home=17", "--own", "home").returncode == DONE
+    shifts = game / "_hockeymon" / "shifts"
+    held = base.tree(shifts)
+    # The detection's output goes into a pipe that takes no more: its scan waits at its first line of progress.
+    read_end, write_end = base.full_pipe()
+    process = scans.start("detect", game, "--work-dir", work, config=config, stdout=write_end)
+    os.close(write_end)
+    base.wait_until(lambda: any(line.startswith("hstream-shifts scan: scanning ") for line in base.peek(process)),
+                    "the detection's scan to reach its long work")
+    program = base.program_of(process)
+    assert program not in (None, process.pid), program
+    assert os.readlink(f"/proc/{program}/exe") == str(scans.games.tool.with_name("hstream-shifts-scan")), program
+    assert base.standard_descriptors(program) == base.standard_descriptors(process.pid), program
+    # The signal goes to the tool's process alone, as a supervisor sends it.
+    process.send_signal(signal.SIGTERM)
+    base.drain(read_end)
+    errors = process.said.decode() + process.stderr.read()
+    assert process.wait(timeout=60) == STOPPED, (process.returncode, errors)
+    # The scan's line, once, and no line of a detection or a solve after it; the program ended before the
+    # tool did, and the game holds what it held.
+    assert base.said(errors)[1:] == ["hstream-shifts scan: stopped; nothing was written"], errors
+    assert not Path(f"/proc/{program}").exists(), program
+    assert base.tree(shifts) == held and scans.kept(game) == [], (base.tree(shifts), scans.kept(game))
+    process.stderr.close()
+    result = scans.run("detect", game, "--work-dir", work)
+    assert result.returncode == DONE and (shifts / "shifts-3.json").exists(), result
+    assert "solved shifts-3.evidence with the roster of revision 1: 1 skater, 1 shift " in result.stdout, result.stdout
+
+
 def detect_end_to_end(made, scans):
     """`detect` on the scan's made-up run: without a roster, then with one; and the way on to a video."""
     game = scans.game()
@@ -1068,7 +1499,9 @@ def detect_end_to_end(made, scans):
                         "cannot be placed"), lines[4]
     assert lines[5] == ("warning: the two sides' sweaters could not be told apart by colour: too few looks read a "
                         "number only one side's roster lists. A number both sides wear cannot be placed"), lines[5]
-    assert len(lines) == 7, lines
+    # Under the warnings, how a command answers the first of them.
+    assert lines[6] == f"`hstream-shifts roster {game} --set away=LIST` says who played for away", lines[6]
+    assert len(lines) == 8, lines
     assert (evidence.stat().st_ino, evidence.stat().st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
     document = json.loads((shifts / "shifts-3.json").read_text())
     # The run begins at 171 s of the game and lasts a quarter of a minute: one shift of the standing player
@@ -1152,21 +1585,26 @@ def main(tool, maker, baseline, schema, table, cases_script):
         solve_usage(made)
         by_files = solve_by_files(made)
         solve_in_a_game(made, by_files)
+        solve_after_the_name(made)
         solve_refusals(made)
         solve_configuration(made)
         what_a_side_line_says(made)
         a_side_nobody_typed(made)
+        detect_program(made)
 
         scans = base.Scans(games, maker, table)
+        detect_of_a_run_no_list_can_state(scans)
         if not base.scan_no_pictures(scans):
+            detect_without_a_decoder(scans)
             print("SKIPPED: this build decodes no picture in software, so `scan` refuses every archive by name: "
-                  "`detect` did not run")
+                  "`detect` on the scan's made-up run, end to end and stopped in its scan, did not run")
             return
         if scans.archive is None:
-            print("SKIPPED: this host's ffmpeg encodes no H.264 from the pictures the test draws: `detect` did not "
-                  "run")
+            print("SKIPPED: this host's ffmpeg encodes no H.264 from the pictures the test draws: `detect` on the "
+                  "scan's made-up run, end to end and stopped in its scan, did not run")
             return
         detect_end_to_end(made, scans)
+        detect_stopped_in_its_scan(scans)
 
 
 if __name__ == "__main__":

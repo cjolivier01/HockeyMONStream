@@ -1,6 +1,6 @@
 // The exported job, at the start of a launch (JobLaunch.h): what a line with the job's flag may not hold,
 // and the line as the AMD launcher's parser is handed it.
-// docs/gpu-backend-one-application-plan.md, unit 31g.
+// docs/gpu-backend-one-application-plan.md, units 31g and 31j.
 #include "src/apps/hstream-cli/amd_sides/JobLaunch.h"
 
 #include <algorithm>
@@ -168,32 +168,43 @@ std::optional<std::string> JobLineRefused(
   return std::nullopt;
 }
 
-std::optional<std::string> JobNotPlayedYet(
-    const std::string& game, bool turns, bool calibrates, const std::string& why) {
-  if (turns)
-    return "an encode job that would turn the saved output: " + game + " (" + why +
-        "): a job plays the saved output at its own rotation";
-  if (calibrates)
-    return "an encode job of a game that would be calibrated first: " + game + " (" + why +
-        "): a job plays a saved calibration";
+std::optional<std::string> JobNotPlayedYet(const std::string& game, const JobsCalibration& seen) {
+  if (!seen.Calibrates())
+    return std::nullopt;
+  const std::string first = "an encode job of a game that would be calibrated first: " + game + " (" + seen.why + "): ";
+  const char* const plays_saved =
+      "a job plays a saved alignment, and makes a rink mask only where it is of a selected time, in passes "
+      "of its own";
+  if (!seen.prompted.empty())
+    return first + "a job has no operator to answer a calibration's prompt (" + seen.prompted + ")";
+  if (seen.solves)
+    return first + plays_saved;
+  if (seen.reframes)
+    return first + "a job frames no saved alignment again";
+  if (seen.in_its_own_graph)
+    return first + plays_saved;
+  if (seen.for_another_precision)
+    return first +
+        "a job makes no rink mask again for a frame the game keeps at another precision than the launch stitches at";
+  if (seen.masks && seen.stitcher_makes_no_mask)
+    return first +
+        "the launch's settings switch the stitcher's own rink mask off "
+        "(pipeline.hmstitcher.private-properties.calibrate-field-mask), so the application would make none and the "
+        "job would play without one";
   return std::nullopt;
 }
 
 std::optional<std::string> JobsScoreboardNotPlayed(const ProgramLaunch& launch) {
   const std::string flag = std::string("--") + kJobFlag;
-  // The launch's use of a scoreboard as the start-up reads it of every line: the board's own camera first,
-  // which supplies the picture and needs no corners; then whether the cropper will find corners, the
-  // launch's own or the game's own file's. A use that does not read is the line's own question's to refuse.
+  // The launch's use of a scoreboard as the start-up reads it of every line: the board's own camera, which
+  // supplies the picture and needs no corners. A use that does not read is the line's own question's to
+  // refuse, and so is what a launch without corners does at its first picture (ScoreboardLaunch.h).
   const auto use = ReadScoreboardUse(launch);
   if (!use.ok())
     return std::nullopt;
   if (use->camera)
     return "an encode job with a scoreboard from its own camera (" + flag +
-        " with rink.scoreboard.camera.enabled): the one application plays no scoreboard's camera yet";
-  if (use->unselected)
-    return "an encode job that would ask for its scoreboard's corners (" + flag +
-        "; the launch draws or reads a scoreboard and " + launch.game.filename().string() +
-        " has no saved corners): a job runs with nobody to choose them";
+        " with rink.scoreboard.camera.enabled): no launch has played a job with a scoreboard's camera";
   return std::nullopt;
 }
 

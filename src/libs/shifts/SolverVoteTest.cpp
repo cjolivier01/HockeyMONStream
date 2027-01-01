@@ -3,9 +3,12 @@
 // posterior are taken over, which reads it counts, each weight of its confidence, what a candidate is, and
 // the stretches nobody is named for, each at the number where the rule turns. What the whole solver makes of
 // the made-up games is shift_solver_test's.
+// The confidences that are held to the bit (TheConfidence, TheCandidates) hold the library's
+// -ffp-contract=off: a weight's product fused into the sum after it gives another confidence there.
 // usage: solver_vote_test BASELINE.yaml
 #include "hstream/src/libs/shifts/SolverVote.h"
 
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -371,6 +374,27 @@ void TheConfidence() {
     Expect(Near(vote.shifts[0][0].posterior, posterior), "The posterior of the whole case");
     Expect(Near(vote.shifts[0][0].confidence, logistic(sum)), "Every weight together");
   }
+  // To the bit: the bias, then each weight's product added by itself, in that order, from the shift's own
+  // votes and posterior. The second weights were looked for: with them each of the three products that is
+  // not by one or nothing, fused alone into the sum after it, gives another confidence; with the measured
+  // program's the votes' and the posterior's do.
+  {
+    const std::array<std::array<double, 5>, 2> weights = {
+        {{-0.6545, 1.8984, 1.8111, 0.5218, -0.6273}, {1.1, -1.9, 0.8, -2.3, -0.4}}};
+    for (const auto& w : weights) {
+      SolverModel::Vote model;
+      model.confidence_weights = {w[0], w[1], w[2], w[3], w[4]};
+      Ballots made(8, 7);
+      made.Lineup(on).Paths(on).Presence("11111100").Reads({0, 1, 2});
+      made.Posterior({0.9, 0.9, 0.9, 0.9, 0.5, 0.5, 0.25, 0.25});
+      const SolverVotedShift shift = TakeVote(made.ballots, Settings(), model).shifts[0][0];
+      Expect(
+          shift.confidence ==
+              logistic(
+                  w[0] + w[1] * (shift.votes - 2.0) + w[2] * shift.posterior + w[3] * std::log1p(3.0) + w[4] * 1.0),
+          "Every weight together, to the bit, at a bias of " + std::to_string(w[0]));
+    }
+  }
 }
 
 void TheCandidates() {
@@ -394,6 +418,20 @@ void TheCandidates() {
     Expect(first.posterior == 0.5 && second.posterior == 0.25, "A candidate's posterior over its play seconds");
     Expect(Near(first.confidence, logistic(-1.0 + 2.0 * 0.5)), "A candidate's confidence: the bias and the posterior");
     Expect(Near(second.confidence, logistic(-1.0 + 2.0 * 0.25 - 0.5)), "And what decoder P's own are worth less");
+    // To the bit, with weights and posteriors that are not whole: the bias, then the posterior's product
+    // added by itself, then what decoder P's own are worth less. The weights were looked for: with each of
+    // them the posterior's product, fused into the sum after it, gives both candidates another confidence.
+    for (const auto& w : {std::array<double, 3>{-0.2, 1.8, -1.9}, std::array<double, 3>{0.8, -2.5, -2.7}}) {
+      SolverModel::Vote other;
+      other.candidate_weights = {w[0], w[1], w[2]};
+      made.Posterior({0.3, 0.3, 0.3, 0.3, 0.3, 0.3, 0.7, 0.7, 0.7, 0.7, 0.7, 0.7});
+      const SolverVote again = TakeVote(made.ballots, Settings(), other);
+      Expect(
+          again.candidates[0][0].confidence == logistic(w[0] + w[1] * again.candidates[0][0].posterior + w[2] * 0.0) &&
+              again.candidates[0][1].confidence ==
+                  logistic(w[0] + w[1] * again.candidates[0][1].posterior + w[2] * 1.0),
+          "A candidate's confidence to the bit, at a bias of " + std::to_string(w[0]));
+    }
   }
   // Five seconds are a candidate, four are none; a hole is not closed.
   {

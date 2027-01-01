@@ -74,8 +74,14 @@ def published(game_directory, before):
     return sorted(set(os.listdir(game_directory)) - before)
 
 
-def run_case(cli, finalizer, tool, game_directory, start, rate, case, sinks, bound, length, telemetry, work):
-    """One managed run. Returns the frames each published archive holds and the telemetry's samples."""
+def run_case(cli, finalizer, tool, game_directory, start, rate, case, sinks, bound, length, telemetry, work,
+             kept=False):
+    """One managed run. Returns the frames each published archive holds and the telemetry's samples.
+
+    `kept` says that the run plays on in the graph that calibrated (calibrating_cases). Such a graph is not
+    bounded by a count of pairs: the run stops where a picture of the limit has come out, and the pairs that
+    were in the graph by then follow it. Its archives hold the limit's frames and those, every archive the same
+    number, and everything else of an archive is held to the frames it holds."""
     game = game_directory.name
     before = set(os.listdir(game_directory))
     arguments = [
@@ -105,6 +111,11 @@ def run_case(cli, finalizer, tool, game_directory, start, rate, case, sinks, bou
         counts = {}
         frames = clip_frames(length, rate)
         period = Fraction(10**9) / rate
+        if kept:
+            # The limit's frames at the least, and fewer than as many again; one number for every archive.
+            held = {probe(tool, game_directory / name)["frames"] for name in archives}
+            assert len(held) == 1 and frames <= min(held) < 2 * frames, (case, sorted(held), frames, str(rate))
+            frames = held.pop()
         for name in archives:
             video = probe(tool, game_directory / name)
             assert video["frames"] == frames, (case, name, video["frames"], frames, str(rate))
@@ -144,46 +155,6 @@ def run_case(cli, finalizer, tool, game_directory, start, rate, case, sinks, bou
                 path.unlink(missing_ok=True)
 
 
-def refused_case(cli, finalizer, game_directory, start, case, sinks, bound, words, work):
-    """One managed run that its runner refuses before it takes the game: the finalizer ends with a failure and
-    publishes nothing, the runner's own log holds the refusal's words, and the game has neither a claim nor a
-    calibration."""
-    game = game_directory.name
-    before = set(os.listdir(game_directory))
-    arguments = [
-        finalizer, "--game-dir", str(game_directory), "--new-run", "--",
-        cli, "-g", game, "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks, "--start-time=" + start,
-        DETECTOR, "--options=telemetry.enabled=0", "--options=hstream_ui.job.capture_telemetry=0",
-    ] + bound
-    environment = dict(os.environ, HM_GAME_DIR=str(game_directory.parent), HM_OUTPUT_WORK_DIR=str(work / case))
-    run = subprocess.run(arguments, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True, timeout=1200)
-    added = published(game_directory, before)
-    # The finalizer names the runner's own log, which a run that failed leaves in its working directory.
-    said = run.stdout
-    for line in run.stdout.splitlines():
-        log = Path(line.split("log: ", 1)[1].strip()) if line.startswith("Encoding job; log: ") else None
-        if log and log.is_file():
-            said += log.read_text(errors="replace")
-    try:
-        assert run.returncode != 0, (case, "the run was played", run.stdout[-4000:])
-        assert words in said, (case, "the refusal's words", said[-6000:])
-        assert added == [], (case, "a refused run published", added)
-        state = game_directory / "_hockeymon"
-        assert not (state / "game-operation.yaml").exists(), (case, "the game is still claimed")
-        made = sorted(path.name for path in state.glob("mapping_*.tif")) + sorted(
-            path.name for path in state.glob("rink_mask_*.png"))
-        assert not made, (case, "a refused run calibrated the game", made)
-        print(json.dumps(dict(case=case, sinks=sinks, bound=bound, refused=words)), flush=True)
-    finally:
-        for name in added:
-            path = game_directory / name
-            if path.is_dir():
-                shutil.rmtree(path, ignore_errors=True)
-            else:
-                path.unlink(missing_ok=True)
-
-
 def new_game(game_directory, work, case):
     """A game with no saved state, for a case of its own: a state directory that holds nothing, and links to
     the recordings of `game_directory`."""
@@ -195,15 +166,25 @@ def new_game(game_directory, work, case):
     return game
 
 
+def kept_mask(cli, finalizer, tool, game_directory, rate, work, kept):
+    """A managed run of a new game from the recording's start, with a rink mask of the first frame, a second
+    long, into the 4K copy. `kept`: the runner plays on in the graph that calibrated."""
+    return run_case(
+        cli, finalizer, tool, new_game(game_directory, work, "kept"), "0", rate, "kept_mask", "ENCODE_PROGRAM_4K_FILE",
+        ["--time-limit=1", "--options=stitching.rink_mask_frame_time=auto",
+         "--options=pipeline.hmplaycropper.show-scoreboard=0"], "1", 0, work, kept=kept)
+
+
 def calibrating_cases(cli, finalizer, tool, game_directory, start, rate, backend, work, counts):
     """The managed runs of a game that is calibrated first. Returns how many were played.
 
     The shared application, which is NVIDIA's runner and on AMD the one application, calibrates in the graph the
     line asks for where the mask is of the first frame: it replaces that graph where the launch begins after the
-    recording's start, and keeps it where the launch begins there. On AMD the one application refuses an archive
-    on a graph it would keep, before it takes the game. The AMD launcher calibrates in passes of its own. Of the
-    AMD programs the launcher's own (hstream-cli) and the one application play these runs; the launcher's
-    streaming program plays none of them."""
+    recording's start, and keeps it where the launch begins there. A kept graph is asked of the one application
+    on AMD alone: it plays on with the archive on that graph, which is not bounded by a count of pairs (run_case,
+    `kept`). The AMD launcher calibrates in passes of its own. Of the AMD programs the launcher's own
+    (hstream-cli) and the one application play these runs; the launcher's streaming program plays none of
+    them."""
     replaces = backend == "nvidia" or Path(cli).name == "hstream-cli-one"
     passes = backend == "amd" and Path(cli).name in ("hstream-cli", "hstream-cli-one")
     board = "--options=pipeline.hmplaycropper.show-scoreboard=0"
@@ -226,17 +207,9 @@ def calibrating_cases(cli, finalizer, tool, game_directory, start, rate, backend
             cli, finalizer, tool, new_game(game_directory, work, "passes"), start, rate, "owed_passes",
             "ENCODE_PROGRAM_4K_FILE", ["--time-limit=1", board], "1", 1, work)
         # A new game from the recording's start, an automatic mask. The launcher plays the bounded run behind
-        # its passes. The one application would keep the graph that calibrated and play on in it, with the
-        # archive on it: its start-up refuses that run by name, and the game stays as new as it was.
-        if replaces:
-            refused_case(
-                cli, finalizer, new_game(game_directory, work, "kept"), "0", "kept_mask", "ENCODE_PROGRAM_4K_FILE",
-                ["--time-limit=1", first_frame, board],
-                "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing", work)
-        else:
-            counts["kept_mask"] = run_case(
-                cli, finalizer, tool, new_game(game_directory, work, "kept"), "0", rate, "kept_mask",
-                "ENCODE_PROGRAM_4K_FILE", ["--time-limit=1", first_frame, board], "1", 0, work)
+        # its passes: the run's frames. The one application keeps the graph that calibrated and plays on in
+        # it, with the archive on it: the limit's frames and the pairs that followed them.
+        counts["kept_mask"] = kept_mask(cli, finalizer, tool, game_directory, rate, work, kept=replaces)
         played += 2
     return played
 

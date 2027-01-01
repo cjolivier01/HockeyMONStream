@@ -49,6 +49,9 @@ struct Instance {
   std::optional<guint> preview_place;
   std::shared_ptr<GstElement> preview_channel;
   std::optional<MonitorSound> monitor;
+  // The size of the panorama's own window, where the launch asked for one and the render sink's section
+  // names it (unit 31h): the stitched monitor's picture.
+  std::optional<std::pair<int, int>> panoramas_window;
   // The instance's place in the process's pause (RunPause.h), or 0 before it has one.
   uint64_t party = 0;
   // Its place in the run's seek (RunSeek.h), or 0 before it has one: read on the thread that brings a
@@ -219,6 +222,8 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenPreview(
   if (!shown.ok())
     return shown.status();
   const std::string words = RenderSinksOutputWords(shown->channel);
+  // The stitched monitor in the panorama's own window has the size the launch asked that window to have
+  // (unit 31h); every other preview the one the desktop's bounds give its picture.
   const auto settings = ResolvePreviewOutput(
       preview->launch,
       shown->channel,
@@ -227,7 +232,8 @@ absl::StatusOr<std::unique_ptr<ArchiveOutput>> OpenPreview(
       program.rate_n,
       program.rate_d,
       preview->window,
-      preview->display);
+      preview->display,
+      shown->channel.picture == PreviewPicture::kMonitor ? instance.panoramas_window : std::nullopt);
   if (!settings.ok())
     return settings.status();
   if (!channel)
@@ -386,6 +392,7 @@ absl::Status MakeLaunchArchiveSinks(
   };
   std::vector<Resolved> archives;
   std::optional<guint> preview_place;
+  std::optional<std::pair<int, int>> panoramas_window;
   for (guint at = 0; at < count && at < MAX_SINK_BINS; ++at) {
     const NvDsSinkSubBinConfig& config = configs[at];
     if (!config.enable || config.source_id != index || config.link_to_demux)
@@ -398,6 +405,9 @@ absl::Status MakeLaunchArchiveSinks(
         if (!run.preview_channel || !run.preview || !run.open_preview)
           return absl::InvalidArgumentError("The render sink was asked for without the run its preview opens from");
         preview_place = at;
+        // The panorama's own window (unit 31h): its size, where the render sink's section names one.
+        if (launch.panoramas_window && config.render_config.width > 0 && config.render_config.height > 0)
+          panoramas_window = std::pair<int, int>(config.render_config.width, config.render_config.height);
       }
       continue;
     }
@@ -412,6 +422,7 @@ absl::Status MakeLaunchArchiveSinks(
   instance->launch = launch;
   instance->run = std::move(run);
   instance->preview_place = preview_place;
+  instance->panoramas_window = panoramas_window;
   // Then each file, where the application named it. A closed launch takes no file's place and says no
   // archive's line: its settings were resolved above for what they refuse, and that is all of it.
   std::map<guint, Waiting> opened;

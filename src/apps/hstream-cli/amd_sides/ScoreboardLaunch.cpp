@@ -2,11 +2,15 @@
 // docs/gpu-backend-one-application-plan.md, unit 30d.
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 
+#include "src/apps/hstream-cli/amd_sides/ScoreboardCameraLaunch.h"
+
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <system_error>
+#include <vector>
 
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "hstream/src/libs/common/GameStorage.h"
@@ -61,15 +65,10 @@ bool ValidPublicHost(const std::string& host) {
 // done with them what it does (a new alignment retires them).
 absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& configuration, bool game_holds_corners) {
   ScoreboardUse use;
-  // The board's own camera first: it supplies the picture and needs no corners, and nothing else is read
-  // of a launch that has it. A switch that does not read is the launcher's own readers' to refuse, below.
-  try {
-    const auto camera = get_node(configuration.values, "rink.scoreboard.camera");
-    use.camera = camera && (*camera)["enabled"].as<bool>();
-  } catch (const std::exception&) {
-  }
-  if (use.camera)
-    return use;
+  // The board's own camera supplies the picture and needs no corners (unit 31i). A switch that does not
+  // read is the launcher's own readers' to refuse, below, as is what else they refuse of a camera's launch:
+  // its crop, its size, a filter the AMD scoreboard does not have.
+  use.camera = HasScoreboardCamera(configuration);
   try {
     const auto unselected = hm::program::ProgramScoreboardUnselected(configuration);
     if (!unselected.ok())
@@ -94,6 +93,9 @@ absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& conf
     // and nobody is asked; none there, and the cropper asks.
     if (*board && (*board)->corners != hm::program::ScoreboardCorners::kSaved)
       use.unselected = !game_holds_corners;
+    // A camera's cropper never asks for corners.
+    if (use.camera)
+      use.unselected = false;
     return use;
   } catch (const std::exception& error) {
     // What the loader makes of a document it cannot read a key of.
@@ -119,6 +121,75 @@ bool GameHoldsCorners(const ProgramLaunch& launch) {
 
 absl::StatusOr<ScoreboardUse> ReadScoreboardUse(const ProgramLaunch& launch) {
   return UseOf(launch.configuration, GameHoldsCorners(launch));
+}
+
+std::optional<std::string> CornersTheLaunchNames(const ProgramLaunch& launch) {
+  using Corners = std::vector<double>;
+  const auto as_text = [](const std::optional<YAML::Node>& node) -> std::optional<Corners> {
+    if (!node || !node->IsScalar())
+      return std::nullopt;
+    Corners corners;
+    const std::string text = node->Scalar();
+    for (size_t begin = 0; begin <= text.size();) {
+      const size_t end = std::min(text.find(',', begin), text.size());
+      const std::string number = text.substr(begin, end - begin);
+      char* rest = nullptr;
+      const double value = std::strtod(number.c_str(), &rest);
+      if (rest == number.c_str() || *rest != '\0')
+        return std::nullopt;
+      corners.push_back(value);
+      begin = end + 1;
+    }
+    return corners.size() == 8 ? std::optional<Corners>(corners) : std::nullopt;
+  };
+  const auto as_pairs = [](const std::optional<YAML::Node>& node) -> std::optional<Corners> {
+    if (!node || !node->IsSequence() || node->size() != 4)
+      return std::nullopt;
+    Corners corners;
+    for (const YAML::Node& point : *node) {
+      if (!point.IsSequence() || point.size() != 2)
+        return std::nullopt;
+      for (const YAML::Node& number : point)
+        corners.push_back(number.as<double>());
+    }
+    return corners;
+  };
+  const auto drawn_at = [](const std::optional<Corners>& corners) {
+    return corners && !std::all_of(corners->begin(), corners->end(), [](double number) { return number == 0.0; });
+  };
+  // The rank of the launch's own layer, which its options and its overlay share (hm::config::LeafRanks).
+  constexpr int kLaunchRank = 3;
+  const auto of_the_line = [&](const char* path) {
+    const auto found = launch.configuration.ranks.find(path);
+    return found != launch.configuration.ranks.end() && found->second >= kLaunchRank;
+  };
+  try {
+    static constexpr char kCroppers[] = "pipeline.hmplaycropper.scoreboard-perspective-polygon";
+    static constexpr char kCanonical[] = "rink.scoreboard.perspective_polygon";
+    // The cropper's own key of the launch's rank stands, whatever it holds, over a canonical key of any rank.
+    if (of_the_line(kCroppers)) {
+      if (drawn_at(as_text(get_node(launch.configuration.values, kCroppers))))
+        return std::string(kCroppers);
+      return std::nullopt;
+    }
+    if (of_the_line(kCanonical) && drawn_at(as_pairs(get_node(launch.configuration.values, kCanonical))))
+      return std::string(kCanonical);
+  } catch (const std::exception&) {
+    // Corners that do not read are the launcher's resolvers' to refuse.
+  }
+  return std::nullopt;
+}
+
+std::string DrawnAtCornersOfTheOutputLeft(
+    const std::string& leaves,
+    const std::string& key,
+    const std::string& retiring,
+    const std::string& game,
+    const std::string& why) {
+  return "drawing a scoreboard at corners of the output " + leaves +
+      " leaves: the launch's options or overlay name them (" + key + "); " + retiring + " retires the corners of " +
+      game + "'s own file" + (why.empty() ? std::string() : " (" + why + ")") +
+      " and leaves the line's, and nothing holds those to the stitched output the launch makes";
 }
 
 std::optional<std::string> CameraSettingsNotRead(const ProgramLaunch& launch, bool editor) {
@@ -228,7 +299,9 @@ std::optional<std::string> ReadLayoutFrameVariable() {
 }
 
 std::optional<std::string> LayoutFrameNotKept(
-    const std::optional<std::string>& variable, bool calibrates, bool turns) {
+    const std::optional<std::string>& variable,
+    bool turns,
+    bool kept_under_outputs) {
   if (!variable)
     return std::nullopt;
   const std::string what =
@@ -238,10 +311,11 @@ std::optional<std::string> LayoutFrameNotKept(
   std::error_code error;
   if (variable->empty() || variable->front() != '/' || !fs::is_directory(*variable, error))
     return what + ": its value is no absolute path of a directory";
-  if (calibrates)
-    return what + " on a launch that calibrates first";
   if (turns)
     return what + " on a launch that turns the saved output";
+  if (kept_under_outputs)
+    return what + " on a launch that calibrates in a graph the application keeps, with an archive or a preview "
+                  "on it";
   return std::nullopt;
 }
 
@@ -283,29 +357,70 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     const auto use = UseOn(launch, line);
     if (!use.ok())
       return kLaunchers + std::string(use.status().message());
-    if (use->camera)
-      return std::string(
-          "what the one application does not play yet: a scoreboard from its own camera "
-          "(rink.scoreboard.camera.enabled)");
+    // The board's own camera (ScoreboardCameraLaunch.h, unit 31i): what would end its launch behind the
+    // claim, and what no launch has played. The camera's line is filled by name: three of its four members
+    // are truth values, and a value given by position can land in another member unseen.
+    if (use->camera) {
+      CameraLine camera;
+      camera.calibrates = line.calibrates;
+      camera.outputs = line.outputs;
+      camera.start_ns = line.start_ns;
+      camera.reframes = line.reframes;
+      camera.editor = hm::scoreboard::PausedLayoutFrame::Requested();
+      if (const auto refused = ScoreboardCameraNotOpened(launch, camera))
+        return *refused;
+    }
     const SelectorEnvironment environment = ReadSelectorEnvironment();
     const std::string game = launch.game.filename().string();
+    // Corners the launch's own layer names, on a launch that makes its alignment or turns the saved output:
+    // the game's own are retired with the output they were chosen on, and the line's are of no output the
+    // launch makes. Behind a calibration's passes the configurator hands the cropper the line's in the graph
+    // that plays: nobody would be asked, and the board would be drawn at them. Where the graph the line asks
+    // for calibrates the application draws at them too, or takes them out of its document and asks, by what
+    // its configurator retires there (CornersTheLaunchNames). Refused alike, ahead of the calibration's
+    // closed table, which opens neither key and would refuse the same launch by the key's name alone. The
+    // AMD launcher plays such a launch and draws the board at the line's corners.
+    if (line.retires_corners && use->unselected)
+      if (const auto key = CornersTheLaunchNames(launch))
+        return line.turns ? DrawnAtCornersOfTheOutputLeft("a turn", *key, "the turn", game)
+                          : DrawnAtCornersOfTheOutputLeft("a new alignment", *key, "the new alignment", game);
     if (const auto ends = FirstPictureEndsTheLaunch(*use, environment, game))
       return *ends;
-    // The selector's page behind a calibration, under an archive or a preview: no launch of the one
-    // application has played one. Behind a calibration the page is played into the sink that discards.
-    if (line.calibrates && line.outputs && use->unselected &&
-        AtTheFirstPicture(use->read, environment).does == FirstPicture::kAsks)
-      return "selecting the scoreboard's corners behind a calibration, with an archive or a preview on the "
-             "launch: the launch draws or reads a scoreboard, and Program of " +
-          game + " would ask for its corners at its first picture once the game is calibrated";
+    if (line.calibrates && use->unselected &&
+        AtTheFirstPicture(use->read, environment).does == FirstPicture::kAsks) {
+      // The selector's page behind a turn of the saved output (unit 30c), under an archive or a preview: no
+      // launch of the one application has played one. Into the sink that discards it is opened.
+      if (line.turns_under_outputs)
+        return "selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
+               "preview on the launch: the launch draws or reads a scoreboard, and Program of " +
+            game + " would ask for its corners at its first picture once the turned output's rink mask is made";
+      // The selector's page behind a calibration that is made in a graph the application keeps, under an
+      // archive or a preview (unit 30m): the page would open at that graph's first picture, with the launch's
+      // outputs on the graph that calibrated. No launch of the one application has played one: unit 30m's
+      // launches of a kept graph under outputs draw and read no board, and the page on a kept graph was
+      // played into the sink that discards alone. Asked ahead of the archives' question, as unit 30b's
+      // question of a kept graph was, which answered these launches until unit 30m took it out.
+      if (line.kept_under_outputs)
+        return "selecting the scoreboard's corners behind a calibration made in a graph the application keeps, "
+               "with an archive or a preview on the launch: the launch draws or reads a scoreboard, and Program of " +
+            game +
+            " would ask for its corners at the first picture of the graph that calibrated, with the launch's "
+            "outputs on it";
+      // The selector's page behind a calibration, into archives alone: no launch of the one application has
+      // played one. An archive's sink waited for a picture at a change of state, and the page stood in the
+      // way of the graph's start, until unit 26d: the page into archives alone is opened with a play of it.
+      // Into the sink that discards and under a preview the page is played.
+      if (line.archives_alone)
+        return "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws "
+               "or reads a scoreboard, and Program of " +
+            game + " would ask for its corners at its first picture once the game is calibrated";
+    }
   } else if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
              !readings.ok()) {
     // A stitched playback reads no board, and the configurator resolves the reading settings of every line.
     return kApplications + std::string(readings.status().message());
   }
-  // A launch that retires the corners and calibrates nothing turns the saved output and makes no mask: the
-  // panorama's line alone at another rotation.
-  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.calibrates, line.retires_corners))
+  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.turns, line.kept_under_outputs))
     return *frame;
   return TimelineDirectoryNotResolved(launch, hm::scoreboard::PausedLayoutFrame::Requested());
 }

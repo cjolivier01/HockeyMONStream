@@ -191,18 +191,6 @@ absl::Status RunScan(
     const std::function<bool()>& cancelled,
     ScanCounts* counts);
 
-// The numbers a scan read, most often first: a look counts for the number its surer band reads (the first
-// band's where both are as sure), where that read's confidence is at least `minimum_confidence` and it
-// carries no overlay mark.
-struct ReadNumber {
-  std::string text;
-  int64_t looks = 0;
-};
-std::vector<ReadNumber> NumbersRead(const Evidence& evidence, double minimum_confidence);
-// The line a scan ends with: how many numbers were read and, of the `most` read most, each with its looks:
-// "numbers read, with the looks that read each (3 numbers): 17:40 4:12 88:1".
-std::string NumbersSummary(const std::vector<ReadNumber>& numbers, size_t most);
-
 // ---- A game's layout: which files a scan of a game reads, and where its evidence goes.
 
 struct GameScanRequest {
@@ -232,18 +220,29 @@ struct GameScanSources {
 // The database and the archives of a game's run. With neither a run nor files: the game's only telemetry
 // database. An archive is the run's by its name: the database's label and number, one of the routes, not
 // still being published. Files named by a person that are of another label or number need proof, a
-// completed receipt of a managed run that names both, or the person's word. FailedPrecondition says what is
-// missing or what does not fit and what to pass instead; NotFound where a named file is not there.
+// completed receipt of a managed run that names both, or the person's word. NotFound says what the game does
+// not hold: the directory itself, a named file, a telemetry database of a completed run (of the run that was
+// named, where one was), an archive of the run that a scan reads. FailedPrecondition says what does not fit
+// and what to pass instead.
 absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& request, const ScanSettings& settings);
 
 // Publishes a complete work file as the game's evidence: the look for an owner of the game, the shift lock,
 // a copy into `_hockeymon/shifts/work/`, synced and renamed to `evidence_name`, the directory synced, and
-// the game's inventory refreshed. The work file stays; the caller removes it.
+// the game's inventory refreshed. The work file stays; the caller removes it. The inventory is refreshed for
+// evidence that has its name and whose directory could not be synced as well: the answer is then that
+// publication's (`PublishedUnflushed`), with what the refresh said where it failed too. Where the refresh
+// alone fails, the answer says that the evidence is published and what the refresh said.
+// `GameEvidenceIsPublished` tells those three answers from every other: the evidence is in the game, and a
+// step after it had its name failed.
 absl::Status PublishGameEvidence(
     const std::filesystem::path& game,
     const std::filesystem::path& work_file,
     const std::string& evidence_name,
     std::chrono::milliseconds patience,
     const Waiting& waiting);
+// Whether an answer of `PublishGameEvidence` is of evidence that is in the game all the same: its directory
+// could not be synced after it had its name, the game's inventory could not be refreshed, or both. A caller
+// that gets it has published: it does what follows a publication, and fails.
+bool GameEvidenceIsPublished(const absl::Status& status);
 
 } // namespace hm::shifts

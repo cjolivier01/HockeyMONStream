@@ -319,7 +319,7 @@ def sheets(games, maker):
 def sheet_usage(games, maker):
     """What `sheet` does not take, and what it reads of the baseline."""
     game = sheet_game(games, maker)
-    usage = f"Usage: hstream-shifts {SHEET} [--no-wait] [--follow-stdin]\n"
+    usage = base.usage_of(SHEET)
     for arguments, said in (
             ((), "sheet takes a game directory"),
             ((game, game), "sheet takes a game directory"),
@@ -565,7 +565,7 @@ def sheet_refusals(games, maker):
     sheet = games.root / "refusals.csv"
     assert games.run("sheet", game, "--out", sheet).returncode == DONE
     held = state(game)
-    usage = f"Usage: hstream-shifts {base.CORRECT} [--no-wait] [--follow-stdin]\n"
+    usage = base.usage_of(base.CORRECT)
     alone = "--sheet names every player and time itself: it goes without "
     for arguments, said in (
             ((game,), "correct takes one of --confirm, --drop, --give, --on, --off and --same-as, or --undo, or "
@@ -925,7 +925,7 @@ def rows(games, maker):
         "away:7", "away:9", "away:17", "away:52"] and away["bounds"] == "stay", away
 
     # What `import` does not take of it.
-    usage = f"Usage: hstream-shifts {base.IMPORT} [--no-wait] [--follow-stdin]\n"
+    usage = base.usage_of(base.IMPORT)
     plain = ("import", game, "--name", "no", source)
     together = "--format rows and --side SIDE go together: the rows are one side's, and the file does not say whose"
     for arguments, words in (
@@ -1046,7 +1046,7 @@ def known_as(games):
         "by the same number\n")
     assert roster("--known-as", "analyst", "home:4=7")[0] == DONE
     assert roster("--known-as", "analyst", "home:4=")[0] == DONE
-    usage = f"Usage: hstream-shifts {base.ROSTER} [--no-wait] [--follow-stdin]\n"
+    usage = base.usage_of(base.ROSTER)
     how = ("--known-as is SOURCE SIDE:NUMBER=OTHER, such as scoresheet home:22=52: SOURCE is scoresheet or analyst, "
            "OTHER the one or two digits that source lists the player under, and nothing after the = takes the entry "
            "away")

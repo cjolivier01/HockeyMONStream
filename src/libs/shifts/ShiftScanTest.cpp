@@ -24,6 +24,7 @@
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/media/SyntheticMp4.h"
 #include "hstream/src/libs/shifts/ShiftColour.h"
+#include "hstream/src/libs/shifts/ShiftNumbersRead.h"
 #include "src/libs/shifts/testdata/ShiftScanGame.h"
 
 namespace {
@@ -1936,7 +1937,7 @@ void Games(const fs::path& root) {
   request.run = 9;
   found = FindGameScanSources(request, settings);
   Check(
-      absl::IsFailedPrecondition(found.status()) &&
+      absl::IsNotFound(found.status()) &&
           found.status().message() == game.string() + " has no telemetry database of run 9",
       "a run the game does not have: " + std::string(found.status().message()));
   request.run.reset();
@@ -1946,7 +1947,7 @@ void Games(const fs::path& root) {
   request.run = 4;
   found = FindGameScanSources(request, settings);
   Check(
-      absl::IsFailedPrecondition(found.status()) &&
+      absl::IsNotFound(found.status()) &&
           found.status().message() ==
               game.string() +
                   " holds no archive of run 4 with the label late that a scan reads (program_4k, program): "
@@ -2227,7 +2228,7 @@ void Games(const fs::path& root) {
   none.game_id = "empty";
   found = FindGameScanSources(none, settings);
   Check(
-      absl::IsFailedPrecondition(found.status()) &&
+      absl::IsNotFound(found.status()) &&
           found.status().message() ==
               (root / "empty").string() +
                   " has no telemetry database of a completed run of the game empty (--game-id names "
@@ -2312,6 +2313,13 @@ void Games(const fs::path& root) {
                 "shifts-3.evidence is published, but the game's inventory could not be refreshed: ", 0) == 0 &&
             fs::exists(ShiftDirectory(unlisted) / "shifts-3.evidence"),
         "evidence whose game's inventory cannot be refreshed: " + std::string(published.message()));
+    // That answer is of evidence that is in the game, as the answer of a directory that could not be synced is;
+    // no other is, and it is not told by its words.
+    Check(
+        GameEvidenceIsPublished(published) && !PublishedUnflushed(published) &&
+            !GameEvidenceIsPublished(absl::OkStatus()) &&
+            !GameEvidenceIsPublished(absl::UnknownError(std::string(published.message()))),
+        "the answer of evidence that is published and not listed is told from every other");
   }
   // A stop before the lock is asked for writes nothing.
   Waiting stopping;

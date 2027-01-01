@@ -40,6 +40,9 @@ FAULTS = (
     ("seek_taken_pending", "turned", "launcher", ("stopped at step",), 3),
     ("seek_taken_pending", "turned", "one", ("stopped at step",), 3),
     ("pause_waits_for_mask", "turned", "launcher", ("The pause waited for the mask",), None),
+    # A mask that ends by itself before the case's seek is answered: the cases hold a stand-in's mask until
+    # what has to land in it has (AmdRotationCases.py, mask_stands), and a stand-in that does not stand fails.
+    ("mask_ends_early", "turned", "launcher", ("a committed rotation", "stopped at step"), 3),
     ("paused_takes_frame", "turned", "launcher", ("A paused output took a frame",), None),
     # The launcher's pause settles: the pairs under way are no launcher's to say during a pause.
     ("pause_unsettled", "turned", "launcher", ("A paused output took a frame",), None),
@@ -140,9 +143,9 @@ def cases():
     return AmdRotationCases
 
 
-def program(directory, name, role, fault=None):
+def program(directory, name, role, fault=None, **more):
     """A launcher for the stand-in in one role, with one fault or none."""
-    told = dict(role=role, fault=fault, pace=0.004, mask=0.35)
+    told = dict(role=role, fault=fault, pace=0.004, mask=0.35, **more)
     path = directory / name
     path.write_text("#!/bin/sh\nROTATION_STAND_IN={} exec {} -B {} \"$@\"\n".format(
         shlex.quote(json.dumps(told)), shlex.quote(sys.executable),
@@ -181,16 +184,17 @@ def main():
                              lambda path: json.loads(Path(path).read_text()))
         count = [0]
 
-        def invocation(role, fault=None, quiet=None):
+        def invocation(role, fault=None, quiet=None, marks=True, **more):
             """An invocation's run with the stand-in in `role`, and that stand-in doing `fault` wrong. In the
-            role `saved` the stand-in is the application's and the launcher's calibrates the game."""
+            role `saved` the stand-in is the application's and the launcher's calibrates the game. The cases
+            are told that a stand-in plays (`marks`); without that the invocation is as a program's."""
             count[0] += 1
             plays = "one" if role == "saved" else role
-            good = program(programs, "%s-%d" % (role, count[0]), plays)
+            good = program(programs, "%s-%d" % (role, count[0]), plays, **more)
             faulty = program(programs, "%s-%s-%d" % (role, fault, count[0]), plays, fault) if fault else good
             launcher = program(programs, "calibrates-%d" % count[0], "launcher") if role == "saved" else None
             run = module.Run(good, plays == "one", desk, source, START, scratch / ("run-%d" % count[0]),
-                             str(snapshot), reads=reads, patience=120, quiet=quiet, launcher=launcher)
+                             str(snapshot), reads=reads, patience=120, quiet=quiet, launcher=launcher, marks=marks)
             return run, faulty
 
         def quietly(function):
@@ -228,6 +232,23 @@ def main():
         run, _ = invocation("launcher")
         _, error = quietly(lambda: module.play(run, ["calibrated"]))
         expect(error is not None and "no such case" in error, "a name that is no case is refused: %s" % error)
+
+        # Only a stand-in's launch is sent the cases' marks. What the launches of an invocation found in
+        # their input, kept by the stand-in: made as a program's invocation is made, no mark; made as this
+        # test makes one, a mask's two marks. The case's verdict is not asked here: a mask that does not stand
+        # can end before the command that has to land in it.
+        def heard(marks):
+            kept = scratch / ("heard-%d" % count[0])
+            run, _ = invocation("launcher", quiet=30, marks=marks, input=str(kept))
+            quietly(lambda: module.play(run, ["turned"]))
+            return kept.read_text().splitlines() if kept.exists() else []
+
+        plain, marked = heard(False), heard(True)
+        expect(not [line for line in plain if line.startswith("#")],
+               "an invocation made as a program's sends its launches no mark: %s" % plain[:6])
+        expect("#mask-stands" in marked and "#mask-may-end" in marked and all(
+            line in ("#mask-stands", "#mask-may-end") for line in marked if line.startswith("#")),
+               "an invocation of this test's sends a mask's two marks: %s" % marked[:6])
 
         # The stand-in doing one thing wrong: the invocation's game is calibrated by the stand-in that does
         # nothing wrong, and the case is then played by the one that does.

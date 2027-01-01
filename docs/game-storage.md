@@ -398,9 +398,15 @@ _hockeymon/shifts/
 A document is one JSON object that a command replaces whole: written into a
 temporary under `work/`, synchronized, renamed into place, and the directory
 synchronized. So a reader takes no lock and finds the document from before a
-save or the one after it. A document names files by their names in the game
-directory, never by a path. It has no member for a person's name either
-(`docs/shift-videos.md`, "A game registered with the web service").
+save or the one after it. A save that fails leaves the document from before,
+but for one failure: the synchronization of the directory comes after the
+rename, so where it fails the document from after the save stands, whole. The
+save's answer says so (`shifts::SavedUnflushed` tells it from every other), the
+command refreshes the inventory all the same, says that the document is saved
+and which step failed, and ends as failed. A document names files by their
+names in the game directory, never by a path. It has no member for a person's
+name either (`docs/shift-videos.md`, "A game registered with the web
+service").
 
 Every change of a document is made under `.lock`, an exclusive `flock` on a
 descriptor that is open for writing, which a lock over NFS needs. A command
@@ -412,7 +418,10 @@ lies deeper is no command's and stays, with the one above it, and where that
 one has the name of a document's temporary (`work/imported-a.json.tmp`) it
 makes the save of that document fail until it is taken away. The directory,
 the lock and `work/` are created with the first document, for their owner
-alone (0700, a file 0600), as `_hockeymon` itself is.
+alone (0700, a file 0600), as `_hockeymon` itself is. Taking the lock makes
+the directory and the lock, so `correct` asks for its list and `roster` tries
+its edit before they take it: refused, neither leaves anything in a game that
+had no private state.
 
 The inventory lists a document as `saved-state`, the lock as `recovery` and
 what stands under `work/` as `temporary`, by the rules it has for every path;

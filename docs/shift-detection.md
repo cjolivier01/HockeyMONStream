@@ -17,6 +17,7 @@ to a player's video.
 ```
 hstream-shifts scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]]
       [--allow-drawn-picture] [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]
+      [--no-wait] [--follow-stdin]
 ```
 
 A scan is one pass over what a finished run published: its telemetry database and one Program archive of
@@ -29,12 +30,53 @@ was on the ice: that is the solver's, which reads the evidence ("The solver", be
 part: `ShiftRun.*` (the pass over the telemetry), `ShiftLooks.*` (where a box lies in the picture, how fast
 it moves), `ShiftColour.*` (the colour of a sweater), `ShiftGate.*` (which looks are read), `ShiftOverlays.*`
 and `ShiftLaunch.*` (what the run drew into its own picture), `ShiftScanSettings.*` (the baseline's values
-and the threads) and `ShiftWorkDirectory.*` (where the work is written). The command is
-`src/apps/hstream-shifts/Scan.cpp`. None of it uses Qt or a GPU.
+and the threads), `ShiftWorkDirectory.*` (where the work is written) and `ShiftNumbersRead.*` (the numbers a
+scan lists when it ends). The command is `src/apps/hstream-shifts/Scan.cpp`. None of it uses Qt or a GPU.
 
 A scan needs a software decoder for the archive's codec, and the Jetson's libavcodec has hardware decoders
 alone. There `scan` ends with status 69 before its pass over the telemetry, and says that a scan reads
 published files and runs on a desktop that holds the game. `import`, `list` and `cut` work there.
+
+### A program of its own
+
+`hstream-shifts scan` does not scan in the tool's own process. A scan decodes pictures and runs the number
+reader, and no other command needs the libraries that takes: libavcodec and ONNX Runtime, with what those
+load in turn. So the scan is a second program, `hstream-shifts-scan` (`ScanMain.cpp`), built with the tool
+and standing beside it, and the tool's `scan` starts it (`ScanProgram.cpp`), as `detect` does for its scan:
+
+- The tool looks for the program beside its own file, which it asks the system for. It does not search
+  `PATH` and does not go by the directory it was started in. Where the program is not there, `scan` ends
+  with status 69 and names the file it looked for, and so does `detect`; every other command is what it
+  was.
+- The program gets the command's words, with `--no-wait` and `--follow-stdin` as the command was given
+  them, and the tool's standard input, output and error. Every line of a scan is the program's, and it is
+  the program that reads the standard input under `--follow-stdin`.
+- A stop that reaches the tool, SIGINT or SIGTERM, is sent on to the program: the scan says what it kept
+  and ends, and the tool ends with the program's status, as it does however the program ends. A terminal's
+  Ctrl-C reaches both by itself.
+- A stop that reaches the tool before the program is started starts no program: the tool says `stopped;
+  nothing was written` and ends with status 130. The standard input is not asked there: it is the
+  program's to read.
+- A tool that is killed can send nothing on: the system then stops the program, which ends as a scan that
+  is stopped ends, with what it had scanned kept.
+- A program that a signal ended fails the command with status 1 and a line that names the signal, and so
+  does a file of the program's name that cannot be started. One signal is no failure: a stop that ends the
+  program before it watches for one, which is a scan stopped before it wrote anything, status 130.
+
+Started by itself, `hstream-shifts-scan GAME ...` is the command: the same words, the same lines under the
+tool's name, the same statuses.
+
+`hstream-shifts detect` is two processes for that reason: its scan is this program, started in the same way,
+and its solve runs in the tool, once the program has ended with status 0. Any other end of the program is
+the end of `detect`, as it is of `scan`. A stop that was sent on and finds the scan through is the tool's
+too: `detect` then ends with status 130 before it suggests or solves (`docs/shift-videos.md`, "Find a run's
+shifts"). `solve` and `roster --suggest` read an evidence file and start no program.
+
+On the desktop this page's figures were taken on, the tool names nine shared libraries as needed and the
+system's loader maps 18 objects to start it, in 2 ms; for the program it maps 131, in 19 to 21 ms. On the
+Jetson the board's libavcodec starts a thread when it is loaded, and a process that may start no thread
+ends there before its first line: with the scan in a program of its own, the tool starts in such a process
+too.
 
 ### Which files
 
@@ -145,11 +187,11 @@ archived in its database for them (`ShiftLaunch.*`).
 
 Refused by name, with status 65, before a picture is read:
 
-- a game without a telemetry database of a completed run, or with several and no `--run`;
+- a game with several telemetry databases and no `--run`;
 - a database that does not hold exactly one completed run, a run whose samples are not numbered from 1 or
   whose times do not rise, a run that was sought or reset or changed its source or its canvas;
-- no archive of the run among the kinds of `shifts.scan.routes`; files named by hand that nothing shows to be
-  of one run;
+- files named by hand that nothing shows to be of one run;
+- a `--work-dir` that is not the full path of a directory that is there, before anything is read;
 - an archive that cannot be the run's: too few or too many pictures, a picture whose time is not its
   sample's;
 - an archive whose stream may show its pictures in another order than it stores them;
@@ -159,10 +201,18 @@ Refused by name, with status 65, before a picture is read:
   cannot be read;
 - a run none of whose instants has a Program camera and a rotation;
 - a run whose play cannot be estimated: no tracked box keeps its id for half a second, or nobody moves;
+- a run whose list could not be written: a solve copies the game's id as the run recorded it, the file
+  names of the database and of the archive and the names of the cameras' chapters into the run's shift list,
+  and a list holds text in UTF-8 and file names without a path. The scan asks the list's own rules of those
+  names where it starts, before it opens a model, and says `a shift list cannot state this run: ` with the
+  rule, as `game_id must be UTF-8`. A game whose directory is named in another encoding is such a run;
 - work of the same run that was begun under other conditions (below).
 
-With status 69: a build without a software decoder, a reader's model that cannot be had, a gate or play
-model the build does not hold, a named file that is not there. With status 78: a value of `shifts.scan` or
+With status 69, as something that is missing: what the game does not hold, which is a telemetry database
+of a completed run, the database of the run `--run` names, an archive of the run among the kinds of
+`shifts.scan.routes`, and a named file that is not there; a build without a software decoder; a reader's
+model that cannot be had; a gate or play model the build does not hold; the program `hstream-shifts-scan`
+where it does not stand beside the tool. With status 78: a value of `shifts.scan` or
 `shifts.play` that is missing from the baseline or is none, or `workflow.poll_interval_ms`, the time the
 owner check before publishing gives a game whose admission is busy; the tool has no fallback for any of
 them. With status 1, as a failure: an archive that is no MP4 or cannot be opened.
@@ -182,7 +232,9 @@ Warned of, on standard error, and scanned:
 
 A scan writes nothing into the game until it is through. Its work is one file on a local disk that stays:
 
-- `--work-dir DIR` is taken as given, with a warning where it lies on a network file system or in memory;
+- `--work-dir DIR` is taken as given, with a warning where it lies on a network file system or in memory.
+  It has to be the full path of a directory that is there, and a scan looks at that before it reads a file:
+  a mistyped directory is named at once, not after the pass over the telemetry;
 - else the first that qualifies of `$HOME/.hstream` and `/var/tmp`: a directory that is there, on a local
   disk (not NFS, SMB, FUSE, tmpfs or ramfs), with room for twice the evidence;
 - in it the per-user directory `hstream-shifts-<uid>-<host key>`, which has to be this user's alone;
@@ -213,11 +265,20 @@ look interval, the scanner's version, what the launch drew. Work is committed ev
   is until the new one is published.
 
 When the last instant is in, the scan publishes: it looks whether an operation owns the game, takes the
-shift lock, copies the work file into `_hockeymon/shifts/work/`, syncs it, renames it to its name and
-refreshes the game's inventory, where the evidence stands as saved state of the producer `shifts`. Then it
-removes the work. Where an operation owns the game, or another shift command holds the lock under
-`--no-wait`, the scan ends with status 75 and keeps its finished work; the next `scan` publishes it without
-reading a picture.
+shift lock, copies the work file into `_hockeymon/shifts/work/`, syncs it, renames it to its name, syncs the
+shift directory and refreshes the game's inventory, where the evidence stands as saved state of the producer
+`shifts`. Then it removes the work. Where an operation owns the game, or another shift command holds the
+lock under `--no-wait`, the scan ends with status 75 and keeps its finished work; the next `scan` publishes
+it without reading a picture.
+
+Two steps of that come after the evidence has its name: the sync of the shift directory, which is what
+makes the name itself last through a power cut, and the refresh of the inventory. Where the sync fails, the
+evidence stands in the game, whole, and is not taken back. The scan then says so (`... holds the whole
+evidence and has its name, but a step after that failed: ...`), refreshes the inventory all the same, prints
+what a scan that published prints, keeps its work beside it and ends with status 1. Where the inventory
+cannot be refreshed, it says `... is published, but the game's inventory could not be refreshed: ...` and
+does the same. Either way the line ends with where the work is kept, and the next `scan` finds that work,
+publishes once more without reading a picture, lists the evidence and takes the work away.
 
 ### What a scan says
 
@@ -233,15 +294,19 @@ and, when it has published, how many instants and looks it stored and how many t
 file and its size, what this run of the command added and how long each stage took, the peak memory, and
 the numbers that were read most with the looks that read each: a look counts for the number its surer band
 read, where that read's confidence is at least `summary_confidence`, 0.65, and it is not marked. That list
-is what a roster is typed from. Warnings and refusals go to standard error.
+is what a roster is typed from. Warnings and refusals go to standard error, and so does one line before
+the pass over the telemetry, which says what the scan took: the archive, its kind and how it was paired, the
+database, the key pictures and the threads. It is said by a scan that goes on to the telemetry. A game that
+holds the scan's evidence already is answered in one line on standard output, and a launch that rules the
+scan out in one line of refusal: neither says that it scans.
 
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the evidence is published; or the game holds this scan's evidence already |
-| 1 | it failed: a picture that does not decode, a file that cannot be read or written |
+| 1 | it failed: a picture that does not decode, a file that cannot be read or written, a step after the evidence had its name; or the program that scans was ended by a signal or cannot be started |
 | 64 | the command line is not one the tool takes |
 | 65 | refused by name (the list above) |
-| 69 | something is missing: a software decoder, the reader's model, a model the baseline names, a named file |
+| 69 | something is missing: the run's database or an archive of it in the game, a named file, a software decoder, the reader's model, a model the baseline names, the program `hstream-shifts-scan` |
 | 75 | try again later: an operation owns the game, another shift command holds its lock under `--no-wait`, another scan of the run is at work |
 | 78 | a value of the baseline is missing or is none |
 | 130 | it was stopped |
@@ -281,6 +346,12 @@ and its 4K Program copy, HEVC, 13.5 GB with 7,718 key pictures.
 | in all | 17 minutes of wall time, 7,321 s of CPU |
 | peak memory | 859 MB |
 | the evidence | 83 MB |
+
+Publishing is a copy of the evidence into the game, with one sync of the copy: 0.1 s onto the local disk
+above. Onto a network share, the desktop's home on a file server, over NFS, the same 83 MB were published in
+0.6 to 0.7 s, four times in a row, after 1.5 s the first time, into a game directory that had no private
+state yet; the copy and its sync alone, by hand, took 0.6 s there. A scan says no line of progress for that
+step.
 
 Reading is the cost: ten milliseconds a band on those seven threads beside other work, where the reader
 alone on eight threads kept to one cache's cores reads a band in seven. Without the gate the same game has
@@ -342,6 +413,16 @@ Made-up data alone: no recording, no model's file.
   sums and quantiles, the gate's ten numbers and its score, the colour of pictures a formula makes, and a
   hash of both colour conversions over every colour. `testdata/shift_scan_cases.py` writes the table; it
   needs numpy 2 and OpenCV and is run by hand, as the play detector's tables are.
+  Seventeen of the table's rows were looked for by that script and hold the libraries' `-ffp-contract=off`:
+  six boxes whose share inside the picture, six lists of scores whose quantile and five boxes of a turned
+  picture whose place come out as another double where a product is fused into the sum after it. The shares
+  and the quantiles are the measured scanner's answers. A turned box has no answer in the table: the test
+  turns it with the mapping Highlights uses, a product and a sum each, and is compiled with the option
+  itself. Built without the option and with `-mfma`, GCC 13.3 for x86-64 fuses twelve products of `looks`
+  and two of `gate`, and the two tests fail on fourteen of the seventeen rows; the other three are turned
+  boxes that tell products GCC fuses for ARM64, where it fuses seventeen of `looks`, and not for x86-64.
+  Seven of the twelve on x86-64 and seven of the seventeen on ARM64 cannot move a result: each adds half a
+  width or half a height to an edge, and a half is exact.
 - `shift_overlays_test`: the brand mark's rectangle holds everything the product's own drawing code emits
   for it, and the scoreboard's bound everything the generated scoreboard emits, over sizes, scales, names
   and positions; and what a launch configuration is read as.
@@ -368,7 +449,14 @@ Made-up data alone: no recording, no model's file.
   stands in for the reader's model: one standing player's sweater shows three stripes that the graph reads
   as 17. Each exit status, the evidence table by table, a scan stopped in its middle and gone on with, an
   owner, another scan at work, a reader's model that cannot be had; which of a run's archives is scanned
-  where it has two, and what makes a game's evidence another scan's. On a host whose ffmpeg encodes no H.264
+  where it has two, and what makes a game's evidence another scan's. Every scan is started through the tool.
+  The test reads the built tool's file for the libraries it names as needed and asks the loader for the ones
+  those bring: none is the decoder's or ONNX Runtime's, and the program's own list names both. It starts the
+  program by itself; copies the tool to a directory without the program, where `scan` ends with 69 by the
+  program's name though the program stands on `PATH`; sends a stop to the tool's process alone, which the
+  program answers; kills the tool, after which the program ends as a stopped scan; and fails the sync of
+  the shift directory after the evidence has its name, with the shim the cuts' cases use. On a host whose
+  ffmpeg encodes no H.264
   and on a build without a software decoder the scans that read pictures say SKIPPED, and so does the scan
   without `--work-dir` where the test's own directory is on no local disk, and the scan whose work directory
   lies in memory where `/dev/shm` is no memory file system that takes a file.
@@ -1248,7 +1336,15 @@ program, not to a description of it.
   `start <= s + 0.5 < end`, a stretch of play is play from its rounded start up to its rounded end, a time
   in a stoppage belongs to the stretch before it. `SolverGround.h` holds the ones that are functions, each
   with its test.
-- The targets are compiled with `-ffp-contract=off`, as the play detector is.
+- The targets are compiled with `-ffp-contract=off`, as the play detector is. `solver_front_test` and
+  `solver_paths_test` hold it. Each works a small case out once more in the test, a product and a sum each
+  and in the library's order: a colour model of three numbers, a parent and its child in the chain, a body
+  that stands in part of its rows. The library's values have to be those to the bit, and a product fused
+  into the sum after it gives others. Without the option GCC 13.3 has 65 fused instructions in the front
+  end and 22 in the decoder for x86-64 with `-mfma`, and 16 and 18 for ARM64, where it fuses on three more
+  lines of the front end (the two substitutions and a look's score). Each line's product was fused alone,
+  with `std::fma`, and the tests fail for each line but two, whose products are exact: half a box's width,
+  and the area of a box whose sides are single-precision numbers, which is how a scan stores them.
 - So the segments and each look's segment are the program's **bit for bit**. The colour values and the
   probabilities are not: the program solves the discriminant's 69 equations and multiplies through a linear
   algebra library, and has exponentials and logarithms of its own; here the equations are solved by a
@@ -1688,6 +1784,18 @@ among them; which decode reads which reader; the affinity of two players over ha
 the clip and under the evidence it asks for; who is left out of a roster too long, ties included; each
 refusal by its whole message; and that a stop is asked for once a step of every decode.
 
+The test holds the target's `-ffp-contract=off` as well. It works the score of a team of five out once
+more from what a decode started from and what its trace holds, each product and each sum by itself and in
+the decoder's order (a team of five is one set at every step, so nothing is chosen), and the decoder's
+score has to be that to the bit, in all three decodes of eight games: two made by hand, four that a
+sequence makes, and two in which nobody is read in the period. It holds three ages of the model's first
+table and two measured rates to their arithmetic the same way, and what a stay's reads are worth: asked
+for exactly the worth worked out by hand, the stay counts for the affinities, and asked for a last place
+more it does not. The sequence's games, the two silent ones, the ages and the rates' numbers were looked
+for: in each, one product fused alone into the sum after it gives another double. Without the option GCC
+13.3 fuses products on fourteen lines of the decoder (30 fused instructions for x86-64 with `-mfma`, 28
+for ARM64). With one line's product fused alone, by `std::fma`, the test fails for each of the fourteen.
+
 It also holds the port to the program on the made-up games of `solver_cases.py`.
 `testdata/solver_lineup_cases.inc` is what the program's decoder L answered for 39 runs: the 22 of
 `solver_cases.py`, and 17 of them with settings of the decoder, its tables by age or the game's periods
@@ -2030,7 +2138,11 @@ All on made-up numbers.
   and more; a weak number; each part of the confidence against its arithmetic; candidates of five seconds
   and of four, a hole that is not closed, what one decoder shows beyond a shift and inside a hole the
   clean-up closed; unnamed stretches at the least length, a mean of two and a half and of three and a half
-  empty places, a team without a skater.
+  empty places, a team without a skater. A shift's and a candidate's confidence are also held to the bit
+  at weights that were looked for, the bias and then each weight's product added by itself: that holds the
+  target's `-ffp-contract=off`. Of the six products GCC 13.3 fuses in the vote without the option, the
+  test fails for four when that product is fused alone, with `std::fma`; the other two are a weight by
+  one or by nothing, which is exact.
 - `//src/libs/shifts:shift_solver_test` holds the port to the program on the made-up games of
   `solver_cases.py`. `testdata/solver_vote_cases.inc` is what the program, whole, answered for 33 runs: the
   22 of `solver_cases.py` and eleven that change the vote's settings or leave decoders out (a vote of one
@@ -2054,6 +2166,32 @@ All on made-up numbers.
   more often is that number misread and is not suggested, and is a number like another once the rule is set
   aside; and of two numbers seen in nine minutes each, the two-digit one is suggested and the one-digit one,
   under its own thresholds, is not.
+- The same test holds the list writer's `-ffp-contract=off`. The writer computes one thing, a look's box in
+  a turned picture, and rounds it to whole pixels, so a fused product shows only where an edge of the box
+  lies on half a pixel to the last place. The test works the box out once more by hand, a product and a sum
+  each, at five cameras, and the list's box is that to the pixel. Three of the cameras were looked for: each
+  puts one look's box on half a pixel to the last place (a top of 510.5, a left edge of 44.5, a left edge
+  two last places below 880.5), and the test counts the boxes that lie so at each camera. Of the ten
+  products GCC 13.3 fuses there without the option (for x86-64 with `-mfma` and for ARM64), four are a
+  half, which is exact; the test fails for each of the other six when that product is fused alone, with
+  `std::fma`. The place takes the C library's sine and cosine: on a host whose library gives another last
+  place for ten degrees the three boxes still lie within a million-millionth of half a pixel, which is
+  what the test counts, and the test passes, but a fused product may no longer give the other pixel there.
+- The same test holds the roster suggestion's `-ffp-contract=off`, with three cases of hand-made bodies
+  that were looked for (`TheTwoGroups`), each at the number where one of the suggestion's two rules turns
+  and with the answer exact arithmetic gives. A body whose colour is exactly the middle of the two
+  sweaters' is not nearer the second side's mean, so it is the first side's; with the product of the
+  spread's sum fused it comes out nearer the second. Two bodies that lie exactly across the direction the
+  colours vary most in (two colour numbers vary together, and each of the two bodies is as far above the
+  looks' mean in one as below it in the other) are not beyond the middle, so both are the first side's,
+  twice with other sweaters; with a product of the scatter, of the direction's length, of the direction or
+  of a look's place along it fused, the direction's two parts come out unequal or a place comes out beyond
+  the middle, and one of the two bodies or both go to the second side. Without the option GCC 13.3 fuses
+  products on five lines there (42 fused instructions for x86-64 with `-mfma`, 9 for ARM64), and the test
+  fails for each of the five when that line's product is fused alone, with `std::fma`. Built without the
+  option and with `-mfma` for x86-64 it fails in two of the three cases: in three of the loops the compiler
+  there multiplies four colour numbers at a time, adds the products in order and fuses the last colour
+  number's alone, which is nothing in these cases; for ARM64 it fuses every product of those loops.
 - The same test holds the list: the sides and the numbers' spelling, a `7` beside a `07`, a player who is
   not dressed, a sweater without a number, a goalie; the clock, with a first instant that is not the
   archive's first picture; every member of the list of one game against the evidence and the roster it was

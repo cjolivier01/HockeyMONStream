@@ -1,6 +1,7 @@
 // hstream-shifts solve, detect and what `roster --suggest` prints: from a run's evidence and the game's roster
-// to the run's shift list; the scan and then the solve in one command; and a roster from the evidence alone,
-// for a game nobody typed one for.
+// to the run's shift list; the scan and then the solve in one command, the scan in the program the tool
+// starts for one (ScanProgram.cpp) and the solve here; and a roster from the evidence alone, for a game
+// nobody typed one for. A solve and a suggestion start no program.
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/resource.h>
@@ -23,8 +24,8 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/shifts/ShiftEvidence.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftNumbersRead.h"
 #include "hstream/src/libs/shifts/ShiftRoster.h"
-#include "hstream/src/libs/shifts/ShiftScan.h"
 #include "hstream/src/libs/shifts/ShiftScanSettings.h"
 #include "hstream/src/libs/shifts/ShiftSolver.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
@@ -404,6 +405,18 @@ int Solve(const std::vector<std::string>& words) {
   said += SideLine(list, "home", *solved) + SideLine(list, "away", *solved);
   for (const std::string& warning : list.warnings)
     said += "warning: " + warning + "\n";
+  // How a command answers two of those warnings. The list itself names no command: it is shown in a window
+  // and on a page as well.
+  const std::string of_game = by_files ? std::string("GAME") : game.string();
+  if (!solved->suggested_side.empty())
+    said += "`hstream-shifts roster " + of_game + " --set " + solved->suggested_side + "=LIST` says who played for " +
+        solved->suggested_side + "\n";
+  for (const shifts::Player& player : list.players)
+    if (!player.number.empty() && player.number[0] == 'u') {
+      said += "`hstream-shifts correct " + of_game +
+          " --player SIDE:NUMBER --same-as SIDE:NUMBER`, or `--on A-B`, gives a player without a number a shift\n";
+      break;
+    }
   said += "reading the evidence took " + OneDecimal(std::chrono::duration<double>(solving - began).count()) +
       " s, the solve " + OneDecimal(std::chrono::duration<double>(solved_at - solving).count()) + " s; peak memory " +
       OneDecimal(PeakResidentMegabytes()) + " MB\n";
@@ -487,7 +500,11 @@ int PrintRosterSuggestion(
         ? "no number was read with a confidence of " + shifts::NumberText(scan->summary_confidence) + " or more\n"
         : shifts::NumbersSummary(numbers, kSummaryNumbers) + "\n";
   }
-  std::cout << said << std::flush;
+  // The suggestion is what the command was asked for: it ends well only when all of it is written.
+  if (const absl::Status printed = PrintCommandResult(said, "the suggestion"); !printed.ok()) {
+    Say(command, std::string(printed.message()));
+    return ExitStatusOf(printed);
+  }
   return kDone;
 }
 
@@ -499,13 +516,22 @@ int Detect(const std::vector<std::string>& words) {
   std::optional<int64_t> run;
   if (const auto text = arguments.Value("--run"))
     run = RunNumber(*text);
-  // The scan, as `scan GAME` runs it: a game that holds the run's evidence already is not scanned again.
+  // The scan, as `scan GAME` runs it, in the program the tool starts for a scan: a game that holds the run's
+  // evidence already is not scanned again. The scan is that program's process and the solve is this one's;
+  // a scan that does not end well ends the command with its status, a missing program among that.
   std::vector<std::string> scan = {"--", game};
   for (const char* option : {"--run", "--work-dir", "--game-id"})
     if (const auto value = arguments.Value(option))
       scan.insert(scan.begin(), {option, *value});
-  if (const int scanned = Scan(scan); scanned != kDone)
+  if (const int scanned = RunScanProgram(scan); scanned != kDone)
     return scanned;
+  // A stop is the whole command's. One that came while the program ran was sent on to it, and a scan that
+  // was through by then ended well all the same; under --follow-stdin the program read the standard input,
+  // and this process reads it from here on. Nothing is suggested or solved after either.
+  if (StopRequested()) {
+    Say("detect", "stopped after the scan, whose evidence is in the game; no list was written");
+    return kStopped;
+  }
   // The solve needs a roster: without one the evidence says which numbers to type. The numbers that were
   // read are the scan's own last line, and `roster --suggest` prints them for a scan that ran earlier.
   const auto roster = shifts::LoadRoster(shifts::RosterPath(game));
