@@ -39181,10 +39181,19 @@ holds what the hand-on stands on: by itself the demux makes a source pad's
 caps at the `update-caps` event, at the size of the sink caps it holds, and
 nothing of a caps event behind that. A pin whose demux hands later caps on
 by itself fails there, and the side is taken out then. Then: a later size
-handed on as the pad's own caps with that size alone changed; the same size
-again, not handed on; a third size; caps ahead of the `update-caps` event,
-left to the demux; two source pads, of which one has caps; an event that is
-no caps; the hand-on placed twice.
+handed on as the pad's own caps with that size alone changed, where the two
+caps events are two texts beyond their size (a batch of four in both, where
+the demux writes one; a field in each that the other has not), so that the
+pad's own caps and the later event's can be told apart; a later size of
+another height alone and of another width alone; the same size again, not
+handed on; a third size; caps ahead of the `update-caps` event, left to the
+demux; two source pads, of which one has caps; an event that is no caps; the
+hand-on placed twice; and a hand-on that cannot be placed, on no element and
+on one without a pad `sink`: it answers false and says one line on the error
+stream (`A batch demux's later caps cannot be handed on: ...`), because
+neither place that asks for it has anybody to hand the answer to. A warning
+of GLib's or GStreamer's ends this test as a critical does: GStreamer says a
+sticky event out of its order with a warning.
 
 **Behind the play tracker the stitcher's second size does not come by
 itself.** The play tracker's source caps keep the size of its first
@@ -39196,22 +39205,22 @@ algorithm sizes its output while it runs, as the stitcher's and the
 cropper's do and the play tracker's does not (`gstvideoprep.cpp`,
 `gst_videoprep_fixate_caps`). The unit changes nothing there.
 
-Stitched's channel stands behind the play tracker. The first launch of a
-kept graph that solves with that channel shown (`kept_channels`, at the tree
-that had the hand-on alone) ended well and without the channel: at its first
-picture the channel said `HSTREAM_PREVIEW channel=stitched status=failed
-generation=2 message=Program surface disagrees with its negotiated caps`, and
-drew nothing. GStreamer's event log of the same launch, made once more, has
-the order. The stitcher said 7680x4320 and, 4.4 seconds later, 1926x614 at
-the play tracker's sink pad. The play tracker said 7680x4320 both times. The
-channel's entry, its queue and its demux each got 7680x4320 twice, the sink
-its output reads got one caps event, and the probe at the demux had no other
-size to hand on: the output opened for the cameras' size and was given a
-panorama of the canvas's. A hidden channel's output converts nothing
+Stitched's channel stands behind the play tracker. With the hand-on alone,
+a kept graph that solves with that channel shown ends well and without the
+channel: at its first picture the channel says `HSTREAM_PREVIEW
+channel=stitched status=failed generation=2 message=Program surface
+disagrees with its negotiated caps`, and draws nothing (`kept_channels` at
+the tree that had the hand-on alone). GStreamer's event log of that launch
+has the order. The stitcher said 7680x4320 and, 4.4 seconds later, 1926x614
+at the play tracker's sink pad. The play tracker said 7680x4320 both times.
+The channel's entry, its queue and its demux each got 7680x4320 twice, the
+sink its output reads got one caps event, and the probe at the demux had no
+other size to hand on: the output opened for the cameras' size and was given
+a panorama of the canvas's. A hidden channel's output converts nothing
 (`program/VaProgramBridge.cpp`, `Submit`), and a picture is held to its caps
-where it is converted: on the launches before that one, where Stitched's
-channel stood hidden behind Program's, nothing failed, and a desktop that
-selected Stitched during such a run would have been answered `failed`.
+where it is converted: where Stitched's channel stands hidden behind
+Program's, nothing fails, and a desktop that selected Stitched during such a
+run would have been answered `failed`.
 
 The channel now asks the stitcher. Each caps event at its entry is given the
 size the stitcher's own source caps name (`PreviewChannelParts::picture_size`,
@@ -39228,6 +39237,25 @@ came. A stitcher that has said no caps yet answers nothing, and the event's
 own size stands. The read takes the lock of the stitcher's pad for its
 length and waits for nothing else; no lock of the channel's is held across
 it, and nothing is posted there.
+
+The channel does not count on that second caps event. The play tracker's
+second source caps name its first size again, and they go out only because
+they are another text than its first: the first took `interlace-mode` and
+`block-linear` from the converter behind the play tracker, the second have
+neither (the event log: the two caps events at the channel's entry), and
+GStreamer's base transform sends source caps only where they differ from the
+ones its pad has. Were the two one text, no event would come, the entry
+would keep the cameras' size and the output would refuse its first picture.
+So the picture that opens the output asks the stitcher once more
+(`Channel::SizeTheEntry` in `amd_sides/PreviewChannel.cpp`): where the size
+the entry keeps is not the size the stitcher's source caps name, the entry
+is sent its own caps at the stitcher's size, ahead of that picture and on
+the thread that brings it. The pad keeps them, the channel's demux gets them
+in the stream's order, where the hand-on has its second size, and the opener
+reads them. It is one look at the stitcher's pad and at the entry's caps for
+the one picture that opens; a picture behind it asks nothing. In the
+launches of this unit the second event came, the two sizes agreed at the
+first picture, and nothing was sent.
 
 Nothing else behind the play tracker takes a size from its caps on AMD. The
 cropper's converter passes a picture through on caps that are equal on its
@@ -39252,13 +39280,22 @@ picture. The channel that asks keeps the second size at its entry, sends it
 on to the sink its output reads and hands its opener caps of that size; the
 channel that asks nobody, which is the fault, hands its opener the first
 size; a stitcher that has said no caps yet leaves the caps that come as they
-are. With the batch's own element inside and events alone, the frame's pad
-of a kept graph's channel ends at the second size, the pad of a channel with
-the hand-on alone keeps the first, and a channel of a graph that plays is
-left as it is. `amd_playing_sides_test` builds the preview of a kept graph
-and of a graph that plays over a pipeline with a stand-in stitcher: in both
-the entry keeps the size the stitcher says, and in the kept one the frame's
-pad is handed it. `amd_later_caps_test` holds the two functions.
+are. The same three channels are then given no second caps at all: the one
+that asks has its opener, its entry and the sink its output reads at the
+second size by the first picture, with one caps event more at the sink; the
+one that asks nobody, and one whose stitcher names the size the entry has,
+send nothing. In every row a second picture comes behind a stitcher that
+says yet another size, and changes nothing. With the batch's own element
+inside and events alone, the frame's pad of a kept graph's channel ends at
+the second size, the pad of a channel with the hand-on alone keeps the
+first, and a channel of a graph that plays is left as it is; and with a
+picture in the second caps' place the kept graph's channel ends at the
+second size all the same. `amd_playing_sides_test` builds the preview of a
+kept graph and of a graph that plays over a pipeline with a stand-in
+stitcher: in both the entry keeps the size the stitcher says, and in the
+kept one the frame's pad is handed it. `amd_later_caps_test` holds the two
+functions, for a size that differs in one dimension as for one that differs
+in both.
 
 **The stitched archive's element is handed one caps event.** The stitched
 archive's branch is the launcher's element with a batch demux of its own
@@ -39276,11 +39313,12 @@ named its mask's output by the game's saved settings there
 ([unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)), which is
 right for the graph that replaces a retired one and wrong for a kept one: for
 a calibrated game whose rink mask the launch makes again, the settings name
-the output whose mask is about to be replaced. In the first launch of such a
-line each of the layer's two channels said, ahead of the calibration,
+the output whose mask is about to be replaced. On such a line each of the
+layer's two channels then says, ahead of the calibration,
 `HSTREAM_PREVIEW_OVERLAY channel=... rink-mask=... status=validation-failed
 message=FAILED_PRECONDITION: Field mask was generated with a different rink
-mask frame time`, and `status=loaded` came once, behind the calibration. A
+mask frame time`, and `status=loaded` comes once, behind the calibration
+(`kept_owed` at the tree before this mend). A
 desktop writes each such record into its log as an error (`rink mask overlay
 unavailable channel=... file=... reason=...`) and, with the Rink layer
 checked, puts "Rink mask overlay unavailable" under the channel it shows,
@@ -39318,6 +39356,28 @@ archive, and the video's start, its length and the sound's to the frames the
 archive holds: on the RX 9060 XT, with a limit of a second, 60 frames, and
 the baseline's four calibration pairs, the launcher published 60 frames and
 the one application 77.
+
+**The cases read the sizes.** What this unit mends is a size: an output
+behind a stitcher that sizes its canvas late has to be of the canvas's. The
+cases hold it (`AmdCalibrationCases.py`: `sized`, `written`). A shown
+channel's first picture is held to the size a preview shows its picture at:
+Program's for Program's channel, the launch's own canvas for Stitched's
+channel and for the stitched monitor, the first camera's picture for a
+camera's channel, each fitted to the budget of one preview as
+`hm::preview::NativePreviewSize` fits it. The canvas is the one the launch's
+stitcher says (`Stitched canvas size: W x H`, one size in a launch). The
+application says the budget (`HSTREAM_PREVIEW_MEMORY
+per-route-budget-bytes`); the launcher says none, so its monitor is held to
+either of the two budgets the settings name, and Program's channel of its own
+runner to Program's own size, which is what that runner shows. The bounds of
+a side, the surfaces of a preview's pool and Program's size are the
+baseline's under the user configuration every launch is given: a line that
+calibrates may name none of them. Each archive's record is held to Program's
+size, or for the stitched one to the canvas with each side rounded down to an
+even number, which is what the encoder's fit makes of a canvas inside its
+bounds. The cameras' size, which such a stitcher says first and the play
+tracker's caps keep, is another size in each of these, so an output that
+scaled a wrong picture in place of refusing it would be seen.
 
 **What the start-up opens.** The start-up's refusal of an output on a kept
 graph is gone (`OutputsOnAGraphTheCalibrationKeeps`). What it read stays, as
@@ -39385,7 +39445,7 @@ reference named, and draws and reads no board:
 | The same under a preview with a camera's channel shown | its own runner shows no channel of a camera's on Program's line | the camera's channel shows that camera's picture | `kept_camera`, the one application |
 | The panorama with its mask under its monitor, a new game | calibrates in passes and shows | keeps the graph and shows the panorama at the canvas's size (30b: refused by name) | `monitor_kept`, both roles |
 | The panorama's line as the desktop's main window shapes it: no word for the mask, `--show` | the same, no mask made | the same, no mask made | `monitor_kept_plain`, both roles |
-| That line for half a minute, sent a seek, a pause of the process and the keys `p` and `r` behind its first picture | takes the seek and the pause; has no such keys | takes the seek, the pause and the keys | `kept_commands`, both roles |
+| That line for half a minute, sent a seek, a pause of the process and the keys behind its first picture: `p` and `r` to the application, `p` to the launcher | takes the seek and the pause; refuses `p` | takes the seek, the pause and the two keys | `kept_commands`, both roles |
 | A calibrated game whose mask of the first frame is owed, and a completion asked of a calibration that is complete, into archives and under a preview | makes the mask in a pass, or nothing, and plays | makes the mask, or nothing, in the line's graph, keeps it, writes and shows (30b: refused by name) | `kept_owed`, `kept_completed`, both roles |
 | The panorama of a calibrated game under its monitor with a completion asked | plays | completes in the line's graph, keeps it and shows | `kept_monitor`, both roles |
 | A managed run of Program's line into the 4K copy, a new game, a mask of the first frame | calibrates in passes and publishes the run's frames | keeps the graph and publishes the limit's frames and the pairs that followed them | the clip test's `kept_mask`, both programs |
@@ -39402,7 +39462,7 @@ to decide. The cases hold each program to its own answer (`ANSWERS` and
 | The pictures of an archive of such a launch | the limit's: 15, and 60 of 60 in the managed run | every pair the run says: 22 to 25 for a limit of 15, and 77 for 60 in the managed run |
 | The first pair such a launch says | the recording's first | the last pair its stitcher took for the calibration ([unit 24d](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key)) |
 | The stitched archive, and a channel of Stitched's or of a camera's, on Program's line | its own runner writes and shows none | written and shown |
-| The keys `p` and `r` under the stitched monitor | `runtime command failed: unsupported or malformed AMD Program command` | the pipeline waits, and plays again |
+| The key `p` under the stitched monitor, and `r` behind it | `runtime command failed: unsupported or malformed AMD Program command` for `p`, which is what the case sends it; by its code it says that line to every command it does not know, `r` among them | the pipeline waits at `p`, and plays again at `r` |
 | A camera's channel while the graph calibrates | none on its own runner | shows the pairs as they leave the sources, the ones the stitcher takes for the calibration among them |
 | A board without corners, or the layout's variable, on such a launch under an archive or a preview | calibrates in passes and then plays the line as it plays any | refused before the claim, by name: no launch has played the selector's page or the layout's pause on a kept graph under an output |
 | The panorama's own window, scaled, on such a launch | calibrates in passes and shows the window at the ratio's size | refused before the claim, by name: no launch has shown the scaled window on a kept graph |
