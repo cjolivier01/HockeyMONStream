@@ -85,9 +85,9 @@ The cases:
   turned_program  a job at a rotation that is not the saved output's (TURN), its board hidden by the recipe:
                 the launch turns the saved output, as its line does. Both programs make the turned output's
                 rink mask in passes of their own and play: each run says the mask's stage, once, the game's
-                settings name another stitched output than before and its maps are as they were, and the
-                job's 4K copy is the launcher's control's. Between the two runs the case puts the game's
-                saved output back as it was
+                settings name another stitched output than before, the same by both programs, and no
+                corners, its maps are as they were, and the job's 4K copy is the launcher's control's.
+                Between the two runs the case puts the game's saved output back as it was
   turned_stitched  the stitched-only job at that rotation: the panorama's line makes no mask, so the job plays
                 the turned panorama into its archive and leaves the game without its rink mask, its stitched
                 still and its corners. Its archive is the stitched archive of the launcher's managed run of
@@ -539,14 +539,23 @@ class Operator:
         return True
 
 
-def run(args, env, patience, send=None, after=None, operator=None):
+def run(args, env, patience, send=None, after=None, operator=None, keep=None):
     """One run, read to its end, in a session of its own. With `send`, that signal is sent to the process
     that was started, once, when its program has reported `after` pairs in the log the finalizer keeps: the
     script has become the finalizer by then, which hands the signal on to its program. With `operator`, that
     is called with the log as it grows until it says it has acted. A run that outlives `patience` seconds is
     told to end, and that fails. A run ends with the test that made it (AmdProgramLifecycleTest.py,
     launched_apart): the script's group is ended, and the program, which has a group of its own, ends with its
-    finalizer."""
+    finalizer.
+
+    The finalizer removes the run's working directory, with the log in it, when it has published. With `keep`,
+    a directory of the caller's own on the log's file system, the log is given a second name there from the
+    moment the finalizer names it, and is read by that name to the run's end: what the program printed behind
+    the last reading while the run played is then read all the same. Without `keep`, or where the file system
+    gives no second name, the log is read by its own name, and what it gained just before it went is lost. (A
+    descriptor kept open would hold a removed log as well, on a local disk. On a network file system a file
+    that is removed while it is open keeps a name in its directory, which the finalizer could then not
+    remove.)"""
     began = time.monotonic()
     process = lifecycle().launched_apart(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                          stderr=subprocess.STDOUT, text=True, bufsize=1)
@@ -559,12 +568,19 @@ def run(args, env, patience, send=None, after=None, operator=None):
 
     reader = threading.Thread(target=read, daemon=True)
     reader.start()
-    said, printed, log, sent, acted = [], "", None, None, False
+    said, printed, log, second, sent, acted = [], "", None, None, None, False
 
     def follow():
-        nonlocal printed
+        nonlocal printed, second
+        if keep is not None and second is None:
+            name = Path(keep) / ("log-of-run-" + log.parent.name)
+            try:
+                os.link(log, name)
+                second = name
+            except OSError:
+                pass  # not written yet, or no second name here: by its own name
         try:
-            text = log.read_text(errors="replace")
+            text = (second or log).read_text(errors="replace")
         except OSError:
             text = ""
         if len(text) > len(printed):
@@ -608,6 +624,8 @@ def run(args, env, patience, send=None, after=None, operator=None):
         process.stdout.close()
     if log is not None:
         follow()
+    if second is not None:
+        second.unlink(missing_ok=True)
     left = subprocess.run(["pgrep", "-s", str(process.pid)], capture_output=True, text=True).stdout.split()
     return code, said, printed, (log.parent if log is not None else None), sent, left, time.monotonic() - began
 
@@ -791,7 +809,7 @@ class Case:
         receipts = set(self.state.glob("hstream-job-*.yaml")) if self.state.is_dir() else set()
         self.context.launches += 1
         ran = Ran(*run([str(word) for word in args], self.environment(application, games, env),
-                       self.context.patience, send, after, operator), before, receipts)
+                       self.context.patience, send, after, operator, keep=self.directory), before, receipts)
         role = "one" if application else "launcher"
         logs = os.environ.get("HSTREAM_AMD_TEST_LOGS")
         if logs:
@@ -1373,9 +1391,10 @@ def turned_program_case(context, name):
     is of a selected time, in passes of its own.
 
     Each run says the mask's stage, started and complete, once, and no stage of a solve; the game then has a
-    rink mask, its settings name another stitched output than the game had, and its maps are as they were.
-    The control and the job each turn the game as it was: between the two the case puts the saved output
-    back. The job's archive is the launcher's control's.
+    rink mask, its settings name another stitched output than the game had and hold no corners, which the
+    turn retires with the output they were chosen on, and its maps are as they were. The control and the job
+    each turn the game as it was: between the two the case puts the saved output back, and the two programs
+    then name the same turned output. The job's archive is the launcher's control's.
     """
     case = Case(context, name, recipe(context, TURN, BOARD_HIDDEN))
     kept, output = case.keep(), case.output()
@@ -1392,6 +1411,7 @@ def turned_program_case(context, name):
         assert (case.state / MASK_FILE).is_file() and (case.state / MASK_FILE).stat().st_size > 0, (
             name + what, "the game has no rink mask")
         assert case.output() != output, (name + what, "the run did not turn the saved output", case.output())
+        assert case.corners() is None, (name + what, "the corners the turn left in the game", case.corners())
         now = lifecycle().saved_state(case.root, context.game)
         moved = sorted(path for path in maps if now.get(path) != maps[path])
         assert not moved, (name + what, "the run replaced the alignment's files", moved)
@@ -1402,6 +1422,7 @@ def turned_program_case(context, name):
         assert case.output() == output, (name, "the game's saved output was not put back")
 
     told = played(case, frames=math.ceil(PLAYED * context.rate), after=after, between=between)
+    assert len(set(outputs)) == 1, (name, "the runs name other outputs at one rotation", outputs)
     told.update(same_output=len(set(outputs)) == 1, corners=case.corners())
     told["changed"] = case.close(turned=True)
     print(json.dumps(told), flush=True)

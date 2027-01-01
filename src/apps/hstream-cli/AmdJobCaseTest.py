@@ -279,12 +279,17 @@ def main(arguments):
                 ("refusal_claims", "corners_page", (False,), claim),
                 # A game short of its rink mask alone: the mask is made first, in passes of its own. A program
                 # that plays without making it, one that also says a solve's stage, one that says the mask
-                # complete twice, one that leaves the calibration pending or under another owner, one that
-                # replaces a map, and one whose archive holds a pass's picture; the launcher's answer to
-                # the flag; and an application that refuses the job as a game that would be calibrated first.
+                # complete twice, one that says its stage started again behind its completion, one that
+                # says the stage and writes no mask, one that leaves the calibration pending or under
+                # another owner, one that replaces a map, one that replaces the seam with the mask, and one
+                # whose archive holds a pass's picture; the launcher's answer to the flag; and an
+                # application that refuses the job as a game that would be calibrated first.
                 ("makes_no_mask", "mask_passes", both, ("the stages the run says of its calibration",)),
                 ("solves_too", "mask_passes", both, ("the stages the run says of its calibration",)),
                 ("mask_twice", "mask_passes", both, ("the mask's stage is complete once",)),
+                ("mask_started_again", "mask_passes", both, ("the mask's stage is complete once, at its end",)),
+                ("mask_not_written", "mask_passes", both, ("the game has no rink mask",)),
+                ("mask_replaces_the_seam", "mask_passes", both, ("an artifact of the calibration changed",)),
                 ("leaves_the_mask_pending", "mask_passes", both, ("the calibration the run left",)),
                 ("another_owner", "mask_passes", both, ("the calibration the run left",)),
                 ("replaces_the_maps", "mask_passes", both, ("the run replaced the alignment's files",)),
@@ -292,18 +297,31 @@ def main(arguments):
                 ("launcher_plays_the_job", "mask_passes", (False,), status),
                 ("refuses_the_mask_job", "mask_passes", (True,), status),
                 # A job that turns the saved output. Program's: a program that does not turn, one that turns
-                # and makes no mask, one that says the mask complete twice, one that replaces a map. The
-                # stitched-only job's: one that does not turn, one that leaves the mask, one that leaves
-                # the corners, and the launcher's two answers.
+                # and makes no mask, one that says the mask's stage and writes no mask, one that says the
+                # mask complete twice or its stage started again behind its completion, one that turns and
+                # leaves the settings naming the output they named, one that keeps the corners, one that
+                # replaces a map, one that replaces the seam with the mask. The stitched-only job's: one
+                # that does not turn, one that leaves the mask, one that leaves the corners, one that
+                # leaves the output's name, one that says a stage of a calibration, one that replaces the
+                # seam, and the launcher's two answers.
                 ("does_not_turn", "turned_program", both, ("the stages the run says of its calibration",)),
                 ("makes_no_mask", "turned_program", both, ("the stages the run says of its calibration",)),
+                ("mask_not_written", "turned_program", both, ("the game has no rink mask",)),
                 ("mask_twice", "turned_program", both, ("the mask's stage is complete once",)),
+                ("mask_started_again", "turned_program", both, ("the mask's stage is complete once, at its end",)),
+                ("turn_keeps_the_name", "turned_program", both, ("the run did not turn the saved output",)),
+                ("turn_keeps_the_corners", "turned_program", both, ("the corners the turn left in the game",)),
                 ("replaces_the_maps", "turned_program", both, ("the run replaced the alignment's files",)),
+                ("mask_replaces_the_seam", "turned_program", both, ("an artifact of the calibration changed",)),
                 ("launcher_plays_the_job", "turned_program", (False,), status),
                 ("does_not_turn", "turned_stitched", (True,), ("what the stitched-only job that turns left",)),
                 ("turn_keeps_the_mask", "turned_stitched", (True,), ("what the stitched-only job that turns left",)),
                 ("turn_keeps_the_corners", "turned_stitched", (True,),
                  ("what the stitched-only job that turns left",)),
+                ("turn_keeps_the_name", "turned_stitched", (True,), ("the job did not turn the saved output",)),
+                ("panorama_turn_says_a_stage", "turned_stitched", (True,),
+                 ("the stitched-only job that turns says a stage of a calibration",)),
+                ("artifact", "turned_stitched", (True,), ("an artifact of the calibration changed",)),
                 ("launcher_plays_the_job", "turned_stitched", (False,), ("the program's words",)),
                 ("launcher_plays_the_panorama", "turned_stitched", (False,), status),
                 # A job that is stopped: each program's own answer.
@@ -410,16 +428,31 @@ def main(arguments):
         refused(None, "mask_passes", True, "the job's rink mask is not the launcher's control's", launcher=True,
                 launcher_fault="own_mask")
         # A job that turns, beside the launcher: a program that plays the saved output unturned, whichever of
-        # the two; an archive of another rotation than the control's; and the launcher's Program line that
+        # the two; an archive of another rotation than the control's; a program that names another output
+        # than the other at the same rotation, whichever of the two; and the launcher's Program line that
         # does not turn, which the stitched-only job's case holds before it puts the saved output back.
         refused(None, "turned_program", True, stages, "the control, by the launcher", launcher=True,
                 launcher_fault="does_not_turn")
         refused("does_not_turn", "turned_program", True, stages, "the job, by the one application", launcher=True)
         refused("archive_unturned", "turned_program", True, controls, "rotation", launcher=True)
+        other_names = "the runs name other outputs at one rotation"
+        refused("names_another_output", "turned_program", True, other_names, launcher=True)
+        refused(None, "turned_program", True, other_names, launcher=True, launcher_fault="names_another_output")
         refused(None, "turned_stitched", True, "Program's line by the launcher did not turn the saved output",
                 launcher=True, launcher_fault="does_not_turn")
         refused("archive_unturned", "turned_stitched", True,
                 "the job's archive is not the stitched archive of Program's line", "rotation", launcher=True)
+
+        # The end of a run's log. The finalizer removes the run's working directory, with the log, when it has
+        # published, so a case keeps the log under a second name from the moment it is named. Here the
+        # finalizer gives the log what its program printed from its last pair's record on only when the
+        # working directory is gone: a case that read the log by its own name would be without the reading
+        # records and the launcher's words for the timeline, and would refuse the run.
+        accepted("board_read", False, "the launcher's role, the log's end late", finalizer_fault="log_ends_late")
+        accepted("board_read", True, "the one application's role, the log's end late",
+                 finalizer_fault="log_ends_late")
+        accepted("board_read", True, "the one application held to the launcher, the log's end late", launcher=True,
+                 finalizer_fault="log_ends_late")
 
         try:
             module.play_case(module.Context("/no/such/program", False, "twin", START, scratch / "none", rate=RATE),

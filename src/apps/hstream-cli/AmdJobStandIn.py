@@ -15,7 +15,8 @@ JOB_STAND_IN is a JSON document:
     pairs        how many pairs the recording holds
     application  true: the one application's role; false: the AMD launcher's
     pace         seconds between two pairs
-    fault        the one thing it does wrong, or nothing (the names are the branches below)
+    fault        the one thing it does wrong, or nothing (the names are the branches below); for the finalizer
+                 also `log_ends_late`, which is nothing wrong: see the finalizer, below
 
 The program. The launcher has no word for the job's flag: it says so and ends with status 1 before it opens a
 game; and its parser takes no archive on the panorama's line, which it says the same way. The one application
@@ -72,6 +73,12 @@ it prints kept in the working directory
 the program returned, and publishes what an encoded run registered: each output under the game's name, its
 kind's, the run's label and the game's next number, a video with a sidecar, a recording and a scoreboard's
 timeline with none; then the working directory goes and the receipt says the run is complete.
+
+The working directory goes with the log in it, as hstream-finalize's does, so whoever reads the log by its name
+has what it read before that. With `log_ends_late` the finalizer writes the log itself and gives it what its
+program printed from its last pair's record on only when the working directory is gone, through the descriptor
+it kept: a reader that kept the log has its end, and a reader by the log's name never sees it. That is the
+order a run's end can take under any finalizer, made certain.
 """
 
 import ctypes
@@ -172,9 +179,12 @@ def finalize(words):
                              game_dir=str(game), game_id=game.name, work=str(work)))
     print("Encoding job; log: " + str(work / "pipeline.log"), flush=True)
     interrupted = []
+    # `log_ends_late`: the program's lines pass through the finalizer, and what it printed from its last
+    # pair's record on is kept back until the working directory is gone.
+    late, kept_back, end = fault == "log_ends_late", [], None
     with open(work / "pipeline.log", "w") as log:
         process = subprocess.Popen(
-            command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if late else log, stderr=subprocess.STDOUT,
             env=dict(os.environ, HSTREAM_JOB_MANIFEST=str(manifest), HSTREAM_ARCHIVE_RUN_ID=run_id,
                      HSTREAM_RUNTIME_CACHE_DIR=str(work / "runtime")),
             preexec_fn=under_its_finalizer(fault != "program_outlives_finalizer"))
@@ -189,7 +199,26 @@ def finalize(words):
 
         signal.signal(signal.SIGINT, hand_on)
         signal.signal(signal.SIGTERM, hand_on)
+        if late:
+            end = os.fdopen(os.dup(log.fileno()), "w")
+            for line in process.stdout:
+                line = line.decode(errors="replace")
+                if line.startswith("HSTREAM_AMD_FRAME "):
+                    log.write("".join(kept_back))
+                    log.flush()
+                    kept_back = []
+                kept_back.append(line)
         code = process.wait()
+    try:
+        return published(fault, game, work, manifest, receipt_path, code, interrupted)
+    finally:
+        if late:
+            end.write("".join(kept_back))
+            end.close()
+
+
+def published(fault, game, work, manifest, receipt_path, code, interrupted):
+    """The finalizer behind its program's end: the run's record, and the publication of an encoded run."""
     code = code if code >= 0 else 128 - code
     run = read(manifest)
     outcome = 128 + interrupted[0] if interrupted and fault != "takes_the_programs_status" else code
@@ -485,16 +514,20 @@ def program(words):
     # line then makes the turned output's mask, below; the panorama's line makes none.
     saved_text = (state / "config.yaml").read_text()
     named = re.search(r"^  stitched_output_generation: (.*)$", saved_text, re.M)
-    output = "unturned" if rotation == 0 else "turned by %s" % rotation
+    output = "unturned" if rotation == 0 else "turned by %s%s" % (
+        rotation, ", in its own words" if fault == "names_another_output" else "")
     turns = named is not None and named.group(1) != output and fault != "does_not_turn"
     if turns:
         for gone in ("rink_mask_0.png", "s.png"):
             if (state / gone).exists() and not (fault == "turn_keeps_the_mask" and gone == "rink_mask_0.png"):
                 (state / gone).unlink()
-        saved_text = saved_text.replace(named.group(0), "  stitched_output_generation: " + output)
+        if fault != "turn_keeps_the_name":
+            saved_text = saved_text.replace(named.group(0), "  stitched_output_generation: " + output)
         if fault != "turn_keeps_the_corners":
             saved_text = re.sub(r"^(\s*perspective_polygon:).*$", r"\1 ~", saved_text, flags=re.M)
         (state / "config.yaml").write_text(saved_text)
+        if stage and fault == "panorama_turn_says_a_stage":
+            print("HSTREAM_CALIBRATION stage=rink-mask status=started message=On the panorama's line", flush=True)
 
     # A game short of its rink mask alone, on Program's line: the saved calibration is pending from the mask's
     # stage and the mask's file is gone. Both programs make the mask before the graph that plays, in passes of
@@ -511,10 +544,13 @@ def program(words):
             print(record % ("features", "complete", "Features are ready"), flush=True)
         print(record % ("rink-mask", "started", "Preparing mask at recording time 1.000 seconds (-00:00:01)"), flush=True)
         print(record % ("rink-mask", "started", "Looking for the ice surface in the stitched panorama"), flush=True)
-        mask.write_text("the rink mask of %s%s\n" % (game, ", its own" if fault == "own_mask" else ""))
+        if fault != "mask_not_written":
+            mask.write_text("the rink mask of %s%s\n" % (game, ", its own" if fault == "own_mask" else ""))
         # A launch that makes the mask writes its second file and the stitched still again.
         (state / "rink_mask_1.png").write_text("the rink mask of %s, its second file\n" % game)
         (state / "s.png").write_text("the stitched still of %s\n" % game)
+        if fault == "mask_replaces_the_seam":
+            (state / "seam_file.png").write_text("another seam\n")
         kept = state / "rink-mask-input" / hashlib.sha256(b"the mask's frame").hexdigest()
         kept.mkdir(parents=True, exist_ok=True)
         (kept / "manifest.yaml").write_text("the frame the mask was made from\n")
@@ -531,6 +567,8 @@ def program(words):
         print(record % ("rink-mask", "complete", "Ice surface calibration is ready"), flush=True)
         if fault == "mask_twice":
             print(record % ("rink-mask", "complete", "Ice surface calibration is ready"), flush=True)
+        if fault == "mask_started_again":
+            print(record % ("rink-mask", "started", "Once more"), flush=True)
         print(record % ("calibration", "complete", "Stitching and ice mask preparation are complete"), flush=True)
         if not application:
             print(record % ("playback-restart", "started", "Starting playback"), flush=True)

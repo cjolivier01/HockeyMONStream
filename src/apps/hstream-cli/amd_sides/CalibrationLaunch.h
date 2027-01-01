@@ -99,21 +99,6 @@ namespace hm::application::amd {
 // the job's own switch of its recording, which the line of a managed run names beside `telemetry.enabled`
 // (ClipLengthTest.py; unit 30b).
 //
-// The last is the switch of the recorded sound, which the exported job's line names (unit 31j): the
-// exporter writes it itself for a game that saves no recipe (hstream-job/main.cpp), and a saved recipe
-// names it for the recorded sound. A calibration's pass has no audio branch whatever it says: the
-// application switches every `hmaudio*` section off in a pass's pipeline after everything of the launch
-// (configure_rink_mask_preparation_pipeline, down to use_only_fake_sink), and PipelinesOf shapes a pass
-// so. In the graph that plays it is the setting it is on a line that plays, and the sinks' side is asked
-// for the instance's audio there (ArchiveLaunch.h). The job's case `mask_passes` is its launch for real.
-// With it stand the stitched archive's filter and bitrate, two settings of that archive's own sink that a
-// job's recipe names (a job that turns the saved output writes its game, so its line is held to this
-// table): a pass has that sink switched off, and the graph that plays reads both where the stitched archive
-// is among the line's sinks, once the game is written. So each value is read before the claim as the
-// application reads it there (CalibrationValueDoesNotRead): the filter's name by the application's own
-// function for it, and the bitrate as a whole number above nought that an int holds. The job's cases
-// `turned_stitched` and `turned_program` are their launches.
-//
 // The nine after it are what the Stitching Experiments dialog names on the line of a candidate's solve
 // beside its count (unit 30e; StitchingExperimentDialog.cpp, base_arguments). Six are constants of the
 // desktop's source, which are open at the one value that source writes and at no other (kDesktopConstants,
@@ -121,6 +106,21 @@ namespace hm::application::amd {
 // library's preparation of the choices with the matcher's and the filters', and compared with the saved
 // calibration's as they are (ChoiceIsNotTheSavedCalibrations). The blend's two are the launch's that
 // renders, read as the configurator reads them before it writes anything of a calibration.
+//
+// The last three are what the exported job's line names (unit 31j). The first of them is the switch of the
+// recorded sound: the exporter writes it itself for a game that saves no recipe (hstream-job/main.cpp), and
+// a saved recipe names it for the recorded sound. A calibration's pass has no audio branch whatever it
+// says: the application switches every `hmaudio*` section off in a pass's pipeline after everything of the
+// launch (configure_rink_mask_preparation_pipeline, down to use_only_fake_sink), and PipelinesOf shapes a
+// pass so. In the graph that plays it is the setting it is on a line that plays, and the sinks' side is
+// asked for the instance's audio there (ArchiveLaunch.h). The job's case `mask_passes` is its launch for
+// real. The other two are the stitched archive's filter and bitrate, two settings of that archive's own
+// sink that a job's recipe names (a job that turns the saved output writes its game, so its line is held to
+// this table): a pass has that sink switched off, and the graph that plays reads both where the stitched
+// archive is among the line's sinks, once the game is written. So each value is read before the claim as
+// the application reads it there (CalibrationValueDoesNotRead): the filter's name by the application's own
+// function for it, and the bitrate as a whole number above nought that an int holds. The job's case
+// `turned_stitched` is their launch for real: its recipe names both, and `turned_program`'s names neither.
 inline constexpr OpenSetting kOpenCalibrationSettings[] = {
     {"stitching.control_point_matcher", "which matcher finds the control points of the solve this launch makes"},
     {"stitching.control_point_filtering.epipolar_ransac", "a filter of the control points of that solve"},
