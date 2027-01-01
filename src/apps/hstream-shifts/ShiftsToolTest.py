@@ -49,6 +49,7 @@ from its file, hold neither the decoder nor the number reader's runtime; the pro
 command; the tool without the program refuses `scan` by the program's name; a stop sent to the tool alone
 reaches the program and the tool ends with the program's status; a tool that is killed takes its scan with
 it.
+And what `scan` says and leaves where the flush of the shift directory fails after its evidence has its name.
 """
 
 import errno
@@ -6292,15 +6293,17 @@ def refused(result, *lines, status=REFUSED):
     assert said(result.stderr) == ["hstream-shifts scan: " + line for line in lines], result.stderr
 
 
-def finished(result, evidence, instants, looks, added, decoded=None, numbers="17:60", first=0, flagged=0):
-    """Holds what a scan that ended well said on its standard output, and gives the looks the gate kept.
+def finished(result, evidence, instants, looks, added, decoded=None, numbers="17:60", first=0, flagged=0,
+             status=DONE):
+    """Holds what a scan that published said on its standard output, and gives the looks the gate kept.
 
     `added` is how many instants this run of the command scanned, from instant `first` on, and `decoded` how
     many pictures it decoded for them: every one, unless said otherwise. A scan that only published scanned
-    none.
+    none. `status` is what the command ended with: done, unless a step after the evidence had its name failed.
     """
-    assert result.returncode == DONE, result
+    assert result.returncode == status, result
     steps, lines = progress(result.stdout)
+    assert lines, result
     telemetry = [step for step in steps if step[0] == "telemetry"]
     scan = [step for step in steps if step[0] == "scan"]
     assert steps == telemetry + scan, steps
@@ -6360,6 +6363,7 @@ def scans(games, maker, table):
     scan_stopped(made)
     scan_stops_through_the_tool(made)
     scan_publishing(made, whole)
+    scan_after_the_name(made, whole)
     scan_readers(made)
     scan_default_work(made, whole)
 
@@ -7383,6 +7387,57 @@ def scan_stops_through_the_tool(made):
     assert said(errors)[1:] == ["hstream-shifts scan: stopped; nothing was written"], errors
     wait_until(lambda: ended(program), "the program to end after its tool was killed")
     assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
+
+
+def scan_after_the_name(made, whole):
+    """A scan whose evidence has its name, where the step after that fails: the flush of the shift directory,
+    which is what makes the name last through a power cut. The evidence is published and the command says so,
+    lists it in the game's inventory, keeps its work and fails; the next scan publishes once more."""
+    def unflushed(game):
+        shim = slow(types.SimpleNamespace(directory=game / "_hockeymon" / "shifts"), directory_error=errno.EIO)
+        return made.scan(game, more={name: shim[name] for name in ("LD_PRELOAD", "HSTREAM_SLOW_FILES_IN",
+                                                                   "HSTREAM_DIRECTORY_FSYNC_ERROR")})
+
+    def left(game):
+        shifts = game / "_hockeymon" / "shifts"
+        return (f"hstream-shifts scan: {shifts}/shifts-3.evidence holds the whole evidence and has its name, but a "
+                f"step after that failed: cannot sync {shifts}: Input/output error. The file is left as it is")
+
+    def kept_too(game, line, and_more=""):
+        """The line's end: where the work is kept. Gives the work file."""
+        work = re.fullmatch(re.escape(left(game)) + and_more + r" \(the scan's work is kept too, in (%s/%s-[0-9a-f]{16}"
+                            r"\.evidence-work): scan again to publish it once more\)" % (
+                                re.escape(str(made.per_user(game))), SCAN_RUN), line)
+        assert work, line
+        return Path(work.group(1))
+
+    game = made.game()
+    evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
+    result = unflushed(game)
+    # Everything a scan that published says, and the failure's status.
+    finished(result, evidence, 60, 360, 60, status=FAILED)
+    assert len(said(result.stderr)) == 2 and re.fullmatch(scanning(), said(result.stderr)[0]), result.stderr
+    work = kept_too(game, said(result.stderr)[1])
+    assert tables(evidence) == whole and inventory(game) == list(SCANNED), inventory(game)
+    assert made.kept(game) == [work.name, f"{SCAN_RUN}.scanning"], made.kept(game)
+    # The next scan goes on with the work that was kept: it reads no picture, publishes once more and takes
+    # the work away.
+    before = evidence.stat().st_ino
+    result = made.scan(game)
+    finished(result, evidence, 60, 360, 0)
+    said_only(result, scanning())
+    assert evidence.stat().st_ino != before and tables(evidence) == whole and made.kept(game) == [], made.kept(game)
+
+    # Where the game's inventory cannot be refreshed either, both are said in the one line, and the evidence
+    # is there all the same.
+    game = made.game()
+    evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
+    (game / "_hockeymon" / ".manifest.lock").mkdir(parents=True)
+    result = unflushed(game)
+    finished(result, evidence, 60, 360, 60, status=FAILED)
+    assert len(said(result.stderr)) == 2, result.stderr
+    kept_too(game, said(result.stderr)[1], r"\. And the game's inventory could not be refreshed: [^()]+")
+    assert tables(evidence) == whole, evidence
 
 
 def scan_readers(made):

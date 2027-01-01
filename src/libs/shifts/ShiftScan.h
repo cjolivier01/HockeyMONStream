@@ -228,7 +228,9 @@ absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& reque
 
 // Publishes a complete work file as the game's evidence: the look for an owner of the game, the shift lock,
 // a copy into `_hockeymon/shifts/work/`, synced and renamed to `evidence_name`, the directory synced, and
-// the game's inventory refreshed. The work file stays; the caller removes it.
+// the game's inventory refreshed. The work file stays; the caller removes it. The inventory is refreshed for
+// evidence that has its name and whose directory could not be synced as well: the answer is then that
+// publication's (`PublishedUnflushed`), with what the refresh said where it failed too.
 absl::Status PublishGameEvidence(
     const std::filesystem::path& game,
     const std::filesystem::path& work_file,

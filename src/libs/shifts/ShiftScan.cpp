@@ -20,6 +20,7 @@
 #include <thread>
 #include <utility>
 
+#include "absl/strings/cord.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/recording/PublishedArchives.h"
 #include "hstream/src/libs/recording/PublishedRecordings.h"
@@ -1004,6 +1005,7 @@ absl::Status PublishGameEvidence(
     const Waiting& waiting) {
   if (const absl::Status free = CheckGameIsFree(game, patience, waiting.cancelled); !free.ok())
     return free;
+  absl::Status published;
   {
     auto lock = ShiftLock::Take(game, waiting);
     if (!lock.ok())
@@ -1013,17 +1015,23 @@ absl::Status PublishGameEvidence(
     const fs::path directory = ShiftDirectory(game), work = directory / "work";
     if (::mkdir(work.c_str(), 0700) != 0 && errno != EEXIST)
       return absl::UnknownError("cannot make " + work.string() + ": " + std::strerror(errno));
-    if (const absl::Status published =
-            PublishEvidence(work_file, work / (evidence_name + ".tmp"), directory / evidence_name);
-        !published.ok())
+    published = PublishEvidence(work_file, work / (evidence_name + ".tmp"), directory / evidence_name);
+    // Evidence that has its name is published, whatever failed after that: the inventory is to list it.
+    if (!published.ok() && !PublishedUnflushed(published))
       return published;
   }
   // Once, when the command has written, and outside the lock: a refresh rescans all of the game's state.
-  if (const absl::Status refreshed = game_storage::RefreshManifest(game, "shifts"); !refreshed.ok())
-    return absl::UnknownError(
-        evidence_name +
-        " is published, but the game's inventory could not be refreshed: " + std::string(refreshed.message()));
-  return absl::OkStatus();
+  if (const absl::Status refreshed = game_storage::RefreshManifest(game, "shifts"); !refreshed.ok()) {
+    const std::string unlisted = "the game's inventory could not be refreshed: " + std::string(refreshed.message());
+    if (published.ok())
+      return absl::UnknownError(evidence_name + " is published, but " + unlisted);
+    // Both failed after the file had its name: the answer stays that of a published file, and says both.
+    absl::Status both(published.code(), std::string(published.message()) + ". And " + unlisted);
+    published.ForEachPayload(
+        [&](absl::string_view name, const absl::Cord& payload) { both.SetPayload(name, payload); });
+    return both;
+  }
+  return published;
 }
 
 } // namespace hm::shifts
