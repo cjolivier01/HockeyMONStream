@@ -5333,6 +5333,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       first.push_back("--start-time=1");
       opened(first, "the page behind a mask of the first frame under a preview, from a second in");
       Expect(asks_at_first_picture(), "which asks at its first picture, in the graph that is made again");
+      // At the source's pace the application keeps no graph: from the beginning too the graph is made again,
+      // with the pacer on, and the page is the second graph's. The line is opened; no case plays it.
+      first.back() = "--render-realtime";
+      opened(first, "the page behind a mask of the first frame under a paced preview, from the beginning");
+      Expect(asks_at_first_picture(), "which asks at its first picture, paced");
     }
     for (const char* sinks : {"ENCODE_FILE", "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE", "ENCODE_STITCHED_FILE"}) {
       std::vector<std::string> archived = unselected;
