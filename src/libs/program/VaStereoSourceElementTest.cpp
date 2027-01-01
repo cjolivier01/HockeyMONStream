@@ -322,6 +322,15 @@ void TestALentReader() {
       !VaStereoSourceElement::GivenReaderConfig(element) && !VaStereoSourceElement::GivenReaderConfig(other) &&
           !VaStereoSourceElement::GivenReaderConfig(nullptr),
       "and an element that was given none holds none");
+  Expect(
+      !VaStereoSourceElement::GivenReaderPlace(element) && !VaStereoSourceElement::GivenReaderPlace(other) &&
+          !VaStereoSourceElement::GivenReaderPlace(nullptr),
+      "nor the place of one");
+  Expect(
+      !VaStereoSourceElement::UsedGivenReaderWhereItStood(element) &&
+          !VaStereoSourceElement::UsedGivenReaderWhereItStood(other) &&
+          !VaStereoSourceElement::UsedGivenReaderWhereItStood(nullptr),
+      "and nothing has used a reader where it stood");
   // What is given to another bin, or to nothing, comes back as it was.
   VaStereoLentReader lent;
   lent.config.frame_offsets = {1.5, 0};
@@ -347,16 +356,74 @@ void TestALentReader() {
     return held ? held->frame_offsets[0] : -1;
   };
   Expect(given_offset() == 1.5, "the element holds the reader it was given, told by what it was made from");
-  // A second one takes the first one's place.
+  Expect(
+      !VaStereoSourceElement::GivenReaderPlace(element),
+      "a reader that a source left has no place: the element that takes it places it");
+  // A second one takes the first one's place. It was made ahead of the source and stands at a place
+  // (unit 24c): the element says where.
   VaStereoLentReader second;
   second.config.frame_offsets = {2.5, 0};
+  second.placed = 60 * GST_SECOND;
   Expect(!VaStereoSourceElement::GiveReader(element, std::move(second)), "a second reader in the first one's place");
   Expect(given_offset() == 2.5, "and the element holds the second");
+  Expect(
+      VaStereoSourceElement::GivenReaderPlace(element) == std::optional<GstClockTime>(60 * GST_SECOND),
+      "with the place it stands at");
+  // A place of nought is a place: the recording's beginning.
+  VaStereoLentReader third;
+  third.config.frame_offsets = {3.5, 0};
+  third.placed = 0;
+  Expect(!VaStereoSourceElement::GiveReader(element, std::move(third)), "a third, that stands at the beginning");
+  Expect(
+      VaStereoSourceElement::GivenReaderPlace(element) == std::optional<GstClockTime>(0) && given_offset() == 3.5,
+      "a reader that stands at the recording's beginning has a place, which is nought");
+  Expect(
+      !VaStereoSourceElement::UsedGivenReader(element) && !VaStereoSourceElement::UsedGivenReaderWhereItStood(element),
+      "and no thread has used it, where it stood or otherwise");
   // Dropped before it starts, the element lets go of what it was given, at once.
   Expect(
       Milliseconds([&] { gst_object_unref(element); }) < 2000,
       "an element that was given a reader and never started is dropped at once");
   gst_object_unref(other);
+}
+
+// The reader a source makes, from its settings (VaStereoReaderConfig): each camera's chapters and its
+// decoder's settings on the device's node, and the cameras' offsets. It is what the element's thread makes
+// its reader from and what a reader made ahead of a source is made from (unit 24c), so each value is named.
+void TestTheReadersConfiguration() {
+  VaStereoSourceSettings settings = Settings();
+  settings.cameras[0].chapters = {"/left/one.mp4", "/left/two.mp4"};
+  settings.cameras[1].chapters = {"/right/one.mp4"};
+  settings.cameras[0].codec = hm::gpu::VaVideoCodec::kHevc;
+  settings.cameras[1].codec = hm::gpu::VaVideoCodec::kH264;
+  settings.decoded_format = GST_VIDEO_FORMAT_NV12;
+  settings.queued_pairs = 3;
+  settings.reader_pool_frames = 9;
+  settings.operation_timeout = 7 * GST_SECOND;
+  settings.cancellation_poll = 11 * GST_MSECOND;
+  const auto config = hm::program::VaStereoReaderConfig(settings, "/dev/dri/the-node", {1.5, 2.5});
+  Expect(
+      config.chapters[0] == settings.cameras[0].chapters && config.chapters[1] == settings.cameras[1].chapters,
+      "each camera's chapters");
+  Expect(config.frame_offsets == (std::array<double, 2>{1.5, 2.5}), "the cameras' offsets");
+  Expect(
+      config.readers[0].codec == hm::gpu::VaVideoCodec::kHevc && config.readers[1].codec == hm::gpu::VaVideoCodec::kH264,
+      "each camera's codec");
+  for (size_t camera = 0; camera < 2; ++camera) {
+    const auto& reader = config.readers[camera];
+    Expect(
+        reader.format == GST_VIDEO_FORMAT_NV12 && reader.render_node == "/dev/dri/the-node" &&
+            reader.maximum_queued_frames == 3 && reader.maximum_output_surfaces == 9 &&
+            reader.operation_timeout == 7 * GST_SECOND && reader.cancellation_poll_interval == 11 * GST_MSECOND &&
+            reader.read_ahead.time == settings.read_ahead.time && reader.read_ahead.bytes == settings.read_ahead.bytes &&
+            reader.read_ahead.buffers == settings.read_ahead.buffers,
+        "camera " + std::to_string(camera) + "'s decoder: the format, the node, the queue, the pool, the two waits");
+  }
+  // A device HIP does not have names no node, in a source's own words.
+  const auto none = hm::program::VaStereoRenderNode(4096);
+  Expect(
+      !none.ok() && std::string(none.status().message()).rfind("Cannot select AMD GPU: ", 0) == 0,
+      "a device that is not there has no node: " + none.status().ToString());
 }
 
 // Waits until a change made now gets a later change time than `file` has. A file system stamps a change
@@ -591,6 +658,7 @@ int main(int argc, char** argv) {
   TestRefused();
   TestOtherElements();
   TestALentReader();
+  TestTheReadersConfiguration();
   TestChapters();
   gst_object_unref(plugin);
   std::cout << checks << " checks, " << failures << " failed" << std::endl;

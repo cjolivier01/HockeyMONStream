@@ -95,9 +95,10 @@ bool VaStereoChaptersAre(
     const std::array<std::vector<std::filesystem::path>, 2>& chapters,
     const VaStereoChapterIdentities& seen);
 
-// A reader that goes from one stereo source to the source that follows it: both cameras as they were
-// opened (their chapters' headers read, their decoders made, a chapter open each), with what they were
-// opened from. A reader that is lent is placed anew before it is read.
+// A reader that goes from one stereo source to the source that follows it, or that was made ahead of a
+// source: both cameras as they were opened (their chapters' headers read, their decoders made, a chapter
+// open each), with what they were opened from. A reader that a source left is placed anew before it is
+// read; one that was made ahead stands where it was put (`placed`).
 struct VaStereoLentReader {
   std::unique_ptr<gpu::VaStereoVideo> reader;
   // What the reader was made from; every value nought where there is no reader.
@@ -108,7 +109,37 @@ struct VaStereoLentReader {
   // every chapter is still this, and makes its own where one is not, which reads each chapter as it is.
   // Empty where there is no reader.
   VaStereoChapterIdentities chapters{};
+  // Where the reader stands, unread: the time it was placed at (VaStereoVideo::Seek) by whoever made it
+  // ahead of a source, with nothing read of it since. A placing leaves a reader in a state that depends on
+  // the time alone, so a source whose own start is that time does not place the reader again. No value for
+  // a reader that was never placed and for one a source's thread has had: such a reader is placed by the
+  // source that takes it.
+  std::optional<GstClockTime> placed;
 };
+
+// The render node of the HIP device `gpu_id`, as a reader's owners name it. An error, in a source's own
+// words, where HIP has no such device.
+absl::StatusOr<std::filesystem::path> VaStereoRenderNode(unsigned gpu_id);
+
+// The reader a source made from `settings` makes, on its device's render node and with its cameras'
+// offsets in frames: each camera's chapters and its decoder's settings. A source's thread makes its reader
+// from this and uses a reader it was given only where that reader was made from the same, value for value;
+// whoever makes a reader ahead of a source makes it from this.
+gpu::VaStereoVideoConfig VaStereoReaderConfig(
+    const VaStereoSourceSettings& settings,
+    const std::filesystem::path& render_node,
+    const std::array<double, 2>& frame_offsets);
+
+// Opens the cameras of `config` as a source's thread opens them: every chapter's file as it is now (one
+// stat each), then the reader, which reads every chapter's header and makes its decoders. `stopped` is
+// asked while the headers are read. The reader is unplaced.
+absl::StatusOr<VaStereoLentReader> OpenVaStereoReader(
+    const gpu::VaStereoVideoConfig& config,
+    const std::function<bool()>& stopped);
+
+// Whether each camera of `reader` plays at the rate `settings` names for it: the offsets a start is given
+// were made for that rate. The error is a source's own for a camera that plays at another.
+absl::Status VaStereoRatesAre(const gpu::VaStereoVideo& reader, const VaStereoSourceSettings& settings);
 
 // A stereo source for a pipeline that drives its elements: one element, a bin over VaStereoSourceBin,
 // that reads its two cameras on a thread of its own from the moment it is started. VaStereoGraphSource
@@ -221,7 +252,9 @@ class VaStereoSourceElement {
   // Gives the element a reader to use in the place of one of its own, before it starts. Its thread uses
   // the reader where the reader's cameras and settings are the element's own (the chapters, the frame
   // offsets, each decoder's settings), every chapter's file is what it was when the reader was made
-  // (VaStereoLentReader::chapters) and the reader takes the element's place, and then only places it.
+  // (VaStereoLentReader::chapters) and the reader takes the element's place, and then only places it; a
+  // reader that stands at the element's start already, unread (VaStereoLentReader::placed), is not placed
+  // again.
   // Otherwise (a reader of another source; one of whose chapters has changed since, wherever in the
   // recording that chapter lies; one that cannot be placed) the thread destroys the given reader first and
   // makes its own, so that the device never holds two readers' decoders, and the element says and does
@@ -234,9 +267,16 @@ class VaStereoSourceElement {
   // Nothing for an element that holds none, and for one that is no stereo source. It is how an owner's
   // test tells that an element was given a reader, and which.
   static std::optional<gpu::VaStereoVideoConfig> GivenReaderConfig(GstElement* element);
+  // Where the reader the element holds from GiveReader stands (VaStereoLentReader::placed). Nothing for an
+  // element that holds none, for a reader that has no place, and for an element that is no stereo source.
+  static std::optional<GstClockTime> GivenReaderPlace(GstElement* element);
   // Whether the element's thread plays from a reader it was given. False until the thread has placed that
-  // reader, and where it made its own.
+  // reader, or has found it standing at its start, and where it made its own.
   static bool UsedGivenReader(GstElement* element);
+  // Whether the element's thread plays from a given reader that it did not place: the reader stood at the
+  // element's own start, unread. False until the thread has taken that reader, where it placed the reader
+  // it was given, and where it made its own.
+  static bool UsedGivenReaderWhereItStood(GstElement* element);
 };
 
 } // namespace hm::program

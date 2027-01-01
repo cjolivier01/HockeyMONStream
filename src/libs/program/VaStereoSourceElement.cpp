@@ -68,6 +68,63 @@ bool VaStereoChaptersAre(
   return true;
 }
 
+absl::StatusOr<std::filesystem::path> VaStereoRenderNode(unsigned gpu_id) {
+  char pci[32]{};
+  if (const auto device = hipDeviceGetPCIBusId(pci, sizeof(pci), static_cast<int>(gpu_id)); device != hipSuccess)
+    return absl::InvalidArgumentError(std::string("Cannot select AMD GPU: ") + hipGetErrorString(device));
+  return std::filesystem::path(std::string("/dev/dri/by-path/pci-") + pci + "-render");
+}
+
+gpu::VaStereoVideoConfig VaStereoReaderConfig(
+    const VaStereoSourceSettings& settings,
+    const std::filesystem::path& render_node,
+    const std::array<double, 2>& frame_offsets) {
+  gpu::VaStereoVideoConfig config;
+  for (size_t camera = 0; camera < 2; ++camera) {
+    config.readers[camera] = {
+        settings.cameras[camera].codec,
+        settings.decoded_format,
+        render_node,
+        settings.queued_pairs,
+        settings.operation_timeout,
+        settings.cancellation_poll,
+        settings.reader_pool_frames,
+        settings.read_ahead};
+    config.chapters[camera] = settings.cameras[camera].chapters;
+  }
+  config.frame_offsets = frame_offsets;
+  return config;
+}
+
+absl::StatusOr<VaStereoLentReader> OpenVaStereoReader(
+    const gpu::VaStereoVideoConfig& config,
+    const std::function<bool()>& stopped) {
+  // Each chapter as it is before the reader reads it, for the source this reader may be given to: a
+  // chapter that changes between this and the reader's own look at it is then one that has changed.
+  auto seen = ReadVaStereoChapters(config.chapters);
+  auto made = gpu::VaStereoVideo::Create(config, stopped);
+  if (!made.ok())
+    return made.status();
+  VaStereoLentReader opened;
+  opened.reader = std::move(*made);
+  opened.config = config;
+  opened.chapters = seen ? std::move(*seen) : VaStereoChapterIdentities{};
+  return opened;
+}
+
+absl::Status VaStereoRatesAre(const gpu::VaStereoVideo& reader, const VaStereoSourceSettings& settings) {
+  for (size_t camera = 0; camera < 2; ++camera) {
+    const auto& track = reader.video_info(camera);
+    const auto& named = settings.cameras[camera];
+    if (int64_t(track.fps_n) * named.fps_d != int64_t(named.fps_n) * track.fps_d)
+      return absl::FailedPreconditionError(
+          "Camera " + std::to_string(camera) + " plays at " + std::to_string(track.fps_n) + "/" +
+          std::to_string(track.fps_d) + " frames a second, and its source was made for " +
+          std::to_string(named.fps_n) + "/" + std::to_string(named.fps_d));
+  }
+  return absl::OkStatus();
+}
+
 namespace {
 
 // What the element's functions and its thread share. The thread reads the settings and the position
@@ -97,10 +154,11 @@ struct Source {
   // The end of the stream is queued behind the pairs taken.
   bool ended = false;
   // A reader the element was given before its start, for its thread to use or to destroy; whether the
-  // thread used it; and the reader the thread left when it ended in order or by an interruption, until it
-  // is taken. What is here when the element goes ends with it.
+  // thread used it, and whether it used it where it stood, without placing it; and the reader the thread
+  // left when it ended in order or by an interruption, until it is taken. What is here when the element
+  // goes ends with it.
   std::optional<VaStereoLentReader> given, left;
-  bool used_given = false;
+  bool used_given = false, given_stood = false;
   std::atomic<bool> interrupted{false};
   std::thread thread;
 };
@@ -150,45 +208,25 @@ bool ReaderServes(const VaStereoLentReader& lent, const gpu::VaStereoVideoConfig
 absl::Status Play(Source& source, VaStereoLentReader* kept) {
   const auto& settings = source.settings;
   // The device's render node, as the reader's owners name it.
-  char pci[32]{};
-  if (const auto device = hipDeviceGetPCIBusId(pci, sizeof(pci), static_cast<int>(settings.gpu_id));
-      device != hipSuccess)
-    return absl::InvalidArgumentError(std::string("Cannot select AMD GPU: ") + hipGetErrorString(device));
-  const std::filesystem::path render_node(std::string("/dev/dri/by-path/pci-") + pci + "-render");
-  gpu::VaStereoVideoConfig config;
-  for (size_t camera = 0; camera < 2; ++camera) {
-    config.readers[camera] = {
-        settings.cameras[camera].codec,
-        settings.decoded_format,
-        render_node,
-        settings.queued_pairs,
-        settings.operation_timeout,
-        settings.cancellation_poll,
-        settings.reader_pool_frames,
-        settings.read_ahead};
-    config.chapters[camera] = settings.cameras[camera].chapters;
-  }
+  const auto render_node = VaStereoRenderNode(settings.gpu_id);
+  if (!render_node.ok())
+    return render_node.status();
   GstClockTime start;
+  std::array<double, 2> offsets;
   std::optional<VaStereoLentReader> given;
   {
     std::lock_guard lock(source.mutex);
-    config.frame_offsets = source.offsets;
+    offsets = source.offsets;
     start = source.start;
     given = std::move(source.given);
     source.given.reset();
   }
+  const gpu::VaStereoVideoConfig config = VaStereoReaderConfig(settings, *render_node, offsets);
   // The reader `kept` holds, placed: each camera plays at the rate the source was made for, and the reader
   // stands at the first pair at or after the source's start.
   const auto place = [&]() -> absl::Status {
-    for (size_t camera = 0; camera < 2; ++camera) {
-      const auto& track = kept->reader->video_info(camera);
-      const auto& named = settings.cameras[camera];
-      if (int64_t(track.fps_n) * named.fps_d != int64_t(named.fps_n) * track.fps_d)
-        return absl::FailedPreconditionError(
-            "Camera " + std::to_string(camera) + " plays at " + std::to_string(track.fps_n) + "/" +
-            std::to_string(track.fps_d) + " frames a second, and its source was made for " +
-            std::to_string(named.fps_n) + "/" + std::to_string(named.fps_d));
-    }
+    if (const auto rates = VaStereoRatesAre(*kept->reader, settings); !rates.ok())
+      return rates;
     return kept->reader->Seek(start);
   };
   // The reader the element was given, where it is the reader this source would make now: it has only to
@@ -199,28 +237,30 @@ absl::Status Play(Source& source, VaStereoLentReader* kept) {
   // other settings, one of whose chapters has changed, and one that cannot be placed, ends before a new
   // one is made, so that there are never two; the source then goes on as one that was given none, and
   // says what such a source says.
+  //
+  // A reader that was made ahead of this source and stands at the source's own start, unread, is where a
+  // placing would put it: a placing leaves a state that depends on its time alone (VaStereoVideo::Seek), and
+  // nothing has read the reader since. It is not placed again, which was most of a source's start; its
+  // cameras' rates are asked all the same.
   if (given && ReaderServes(*given, config) && VaStereoChaptersAre(config.chapters, given->chapters)) {
+    const bool stands = given->placed && *given->placed == start;
     kept->reader = std::move(given->reader);
     kept->config = config;
     kept->chapters = std::move(given->chapters);
-    if (place().ok()) {
+    if ((stands ? VaStereoRatesAre(*kept->reader, settings) : place()).ok()) {
       std::lock_guard lock(source.mutex);
       source.used_given = true;
+      source.given_stood = stands;
     } else {
       kept->reader.reset();
     }
   }
   given.reset();
   if (!kept->reader) {
-    // Each chapter as it is before the reader reads it, for the source this reader may be given to: a
-    // chapter that changes between this and the reader's own look at it is then one that has changed.
-    auto seen = ReadVaStereoChapters(config.chapters);
-    auto made = gpu::VaStereoVideo::Create(config, [&] { return source.interrupted.load(); });
-    if (!made.ok())
-      return made.status();
-    kept->reader = std::move(*made);
-    kept->config = config;
-    kept->chapters = seen ? std::move(*seen) : VaStereoChapterIdentities{};
+    auto opened = OpenVaStereoReader(config, [&] { return source.interrupted.load(); });
+    if (!opened.ok())
+      return opened.status();
+    *kept = std::move(*opened);
     if (const auto placed = place(); !placed.ok())
       return placed;
   }
@@ -639,12 +679,28 @@ std::optional<gpu::VaStereoVideoConfig> VaStereoSourceElement::GivenReaderConfig
   return source->given ? std::optional<gpu::VaStereoVideoConfig>(source->given->config) : std::nullopt;
 }
 
+std::optional<GstClockTime> VaStereoSourceElement::GivenReaderPlace(GstElement* element) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return std::nullopt;
+  std::lock_guard lock(source->mutex);
+  return source->given ? source->given->placed : std::nullopt;
+}
+
 bool VaStereoSourceElement::UsedGivenReader(GstElement* element) {
   auto* source = element ? Of(element) : nullptr;
   if (!source)
     return false;
   std::lock_guard lock(source->mutex);
   return source->used_given;
+}
+
+bool VaStereoSourceElement::UsedGivenReaderWhereItStood(GstElement* element) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return false;
+  std::lock_guard lock(source->mutex);
+  return source->used_given && source->given_stood;
 }
 
 } // namespace hm::program

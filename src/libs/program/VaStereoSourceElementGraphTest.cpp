@@ -10,7 +10,10 @@
 // reader of another source, one of whose chapters changed, the chapter the source starts in or one it
 // comes to later, and one given behind the start are not used, and the element then plays as one that was
 // given none; and that a reader nobody takes, and one given to an element that never starts, end with
-// their element and leave no chapter open.
+// their element and leave no chapter open. And a reader that was made ahead of its source and stands at a
+// place (unit 24c): a source whose start is that place takes it where it stands and places none, and plays
+// the pairs a source that made its own reader plays; one that stands elsewhere or nowhere is placed by the
+// source; and one that is not the source's own reader is not used though it stands at the source's start.
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
 
@@ -1051,6 +1054,240 @@ void TestALentReader(const Files& files) {
   Expect(OpenChapters(files) == 0, "and no chapter is left open");
 }
 
+// A reader that was made ahead of its source and stands at a place (unit 24c): opened as a source's thread
+// opens its own (OpenVaStereoReader), on the device's node and from the source's own settings
+// (VaStereoRenderNode, VaStereoReaderConfig), and placed. A source whose start is that place takes the
+// reader where it stands and places none, and its pairs are the pairs of a source that made its own, value
+// for value. A reader that stands elsewhere, or nowhere, is placed by the source. One that is not the
+// source's own reader, or one of whose chapters changed, ends before the source makes its own. And the
+// reader a source leaves has no place: the source behind it places it.
+void TestAReaderMadeAhead(const Files& files) {
+  const auto live = hm_dsbase_live_surfaces();
+  Expect(OpenChapters(files) == 0, "no chapter is open before a reader is made ahead");
+  // The reader of a source of `settings` with `offsets`, made on this thread and put at the pair `place`,
+  // or left unplaced.
+  const auto made_ahead = [&](const VaStereoSourceSettings& settings,
+                              std::array<double, 2> offsets,
+                              std::optional<unsigned> place) -> std::optional<VaStereoLentReader> {
+    const auto node = hm::program::VaStereoRenderNode(settings.gpu_id);
+    Expect(node.ok(), "the device's render node: " + node.status().ToString());
+    if (!node.ok())
+      return std::nullopt;
+    auto opened = hm::program::OpenVaStereoReader(
+        hm::program::VaStereoReaderConfig(settings, *node, offsets), [] { return false; });
+    Expect(opened.ok(), "the cameras are opened ahead of a source: " + opened.status().ToString());
+    if (!opened.ok())
+      return std::nullopt;
+    Expect(!opened->placed, "a reader that was opened stands nowhere");
+    if (place) {
+      const auto placed = opened->reader->Seek(*place * kFrame);
+      Expect(placed.ok(), "and is placed: " + placed.ToString());
+      if (placed.ok())
+        opened->placed = *place * kFrame;
+    }
+    return std::move(*opened);
+  };
+  // What a source of `settings` delivers from the pair `start` with nothing given: the control.
+  const auto alone = [&](const VaStereoSourceSettings& settings, std::array<double, 2> offsets, unsigned start) {
+    Graph graph(settings);
+    Expect(VaStereoSourceElement::Position(graph.element, start * kFrame, offsets).ok(), "the control's start");
+    Expect(graph.Play() && graph.Ends(), "a source that makes its own reader plays to the recording's end");
+    std::lock_guard lock(graph.mutex);
+    return graph.pairs;
+  };
+  const auto same = [](const std::vector<Pair>& a, const std::vector<Pair>& b) {
+    bool equal = a.size() == b.size() && !a.empty();
+    for (size_t pair = 0; pair < a.size() && equal; ++pair)
+      equal = a[pair].time == b[pair].time && a[pair].sequence == b[pair].sequence &&
+          a[pair].left_source == b[pair].left_source && a[pair].right_source == b[pair].right_source &&
+          a[pair].left_width == b[pair].left_width && a[pair].right_width == b[pair].right_width &&
+          a[pair].left_format == b[pair].left_format;
+    return equal;
+  };
+  // The time from a source's start to its first pair at the sink, in milliseconds: said, not held.
+  const auto first_pair_ms = [](Graph& graph) {
+    const auto began = std::chrono::steady_clock::now();
+    const bool played = graph.Play() && graph.Until([&] { return graph.Arrived() >= 1; });
+    return played
+        ? std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count()
+        : -1;
+  };
+  for (const unsigned start : {0u, 5u}) {
+    // At the source's own start: taken where it stands.
+    const std::string at = " from pair " + std::to_string(start);
+    const auto control = alone(Settings(files), {0, 0}, start);
+    auto ahead = made_ahead(Settings(files), {0, 0}, start);
+    Expect(OpenChapters(files) > 0, "a reader that stands at a place has its chapters open" + at);
+    Graph graph(Settings(files));
+    // A start of nought is not told: the source begins at the recording's beginning by itself.
+    if (start)
+      Expect(VaStereoSourceElement::Position(graph.element, start * kFrame, {0, 0}).ok(), "the source's start" + at);
+    Expect(
+        ahead && !VaStereoSourceElement::GiveReader(graph.element, std::move(*ahead)),
+        "the source takes the reader that was made ahead" + at);
+    Expect(
+        VaStereoSourceElement::GivenReaderPlace(graph.element) == std::optional<GstClockTime>(start * kFrame),
+        "and says where it stands" + at);
+    const long first = first_pair_ms(graph);
+    Expect(first >= 0 && graph.Ends(), "and plays to the recording's end" + at);
+    Expect(
+        VaStereoSourceElement::UsedGivenReader(graph.element) &&
+            VaStereoSourceElement::UsedGivenReaderWhereItStood(graph.element),
+        "from the reader it was given, where that stood: it placed none" + at);
+    Expect(PlayedFrom(graph, start, kPairs - start), "every pair from its start, from time and sequence nought" + at);
+    Expect(
+        VaStereoSourceElement::FirstPairTime(graph.element) == start * kFrame, "its first pair's time is its start" + at);
+    {
+      std::lock_guard lock(graph.mutex);
+      Expect(same(graph.pairs, control), "its pairs are the pairs of a source that made its own reader" + at);
+    }
+    Expect(graph.warnings == 0, "and no element posts a warning" + at);
+    std::cout << "a source given a reader at its start: the first pair " << first << " ms behind its start" << at
+              << std::endl;
+    // The reader it leaves has no place: the source behind it places it, as every lent reader is placed.
+    auto left = Left(graph);
+    Expect(left && left->reader && !left->placed, "the reader a source leaves stands nowhere" + at);
+    Graph next(Settings(files));
+    Expect(VaStereoSourceElement::Position(next.element, 2 * kFrame, {0, 0}).ok(), "a start for the source behind it");
+    Expect(
+        left && !VaStereoSourceElement::GiveReader(next.element, std::move(*left)) && next.Play() && next.Ends(),
+        "the source behind it plays from that reader" + at);
+    Expect(
+        VaStereoSourceElement::UsedGivenReader(next.element) &&
+            !VaStereoSourceElement::UsedGivenReaderWhereItStood(next.element) && PlayedFrom(next, 2, kPairs - 2),
+        "which it placed itself" + at);
+  }
+  {
+    // The control's own first pair, for the line above: a source that makes and places its own reader.
+    Graph graph(Settings(files));
+    Expect(VaStereoSourceElement::Position(graph.element, 5 * kFrame, {0, 0}).ok(), "a start");
+    const long first = first_pair_ms(graph);
+    Expect(first >= 0 && graph.Ends(), "a source that makes its own plays");
+    std::cout << "a source that makes its own reader: the first pair " << first << " ms behind its start from pair 5"
+              << std::endl;
+  }
+  {
+    // With the cameras' offsets: the reader is the source's own where its offsets are the source's.
+    const std::array<double, 2> offsets{2, 0};
+    const auto control = alone(Settings(files), offsets, 1);
+    auto ahead = made_ahead(Settings(files), offsets, 1);
+    Graph graph(Settings(files));
+    Expect(VaStereoSourceElement::Position(graph.element, 1 * kFrame, offsets).ok(), "a start with an offset");
+    Expect(
+        ahead && !VaStereoSourceElement::GiveReader(graph.element, std::move(*ahead)) && graph.Play() && graph.Ends(),
+        "a source with offsets plays from a reader made ahead with them");
+    std::lock_guard lock(graph.mutex);
+    Expect(
+        VaStereoSourceElement::UsedGivenReaderWhereItStood(graph.element) && same(graph.pairs, control),
+        "where it stood, and its pairs are a source's that made its own");
+  }
+  {
+    // A reader that stands elsewhere is placed by the source; one that stands nowhere too.
+    for (const std::optional<unsigned> stands : {std::optional<unsigned>(2), std::optional<unsigned>()}) {
+      const std::string how = stands ? "at another place" : "nowhere";
+      auto ahead = made_ahead(Settings(files), {0, 0}, stands);
+      Graph graph(Settings(files));
+      Expect(VaStereoSourceElement::Position(graph.element, 7 * kFrame, {0, 0}).ok(), "a start");
+      Expect(
+          ahead && !VaStereoSourceElement::GiveReader(graph.element, std::move(*ahead)) && graph.Play() && graph.Ends(),
+          "a source plays from a reader that stands " + how);
+      Expect(
+          VaStereoSourceElement::UsedGivenReader(graph.element) &&
+              !VaStereoSourceElement::UsedGivenReaderWhereItStood(graph.element),
+          "which it placed itself: a reader that stands " + how);
+      Expect(PlayedFrom(graph, 7, kPairs - 7), "every pair from the source's own start, with a reader that stood " + how);
+    }
+  }
+  {
+    // A reader that stands at the source's start and is not the source's own reader ends before the source
+    // makes its own: other offsets, another queue. So does one whose chapter changed since it was made.
+    const auto makes_its_own = [&](VaStereoSourceSettings of_reader,
+                                   std::array<double, 2> reader_offsets,
+                                   const std::function<void()>& between,
+                                   const char* which) {
+      auto ahead = made_ahead(of_reader, reader_offsets, 4);
+      between();
+      Graph graph(Settings(files));
+      Expect(VaStereoSourceElement::Position(graph.element, 4 * kFrame, {0, 0}).ok(), "a start");
+      Expect(
+          ahead && !VaStereoSourceElement::GiveReader(graph.element, std::move(*ahead)) && graph.Play() && graph.Ends(),
+          std::string("a source plays with a reader of ") + which + " given at its start");
+      Expect(
+          !VaStereoSourceElement::UsedGivenReader(graph.element) &&
+              !VaStereoSourceElement::UsedGivenReaderWhereItStood(graph.element),
+          std::string("a reader of ") + which + " is not used, though it stands at the source's start");
+      Expect(PlayedFrom(graph, 4, kPairs - 4), std::string("the source plays its own pairs, with a reader of ") + which);
+      Expect(graph.warnings == 0, "and no element posts a warning");
+    };
+    makes_its_own(Settings(files), {2, 0}, [] {}, "other offsets");
+    auto settings = Settings(files);
+    settings.queued_pairs = 3;
+    makes_its_own(settings, {0, 0}, [] {}, "another queue");
+    makes_its_own(
+        Settings(files),
+        {0, 0},
+        [&] {
+          std::error_code failed;
+          std::filesystem::last_write_time(
+              files.left_second,
+              std::filesystem::last_write_time(files.left_second, failed) + std::chrono::seconds(2),
+              failed);
+          Expect(!failed, "the left camera's second chapter is given another time: " + failed.message());
+        },
+        "a chapter that changed since");
+  }
+  {
+    // A reader that stands where no pair is: the source finds no pair at its first look and fails as a
+    // source that placed its own there fails. And one that could not be placed past the recording stands
+    // nowhere: the source places it, and fails as it fails with none.
+    auto at_the_end = made_ahead(Settings(files), {0, 0}, kPairs);
+    Graph graph(Settings(files));
+    Expect(VaStereoSourceElement::Position(graph.element, kPairs * kFrame, {0, 0}).ok(), "a start where no pair is");
+    Expect(
+        at_the_end && !VaStereoSourceElement::GiveReader(graph.element, std::move(*at_the_end)) && graph.Play(),
+        "a source is given a reader that stands where no pair is");
+    Expect(
+        graph.Error().find("The requested start has no complete stereo frame") != std::string::npos,
+        "and says what a source says that has nothing to play");
+    graph.Stop();
+    auto nowhere = made_ahead(Settings(files), {0, 0}, std::nullopt);
+    Expect(
+        nowhere && !nowhere->reader->Seek((kPairs + 1) * kFrame).ok() && !nowhere->placed,
+        "a reader that is put past the recording is refused, and stands nowhere");
+    Graph past(Settings(files));
+    Expect(VaStereoSourceElement::Position(past.element, (kPairs + 1) * kFrame, {0, 0}).ok(), "a start past the recording");
+    Expect(
+        nowhere && !VaStereoSourceElement::GiveReader(past.element, std::move(*nowhere)) && past.Play(),
+        "a source is given that reader");
+    Expect(!past.Error().empty(), "and says its own error for a start past the recording");
+    past.Stop();
+  }
+  {
+    // A reader whose cameras play at another rate than the source was made for, given where it stands: the
+    // source asks the rates although it places nothing, and fails in its own words.
+    auto settings = Settings(files);
+    auto ahead = made_ahead(settings, {0, 0}, 3);
+    settings.cameras[0].fps_n = 30;
+    Expect(
+        ahead && !hm::program::VaStereoRatesAre(*ahead->reader, settings).ok() &&
+            hm::program::VaStereoRatesAre(*ahead->reader, Settings(files)).ok(),
+        "a reader's cameras are held to the rates a source names");
+    Graph graph(settings);
+    Expect(VaStereoSourceElement::Position(graph.element, 3 * kFrame, {0, 0}).ok(), "a start");
+    Expect(
+        ahead && !VaStereoSourceElement::GiveReader(graph.element, std::move(*ahead)) && graph.Play(),
+        "a source made for another rate is given the reader at its start");
+    Expect(
+        graph.Error().find("Camera 0 plays at 25/1 frames a second, and its source was made for 30/1") !=
+            std::string::npos,
+        "and says the rate's error, as with none given");
+    Expect(!VaStereoSourceElement::UsedGivenReader(graph.element), "it used no reader");
+    graph.Stop();
+  }
+  Expect(hm_dsbase_live_surfaces() == live, "every surface of these graphs is back");
+  Expect(OpenChapters(files) == 0, "and no chapter is left open");
+}
+
 int Run(const Files& files) {
   for (const auto format : {GST_VIDEO_FORMAT_P010_10LE, GST_VIDEO_FORMAT_NV12})
     TestPlaysToTheEnd(files, format);
@@ -1066,6 +1303,7 @@ int Run(const Files& files) {
   TestFailures(files);
   TestStops(files);
   TestALentReader(files);
+  TestAReaderMadeAhead(files);
   return failures ? 1 : 0;
 }
 } // namespace
