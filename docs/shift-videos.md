@@ -768,10 +768,9 @@ would hold as `HH:MM:SS HH:MM:SS` lines, positions in the archive the video
 would be cut from, or in the one `--archive FILE` names: the lines `cut`
 takes, and the owner's own clipper. A start is rounded down and an end up to
 the whole second, so a line holds its clip whole, and two lines that then
-touch are one. This is the one view that opens an archive, for where its
-pictures end, and it reads the archive as `video` does, with the same
-refusals. `--game-id ID` states the game's id for it where the directory is
-named otherwise.
+touch are one. This view opens that archive, for where its pictures end, and
+reads it as `video` does, with the same refusals. `--game-id ID` states the
+game's id for it where the directory is named otherwise.
 
 `--format chapters --player home:17` prints the index of his newest video
 that is no review file, from its sidecar, as a video host's description takes
@@ -1541,8 +1540,8 @@ away:
   scratch is marked, not removed. The list replaces the side, in the order it
   is typed. `--set away=` types a side without players, which is allowed: its
   numbers are then taken from what was read. `--set` is given once a side.
-- `--own SIDE` says which side is the owner's. That chooses what `video --own`
-  cuts and nothing else.
+- `--own SIDE` says which side is the owner's: the side `video --own` cuts,
+  and the side `--copy-from` copies from in the other game and to in this one.
 - `--copy-from OTHER_GAME` takes the owner's players of another game's roster,
   as that roster has them, to this game's own side: the owner's team is at
   home in one game and away in the next, and the opponent is another. So the
@@ -1592,12 +1591,12 @@ most:
 | `players[].number` | the number worn in this game, the key, once on its side; the same number on the other side is another player |
 | `players[].role` | `goalie`; a skater has none |
 | `players[].dressed` | `false` for a player who did not play; left out otherwise |
-| `players[].known_as` | the number another source has the same player under, where it is not the number worn: `scoresheet` and `analyst`, each one or two digits. No command writes it yet; `roster` shows it and keeps it where a side is typed again |
+| `players[].known_as` | the number another source has the same player under, where it is not the number worn: `scoresheet` and `analyst`, each one or two digits. No command takes it from a person yet; `roster` shows it, keeps it where a side is typed again, and copies it with its player under `--copy-from` |
 
-It holds numbers and nothing else: no name, and no note about a player. A
-sweater without a number is told from another by looking, not by a
-description. A member a later build wrote stays where a side is typed again,
-and so does what the document says of a player whose number stays.
+It holds no name and no note about a player. A sweater without a number is
+told from another by looking, not by a description. A member a later build
+wrote stays where a side is typed again, and so does what the document says
+of a player whose number stays.
 
 `roster` reads, changes and saves the roster under the game's shift lock, and
 a save is refused where the file is no longer what the edit began from
