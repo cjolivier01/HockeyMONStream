@@ -551,15 +551,41 @@ void Saves(const fs::path& root) {
   expect(
       (*lock)->Save("large.json", large).ok() && Read(shifts / "large.json") == large,
       "A large document is saved whole");
-  // What a process that died left in the work directory is removed by the next save: it was written under
-  // this lock.
+  // The files and links a process that died left in the work directory are removed by the next save: a save
+  // writes its temporary there under this lock.
   Write(shifts / "work" / "imported-a.json.tmp", "half a docu");
   Write(shifts / "work" / "something-else", "left");
   fs::create_symlink(root / "nowhere", shifts / "work" / "a-link");
   expect(
       (*lock)->Save("imported-b.json", "{}").ok() && Listed(shifts / "work").empty() &&
           Read(shifts / "imported-a.json") == "{\"second\": 2}\n",
-      "A save removes what was left in the work directory: " + Joined(Listed(shifts / "work")));
+      "A save removes the files and links that were left in the work directory: " + Joined(Listed(shifts / "work")));
+  // A directory there with its files is what an export staged, and a save removes it as well. A directory that
+  // lies deeper is nothing a command made: it stays with what it holds, and so does the directory above it,
+  // without its files. Where that one has the name of a document's temporary it is in that document's way, and
+  // its save fails by the system's word.
+  Write(shifts / "work" / "a-directory" / "inside", "left");
+  fs::create_directories(shifts / "work" / "an-empty-directory");
+  Write(shifts / "work" / "two-deep" / "deeper" / "inside", "kept");
+  Write(shifts / "work" / "two-deep" / "beside", "left");
+  fs::create_directories(shifts / "work" / "imported-c.json.tmp" / "deeper");
+  expect(
+      (*lock)->Save("imported-b.json", "{\"again\": 3}\n").ok() &&
+          Read(shifts / "imported-b.json") == "{\"again\": 3}\n" &&
+          Joined(Listed(shifts / "work")) == "imported-c.json.tmp two-deep" &&
+          Joined(Listed(shifts / "work" / "two-deep")) == "deeper" &&
+          Read(shifts / "work" / "two-deep" / "deeper" / "inside") == "kept",
+      "A save removes a directory of the work directory with its files and leaves what lies deeper: " +
+          Joined(Listed(shifts / "work")) + "; " + Joined(Listed(shifts / "work" / "two-deep")));
+  const absl::Status in_the_way = (*lock)->Save("imported-c.json", "{}");
+  expect(
+      Said(in_the_way) ==
+              "UNKNOWN: cannot create " + (shifts / "work" / "imported-c.json.tmp").string() + ": File exists" &&
+          !fs::exists(shifts / "imported-c.json") &&
+          fs::is_directory(shifts / "work" / "imported-c.json.tmp" / "deeper"),
+      "A directory in a temporary's place that holds a directory fails that document's save: " + Said(in_the_way));
+  fs::remove_all(shifts / "work" / "two-deep");
+  fs::remove_all(shifts / "work" / "imported-c.json.tmp");
   // A document has a plain name: not the lock's, not the work directory's, no path.
   for (const std::string& name :
        std::vector<std::string>{"", ".lock", ".hidden.json", "work", "sub/list.json", "../config.yaml", "/tmp/x"})
@@ -1404,9 +1430,69 @@ void Archives(const fs::path& root) {
   expect(
       start(bare, archive) == "171000000000 sidecar",
       "An archive without a database has its sidecar: " + start(bare, archive));
-  // A file that is no published archive has only its sidecar or the person's word.
+  // A file that is no published archive has a receipt that names it, its sidecar or the person's word.
   Write(bare / "game-a-reel.mp4.hstream-archive.json", Sidecar(5000));
   expect(start(bare, "game-a-reel.mp4") == "5000000000 sidecar", "Any file's sidecar states its start");
+  // It has no run's database, whatever its name ends in. The pairing reads the number at the end of any name,
+  // and gives a name without one the database of an older stem that has none: this game has the databases such
+  // names pair with, of the runs 1, 3 and 17 and an older one without a number, each with its own start.
+  const fs::path others = root / "start-others";
+  Record(others / "game-a_telemetry-1.db", "run-1", "game-a", 5, "launch: {start-time-ns: 100000000000}\n");
+  Record(others / "game-a_telemetry-3.db", "run-3", "game-a", 5, "launch: {start-time-ns: 300000000000}\n");
+  Record(others / "game-a_telemetry-17.db", "run-17", "game-a", 5, "launch: {start-time-ns: 600000000000}\n");
+  Record(others / "hstream_telemetry.db", "run-old", "game-a", 5, "launch: {start-time-ns: 500000000000}\n");
+  // The game's archives begin where their runs do: a name with a number, with a label, with its extension in
+  // capitals, and without a number.
+  for (const auto& [name, begins] : std::vector<std::pair<std::string, std::string>>{
+           {"game-a-program_4k_output-with-audio-3.mp4", "300000000000"},
+           {"game-a-tracking_output-with-audio--trial-1.mp4", "100000000000"},
+           {"game-a-stitched_output-17.MP4", "600000000000"},
+           {"game-a-tracking_output-with-audio.mp4", "500000000000"}})
+    expect(
+        start(others, name) == begins + " launch.start-time-ns",
+        "An archive of the game begins where its run does: " + name + ": " + start(others, name));
+  // Files that are none: two reels of Program 3 as Highlights names them, a player's video, a note, a name
+  // without an extension, another game's archive, an archive's name with another extension, without one and
+  // with something after it, two names without a number, and a master of the older pipeline, which is named
+  // without the game's id, with a number and without one.
+  for (const std::string& name : std::vector<std::string>{
+           "game-a-highlights-program-3-1.mp4",
+           "game-a-highlights-program-3-17.mp4",
+           "player-17.mp4",
+           "notes-3.txt",
+           "x-3",
+           "game-b-program_4k_output-with-audio-3.mp4",
+           "game-a-program_4k_output-with-audio-3.mov",
+           "game-a-program_4k_output-with-audio-3",
+           "game-a-program_4k_output-with-audio-3.mp4.part",
+           "my-video.mp4",
+           "notes.txt",
+           "tracking_output-with-audio-3.mp4",
+           "tracking_output-with-audio.mp4"}) {
+    expect(
+        start(others, name) ==
+            "FAILED_PRECONDITION: the game time at which " + name +
+                " begins is not recorded: no completed receipt names it and it has no sidecar that states a start; its "
+                "name is not that of an archive of the game game-a, so no run's database is asked. No start is assumed",
+        "A file that is no archive of the game is of no run: " + name + ": " + start(others, name));
+    expect(
+        start(others, name, 0) == "0 person" && start(others, name, 350000) == "350000000000 person",
+        "Its start is the person's word: " + name + ": " + start(others, name, 0));
+  }
+  // Its own sidecar states its start, and a word against that is refused with the sidecar's start, not a run's.
+  const std::string reel = "game-a-highlights-program-3-1.mp4";
+  Write(others / (reel + ".hstream-archive.json"), Sidecar(222000));
+  expect(
+      start(others, reel) == "222000000000 sidecar", "Such a file's sidecar states its start: " + start(others, reel));
+  expect(start(others, reel, 222000) == "222000000000 sidecar", "A word that agrees with it leaves the sidecar");
+  expect(
+      start(others, reel, 100000) ==
+          "INVALID_ARGUMENT: the start given for " + reel +
+              ", 00:01:40.000, is not its recorded start, 00:03:42.000 (sidecar)",
+      "A word that is the start of the run its name ends in is against its sidecar: " + start(others, reel, 100000));
+  // A completed receipt names files, and one that names such a file states its start before its sidecar.
+  Write(others / "_hockeymon" / "hstream-job-1.yaml", Receipt("complete", 372000, {reel}));
+  expect(start(others, reel) == "372000000000 receipt", "A receipt that names any file states its start");
   // Nothing recorded: the person's word, and without it no start: none is assumed.
   const fs::path nothing = root / "start-nothing";
   fs::create_directories(nothing);

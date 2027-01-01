@@ -27,7 +27,9 @@
 // sound monitor's clock where it plays sound, and plays the recorded track of one camera, each picture with
 // the sound that covers it. Stitched's is the launcher's Stitched preview, the whole panorama with the brand
 // mark, and a camera's the launcher's camera preview: both open hidden, convert nothing while hidden, wait
-// for no surface, keep a failure of their own to themselves and go on taking pictures after it.
+// for no surface, keep a failure of their own to themselves and go on taking pictures after it. On a launch
+// that only stitches the render sink's output is the launcher's stitched monitor (StitchedMonitor.h, unit
+// 29b): the whole panorama with the brand mark, with the pace and the sound as Program's has them.
 //
 // What only the run's first pair tells is given when an output is opened: the cameras' colorimetry, which
 // its surface is tagged with, and the pair's time, which the sound starts from.
@@ -38,7 +40,7 @@
 // says that it has the mask when it has put it on its device. A mask that cannot be read is said once for
 // each of the two channels, in the record the desktop reads, and the layer then draws nothing:
 //   HSTREAM_PREVIEW_OVERLAY channel=C rink-mask=FILE status=validation-failed message=WHY
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
 namespace hm::application::amd {
 
 // What the run's first pair tells every output of a preview.
@@ -49,7 +51,7 @@ struct PreviewClock {
   GstClockTime first_pair = 0;
 };
 
-// The sound Program's preview plays: the recorded track of one camera, on a device.
+// The sound Program's preview plays, or the stitched monitor: the recorded track of one camera, on a device.
 struct PreviewSound {
   // How the track is read, the selected camera's chapters, and where the track stands at the pair clock's
   // zero, less the first pair's time: as an archive's.
@@ -69,12 +71,12 @@ struct PreviewRinkMap {
 };
 
 // Opens the output of one channel, by its settings, for the element `handoff` its branch ends in. Program's
-// takes the sound, where the launch has any; Program's and Stitched's take the rink map, where the desktop
-// asked for it. `taken` is said for each picture the output takes.
+// and the stitched monitor's take the sound, where the launch has any; Program's and Stitched's take the
+// rink map, where the desktop asked for it. `taken` is said for each picture the output takes.
 //
-// Invalid arguments: settings without a size, sound for a channel that is not Program's, a rink map for a
-// camera's or without its prepared map, and a recorded track without a chapter. What the launcher's output
-// refuses is refused in its words.
+// Invalid arguments: settings without a size, sound for a channel that is neither Program's nor the
+// stitched monitor's, a rink map for a camera's, for the stitched monitor's or without its prepared map,
+// and a recorded track without a chapter. What the launcher's output refuses is refused in its words.
 absl::StatusOr<std::unique_ptr<PreviewOutput>> OpenPreviewOutput(
     const PreviewOutputSettings& settings,
     const PreviewClock& clock,
@@ -93,6 +95,15 @@ struct PreviewRinkMaskSource {
   std::string invalidation;
   // The panorama's size: the mask is that output's only if it is of this size.
   int canvas_width = 0, canvas_height = 0;
+  // Where the build could not know the stitched output the launch plays: asked at every call for the
+  // output's name as the game saves it then, and the panorama's size is the size that name holds. A graph
+  // that makes its calibration itself and goes on playing is built before that calibration, and a graph
+  // that replaces one retired for its calibration is built with the settings the launch resolved before it
+  // (unit 30b; CalibrationRecord.h, OutputsOf): what the build read of the game is not there yet, or is of
+  // the output the calibration replaces. While the game names no output there is no mask and nothing is
+  // said: the calibration is still to come. Once it names one the mask is read for it, and read again
+  // when a later call finds another name. None: the build's `generation` and size stand, read once.
+  std::function<std::string()> generation_as_saved;
   // The channels whose previews draw the mask, by their names: each says a mask that cannot be read.
   std::vector<std::string> channels;
   // Where those records go, each a line with its end. None: the standard output.
@@ -104,6 +115,8 @@ struct PreviewRinkMaskSource {
 
 // The mask of a launch's Rink layer, for its channels (PreviewChannelParts::rink_mask): read at the first
 // call, on the thread that asks, and the same answer from then on, a mask that could not be read included.
+// A source that names its output as the game saves it (`generation_as_saved`) answers by that name: no mask
+// while there is none, the mask read for the name once there is one, and read again for another name.
 std::function<PreviewRinkMask()> ReadsPreviewRinkMask(PreviewRinkMaskSource source);
 
 } // namespace hm::application::amd

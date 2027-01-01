@@ -322,8 +322,9 @@ void TestRecords() {
     for (unsigned picture = 0; picture < 3; ++picture)
       graph.Push(picture * kFrame);
     Expect(graph.Until([] { return run::PicturesOut() == 3; }), "three pictures come out");
-    // No end has reached the sinks: nothing is said of the run.
-    run::SayComplete(true);
+    // No end has reached the sinks: nothing is said of the run, and nothing of what would stand before its
+    // last record (unit 30c: the pairs a turned output dropped).
+    run::SayComplete(true, "HSTREAM_AMD_ROTATION status=dropped pairs=4");
   });
   Expect(
       said ==
@@ -359,16 +360,18 @@ void TestRecords() {
     Expect(graph.End() && run::PicturesOut() == 2, "two pictures and the end come out");
     run::TrackObservations(3);
     run::TrackObservations(4);
-    run::SayComplete(true);
+    // What a side hands in to stand before the last record is said with it, ahead of it.
+    run::SayComplete(true, "HSTREAM_AMD_ROTATION status=dropped pairs=4");
     // Once.
-    run::SayComplete(true);
+    run::SayComplete(true, "HSTREAM_AMD_ROTATION status=dropped pairs=4");
   });
   Expect(
       said ==
           "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n"
           "HSTREAM_AMD_FRAME sequence=1 time-ns=40000000\n"
+          "HSTREAM_AMD_ROTATION status=dropped pairs=4\n"
           "HSTREAM_AMD_COMPLETE frames=2 track-observations=7\n",
-      "the records of a run that ended, the last one once: " + said);
+      "the records of a run that ended, the last one once, with what stands before it: " + said);
 
   // A run that ends with no picture, and one whose source names no first pair.
   said = Said([&] {
@@ -401,11 +404,43 @@ void TestRecords() {
     failed.Push(0);
     Expect(failed.End() && run::PicturesOut() == 1, "a picture and the end of a run that failed come out");
     const int asked = failed_asks;
-    run::SayComplete(false);
+    run::SayComplete(false, "HSTREAM_AMD_ROTATION status=dropped pairs=4");
     Expect(!run::First() && failed_asks == asked, "after a failed run's end the source is not asked again");
+    run::SayComplete(true, "HSTREAM_AMD_ROTATION status=dropped pairs=4");
+  });
+  Expect(
+      said == "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n",
+      "a run that failed says no last record, and nothing of what would stand before it: " + said);
+
+  // A run whose records are not said (unit 30a: a graph that prepares a stitching calibration and is
+  // retired for it): its pictures are counted, because its source waits for them, and neither a picture
+  // nor its end is said; nobody is asked for a first pair. The run after it says its own again.
+  int silent_asks = 0;
+  said = Said([&] {
+    run::Begin(
+        [&]() -> std::optional<run::FirstPair> {
+          ++silent_asks;
+          return run::FirstPair{kFirst, {}};
+        },
+        /*said=*/false);
+    Graph silent;
+    silent.Push(0);
+    silent.Push(40 * GST_MSECOND);
+    Expect(
+        silent.End() && run::PicturesOut() == 2, "a run that is not said counts its pictures, and its end comes out");
+    Expect(silent_asks == 0, "and asks its source for no first pair to say them with");
+    run::SayComplete(true);
+    run::Begin({});
+    Graph spoken;
+    spoken.Push(0);
+    Expect(spoken.End() && run::PicturesOut() == 1, "the run after it counts from nought, and its end comes out");
     run::SayComplete(true);
   });
-  Expect(said == "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n", "a run that failed says no last record: " + said);
+  Expect(
+      said ==
+          "HSTREAM_AMD_FRAME sequence=0 time-ns=0\n"
+          "HSTREAM_AMD_COMPLETE frames=1 track-observations=0\n",
+      "a run that is not said says nothing, and the run after it says its own: " + said);
 
   // A run whose end reached the sinks and whose last record nobody asked for, and then a new run: the new
   // run says no last record before its own end.

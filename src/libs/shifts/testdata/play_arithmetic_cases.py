@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Write play_arithmetic_cases.inc: numbers on which numpy's and Python's arithmetic gives another answer than
-a simpler arithmetic would, with the answer numpy or Python gives.
+"""Write play_arithmetic_cases.inc: numbers with the answer numpy or Python gives for them. On all rows but
+four a simpler arithmetic gives another answer.
 
 src/libs/shifts/PlayStretches.cpp is a port of a detector that was written with numpy, and it keeps numpy's
 and Python's arithmetic where that program used it: numpy's pairwise sum for a mean, its two-sided
@@ -8,9 +8,11 @@ interpolation for a quantile, Python's compensated sum of floats for the total l
 ordinary numbers a simpler arithmetic gives the same answer nearly always: the detector's per-sample
 signals are rounded to single precision, and a total is compared with numbers it is nowhere near. So a test
 of ordinary numbers cannot tell whether the port still has that arithmetic. This script looks for numbers
-that can. Each row is an input for which the answer of numpy or Python differs from the answer of each
-other way named below, together with that answer; play_stretches_test hands the same input to the library
-and has to get it.
+that can. Each row is an input together with the answer numpy or Python gives for it; play_stretches_test
+hands the same input to the library and has to get that answer. On a row of eight numbers or more, of two
+speeds, of a run or of a gap, at least one other way named below gives another answer, and each way named
+below gives another answer on at least one row. The four sums of fewer than eight numbers tell none of the
+ways apart: every way named here adds so few one after the other.
 
   PLAY_SUM_CASE(n, seed, bits)
       The single-precision mean of the n numbers Sum(n, seed) makes, which PlayArithmeticCases.h makes
@@ -22,8 +24,12 @@ and has to get it.
   PLAY_QUANTILE_CASE(a, b, bits25, bits50, bits90)
       The quartile, the median and the ninth decile of the two numbers a and b, as
       float32(numpy.percentile([a, b], [25, 50, 90])). numpy interpolates from the lower number where the
-      weight is below one half and back from the upper number otherwise. A row has a quantile that comes
-      out as another single-precision number when that choice is made the other way.
+      weight is below one half and back from the upper number otherwise. Each of the first six rows has a
+      quantile that comes out as another single-precision number when that choice is made the other way.
+      In the last two rows the ninth decile comes out as another single-precision number when the product
+      of its interpolation is fused into the difference after it, which is what a processor with a fused
+      multiply-add computes where the compiler lets it. Of two numbers the quartile's and the median's
+      products are by a quarter and by a half, which are exact: fusing them changes nothing.
   PLAY_TOTAL_CASE(origin, lead, p0, gap, p1, g1, p2, g2, p3, g3, p4, periods)
       A run on the ten-a-second grid whose first sample is the grid's sample `origin`, so that its clock
       starts at `origin` periods: `lead` samples of stoppage, p0 of play, `gap` of stoppage, then p1 to p4
@@ -33,11 +39,19 @@ and has to get it.
       is Neumaier's compensated sum. The first stretch is 9/20 or 11/50 of the play, so the share lies on
       the window's edge give or take its last bit. `periods` is 2 where the gap is a break and 1 where it
       is not; each of the other ways in TOTALS below gets it wrong for a row.
+  PLAY_GAP_CASE(a, b, length, at, answer)
+      A signal that holds a at one sample and b `length` samples later and nothing between: `answer` is what
+      the sample `at` after the first holds once the gap is filled, as numpy.interp(at, [0, length], [a, b])
+      computes it: the slope, then the slope times the place, then the first value added, each rounded by
+      itself. a and b are single-precision numbers, as a signal's are; the answer is a double. The other
+      ways are in GAPS below, a product fused into the sum among them, and each gives another answer on
+      two rows.
 
 usage: python3 play_arithmetic_cases.py > play_arithmetic_cases.inc
        numpy and Python 3.12 or later. The script stops where numpy or Python does not compute as it
        describes them, and where a way named below is told from theirs by no row.
 """
+import fractions
 import math
 import struct
 import sys
@@ -157,6 +171,8 @@ def sum_rows():
             differs[seed] = (answer, {name for name, way in SUMS if np.float32(way(values) / n) != answer})
         # The fewest seeds, taken greedily, that between them tell every way apart that this size can.
         left = set().union(*(names for _, names in differs.values()))
+        if n >= 8 and not left:
+            sys.exit("no other way adds %d numbers otherwise than numpy" % n)
         told |= left
         while True:
             seed = max(range(1, SEEDS), key=lambda seed: (len(differs[seed][1] & left), -seed))
@@ -215,7 +231,43 @@ def quantile_rows():
                 break
         if found < 2:
             sys.exit("no two numbers tell the two interpolations apart at %d %%" % percent)
-    return rows
+    return rows + fused_decile_rows()
+
+
+def fused(x, y, z):
+    """x * y + z rounded once, which is what a fused multiply-add computes."""
+    return float(fractions.Fraction(x) * fractions.Fraction(y) + fractions.Fraction(z))
+
+
+def fused_decile_rows():
+    """Two pairs of numbers whose ninth decile is another single-precision number when the product of its
+    interpolation is fused into the difference."""
+    rows = []
+    rng = Rng(20261230)
+    weight = float(np.true_divide(90, 100))
+    for _ in range(100000):
+        # As above: the decile is to lie half way between two single-precision numbers.
+        boundary = 1.0 + (rng.below(1 << 23) + 0.5) / float(1 << 23)
+        a = (rng.below(1 << 52) + 1) / float(1 << 53)
+        b = a + (boundary - a) / weight
+        for _ in range(64):
+            b = math.nextafter(b, 0.0)
+        for _ in range(128):
+            answer = np.percentile(np.array([a, b]), [25, 50, 90])
+            numpys = from_above(a, b, weight)
+            if float(answer[2]) != numpys:
+                sys.exit("numpy does not interpolate as this script describes it")
+            if np.float32(numpys) != np.float32(fused(-(b - a), 1 - weight, b)):
+                break
+            b = math.nextafter(b, 16.0)
+        else:
+            continue
+        rows.append("PLAY_QUANTILE_CASE(%s, %s, 0x%08xu, 0x%08xu, 0x%08xu)" % (
+            a.hex(), b.hex(), bits32(np.float32(answer[0])), bits32(np.float32(answer[1])),
+            bits32(np.float32(answer[2]))))
+        if len(rows) == 2:
+            return rows
+    sys.exit("no two numbers tell a fused ninth decile from numpy's")
 
 
 # ---- The total length of the play.
@@ -304,6 +356,57 @@ def total_rows():
     return rows
 
 
+# ---- Gaps: the samples a signal lacks, filled along a straight line.
+
+
+def numpys_gap(a, b, length, at):
+    """numpy.interp at the sample `at` between a at sample 0 and b at sample `length`."""
+    slope = (b - a) / length
+    return slope * at + a
+
+
+# The other ways to fill a gap.
+GAPS = (
+    ("the difference times the share of the way", lambda a, b, n, i: a + (b - a) * (i / n)),
+    ("the difference times the place, then over the length", lambda a, b, n, i: (b - a) * i / n + a),
+    ("the slope from the right-hand value", lambda a, b, n, i: (b - a) / n * (i - n) + b),
+    ("the two values by their weights", lambda a, b, n, i: a * (1 - i / n) + b * (i / n)),
+    ("the product fused into the sum", lambda a, b, n, i: fused((b - a) / n, i, a)),
+)
+GAP_ROWS_A_WAY = 2
+
+
+def gap_rows():
+    rng = Rng(20261230)
+    candidates = []
+    for _ in range(4000):
+        # Two single-precision numbers between 0 and 2, as a signal's are, and a gap of up to six seconds on
+        # the ten-a-second grid.
+        a = float(np.float32((rng.below(1 << 24) + 1) / float(1 << 23)))
+        b = float(np.float32((rng.below(1 << 24) + 1) / float(1 << 23)))
+        length = 2 + rng.below(59)
+        at = 1 + rng.below(length - 1)
+        answer = float(np.interp(float(at), [0.0, float(length)], [a, b]))
+        if answer != numpys_gap(a, b, float(length), float(at)):
+            sys.exit("numpy does not fill a gap as this script describes it")
+        tells = {name for name, way in GAPS if way(a, b, float(length), float(at)) != answer}
+        candidates.append((a, b, length, at, answer, tells))
+    # The fewest rows, taken greedily, on which each way gives another answer GAP_ROWS_A_WAY times.
+    need = {name: GAP_ROWS_A_WAY for name, _ in GAPS}
+    rows = []
+    while any(need.values()):
+        best = max(range(len(candidates)),
+                   key=lambda i: (sum(1 for name in candidates[i][5] if need[name]), -i))
+        a, b, length, at, answer, tells = candidates.pop(best)
+        if not any(need[name] for name in tells):
+            sys.exit("no row tells numpy's filling of a gap from: " +
+                     ", ".join(name for name in need if need[name]))
+        for name in tells:
+            need[name] = max(0, need[name] - 1)
+        rows.append("PLAY_GAP_CASE(%s, %s, %d, %d, %s)" % (a.hex(), b.hex(), length, at, answer.hex()))
+    return rows
+
+
 def main():
     out = [
         "// Made by play_arithmetic_cases.py with numpy %s and Python %d.%d: do not edit." % (
@@ -311,8 +414,9 @@ def main():
         "// PLAY_SUM_CASE(n, seed, the bits of the single-precision mean)",
         "// PLAY_QUANTILE_CASE(a, b, the bits of the quartile, of the median and of the ninth decile)",
         "// PLAY_TOTAL_CASE(origin, lead, p0, gap, p1, g1, p2, g2, p3, g3, p4, periods)",
+        "// PLAY_GAP_CASE(a, b, length, at, the filled sample)",
     ]
-    print("\n".join(out + sum_rows() + quantile_rows() + total_rows()))
+    print("\n".join(out + sum_rows() + quantile_rows() + total_rows() + gap_rows()))
 
 
 if __name__ == "__main__":

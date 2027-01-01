@@ -118,9 +118,8 @@ def main():
         if fault != "stale_claim":
             claim.unlink()
         if fault != "stale_silent":
-            print("The AMD application does not yet support calibrating a game's stitching: a calibration is "
-                  "required, from the stage input (create_multi_source_bin)", file=sys.stderr)
-        print("INTERNAL: Failed to create pipeline", file=sys.stderr)
+            print("FAILED_PRECONDITION: The selected frame inputs were previously retained but are now missing", file=sys.stderr)
+        print("INTERNAL: Failed to set pipeline to PAUSED", file=sys.stderr)
         return 3 if fault == "stale_status" else 13
 
     stop = threading.Event()

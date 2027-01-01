@@ -94,7 +94,7 @@
   "export": {
     "script": "scripts/export_shift_number_reader.py",
     "command": "python3 scripts/export_shift_number_reader.py --parseq-root PARSEQ --output OUT.onnx    (PARSEQ: git clone https://github.com/baudm/parseq && git -C parseq checkout 83abcc0522829c49a3a0932a95baf5c3c3f95465)",
-    "reproducible": "byte for byte: ten exports in the two environments below gave this file, and the script as it stands in the repository wrote it again in both on 2026-12-29",
+    "reproducible": "byte for byte: ten exports in the two environments below gave this file, and the script as it stands in the repository wrote it again in both on 2026-12-30",
     "made_with": {
       "python": "3.14.6",
       "torch": "2.11.0a0+git20b4c1f",

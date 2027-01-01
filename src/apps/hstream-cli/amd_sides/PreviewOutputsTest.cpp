@@ -2,7 +2,7 @@
 // turns down before it makes anything, and the Rink layer's mask: read once, where it is first asked for,
 // against the panorama's size, and what is said of a mask that cannot be read. No device, and no file but
 // the masks the test writes.
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
 #include <unistd.h>
 
 #include <cstdint>
@@ -17,6 +17,7 @@
 #include <opencv2/imgcodecs.hpp>
 
 #include "hstream/src/libs/program/ProgramHandoffSink.h"
+#include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewOutputs.h"
 
 namespace {
@@ -58,6 +59,7 @@ void ExpectStatus(
 const PreviewChannelName kProgram{PreviewPicture::kProgram, 0};
 const PreviewChannelName kStitched{PreviewPicture::kStitched, 0};
 const PreviewChannelName kCamera{PreviewPicture::kCamera, 1};
+const PreviewChannelName kMonitor{PreviewPicture::kMonitor, 0};
 
 PreviewOutputSettings Settings(const PreviewChannelName& channel, int width = 768, int height = 384) {
   PreviewLaunch launch;
@@ -237,6 +239,64 @@ void TestWhatIsNotOpened() {
   gst_object_unref(handoff);
 }
 
+// The stitched monitor (unit 29b): what its opener turns down before it reaches a device. It takes the
+// sound, as Program's does, and no rink map.
+void TestWhatTheMonitorIsNotOpenedWith() {
+  GstElement* handoff = GST_ELEMENT(gst_object_ref_sink(hm::program::NewProgramHandoffSink(16)));
+  const PreviewClock clock = Clock();
+  PreviewOutputSettings bare;
+  bare.channel = kMonitor;
+  ExpectStatus(
+      OpenPreviewOutput(bare, clock, std::nullopt, std::nullopt, handoff, {}),
+      absl::StatusCode::kInvalidArgument,
+      "The preview of stitched was given no size",
+      "the monitor's settings without a size");
+  // The sound is taken: what is refused of it is the track's, as for Program's.
+  PreviewSound sound;
+  ExpectStatus(
+      OpenPreviewOutput(Settings(kMonitor), clock, sound, std::nullopt, handoff, {}),
+      absl::StatusCode::kInvalidArgument,
+      "the recorded track has no chapter",
+      "the monitor's sound without a chapter");
+  sound.track.chapters = {"/nonexistent/camera.mp4"};
+  sound.track.bounds = {5 * GST_SECOND, 1024 * 1024, 4096, 8192, 192000};
+  ExpectStatus(
+      OpenPreviewOutput(Settings(kMonitor), clock, sound, std::nullopt, handoff, {}),
+      absl::StatusCode::kNotFound,
+      "MP4 audio requires a local regular file: /nonexistent/camera.mp4",
+      "the monitor's sound from a chapter that cannot be read");
+  // A rink map: one that is not prepared in the words every output has for it, a prepared one in the
+  // monitor's own, whatever else the opening lacks.
+  PreviewRinkMap unprepared;
+  ExpectStatus(
+      OpenPreviewOutput(Settings(kMonitor), clock, std::nullopt, unprepared, handoff, {}),
+      absl::StatusCode::kInvalidArgument,
+      "The preview of stitched was given a rink map that is not prepared",
+      "the monitor's rink map without its map");
+  PreviewRinkMap prepared;
+  prepared.map = std::make_shared<const hm::stitching::PlaybackRinkMap>();
+  PreviewClock colourless;
+  colourless.first_pair = clock.first_pair;
+  for (const PreviewClock& first : {clock, colourless})
+    ExpectStatus(
+        OpenPreviewOutput(Settings(kMonitor), first, std::nullopt, prepared, handoff, {}),
+        absl::StatusCode::kInvalidArgument,
+        "The stitched monitor draws no rink map",
+        "a prepared rink map for the monitor");
+  // What the launcher's monitor refuses before it makes anything, in its words.
+  ExpectStatus(
+      OpenPreviewOutput(Settings(kMonitor), clock, std::nullopt, std::nullopt, nullptr, {}),
+      absl::StatusCode::kInvalidArgument,
+      "Program bridge needs its handoff sink and matching audio configuration",
+      "the monitor with no element to read");
+  ExpectStatus(
+      OpenPreviewOutput(Settings(kMonitor), colourless, std::nullopt, std::nullopt, handoff, {}),
+      absl::StatusCode::kInvalidArgument,
+      "Program bridge needs known output colorimetry",
+      "the monitor at a first pair without its colorimetry");
+  gst_object_unref(handoff);
+}
+
 // A mask of the test's own: a picture of one level, of this size, as a PNG.
 std::filesystem::path Mask(const std::filesystem::path& directory, const char* name, int width, int height) {
   const std::filesystem::path path = directory / name;
@@ -309,6 +369,106 @@ void TestTheRinkMask(const std::filesystem::path& directory) {
       "each channel says the mask that cannot be used: " + (said.lines.empty() ? std::string() : said.lines.front()));
   said.lines.clear();
   Expect(mismatched().image == nullptr && visits == 1 && said.lines.empty(), "and it is read and said once");
+
+  // A source that names its output as the game saves it (unit 30b): the graph was built before its
+  // calibration, or with the settings the launch resolved before it. Nothing is asked while it is made.
+  // Each call asks for the name: none is no mask and no word, the first name reads the mask at that name's
+  // size, the same name reads nothing again, and another name reads again.
+  {
+    const auto named =
+        hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", 0, 128, 64);
+    const auto renamed =
+        hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=5a\n", 0, 128, 64);
+    Expect(named.ok() && renamed.ok(), "a stitched output of the mask's size has a name: " + named.status().ToString());
+    int asked = 0;
+    std::string saved;
+    visits = 0;
+    PreviewRinkMaskSource late = source(mask);
+    late.generation = "the output the graph replaces";
+    late.canvas_width = 64;
+    late.canvas_height = 64;
+    late.generation_as_saved = [&asked, &saved] {
+      ++asked;
+      return saved;
+    };
+    auto later = ReadsPreviewRinkMask(late);
+    Expect(asked == 0 && visits == 0, "a source that names its output as saved is asked nothing while it is made");
+    // The game names no output yet: its calibration is still to come.
+    const PreviewRinkMask before = later();
+    Expect(
+        asked == 1 && visits == 0 && before.image == nullptr && before.generation.empty(),
+        "while the game names no output there is no mask, and the build's own name and size do not stand in");
+    Expect(said.lines.empty(), "and nothing is said: no mask was refused");
+    Expect(later().image == nullptr && asked == 2 && visits == 0, "the next call asks again");
+    // The calibration is made: the game names its output.
+    saved = named.ok() ? *named : std::string();
+    const PreviewRinkMask taken = later();
+    Expect(asked == 3 && visits == 1, "once the game names an output the mask is read, once");
+    Expect(
+        taken.image != nullptr && taken.generation == saved,
+        "the mask is taken for the output named then, at that name's size, and not for the build's: " +
+            taken.generation);
+    Expect(later().image == taken.image && asked == 4 && visits == 1, "the same name asks and reads no mask again");
+    // Another output: the mask of that one is read.
+    saved = renamed.ok() ? *renamed : std::string();
+    const PreviewRinkMask again = later();
+    Expect(
+        asked == 5 && visits == 2 && again.image != nullptr && again.generation == saved,
+        "a name that is another output's reads the mask again, for that output: " + again.generation);
+    Expect(said.lines.empty(), "and nothing is said of a mask that is read");
+    // A third output, whose mask does not validate: the name holds another size than the mask's file is of.
+    // The reader that holds the mask of the output before answers no image under the new name, so that no
+    // frame of that output is tinted with the mask of another, and each channel says once why.
+    {
+      const auto unlike =
+          hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=6b\n", 0, 64, 64);
+      Expect(unlike.ok(), "a stitched output of another size has a name: " + unlike.status().ToString());
+      saved = unlike.ok() ? *unlike : std::string();
+      const PreviewRinkMask refused = later();
+      Expect(asked == 6 && visits == 3, "a name that is a third output's reads the mask again");
+      Expect(
+          refused.image == nullptr && refused.generation == saved,
+          "a mask that does not validate for the output named now leaves no image: the one read for the output "
+          "before does not stand in under the new name: " +
+              refused.generation);
+      Expect(
+          said.lines.size() == 2 &&
+              said.lines.front().find("field mask dimensions do not exactly match the live stitched canvas") !=
+                  std::string::npos,
+          "and each channel says why: " + (said.lines.empty() ? std::string() : said.lines.front()));
+      said.lines.clear();
+      Expect(
+          later().image == nullptr && asked == 7 && visits == 3 && said.lines.empty(),
+          "read and said once: the same name is not read again");
+      // The output before, named again: its mask is read again and taken.
+      saved = renamed.ok() ? *renamed : std::string();
+      const PreviewRinkMask back = later();
+      Expect(
+          asked == 8 && visits == 4 && back.image != nullptr && back.generation == saved && said.lines.empty(),
+          "and the output read before, named again, has its mask again: " + back.generation);
+    }
+    // A name that holds no size: the canvas has no size, and each channel says so once.
+    visits = 0;
+    PreviewRinkMaskSource sizeless = source(mask);
+    sizeless.generation_as_saved = [] { return std::string("an output's name that holds no size"); };
+    auto never = ReadsPreviewRinkMask(sizeless);
+    const PreviewRinkMask nothing = never();
+    Expect(
+        nothing.image == nullptr && visits == 0,
+        "a name that holds no size has no mask, and the build's own size does not stand in");
+    Expect(
+        said.lines.size() == 2 && said.lines.front().find("the stitched canvas has no size") != std::string::npos,
+        "each channel says the canvas has no size: " + (said.lines.empty() ? std::string() : said.lines.front()));
+    said.lines.clear();
+    Expect(never().image == nullptr && said.lines.empty(), "said once: the same name is not read again");
+    // No name at all, ever: nothing is read and nothing said.
+    PreviewRinkMaskSource unnamed = source(mask);
+    unnamed.generation_as_saved = [] { return std::string(); };
+    auto silent = ReadsPreviewRinkMask(unnamed);
+    Expect(
+        silent().image == nullptr && silent().image == nullptr && visits == 0 && said.lines.empty(),
+        "an output that is never named has no mask and no word");
+  }
 
   // A file that is not there: the loader's own word.
   visits = 0;
@@ -463,6 +623,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   TestWhatIsNotOpened();
+  TestWhatTheMonitorIsNotOpenedWith();
   TestTheRinkMask(scratch);
   TestARecordWithoutSay();
   std::error_code ignored;

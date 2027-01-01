@@ -22,15 +22,22 @@
 //   first and holds a frame's pipeline size to the frame's own, so each frame is given its own size
 //   back as it leaves the caps filter.
 //
-// docs/gpu-backend-one-application-plan.md, unit 26.
+// docs/gpu-backend-one-application-plan.md, units 26 and 30b.
 namespace hm::application::amd {
 
 // The pool bound of the copy's converter.
 inline constexpr guint kPanoramaCopyPictures = 1;
 
 // Prepares the copy of a stitcher bin that has one: once the application's bins stand, before a picture
-// flows, and once for a bin. A bin without the converter, which is every bin but that of a stitched
-// archive from a ten-bit stitch, is left as it is.
+// flows. A bin without the converter, which is every bin but that of a stitched archive from a ten-bit
+// stitch, is left as it is, and so is one that is prepared: the converter keeps a mark, so the copy is
+// prepared once however often this is asked.
+//
+// Two ask (unit 30b). Model preparation asks for a stage's first pipeline, once its bins stand
+// (CheckDetectorDevice). The application asks that of a stage once: a pipeline it makes again on the same
+// context, as it does when a calibration made in the launch's own graph is complete, is not asked for. So
+// the instance's sinks ask too, as they go from NULL to READY, which every pipeline's do (ArchiveSinks.h,
+// `going_up`): a stitched archive's graph always has them.
 // A failed precondition where the bin's converter takes no pool bound or its caps filter has no pad to
 // leave by: the bin is then not the one this was written for.
 absl::Status PreparePanoramaCopy(const HmStitcherBin& bin);

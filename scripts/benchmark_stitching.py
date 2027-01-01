@@ -50,6 +50,14 @@ N_CAMERA_STITCHER = "CudaStitchPanoN"
 # the stitcher object, and the camera count, which both stitcher stages write as two.
 STITCHER = re.compile(r"^HSTREAM_STITCHER class=(\S+) cameras=(\d+)$", re.M)
 PERF = re.compile(r"([0-9]+(?:\.[0-9]+)?)\s+\(([0-9]+(?:\.[0-9]+)?)\)")
+# The native decode benchmark's records for a camera, which the source baseline of a streaming suite by the
+# shared application on AMD is read by (benchmark_decode.py draws the same lines): its playlist, its
+# progress, its result, and the summary.
+DECODE_PLAYLIST = re.compile(r"Camera (.+?): (\d+) chapter\(s\), starting at .+")
+DECODE_PROGRESS = re.compile(r"Camera (.+?): decoded (\d+) frames, (\S+) FPS( \(warmup\))?")
+DECODE_RESULT = re.compile(r"^Camera (.+?): (\d+) frames in (\S+) s, (\S+) FPS$", re.M)
+DECODE_HEADLINE = re.compile(r"^Simultaneous decode: \S+ FPS \(slowest camera: .+\)$", re.M)
+DECODE_TIMING = re.compile(r"Timing: .+")
 STATE_PATTERNS = (
     "config.yaml", "*.pto", "mapping_*.tif", "seam_file.png", "stitching_*",
     "left.png", "right.png", "panorama.tif", "s.png", "rink_mask*.png",
@@ -599,8 +607,28 @@ def run_build_command(argv):
 
 
 def cli_name(args):
-    # The shared GStreamer graph is built separately on AMD until the launcher cutover.
-    return "hstream-cli-one" if args.gpu_type == "amd" and getattr(args, "stitching_only", False) else "hstream-cli"
+    # The shared GStreamer graph is built separately on AMD until the launcher cutover: this is the one place
+    # the cutover changes. The repeated-pair suite always runs that graph; `--shared-graph` asks for it in a
+    # suite that would otherwise run the AMD launcher.
+    shared = getattr(args, "stitching_only", False) or getattr(args, "shared_graph", False)
+    return "hstream-cli-one" if args.gpu_type == "amd" and shared else "hstream-cli"
+
+
+def add_shared_graph_option(parser):
+    parser.add_argument("--shared-graph", action="store_true",
+                        help="on AMD, measure the shared application (hstream-cli-one until the launcher cutover) "
+                             "where the suite would run the AMD launcher; NVIDIA's program is that application")
+
+
+def streams_shared_graph(args):
+    """Whether a suite's streaming runs are the shared application's on AMD, as `--shared-graph` asks.
+
+    Such a run is the application's graph, as NVIDIA's is, and says the application's lines: the FPS column,
+    the pipeline's mode, the enabled stages and the stitcher's class. It is launched with the application's
+    options and read as NVIDIA's runs are. The repeated-pair suite is that application's by itself.
+    """
+    return (args.gpu_type == "amd" and getattr(args, "shared_graph", False) and
+            not getattr(args, "stitching_only", False))
 
 
 def build_runtime(args, *, prepare_stitching=False, prepare_detection=False, targets=()):
@@ -653,6 +681,30 @@ def check_backend(binary, backend):
     actual = query([str(binary), "--benchmark-backend"], 30)
     if actual != backend:
         raise ValueError(f"Expected a {backend} benchmark CLI at {binary}, got {actual or 'no backend response'}")
+
+
+def host_amd_device(gpu_id, pci=Path("/sys/bus/pci/devices")):
+    """The host's AMD display device, as its PCI directory says it: a name for the report and the directory.
+
+    A benchmark's launch says which card it runs on (HSTREAM_BENCHMARK_DEVICE). A streaming run of the shared
+    application on AMD that is a plain stitched playback says no such record, as NVIDIA's says none, and
+    its card is found on the host, as NVIDIA's is by its index. The directory is the card's own in sysfs: it
+    holds the driver's busy counters. With one AMD display device on the host that device is the card, named
+    by its PCI identity and address. With none, or with more than one, which of them the runtime calls
+    `gpu_id` cannot be told from here: the name is the index alone and there is no directory, so no counters.
+    """
+    found = []
+    for device in sorted(pci.glob("*")):
+        try:
+            if ((device / "class").read_text().strip().startswith("0x03") and
+                    (device / "vendor").read_text().strip() == "0x1002"):
+                found.append((device, (device / "device").read_text().strip()))
+        except OSError:
+            continue
+    if len(found) != 1:
+        return f"AMD GPU {gpu_id}", None
+    device, identity = found[0]
+    return f"AMD GPU {gpu_id} (1002:{identity.removeprefix('0x')} at {device.name})", device
 
 
 def load_yaml(path):
@@ -839,6 +891,44 @@ def command(args, case, overlay):
     return result
 
 
+def streaming_command(args, case, overlay):
+    """The launch of a streaming case by the shared application on AMD (`--shared-graph`).
+
+    A stitching case is the line `command` writes for that application's repeated-pair suite, with the stitched
+    playback's stage in place of the repeat: unpaced, into the sink that discards, with no recording and no
+    sound branch, the seam and the stitcher stated. The source baseline is the native decode benchmark for the
+    run's seconds: each camera's decoder by itself, where NVIDIA's baseline keeps conversion and muxing; the
+    application builds no graph without a stitcher on AMD.
+    """
+    if case.mode == "decode":
+        return [str(args.binary), "--benchmark-decode", args.game_id, "--seconds=" + decode_seconds(args.seconds)]
+    repeated = command(argparse.Namespace(**dict(vars(args), stitching_only=True)), case, overlay)
+    return ["--stitching-calibration-only" if word == "--benchmark-stitching-only" else word for word in repeated]
+
+
+def decode_seconds(seconds):
+    """A run's length as the native decode benchmark reads one: written in full, without an exponent."""
+    return f"{seconds:.6f}".rstrip("0").rstrip(".")
+
+
+def decode_rates(text):
+    """Each camera's rate in a decode benchmark's log, which has to be a complete run that built no stitcher."""
+    results = DECODE_RESULT.findall(text)
+    if len(results) != CAMERAS or len({name for name, _, _, _ in results}) != CAMERAS:
+        raise ValueError(f"Decode benchmark did not report {CAMERAS} cameras: "
+                         f"{', '.join(name for name, _, _, _ in results) or 'none'}")
+    if not DECODE_HEADLINE.search(text):
+        raise ValueError("Decode benchmark did not report its result")
+    built = set(STITCHER.findall(text))
+    if built:
+        raise ValueError("Runtime built " + ", ".join(f"{name} for {count} cameras" for name, count in sorted(built)) +
+                         ", not no stitcher")
+    rates = [float(rate) for _, _, _, rate in results]
+    if any(not math.isfinite(rate) or rate <= 0 for rate in rates):
+        raise ValueError("Decode benchmark reported a camera that decoded nothing")
+    return rates
+
+
 def parse_perf(line):
     if "**PERF:" not in line:
         return []
@@ -857,6 +947,31 @@ def perf_sample(line, elapsed, backend):
             raise ValueError("AMD FPS record is missing native pair count or elapsed time")
         sample.update(pairs=int(timing[1]), interval_ns=int(timing[2]))
     return sample
+
+
+class RateLines:
+    """A run's lines as its rates are read from them, where a record cut a rate line in two.
+
+    The shared application writes its rate line in pieces, and a record starts on a new line. A record that
+    another thread says between the line's beginning and its rates leaves `**PERF:` on a line by itself,
+    then the record, or several with the empty line a record leaves, and then the rates. `whole(line)` gives
+    each line as it is to be read: the rates that stand behind such a beginning as the one rate line they
+    are, and every other line as it came. A beginning that no rates follow is no rate line.
+    """
+
+    def __init__(self):
+        self.beginning = None
+
+    def whole(self, line):
+        if self.beginning is not None:
+            if line.startswith("HSTREAM_") or not line:
+                return line
+            beginning, self.beginning = self.beginning, None
+            if PERF.match(line):
+                return beginning + line
+        if line.strip() == "**PERF:":
+            self.beginning = line
+        return line
 
 
 def first_frame(sample):
@@ -1221,10 +1336,13 @@ class NvmlGpmOccupancy:
 def run_case(args, case, repetition, env, overlay, calibration):
     out = args.output / f"{case.name}-r{repetition}"
     out.mkdir()
-    argv = command(args, case, overlay)
+    streaming = streams_shared_graph(args)
+    argv = streaming_command(args, case, overlay) if streaming else command(args, case, overlay)
     CONSOLE.case(case, repetition, args.repetitions)
     result = {"case": case.name, "mode": case.mode, "blend_n": case.blend_n, "stitcher": case.stitcher,
               "repetition": repetition, "command": argv, "samples": [], "valid": False}
+    if streaming and case.mode == "decode":
+        return measure_decode(args, out, argv, env, result, calibration, CONSOLE)
 
     repeat = getattr(args, "stitching_only", False)
 
@@ -1235,7 +1353,8 @@ def run_case(args, case, repetition, env, overlay, calibration):
             raise ValueError("Repeated input stopped before the timed run finished")
 
     def validate(text):
-        validate_log(text, case, args.gpu_type, repeat)
+        # A streaming run of the shared application on AMD is the application's log, read as NVIDIA's is.
+        validate_log(text, case, "nvidia" if streaming else args.gpu_type, repeat)
         return 2 if case.mode == "decode" and args.gpu_type == "nvidia" else 1
 
     return measure(args, out, argv, env, result, calibration, CONSOLE, validate, check_end if repeat else None)
@@ -1258,14 +1377,19 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
     """
     run_env = dict(env, GST_DEBUG_DUMP_DOT_DIR=str(out), GST_DEBUG_NO_COLOR="1")
     telemetry = Telemetry(out, args.gpu_id, args.gpu_type)
+    # A run that says no device record is read by the host's one AMD display device, where the suite found
+    # one (host_amd_device); a record the run says takes its place.
+    telemetry.amd_device = getattr(args, "amd_device", None)
     # Both builds of the shared graph report completed output FPS. Only the AMD
     # launcher's reader loop reports native pairs and interval-ns.
-    rates_source = "shared" if getattr(args, "stitching_only", False) else args.gpu_type
+    shared = getattr(args, "stitching_only", False) or streams_shared_graph(args)
+    rates_source = "shared" if shared else args.gpu_type
     console.telemetry = telemetry
     process = None
     began = time.monotonic()
     error = None
     started = finish = None  # Seconds into the launch of the run's first frame and of the run's end.
+    rates = RateLines()
     grace = None  # How long a stop waits; nothing more once the runtime has had its time to finish.
     try:
         telemetry.start()
@@ -1312,7 +1436,7 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
                                     telemetry.amd_device = Path("/sys/class/drm") / Path(device[2]).resolve().name / "device"
                             if on_line:
                                 on_line(line)
-                            sample = perf_sample(line, elapsed, rates_source)
+                            sample = perf_sample(rates.whole(line), elapsed, rates_source)
                             if sample:
                                 result["samples"].append(sample)
                                 if started is None and first_frame(sample):
@@ -1363,6 +1487,100 @@ def measure(args, out, argv, env, result, calibration, console, validate, on_lin
     return result
 
 
+def measure_decode(args, out, argv, env, result, calibration, console):
+    """Run the native decode benchmark into `out` as a source baseline and add its rates to `result`.
+
+    The baseline of a streaming suite by the shared application on AMD. The benchmark decodes each camera by
+    itself, from the camera's first frame, for `args.seconds` of wall time from the moment its decoders start,
+    leaves its own first quarter out as warmup, and ends by itself: nothing is interrupted. Its result lines
+    are the measurement: each camera's rate over what the benchmark counted, and the slower camera's is the
+    run's. The lines it prints on the way are shown and kept as samples, and are not what is counted. It claims
+    no game.
+    """
+    run_env = dict(env, GST_DEBUG_NO_COLOR="1")
+    telemetry = Telemetry(out, args.gpu_id, args.gpu_type)
+    telemetry.amd_device = getattr(args, "amd_device", None)
+    console.telemetry = telemetry
+    process = None
+    began = time.monotonic()
+    error = None
+    timed = None  # Seconds into the launch at which the benchmark said its decoders start.
+    latest = {}  # Each camera's last reported rate, in the order the cameras were named.
+    try:
+        telemetry.start()
+        with (out / "stdout.log").open("w") as log, (out / "events.jsonl").open("w") as events:
+            process = subprocess.Popen(argv, cwd=args.runner.parent, env=run_env, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+            with selectors.DefaultSelector() as selector:
+                selector.register(process.stdout, selectors.EVENT_READ)
+                pending = b""
+                while selector.get_map():
+                    check_cancelled()
+                    telemetry.amd_sample(time.monotonic())
+                    console.tick()
+                    if time.monotonic() - began > args.timeout:
+                        raise ValueError(f"Run exceeded {args.timeout:g} seconds of wall time")
+                    for key, _ in selector.select(timeout=0.25):
+                        data = os.read(key.fileobj.fileno(), 65536)
+                        if not data:
+                            selector.unregister(key.fileobj)
+                        pending += data
+                        while b"\n" in pending or (not data and pending):
+                            line, separator, pending = pending.partition(b"\n")
+                            line = line.decode("utf-8", errors="replace")
+                            elapsed = time.monotonic() - began
+                            log.write(line + "\n")
+                            events.write(json.dumps({"elapsed": elapsed, "line": line}) + "\n")
+                            camera = DECODE_PLAYLIST.fullmatch(line)
+                            if camera:
+                                latest.setdefault(camera[1], 0.0)
+                            if timed is None and DECODE_TIMING.fullmatch(line):
+                                timed = result["first_frame"] = elapsed
+                            progress = DECODE_PROGRESS.fullmatch(line)
+                            if progress:
+                                latest[progress[1]] = float(progress[3])
+                                sample = {"elapsed": elapsed, "fps": list(latest.values())}
+                                result["samples"].append(sample)
+                                console.sample(sample["fps"], line, elapsed)
+                        log.flush()
+                        events.flush()
+            result["returncode"] = process.wait(timeout=30)
+        check_cancelled()
+        text = (out / "stdout.log").read_text()
+        if result["returncode"]:
+            raise ValueError(exit_reason(result["returncode"], text))
+        rates = decode_rates(text)
+        if timed is None:
+            raise ValueError("Decode benchmark did not say when its timed run began")
+        result["fps"] = min(rates)
+        result["fps_per_source"] = rates
+        # The hardware counters of the span the benchmark counted: from the end of its warmup to its end.
+        low, high = began + timed + args.warmup, began + timed + args.seconds
+        with telemetry.lock:
+            all_hardware = list(telemetry.samples)
+        hardware = [r for r in all_hardware if low <= r["timestamp"] <= high]
+        keys = set().union(*(r.keys() for r in hardware)) - {"timestamp"}
+        result["hardware"] = {k: statistics.mean(r[k] for r in hardware if k in r) for k in sorted(keys)}
+        result["canvas"], result["compute"] = [], []
+        if fingerprints(args.game / "_hockeymon", CALIBRATION_PATTERNS) != calibration:
+            raise ValueError("Calibration changed during the run; measurements cannot be compared")
+        result["valid"] = True
+    except BaseException as exc:
+        error = exc
+        result["error"] = str(exc) or type(exc).__name__
+    finally:
+        if process is not None:
+            stop_group(process, 0 if process.poll() is not None else None)
+            process.stdout.close()
+        telemetry.close()
+        result["wall_seconds"] = time.monotonic() - began
+        (out / "result.json").write_text(json.dumps(result, indent=2) + "\n")
+        console.finish(result)
+    if error is not None:
+        raise error
+    return result
+
+
 def bottleneck(fps, ceiling, hardware):
     gpu = hardware.get("gpu_percent")
     decoder = hardware.get("decoder_percent")
@@ -1382,6 +1600,8 @@ def bottleneck(fps, ceiling, hardware):
 def write_report(args, runs, metadata):
     summary = {}
     repeat = getattr(args, "stitching_only", False)
+    # The shared application's streaming suite on AMD (`--shared-graph`). The suite's build is its metadata's here.
+    streaming = metadata.get("gpu_type") == "amd" and getattr(args, "shared_graph", False) and not repeat
     for case in cases(repeat):
         measured = [r for r in runs if r["case"] == case.name and r["valid"]]
         if not measured:
@@ -1412,7 +1632,8 @@ def write_report(args, runs, metadata):
         lines += [f"Pipeline: `{pipeline.line(graph).plain}`. "
                   f"{pipeline.LEGEND[:1].upper()}{pipeline.LEGEND[1:]}.", "",
                   f"Source/decode baseline: **{ceiling:.2f} FPS per camera** " +
-                  ("(synchronized VA pairs)." if metadata.get("gpu_type") == "amd" else "(slower camera, never the sum).") +
+                  ("(synchronized VA pairs)." if metadata.get("gpu_type") == "amd" and not streaming
+                   else "(slower camera, never the sum).") +
                   (f" GPU busy: {baseline_load}." if baseline_load != "—" else ""), "",
                   f"| Seam | Stitcher | FPS | Run range | % of source baseline | {COMPARISON} | GPU busy | "
                   "GPU busy range | Evidence |",
@@ -1437,7 +1658,7 @@ def write_report(args, runs, metadata):
                   f"Only intervals that start after the {args.warmup:g} s warmup count. "
                   "Case order reverses on alternate repetitions.", ""]
     else:
-        amd = metadata.get("gpu_type") == "amd"
+        amd = metadata.get("gpu_type") == "amd" and not streaming
         dedicated = DEDICATED_STITCHERS.get(CAMERAS)
         lines += ["", (f"Each seam is measured on two of hm-cupano's stitchers, on the same {CAMERAS} "
                        f"cameras: `{dedicated}` ({stitcher_title(False)}), which is written for that count, and "
@@ -1456,6 +1677,17 @@ def write_report(args, runs, metadata):
                    "after VA conversion. Each stitching case also runs the saved HIP FP16 stitcher and releases its "
                    "completed panorama. All cases use the same camera alignment, geometry and start. "
                    "The AMD driver supplies GPU and memory busy counters when available." if amd else
+                   "The shared application on AMD (`hstream-cli-one`) runs its unpaced stitched playback into the "
+                   "sink that discards: both cameras through VA decoding and conversion, the shared stitcher and "
+                   "that sink, measured by the application's own FPS column. The source baseline is the native "
+                   "decode benchmark: each camera's decoder by itself, from the camera's first frame, with no "
+                   "conversion and no pairing, and the slower camera's rate. This is another graph than the AMD "
+                   "launcher's benchmark, which is a loop of its own over raw pairs: the two programs' numbers are "
+                   "not comparable. These runs say no device record. " +
+                   ("The busy counters are read from the directory in sysfs of the host's one AMD display device."
+                    if getattr(args, "amd_device", None) else
+                    "The host has no single AMD display device to take for the GPU that ran them, so they have no "
+                    "busy counters.") if streaming else
                    "NVIDIA runs unpaced Stitching Calibration with fake sinks. The source baseline retains decoding, "
                    "conversion and muxing and omits stereo alignment trims. Mixed clocks require per-camera interpretation. "
                    "High GPU utilization alone cannot distinguish compute from memory bandwidth."), ""]
@@ -1475,6 +1707,7 @@ def main(argv=None):
     parser.add_argument("--game-id", required=True)
     parser.add_argument("--stitching-only", action="store_true",
                         help="repeat one converted camera pair and omit the source/decode baseline")
+    add_shared_graph_option(parser)
     parser.add_argument("--games-root", type=Path, default=Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos"))))
     parser.add_argument("--runner", type=Path, help="run.sh beside this build's bazel-bin")
     parser.add_argument("--build", action="store_true", help="build in a host-specific cache before running")
@@ -1515,6 +1748,9 @@ def main(argv=None):
     playlists, original = snapshot_game(source, args.game)
     args.overlap = calibrated_overlap(args.game / "_hockeymon")
     args.gpu_name = gpu_name(args.gpu_id) if args.gpu_type == "nvidia" else f"AMD GPU {args.gpu_id}"
+    if streams_shared_graph(args):
+        # These runs say no device record: the host's one AMD display device, where it has one.
+        args.gpu_name, args.amd_device = host_amd_device(args.gpu_id)
     formats = [video_info(args.game / playlist[0]) for playlist in playlists]
     overlay = args.output / "decode.yaml"
     if args.gpu_type == "nvidia" and not args.stitching_only:
@@ -1546,7 +1782,7 @@ def main(argv=None):
     files = [binary]
     if args.gpu_type == "nvidia":
         files.extend([plugin, args.runner])
-    elif args.stitching_only:
+    elif args.stitching_only or streams_shared_graph(args):
         files.append(plugin)
     runtime_files = {str(p): digest(p) for p in files if p.is_file()}
     metadata["plugin_sha256"] = runtime_files.get(str(plugin))
