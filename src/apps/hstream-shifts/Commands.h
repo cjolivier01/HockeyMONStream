@@ -47,7 +47,7 @@ bool StopRequested();
 // one, as the pipe to a pager is that nobody scrolls: Cancelled, "stopped before WHAT was printed to its end". A piece
 // is at most PIPE_BUF bytes, which a pipe that is ready takes whole and at once: behind a pipe the command waits where
 // it sees a stop, not inside a write. A command whose result is a file says its lines without this, and goes on where
-// nobody reads them.
+// nobody reads them; `sheet` leaves its file and says where it is with this all the same.
 absl::Status PrintCommandResult(std::string_view text, const std::string& what);
 
 // Whether a signal has asked the command to stop, without a look at the standard input: for a command that
