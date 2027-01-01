@@ -13,7 +13,7 @@ The application does not delete those historical files.
 game/
   original recordings or cam1/, cam2/, ...
   published MP4s, telemetry databases, portable archive sidecars
-  shifts/                players' shift videos, which the inventory does not list
+  shifts/                players' shift videos and sheets of shifts, which the inventory does not list
   _hockeymon/
     manifest.json
     .manifest.lock
@@ -484,6 +484,29 @@ video. No name in the directory ends in `-<digits>`, which a game's next run
 number is read from, and none is an archive's or an export's name
 (`publication_test`, `find_obsolete_mp4s_test` and `shift_videos_test` hold
 that).
+
+`hstream-shifts sheet` writes one more kind of file there, a sheet of a
+list's shifts for a spreadsheet program, which a person changes and hands to
+`hstream-shifts correct --sheet` (`docs/shift-videos.md`, "Correct with a
+spreadsheet"):
+
+```text
+<game>/shifts/
+  <game>-sheet-shifts-3-v1.csv
+  <game>-sheet-imported-<name>-v2.csv
+```
+
+A sheet is no document of the game: it is not registered, nothing but
+`correct --sheet` reads one, and it is written under a version no entry of
+the directory has, without replacing a file and without the shift lock. It
+is there and not beside the recordings for what it is for. The web service
+pins a `.csv` that lies directly in a registered game's directory as one of
+the game's results and refuses the game once that file is changed, and a
+sheet is a file to change; `_hockeymon` holds what the game keeps, and a
+sheet is not kept. So the command refuses to write one directly into the
+game directory or anywhere under `_hockeymon`, also where `--out` names the
+place. Its name ends in `-v<digits>.csv`, which is no run's number and no
+name the sweep of superseded exports takes (`find_obsolete_mp4s_test`).
 
 ## A staged game's input links and a calibration's own record
 
