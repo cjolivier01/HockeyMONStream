@@ -30,7 +30,8 @@ runtime `files` mapped to SHA-256 hashes, and required `limits`: `poll_ms`,
 `max_tasks`. Optional `architecture` and `nodes` constrain allocation identity.
 Optional `tcp_port` supplies an owned `lease_root` and a half-open port range.
 With `local_scratch` set to true the worker tries to create a private
-`/var/tmp/hstream-worker-XXXXXX` directory on its host. It sets
+`/var/tmp/hstream-worker-XXXXXX` directory on its host. If creation
+fails there, it tries the same pattern under `/tmp`. It sets
 `HSTREAM_WORKER_SCRATCH_DIR` for its tasks to that path, or to the empty
 string when it has no directory. The controller supplies no path. A task
 checks the filesystem and available space before use. The directory gives

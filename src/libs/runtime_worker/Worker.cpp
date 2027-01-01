@@ -427,10 +427,19 @@ class Worker {
       if (request_.Has("local_scratch") && request_.Boolean("local_scratch")) {
         // Optional. A host without writable scratch can still run the task
         // in its shared workspace. No controller supplies a local path.
-        char pattern[] = "/var/tmp/hstream-worker-XXXXXX";
-        if (::mkdtemp(pattern)) {
-          scratch_ = pattern;
-          scratch_fd_ = Fd(::open(pattern, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        char persistent[] = "/var/tmp/hstream-worker-XXXXXX";
+        char temporary[] = "/tmp/hstream-worker-XXXXXX";
+        const char* created = ::mkdtemp(persistent);
+        if (!created)
+          created = ::mkdtemp(temporary);
+        if (created) {
+          const int descriptor = ::open(created, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+          if (descriptor < 0) {
+            Require(::rmdir(created) == 0 || errno == ENOENT, "Cannot remove unused worker scratch directory");
+          } else {
+            scratch_fd_ = Fd(descriptor);
+            scratch_ = created;
+          }
         }
       }
       if (request_.Has("batch")) {

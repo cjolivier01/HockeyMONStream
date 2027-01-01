@@ -359,6 +359,7 @@ class WorkerTest(unittest.TestCase):
         self.launch(
             "import os,time,pathlib\n"
             "root = pathlib.Path(os.environ['HSTREAM_WORKER_SCRATCH_DIR'])\n"
+            "assert root.is_absolute()\n"
             "(root / 'snapshot').mkdir()\n"
             "(root / 'snapshot' / 'link').symlink_to(pathlib.Path.cwd() / 'worker')\n"
             "pathlib.Path('scratch').write_text(str(root))\n"
@@ -367,7 +368,8 @@ class WorkerTest(unittest.TestCase):
         marker = self.workspace / "scratch"
         self.until(lambda: marker.exists() and marker.stat().st_size)
         root = Path(marker.read_text())
-        self.assertEqual(root.parent, Path("/var/tmp"))
+        self.assertIn(root.parent, (Path("/var/tmp"), Path("/tmp")))
+        self.assertTrue(root.name.startswith("hstream-worker-"))
         self.assertEqual(root.stat().st_mode & 0o777, 0o700)
         self.assertTrue((root / "snapshot").is_dir())
         self.finish()
@@ -380,6 +382,7 @@ class WorkerTest(unittest.TestCase):
         self.batch(
             "import os,time,pathlib\n"
             "root = pathlib.Path(os.environ['HSTREAM_WORKER_SCRATCH_DIR'])\n"
+            "assert root.is_absolute()\n"
             "pathlib.Path('scratch').write_text(str(root))\n"
             "for path in (root / 'snapshot', pathlib.Path('shared')):\n"
             "    with path.open('wb') as f: f.truncate(600000)\n"

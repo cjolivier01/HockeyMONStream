@@ -9,6 +9,8 @@
 //                                     server
 //   HSTREAM_READDIR_ERROR=N           fail reads of that directory with errno N
 //   HSTREAM_FDOPENDIR_ERROR=N         fail fdopendir for it with errno N
+//   HSTREAM_DENY_SCRATCH_OPEN=1       record and refuse the worker's first
+//                                     open of its new scratch directory
 //   HSTREAM_REMOVE_ON_ERROR=PATH      remove that empty directory before failing
 //                                     only if its full path matches PATH
 //   HSTREAM_ASKED_LOG=FILE            every question that asks for a file's
@@ -32,6 +34,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -91,6 +94,28 @@ static void note(const char* prefix, const char* name) {
 
 static void note_asked(const char* name) {
   note("", name);
+}
+
+int open(const char* path, int flags, ...) {
+  static int (*real)(const char*, int, ...);
+  if (!real)
+    real = (int (*)(const char*, int, ...))dlsym(RTLD_NEXT, "open");
+  const char first[] = "/var/tmp/hstream-worker-";
+  const char second[] = "/tmp/hstream-worker-";
+  if ((flags & O_DIRECTORY) && getenv("HSTREAM_DENY_SCRATCH_OPEN") &&
+      (strncmp(path, first, sizeof(first) - 1) == 0 || strncmp(path, second, sizeof(second) - 1) == 0)) {
+    note("denied:", path);
+    errno = EACCES;
+    return -1;
+  }
+  if ((flags & O_CREAT) || (flags & O_TMPFILE) == O_TMPFILE) {
+    va_list arguments;
+    va_start(arguments, flags);
+    const mode_t mode = va_arg(arguments, mode_t);
+    va_end(arguments);
+    return real(path, flags, mode);
+  }
+  return real(path, flags);
 }
 
 // Notes a name that a read of a directory returned, when the directory is the
