@@ -208,6 +208,8 @@ def main():
     numbers = [] if fault == "no_recording" or directory is None else [1, 2] if fault == "two_recordings" else [1]
     for number in numbers:
         database = sqlite3.connect(directory / f"{name}_telemetry-{number}.db")
+        # A stand-in's recording waits for no disk (AmdRestStandIn.py has the reason).
+        database.execute("PRAGMA synchronous = OFF")
         database.executescript(Path(told["schema"]).read_text())
         # A run has an identifier of its own, as a real one's is; the fault gives every recording one name.
         run = "run-of-the-stand-in" if fault == "same_run" else str(uuid.uuid4())

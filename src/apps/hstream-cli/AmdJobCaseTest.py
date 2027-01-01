@@ -133,7 +133,8 @@ def main(arguments):
             "  job:\n    arguments:\n      - --enable-sinks=RENDER,ENCODE_PROGRAM_4K_FILE\n      - --show\n"
             "      - --start-time=00:00:01\n    capture_telemetry: true\n"
             "  stitching_calibration:\n    status: complete\n    rink_mask_status: complete\n"
-            "rink:\n  mask_frame:\n    selection: -00:00:01\n"
+            "    invalidation_id: the-twins-calibration\n"
+            "rink:\n  mask_frame:\n    selection: -00:00:01\n  stitched_output_generation: unturned\n"
             "  scoreboard:\n    perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]\n"
             "playback:\n  start_seconds: 1\n")
         for name in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1", ".manifest.lock",
@@ -189,7 +190,7 @@ def main(arguments):
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
             accepted(case, True, "the one application held to the launcher", launcher=True)
-        expect(len(module.CASES) == 16, "sixteen cases")
+        expect(len(module.CASES) == 22, "twenty-two cases")
 
         both = (False, True)
         status, claim, process = ("the finalizer's status",), ("claimed",), ("a process is left",)
@@ -259,6 +260,70 @@ def main(arguments):
                 ("timeline_other_lines", "board_read", (True,),
                  ("the timeline's lines are not the run's reading records",)),
                 ("timeline_no_first_line", "board_read", (True,), ("the timeline's first line",)),
+                # A game whose scoreboard's corners nobody has chosen, answered by the environment a run has.
+                # A detached run that opens a page, or saves; prompts disabled that save nothing, or open a
+                # page; and with neither: a draft that is not empty, other corners than the operator saved, a
+                # second page, and a run that asks nobody.
+                ("asks_when_detached", "corners_detached", both, ("the selector's page was opened",)),
+                ("saves_when_detached", "corners_detached", both, ("the corners the run left in the game",)),
+                ("saves_nothing_unasked", "corners_unasked", both, ("the corners the run left in the game",)),
+                ("asks_when_unasked", "corners_unasked", both, ("the selector's page was opened",)),
+                ("page_draft_not_empty", "corners_page", both, ("the page's draft",)),
+                ("page_saves_other_corners", "corners_page", both, ("the corners the run left in the game",)),
+                ("asks_twice", "corners_page", both, ("not announced once",)),
+                ("plays_without_asking", "corners_page", both, ("not announced once",)),
+                ("silent_reload", "corners_unasked", both, ("what the cropper says of the corners it read back",)),
+                ("silent_reload", "corners_page", both, ("what the cropper says of the corners it read back",)),
+                ("launcher_plays_the_job", "corners_detached", (False,), status),
+                ("refusal_other_words", "corners_unasked", (False,), ("the program's words",)),
+                ("refusal_claims", "corners_page", (False,), claim),
+                # A game short of its rink mask alone: the mask is made first, in passes of its own. A program
+                # that plays without making it, one that also says a solve's stage, one that says the mask
+                # complete twice, one that says its stage started again behind its completion, one that
+                # says the stage and writes no mask, one that leaves the calibration pending or under
+                # another owner, one that replaces a map, one that replaces the seam with the mask, and one
+                # whose archive holds a pass's picture; the launcher's answer to the flag; and an
+                # application that refuses the job as a game that would be calibrated first.
+                ("makes_no_mask", "mask_passes", both, ("the stages the run says of its calibration",)),
+                ("solves_too", "mask_passes", both, ("the stages the run says of its calibration",)),
+                ("mask_twice", "mask_passes", both, ("the mask's stage is complete once",)),
+                ("mask_started_again", "mask_passes", both, ("the mask's stage is complete once, at its end",)),
+                ("mask_not_written", "mask_passes", both, ("the game has no rink mask",)),
+                ("mask_replaces_the_seam", "mask_passes", both, ("an artifact of the calibration changed",)),
+                ("leaves_the_mask_pending", "mask_passes", both, ("the calibration the run left",)),
+                ("another_owner", "mask_passes", both, ("the calibration the run left",)),
+                ("replaces_the_maps", "mask_passes", both, ("the run replaced the alignment's files",)),
+                ("pass_in_the_archive", "mask_passes", both, ("the archive's pictures",)),
+                ("launcher_plays_the_job", "mask_passes", (False,), status),
+                ("refuses_the_mask_job", "mask_passes", (True,), status),
+                # A job that turns the saved output. Program's: a program that does not turn, one that turns
+                # and makes no mask, one that says the mask's stage and writes no mask, one that says the
+                # mask complete twice or its stage started again behind its completion, one that turns and
+                # leaves the settings naming the output they named, one that keeps the corners, one that
+                # replaces a map, one that replaces the seam with the mask. The stitched-only job's: one
+                # that does not turn, one that leaves the mask, one that leaves the corners, one that
+                # leaves the output's name, one that says a stage of a calibration, one that replaces the
+                # seam, and the launcher's two answers.
+                ("does_not_turn", "turned_program", both, ("the stages the run says of its calibration",)),
+                ("makes_no_mask", "turned_program", both, ("the stages the run says of its calibration",)),
+                ("mask_not_written", "turned_program", both, ("the game has no rink mask",)),
+                ("mask_twice", "turned_program", both, ("the mask's stage is complete once",)),
+                ("mask_started_again", "turned_program", both, ("the mask's stage is complete once, at its end",)),
+                ("turn_keeps_the_name", "turned_program", both, ("the run did not turn the saved output",)),
+                ("turn_keeps_the_corners", "turned_program", both, ("the corners the turn left in the game",)),
+                ("replaces_the_maps", "turned_program", both, ("the run replaced the alignment's files",)),
+                ("mask_replaces_the_seam", "turned_program", both, ("an artifact of the calibration changed",)),
+                ("launcher_plays_the_job", "turned_program", (False,), status),
+                ("does_not_turn", "turned_stitched", (True,), ("what the stitched-only job that turns left",)),
+                ("turn_keeps_the_mask", "turned_stitched", (True,), ("what the stitched-only job that turns left",)),
+                ("turn_keeps_the_corners", "turned_stitched", (True,),
+                 ("what the stitched-only job that turns left",)),
+                ("turn_keeps_the_name", "turned_stitched", (True,), ("the job did not turn the saved output",)),
+                ("panorama_turn_says_a_stage", "turned_stitched", (True,),
+                 ("the stitched-only job that turns says a stage of a calibration",)),
+                ("artifact", "turned_stitched", (True,), ("an artifact of the calibration changed",)),
+                ("launcher_plays_the_job", "turned_stitched", (False,), ("the program's words",)),
+                ("launcher_plays_the_panorama", "turned_stitched", (False,), status),
                 # A job that is stopped: each program's own answer.
                 ("launcher_completes", "terminated", (False,), ("the working archive",)),
                 ("cancel_keeps_claim", "terminated", (False,), ("the game's claim",)),
@@ -331,6 +396,63 @@ def main(arguments):
                 launcher_fault="launcher_keeps_timeline")
         refused(None, "board_read", True, "the launcher's words for the readings' timeline", launcher=True,
                 launcher_fault="launcher_silent_on_timeline")
+        # Corners nobody has chosen, beside the launcher: the control's own answer is held as the job's is,
+        # whichever of the two programs does it wrong; and at the page an archive without the board the
+        # operator's corners give it.
+        left = "the corners the run left in the game"
+        refused(None, "corners_detached", True, left, "the control, by the launcher", launcher=True,
+                launcher_fault="saves_when_detached")
+        refused("saves_when_detached", "corners_detached", True, left, "the job, by the one application",
+                launcher=True)
+        refused(None, "corners_unasked", True, left, "the control, by the launcher", launcher=True,
+                launcher_fault="saves_nothing_unasked")
+        refused("saves_nothing_unasked", "corners_unasked", True, left, "the job, by the one application",
+                launcher=True)
+        refused(None, "corners_page", True, "not announced once", "the control, by the launcher", launcher=True,
+                launcher_fault="plays_without_asking")
+        refused("plays_without_asking", "corners_page", True, "not announced once",
+                "the job, by the one application", launcher=True)
+        refused("draws_no_board", "corners_page", True, controls, "board", launcher=True)
+        refused(None, "corners_page", True, controls, "board", launcher=True, launcher_fault="draws_no_board")
+        # A game short of its rink mask, beside the launcher: the control's own mask is held as the job's
+        # is, whichever of the two programs does it wrong.
+        stages = "the stages the run says of its calibration"
+        refused(None, "mask_passes", True, stages, "the control, by the launcher", launcher=True,
+                launcher_fault="makes_no_mask")
+        refused("makes_no_mask", "mask_passes", True, stages, "the job, by the one application", launcher=True)
+        refused(None, "mask_passes", True, "the calibration the run left", "the control, by the launcher",
+                launcher=True, launcher_fault="another_owner")
+        refused("replaces_the_maps", "mask_passes", True, "the run replaced the alignment's files",
+                "the job, by the one application", launcher=True)
+        refused("own_mask", "mask_passes", True, "the job's rink mask is not the launcher's control's", launcher=True)
+        refused(None, "mask_passes", True, "the job's rink mask is not the launcher's control's", launcher=True,
+                launcher_fault="own_mask")
+        # A job that turns, beside the launcher: a program that plays the saved output unturned, whichever of
+        # the two; an archive of another rotation than the control's; a program that names another output
+        # than the other at the same rotation, whichever of the two; and the launcher's Program line that
+        # does not turn, which the stitched-only job's case holds before it puts the saved output back.
+        refused(None, "turned_program", True, stages, "the control, by the launcher", launcher=True,
+                launcher_fault="does_not_turn")
+        refused("does_not_turn", "turned_program", True, stages, "the job, by the one application", launcher=True)
+        refused("archive_unturned", "turned_program", True, controls, "rotation", launcher=True)
+        other_names = "the runs name other outputs at one rotation"
+        refused("names_another_output", "turned_program", True, other_names, launcher=True)
+        refused(None, "turned_program", True, other_names, launcher=True, launcher_fault="names_another_output")
+        refused(None, "turned_stitched", True, "Program's line by the launcher did not turn the saved output",
+                launcher=True, launcher_fault="does_not_turn")
+        refused("archive_unturned", "turned_stitched", True,
+                "the job's archive is not the stitched archive of Program's line", "rotation", launcher=True)
+
+        # The end of a run's log. The finalizer removes the run's working directory, with the log, when it has
+        # published, so a case keeps the log under a second name from the moment it is named. Here the
+        # finalizer gives the log what its program printed from its last pair's record on only when the
+        # working directory is gone: a case that read the log by its own name would be without the reading
+        # records and the launcher's words for the timeline, and would refuse the run.
+        accepted("board_read", False, "the launcher's role, the log's end late", finalizer_fault="log_ends_late")
+        accepted("board_read", True, "the one application's role, the log's end late",
+                 finalizer_fault="log_ends_late")
+        accepted("board_read", True, "the one application held to the launcher, the log's end late", launcher=True,
+                 finalizer_fault="log_ends_late")
 
         try:
             module.play_case(module.Context("/no/such/program", False, "twin", START, scratch / "none", rate=RATE),
@@ -358,6 +480,28 @@ def main(arguments):
                    "a game whose scoreboard is in use is refused by the case's own line: " + str(error)[:300])
         else:
             expect(False, "a game whose scoreboard is in use is refused by the cases")
+
+        # A test that is killed leaves no run behind: a run is a session of its own, and ends with the test
+        # that made it all the same (AmdProgramLifecycleTest.py, launched_apart). Under a finalizer the
+        # program has a group of its own and ends with its finalizer, as hstream-finalize's program does; a
+        # finalizer that gives its program no end leaves it.
+        left = module.lifecycle().left_by_a_killed_test(
+            Path(__file__).with_name("AmdJobCases.py"), "cases.run(args, env, 120)")
+        expect(not left, f"a run whose test is killed ends with it: left {left}")
+
+        def left_under(finalizer):
+            call = "\n".join([
+                "game = os.path.join(scratch, 'game')",
+                "os.makedirs(os.path.join(game, '_hockeymon'))",
+                "words = ['--game-dir', game, '--run-id', 'killed', '--']",
+                "cases.run([%r] + words + args, dict(env, HM_OUTPUT_WORK_DIR=os.path.join(scratch, 'work')), 120)"
+                % finalizer])
+            return module.lifecycle().left_by_a_killed_test(Path(__file__).with_name("AmdJobCases.py"), call)
+
+        left = left_under(program(programs, "killed-finalizer", False, None, "--finalize"))
+        expect(not left, f"a job whose test is killed leaves no program under its finalizer: left {left}")
+        left = left_under(program(programs, "killed-outlived", False, "program_outlives_finalizer", "--finalize"))
+        expect(len(left) == 1, f"a finalizer that gives its program no end leaves it when its test is killed: {left}")
         print("%d cases played" % count[0], flush=True)
 
     if failures:

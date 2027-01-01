@@ -6,7 +6,9 @@ one application's, how long an observation takes, and one fault or none. It read
 case launches a program with (AmdPlayerScanCases.py) and the user configuration the cases give every launch
 (HSTREAM_USER_CONFIG_SNAPSHOT), and does with the game under HM_GAME_DIR what the program of its role does.
 
-Either role. A scan claims its game and gives it back, reads the baseline's saved calibration, says the
+Either role. A baseline calibrated under settings that turn the stitched output saves its output as of that
+rotation, and a scan at that rotation reports the angle as the settings resolve it. A scan claims its game
+and gives it back, reads the baseline's saved calibration, says the
 compiled detector's key once for each graph it builds and the stitcher's class, and, for a scan that starts
 at a reference and wraps, that it wraps, once. Its report is a text made from the game, the line and the
 launch's settings alone, so two launches of one line give the same bytes, by either role; it is written
@@ -21,7 +23,8 @@ claim, each in its sentence, with status 1; a cancelled scan ends with the signa
 
 The application's role: its start-up refuses, before the game is claimed and with nothing written, a line
 that leaves out one of the scan's two numbers (no line: `starting a launch: ...`), a launch of another
-canvas and one without the model cache, each in one line of the start-up's with status 78. A scan saves the
+canvas, one of another rotation than the saved output's and one without the model cache, each in one line
+of the start-up's with status 78. A scan saves the
 game's settings again as the document it read, in a spelling of its own, and with them, where the game has
 none, that its cameras' optics are not frozen. A cancelled scan ends with status 1.
 It calibrates nothing: Play of a game without a calibration is refused.
@@ -35,6 +38,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import struct
 import subprocess
 import sys
 import time
@@ -114,6 +118,8 @@ def main():
         put(settings, key, value)
     canvas = get(settings, "stitching.max_output_width")
     cache = get(settings, "runtime.amd.model_cache.enable", True)
+    # The launch's rotation of the stitched output, as its settings resolve it.
+    rotation = float(get(settings, "stitching.post_stitch_rotate_degrees", 0) or 0)
 
     root = Path(os.environ["HM_GAME_DIR"]) / game
     state = root / "_hockeymon"
@@ -151,7 +157,9 @@ def main():
             (state / "manifest.json").write_text("{}\n")
             config.write_text(yaml.safe_dump({
                 "game": {"videos": {"left": chapters[:1], "right": chapters[1:]}},
-                "rink": {"stitched_output_generation": digest("output", game, canvas)},
+                # The saved output is of the launch's rotation, and the record of it says so.
+                "rink": {"stitched_output_generation": digest("output", game, canvas, rotation)},
+                "stitching": {"generated_field_mask_post_stitch_rotate_degrees": rotation},
                 "hstream_ui": {"stitching_calibration": {
                     "status": "complete", "rink_mask_status": "complete", "invalidation_id": owner,
                     "backend_generation": {"invalidation_id": owner, "control_point_selection": "quality-coverage",
@@ -168,6 +176,15 @@ def main():
     if count is None:
         count = 4 if application else get(settings, "stitching.calibration_frame_count", 4)
     another_canvas = not calibrated or get(calibration, "backend_generation.max_output_width") != canvas
+    # A launch of another rotation than the saved output's would turn that output, which makes the rink mask
+    # again: Play calibrates first, as for another canvas.
+    saved_rotation = float(get(saved or {}, "stitching.generated_field_mask_post_stitch_rotate_degrees", 0) or 0)
+    if saved_rotation != rotation and fault != "scans_another_rotation":
+        another_canvas = True
+    if application and rotation != 0 and fault == "refuses_a_turned_output":
+        return refused_by_the_start_up(
+            "a player scan of a turned stitched output, which the one application does not scan yet: AMD Program "
+            "currently requires unrotated saved output geometry")
     if another_canvas and fault == "calibrates_for_a_scan":
         # The baseline made again for the launch's canvas, and scanned.
         (state / "stitching_generation_id").write_text(digest("generation", game, canvas) + "\n")
@@ -260,7 +277,10 @@ def main():
         "rink_mask_sha256": digest((state / "rink_mask_0.png").read_text()),
         "rink_mask_revision": get(saved, "rink.stitched_output_generation") + ":",
         "fieldmask_settings": "raise=0.25;lower=0.125;strict=1",
-        "output_rotation_degrees": "0.000000",
+        # The angle the launch's settings resolve, as the launcher's scan says it; the stitcher's float is
+        # another number where the float does not hold the angle.
+        "output_rotation_degrees": "%f" % (struct.unpack("f", struct.pack("f", rotation))[0]
+                                             if fault == "says_the_stitchers_float" and application else rotation),
         "source_context": digest("sources", *chapters),
     }
     if fault == "another_mask_setting_by_the_application" and application:

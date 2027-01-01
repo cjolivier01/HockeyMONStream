@@ -14,12 +14,16 @@
 // NVIDIA's steps replace a bin of sources under a pipeline that stays (deepstream_seek.cpp). These do the
 // same with the stereo source element (program/VaStereoSourceElement.h), which plays once: the element
 // that stands is flushed behind, stopped, unlinked and removed, and a new one is made as a start makes it,
-// linked where the old one was and started. The reader's whole life stays on its element's own thread: no
-// step touches a reader. Stopping the old element joins its thread, which destroys its reader; starting
-// the new one starts the thread that makes the next. The last step waits for that thread where the
-// sources' side holds the new source back: until the source stands in its hold, its reader made and at its
-// place. So the reader's making is part of the replacement, as the making of NVIDIA's decoders is, and what
-// the application then waits for, under an allowance of its own, is the first picture's way alone.
+// linked where the old one was and started. A reader is worked with on its element's own thread alone: no
+// step reads or places one. Stopping the old element joins its thread, which leaves its reader with the
+// element where it ended in order or was interrupted; the sources' side takes that reader where it lets
+// go of the old source (step 4) and gives it to the element it makes next (step 5), and starting the new
+// element starts the thread that places it (LentReader.h, unit 29d). A reader that was not left, or that
+// is not the new source's, is not used: the new thread makes its own, once the other is gone. The last
+// step waits for that thread where the sources' side holds the new source back: until the source stands
+// in its hold, its reader at its place. So the reader's placing, and its making where there is none to
+// take, is part of the replacement, as the making of NVIDIA's decoders is, and what the application then
+// waits for, under an allowance of its own, is the first picture's way alone.
 //
 // What the steps add to NVIDIA's is what an AMD run's outputs need. Each output plays in a pipeline of its
 // own behind the graph, so the flush is announced to them first (RunSeek.h): one number is made for the
@@ -31,7 +35,7 @@
 // only it can do (SeekOwner). The steps are called in the application's order, on its seek worker, one seek
 // at a time: nothing here is guarded for more. A step that returns FALSE has failed, has said why on the
 // standard error and has undone nothing; the application then ends the run.
-// docs/gpu-backend-one-application-plan.md, unit 29.
+// docs/gpu-backend-one-application-plan.md, units 29 and 29d.
 struct NvDsSourceConfig;
 struct NvDsSrcParentBin;
 struct NvDsStreammuxConfig;
@@ -75,7 +79,8 @@ class SeekSteps {
   // begin is said here, and Stop() fails for it: this step cannot.
   void Flush(NvDsSrcParentBin* sources, const hm::sources::SeekRecord& record);
 
-  // Step 2, once the pipeline is paused: the element stops, which joins its thread and ends its reader.
+  // Step 2, once the pipeline is paused: the element stops, which joins its thread; the thread leaves its
+  // reader with the element, or ends it where it failed.
   gboolean Stop(NvDsSrcParentBin* sources);
 
   // Step 3: the element no longer feeds the pads of the record.

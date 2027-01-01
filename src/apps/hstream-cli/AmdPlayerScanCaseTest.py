@@ -53,6 +53,11 @@ FAULTS = [
     ("another_mask_setting_by_the_application", "plain", (True,), "the two programs' reports differ"),
     ("another_mask_setting_by_the_application", "wrapped", (True,), "the two programs' reports differ"),
     ("freezes_the_optics", "plain", (True,), "a scan changed the game it read"),
+    # A turned output (unit 31h): the one application scans it, says the angle as the launch's settings
+    # resolve it, and refuses a scan that would turn the saved output.
+    ("refuses_a_turned_output", "turned", (True,), "the scan ends with status 0"),
+    ("says_the_stitchers_float", "turned", (True,), "the report says the rotation the launch's settings resolve"),
+    ("scans_another_rotation", "turned", (True,), "the status of a refused scan"),
 ]
 
 # A program that answers as the other role's does: the case that tells the two apart, and by what. The first
@@ -148,8 +153,8 @@ def main():
             for case in module.CASES:
                 accepted(case, application)
         # Every case of the list is played, and no other name is a case.
-        expect(sorted(module.CASES) == sorted(set(module.CASES)) and len(module.CASES) == 10,
-               "ten cases, each once: %s" % module.CASES)
+        expect(sorted(module.CASES) == sorted(set(module.CASES)) and len(module.CASES) == 11,
+               "eleven cases, each once: %s" % module.CASES)
         refused("a name that is no case's", "no_such_case", False, "no such case")
         # The one application's cases scan a baseline the launcher calibrated.
         refused("no launcher beside it", "plain", True, "give --launcher=LAUNCHER", launcher=False)
@@ -157,7 +162,7 @@ def main():
         for fault, case, roles, named in FAULTS:
             for application in roles:
                 refused("the fault " + fault, case, application, named, fault=fault)
-        expect(len({fault for fault, _, _, _ in FAULTS}) == 24, "twenty-four faults: %d" % len(
+        expect(len({fault for fault, _, _, _ in FAULTS}) == 27, "twenty-seven faults: %d" % len(
             {fault for fault, _, _, _ in FAULTS}))
         # The other role's answers.
         for held_to, plays_as, case, named in OTHER_ROLE:
@@ -244,6 +249,12 @@ def main():
                "a run that is not given its game plays nothing and says so: %r %s" % (status, said[-300:]))
         status, said = started([])
         expect(status == 2 and "AmdPlayerScanCases.py CLI" in said, "a run without a program says how it is started")
+
+    # A test that is killed leaves no launch behind: a launch is a session of its own, and ends with the test
+    # that made it all the same (AmdProgramLifecycleTest.py, launched_apart).
+    left = module.lifecycle().left_by_a_killed_test(
+        Path(__file__).with_name("AmdPlayerScanCases.py"), "cases.play(args, env, 120)")
+    expect(not left, "a launch whose test is killed ends with it: left %s" % left)
 
     print("%d cases played against the stand-in, %d failed" % (played[0], len(failures)), flush=True)
     return 1 if failures else 0

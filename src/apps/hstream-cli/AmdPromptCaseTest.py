@@ -58,6 +58,16 @@ def gives_leases(directory):
         probe.unlink(missing_ok=True)
 
 
+def finalizer(directory, name, fault=None):
+    """A launcher for the finalizer's stand-in (AmdPromptStandIn.py --finalize), with one fault or none."""
+    path = directory / name
+    path.write_text("#!/bin/sh\nFINALIZER_FAULT={} exec {} -B {} --finalize \"$@\"\n".format(
+        shlex.quote(fault or ""), shlex.quote(sys.executable),
+        shlex.quote(str(Path(__file__).with_name("AmdPromptStandIn.py")))))
+    path.chmod(0o755)
+    return str(path)
+
+
 def program(directory, name, answers, application, fault=None, holds=None):
     """A launcher for the stand-in in one role, with one fault or none. `holds` is the directory of the marks
     a case's hold makes."""
@@ -141,6 +151,9 @@ def main():
         def play(case, application, fault=None):
             count[0] += 1
             role = "one" if application else "launcher"
+            # A fault named `finalizer:WHAT` is the finalizer's, and the program does nothing wrong.
+            unpublished = fault.split(":", 1)[1] if fault and fault.startswith("finalizer:") else None
+            fault = None if unpublished else fault
             for mark in ("coming", "held"):
                 (holds / mark).unlink(missing_ok=True)
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers_of(role), application,
@@ -151,6 +164,7 @@ def main():
                         if application else None)
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
                                      str(snapshot), patience=60, launcher=launcher,
+                                     finalizer=finalizer(programs, "finalizer-%d" % count[0], unpublished),
                                      held=HELD_UNTIL_THE_END if fault in GIVES_UP else HELD)
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
@@ -181,7 +195,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}) or (case in HOLDING and not leases):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 13, "thirteen cases")
+        expect(len(module.CASES) == 21, "twenty-one cases")
         expect(module.NOT_PLAYED == {"launcher": module.NOT_PLAYED["launcher"]} and
                list(module.NOT_PLAYED["launcher"]) == ["restart_edit"], "one case is not played by one role")
         refused(None, "restart_edit", False, "not played by this program")
@@ -270,6 +284,73 @@ def main():
                 # A calibration with an archive and a preview on its line.
                 ("archive_missing", "desk_outputs", True, ("the archives written",)),
                 ("archive_short", "desk_outputs", False, ("the archive's pictures",)),
+                # A calibration under its prompts in the launch's own graph, under outputs, and the panorama's
+                # under the stitched monitor (unit 30g's second part).
+                ("crop_unasked", "outputs_one_pass", True, ("the prompts' records",)),
+                ("paint_unasked", "outputs_one_pass", False, ("the prompts' records",)),
+                ("archive_missing", "outputs_one_pass", False, ("the archives written",)),
+                ("archive_missing", "outputs_one_pass", True, ("the archives written",)),
+                ("archive_short", "outputs_one_pass", True, ("the archive's pictures",)),
+                ("leveling_unasked", "monitor_panorama", True, ("the stages",)),
+                ("answer_ignored", "monitor_panorama", False, ("the leveling's angles in the game",)),
+                ("preview_archives", "monitor_panorama", True, ("an archive was written",)),
+                # The same calibration in a managed run: the receipt, the working directory, what is published.
+                ("finalizer:receipt_open", "desk_managed", False, ("the run's receipt",)),
+                ("finalizer:receipt_open", "desk_managed", True, ("the run's receipt",)),
+                ("finalizer:work_left", "desk_managed", True, ("the run's working directory is left",)),
+                ("finalizer:publishes_nothing", "desk_managed", False, ("the archives published",)),
+                ("finalizer:game_debris", "desk_managed", True, ("what the game's directory gained",)),
+                ("archive_missing", "desk_managed", True, ("the archives published",)),
+                ("archive_short", "desk_managed", False, ("the pictures of the published",)),
+                ("paint_unasked", "desk_managed", True, ("the prompts' records",)),
+                # What the managed cases hold and a program could do otherwise: the mask a managed run made is
+                # marked reviewed, and the operator's angles and crop are what the game holds.
+                ("unmarked", "desk_managed", True, ("the mask is not marked reviewed",)),
+                ("answer_ignored", "one_pass_managed", True, ("the leveling's angles in the game",)),
+                ("crop_ignored", "one_pass_managed", False, ("the crop in the game",)),
+                # A preview with none of the desktop's channels draws its pictures (the application says so).
+                ("preview_undrawn", "desk_managed", True, ("the pictures the preview drew",)),
+                ("preview_undrawn", "outputs_one_pass", True, ("the pictures the preview drew",)),
+                # The panorama's calibration in the line's own graph under the stitched monitor.
+                ("leveling_unasked", "monitor_own_graph", True, ("the stages",)),
+                ("paint_unasked", "monitor_own_graph", False, ("the prompts' records",)),
+                ("channel_silent", "monitor_own_graph", True, ("the channels that said a first picture",)),
+                ("channel_silent", "monitor_own_graph", False, ("the channels that said a first picture",)),
+                ("preview_archives", "monitor_own_graph", True, ("an archive was written",)),
+                # A managed run for the telemetry alone under the prompts.
+                ("finalizer:receipt_open", "desk_telemetry_managed", True, ("the run's receipt",)),
+                ("finalizer:telemetry_unpublished", "desk_telemetry_managed", False, ("the telemetry published",)),
+                ("finalizer:work_left", "desk_telemetry_managed", True, ("the run's working directory is left",)),
+                ("paint_unasked", "desk_telemetry_managed", False, ("the prompts' records",)),
+                # The telemetry's run holds its database to the run it played: one run, complete, a sample for
+                # each pair, the first at the first pair.
+                ("telemetry_failed", "desk_telemetry_managed", True, ("what the database says of its run",)),
+                ("telemetry_late", "desk_telemetry_managed", False,
+                 ("the database's samples against the pairs the run said",)),
+                # The desktop's default export: the archive and the telemetry in one managed run. The database is
+                # published once, under the archive's number, and holds the run that played.
+                ("finalizer:receipt_open", "desk_managed_recording", True, ("the run's receipt",)),
+                ("archive_short", "desk_managed_recording", False, ("the pictures of the published",)),
+                ("finalizer:telemetry_unpublished", "desk_managed_recording", True,
+                 ("the databases the run published",)),
+                ("finalizer:telemetry_twice", "desk_managed_recording", False, ("the databases the run published",)),
+                ("telemetry_retired_run", "desk_managed_recording", True, ("the database holds one run",)),
+                ("telemetry_failed", "desk_managed_recording", False, ("what the database says of its run",)),
+                ("telemetry_short", "desk_managed_recording", True, ("what the database says of its run",)),
+                ("telemetry_late", "desk_managed_recording", True,
+                 ("the database's samples against the pairs the run said",)),
+                ("paint_unasked", "desk_managed_recording", False, ("the prompts' records",)),
+                # The scoreboard layout's variable, which the application's launches carry: left empty.
+                ("layout_frame_kept", "desk_calibration", True, ("the scoreboard layout's directory is left empty",)),
+                # And that managed run into an archive alone.
+                ("finalizer:receipt_open", "desk_managed_archives", True, ("the run's receipt",)),
+                ("archive_missing", "desk_managed_archives", False, ("the archives published",)),
+                # And in the launch's own graph, in a managed run.
+                ("finalizer:receipt_open", "one_pass_managed", True, ("the run's receipt",)),
+                ("finalizer:work_left", "one_pass_managed", False, ("the run's working directory is left",)),
+                ("archive_missing", "one_pass_managed", True, ("the archives published",)),
+                ("archive_short", "one_pass_managed", True, ("the pictures of the published",)),
+                ("crop_unasked", "one_pass_managed", True, ("the prompts' records",)),
                 # A stop inside a prompt: the status is each program's own, and so is what a termination leaves.
                 ("interrupt_status", "prompt_stop", False, ("the status", "7")),
                 ("interrupt_status", "prompt_stop", True, ("the status", "7")),
