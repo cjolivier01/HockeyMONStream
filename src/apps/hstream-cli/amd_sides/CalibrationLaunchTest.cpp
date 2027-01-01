@@ -47,6 +47,7 @@
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/CalibrationModels.h"
+#include "hstream/src/libs/stitching/CalibrationReferenceFrames.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -605,7 +606,7 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
   // read as the configurator's own reader reads it.
   const auto named = [&](const std::vector<std::string>& options, bool turns_alone) {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
-    return launch.ok() ? amd::CalibrationNamesOutsideItsTable(*launch, turns_alone)
+    return launch.ok() ? amd::CalibrationNamesOutsideItsTable(*launch, Panorama(), turns_alone)
                        : std::optional<std::string>("unresolved: " + launch.status().ToString());
   };
   Expect(!named({turn}, true), "a turn names the rotation by the option's first setting");
@@ -625,7 +626,8 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
       named({"stitching.stitch_rotate_degrees=1.5"}, false) ==
           std::string(
               "calibrating: the launch's options or overlay name stitching.stitch_rotate_degrees, and a launch that "
-              "calibrates game names only the settings its table opens (kOpenCalibrationSettings)"),
+              "calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
+              "kWindowCalibrationSettings)"),
       "another spelling of the rotation on a launch that calibrates: " +
           Said(named({"stitching.stitch_rotate_degrees=1.5"}, false)));
   const auto valued = [&](const std::vector<std::string>& options) {
@@ -1763,7 +1765,8 @@ void TheSides(const fs::path& configs, const fs::path& root) {
     };
     const auto outside = [](const std::string& key) {
       return "calibrating: the launch's options or overlay name " + key +
-          ", and a launch that calibrates game names only the settings its table opens (kOpenCalibrationSettings)";
+          ", and a launch that calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
+          "kWindowCalibrationSettings)";
     };
     for (const auto& line : {Program(), Panorama(), Panorama(true)})
       Expect(
@@ -1819,14 +1822,51 @@ void TheSides(const fs::path& configs, const fs::path& root) {
           {"pipeline.ds-fieldmask.properties.foo=1", "pipeline.ds-fieldmask.properties.foo"},
           {"pipeline.application.use-nvmultiurisrcbin=1", "pipeline.application.use-nvmultiurisrcbin"},
           {"pipeline.source.csv-file-path=/tmp/cameras.csv", "pipeline.source.csv-file-path"},
-          {"telemetry.reuse.mode=bogus", "telemetry.reuse.mode"},
           {"video_out.output_width=7", "video_out.output_width"},
           {"playback.start_seconds=5", "playback.start_seconds"},
-          {"stitching.canvas_renderer=hugin", "stitching.canvas_renderer"},
           {"hstream_ui.job.arguments=x", "hstream_ui.job.arguments"},
-          {"stitching.sync_method=audio", "stitching.sync_method"}}) {
+          {"stitching.control_point_resolution=1k", "stitching.control_point_resolution"}}) {
       const auto said = calibrating({option}, Program());
       Expect(Said(said) == outside(key), std::string("a launch that calibrates and ") + option + ": " + Said(said));
+    }
+    {
+      // Three keys the closed table leaves outside and the window's table opens (unit 30i,
+      // WindowCalibration.h): a recording's replay is the playing line's and CalibrationOfALaterPart's to
+      // answer, whatever its mode says; the synchronization and the renderer are opened at the values a
+      // launch has calibrated with, and a value that does not read is refused in the reader's words. This
+      // game keeps its cameras' offsets, so the method a line names is the one it resolves without the word.
+      const auto replay = calibrating({"telemetry.reuse.mode=bogus"}, Program());
+      Expect(!replay, "a launch that calibrates and a replay's mode: " + Said(replay));
+      const auto by_sound = calibrating({"stitching.sync_method=audio"}, Program());
+      Expect(!by_sound, "a launch that calibrates and the synchronization by sound: " + Said(by_sound));
+      for (const char* method : {"imu", "auto"}) {
+        const auto said = calibrating({std::string("stitching.sync_method=") + method}, Program());
+        Expect(
+            Said(said) ==
+                std::string(
+                    "naming another synchronization method on a launch that keeps the cameras' offsets: the "
+                    "launch's options or overlay name stitching.sync_method as ") +
+                    method +
+                    " and game resolves audio without it: the application takes a game's generated camera roles "
+                    "for expired where the method is not the one they were made with",
+            std::string("a launch that keeps its offsets and the synchronization by ") + method + ": " + Said(said));
+      }
+      const auto radio = calibrating({"stitching.sync_method=radio"}, Program());
+      Expect(
+          Said(radio) ==
+              "calibrating with a setting that does not read: stitching.sync_method must be audio, imu, or auto; "
+              "got: radio",
+          "a launch that calibrates and a method that is none: " + Said(radio));
+      for (const char* renderer : {"native", "hugin"}) {
+        const auto said = calibrating({std::string("stitching.canvas_renderer=") + renderer}, Program());
+        Expect(!said, std::string("a launch that calibrates and the renderer ") + renderer + ": " + Said(said));
+      }
+      const auto cairo = calibrating({"stitching.canvas_renderer=cairo"}, Program());
+      Expect(
+          Said(cairo) ==
+              "calibrating with a setting that does not read: stitching.canvas_renderer must be \"native\" or "
+              "\"hugin\", not \"cairo\"",
+          "a launch that calibrates and a renderer that is none: " + Said(cairo));
     }
     {
       // Beside the table's own keys the first key outside it is said, in the ranks' order.
@@ -1845,8 +1885,9 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       }());
       if (launch.ok()) {
         Expect(
-            Said(amd::CalibrationNamesOutsideItsTable(*launch)) == outside("pipeline.source1.enable"),
-            "a key outside the table by the launch's overlay: " + Said(amd::CalibrationNamesOutsideItsTable(*launch)));
+            Said(amd::CalibrationNamesOutsideItsTable(*launch, Program())) == outside("pipeline.source1.enable"),
+            "a key outside the table by the launch's overlay: " +
+                Said(amd::CalibrationNamesOutsideItsTable(*launch, Program())));
         Expect(
             !asking::CalibratingLineNamesMore(*launch),
             "which a line that plays may name: " + Said(asking::CalibratingLineNamesMore(*launch)));
@@ -2105,7 +2146,6 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             "hstream_ui.job.capture_telemetry=true",
             "pipeline.hmaudio.alsa-dest-device=1",
             "pipeline.hmaudio.alsa-dest-device=hstream_null",
-            "pipeline.hmaudio.enable=0",
             "pipeline.hmaudio.enable=1",
             "pipeline.sink5.interpolation-method=default",
             "pipeline.sink5.bitrate=40000000",
@@ -2117,6 +2157,49 @@ void TheSides(const fs::path& configs, const fs::path& root) {
         Expect(
             !calibrating({option}, Program()),
             std::string("a value that reads (") + option + "): " + Said(calibrating({option}, Program())));
+      // The sound's switch stands in both tables, and each rule is asked where its table is. The closed
+      // table's reader takes 0 and 1 of the line's own word. The window's table holds it as its one constant
+      // (unit 30i), which a launch that calibrates is asked behind the closed table's values where its line
+      // is not an exported job's: switched off there it is that constant at another value. A job's line is
+      // asked the closed table alone for it, and goes on at 0.
+      if (const auto launch = with("pipeline.hmaudio.enable=0")) {
+        Expect(
+            !amd::CalibrationValueDoesNotRead(*launch, Program()),
+            "the closed table's reader takes the sound's switch at nought: " +
+                Said(amd::CalibrationValueDoesNotRead(*launch, Program())));
+        Expect(
+            Said(calibrating({"pipeline.hmaudio.enable=0"}, Program())) ==
+                "a constant of the desktop's lines at another value: the launch's options or overlay name "
+                "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
+            "a launch that calibrates with the sound switched off: " +
+                Said(calibrating({"pipeline.hmaudio.enable=0"}, Program())));
+        amd::CalibratingLine a_job = Program();
+        a_job.job = true;
+        Expect(
+            !calibrating({"pipeline.hmaudio.enable=0"}, a_job),
+            "a job's line with the sound switched off goes on: " +
+                Said(calibrating({"pipeline.hmaudio.enable=0"}, a_job)));
+      }
+      // The window's table is opened by name for a line that calibrates and not for a job's line: a job names
+      // the closed table's keys alone, and the refusal names the one table.
+      {
+        amd::CalibratingLine a_job = Program();
+        a_job.job = true;
+        const std::string key = "video_out.tone.exposure";
+        Expect(
+            !calibrating({key + "=0"}, Program()),
+            "a line that calibrates names a setting of the window's table: " +
+                Said(calibrating({key + "=0"}, Program())));
+        Expect(
+            Said(calibrating({key + "=0"}, a_job)) ==
+                "calibrating: the launch's options or overlay name " + key +
+                    ", and a launch that calibrates game names only the settings its table opens "
+                    "(kOpenCalibrationSettings)",
+            "a job's line that names it: " + Said(calibrating({key + "=0"}, a_job)));
+        Expect(
+            !calibrating({"pipeline.hmaudio.enable=1"}, a_job),
+            "a job's line with the sound's switch at 1: " + Said(calibrating({"pipeline.hmaudio.enable=1"}, a_job)));
+      }
       // A mask's time that does not read is said where the launch's settings are first read, and here too.
       {
         const auto launch = with("stitching.rink_mask_frame_time=soon");
@@ -6555,6 +6638,124 @@ void TheSavedSolveInputs(const fs::path& settings, const fs::path& game, const Y
         "a plan without its retained frames");
     fs::rename(aside, bundle);
   }
+  // THE PLAN OF A SCAN THAT WRAPPED, without its retained frames (unit 30i). Such a plan records the scan's
+  // clock: the stitcher plans its stills as inputs it reads from the recordings where the solve wants them,
+  // and that planning is asked first, with the library's own function. `ffmpeg` here is a file of the
+  // test's own, on a PATH of the test's own.
+  {
+    const fs::path tools = game.parent_path().parent_path() / "lazy-tools";
+    const fs::path no_tools = game.parent_path().parent_path() / "lazy-no-tools";
+    fs::create_directories(tools);
+    fs::create_directories(no_tools);
+    {
+      std::ofstream(tools / "ffmpeg") << "#!/bin/sh\nexit 0\n";
+    }
+    fs::permissions(tools / "ffmpeg", fs::perms::owner_all);
+    const char* const path = std::getenv("PATH");
+    const std::string kept_path = path ? path : "";
+    setenv("PATH", tools.c_str(), 1);
+    const auto of_a_scan = [&](const char* clock) {
+      hm::stitching::PlayerFrameSelectionPlan scanned = plan;
+      scanned.context["scan_clock"] = clock;
+      scanned.context["scan_reference_ns"] = std::to_string(anchor);
+      scanned.context["scan_recording_duration_ns"] = "600000000000";
+      scanned.context["scan_playback_start_ns"] = "0";
+      scanned.fingerprint = hm::stitching::PlayerFrameSelectionFingerprint(scanned).value();
+      return scanned;
+    };
+    const hm::stitching::PlayerFrameSelectionPlan wrapped = of_a_scan("wrapped-elapsed-v1");
+    Expect(
+        hm::stitching::ValidatePlayerFrameSelectionPlan(wrapped).ok(),
+        "the wrapped scan's plan is one the library takes");
+    const auto scanned = [&](const hm::stitching::PlayerFrameSelectionPlan& of, int count = 2) {
+      YAML::Node document = YAML::Clone(saved);
+      document["hstream_ui"]["stitching_calibration"]["frame_count"] = count;
+      document["stitching"]["calibration_frame_selection"] = hm::stitching::PlayerFrameSelectionPlanYaml(of);
+      return document;
+    };
+    write(scanned(wrapped));
+    const std::string as_it_was = Listing(game);
+    row(asked({}, solves), "nothing", "the plan of a scan that wrapped, without its retained frames");
+    Expect(Listing(game) == as_it_was, "and the planning left the game as it was");
+    for (const auto* seen : {&plays, &masks})
+      row(asked({}, *seen), "nothing", "a launch that makes no alignment is not asked for its planning");
+    write(scanned(of_a_scan("another-clock")));
+    row(asked({}, solves),
+        refused(kPlan, "Unsupported selected-frame scan clock"),
+        "a plan whose clock the stitcher does not know");
+    // ffmpeg, which reads the stills, is not on PATH.
+    write(scanned(wrapped));
+    setenv("PATH", no_tools.c_str(), 1);
+    row(asked({}, solves),
+        refused(kPlan, "End-relative calibration requires ffmpeg"),
+        "the wrapped scan's plan where ffmpeg is not on PATH");
+    setenv("PATH", tools.c_str(), 1);
+    // The stills' PNG compression level, which the planning reads from the game's own settings.
+    {
+      YAML::Node level = scanned(wrapped);
+      level["stitching"]["calibration_png_compression_level"] = 10;
+      write(level);
+      row(asked({}, solves),
+          refused(kPlan, "stitching.calibration_png_compression_level must be between 0 and 9"),
+          "a PNG compression level of ten");
+    }
+    // A count that is not the plan's: the stitcher's own test, which comes before its planning there too.
+    write(scanned(wrapped, 3));
+    row(asked({}, solves),
+        refused(kPlan, "Selected-frame plan count differs from requested calibration-frame-count"),
+        "the wrapped scan's plan of two pairs and a saved count of three");
+    // The cameras' flips. The planning gives each still its camera's flip, by the prescription that fits the
+    // camera's recording. A plan binds the flips and the chapters in its source context, so each plan here
+    // is one of the game as it is flipped.
+    {
+      const auto planned_for = [&](YAML::Node document) {
+        const auto of_it = hm::stitching::player_frame_source_context(document, anchor);
+        Expect(of_it.ok(), "the flipped game's source context reads: " + Said(of_it.status()));
+        hm::stitching::PlayerFrameSelectionPlan its = wrapped;
+        if (of_it.ok())
+          its.context["source_context"] = *of_it;
+        its.fingerprint = hm::stitching::PlayerFrameSelectionFingerprint(its).value();
+        document["stitching"]["calibration_frame_selection"] = hm::stitching::PlayerFrameSelectionPlanYaml(its);
+        return document;
+      };
+      hm::stitching::StitchInputCameras cameras;
+      for (const char* source : {"left.mp4", "right.mp4"}) {
+        cameras[source].horizontal_fov = 120;
+        cameras[source].vertical_fov = 70;
+      }
+      cameras["left.mp4"].flip.horizontal = true;
+      YAML::Node flipped = scanned(wrapped);
+      flipped["stitching"]["input_cameras"] = hm::stitching::WriteStitchInputCameras(cameras, false);
+      write(planned_for(flipped));
+      row(asked({}, solves), "nothing", "the wrapped scan's plan of a game that flips a camera");
+      // Two prescriptions that fit one camera's recording, each with a flip: the planning's own refusal, which
+      // the library's function says of the game's file, and which the launch is refused in before the claim
+      // (by this question, or where the launch is resolved).
+      hm::stitching::StitchInputCameras one_playlist;
+      one_playlist["left.mp4"] = cameras["left.mp4"];
+      one_playlist["left-2.mp4"] = cameras["left.mp4"];
+      one_playlist["left-2.mp4"].flip.vertical = true;
+      std::ofstream(game / "left-2.mp4") << "a second chapter's bytes";
+      YAML::Node twice = scanned(wrapped);
+      twice["game"]["videos"]["left"].push_back("left-2.mp4");
+      twice["stitching"]["input_cameras"] = hm::stitching::WriteStitchInputCameras(one_playlist, false);
+      const YAML::Node ambiguous = planned_for(twice);
+      static constexpr char kTwoFit[] = "Multiple camera prescriptions match one recording";
+      const auto planned = hm::stitching::EndRelativeCalibrationInputs(game, ambiguous, 2, [] { return false; });
+      Expect(
+          !planned.ok() && planned.status().message() == kTwoFit,
+          "the library's planning of two flipped prescriptions that fit one camera's recording: " +
+              Said(planned.status()));
+      write(ambiguous);
+      const std::string said = asked({}, solves);
+      Expect(
+          said == refused(kPlan, kTwoFit) ||
+              (said.rfind("unresolved: ", 0) == 0 && said.find(kTwoFit) != std::string::npos),
+          "two flipped prescriptions that fit one camera's recording, on a launch that solves: " + said);
+      fs::remove(game / "left-2.mp4");
+    }
+    setenv("PATH", kept_path.c_str(), 1);
+  }
   // A VIEW FRAMED AGAIN asks the plan's retained frames too (ViewEditInputsNotRetained): by the plan the
   // maps' record names, in the library's words for each test of its staging.
   {
@@ -7575,6 +7776,28 @@ void TheMaterializationsLine(const fs::path& configs) {
       Expect(
           asked(Panorama()).find("stitching.control_point_selection") == std::string::npos,
           "the panorama's line that calibrates names it by the table: " + asked(Panorama()));
+    }
+  }
+  // The main window's settings that are no calibration's stand in a table of their own, for the lines that
+  // window writes (unit 30i). A materialization's line is none of them: the tone by its word is a key outside
+  // its table, and the panorama's line that calibrates may name it.
+  {
+    const auto toned = amd::ResolveProgramLaunch(Launch("game", {"video_out.tone.exposure=0.5"}));
+    Expect(toned.ok(), "the game resolves with the tone named: " + toned.status().ToString());
+    if (toned.ok()) {
+      const auto asked = [&](const amd::CalibratingLine& line) {
+        return Said(asking::OfALaunch(*toned, "CalibratingLaunchNotOpened", [&] {
+          return amd::CalibratingLaunchNotOpened(*toned, line, configs, /*calibrates=*/true);
+        }));
+      };
+      Expect(
+          asked(materializes) ==
+              "calibrating: the launch's options or overlay name video_out.tone.exposure, and a launch that "
+              "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+          "a materialization's line that names a setting of the window's table: " + asked(materializes));
+      Expect(
+          asked(Panorama()).find("video_out.tone.exposure") == std::string::npos,
+          "the panorama's line that calibrates names it by the window's table: " + asked(Panorama()));
     }
   }
 
