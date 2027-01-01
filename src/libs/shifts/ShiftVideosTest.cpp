@@ -2189,6 +2189,96 @@ void Refusals() {
       "The export goes on: " + Said(exported.status()));
 }
 
+// What a dry run asks of an export: what the export refuses before it stages a video, without a write.
+void Looks() {
+  const fs::path game = NewGame();
+  SaveList(game, Imported({{10000, 25000}}));
+  const fs::path videos = game / "shifts";
+  const auto source = OpenVideoSource(Request(game));
+  const auto plan = PlanPlayerVideo(*source, kPlayer, Video(), Inclusion::kCertain);
+  expect(source.ok() && plan.ok(), "A game to look at");
+  const std::string tree = Tree(game);
+  const size_t open = OpenDescriptors();
+  const auto look = [&](const VideoExport& how) { return Said(CheckPlayerVideoExport(*source, *plan, how)); };
+
+  // A game that only has a list: neither GAME/shifts nor the work directory is there, and neither is made.
+  same(look(How()), "OK", "a look at a game that only has a list");
+
+  // The free space: the video with its sidecar has to fit.
+  VideoExport tight = How();
+  uint64_t free = 0;
+  tight.free_bytes = [&](int) -> absl::StatusOr<uint64_t> { return free; };
+  const uint64_t needed = plan->splice.bytes + [&] {
+    VideoSidecar with_stamp = plan->sidecar;
+    with_stamp.created_utc = kStamp;
+    return PrintVideoSidecar(with_stamp)->size();
+  }();
+  free = needed;
+  same(look(tight), "OK", "a look at a video that just fits");
+  free = needed - 1;
+  const std::string too_large = "FAILED_PRECONDITION: the video of home:17 is " + std::to_string(needed) +
+      " bytes and " + game.string() + " has " + std::to_string(needed - 1) + " free: nothing is cut";
+  same(look(tight), too_large, "a look at a video a byte larger than the free space");
+  VideoExport silent = How();
+  silent.free_bytes = [](int) -> absl::StatusOr<uint64_t> { return absl::UnknownError("the filesystem does not say"); };
+  same(look(silent), "UNKNOWN: the filesystem does not say", "a look at a filesystem that does not say");
+
+  // The sidecar's rules: a time that is none, and an archive whose name is not UTF-8, which a plan takes from
+  // the archive's file.
+  VideoExport timeless = How();
+  timeless.created_utc = "now";
+  same(
+      look(timeless),
+      "INVALID_ARGUMENT: created_utc must be a time written YYYY-MM-DDTHH:MM:SSZ",
+      "a look without a time for the sidecar");
+  PlayerVideoPlan named = *plan;
+  named.sidecar.archive_name = "game-\xE9-program-3.mp4";
+  const std::string no_text = "INVALID_ARGUMENT: archive.name must be UTF-8";
+  same(Said(CheckPlayerVideoExport(*source, named, How())), no_text, "a look at an archive whose name is not UTF-8");
+  PlayerVideoPlan empty;
+  empty.player = kPlayer;
+  same(
+      Said(CheckPlayerVideoExport(*source, empty, How())),
+      "INVALID_ARGUMENT: the plan of home:17 holds nothing to cut",
+      "a look at an empty plan");
+
+  // GAME/shifts: a link and a file are refused; a directory is taken.
+  const std::string no_directory = "FAILED_PRECONDITION: " + videos.string() +
+      " is a symbolic link or no directory: players' videos are written into a directory of the game itself";
+  const fs::path elsewhere = Scratch();
+  fs::create_directory_symlink(elsewhere, videos);
+  same(look(How()), no_directory, "a look at a shifts that is a symbolic link");
+  fs::remove(videos);
+  Spit(videos, "a file");
+  same(look(How()), no_directory, "a look at a shifts that is a file");
+  fs::remove(videos);
+  fs::create_directory(videos);
+  same(look(How()), "OK", "a look at a shifts that is a directory");
+  fs::remove(videos);
+
+  // A game that is not there.
+  VideoSource gone = *source;
+  gone.game = game / "no-such-game";
+  same(
+      Said(CheckPlayerVideoExport(gone, *plan, How())),
+      "UNKNOWN: cannot open " + gone.game.string() + ": No such file or directory",
+      "a look at a game that is not there");
+
+  // No look wrote anything, into the game or through the link, or left a descriptor open.
+  same(Tree(game), tree, "the game after the looks");
+  expect(fs::is_empty(elsewhere), "Nothing is written through the link");
+  expect(OpenDescriptors() == open, "A look leaves no descriptor open");
+
+  // The export says each of them in the same words and with the same code, before it stages anything.
+  same(Said(ExportPlayerVideo(*source, named, How()).status()), no_text, "the export of that archive");
+  same(Said(ExportPlayerVideo(*source, *plan, tight).status()), too_large, "the export of the video that does not fit");
+  fs::remove(videos); // the export made it before it asked for the free space
+  fs::create_directory_symlink(elsewhere, videos);
+  same(Said(ExportPlayerVideo(*source, *plan, How()).status()), no_directory, "the export into a link");
+  fs::remove(videos);
+  expect(fs::is_empty(game / "_hockeymon" / "shifts" / "work") && fs::is_empty(elsewhere), "Nothing was staged");
+}
+
 void FirstState() {
   const fs::path game = NewGame();
   // A list has to be there, so the state is; what an export adds is the admission's lock and its own.
@@ -2220,6 +2310,7 @@ int main() {
   Exports();
   Stops();
   Refusals();
+  Looks();
   FirstState();
   if (ok)
     std::cout << "shift_videos_test passed\n";

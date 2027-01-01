@@ -295,6 +295,26 @@ std::string RandomSuffix() {
   return suffix;
 }
 
+// What an export refuses of the place a video goes to and of its size, in one wording for the export and for
+// the look that a dry run takes (CheckPlayerVideoExport).
+absl::Status NoDirectoryOfTheGame(const fs::path& videos) {
+  return absl::FailedPreconditionError(
+      videos.string() +
+      " is a symbolic link or no directory: players' videos are written into a directory of "
+      "the game itself");
+}
+absl::Status OnAnotherFilesystem(const fs::path& videos) {
+  return absl::FailedPreconditionError(
+      videos.string() +
+      " is on another filesystem than the game's private state: a video is staged there and "
+      "linked into place");
+}
+absl::Status LargerThanFree(const PlayerKey& player, uint64_t needed, const fs::path& game, uint64_t free_bytes) {
+  return absl::FailedPreconditionError(
+      "the video of " + PlayerName(player) + " is " + std::to_string(needed) + " bytes and " + game.string() + " has " +
+      std::to_string(free_bytes) + " free: nothing is cut");
+}
+
 // A file's bytes and their hash as the game holds them now; an empty hash where the file is not there.
 absl::StatusOr<std::string> HashNow(const fs::path& file, size_t maximum, const std::string& what) {
   const auto bytes = json::ReadFile(file, maximum, what);
@@ -860,6 +880,48 @@ absl::StatusOr<uint64_t> FreeBytes(const std::filesystem::path& game) {
   return FreeBytesOf(directory.fd);
 }
 
+absl::Status CheckPlayerVideoExport(const VideoSource& source, const PlayerVideoPlan& plan, const VideoExport& how) {
+  if (plan.clips.clips.empty())
+    return absl::InvalidArgumentError("the plan of " + PlayerName(plan.player) + " holds nothing to cut");
+  const fs::path& game = source.game;
+  const fs::path videos = game / kVideoDirectory;
+  VideoSidecar sidecar = plan.sidecar;
+  sidecar.created_utc = how.created_utc;
+  const auto sidecar_text = PrintVideoSidecar(sidecar);
+  if (!sidecar_text.ok())
+    return sidecar_text.status();
+
+  const Closing root{::open(game.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)};
+  if (root.fd < 0)
+    return Failure("cannot open " + game.string());
+  // GAME/shifts as it stands. Where it is not there the export makes it in the game's own directory, and that
+  // directory is asked in its place.
+  const Closing directory{::openat(root.fd, kVideoDirectory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)};
+  if (directory.fd < 0 && errno != ENOENT)
+    return NoDirectoryOfTheGame(videos);
+  const int published = directory.fd >= 0 ? directory.fd : root.fd;
+  // Where the export stages: `work/` of the shift directory, or the deepest directory above it that is there,
+  // in which the export makes the rest.
+  struct stat staged_on {
+  }, published_on{};
+  const fs::path shifts = ShiftDirectory(game);
+  if (::stat((shifts / "work").c_str(), &staged_on) != 0 && ::stat(shifts.c_str(), &staged_on) != 0 &&
+      ::stat(shifts.parent_path().c_str(), &staged_on) != 0 && ::fstat(root.fd, &staged_on) != 0)
+    return Failure("cannot look at " + game.string());
+  if (::fstat(published, &published_on) != 0)
+    return Failure("cannot look at " + videos.string());
+  if (staged_on.st_dev != published_on.st_dev)
+    return OnAnotherFilesystem(videos);
+
+  const auto free_bytes = how.free_bytes ? how.free_bytes(published) : FreeBytesOf(published);
+  if (!free_bytes.ok())
+    return free_bytes.status();
+  const uint64_t needed = plan.splice.bytes + sidecar_text->size();
+  if (needed > *free_bytes)
+    return LargerThanFree(plan.player, needed, game, *free_bytes);
+  return absl::OkStatus();
+}
+
 absl::StatusOr<ExportedVideo> ExportPlayerVideo(
     const VideoSource& source,
     const PlayerVideoPlan& plan,
@@ -912,28 +974,20 @@ absl::StatusOr<ExportedVideo> ExportPlayerVideo(
     return Failure("cannot make " + videos.string());
   const Closing directory{::openat(root.fd, kVideoDirectory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)};
   if (directory.fd < 0)
-    return absl::FailedPreconditionError(
-        videos.string() +
-        " is a symbolic link or no directory: players' videos are written into a directory of "
-        "the game itself");
+    return NoDirectoryOfTheGame(videos);
   struct stat staged_on {
   }, published_on{};
   if (::fstat(work.fd, &staged_on) != 0 || ::fstat(directory.fd, &published_on) != 0)
     return Failure("cannot look at " + videos.string());
   if (staged_on.st_dev != published_on.st_dev)
-    return absl::FailedPreconditionError(
-        videos.string() +
-        " is on another filesystem than the game's private state: a video is staged there and "
-        "linked into place");
+    return OnAnotherFilesystem(videos);
 
   const auto free_bytes = how.free_bytes ? how.free_bytes(directory.fd) : FreeBytesOf(directory.fd);
   if (!free_bytes.ok())
     return free_bytes.status();
   const uint64_t needed = plan.splice.bytes + sidecar_text->size();
   if (needed > *free_bytes)
-    return absl::FailedPreconditionError(
-        "the video of " + PlayerName(plan.player) + " is " + std::to_string(needed) + " bytes and " + game.string() +
-        " has " + std::to_string(*free_bytes) + " free: nothing is cut");
+    return LargerThanFree(plan.player, needed, game, *free_bytes);
 
   // The staging directory: export-XXXXXX under work/, on the game's filesystem.
   std::string staging;

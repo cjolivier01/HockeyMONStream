@@ -229,6 +229,16 @@ absl::StatusOr<ExportedVideo> ExportPlayerVideo(
     const PlayerVideoPlan& plan,
     const VideoExport& how);
 
+// What `ExportPlayerVideo` refuses of a plan before it stages the video's first byte, asked without writing
+// anything, in the export's own words and codes: a sidecar that does not keep a sidecar's rules, as an
+// archive's name that is not UTF-8 gives one; a GAME/shifts that is a symbolic link or no directory; one on
+// another filesystem than the game's private state; a video larger than the free space. `how.created_utc` and
+// `how.free_bytes` are read as the export reads them. Where GAME/shifts or the private state is not there yet,
+// the directory the export would make it in is asked. Not asked: the game's owner and the shift lock, which are
+// about writing and make the files they look at; whether the documents changed since the plan was made; what
+// the shift lock refuses of `_hockeymon/shifts` itself.
+absl::Status CheckPlayerVideoExport(const VideoSource& source, const PlayerVideoPlan& plan, const VideoExport& how);
+
 // The free bytes of the filesystem a game is on, where a video is staged and published.
 absl::StatusOr<uint64_t> FreeBytes(const std::filesystem::path& game);
 

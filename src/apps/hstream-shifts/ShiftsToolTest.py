@@ -22,7 +22,8 @@ up; SOMEBODY stands where a sheet holds a person's name.
 
 `video` on games with an archive written by hand and an imported list: a video a player and its sidecar under
 the game's `shifts/`, which the inventory does not list; the game's root gains that directory and no file; a
-second run writes nothing, and neither does `--dry-run`; which shifts a video holds, which archive it is cut
+second run writes nothing, and neither does `--dry-run`, which refuses what the cut refuses before it stages
+a video; which shifts a video holds, which archive it is cut
 from, what a person's statements take out of it, and each exit status the command can give.
 """
 
@@ -335,6 +336,7 @@ def main(tool, maker, baseline, schema):
         video_reports(games, maker)
         video_usage(games, maker)
         video_refusals(games, maker)
+        video_dry_run_refusals(games, maker)
         video_stops(games, maker)
         video_waits(games, maker)
         video_after_the_name(games, maker)
@@ -3117,6 +3119,58 @@ def video_refusals(games, maker):
         assert result.stderr == f"hstream-shifts video: cannot make {game / 'shifts'}: Permission denied\n", result.stderr
     assert sorted(os.listdir(game / "_hockeymon" / "shifts" / "work")) == []
     assert not (game / "shifts").exists()
+
+
+def video_dry_run_refusals(games, maker):
+    """A dry run refuses what the cut refuses before it stages a video, in the cut's words and with its status.
+
+    A `shifts` that is no directory of the game, and an archive whose name is not UTF-8, which a video's sidecar
+    cannot name. The plan of such a video is not printed, and nothing is written.
+    """
+    game = video_game(games, maker)
+    before = tree(game)
+    # GAME/shifts has to be a directory of the game itself: a link elsewhere, or a file.
+    no_directory = (f"hstream-shifts video: {game / 'shifts'} is a symbolic link or no directory: players' videos "
+                    "are written into a directory of the game itself\n")
+    elsewhere = games.root / "dry-videos-elsewhere"
+    elsewhere.mkdir()
+    os.symlink(elsewhere, game / "shifts")
+    result = games.run("video", game, "--player", "home:17")
+    assert (result.returncode, result.stderr) == (REFUSED, no_directory), result
+    result = games.run("video", game, "--player", "home:17", "--dry-run")
+    assert (result.returncode, result.stdout, result.stderr) == (REFUSED, INTRODUCED, no_directory), result
+    (game / "shifts").unlink()
+    (game / "shifts").write_text("a file")
+    result = games.run("video", game, "--player", "home:17", "--dry-run")
+    assert (result.returncode, result.stdout, result.stderr) == (REFUSED, INTRODUCED, no_directory), result
+    (game / "shifts").unlink()
+    assert os.listdir(elsewhere) == [], "nothing is written through the link"
+    # An archive whose name is not UTF-8. A video's sidecar names its archive, and a sidecar is text: the cut
+    # refuses when it makes the sidecar, before anything is staged, and so does the dry run.
+    archive = os.fsencode(game) + b"/game-\xe9-program.mp4"
+    with open(archive, "wb") as copy:
+        copy.write((game / ARCHIVE).read_bytes())
+    with open(archive + b".hstream-archive.json", "w") as sidecar:
+        sidecar.write('{"schema": 1, "start_time_ms": 300000}\n')
+    named = [os.fsencode(games.tool), b"video", os.fsencode(game), b"--player", b"home:17", b"--archive",
+             b"game-\xe9-program.mp4"]
+    statuses = []
+    for words in ((), (b"--dry-run",)):
+        result = subprocess.run([*named, *words], env=games.environment(None), capture_output=True, timeout=60,
+                                stdin=subprocess.DEVNULL)
+        statuses.append((result.returncode, result.stderr.splitlines()[-1:]))
+        assert b"would write" not in result.stdout and b"home:17: wrote" not in result.stdout, (words, result)
+    assert statuses == [(REFUSED, [b"hstream-shifts video: archive.name must be UTF-8"])] * 2, statuses
+    os.unlink(archive)
+    os.unlink(archive + b".hstream-archive.json")
+    assert not (game / "shifts").exists()
+    # The cuts that were refused asked who owns the game, which leaves that look's lock; no dry run did.
+    assert tree(game) == sorted(before + ["_hockeymon/.game-operation.lock"]), tree(game)
+    # A video that is current is no plan to refuse: the cut writes nothing for it, whatever stands in its way.
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    written = tree(game)
+    result = games.run("video", game, "--player", "home:17", "--dry-run")
+    assert result.returncode == DONE and ": current: " in result.stdout and tree(game) == written, result
 
 
 def video_stops(games, maker):

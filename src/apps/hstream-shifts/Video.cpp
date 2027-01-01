@@ -268,6 +268,13 @@ int Video(const std::vector<std::string>& words) {
               shifts::FormatTime(plan->sidecar.clips[i].at_ms) + " of the video, " +
               shifts::ShiftStateName(clip.state) + "\n";
         }
+        // What the cut refuses before it stages the video's first byte is refused here, in the cut's words: a
+        // plan is printed only for a video the cut would go on to write.
+        if (plan->current.empty()) {
+          how.created_utc = NowUtc();
+          if (const absl::Status refused = shifts::CheckPlayerVideoExport(*source, *plan, how); !refused.ok())
+            return finish(Fail(refused));
+        }
         const auto free = shifts::FreeBytes(game);
         if (!free.ok())
           return finish(Fail(free.status()));
