@@ -30,7 +30,8 @@ What `import`, `roster` and `correct` say and leave where the flush of the shift
 after a document has its name and which the shim fails; and that a `roster` or a `correct` that is refused
 leaves a game without private state as it was.
 
-`roster`, `correct` and the views of `list` on the same made-up games: a roster typed, shown and copied; one
+`roster`, `correct` and the views of `list` on the same made-up games: a roster typed, shown and copied, the
+roster that is shown being a result as the text of `list` is; one
 correction of each verb through the list and through a video's sidecar, what `list` then shows, and every word
 undone until `list` prints its first bytes again; the shifts and candidates to review, a review file with its
 candidates, and the videos of the roster's own side; each exit status the commands can give.
@@ -335,6 +336,7 @@ def main(tool, maker, baseline, schema, part):
             video_states(games, maker)
             correction_corners(games, maker)
             roster_corners(games)
+            roster_output(games)
             list_corners(games, maker)
             list_views(games, maker)
             list_checks(games)
@@ -5792,6 +5794,84 @@ def roster_corners(games):
     result = games.run("roster", unsynced, "--set", "home=4,g31", "--own", "home")
     assert (result.returncode, result.stderr) == (DONE, ""), result
     assert result.stdout == "the roster says that already: nothing is written\n", result.stdout
+
+
+def roster_output(games):
+    """What `roster GAME` shows is its result: it ends well when all of it is written, and it is stopped as `list`
+    is. A command that changes the roster says its lines for whoever reads them, and goes on where nobody does."""
+    game = games.new()
+    path = game / "_hockeymon" / "shifts" / "roster.json"
+    assert games.run("roster", game, "--set", "home=4,17,g31", "--own", "home").returncode == DONE
+    shown = b"roster revision 1, own side home\nhome: 4,17,g31\naway:\n"
+    stopped = "hstream-shifts roster: stopped before the roster was printed to its end\n"
+
+    def not_written(code):
+        return f"hstream-shifts roster: cannot write the roster to the standard output: {os.strerror(code)}\n"
+
+    def run(*words, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.run([str(games.tool), "roster", str(game), *words], env=games.environment(None),
+                              stderr=subprocess.PIPE, timeout=60, **options)
+
+    for words in ((), ("--show",)):
+        whole = run(*words, stdout=subprocess.PIPE)
+        assert (whole.returncode, whole.stdout, whole.stderr) == (DONE, shown, b""), (words, whole)
+        # An output that takes nothing, as a full disk: the roster is not shown, which is said, and the
+        # command fails.
+        with open("/dev/full", "wb") as full:
+            result = run(*words, stdout=full)
+        assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.ENOSPC)), (words, result)
+    # A reader that is gone: the tool takes no signal for it, and says what the write said.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    result = run(stdout=write_end)
+    os.close(write_end)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.EPIPE)), result
+    # The end of a followed input is a stop, and so is a line `q` on it: both are seen before anything is
+    # printed. A line that is no command, with the input still open, stops nothing.
+    result = run("--follow-stdin", stdout=subprocess.PIPE)
+    assert (result.returncode, result.stdout, result.stderr.decode()) == (STOPPED, b"", stopped), result
+    for line, status, printed, said in ((b"q\n", STOPPED, b"", stopped), (b"quit\r\n", STOPPED, b"", stopped),
+                                        (b"x\nqq\n", DONE, shown, "")):
+        read_end, write_end = os.pipe()
+        os.write(write_end, line)
+        result = run("--follow-stdin", stdin=read_end, stdout=subprocess.PIPE)
+        os.close(read_end)
+        os.close(write_end)
+        assert (result.returncode, result.stdout, result.stderr.decode()) == (status, printed, said), (line, result)
+    # A line `q` while the output waits, where no signal wakes the tool: it looks for a stop while it waits,
+    # and the pipe has none of its text.
+    read_end, write_end = full_pipe()
+    input_read, input_write = os.pipe()
+    process = subprocess.Popen([str(games.tool), "roster", str(game), "--follow-stdin"], env=games.environment(None),
+                               stdin=input_read, stdout=write_end, stderr=subprocess.PIPE)
+    os.close(write_end)
+    os.close(input_read)
+    wait_until(lambda: handles(process.pid, signal.SIGTERM) and sleeps(process.pid), "roster to wait for its output")
+    os.write(input_write, b"q\n")
+    try:
+        status = process.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise AssertionError("a roster that was asked to stop did not end") from None
+    assert (status, process.stderr.read().decode()) == (STOPPED, stopped)
+    process.stderr.close()
+    os.close(input_write)
+    held = b""
+    while piece := os.read(read_end, 1 << 16):
+        held += piece
+    os.close(read_end)
+    assert held.strip(b"x") == b"", held[-400:]
+    # A command that changes the roster goes on where nobody takes its lines: the roster is saved, with the
+    # side that was typed, and the command ends well. So does one that finds nothing to change.
+    for expected in (2, 2):
+        with open("/dev/full", "wb") as full:
+            result = run("--set", "away=9", "--show", stdout=full)
+        assert (result.returncode, result.stderr) == (DONE, b""), result
+        document = json.loads(path.read_text())
+        assert document["revision"] == expected and [player["number"] for player in
+                                                     document["teams"]["away"]["players"]] == ["9"], document
 
 
 def list_corners(games, maker):
