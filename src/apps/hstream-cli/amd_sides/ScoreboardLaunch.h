@@ -20,9 +20,26 @@
 //   `HM_SCOREBOARD_ALLOW_REMOTE` and `HM_SCOREBOARD_PUBLIC_HOST`), in the selector's sentences.
 // Everything else of a selection is played: an attended launch opens the page; with nobody to ask and no
 // layout the cropper saves the four zeros that switch the scoreboard off (`HM_NO_SCOREBOARD=1`) or asks
-// nobody and saves nothing (a detached run). One page is not played yet and stays refused by name: the page
-// behind a calibration where the launch writes an archive or shows a preview. Behind a calibration the
-// page is played into the sink that discards.
+// nobody and saves nothing (a detached run). The page behind a calibration is played into the sink that
+// discards, under a preview and under a preview beside an archive: where the calibration is
+// made in passes of their own the page is the playing graph's, and where the line's own graph calibrates
+// the application makes that graph again and the page is the cropper's of the graph that replaces it, or,
+// from the recording's beginning and not paced, keeps it, and that graph's own cropper asks. Two
+// pages stay refused by name, because no launch has played either: the page behind a calibration of a
+// launch that writes archives alone (an archive's sink waits for no picture since unit 26d, which was what
+// stood in that page's way); and, where the launch writes an archive or shows a preview, the page behind a
+// turn of the saved output (unit 30c).
+//
+// One state the start-up does not read as the application does: a game under a saved owner whose settings
+// name a stitched output and corners and whose six mapping files are gone, launched with a rink mask of the
+// first frame. The start-up sees a solve, which retires the corners, and reads the launch as one that asks
+// at its first picture. The application's configurator retires nothing in the document it has loaded there:
+// it cleans for no forcing word and no pending owner, the launch does not turn, and its canvas check asks
+// for the maps again only where a mapping file is left. So the cropper of the line's own graph, and of the
+// graph made again, is handed the game's corners, asks nobody and draws the board at corners of the output
+// the launch leaves, until the solve's publication writes the null. By reading, and a row holds the
+// start-up's side of it; no launch has played it. Behind passes the layers are read again and the page
+// comes.
 //
 // The cropper's and the selector's tests are written here a second time. The selector's stand, each once,
 // in ScoreboardSelector.cpp: kSelectorFirstPictureStatements names them, and amd_scoreboard_launch_test
@@ -37,9 +54,12 @@
 // The picture a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`): with the
 // variable the application pauses its pipeline at a pause of the process and keeps the board of the frame
 // its preview presents. A launch is opened with it where its value is an absolute path of a directory, on a
-// line the start-up sees play; a launch it sees calibrate or turn the saved output keeps the refusal, and
-// so does any other value, though the application takes one that does not begin with `/` for no request at
-// all.
+// line the start-up sees play and on one it sees calibrate (the desktop sets the variable for
+// every native launch, a new game's among them). A launch that turns the saved output keeps the refusal,
+// Program's line, which makes its mask again, as the panorama's, which makes none: no launch has played a
+// turn with the variable. So does a launch that frames a saved alignment again (unit 30g), which no launch
+// has played with the variable either, and any other value, though the application takes one that does not
+// begin with `/` for no request at all.
 //
 // The directory the readings' timeline is written to is the configurator's to resolve once the game is
 // claimed, for a launch that reads a board and for one the editor may give a layout: it is asked here first,
@@ -78,6 +98,39 @@ absl::StatusOr<ScoreboardUse> ReadScoreboardUse(const ProgramLaunch& launch);
 // (PlayCropperPriv::LoadScoreboardPerspectiveFromConfig): `rink.scoreboard.perspective_polygon` a sequence
 // of four, the four zeros among them.
 bool GameHoldsCorners(const ProgramLaunch& launch);
+
+// The corners a launch's own layer names, for a launch that makes a new stitched output: the key that names
+// them, the cropper's own or the canonical one, where the line's options or overlay name four points that
+// are not all nought; nothing where they name none. A new alignment, a turn of the saved output and a view
+// framed again write the game's own file: the canonical key null and the cropper's key gone. The
+// configurator hands a cropper the corners of the highest layer that names them
+// (Configurator::apply_scoreboard_perspective): the cropper's own key where its layer is at least the
+// canonical key's, else the canonical key's four points. The game's null stands over everything the
+// account's settings name, under either key, and not over the launch's own layer: its overlay, since a
+// comma ends an option's value. Such corners are of no stitched output the launch makes, and what the
+// application does with them goes by the graph the calibration is made in. Behind passes of their own the
+// graph that plays is configured from the layers read again (PipelineApplication::replace_stage_contexts):
+// its cropper is handed the line's corners, nobody is asked, and the board is drawn at them. Where the
+// graph the line asks for calibrates, a new game's cropper has them from the start; and where the
+// configurator itself retires the game's corners for that graph (a forced launch, a stale game, another
+// rotation than the saved mask's), it takes both keys out of the document it has loaded, the line's among
+// them (remove_rotation_dependent_rink_cache_keys), and that launch's cropper asks. The start-up tells
+// none of those apart: a launch that makes a new output names no corners of its own. The reading goes by
+// the layer that names the key: the points are not compared with the game's, and the game's own four, named
+// again by the launch's overlay, are the line's. The cropper's key holds the corners as text, eight numbers
+// between commas (scoreboard/ScoreboardPolygon.h); the canonical key holds four pairs.
+std::optional<std::string> CornersTheLaunchNames(const ProgramLaunch& launch);
+
+// The words of the refusal for such corners, one wording for whatever makes the new output: `leaves` names
+// it as what leaves the output ("a new alignment", "a turn", "a view edit"), `key` is the key that names the
+// corners, `retiring` what retires the game's own ("the new alignment"), and `why` what the start-up saw of
+// it, where it says.
+std::string DrawnAtCornersOfTheOutputLeft(
+    const std::string& leaves,
+    const std::string& key,
+    const std::string& retiring,
+    const std::string& game,
+    const std::string& why = {});
 
 // What the application's configurator reads of the camera's settings on every line, whatever the launch
 // does with a board (Configurator::apply_scoreboard_perspective, for every pipeline that has the cropper's
@@ -177,12 +230,15 @@ std::optional<std::string> FirstPictureEndsTheLaunch(
 std::optional<std::string> ReadLayoutFrameVariable();
 
 // Why a launch with the layout's variable is not opened, as the words of a refusal; nothing where the
-// variable is not set, and nothing where its value is an absolute path of a directory on a launch the
-// start-up sees play. `calibrates`: the start-up sees the launch calibrate. `turns`: it sees the launch
-// turn the saved output (unit 30c), which a launch that makes no mask does without calibrating; no launch
-// has played either with the variable.
+// variable is not set, and nothing where its value is an absolute path of a directory. `turns`: the start-up
+// sees the launch turn the saved output (unit 30c), whether Program's line then makes the mask again for the
+// turned output or the panorama's line plays it without one: no launch has played a turn with the variable,
+// and it is refused. `reframes`: the start-up sees the launch frame a saved alignment again (unit 30g): no
+// launch has played a view edit with the variable either, and it is refused in a sentence of its own.
 std::optional<std::string> LayoutFrameNotKept(
-    const std::optional<std::string>& variable, bool calibrates, bool turns = false);
+    const std::optional<std::string>& variable,
+    bool turns,
+    bool reframes = false);
 
 // Why the directory a launch's readings' timeline is written to does not resolve, as the words of a
 // refusal; nothing where it resolves and where the launch keeps none. The configurator resolves it once the
@@ -209,23 +265,36 @@ struct ScoreboardLine {
   bool calibration_only = false;
   // The start-up sees the launch calibrate.
   bool calibrates = false;
-  // The start-up sees the launch make its alignment or turn the saved output (unit 30c): the corners the
-  // game has saved are retired with the output they were chosen on, and the launch is asked as one without
-  // them.
+  // The start-up sees the launch make its alignment, frame it again (unit 30g) or turn the saved output
+  // (unit 30c): the corners the game has saved are retired with the output they were chosen on, and the
+  // launch is asked as one without them.
   bool retires_corners = false;
-  // The launch writes an archive or shows a preview.
-  bool outputs = false;
+  // The launch writes archives and shows no preview.
+  bool archives_alone = false;
+  // The start-up sees the launch turn the saved output (unit 30c), and the launch writes an archive or shows
+  // a preview.
+  bool turns_under_outputs = false;
+  // The start-up sees the launch turn the saved output (unit 30c), whatever else it does: Program's line,
+  // which makes the mask again for the turned output, and the panorama's, which makes none.
+  bool turns = false;
+  // The start-up sees the launch frame a saved alignment again (unit 30g), on either line.
+  bool reframes = false;
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
 // refusal; nothing where it is. Program's line, in this order: the board's own camera ("what the one
 // application does not play yet: a scoreboard from its own camera (rink.scoreboard.camera.enabled)"); what
 // the launcher's resolvers refuse of the scoreboard's settings, in the launcher's words ("a Program launch
-// the AMD launcher refuses: ..."); a launch that would end at its first picture; the selector's page behind
-// a calibration where the launch writes an archive or shows a preview ("selecting the scoreboard's corners
-// behind a calibration, with an archive or a preview on the launch: ..."), which no launch of the one
-// application has played: behind a calibration the page is played into the sink that discards; the
-// layout's variable; and
+// the AMD launcher refuses: ..."); corners the launch's own layer names on a launch that makes its alignment
+// or turns the saved output ("drawing a scoreboard at corners of the output a new alignment leaves: ...",
+// "... a turn leaves: ..."), which nothing holds to the output the launch makes
+// (CornersTheLaunchNames); a launch that would end at its first picture; the selector's page behind
+// a turn of the saved output where the launch writes an archive or shows a preview ("selecting the
+// scoreboard's corners behind a turn of the saved output, with an archive or a preview on the launch: ..."),
+// which no launch has played; the selector's page behind
+// a calibration where the launch writes archives alone ("selecting the scoreboard's corners behind a
+// calibration, into archives alone: ..."), which no launch has played either: behind a calibration
+// the page is played into the sink that discards and under a preview; the layout's variable; and
 // the timeline's directory. The panorama's line has no cropper, draws no board and opens no selector, and
 // the configurator reads its reading settings all the same: reading settings that do not resolve ("a launch
 // the application refuses once the game is claimed: ..."), the layout's variable, and the timeline's

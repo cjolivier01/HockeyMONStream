@@ -848,15 +848,13 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     corners' page behind a calibration): a view framed again is a new stitched output, the commit of its
 //     passes retires the corners the game has saved, the four zeros that switch a board off among them, and
 //     the launch's cropper would ask for them at its first picture. Unit 30d plays that behind a new
-//     alignment; behind a view edit no launch has. Asked last, behind the replay's question. So the board
-//     behind a view edit is one that the cropper's own switch turns off (`show-scoreboard`), with no reading
-//     layout in use;
-//   - a scoreboard at corners the edit does not retire (no part's): four points, not all nought, that the
-//     launch's own layer names (its overlay: a comma ends an option's value). The commit writes none into
-//     the game's own file, which stands over the account's settings and under the line's. The configurator
-//     hands the line's to the cropper in every graph, and they are of the output the launch leaves: nothing
-//     holds them to the one it makes. The calibration's closed table refuses the same line behind this, by
-//     the key's name (CalibrationNamesOutsideItsTable), the board drawn or not: this says what is wrong;
+//     alignment; behind a view edit no launch has. So the board behind a view edit is one that the
+//     cropper's own switch turns off (`show-scoreboard`), with no reading layout in use. Where the launch's
+//     own layer names corners (its overlay: a comma ends an option's value), which are not the game's and
+//     would be drawn at on the view the launch leaves, the refusal is that unit's for such corners, in its
+//     wording for a view edit ("drawing a scoreboard at corners of the output a view edit leaves: ..."),
+//     and is final: the calibration's closed table refuses the same line behind it, by the key's name
+//     (CalibrationNamesOutsideItsTable), the board drawn or not. Asked last, behind the replay's question;
 //   - saved maps that do not fit the launch's limits on a launch that makes its alignment again for another
 //     reason than a forced line's word: a pending calibration, a missing file, and a launch one of whose
 //     choices of the solve is not the layers' own, for which the configurator stages no view edit and the

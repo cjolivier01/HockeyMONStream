@@ -1372,75 +1372,6 @@ std::optional<std::string> ViewEditInputsNotRetained(const ProgramLaunch& launch
   return std::nullopt;
 }
 
-namespace {
-// The corners a launch's own layer gives its cropper behind a view edit: the key that names them, the
-// cropper's own or the canonical one, where the line's options or overlay name four points that are not all
-// nought; nothing where they name none. A view edit's commit writes the game's own file: the canonical key
-// null and the cropper's key gone (hm::stitching::reframe_stitching). The configurator then hands a cropper
-// the corners of the highest layer that names them (Configurator::apply_scoreboard_perspective): the
-// cropper's own key where its layer is at least the canonical key's, else the canonical key's four points.
-// The game's null stands over everything the account's settings name, under either key, so a cropper is
-// handed corners behind a view edit only where the launch's own layer names them: its overlay, since a
-// comma ends an option's value. The cropper's key holds the corners as text, eight numbers between commas
-// (scoreboard/ScoreboardPolygon.h); the canonical key holds four pairs.
-std::optional<std::string> CornersOfTheLine(const ProgramLaunch& launch) {
-  using Corners = std::vector<double>;
-  const auto as_text = [](const std::optional<YAML::Node>& node) -> std::optional<Corners> {
-    if (!node || !node->IsScalar())
-      return std::nullopt;
-    Corners corners;
-    const std::string text = node->Scalar();
-    for (size_t begin = 0; begin <= text.size();) {
-      const size_t end = std::min(text.find(',', begin), text.size());
-      const std::string number = text.substr(begin, end - begin);
-      char* rest = nullptr;
-      const double value = std::strtod(number.c_str(), &rest);
-      if (rest == number.c_str() || *rest != '\0')
-        return std::nullopt;
-      corners.push_back(value);
-      begin = end + 1;
-    }
-    return corners.size() == 8 ? std::optional<Corners>(corners) : std::nullopt;
-  };
-  const auto as_pairs = [](const std::optional<YAML::Node>& node) -> std::optional<Corners> {
-    if (!node || !node->IsSequence() || node->size() != 4)
-      return std::nullopt;
-    Corners corners;
-    for (const YAML::Node& point : *node) {
-      if (!point.IsSequence() || point.size() != 2)
-        return std::nullopt;
-      for (const YAML::Node& number : point)
-        corners.push_back(number.as<double>());
-    }
-    return corners;
-  };
-  const auto drawn_at = [](const std::optional<Corners>& corners) {
-    return corners && !std::all_of(corners->begin(), corners->end(), [](double number) { return number == 0.0; });
-  };
-  // The rank of the launch's own layer, which its options and its overlay share (hm::config::LeafRanks).
-  constexpr int kLaunchRank = 3;
-  const auto of_the_line = [&](const char* path) {
-    const auto found = launch.configuration.ranks.find(path);
-    return found != launch.configuration.ranks.end() && found->second >= kLaunchRank;
-  };
-  try {
-    static constexpr char kCroppers[] = "pipeline.hmplaycropper.scoreboard-perspective-polygon";
-    static constexpr char kCanonical[] = "rink.scoreboard.perspective_polygon";
-    // The cropper's own key of the launch's rank stands, whatever it holds, over a canonical key of any rank.
-    if (of_the_line(kCroppers)) {
-      if (drawn_at(as_text(get_node(launch.configuration.values, kCroppers))))
-        return std::string(kCroppers);
-      return std::nullopt;
-    }
-    if (of_the_line(kCanonical) && drawn_at(as_pairs(get_node(launch.configuration.values, kCanonical))))
-      return std::string(kCanonical);
-  } catch (const std::exception&) {
-    // Corners that do not read are the scoreboard's own questions' to refuse.
-  }
-  return std::nullopt;
-}
-} // namespace
-
 std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
@@ -1665,22 +1596,20 @@ std::optional<std::string> CalibrationOfALaterPart(
     // resolver refuses, are that unit's to refuse, in its words, of the same launch without its corners.
     //
     // Such a board may have corners the edit does not retire: four points, not all nought, that the
-    // launch's own layer names, which stands over the game's file (CornersOfTheLine). The configurator hands
-    // them to the cropper in every graph it makes, and they are of the stitched output the launch leaves:
-    // nothing holds them to the one it makes. Refused in a sentence of its own, which says what is wrong
-    // with them: the calibration's closed table refuses the same line behind this question, by the key's
-    // name alone, the board drawn or not (CalibrationNamesOutsideItsTable: the corners' keys are no line of
-    // the table). Corners of the account's settings are under the game's file, where the commit writes none:
-    // such a board is asked for like the game's own. A board that the cropper's own switch turns off, with
-    // no reading layout in use, is drawn nowhere, and this question says nothing of it.
+    // launch's own layer names, which stands over the game's file (unit 30d's CornersTheLaunchNames). The
+    // configurator hands them to the cropper in every graph it makes, and they are of the stitched output
+    // the launch leaves: nothing holds them to the one it makes. Refused in that unit's wording for a view
+    // edit, which says what is wrong with them: the calibration's closed table refuses the same line behind
+    // this question, by the key's name alone, the board drawn or not (CalibrationNamesOutsideItsTable: the
+    // corners' keys are no line of the table). Corners of the account's settings are under the game's file,
+    // where the commit writes none: such a board is asked for like the game's own. A board that the
+    // cropper's own switch turns off, with no reading layout in use, is drawn nowhere, and this question
+    // says nothing of it.
     if (seen.reframes && !line.calibration_only) {
       const auto use = ReadScoreboardUseWithoutCorners(launch);
       if (use.ok() && !use->camera && use->unselected) {
-        if (const auto own = CornersOfTheLine(launch))
-          return "drawing a scoreboard at corners of the output a view edit leaves: the launch's options or "
-                 "overlay name them (" +
-              *own + "); the view framed again retires the corners of " + name + "'s own file (" + seen.why +
-              ") and leaves the line's, and nothing holds those to the stitched output the launch makes";
+        if (const auto key = CornersTheLaunchNames(launch))
+          return DrawnAtCornersOfTheOutputLeft("a view edit", *key, "the view framed again", name, seen.why);
         return "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a "
                "scoreboard, and Program of " +
             name + " would find no corners for it at its first picture once its view is framed again (" + seen.why +
