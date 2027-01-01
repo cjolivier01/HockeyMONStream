@@ -141,8 +141,19 @@ class PipelineApplication {
   void perf_cb(gpointer context, NvDsAppPerfStruct* str);
   void record_timed_run_progress(uint64_t processed_ns);
   // Starts over the minute a timed run's no-progress watchdog gives, where the watchdog is armed: time in which
-  // the run could not have played is none of that minute.
+  // the run could not have played is none of that minute. It takes the timing's lock and no other, so a thread
+  // that is not the loop's may call it: the thread of the application's own windows does, for its key R.
   void refresh_timed_run_watchdog();
+  // The operator's pause and resume of the stage's pipelines by a key, and the one place that notes such a
+  // pause for the no-progress watchdog. Two handlers call them: the keys p and r of the application's input,
+  // on the loop's thread, and the keys P and R of a window the application made, on the thread its preview
+  // has for that window's events, which is handed the two (ApplicationPreview.h). The pause is noted only
+  // where a pipeline answered by pausing; the resume forgets it, whatever the pipelines make of the key, and
+  // starts the minute over. Neither takes a lock of its own: the two handlers are not serialized against
+  // each other, as they were not when each paused and resumed the pipelines itself. A note that their
+  // meeting, or anything else, leaves over pipelines that play holds nothing: the loop's look forgets it.
+  void pause_by_key();
+  void resume_by_key();
   void request_timed_run_stop();
   // Bound a playback graph's cameras to the pairs its run holds, where the graph plays from its first pair.
   void bound_playback_frames(HmApp* app);
@@ -459,8 +470,11 @@ class PipelineApplication {
   uint64_t process_pause_generation_{0};
   std::vector<std::weak_ptr<HmApp>> process_clock_paused_;
   bool process_pause_active_{false};
-  // The operator paused a pipeline of the stage with the key p and has not pressed r since.
-  bool key_pause_active_{false};
+  // The operator paused a pipeline of the stage with a key and has not resumed it with one since
+  // (pause_by_key, resume_by_key). The loop's look reads it on the loop's thread, trusts it only while a
+  // pipeline of the stage does not play and forgets it otherwise; the thread of the application's own
+  // windows writes it for its keys.
+  std::atomic<bool> key_pause_active_{false};
   std::unique_ptr<hm::TerminalProgressUi> progress_ui_;
   std::mutex playback_timing_mu_;
   std::chrono::steady_clock::time_point timed_run_last_progress_wall_;

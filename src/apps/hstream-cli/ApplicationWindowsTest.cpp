@@ -10,12 +10,15 @@
 //
 // What is held: that a display is opened where a render sink takes a window; the window a context gets, made
 // or the launch's own; the event thread's start with the first window made, its end with the stage, and that
-// the stage's end waits for it; what P, R and Q do, with a seek that forbids a pause, and that another key
-// does nothing, nor one that is pending behind Q; a click on each tile, on no tile, the other button and the
-// middle one, and with two windows of tiles that a click is its own window's context's; the window manager's
-// request to close and Q, each with a scan of players under way and with none; the message that ends the
-// thread alone, and one of another type; events that arrive while the graph is being replaced; and that the
-// stage's end destroys the windows it made, and no other.
+// the stage's end waits for it; that P and R ask the application's pause and resume by a key, once each, and
+// pause and resume no pipeline themselves (the application notes an operator's pause there, which its timed
+// run's no-progress watchdog does not count: application_preview_calls_test holds that half), with a seek
+// that forbids a pause; what Q does; that another key does nothing, nor one that is pending behind Q; a click
+// on each tile, on no tile, the other button and the middle one, and with two windows of tiles that a click
+// is its own window's context's; the window manager's request to close and Q, each with a scan of players
+// under way and with none; the message that ends the thread alone, and one of another type; events that
+// arrive while the graph is being replaced; and that the stage's end destroys the windows it made, and no
+// other.
 //
 // Manual: it needs Xvfb on the host and fails without. Its server listens on the abstract socket alone where
 // the X socket directory cannot be written (a container that has the host's, read-only). HSTREAM_TEST_DISPLAY
@@ -214,7 +217,22 @@ struct Owner {
   std::atomic<bool> pipeline_recreation_active{false};
   std::mutex pipeline_access_mu;
   std::atomic<bool> runtime_seek_blocks_pause{false};
+  // The application's pause and resume by a key, which the side asks for the keys P and R of a window: the
+  // test's own, counted, which pause and resume every pipeline of the stage. With `keys_act` off they do
+  // nothing, which shows whether the side pauses or resumes a pipeline itself.
+  std::atomic<int> paused_by_key{0};
+  std::atomic<int> resumed_by_key{0};
+  std::atomic<bool> keys_act{true};
   std::unique_ptr<hm::application::Preview> preview;
+
+  void by_key(gboolean (*change)(AppCtx*)) {
+    const auto stage = stage_app_contexts.find(current_stage);
+    if (!keys_act || stage == stage_app_contexts.end())
+      return;
+    for (const auto& context : stage->second)
+      if (context)
+        change(context.get());
+  }
 
   Owner() {
     preview = hm::application::MakePreview({
@@ -245,6 +263,16 @@ struct Owner {
         .manages_its_own_window = manages_its_own_window,
         .report_last_render_sample = report_last_render_sample,
         .select_video_converter_for_element_creation = select_video_converter_for_element_creation,
+        .pause_by_key =
+            [this] {
+              ++paused_by_key;
+              by_key(pause_pipeline);
+            },
+        .resume_by_key =
+            [this] {
+              ++resumed_by_key;
+              by_key(resume_pipeline);
+            },
     });
   }
 };
@@ -732,13 +760,20 @@ void one_window_and_its_keys(const fs::path& games) {
       name + ": the first window made starts one thread, the event thread: " + std::to_string(threads() - at_first));
   const int event_thread = started_since(before);
 
-  // R resumes every pipeline of the stage, P pauses them.
+  // R and P are the application's resume and pause by a key: the side asks for each once a key, and the
+  // application's, which are the test's here, resume and pause every pipeline of the stage.
   gst_element_set_state(stage->pipeline, GST_STATE_PAUSED);
   send_key(window, XK_R, true);
   expect(until([&] { return state_of(stage->pipeline) == GST_STATE_PLAYING; }), name + ": R resumes the pipeline");
+  expect(
+      owner.resumed_by_key == 1 && owner.paused_by_key == 0,
+      name + ": R asks the application's resume by a key, once, and no pause");
   expect(!owner.quit, name + ": R ends nothing");
   send_key(window, XK_P, true);
   expect(until([&] { return state_of(stage->pipeline) == GST_STATE_PAUSED; }), name + ": P pauses the pipeline");
+  expect(
+      owner.paused_by_key == 1 && owner.resumed_by_key == 1,
+      name + ": P asks the application's pause by a key, once, and no resume");
   expect(!owner.quit, name + ": P ends nothing");
   // A key that is none of the three does nothing; R, sent after it, shows that it was taken.
   send_key(window, XK_A, true);
@@ -746,7 +781,25 @@ void one_window_and_its_keys(const fs::path& games) {
   expect(
       until([&] { return state_of(stage->pipeline) == GST_STATE_PLAYING; }),
       name + ": R resumes the pipeline after another key");
+  expect(
+      owner.resumed_by_key == 2 && owner.paused_by_key == 1,
+      name + ": a key that is none of the three asks the application for neither");
   expect(!owner.quit, name + ": a key that is none of the three ends nothing");
+  // The side pauses and resumes no pipeline itself: with an application whose two functions do nothing, P
+  // leaves a pipeline that plays playing and R leaves a paused one paused. Each key is still asked of it.
+  owner.keys_act = false;
+  send_key(window, XK_P, true);
+  expect(until([&] { return owner.paused_by_key == 2; }), name + ": P asks the application whose pause does nothing");
+  expect(
+      state_of(stage->pipeline) == GST_STATE_PLAYING,
+      name + ": the side pauses no pipeline itself: the pipeline still plays");
+  gst_element_set_state(stage->pipeline, GST_STATE_PAUSED);
+  send_key(window, XK_R, true);
+  expect(until([&] { return owner.resumed_by_key == 3; }), name + ": R asks the application whose resume does nothing");
+  expect(
+      state_of(stage->pipeline) == GST_STATE_PAUSED,
+      name + ": the side resumes no pipeline itself: the pipeline still stands paused");
+  owner.keys_act = true;
   // While a seek forbids it, P does nothing; the key after it shows that P was taken.
   gst_element_set_state(stage->pipeline, GST_STATE_PLAYING);
   owner.runtime_seek_blocks_pause = true;
@@ -757,6 +810,7 @@ void one_window_and_its_keys(const fs::path& games) {
   expect(ended == "side", name + ": Q quits the application's main loop: the loop was ended by " + ended);
   expect(owner.quit == TRUE, name + ": Q asks the application to end");
   expect(state_of(stage->pipeline) == GST_STATE_PLAYING, name + ": P does nothing while a seek forbids a pause");
+  expect(owner.paused_by_key == 2, name + ": and does not ask the application to pause while a seek forbids it");
   expect(owner.player_scan_interrupted == 0, name + ": without a scan of players Q interrupts none");
   owner.runtime_seek_blocks_pause = false;
 
@@ -1196,8 +1250,8 @@ void a_key_behind_the_one_that_ends(const fs::path& games) {
   expect(until([&] { return owner.quit == TRUE; }), name + ": Q asks the application to end");
   g_usleep(300000);
   expect(
-      state_of(stage->pipeline) == GST_STATE_PLAYING,
-      name + ": P, pending behind Q, is not handled: the pipeline still plays");
+      state_of(stage->pipeline) == GST_STATE_PLAYING && owner.paused_by_key == 0,
+      name + ": P, pending behind Q, is not handled: the application is not asked and the pipeline still plays");
   owner.quit = TRUE;
   owner.preview->EndWindows(7, owned);
   expect(until([&] { return !on_root(window); }), name + ": the window is destroyed");

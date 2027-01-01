@@ -36,6 +36,10 @@
 // PipelineApp.cpp's and stand for them here. The display, the event thread and the lock the two share
 // are this object's: they were members of the application object and nothing else used them.
 // docs/gpu-backend-one-application-plan.md, unit 17.
+//
+// Two statements of the event thread have changed since: its keys P and R ask the application's pause and
+// resume by a key, which this side is handed, where they paused and resumed each pipeline themselves. The
+// application notes an operator's pause there for its timed run's no-progress watchdog.
 
 #include "ApplicationPreview.h"
 
@@ -144,6 +148,8 @@ class DeepStreamPreview final : public hm::application::Preview {
   bool (*manages_its_own_window)(GstElement* sink);
   void (*report_last_render_sample)(GstElement* sink);
   absl::Status (*select_video_converter_for_element_creation)(const NvDsConfig& config, const char* context);
+  std::function<void()> pause_by_key;
+  std::function<void()> resume_by_key;
 
   // The windows' own: the display, the thread that takes their events and the lock the two share.
   Display* display_ ABSL_GUARDED_BY(disp_lock_){nullptr};
@@ -183,7 +189,9 @@ DeepStreamPreview::DeepStreamPreview(const hm::application::PreviewApplication& 
       low_gpu_memory_profile(application.low_gpu_memory_profile),
       manages_its_own_window(application.manages_its_own_window),
       report_last_render_sample(application.report_last_render_sample),
-      select_video_converter_for_element_creation(application.select_video_converter_for_element_creation) {
+      select_video_converter_for_element_creation(application.select_video_converter_for_element_creation),
+      pause_by_key(application.pause_by_key),
+      resume_by_key(application.resume_by_key) {
   instance_ = this;
 }
 
@@ -1082,22 +1090,19 @@ gpointer DeepStreamPreview::nvds_x_event_thread() {
         case KeyRelease:
         case KeyPress: {
           KeySym p, r, q;
-          guint i;
           p = XKeysymToKeycode(display_, XK_P);
           r = XKeysymToKeycode(display_, XK_R);
           q = XKeysymToKeycode(display_, XK_Q);
+          // P and R are the application's pause and resume by a key: it pauses and resumes the stage's
+          // pipelines and notes the operator's pause, as for the keys of its input.
           if (e.xkey.keycode == p) {
             if (runtime_seek_blocks_pause_.load(std::memory_order_acquire))
               break;
-            for (i = 0; i < app_ctx.size(); i++)
-              if (app_ctx[i])
-                pause_pipeline(app_ctx[i].get());
+            pause_by_key();
             break;
           }
           if (e.xkey.keycode == r) {
-            for (i = 0; i < app_ctx.size(); i++)
-              if (app_ctx[i])
-                resume_pipeline(app_ctx[i].get());
+            resume_by_key();
             break;
           }
           if (e.xkey.keycode == q) {

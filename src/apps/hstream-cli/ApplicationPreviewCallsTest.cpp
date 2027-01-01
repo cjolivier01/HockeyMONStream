@@ -10,6 +10,11 @@
 // definition here is the program's own and comes first, as in backend_identity_main_loop_test. The first
 // check is that it was the one asked.
 //
+// Two of the things it hands over are its own pause and resume of the stage's pipelines by a key, for the
+// keys of a window a side makes (NVIDIA's takes P and R there, on a thread of its own). The test calls them
+// as that thread does and holds that such a pause is an operator's to the application's no-progress watchdog,
+// as a pause by a key of the application's input is.
+//
 // createMainLoop also asks the backend whether its device is integrated (BackendIdentity.h). NVIDIA's answer
 // asks CUDA, and CUDA looks for the device's files and runs the driver's helper even where it is told to use
 // no device. So that answer is the test's own too, by the same way: the device is not integrated, as a host
@@ -30,13 +35,17 @@
 #include <gst/gst.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 // The application's own doors for this test: the three members that ask the preview and are not public, and
@@ -64,6 +73,30 @@ struct PipelineApplicationPreviewTestAccess {
   }
   static std::vector<std::weak_ptr<HmApp>>& clock_paused(PipelineApplication& application) {
     return application.process_clock_paused_;
+  }
+  // The no-progress watchdog of a run with a time limit: the limit, the time the watchdog counts from (set
+  // to `ago` before now), one look of the loop's timer, and what the look left.
+  static void limit(PipelineApplication& application, uint64_t nanoseconds) {
+    application.time_limit_ns_ = nanoseconds;
+  }
+  static void last_progress(PipelineApplication& application, std::chrono::seconds ago) {
+    std::lock_guard<std::mutex> lock(application.playback_timing_mu_);
+    application.timed_run_last_progress_wall_ = std::chrono::steady_clock::now() - ago;
+  }
+  static std::chrono::steady_clock::time_point last_progress(PipelineApplication& application) {
+    std::lock_guard<std::mutex> lock(application.playback_timing_mu_);
+    return application.timed_run_last_progress_wall_;
+  }
+  static bool look(PipelineApplication& application) {
+    return application.check_for_interrupt() != FALSE;
+  }
+  static bool stopped(PipelineApplication& application) {
+    const bool stopped = application.quit_ != FALSE;
+    application.quit_ = FALSE;
+    return stopped;
+  }
+  static bool paused_by_key(const PipelineApplication& application) {
+    return application.key_pause_active_.load();
   }
   // The address of each member the preview is handed, in the order PreviewApplication names them.
   static std::vector<const volatile void*> members(PipelineApplication& application) {
@@ -388,6 +421,8 @@ void made_with_the_applications_members() {
       "the preview is handed the selection of the video converter");
   expect(static_cast<bool>(handed->apply_preview_overlay_state), "the preview is handed the overlays' application");
   expect(static_cast<bool>(handed->update_preview_overlay_producers), "the preview is handed the producers' update");
+  expect(static_cast<bool>(handed->pause_by_key), "the preview is handed the application's pause by a key");
+  expect(static_cast<bool>(handed->resume_by_key), "the preview is handed the application's resume by a key");
   // The helper answers for a sink that is none: no window of its own.
   if (handed->manages_its_own_window)
     expect(!handed->manages_its_own_window(nullptr), "no sink manages no window");
@@ -941,6 +976,71 @@ void render_window_is_given(Games& games) {
   answer_sinks = 0;
 }
 
+// The keys of a window a side makes. What the preview is handed for them is the application's own pause and
+// resume by a key: called as the windows' thread calls them, on a thread of their own and under the lock
+// that thread holds, they pause and resume the stage's pipelines, and the pause is an operator's to the
+// no-progress watchdog of a run with a time limit, which the loop's look then leaves running past its minute.
+// A side that paused the pipelines itself would leave such a run to be stopped a minute into its pause.
+void a_windows_keys_are_the_applications(Games& games) {
+  const std::string name = "the keys of a window";
+  std::vector<GstElement*> pipelines;
+  Contexts contexts = make_contexts(games, 1, &pipelines);
+  {
+    PipelineApplication application;
+    const bool given = handed && handed->pause_by_key && handed->resume_by_key;
+    expect(given, name + ": the preview is handed the pause and the resume by a key");
+    if (given) {
+      Access::stage(application, 0, contexts);
+      Access::limit(application, 5 * GST_SECOND);
+      const auto state = [&] {
+        GstState now = GST_STATE_VOID_PENDING;
+        gst_element_get_state(pipelines[0], &now, nullptr, 0);
+        return now;
+      };
+      const auto on_the_windows_thread = [](const std::function<void()>& key) {
+        std::thread([&key] {
+          std::lock_guard<std::mutex> lock(handed->pipeline_access_mu);
+          key();
+        }).join();
+      };
+      const std::chrono::seconds more_than_a_minute(61);
+      expect(
+          gst_element_set_state(pipelines[0], GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS,
+          name + ": the stage's pipeline plays");
+
+      on_the_windows_thread(handed->pause_by_key);
+      expect(state() == GST_STATE_PAUSED, name + ": the pause the preview is handed pauses the stage's pipeline");
+      expect(Access::paused_by_key(application), name + ": and the application notes it as a pause by a key");
+      Access::last_progress(application, more_than_a_minute);
+      auto before = std::chrono::steady_clock::now();
+      expect(
+          Access::look(application) && !Access::stopped(application),
+          name + ": a run with a time limit is not stopped a minute into a pause by the window's key");
+      expect(Access::last_progress(application) >= before, name + ": and its minute starts over at that look");
+
+      Access::last_progress(application, more_than_a_minute);
+      before = std::chrono::steady_clock::now();
+      on_the_windows_thread(handed->resume_by_key);
+      expect(state() == GST_STATE_PLAYING, name + ": the resume the preview is handed resumes the stage's pipeline");
+      expect(!Access::paused_by_key(application), name + ": and the application's note of the pause is gone");
+      expect(Access::last_progress(application) >= before, name + ": and the minute starts over at the resume");
+      Access::last_progress(application, more_than_a_minute);
+      expect(
+          !Access::look(application) && Access::stopped(application),
+          name + ": a minute without a picture behind the resume stops the run");
+      expect(
+          take(complained).find("Timed run saw no video-time progress") != std::string::npos,
+          name + ": in the watchdog's words");
+      // The resume started the pipeline's rate measurement again, on a timer of the default context that
+      // holds the context's own structure. Nothing here runs that context; the timer is taken away.
+      pause_perf_measurement(&contexts[0]->perf_struct);
+    }
+    take(printed);
+    take(complained);
+  }
+  release(contexts, pipelines);
+}
+
 } // namespace
 
 std::unique_ptr<hm::application::Preview> hm::application::MakePreview(const PreviewApplication& application) {
@@ -992,6 +1092,7 @@ int main(int argc, char* argv[]) {
   builder_is_asked(games);
   capture_asks_for_a_sink(games);
   render_window_is_given(games);
+  a_windows_keys_are_the_applications(games);
 
   g_set_print_handler(nullptr);
   g_set_printerr_handler(nullptr);
