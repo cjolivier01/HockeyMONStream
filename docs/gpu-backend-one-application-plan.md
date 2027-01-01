@@ -798,8 +798,8 @@ hand.
   that is asked a prompt (`ViewEditOrPromptOnAKeptGraph`), and the
   panorama's own window, scaled (`ScaledWindowOnAKeptGraph`);
   `TheCalibrationKeepsItsGraph` (`amd_sides/CalibrationLaunch.*`) says which
-  graph that is. The start-up fills its calibrating line and the
-  scoreboard's line by name.
+  graph that is. The start-up fills its calibrating line by name, and this
+  unit's member of the scoreboard's line is one named line there.
 
 - **Unit 31a** ([recordings](#unit-31a-recordings)) is built. On AMD
   `hstream-cli-one` replays a recording's detections or tracks, plans its
@@ -40733,10 +40733,11 @@ this section says of it only what the shared lines say.
 
 **The launcher keeps its bytes.** Its two programs and the objects of their
 own four sources, ten files as shipped, were built on the RX's host under
-ROCm at master `b0529cb36677` and at this unit's head, in one clone and one
+ROCm at master `be259060c852` and at this unit's head, in one clone and one
 root, and have the same bytes. So they had at each master merged before it
-for which the pair was made, `55f791c1493c`, `a6564cb585fc`, `a3d6160127c5`
-and `96958cf93223`, against the unit's head of that moment.
+for which the pair was made, `55f791c1493c`, `a6564cb585fc`, `a3d6160127c5`,
+`96958cf93223`, `b0529cb36677` and `28ed399a1547`, against the unit's head
+of that moment.
 
 **Where the alignment stands, the outputs played with no mend.** A kept
 graph whose stitcher starts with the game's saved maps has its canvas there
@@ -41029,7 +41030,13 @@ size, or for the stitched one to the canvas with each side rounded down to an
 even number, which is what the encoder's fit makes of a canvas inside its
 bounds. The cameras' size, which such a stitcher says first and the play
 tracker's caps keep, is another size in each of these, so an output that
-scaled a wrong picture in place of refusing it would be seen.
+scaled a wrong picture in place of refusing it would be seen. The helper
+that holds a shown channel (`shown`) is the one every case file shares, so
+the prompts' and the view edit's cases hold their channels to a size too:
+asked of those cases' kept logs with a channel or an archive (46, of both
+programs, on the Radeon 780M), the readers hold. The helper for a launch's
+archives (`written`) reads the sizes where its caller gives it the launch,
+which this unit's cases do.
 
 **What the start-up opens.** The start-up's refusal of an output on a kept
 graph is gone (`OutputsOnAGraphTheCalibrationKeeps`). What it read stays, as
@@ -41057,7 +41064,10 @@ run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`):
 "... on a launch that calibrates in a graph the application keeps, with an
 archive or a preview on it". With the variable the application pauses its
 pipeline at a pause of the process; this unit played the process's pause on
-a kept graph without the variable, under the stitched monitor. Rows of
+a kept graph without the variable, under the stitched monitor. The case of
+[unit 31i](#unit-31i-the-scoreboards-own-camera) that plays under the
+variable (`camera_layout`) plays a calibrated game into the sink that
+discards, which is no kept graph, and this refusal does not meet it. Rows of
 `amd_scoreboard_launch_test` hold both sentences and their order, behind a
 turn's and a view edit's and ahead of the archives' own, and rows of
 `amd_playing_sides_test` hold the start-up's answer under a preview, beside
@@ -41180,63 +41190,83 @@ kept graph. It opens the lines of the table above as they are typed, and it
 takes the kept graph's outputs out of what is still to be opened there: what
 is left is a play of each of the five things above.
 
-**How it was checked.** The unit's code is `75f3bd365955`, which holds
-master `1cc4aa0e06fd`. Its launches of the first pull request's head were
-made at earlier trees, each named below.
+**How it was checked.** The head's code is `e8cf9eb3fa8b`, which holds
+master `be259060c852`; the commit behind it changes texts alone. The sides
+that make the mend (`LaterCaps.*`, `PreviewChannel.*`, `ArchiveSinks.cpp`,
+`Preview.cpp` and this unit's lines of `Sources.cpp`) are as `75f3bd365955`
+has them, which holds master `1cc4aa0e06fd`: the card's last launches were
+made at that commit. Behind it came, with the masters merged since: the
+stop's answer in the cases and their stand-in; the rows of the lines those
+masters brought; the start-up's calibrating line by name; and the refusal of
+a view framed again and of a prompt on a kept graph under an output, which a
+master opened elsewhere while this unit was open. The launches of the pull
+request's first head were made at earlier trees, each named below.
 
-- *Without a device*, at `75f3bd365955`, on the RX's host under ROCm, each
+- *Without a device*, at `e8cf9eb3fa8b`, on the RX's host under ROCm, each
   test started by hand with its rule's arguments and contained with no GPU
-  in reach: 107 of the package's 125 device-free rules, and all pass. The
+  in reach: 114 of the package's 131 device-free rules, and all pass. The
   rules that hold this unit's files: `amd_later_caps_test` 106 checks,
   `amd_archive_sinks_test` 1500, `amd_preview_channel_test` 1484,
-  `amd_playing_sides_test` 7801, `amd_calibration_launch_test` 4837,
+  `amd_playing_sides_test` 8410, `amd_calibration_launch_test` 5348,
   `amd_sides_test` 385, `amd_prompt_launch_test` 258,
-  `amd_view_edit_launch_test` 212, `amd_scoreboard_launch_test` 301,
-  `one_application_launch_test` 937 launches,
-  `amd_window_line_statements_test` 946 checks, `amd_launch_sessions_test`
-  (83 files read), and the three twins that play this unit's cases or its
-  stand-in: `amd_calibration_case_test` (420 plays of the 48 cases, each
-  accepted of a stand-in that answers as its role does and refused of one
-  that does one thing wrong), `amd_prompt_case_test` (108 plays) and
-  `amd_view_edit_case_test` (114). Eighteen, the case twins of other units,
-  which read no file this unit changes, were not run.
-- *Single edits.* Eight, of `LaterCaps.cpp` and `PreviewChannel.cpp`, each
-  built under ROCm without the host's cache and run with no GPU in reach,
-  the unedited sources before and after them: each is refused by a row. The
-  later event's own caps pushed in the pad's place; the width compared
-  alone, and the height, in the hand-on and in `CapsEventAtSize`; no
-  question at the picture that opens the output; the question at every
-  picture; and no line where the hand-on cannot be placed.
+  `amd_view_edit_launch_test` 212, `amd_scoreboard_launch_test` 304,
+  `one_application_launch_test` 963 launches, and the nine portable rules of
+  the item on them below. Seventeen, the case twins of other units, which
+  name no file this unit changes, were not run.
+- *Single edits.* Eight, of `LaterCaps.cpp` and `PreviewChannel.cpp` as
+  `75f3bd365955` has them, each built under ROCm without the host's cache
+  and run with no GPU in reach, the unedited sources before and after them:
+  each is refused by a row. The later event's own caps pushed in the pad's
+  place; the width compared alone, and the height, in the hand-on and in
+  `CapsEventAtSize`; no question at the picture that opens the output; the
+  question at every picture; and no line where the hand-on cannot be placed.
 - *The new rows against the sides before the mend.* With
   `PreviewChannel.cpp` and `Preview.cpp` as they were before the channel
   asked the stitcher, and everything else as the mend's commit has it, the
   rows fail: five of the 1389 checks of `amd_preview_channel_test` (the
   channel that asks keeps the first size at its entry, sends it on and hands
-  it to its opener; the kept graph's channel keeps it at its entry and at its
-  frame's pad) and two of `amd_playing_sides_test`'s 6530, of which the kept
-  log has the count. That was run at the tree that held master
+  it to its opener; the kept graph's channel keeps it at its entry and at
+  its frame's pad) and two of `amd_playing_sides_test`'s 6530, of which the
+  kept log has the count. That was run at the tree that held master
   `a6564cb585fc`.
-- *Five portable rules run or read a file this unit changes*: the three
-  twins, the statements' test and the sessions' test. At `75f3bd365955`
-  they pass by the build tool under the CUDA build on the x86-64 host (420
-  plays in 168 s; 108; 114; 946 checks; 83 files read) and by `python3` on
-  the Jetson, contained (420 plays in 231 s; 108; 114; 946 checks; 82 files
-  read).
-- *The kinds, and NVIDIA's build,* were read at `6da4ca37e8b9` against
-  master `a3d6160127c5`, which that commit holds. Under ROCm 1610 rules, of
-  which a ROCm build has 1249 and leaves out 361 as NVIDIA-only, none wrong.
-  Under CUDA 1610 rules at the commit and 1609 at master, 1317 built at
-  both, 292 and 291 left out as AMD-only and one by a constraint of its own,
-  none wrong: the rule more is `amd_later_caps_test`, AMD-only. On the
-  x86-64 host every output of every action of the two was hashed: 52 manual
-  rules at both; 10096 outputs at each, 10094 with the same bytes and two
-  that differ, the runfiles manifests of `amd_calibration_case_test`, whose
-  rule gained a source; 2104 compile command lines, identical. The root the
-  two were built in was built from nothing once, at master `3edef97a4`; the
-  two builds named took seconds on top of it, with no cache beside the
-  root's own, and no action of the first ran again for the second. One
-  manual rule, `configurator_scoreboard_uri_test`, links at neither commit,
-  as on master.
+- *Nine portable rules name a file this unit changes.* Four twins play this
+  unit's cases or its stand-in: the calibration cases'
+  (`amd_calibration_case_test`: 421 plays of the 48 cases, each accepted of
+  a stand-in that answers as its role does and refused of one that does one
+  thing wrong), the prompts' (173 plays), the view edit's (221) and the
+  window calibration's (87). Four name the list of the window's line, whose
+  notes this unit corrects, or read the start-up's sources as text: the
+  window line's twin (143 plays), its statements' test (955 checks), the
+  list's test of a line that calibrates (778 checks) and the records' test
+  (8250 checks). And the sessions' test reads every Python file of the
+  package. At `e8cf9eb3fa8b` the nine pass on the RX's host among the rules
+  above, by the build tool under the CUDA build on the x86-64 host (the
+  calibration cases' twin in 169 s, the sessions' test with 91 files read),
+  and by `python3` on the Jetson, contained, on an export of that commit
+  (that twin in 232 s; 90 files read).
+- *What a merge met.* The second part of [unit 30g](#unit-30g-the-view-edit)
+  calls the helper the cases share for a launch's archives (`written` of
+  `AmdCalibrationCases.py`) as master has it, and this unit had given that
+  helper one more word, the launch, whose archives' sizes it reads. Git
+  merged the two without a word, and the view edit's twin
+  (`amd_view_edit_case_test`) ended at that call under the CUDA build and on
+  the Jetson. The helper keeps master's words since, with the launch as an
+  optional last one, and every definition of the two scripts the cases share
+  can be called as master calls it.
+- *The kinds, and NVIDIA's build,* at `e8cf9eb3fa8b` against master
+  `be259060c852`. Under ROCm 1632 rules, of which a ROCm build has 1271 and
+  leaves out 361 as NVIDIA-only, none wrong. Under CUDA 1632 rules at the
+  commit and 1631 at master, 1324 built at both, 307 and 306 left out as
+  AMD-only and one by a constraint of its own, none wrong: the rule more is
+  `amd_later_caps_test`, AMD-only. On the x86-64 host every output of every
+  action of the two was hashed: 52 manual rules at both; 10187 outputs at
+  each, 10185 with the same bytes and two that differ, the runfiles
+  manifests of `amd_calibration_case_test`, whose rule gained a source; 2104
+  compile command lines, identical. The root the two were built in was built
+  from nothing once, at master `3edef97a4`; the two builds named took
+  seconds on top of it, with no cache beside the root's own, and no action
+  of the first ran again for the second. One manual rule,
+  `configurator_scoreboard_uri_test`, links at neither commit, as on master.
 - *On the RX 9060 XT*, every preview into no window and no sound device,
   each case on a game of its own that holds the two cameras and nothing
   else, a limit of a quarter of a second (15 pairs) where none is named, and
@@ -41337,6 +41367,11 @@ made at earlier trees, each named below.
 - Of NVIDIA's runner nothing was played: what its outputs make of a kept
   graph's second caps, how many pictures its archive of such a graph holds
   and what it ends an interrupted calibration with are not known here.
+- No launch was made behind `75f3bd365955`. The sides that make the mend are
+  the same lines since. What changed since is asked before the claim and is
+  held by rows alone: the calibrating line filled by name, and the refusal
+  of a view framed again and of a prompt on a kept graph under an output,
+  neither of which a launch on a card has met.
 - Launches this unit opens and no launch has played. Each was refused as an
   output on a kept graph and goes on now. By the code none of them ends
   behind the claim: the hand-on, the channel's question, the archive's
@@ -41346,8 +41381,10 @@ made at earlier trees, each named below.
     archive and the stitched one under a preview (`kept_forced`), and on no
     other set of outputs nor under the monitor. A file of the alignment that
     is missing, a line's reference at the beginning on a game calibrated at
-    another time, and a calibration that is pending under its owner or from
-    a stage were not played. A mask of the first frame that is owed was
+    another time, and a calibration that is pending under its owner, where
+    no prompt is asked of it, were not played (one that is asked a prompt,
+    and a view that is framed again, stay refused there: above). A mask of
+    the first frame that is owed was
     played into archives and under a preview (`kept_owed`): not on other
     sets of outputs, not on the panorama's line with its mask under the
     monitor, and not for a game without a saved mask. A turn of the saved
@@ -49565,9 +49602,9 @@ test and the records' test keep their rules' 60.
 The calibration cases' twin has grown since the first table:
 with the cases of
 [unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps), 48 cases and
-421 plays, it takes 246 seconds alone on the Jetson and 169 by the build
-tool on the CUDA host, read at `3dfafea714fc`, that unit's code behind its
-merge of master `b0529cb36677`. It has `timeout = "long"` from this unit.
+421 plays, it takes 232 seconds alone on the Jetson and 169 by the build
+tool on the CUDA host, read at `e8cf9eb3fa8b`, that unit's code behind its
+merge of master `be259060c852`. It has `timeout = "long"` from this unit.
 
 **A test that waited for the disk.** One time of that table was no pace of a
 test's: `amd_rest_case_test` took 807 seconds alone on `ripper` at master
