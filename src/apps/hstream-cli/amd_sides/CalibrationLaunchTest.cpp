@@ -609,15 +609,32 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
   Expect(
       !named({"pipeline.hmstitcher.post-stitch-rotate-degrees=1.5"}, true),
       "a turn names the rotation by the option's second setting");
-  // Which of the two stitchers a launch builds: a setting a line that plays may name, and none of the table.
+  // Which of the two stitchers a launch builds: a setting a line that plays may name, and none of either
+  // table. A launch that only turns has the window's table beside the closed one (unit 30n), and the refusal
+  // names both.
   const std::string built = "stitching.use_cuda_pano_n=true";
   Expect(
       named({turn, built}, true) ==
           std::string(
               "turning the stitched output: the launch's options or overlay name stitching.use_cuda_pano_n, and a "
-              "launch that turns the saved output of game names only the settings the calibration's table opens "
-              "(kOpenCalibrationSettings)"),
-      "a turn that names a setting outside the table: " + Said(named({turn, built}, true)));
+              "launch that turns the saved output of game names only the settings its two tables open "
+              "(kOpenCalibrationSettings, kWindowCalibrationSettings)"),
+      "a turn that names a setting outside the tables: " + Said(named({turn, built}, true)));
+  // The window's settings on a launch that only turns: Stitching Calibration mode with the Rotation control
+  // moved names the label, the pace, the tone and the sound's switch beside the rotation.
+  Expect(
+      !named(
+          {turn,
+           "output.label=",
+           "playback.realtime=false",
+           "video_out.tone.exposure=0",
+           "stitching.sync_method=audio",
+           "pipeline.hmstitcher.properties.high-bit-depth=auto",
+           "stitching.canvas_renderer=native",
+           "pipeline.hmaudio.enable=1"},
+          true),
+      "a turn that names the window's settings of both lines: " +
+          Said(named({turn, "output.label=", "playback.realtime=false", "pipeline.hmaudio.enable=1"}, true)));
   Expect(
       named({"stitching.stitch_rotate_degrees=1.5"}, false) ==
           std::string(
@@ -632,6 +649,21 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
                        : std::optional<std::string>("unresolved: " + launch.status().ToString());
   };
   Expect(!valued({turn}), "a rotation that is a number reads: " + Said(valued({turn})));
+  // The sound's switch on a launch that only turns is this table's to read, 0 or 1 of the line's own word
+  // (unit 31j): the window's constant is not asked of a turn (WindowCalibration.h), so these are the
+  // values such a launch may name, and a word that is no switch is refused in this reader's sentence.
+  for (const char* value : {"0", "1"}) {
+    const auto sound = valued({turn, std::string("pipeline.hmaudio.enable=") + value});
+    Expect(!sound, std::string("a turn with the sound's switch at ") + value + " reads: " + Said(sound));
+    Expect(
+        !named({turn, std::string("pipeline.hmaudio.enable=") + value}, true),
+        std::string("and names a key of its tables, at ") + value);
+  }
+  Expect(
+      Said(valued({turn, "pipeline.hmaudio.enable=true"})) ==
+          "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the recorded "
+          "sound: it reads as 0 or 1",
+      "a turn with the sound's switch by a word that is none: " + Said(valued({turn, "pipeline.hmaudio.enable=true"})));
   for (const char* unread :
        {"stitching.post_stitch_rotate_degrees=sideways",
         "pipeline.hmstitcher.post-stitch-rotate-degrees=sideways",
@@ -2246,8 +2278,9 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       // The sound's switch stands in both tables, and each rule is asked where its table is. The closed
       // table's reader takes 0 and 1 of the line's own word. The window's table holds it as its one constant
       // (unit 30i), which a launch that calibrates is asked behind the closed table's values where its line
-      // is not an exported job's: switched off there it is that constant at another value. A job's line is
-      // asked the closed table alone for it, and goes on at 0.
+      // is not an exported job's: switched off there it is that constant at another value. A job's line may
+      // name the window's table's other keys (unit 30n) and is still asked the closed table's rule alone for
+      // this one key (unit 31j): it goes on at 0, with the window's settings beside it too.
       if (const auto launch = with("pipeline.hmaudio.enable=0")) {
         Expect(
             !amd::CalibrationValueDoesNotRead(*launch, Program()),
@@ -2265,9 +2298,22 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             !calibrating({"pipeline.hmaudio.enable=0"}, a_job),
             "a job's line with the sound switched off goes on: " +
                 Said(calibrating({"pipeline.hmaudio.enable=0"}, a_job)));
+        const std::vector<std::string> windows_and_off = {
+            "video_out.tone.exposure=0", "playback.realtime=false", "pipeline.hmaudio.enable=0"};
+        Expect(
+            !calibrating(windows_and_off, a_job),
+            "a job's line with the window's settings and the sound switched off goes on: " +
+                Said(calibrating(windows_and_off, a_job)));
+        Expect(
+            Said(calibrating(windows_and_off, Program())) ==
+                "a constant of the desktop's lines at another value: the launch's options or overlay name "
+                "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
+            "and the same line without the flag is held to the window's constant: " +
+                Said(calibrating(windows_and_off, Program())));
       }
-      // The window's table is opened by name for a line that calibrates and not for a job's line: a job names
-      // the closed table's keys alone, and the refusal names the one table.
+      // The window's table is opened by name for a line that calibrates, and for a job's line too (unit 30n):
+      // the recipe the desktop's main window saves for a job names the window's settings. A key of neither
+      // table on a job's line is refused with both tables' names.
       {
         amd::CalibratingLine a_job = Program();
         a_job.job = true;
@@ -2277,11 +2323,18 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             "a line that calibrates names a setting of the window's table: " +
                 Said(calibrating({key + "=0"}, Program())));
         Expect(
-            Said(calibrating({key + "=0"}, a_job)) ==
-                "calibrating: the launch's options or overlay name " + key +
-                    ", and a launch that calibrates game names only the settings its table opens "
-                    "(kOpenCalibrationSettings)",
-            "a job's line that names it: " + Said(calibrating({key + "=0"}, a_job)));
+            !calibrating({key + "=0"}, a_job), "a job's line that names it: " + Said(calibrating({key + "=0"}, a_job)));
+        Expect(
+            Said(calibrating({key + "=1.31"}, a_job)) ==
+                "calibrating with a setting that does not read: " + key + " must be from 0 through 1.3",
+            "a job's line with a tone that does not read: " + Said(calibrating({key + "=1.31"}, a_job)));
+        const std::string neither = "rink.camera.fixed_edge_rotation_angle";
+        Expect(
+            Said(calibrating({neither + "=1"}, a_job)) ==
+                "calibrating: the launch's options or overlay name " + neither +
+                    ", and a launch that calibrates game names only the settings its two tables open "
+                    "(kOpenCalibrationSettings, kWindowCalibrationSettings)",
+            "a job's line that names a key of neither table: " + Said(calibrating({neither + "=1"}, a_job)));
         Expect(
             !calibrating({"pipeline.hmaudio.enable=1"}, a_job),
             "a job's line with the sound's switch at 1: " + Said(calibrating({"pipeline.hmaudio.enable=1"}, a_job)));
@@ -3760,10 +3813,12 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         row(scaled(false, false), "nothing", "neither");
       }
     }
-    // A view framed again, and a calibration that is asked a prompt, under an output on a kept graph (unit 30m,
-    // ViewEditOrPromptOnAKeptGraph): each is refused by its own name there, and nothing is said of any other
-    // launch. The second part of unit 30g plays both under outputs where the graph is made again. What the
-    // launch makes is what the start-up saw of it, a reading made up here; the prompts are the environment's.
+    // A view framed again, and a calibration that is asked a prompt, on a kept graph with an archive on the line
+    // or in a managed run (unit 30m, ViewEditOrPromptOnAKeptGraph): each is refused by its own name there, and
+    // nothing is said of any other launch. The second part of unit 30g plays both under outputs where the graph
+    // is made again, and the second part of unit 30m on a kept graph under a preview alone, for which the
+    // start-up asks with the second word false. What the launch makes is what the start-up saw of it, a reading
+    // made up here; the prompts are the environment's.
     {
       const auto launch = amd::ResolveProgramLaunch(Launch("game", {undrawn}));
       Expect(launch.ok(), "the launch of the rows of a view or a prompt on a kept graph resolves");
@@ -3774,11 +3829,11 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         amd::SeenCalibration masked;
         masked.masks = masked.in_its_own_graph = true;
         masked.why = "no saved rink mask";
-        const auto on_a_kept_graph = [&](const amd::SeenCalibration& seen, bool writes_or_shows, bool kept) {
-          return amd::ViewEditOrPromptOnAKeptGraph(*launch, seen, writes_or_shows, kept).value_or("nothing");
+        const auto on_a_kept_graph = [&](const amd::SeenCalibration& seen, bool archived_or_managed, bool kept) {
+          return amd::ViewEditOrPromptOnAKeptGraph(*launch, seen, archived_or_managed, kept).value_or("nothing");
         };
         const std::string outputs =
-            " in a graph the application keeps, with an archive or a preview on it: game would be ";
+            " in a graph the application keeps, with an archive on it or in a managed run: game would be ";
         const std::string view = "framing a saved alignment again" + outputs +
             "framed again (a view edit) in the launch's own graph, which then goes on playing with its outputs";
         const std::string prompt = "calibrating with a prompt" + outputs +
@@ -3787,17 +3842,32 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         for (const char* variable :
              {"HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW"})
           unsetenv(variable);
-        row(on_a_kept_graph(framed, true, true), view, "a view framed again under an output, on a kept graph");
-        row(on_a_kept_graph(framed, false, true), "nothing", "a view framed again on a kept graph, no output on it");
-        row(on_a_kept_graph(framed, true, false), "nothing", "a view framed again under an output, made again");
+        row(on_a_kept_graph(framed, true, true), view, "a view framed again with an archive, on a kept graph");
+        row(on_a_kept_graph(framed, false, true),
+            "nothing",
+            "a view framed again on a kept graph with no archive and no manifest: a preview alone, or no output");
+        row(on_a_kept_graph(framed, true, false), "nothing", "a view framed again with an archive, made again");
         // A calibration that is asked no prompt: the outputs of its kept graph are that graph's own.
-        row(on_a_kept_graph(masked, true, true), "nothing", "a mask made under an output on a kept graph, no prompt");
+        row(on_a_kept_graph(masked, true, true), "nothing", "a mask made with an archive on a kept graph, no prompt");
         // The ice mask's review, which a launch that makes a mask is asked where the variable is 1.
         setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
-        row(on_a_kept_graph(masked, true, true), prompt, "a mask under its review, under an output on a kept graph");
-        row(on_a_kept_graph(masked, false, true), "nothing", "a mask under its review on a kept graph, no output");
+        row(on_a_kept_graph(masked, true, true), prompt, "a mask under its review, with an archive on a kept graph");
+        row(on_a_kept_graph(masked, false, true),
+            "nothing",
+            "a mask under its review on a kept graph with no archive and no manifest: a preview alone, or no output");
         row(on_a_kept_graph(masked, true, false), "nothing", "a mask under its review, the graph made again");
-        row(on_a_kept_graph(framed, true, true), view, "a view framed again is said ahead of a prompt");
+        // A view framed again that makes its mask too is asked the mask's review: the view's sentence is said
+        // ahead of the prompt's, which the same reading without its view is told.
+        amd::SeenCalibration framed_and_masked = framed;
+        framed_and_masked.masks = true;
+        row(on_a_kept_graph(framed_and_masked, true, true), view, "a view framed again is said ahead of a prompt");
+        amd::SeenCalibration masked_as_framed = framed_and_masked;
+        masked_as_framed.reframes = false;
+        row(on_a_kept_graph(masked_as_framed, true, true),
+            "calibrating with a prompt" + outputs +
+                "calibrated in the launch's own graph (a view edit) and asked its operator's answer there, and "
+                "the graph then goes on playing with its outputs",
+            "the same reading without its view is asked the prompt: the row above holds the order");
         // A variable that asks for nothing, and a launch that makes nothing the variable's prompt is asked of.
         setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "0", 1);
         row(on_a_kept_graph(masked, true, true), "nothing", "the review's variable at a value that asks for nothing");
@@ -3806,8 +3876,233 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         completes.in_its_own_graph = true;
         completes.why = "a completion";
         row(on_a_kept_graph(completes, true, true), "nothing", "a completion, which makes no mask, under the variable");
+        // A launch that turns the saved output in a kept graph, under an output (the fifth word): asked a
+        // prompt under a preview alone it is refused in a sentence of its own, which names why it turns once;
+        // with an archive on the line or in a managed run the kept graph's sentence answers; and a launch
+        // that is asked no prompt, or whose graph is made again, or that has no output, is told nothing.
+        const auto turned = [&](const amd::SeenCalibration& seen, bool archived_or_managed, bool kept) {
+          return amd::ViewEditOrPromptOnAKeptGraph(*launch, seen, archived_or_managed, kept, true).value_or("nothing");
+        };
+        amd::SeenCalibration turns = masked;
+        turns.turns = true;
+        turns.turn.turn = amd::turned::Turn::kDropsByRecord;
+        turns.turn.angle.configured = 1.5;
+        const std::string why_it_turns =
+            "the game's record of the rotation its rink mask was made for is none and the launch's stitched output is "
+            "rotated by 1.5";
+        const std::string turned_head =
+            "calibrating with a prompt on a launch that turns the saved output in a graph the application keeps, "
+            "under a preview: game would be calibrated in the launch's own graph (";
+        const std::string turned_tail = ") and asked its operator's answer there; no launch has played one";
+        row(turned(turns, false, true),
+            turned_head + "no saved rink mask; " + why_it_turns + turned_tail,
+            "a mask under its review on a turn in a kept graph under a preview: what it makes, and why it turns");
+        turns.why = why_it_turns;
+        row(turned(turns, false, true),
+            turned_head + why_it_turns + turned_tail,
+            "the same where the turn alone makes the mask: its reason once");
+        row(turned(turns, true, true),
+            "calibrating with a prompt" + outputs + "calibrated in the launch's own graph (" + why_it_turns +
+                ") and asked its operator's answer there, and the graph then goes on playing with its outputs",
+            "a turn under its review with an archive on a kept graph: the kept graph's sentence");
+        row(turned(turns, false, false), "nothing", "a turn under its review where the graph is made again");
+        row(on_a_kept_graph(turns, false, true), "nothing", "a turn under its review with no output on its graph");
+        setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "0", 1);
+        row(turned(turns, false, true), "nothing", "a turn in a kept graph under a preview that is asked no prompt");
+        // A launch that makes its alignment in a kept graph under a preview (the fifth word), where its settings
+        // resolve four real corners of its scoreboard, whatever the board's use: asked a prompt it is refused
+        // in a sentence of its own. The games the second part of unit 30m makes an alignment of under a
+        // preview hold none: a game without corners, and one with the four zeros, are told nothing, and so is
+        // a mask made alone, which keeps its output and its corners.
+        setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
+        amd::SeenCalibration solved = masked;
+        solved.solves = true;
+        solved.why = "--force-reconfigure";
+        const auto of_the_game = [&](const char* corners, bool named) {
+          YAML::Node game = YAML::Clone(saved);
+          game["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load(corners);
+          if (named)
+            game["rink"]["stitched_output_generation"] = "an-output";
+          else
+            game["rink"].remove("stitched_output_generation");
+          write(game);
+          return amd::ResolveProgramLaunch(Launch("game", {undrawn}));
+        };
+        const auto over = [&](const char* corners,
+                              const amd::SeenCalibration& seen,
+                              bool archived_or_managed = false,
+                              bool kept = true,
+                              bool under_outputs = true,
+                              bool named = true) {
+          const auto cornered = of_the_game(corners, named);
+          if (!cornered.ok())
+            return "unresolved: " + cornered.status().ToString();
+          return amd::ViewEditOrPromptOnAKeptGraph(*cornered, seen, archived_or_managed, kept, under_outputs)
+              .value_or("nothing");
+        };
+        const char* real = "[[100, 50], [400, 50], [400, 150], [100, 150]]";
+        const std::string over_corners =
+            "calibrating with a prompt on a launch that makes its alignment in a graph the application keeps, under "
+            "a preview, where the launch's settings hold four real corners of its scoreboard: game would be "
+            "calibrated in the launch's own graph (--force-reconfigure) and asked its operator's answer there; the "
+            "cropper and the stitcher of that graph may be handed corners of the output the launch replaces, which "
+            "new alignments retire them first is not asked here, and no launch has played one";
+        row(over(real, solved),
+            over_corners,
+            "a new alignment under a prompt over four real corners, kept under a preview");
+        row(over(real, solved, false, true, true, /*named=*/false),
+            over_corners,
+            "the same where the game names no saved output: the corners alone decide");
+        row(over("~", solved), "nothing", "a new alignment under a prompt over no corners, kept under a preview");
+        row(over("[[0, 0], [0, 0], [0, 0], [0, 0]]", solved), "nothing", "the same over the four zeros");
+        row(over(real, masked), "nothing", "a mask alone under its review over four real corners: it keeps its output");
+        row(over(real, solved, true),
+            "calibrating with a prompt" + outputs +
+                "calibrated in the launch's own graph (--force-reconfigure) and asked its operator's answer there, and "
+                "the graph then goes on playing with its outputs",
+            "a new alignment over four real corners with an archive: the kept graph's sentence");
+        row(over(real, solved, false, false),
+            "nothing",
+            "a new alignment over four real corners, the graph made again");
+        row(over(real, solved, false, true, false), "nothing", "the same with no output on its graph");
+        amd::SeenCalibration solved_turn = solved;
+        solved_turn.turns = true;
+        solved_turn.turn = turns.turn;
+        row(over(real, solved_turn),
+            turned_head + "--force-reconfigure; " + why_it_turns + turned_tail,
+            "a new alignment over four real corners on a turn: the turn's sentence first");
+        setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "0", 1);
+        row(over(real, solved), "nothing", "a new alignment over four real corners that is asked no prompt");
         unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+        write(saved);
       }
+    }
+    // A view framed again in the graph the launch asks for, over four real corners of the view it replaces
+    // (CornersOfTheViewReplaced). On Program's line under the layout's variable the cropper keeps its picture
+    // inside them, whatever the board's use. On either line the stitcher is given them to leave untoned where
+    // a reading layout is in use and the stitch is ten-bit. Nothing without real corners, with neither the
+    // variable nor a layout, under the variable alone on the panorama's line, for an eight-bit stitch, where
+    // the view is framed in passes, and for a launch that frames no view again.
+    {
+      const fs::path layout = home / "reader-of-the-view.json";
+      std::ofstream(layout) << R"({"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [639, 320],)"
+                            << R"( "fields": {"home_score": {"number": {"digits": [[32, 32, 32, 48]]}}}})";
+      const std::string read = "rink.scoreboard.readings.layout=" + layout.string();
+      const std::string eight = "pipeline.hmstitcher.properties.high-bit-depth=0";
+      const std::string ten = "pipeline.hmstitcher.properties.high-bit-depth=1";
+      amd::SeenCalibration framed;
+      framed.reframes = framed.in_its_own_graph = true;
+      framed.why = "a view edit";
+      amd::SeenCalibration in_passes = framed;
+      in_passes.in_its_own_graph = false;
+      amd::SeenCalibration solved;
+      solved.solves = solved.in_its_own_graph = true;
+      solved.why = "--force-reconfigure";
+      const auto replaced = [&](const char* corners,
+                                const std::vector<std::string>& options,
+                                const amd::SeenCalibration& seen,
+                                const amd::CalibratingLine& line,
+                                const std::optional<std::string>& variable,
+                                bool named = true) {
+        YAML::Node game = YAML::Clone(saved);
+        game["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load(corners);
+        if (named)
+          game["rink"]["stitched_output_generation"] = "an-output";
+        else
+          game["rink"].remove("stitched_output_generation");
+        write(game);
+        const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+        if (!launch.ok())
+          return "unresolved: " + launch.status().ToString();
+        return amd::CornersOfTheViewReplaced(*launch, line, seen, variable).value_or("nothing");
+      };
+      // The stitcher's corners, with no variable: asked of the panorama's line, where that sentence is reached.
+      const auto untoned = [&](const char* corners,
+                               const std::vector<std::string>& options,
+                               const amd::SeenCalibration& seen,
+                               bool named = true) {
+        return replaced(corners, options, seen, Panorama(), std::nullopt, named);
+      };
+      const char* real = "[[100, 50], [400, 50], [400, 150], [100, 150]]";
+      const std::string left_untoned =
+          "leaving the corners of the view a launch replaces untoned on the view it frames: game would be framed "
+          "again in the graph the launch asks for (a view edit), and the stitcher of that graph is given, at the "
+          "launch, the corners the launch's settings hold for the view it replaces, to leave untoned for the reader "
+          "of its scoreboard: their region of the new view would stay untoned; frame the view with a rink mask of a "
+          "selected time, which is made in passes, or from settings that hold no corners";
+      // The fixture's cameras are files that hold nothing: under the baseline's `auto` their depth is not known
+      // before the game is claimed, which is taken for ten bits.
+      row(untoned(real, {undrawn, read}, framed),
+          left_untoned,
+          "a layout in use over four real corners, a depth not known");
+      row(untoned(real, {undrawn, read, ten}, framed), left_untoned, "the same at ten bits by the launch's word");
+      row(untoned(real, {undrawn, read, eight}, framed), "nothing", "the same at eight bits: nothing is toned");
+      row(untoned(real, {undrawn, read}, framed, /*named=*/false),
+          left_untoned,
+          "a layout in use over four real corners of a game that names no saved output");
+      row(untoned(real, {undrawn}, framed), "nothing", "four real corners and no layout: the stitcher is given none");
+      row(untoned("~", {undrawn, read}, framed), "nothing", "a layout in use over no corners");
+      row(untoned("[[0, 0], [0, 0], [0, 0], [0, 0]]", {undrawn, read}, framed),
+          "nothing",
+          "a layout in use over the four zeros");
+      row(untoned(real, {undrawn, read}, in_passes), "nothing", "a view framed in passes of its own");
+      row(untoned(real, {undrawn, read}, solved), "nothing", "a launch that frames no view again");
+      // The board's own camera supplies the picture: neither reader takes corners of the panorama.
+      const std::string filmed = "rink.scoreboard.camera.enabled=true";
+      row(untoned(real, {undrawn, read, filmed}, framed),
+          "nothing",
+          "a layout in use over four real corners with the board's own camera");
+      row(replaced(real, {undrawn, filmed}, framed, Program(), home.string()),
+          "nothing",
+          "the layout's variable over four real corners with the board's own camera");
+      row(replaced(real, {undrawn, read}, framed, Program(), std::nullopt),
+          left_untoned,
+          "the stitcher's sentence on Program's line too, where the cropper's is not asked first");
+      // The cropper's picture under the layout's variable, on Program's line, the board off or not.
+      const std::string directory = home.string();
+      const std::string kept_inside =
+          "the picture a paused run keeps for the scoreboard's layout behind a view framed again in the launch's own "
+          "graph: game would be framed again in the graph the launch asks for (a view edit), and the cropper of that "
+          "graph is handed, at the launch, the corners the launch's settings hold for the view it replaces: a pause "
+          "would keep the picture inside them, of the view the launch frames; frame the view with a rink mask of a "
+          "selected time, which is made in passes, or from settings that hold no corners";
+      row(replaced(real, {undrawn}, framed, Program(), directory),
+          kept_inside,
+          "the layout's variable over four real corners on Program's line, the board off");
+      row(replaced(real, {}, framed, Program(), directory),
+          kept_inside,
+          "the same with the board as the launch has it");
+      row(replaced(real, {undrawn}, framed, Program({"RENDER"}), directory), kept_inside, "the same under a preview");
+      row(replaced(real, {undrawn}, framed, Program(), directory, /*named=*/false),
+          kept_inside,
+          "the same where the game names no saved output: the corners alone decide");
+      row(replaced(real, {undrawn, read}, framed, Program(), directory),
+          kept_inside,
+          "with a layout in use as well the cropper's picture is said first");
+      row(replaced(real, {undrawn}, framed, Panorama(), directory),
+          "nothing",
+          "the layout's variable alone on the panorama's line: the stitcher is given no corners at the launch");
+      row(replaced(real, {undrawn, read}, framed, Panorama(), directory),
+          left_untoned,
+          "on the panorama's line with a layout in use the stitcher's sentence answers, the variable set or not");
+      row(replaced(real, {undrawn}, framed, Program(), std::nullopt),
+          "nothing",
+          "four real corners, no variable, no layout");
+      row(replaced(real, {undrawn}, framed, Program(), std::string("frames")),
+          "nothing",
+          "a value of the variable that the application takes for no request");
+      row(replaced(real, {undrawn}, framed, Program(), std::string()), "nothing", "the variable set to nothing");
+      row(replaced("~", {undrawn}, framed, Program(), directory), "nothing", "the layout's variable over no corners");
+      row(replaced("[[0, 0], [0, 0], [0, 0], [0, 0]]", {undrawn}, framed, Program(), directory),
+          "nothing",
+          "the layout's variable over the four zeros");
+      row(replaced(real, {undrawn}, in_passes, Program(), directory),
+          "nothing",
+          "the variable behind a view framed in passes");
+      row(replaced(real, {undrawn}, solved, Program(), directory),
+          "nothing",
+          "the variable on a launch that frames no view again: the new alignment's own question");
+      write(saved);
     }
   }
   // A view edit (unit 30g). A saved request that does not read is refused by name, and a forced line plays
@@ -3902,13 +4197,21 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(later({}, Panorama()), "nothing", "and on the panorama's line");
     // A view framed again is a new stitched output, as a new alignment is: the corners the game has saved are
     // retired, the four at nought among them, and a launch that draws or reads the board would find none at
-    // its first picture. Unit 30d plays that behind a new alignment; behind a view edit it is not played yet.
-    row(later({}, Program()),
-        "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, and "
-        "Program of game would find no corners for it at its first picture once its view is framed again (a view "
-        "edit the configurator stages: the saved maps are of other limits than the launch's); no launch of the one "
-        "application has played a scoreboard without corners behind a view edit",
-        "a view edit of Program's line on a game whose board is switched off by its corners");
+    // its first picture. Unit 30d plays that behind a new alignment, and unit 30n the selector's page behind a
+    // view edit: a launch that asks its operator goes on to the scoreboard's own question. With nobody to ask,
+    // prompts disabled or a detached run, it stays refused by name behind a view edit.
+    row(later({}, Program()), "nothing", "a view edit of Program's line on a game whose board asks for its corners");
+    for (const char* variable : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+      setenv(variable, "1", 1);
+      row(later({}, Program()),
+          "a scoreboard without corners behind a view framed again, with nobody to ask: the launch draws or reads a "
+          "scoreboard, and Program of game would find no corners for it at its first picture once its view is "
+          "framed again (a view edit the configurator stages: the saved maps are of other limits than the "
+          "launch's); no launch of the one application has played that with prompts disabled or in a detached run",
+          std::string("a view edit of that game with nobody to ask: ") + variable);
+      row(later({undrawn}, Program()), "nothing", std::string("and with the board hidden: ") + variable);
+      unsetenv(variable);
+    }
     // A view edit on a launch that turns the saved output (unit 30c): the configurator leaves the turn to the
     // request's passes, whose commit drops the saved output, and no launch of the one application has framed
     // a view at another rotation than its saved output's.
@@ -3939,12 +4242,15 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     }
     // Under outputs and under a manifest a view edit is played (the unit's second part), in passes and in the
     // launch's own graph: an output on a graph the calibration keeps is the next question's. The board is
-    // asked there as into the sink that discards.
+    // asked there as into the sink that discards. The rows below are asked with prompts disabled, where a
+    // board that would be asked for is refused by that name (unit 30n): a launch that asks its operator goes
+    // on, as a launch that draws no board does, and would not tell the two apart.
     const std::string no_corners =
-        "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, and "
-        "Program of game would find no corners for it at its first picture once its view is framed again (a view "
-        "edit the configurator stages: the saved maps are of other limits than the launch's); no launch of the one "
-        "application has played a scoreboard without corners behind a view edit";
+        "a scoreboard without corners behind a view framed again, with nobody to ask: the launch draws or reads a "
+        "scoreboard, and Program of game would find no corners for it at its first picture once its view is framed "
+        "again (a view edit the configurator stages: the saved maps are of other limits than the launch's); no "
+        "launch of the one application has played that with prompts disabled or in a detached run";
+    setenv("HM_NO_SCOREBOARD", "1", 1);
     row(later({undrawn}, Program({"ENCODE_FILE"})), "nothing", "a view edit in passes, into an archive");
     row(later({undrawn}, Program({"RENDER", "ENCODE_FILE"})), "nothing", "and under a preview beside it");
     row(later({undrawn}, Program(), false, true), "nothing", "a view edit in a managed run");
@@ -4080,6 +4386,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       write(claimed);
       std::ofstream(account) << "stitching: {max_output_width: 1024}\n";
     }
+    unsetenv("HM_NO_SCOREBOARD");
     row(later({first_frame, undrawn}, Program()),
         "nothing",
         "a view edit in the launch's own graph, into the sink that discards");

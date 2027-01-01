@@ -7,7 +7,10 @@ environment says 1 it asks: the leveling and then the crop between a solve's pro
 review of the ice mask where a mask is made. Each prompt is a record that names a directory, and a wait there,
 with no deadline, for the answer's file; what the answer says is written into the game. Told one fault, it does
 that one thing wrong: the cases' own test (AmdPromptCaseTest.py) holds each case to refusing the fault named
-beside it.
+beside it. One word it can be told is no fault: with `fixed_notation` it writes the numbers of an answer's
+record in fixed notation with seventeen decimals, which is what a program's standard output has been seen to
+write behind a detector that was compiled earlier in the process. The numbers are the same, and a case reads
+them as numbers.
 
 The two roles differ as the cases' table says (AmdPromptCases.ANSWERS). The launcher reserves an owner for
 every calibration, reviews a saved mask that is not marked before it plays Program, and takes an interrupt and
@@ -91,6 +94,14 @@ class Launch(base.Launch):
         if self.terminated:
             raise Stopped(128 + signal.SIGTERM)
 
+    def written(self, value, fault):
+        """A number as the program writes it into the record of a prompt's answer: every digit it needs and
+        no more, or, in fixed notation (`fixed_notation`, which is no fault: a detector that was compiled
+        earlier in the process leaves its standard output so), with seventeen decimals. Under `fault` the
+        program writes another number than it was answered."""
+        value = float(value) + (0.001 if self.fault == fault else 0.0)
+        return "%.17f" % value if self.fault == "fixed_notation" else number(value)
+
     # The prompts.
     def directory(self, name):
         path = self.state / name
@@ -164,7 +175,7 @@ class Launch(base.Launch):
                     angles = [float(word) for word in words[1:]]
                     framing["rotation_degrees"] = angles
                     say("HSTREAM_RINK_LEVELING status=selected yaw=%s pitch=%s roll=%s" % tuple(
-                        number(angle) for angle in angles))
+                        self.written(angle, "record_other_angle") for angle in angles))
                 if self.fault != "leveling_stage_missing":
                     super().record("leveling", "complete", "done")
             if self.fault == "half_written":
@@ -177,7 +188,7 @@ class Launch(base.Launch):
                     framing["auto_crop"] = words[1] == "1"
                     framing["crop"] = [float(word) for word in words[2:]]
                 say("HSTREAM_PROJECTION_CROP status=selected auto=%s %s" % (
-                    words[1], " ".join(number(word) for word in words[2:])))
+                    words[1], " ".join(self.written(word, "record_other_edge") for word in words[2:])))
         finally:
             self.clear(staging)
 
@@ -434,7 +445,12 @@ def finalize(words):
     where the program recorded one, under the archives' number, a receipt in the game's state that names them
     and says complete, and the publication's lock beside the receipt; then the working directory is gone, the
     log with it, at once. The program is told to write below the run's directory, which a real program reads
-    from the manifest. FINALIZER_FAULT names one thing it does wrong."""
+    from the manifest. The game's record of the run is written before the program starts and says admitted
+    until a publication replaces it. An interrupt or a termination the finalizer is sent is handed to its
+    program, and a program that did not end well, or a run the finalizer was interrupted in, has nothing
+    published: the run's own manifest says failed, with the status, the game's record still says admitted, and
+    the working directory stands. The readings' timeline of a scoreboard, where the program kept one, is
+    published under the archives' number, without a sidecar. FINALIZER_FAULT names one thing it does wrong."""
     fault = os.environ.get("FINALIZER_FAULT", "")
     game = Path(words[words.index("--game-dir") + 1])
     run = words[words.index("--run-id") + 1]
@@ -442,15 +458,35 @@ def finalize(words):
     command = words[words.index("--") + 1:]
     work.mkdir(parents=True)
     (work / "run.yaml").write_text("state: running\n")
-    say("Encoding job; log: " + str(work / "pipeline.log"))
-    with open(work / "pipeline.log", "w") as log:
-        status = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
-                                env=dict(os.environ, HSTREAM_JOB_MANIFEST=str(work / "run.yaml"),
-                                         HM_OUTPUT_WORK_DIR=str(work / "output"))).returncode
     state = game / "_hockeymon"
     receipt = state / ("hstream-job-" + run + ".yaml")
-    if status != 0:
-        receipt.write_text(json.dumps(dict(state="failed", artifacts=[])) + "\n")
+    receipt.write_text(json.dumps(dict(state="admitted")) + "\n")
+    say("Encoding job; log: " + str(work / "pipeline.log"))
+    with open(work / "pipeline.log", "w") as log:
+        program = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
+                                   env=dict(os.environ, HSTREAM_JOB_MANIFEST=str(work / "run.yaml"),
+                                            HM_OUTPUT_WORK_DIR=str(work / "output")))
+        interrupted = []
+
+        def hand_on(received, _frame):
+            interrupted.append(received)
+            program.send_signal(received)
+
+        for number in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(number, hand_on)
+        status = program.wait()
+        # A run the finalizer was interrupted in ends with the signal's status, whatever its program ended with.
+        # A faulty finalizer ends with its program's, or with a plain failure's.
+        if interrupted and fault != "interrupt_unsaid":
+            status = 1 if fault == "interrupt_plain" else 128 + interrupted[0]
+    if status != 0 and fault != "publishes_failed":
+        (work / "run.yaml").write_text("state: failed\nrunner_exit: %d\n" % status)
+        # A faulty finalizer writes the failure into the game's record of the run, which only a publication
+        # replaces, or takes the run's working directory away.
+        if fault == "failure_recorded":
+            receipt.write_text(json.dumps(dict(state="failed")) + "\n")
+        if fault == "failed_work_removed":
+            shutil.rmtree(work)
         return status
     artifacts = []
     for path in sorted(work.rglob("*")):
@@ -478,6 +514,15 @@ def finalize(words):
             say("Preparing " + database.name)
             shutil.copyfile(str(path), str(database))
             artifacts.append(dict(kind="telemetry", destination=str(database)))
+    # The readings' timeline of the scoreboard, where the program kept one: published once, under the
+    # archives' number. A faulty finalizer publishes none, or publishes it under the next number.
+    for path in sorted(work.rglob("*_scoreboard.jsonl")):
+        if fault == "timeline_unpublished":
+            continue
+        timeline = game / ("%s_scoreboard-%d.jsonl" % (game.name, 2 if fault == "timeline_other_number" else 1))
+        say("Preparing " + timeline.name)
+        shutil.copyfile(str(path), str(timeline))
+        artifacts.append(dict(kind="scoreboard", destination=str(timeline)))
     if fault == "game_debris":
         (game / ".hstream-publication-staging").write_text("")
     (state / ".hm-output-publication.lock").write_text("")
@@ -485,7 +530,7 @@ def finalize(words):
         shutil.rmtree(work)
     receipt.write_text(json.dumps(dict(state="running" if fault == "receipt_open" else "complete",
                                        artifacts=artifacts)) + "\n")
-    return 0
+    return status
 
 
 def said_drawn(launch):

@@ -195,7 +195,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}) or (case in HOLDING and not leases):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 21, "twenty-one cases")
+        expect(len(module.CASES) == 22, "twenty-two cases")
         expect(module.NOT_PLAYED == {"launcher": module.NOT_PLAYED["launcher"]} and
                list(module.NOT_PLAYED["launcher"]) == ["restart_edit"], "one case is not played by one role")
         refused(None, "restart_edit", False, "not played by this program")
@@ -266,6 +266,12 @@ def main():
                 ("no_preview", "review", True, ("no paint-preview.png",)),
                 ("claim_released_while_asked", "desk_calibration", True, ("the game is not claimed",)),
                 ("claim_released_while_asked", "review", False, ("the game is not claimed",)),
+                # What the program says of an answer: the numbers it was answered.
+                ("record_other_angle", "desk_calibration", False, ("the angles",)),
+                ("record_other_angle", "desk_calibration", True, ("the angles",)),
+                ("record_other_angle", "monitor_kept_graph", True, ("the angles",)),
+                ("record_other_edge", "desk_calibration", True, ("the crop",)),
+                ("record_other_edge", "desk_one_pass", False, ("the crop",)),
                 # What the answers leave in the game.
                 ("answer_ignored", "desk_calibration", False, ("the leveling's angles in the game",)),
                 ("answer_ignored", "prompt_held", True, ("the leveling's angles in the game",)),
@@ -317,6 +323,23 @@ def main():
                 ("channel_silent", "monitor_own_graph", True, ("the channels that said a first picture",)),
                 ("channel_silent", "monitor_own_graph", False, ("the channels that said a first picture",)),
                 ("preview_archives", "monitor_own_graph", True, ("an archive was written",)),
+                # The same from the recording's start, in the graph that goes on playing (unit 30m's second
+                # part): the prompts, the channel behind them at its picture's size, the application's own
+                # record that it kept its graph, and the pairs as each program counts a kept graph's.
+                ("leveling_unasked", "monitor_kept_graph", True, ("the stages",)),
+                ("crop_unasked", "monitor_kept_graph", False, ("the prompts' records",)),
+                ("paint_unasked", "monitor_kept_graph", True, ("the prompts' records",)),
+                ("strokes_lost", "monitor_kept_graph", False, ("the mask's strokes",)),
+                ("channel_silent", "monitor_kept_graph", True, ("the channels that said a first picture",)),
+                ("shows_early", "monitor_kept_graph", True, ("the channels that said a first picture",)),
+                ("picture_unfitted", "monitor_kept_graph", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "monitor_kept_graph", False, ("the size of the channel's first picture",)),
+                ("preview_archives", "monitor_kept_graph", False, ("an archive was written",)),
+                ("graph_rebuilt", "monitor_kept_graph", True, ("the restart's own record of its graph",)),
+                ("graph_unsaid", "monitor_kept_graph", True, ("the restart's own record of its graph",)),
+                ("kept_at_limit", "monitor_kept_graph", True, ("the pairs against the line's limit",)),
+                ("kept_past_limit", "monitor_kept_graph", False, ("the pairs against the line's limit",)),
+                ("directory_left", "monitor_kept_graph", True, ("a prompt's directory is left",)),
                 # A managed run for the telemetry alone under the prompts.
                 ("finalizer:receipt_open", "desk_telemetry_managed", True, ("the run's receipt",)),
                 ("finalizer:telemetry_unpublished", "desk_telemetry_managed", False, ("the telemetry published",)),
@@ -425,6 +448,11 @@ def main():
         accepted("desk_calibration", False, "a termination that is another program's, in a launch that is not stopped",
                  "terminate_other")
         accepted("prompt_no_owner", True, "a crop that is always asked, in a launch that is refused", "crop_always")
+        # The other notation is no fault: a program whose standard output is in fixed notation writes an
+        # answer's numbers with seventeen decimals, and every case that reads an answer's record takes them.
+        for case, application in (("desk_calibration", False), ("desk_calibration", True),
+                                  ("monitor_kept_graph", True), ("outputs_one_pass", True)):
+            accepted(case, application, "an answer's numbers in fixed notation", "fixed_notation")
         # A case that is none.
         for none in ("calibrated", "none"):
             try:
