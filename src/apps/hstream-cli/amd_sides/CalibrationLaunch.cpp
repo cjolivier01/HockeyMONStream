@@ -3,10 +3,11 @@
 // application shapes them, the sides' rules asked of those, and the AMD launcher's checks before its drop.
 // Nothing here writes anything. One question opens a recording, to read its chapters' headers: where a
 // calibration's frames are (CalibrationFrameOutsideRecording). It reads a chapter's length with the
-// application's own reader, which is OpenCV's capture with no backend named: no plugin is loaded while
-// OpenCV's FFmpeg opens every chapter, and for one it does not open OpenCV tries its other backends, of
-// which the system's build has GStreamer's, in this process and before the claim.
-// docs/gpu-backend-one-application-plan.md, units 30a and 30c.
+// application's own reader (RecordingLength.h, unit 30j: as many chapters as its places need, from each
+// camera's first on), which is OpenCV's capture with no backend named: no plugin is loaded while OpenCV's
+// FFmpeg opens a chapter, and for one it does not open OpenCV tries its other backends, of which the
+// system's build has GStreamer's, in this process and before the claim.
+// docs/gpu-backend-one-application-plan.md, units 30a, 30c and 30j.
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 
 #include <algorithm>
@@ -53,13 +54,13 @@
 #include "hstream/src/libs/stitching/StitchingReframe.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
 #include "hstream/src/libs/tracking/LookAheadCamera.h"
-#include "src/apps/hstream-cli/ChapterLengths.h"
 #include "src/apps/hstream-cli/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/StitchFrameTimePlan.h"
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PromptLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/RecordingLength.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
@@ -1803,24 +1804,14 @@ std::optional<std::string> CalibrationFrameOutsideRecording(
       }
     }
     // The cameras' common length behind their offsets, as the chapters' frames give it and the application
-    // remembers them: nothing where a chapter does not read.
-    const auto length = [&]() -> std::optional<uint64_t> {
-      uint64_t duration = GST_CLOCK_TIME_NONE;
-      for (const Camera& camera : cameras) {
-        uint64_t total_ns = 0;
-        for (const std::string& file : camera.files) {
-          const hm::application::ChapterLength info = hm::application::RecordedChapterLength(file);
-          if (info.fps <= 0.0 || info.frame_count == 0)
-            return std::nullopt;
-          const double seconds = static_cast<double>(info.frame_count) / info.fps;
-          if (!std::isfinite(seconds) || seconds <= 0.0)
-            return std::nullopt;
-          total_ns += static_cast<uint64_t>(seconds * static_cast<double>(GST_SECOND));
-        }
-        duration = std::min(duration, total_ns > camera.offset_ns ? total_ns - camera.offset_ns : 0);
-      }
-      return duration;
-    };
+    // remembers them, read as far as a place below needs it (RecordingLength.h): a place is inside once the
+    // chapters read so far pass it by a second, from each camera's first chapter on, and the whole length,
+    // which is nothing where a chapter does not read, is read only where they do not, for the test and the
+    // words as they were.
+    std::vector<RecordedCamera> recorded;
+    for (const Camera& camera : cameras)
+      recorded.push_back({camera.files, camera.offset_ns});
+    RecordingLength recording(std::move(recorded));
     // Where a pipeline that calibrates is put for a reference that is not counted from the end: at the
     // reference, or where the launch plays from if the reference is the recording's beginning. Certain to
     // have no pair at or past the chapters' length (the header has why).
@@ -1837,30 +1828,36 @@ std::optional<std::string> CalibrationFrameOutsideRecording(
         start_text = "playback.start_seconds";
       }
       const uint64_t place = hm::pipeline_internal::stitch_frame_initial_position(start_ns, reference_ns, true, false);
-      const auto duration = length();
-      if (!duration)
-        return std::nullopt;
-      if (place >= *duration)
-        return "a calibration whose reference frame is outside the recording: First calibration frame is "
-               "outside the synchronized recording (" +
-            (reference_ns != 0 ? reference_text
-                               : "the launch's start, " + start_text + " at " +
-                                     seconds_of(double(start_ns) / GST_SECOND) +
-                                     ", where a calibration whose reference is the recording's beginning takes "
-                                     "its first pair") +
-            ", at or past the end of the " + seconds_of(double(*duration) / GST_SECOND) + of_the_game;
+      if (!recording.CertainlyPasses(place)) {
+        const auto duration = recording.Whole();
+        if (!duration)
+          return std::nullopt;
+        if (place >= *duration)
+          return "a calibration whose reference frame is outside the recording: First calibration frame is "
+                 "outside the synchronized recording (" +
+              (reference_ns != 0
+                   ? reference_text
+                   : "the launch's start, " + start_text + " at " + seconds_of(double(start_ns) / GST_SECOND) +
+                       ", where a calibration whose reference is the recording's beginning takes "
+                       "its first pair") +
+              ", at or past the end of the " + seconds_of(double(*duration) / GST_SECOND) + of_the_game;
+      }
     }
-    // The frame of a mask of a selected time (the same function, for the mask's pass).
+    // The frame of a mask of a selected time (the same function, for the mask's pass). A time is inside a
+    // recording that passes its size, counted from either end (hm::stitching::ResolveRinkMaskFrameTime).
     if (mask_ns) {
-      const auto chapters = length();
-      if (!chapters)
-        return std::nullopt;
-      const uint64_t duration = *chapters;
-      const auto place = hm::stitching::ResolveRinkMaskFrameTime(*mask_ns, duration);
-      if (!place.ok())
-        return "a calibration whose rink mask's frame is outside the recording: " +
-            std::string(place.status().message()) + " (stitching.rink_mask_frame_time " + mask_text + ", in the " +
-            seconds_of(double(duration) / GST_SECOND) + of_the_game;
+      const uint64_t size = *mask_ns < 0 ? uint64_t(-(*mask_ns + 1)) + 1 : uint64_t(*mask_ns);
+      if (!recording.CertainlyPasses(size)) {
+        const auto chapters = recording.Whole();
+        if (!chapters)
+          return std::nullopt;
+        const uint64_t duration = *chapters;
+        const auto place = hm::stitching::ResolveRinkMaskFrameTime(*mask_ns, duration);
+        if (!place.ok())
+          return "a calibration whose rink mask's frame is outside the recording: " +
+              std::string(place.status().message()) + " (stitching.rink_mask_frame_time " + mask_text + ", in the " +
+              seconds_of(double(duration) / GST_SECOND) + of_the_game;
+      }
     }
   } catch (const std::exception&) {
     // Settings that do not read are another question's to refuse.
