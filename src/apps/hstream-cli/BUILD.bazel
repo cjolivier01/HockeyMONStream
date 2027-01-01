@@ -662,6 +662,8 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/StitchPrecision.h",
     "amd_sides/ViewEditLaunch.h",
     "amd_sides/RecordingLength.h",
+    # A batch demux's later caps, handed on in a graph that calibrates and is kept (unit 30m).
+    "amd_sides/LaterCaps.h",
 ]
 
 # What the sides need of the AMD launcher's own, behind the application's dependencies: its reading of a
@@ -3712,7 +3714,9 @@ cc_test(
 # before an output opens, the capture, the hold, the mute and the window, the watch's life, and a whole
 # channel in a pipeline: its output opened at the first picture, held back by a paused process, an output
 # that cannot be opened, the element going down with and without its stream's end, and an output that
-# follows its pipeline to PAUSED and back, a lent one as an owned one. No GPU.
+# follows its pipeline to PAUSED and back, a lent one as an owned one; and the size of Stitched's pictures,
+# asked of the stitcher behind a play tracker that says its first size again, and once more by the picture
+# that opens the output, behind a play tracker that says nothing again. No GPU.
 cc_test(
     name = "amd_preview_channel_test",
     size = "small",
@@ -4118,6 +4122,22 @@ cc_test(
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
 
+# A batch demux's later caps, handed on to its source pads: the batch demux itself, given events alone.
+# What it makes of a caps event behind its update-caps event by itself (nothing), a later size handed on as
+# the pad's own caps, which are another text than the later event's, a size of one other dimension, the same
+# size, a caps event ahead of the update-caps event, two source pads, and a hand-on that cannot be placed,
+# which says one line; and the size a pad's caps name, and a caps event at another size. A warning of GLib's
+# or GStreamer's ends the test, as a critical does. No GPU.
+cc_test(
+    name = "amd_later_caps_test",
+    size = "small",
+    srcs = ["amd_sides/LaterCapsTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
 # What the run's record says of a graph that prepares a calibration: which of its three records a graph
 # has, row by row and against the application's own rule for the graphs it makes again; what each says and
 # counts; a preparation pass read from a pipeline the application's own functions shaped; the reference time
@@ -4267,11 +4287,22 @@ cc_binary(
 # a preview on its line; a reference and a choice that are not the saved calibration's, and a game without
 # its mapping files; a new game solved with a matcher that runs a model; a forced line and a line of another
 # reference with another choice and canvas width; the Stitching Experiments dialog's two lines on a
-# candidate; and a solve from manual control points, whose edited match set amd_edited_match_set makes
-# without the desktop. A case can be named alone.
+# candidate; a solve from manual control points, whose edited match set amd_edited_match_set makes without
+# the desktop; and an archive, a preview or the stitched monitor on a launch from the recording's start that
+# is not paced, whose graph the one application keeps: where the alignment stands and where the launch makes
+# it, each set of outputs alone, the panorama's line sent a seek, a pause of the process and the keys behind
+# its first picture (the runner that sends them is the pause cases', AmdPauseCommandCases.py), a forced line
+# of a calibrated game with every output, a stop inside the calibration with outputs on the line, and the
+# panorama into the sink that discards. Each archive's record and each shown channel's first picture is held
+# to its size: Program's, the launch's own canvas, a camera's picture. A case can be named alone.
 py_test(
     name = "amd_calibration_cases_test",
-    srcs = ["AmdCalibrationCases.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
+    srcs = [
+        "AmdCalibrationCases.py",
+        "AmdOnePassCalibrationTest.py",
+        "AmdPauseCommandCases.py",
+        "AmdProgramLifecycleTest.py",
+    ],
     main = "AmdCalibrationCases.py",
     imports = ["."],
     args = [
@@ -4292,12 +4323,21 @@ py_test(
 # alike, and for each answer that is the launcher's own, what the application says in its place (the cases'
 # table). The cases that begin from a calibration saved under an owner are given the launcher for that game:
 # the application saves no state for a solve of its own without an owner. One case is not the application's
-# (a game edited while its playback restarts), and is not played here. The program built to capture the
-# configurator's document is given too: the case of the dialog's lines captures the preview's line with the
-# word `--show` and without it.
+# (a game edited while its playback restarts), and is not played here; four are the application's alone (a
+# camera framed by the rink map on a forced launch, and on a kept graph the stitched archive alone, Stitched's
+# channel and a camera's channel). The program built to capture the configurator's document is given too: the
+# case of the dialog's lines captures the preview's line with the word `--show` and without it.
+# The forty-eight cases do not fit one start of either rule within its fifteen minutes: by the application on
+# the RX 9060 XT a case of a kept graph takes 34 to 91 seconds. They are played by name, in starts of six
+# cases or fewer.
 py_test(
     name = "amd_calibration_cases_one_test",
-    srcs = ["AmdCalibrationCases.py", "AmdOnePassCalibrationTest.py", "AmdProgramLifecycleTest.py"],
+    srcs = [
+        "AmdCalibrationCases.py",
+        "AmdOnePassCalibrationTest.py",
+        "AmdPauseCommandCases.py",
+        "AmdProgramLifecycleTest.py",
+    ],
     main = "AmdCalibrationCases.py",
     imports = ["."],
     args = [
@@ -4333,6 +4373,7 @@ py_test(
         "AmdCalibrationCases.py",
         "AmdCalibrationStandIn.py",
         "AmdOnePassCalibrationTest.py",
+        "AmdPauseCommandCases.py",
         "AmdProgramLifecycleTest.py",
     ],
     main = "AmdCalibrationCaseTest.py",

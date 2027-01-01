@@ -298,7 +298,7 @@ std::optional<std::string> ReadLayoutFrameVariable() {
   return Variable(kLayoutFrameVariable);
 }
 
-std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable) {
+std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool kept_under_outputs) {
   if (!variable)
     return std::nullopt;
   const std::string what =
@@ -308,6 +308,9 @@ std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& 
   std::error_code error;
   if (variable->empty() || variable->front() != '/' || !fs::is_directory(*variable, error))
     return what + ": its value is no absolute path of a directory";
+  if (kept_under_outputs)
+    return what + " on a launch that calibrates in a graph the application keeps, with an archive or a preview "
+                  "on it";
   return std::nullopt;
 }
 
@@ -402,6 +405,18 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
         return "selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
                "preview on the launch: the launch draws or reads a scoreboard, and Program of " +
             game + " would ask for its corners at its first picture once the turned output's rink mask is made";
+      // The selector's page behind a calibration that is made in a graph the application keeps, under an
+      // archive or a preview (unit 30m): the page would open at that graph's first picture, with the launch's
+      // outputs on the graph that calibrated. No launch of the one application has played one: unit 30m's
+      // launches of a kept graph under outputs draw and read no board, and the page on a kept graph was
+      // played into the sink that discards alone. Asked ahead of the archives' question, as unit 30b's
+      // question of a kept graph was, which answered these launches until unit 30m took it out.
+      if (line.kept_under_outputs)
+        return "selecting the scoreboard's corners behind a calibration made in a graph the application keeps, "
+               "with an archive or a preview on the launch: the launch draws or reads a scoreboard, and Program of " +
+            game +
+            " would ask for its corners at the first picture of the graph that calibrated, with the launch's "
+            "outputs on it";
       // The selector's page behind a calibration in a managed run: no launch of the one application has
       // played one under a manifest, whatever the run's sinks. Behind a calibration the page is played on
       // every set of sinks a launch that is no managed run may have: into the sink that discards, under a
@@ -418,7 +433,7 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     // A stitched playback reads no board, and the configurator resolves the reading settings of every line.
     return kApplications + std::string(readings.status().message());
   }
-  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable()))
+  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.kept_under_outputs))
     return *frame;
   return TimelineDirectoryNotResolved(launch, hm::scoreboard::PausedLayoutFrame::Requested());
 }
