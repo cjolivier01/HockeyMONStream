@@ -230,3 +230,42 @@ cc_test(
         ":video_still",
     ],
 )
+
+# Decodes single key pictures of an MP4 to RGB, each from its own sample at the place the index names:
+# libavcodec and libswscale, and no demuxer.
+cc_library(
+    name = "keyframe_reader",
+    srcs = ["KeyframeReader.cpp"],
+    hdrs = ["KeyframeReader.h"],
+    include_prefix = "hstream/src/libs/media",
+    linkopts = [
+        "-L/usr/local/lib",
+        "-lavcodec",
+        "-lavutil",
+        "-lswscale",
+    ],
+    deps = [
+        ":mp4_splice",
+        "@com_google_absl//absl/status:status",
+        "@com_google_absl//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "keyframe_reader_test",
+    size = "small",
+    srcs = ["KeyframeReaderTest.cpp"],
+    linkopts = [
+        "-L/usr/local/lib",
+        "-lavformat",
+        "-lavcodec",
+        "-lavutil",
+        "-lswscale",
+    ],
+    deps = [
+        ":keyframe_reader",
+        ":mp4_splice",
+        ":synthetic_mp4",
+        ":test_mp4",
+    ],
+)
