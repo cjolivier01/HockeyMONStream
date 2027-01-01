@@ -50,8 +50,9 @@ from AmdCalibrationCases import MASK, SOLVE, pictures, play, text_of, unplayed, 
 from AmdOnePassCalibrationTest import set_saved_scalar
 
 CASES = ["desk_calibration", "desk_outputs", "desk_one_pass", "desk_kept", "desk_panorama", "outputs_one_pass",
-         "monitor_panorama", "desk_managed", "one_pass_managed", "prompt_stop", "prompt_terminate", "prompt_no_owner",
-         "review", "prompt_held", "other_reference", "stale_prompted", "restart_edit"]
+         "monitor_panorama", "desk_managed", "desk_managed_archives", "one_pass_managed", "prompt_stop",
+         "prompt_terminate", "prompt_no_owner", "review", "prompt_held", "other_reference", "stale_prompted",
+         "restart_edit"]
 
 # The three variables a desktop sets, each at the one value that asks. Its main window sets the crop's on
 # every line whose mapping is Hugin's while the crop's switch is on, a line that only plays among them (not
@@ -673,13 +674,26 @@ def desk_managed(case):
     line, under a manifest: the finalizer runs the launch, the operator answers each prompt as it is asked,
     and the run publishes. Its receipt says complete, its working directory is gone, and the game holds one
     file for the archive, with a picture for each pair the run said."""
+    return desk_managed_under(case, "the desktop's calibration under its prompts in a managed run",
+                              "RENDER,ENCODE_FILE")
+
+
+def desk_managed_archives(case):
+    """The same into Program's archive alone, which is the desktop's Play with an export on and no preview. An
+    archive's sink waits for no picture at a change of state (unit 26d), so the passes that calibrate with
+    their outputs closed can be retired."""
+    return desk_managed_under(case, "the desktop's calibration under its prompts in a managed run into an archive",
+                              "ENCODE_FILE")
+
+
+def desk_managed_under(case, what, sinks):
+    """A game the desktop has still to calibrate, calibrated under its prompts as a managed run with `sinks` on
+    the line, and what the run published."""
     owner, maps = case.desk_game()
-    what = "the desktop's calibration under its prompts in a managed run"
     devices = case.root / "asound.conf"
     devices.parent.mkdir(parents=True, exist_ok=True)
     devices.write_text("</usr/share/alsa/alsa.conf>\n"
                        "pcm.hstream_null { type linear slave { pcm null format S16_LE } }\n")
-    sinks = "RENDER,ENCODE_FILE"
     command, managed = case.managed(with_sinks(
         case.line("--clean-expected-invalidation-id=" + owner,
                   "--options=pipeline.hmaudio.alsa-dest-device=hstream_null"), sinks))

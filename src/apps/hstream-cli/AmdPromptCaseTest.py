@@ -195,7 +195,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}) or (case in HOLDING and not leases):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 17, "seventeen cases")
+        expect(len(module.CASES) == 18, "eighteen cases")
         expect(module.NOT_PLAYED == {"launcher": module.NOT_PLAYED["launcher"]} and
                list(module.NOT_PLAYED["launcher"]) == ["restart_edit"], "one case is not played by one role")
         refused(None, "restart_edit", False, "not played by this program")
@@ -303,6 +303,9 @@ def main():
                 ("archive_missing", "desk_managed", True, ("the archives published",)),
                 ("archive_short", "desk_managed", False, ("the pictures of the published",)),
                 ("paint_unasked", "desk_managed", True, ("the prompts' records",)),
+                # And that managed run into an archive alone.
+                ("finalizer:receipt_open", "desk_managed_archives", True, ("the run's receipt",)),
+                ("archive_missing", "desk_managed_archives", False, ("the archives published",)),
                 # And in the launch's own graph, in a managed run.
                 ("finalizer:receipt_open", "one_pass_managed", True, ("the run's receipt",)),
                 ("finalizer:work_left", "one_pass_managed", False, ("the run's working directory is left",)),

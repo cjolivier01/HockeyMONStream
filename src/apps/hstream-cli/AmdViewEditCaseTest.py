@@ -194,7 +194,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 27, "twenty-seven cases")
+        expect(len(module.CASES) == 28, "twenty-eight cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
@@ -375,6 +375,9 @@ def main():
                 ("finalizer:work_left", "view_own_managed", both, ("the run's working directory is left",)),
                 ("archive_short", "view_own_managed", both, ("the pictures of the published",)),
                 ("retired_shows", "view_own_managed", (True,), ("the channels that said a first picture",)),
+                # And a managed run into archives alone.
+                ("finalizer:publishes_nothing", "view_width_managed_archives", both, ("the archives published",)),
+                ("archive_short", "view_width_managed_archives", both, ("the pictures of the published",)),
         ):
             for application in roles:
                 refused(fault, case, application, *named)

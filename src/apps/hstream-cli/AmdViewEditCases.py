@@ -102,7 +102,9 @@ CASES = ["view_saved", "class_in_process", "class_tools", "class_crop", "class_l
          "view_saved_outputs", "view_saved_archive", "view_saved_preview", "view_monitor", "view_width_outputs",
          "view_stop_outputs", "view_tool_fails_outputs", "view_review_outputs",
          # A view edit in a managed run, which is what a desktop's Play with an export on is.
-         "view_width_managed", "view_own_managed"]
+         "view_width_managed", "view_own_managed",
+         # And into archives alone, the desktop's Play with an export on and no preview.
+         "view_width_managed_archives"]
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
 NOT_PLAYED = {
@@ -999,14 +1001,29 @@ def view_width_managed(case):
     nothing and the launcher solves in passes of its own; the launch's own graph then writes and shows, and
     the run publishes. Its receipt says complete, its working directory is gone, and the game holds one file
     for each archive, with a picture for each pair the run said."""
+    return width_managed(case, "another canvas width by the line, in a managed run",
+                         case.context.answers["archives"] + ",RENDER")
+
+
+def view_width_managed_archives(case):
+    """The same into the role's archives alone, which is the desktop's Play with an export on and no preview:
+    no channel is shown, and the run publishes one file for each archive. An archive's sink waits for no
+    picture at a change of state (unit 26d), so a pass that prepares with its outputs closed can be retired."""
+    return width_managed(case, "another canvas width by the line, in a managed run into archives alone",
+                         case.context.answers["archives"])
+
+
+def width_managed(case, what, sinks):
+    """Another canvas width by the line on the base, as a managed run with `sinks` on the line. Returns what
+    was found: the pairs, what the launch did, the canvas, what the run published and, under a preview, the
+    pictures the channel drew."""
     case.based()
-    what = "another canvas width by the line, in a managed run"
-    sinks = case.context.answers["archives"] + ",RENDER"
     line, env = with_outputs(case, case.base_line(width=1536), sinks)
     command, managed = case.managed(line)
     found = launch_at(case, what, command, "width", 1536, env=env)
     published = case.published_run(managed, what, found["frames"], sinks)
-    drew = calibration.shown(case, case.last_run, what, "program")
+    shows = "RENDER" in sinks.split(",")
+    drew = calibration.shown(case, case.last_run, what, "program") if shows else None
     return dict(frames=found["frames"], width=found["did"], canvas=found["canvas"], published=published,
                 drawn=drew, seconds=found["seconds"])
 
