@@ -2796,7 +2796,9 @@ def turn_page_managed_case(context, name):
     assert len(videos) == 1 and re.fullmatch(
         re.escape(case.game.name) + r"-program_8k_output-with-audio-\d+\.mp4", videos[0].name), (
             name, what, "the archives published", [path.name for path in videos])
-    # The published file is the finalizer's remux of what the run wrote: its pictures are the run's pairs.
+    # The published file is the finalizer's remux of what the run wrote, and its sound ends a quarter of a
+    # frame ahead of its pictures (fifteen pictures of 0.25025 s, sound of 0.25 s): it is held by its
+    # pictures, one for each pair, and not to picture and sound ending together, as a run's own file is.
     frames = context.reads.frames(videos[0])
     assert frames == pairs, (name, what, "the published archive's pictures and the run's pairs", frames, pairs)
     after = harness.saved_state(case.root, context.game)
