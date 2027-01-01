@@ -6320,7 +6320,8 @@ See `docs/look-ahead-camera.md`.
 
 `hstream-shifts` uses no GPU and is the same program in a ROCm build. No
 package is made for ROCm, so `make perf-rocm` builds it, with
-`hstream-shifts-scan`, the program it starts for `scan`, beside it, and an AMD
+`hstream-shifts-scan`, the program it starts for `scan` and for the scan of
+`detect`, beside it, and an AMD
 host runs `bazel-bin/src/apps/hstream-shifts/hstream-shifts` of that build. One thing
 differs for an archive an AMD run wrote. A range begins on an IDR picture.
 The AMD encoder (`vah265enc`) makes every key picture one: set as a run sets

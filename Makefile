@@ -240,7 +240,8 @@ hstream-web-job:
 	$(BAZEL) build --config=$(BUILD_CONFIG) $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/apps/hstream-ui:hstream-web-job
 
 # The shift-video tool needs no GPU. An AMD host, which has no package, gets it from perf-rocm.
-# It is two programs in one directory: the tool, and hstream-shifts-scan, which the tool starts for `scan`.
+# It is two programs in one directory: the tool, and hstream-shifts-scan, which the tool starts for `scan` and
+# for the scan of `detect`.
 hstream-shifts:
 	$(BAZEL) build --config=$(BUILD_CONFIG) $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/apps/hstream-shifts:hstream-shifts //src/apps/hstream-shifts:hstream-shifts-scan
 

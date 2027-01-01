@@ -20,7 +20,8 @@ document describes what exists of that, as nine commands of one tool:
   tool.
 - `hstream-shifts solve` finds each player's shifts from that evidence and the
   game's roster, and writes them as the run's list.
-- `hstream-shifts detect` is the two in one: it scans a run and solves it.
+- `hstream-shifts detect` is the two in one: it scans a run, in that same
+  program, and then solves it, in the tool.
   `docs/shift-detection.md` describes what a scan and a solve do, how well,
   and what they get wrong.
 
@@ -1809,10 +1810,27 @@ and `--game-id` as `scan` takes them. A game that holds the run's evidence
 already is not scanned again, so `detect` after a roster was typed solves
 and no more. For a game whose roster lists nobody it prints the two sides
 `roster --suggest` prints, says how to type a roster, and ends with status
-69; the numbers that were read are the scan's own last line. A `detect` that
-is stopped ends as the command it is in ends: a stopped scan keeps its work
-to go on from, a stopped solve writes nothing, and a scan that was through
-has left the run's evidence in the game.
+69; the numbers that were read are the scan's own last line.
+
+The two halves are two processes. The scan is the program `scan` starts,
+`hstream-shifts-scan` beside the tool (`docs/shift-detection.md`, "A program
+of its own"): `detect` starts it with the scan's words and with its own
+standard input, output and error, and waits for it. The solve runs in the
+tool itself, and only after a scan that ended with status 0. Any other end
+of the scan is the end of `detect`: it ends as `scan` ends there, with the
+same lines and the same status, and nothing is suggested or solved. That
+holds where the program is not there, too: status 69, by the program's
+name. `solve` and `roster --suggest` start no program and work without it.
+
+A stop is one stop for the two. SIGINT or SIGTERM sent to the tool goes on
+to the scan, which says what it kept and ends, and `detect` ends with the
+scan's status; a `detect` after that goes on from what the scan kept. A stop
+that finds the scan through ends `detect` there, before anything is
+suggested or solved, with status 130 and the line `stopped after the scan,
+whose evidence is in the game; no list was written`. Under `--follow-stdin`
+the scan reads the standard input while it runs and the tool reads it from
+then on, so the end of that input, or a line `q`, stops whichever of the two
+is at work. A stop during the solve is the solve's, which writes nothing.
 
 What `solve` leaves in a game is the list, saved as an import's is: whole
 through `work/`, under the shift lock, with the inventory refreshed ("What
@@ -1832,7 +1850,13 @@ one file's hash and hold another's shifts.
 | 69 | not there: the game directory, the run's evidence, the game's roster or a player on it, the solver's model of the baseline's name; for `detect`, also what `scan` lacks |
 | 75 | try again later: an operation owns the game, `--no-wait` met another shift command, or the evidence changed while it was read |
 | 78 | a key of the baseline's `shifts.solver` is missing or malformed, or `workflow.poll_interval_ms`, which a solve without a game does not read |
-| 130 | it was stopped, and nothing was written |
+| 130 | it was stopped, and no list was written |
+
+`detect` ends with its scan's status where the scan does not end with 0, so
+for `detect` each status also means what it means for a scan
+(`docs/shift-detection.md`, "What a scan says"): a scan that was stopped
+says what it kept, and one that failed after its evidence had its name has
+published it.
 
 ## Correct a list
 
@@ -2055,8 +2079,9 @@ first, eight were right, against four or five in twenty drawn at random.
 ## Building it
 
 The tool needs neither a GPU nor Qt. It builds for both GPU backends and on
-the Jetson, where `scan` alone does not run: it needs a software decoder,
-which the Jetson's libavcodec lacks, and says so.
+the Jetson, where `scan` does not run and `detect` ends as its scan does: a
+scan needs a software decoder, which the Jetson's libavcodec lacks, and says
+so.
 
 ```
 make hstream-shifts
@@ -2066,11 +2091,13 @@ bazel-bin/src/apps/hstream-shifts/hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.t
 The tool is two programs. `hstream-shifts` takes every command, and links
 neither a decoder nor a model's runtime. The scan itself is
 `hstream-shifts-scan`, which needs both; `hstream-shifts scan` starts it from
-beside the tool's own file and ends with its status
+beside the tool's own file and ends with its status, and `detect` starts it
+the same way for its scan
 (`docs/shift-detection.md`, "A program of its own").
 `make hstream-shifts` builds the two into one directory, and whoever copies
-the tool elsewhere copies both: without the second, `scan` ends with status
-69 and names the file that is missing, and the other commands work.
+the tool elsewhere copies both: without the second, `scan` and `detect` end
+with status 69 and name the file that is missing, and the other commands
+work.
 
 It is not in the packages yet. On an AMD host, for which no package is made,
 `make perf-rocm` builds both with the rest. `import`, `video`, `correct`, `scan`,
@@ -2175,10 +2202,21 @@ says it held against the kernel's count, a list that cannot be written, an
 evidence that changes while a solve reads it, a solve that waits for the
 shift lock and one that is stopped, a side nobody typed, what
 `roster --suggest` prints and refuses, and then
-`list`, `correct` and `video` on the detected list; and `detect` on the
+`list`, `correct` and `video` on the detected list. It holds `detect` to its
+two processes on every host, with a copy of the tool in a directory of its
+own: without the scan's program, where `detect` ends with 69 by the
+program's name and `solve` and `roster --suggest` give what they give beside
+it; and beside a script that stands in for the program, which shows what the
+scan is handed, that the solve follows a scan that ended well and no other,
+that the scan is the tool's child in the tool's process group, and what a
+stop does: sent to the tool alone, finding the scan through, as the end of
+the standard input or a line `q` under `--follow-stdin`, and a tool that is
+killed. And it runs `detect` on the
 scan's made-up run, where the host can scan it: without a roster, with one,
-with the run and the game's id it hands to its scan, and with what it can
-meet once the scan is done. Two tests of
+with the run and the game's id it hands to its scan, with what it can
+meet once the scan is done, and stopped while the real program scans; on a
+build that decodes no picture it holds `detect` to the scan's refusal. Two
+tests of
 one source (`ShiftsToolTest.py`) run the rest of the built tool:
 `//src/apps/hstream-shifts:shifts_tool_test` has the cases of `cut` on
 hand-written MP4s and of `import`, `list` and `video` on games it makes in a

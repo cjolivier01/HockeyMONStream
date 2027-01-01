@@ -42,11 +42,12 @@ published files and runs on a desktop that holds the game. `import`, `list` and 
 `hstream-shifts scan` does not scan in the tool's own process. A scan decodes pictures and runs the number
 reader, and no other command needs the libraries that takes: libavcodec and ONNX Runtime, with what those
 load in turn. So the scan is a second program, `hstream-shifts-scan` (`ScanMain.cpp`), built with the tool
-and standing beside it, and the tool's `scan` starts it (`ScanProgram.cpp`):
+and standing beside it, and the tool's `scan` starts it (`ScanProgram.cpp`), as `detect` does for its scan:
 
 - The tool looks for the program beside its own file, which it asks the system for. It does not search
   `PATH` and does not go by the directory it was started in. Where the program is not there, `scan` ends
-  with status 69 and names the file it looked for; every other command is what it was.
+  with status 69 and names the file it looked for, and so does `detect`; every other command is what it
+  was.
 - The program gets the command's words, with `--no-wait` and `--follow-stdin` as the command was given
   them, and the tool's standard input, output and error. Every line of a scan is the program's, and it is
   the program that reads the standard input under `--follow-stdin`.
@@ -61,6 +62,12 @@ and standing beside it, and the tool's `scan` starts it (`ScanProgram.cpp`):
 
 Started by itself, `hstream-shifts-scan GAME ...` is the command: the same words, the same lines under the
 tool's name, the same statuses.
+
+`hstream-shifts detect` is two processes for that reason: its scan is this program, started in the same way,
+and its solve runs in the tool, once the program has ended with status 0. Any other end of the program is
+the end of `detect`, as it is of `scan`. A stop that was sent on and finds the scan through is the tool's
+too: `detect` then ends with status 130 before it suggests or solves (`docs/shift-videos.md`, "Find a run's
+shifts"). `solve` and `roster --suggest` read an evidence file and start no program.
 
 On the desktop this page's figures were taken on, the tool names nine shared libraries as needed and the
 system's loader maps 18 objects to start it, in 2 ms; for the program it maps 131, in 19 to 21 ms. On the
