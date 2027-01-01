@@ -7699,6 +7699,27 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
             "egl - -",
             "the window's stitched line under a window with a completion asked, from a minute in");
         unprepared();
+        // The panorama's own window, scaled, as the main window writes it where it embeds none (`--show
+        // --show-scaled=R`; unit 31h opens the word on the panorama's line with the render sink). A line that
+        // calibrates is asked the same with it: the kept graph's question from the beginning, and from a
+        // later start it goes on.
+        const auto scaled = [&](const char* start) {
+          std::vector<std::string> line = by_the_window(start);
+          line.push_back("--show");
+          line.push_back("--show-scaled=0.3012048193");
+          return line;
+        };
+        refused_for(
+            scaled("--start-time=00:00:00"),
+            KeptGraph("a completion the environment asks for (HSTREAM_CALIBRATION_PENDING)"),
+            "the window's stitched line under the panorama's scaled window with a completion asked, from the "
+            "beginning");
+        draws(
+            scaled("--start-time=00:01:00"),
+            "egl - -",
+            "the window's stitched line under the panorama's scaled window with a completion asked, from a minute "
+            "in");
+        unprepared();
       }
       unsetenv("HSTREAM_CALIBRATION_PENDING");
       std::string pending = kCompleteSettings;
@@ -9306,10 +9327,12 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "calibrating with a setting that does not read: Output label accepts only ASCII letters, numbers, spaces, "
         "hyphens and underscores",
         "a forced line whose label, by an option, is none");
-    refused_for(
+    // A memory profile that is none is asked of every playback's line ahead of the tables (unit 31h), and is
+    // refused there in that unit's form of words; the window's table's reader of the profile stands behind it.
+    not_taken(
         with({"--force-reconfigure", "--options=runtime.gpu_memory_profile=tiny"}),
-        "calibrating with a setting that does not read: runtime.gpu_memory_profile must be auto, low, or standard "
-        "(got 'tiny')",
+        "a memory profile that is none (runtime.gpu_memory_profile must be auto, low, or standard (got 'tiny'))",
+        "write auto, low or standard",
         "a forced line under a memory profile that is none");
     // Two values the window's table opens that the application's own parsers refuse once the game is written
     // (unit 30i): the other backend's compiled detector by a path the detector's parser does not resolve, and

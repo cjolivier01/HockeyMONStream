@@ -515,8 +515,9 @@ RESTART_VALUES = {
 # from, each under a rule of its own). A word of the first list, by its literal; the controls' words by the key
 # each names.
 CLOSED_TABLE, WINDOWS_TABLE = "kOpenCalibrationSettings", "kWindowCalibrationSettings"
-SCOREBOARDS = (REFUSED, "a line of no table: named with the window's whole line of a new game, which waits for the "
-                        "scoreboard's page behind a calibration under an archive or a preview (unit 30d)")
+SCOREBOARDS = (REFUSED, "a line of no table: the window names the scoreboard's settings where the game's board is "
+                        "in use, and on a line that calibrates the start-up refuses the line for the first of them; "
+                        "the page behind a calibration is played on lines that name none (unit 30d)")
 CALIBRATING = {
     "--output-label=": (OPEN, WINDOWS_TABLE + ": the parser makes the key output.label of the word, also where it "
                                               "has no text (TYPED_KEYS)"),
@@ -531,7 +532,10 @@ CALIBRATING = {
     "--enable-sinks=%1": (PLAYED, "unit 30a into the sink that discards; an archive, a preview and a managed run "
                                   "where the graph is made again behind the calibration: unit 30b"),
     "--show": (PLAYED, "unit 30e, with the render sink among the line's sinks"),
-    "--show-scaled=%1": (REFUSED, "unit 31h"),
+    "--show-scaled=%1": (OPEN, "unit 31h: the panorama's own window, scaled, on the panorama's line with the "
+                               "render sink; a line that calibrates is asked with it what a calibration under a "
+                               "window is asked (units 30b and 30f), and no launch on a device has calibrated "
+                               "under it"),
     "--options=%1": (OPEN, CLOSED_TABLE + ": the group's six at the desktop's values (unit 30e)"),
     "--options=pipeline.hmstitcher.calibration-frame-count=%1": (OPEN, CLOSED_TABLE),
     "--start-time=%1": (PLAYED, "unit 30a"),

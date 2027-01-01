@@ -1923,17 +1923,22 @@ def main():
                      "a constant of the desktop's lines at another value: the launch's options or overlay name "
                      "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
                      "a forced calibration that switches the sound off", complete)
-    # The window's settings that a calibration reads (unit 30i): a memory profile that is none of the three is
-    # refused in the configurator's words. The line also has the window's word of no label, which the parser
-    # makes a key of: the line is refused for its profile, so the label's key was a table's. And two values
-    # the window's table opens that the application's own parsers refuse once the game is written, on
+    # The window's settings that a calibration reads (unit 30i). A memory profile that is none of the three is
+    # asked of every playback's line ahead of the tables (unit 31h) and refused there, in that unit's form of
+    # words. The window's word of no label, which the parser makes a key of, is a key of the window's table:
+    # a forced line with it is refused for the sound's constant, which is asked behind the tables' keys. And two
+    # values the window's table opens that the application's own parsers refuse once the game is written, on
     # Program's forced line: the other backend's compiled detector by a path the detector's parser does not
     # resolve, and the game's name in the play tracker's database with a semicolon, on a launch that records
     # nothing. Each is refused before the claim, in the parser's words, with everything as it was.
-    playback_refused(["--force-reconfigure", "--output-label=", "--options=runtime.gpu_memory_profile=tiny"],
-                     "calibrating with a setting that does not read: runtime.gpu_memory_profile must be auto, low, "
-                     "or standard (got 'tiny')",
-                     "a forced calibration under a memory profile that is none", complete)
+    not_taken_at_the_start(
+        [*PLAYBACK, "--force-reconfigure", "--output-label=", "--options=runtime.gpu_memory_profile=tiny"],
+        "a memory profile that is none (runtime.gpu_memory_profile must be auto, low, or standard (got 'tiny'))",
+        "write auto, low or standard", game=complete)
+    playback_refused(["--force-reconfigure", "--output-label=", "--options=pipeline.hmaudio.enable=0"],
+                     "a constant of the desktop's lines at another value: the launch's options or overlay name "
+                     "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
+                     "a forced calibration with the window's word of no label that switches the sound off", complete)
     program_refused(["--force-reconfigure", "--options=pipeline.primary-gie.model-engine-file=/dev/null/x.engine"],
                     "calibrating with a setting that does not read: pipeline.primary-gie.model-engine-file is a path "
                     "the detector's parser does not resolve (/dev/null/x.engine): Could not parse model-engine-file "
