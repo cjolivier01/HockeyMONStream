@@ -1523,7 +1523,7 @@ def mask_passes_case(context, name):
         now = lifecycle().saved_state(case.root, context.game)
         moved = sorted(path for path in maps if now.get(path) != maps[path])
         assert not moved, (name + what, "the run replaced the alignment's files", moved)
-        masks.append(now[MASK_FILE][3])
+        masks.append(now[MASK_FILE][3] if MASK_FILE in now else None)
 
     told = played(case, frames=math.ceil(PLAYED * context.rate), after=after,
                   between=lambda: case.unmasked(again=True))
