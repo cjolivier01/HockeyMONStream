@@ -23,7 +23,15 @@ LIST_STAND_IN is a JSON document:
                  them before its first pair)
     canvas       [width, height]: the stitched canvas, where it is not the one the game's saved calibration
                  names
+    input        a file: it keeps there what it found in its environment of a launch that is read in step,
+                 and every line of its input
     fault        the one thing it does wrong, or nothing (the names are the branches below)
+
+A launch that finds STAND_IN_READ_IN_STEP=1 in its environment is read in step (AmdPauseCommandCases.py, play):
+its input says how many of its lines its case has read (`#read N`), and the run stands behind each line it
+says until that line is read, so a command finds the run where the line that asked for it left it. With the
+fault `out_of_step` it takes no such word: it plays on, and its run is over before it takes a line of its
+input.
 
 A pair K has the time phase_ns + K periods. A run plays the pairs from the first one at or after its start,
 which its line names or a setting does (`playback.start_seconds`, by an option or by a settings overlay): a
@@ -64,6 +72,7 @@ and a receipt; a run that was not completed keeps its working directory.
 """
 from decimal import Decimal
 from fractions import Fraction
+import ctypes
 import json
 import math
 import os
@@ -89,14 +98,37 @@ SINKS = {
 ENCODERS_WIDEST = 8192
 
 
+IN_STEP = "STAND_IN_READ_IN_STEP"
+# Whether the launch is read in step, and the lines it has said.
+STEP = dict(on=False, said=0)
+
+
+def stand(text):
+    """In a launch that is read in step, the run stands behind what it has just said until its case has read
+    it, and has sent what it made the case send."""
+    STEP["said"] += text.count("\n") + 1
+    if STEP["on"]:
+        FEED.stand(STEP["said"])
+
+
 def say(text):
     sys.stdout.write(text + "\n")
     sys.stdout.flush()
+    stand(text)
 
 
 def complain(text):
     sys.stderr.write(text + "\n")
     sys.stderr.flush()
+    stand(text)
+
+
+def said_at_a_signal(text, descriptor=1):
+    """A line said from a signal's handler: the whole line in one write, past the stream's buffer. The handler
+    can come while the run is inside that buffer's own write, and a second write through the buffer from there
+    is an error of the interpreter's own (a reentrant call): it ended a stand-in that was to say a line and die
+    by its signal in an error instead, and its fault's row then failed for another reason than its own."""
+    os.write(descriptor, (text + "\n").encode())
 
 
 def grouped(text):
@@ -142,10 +174,29 @@ def leave_a_process():
 
 
 class Input:
-    """The run's input, read where the run asks for it: its whole lines, and its end, once."""
+    """The run's input, read where the run asks for it: its whole lines, and its end, once. A line that says
+    how many of the run's lines its case has read (`#read N`, in a launch that is read in step) is no line of
+    the run's: its number is kept."""
 
     def __init__(self):
-        self.buffer, self.lines, self.ended, self.told = b"", [], False, False
+        self.buffer, self.lines, self.ended, self.told, self.read, self.kept = b"", [], False, False, 0, None
+
+    def fill(self):
+        """What has come is read: its whole lines are kept, and the input's end."""
+        chunk = os.read(0, 65536)
+        if not chunk:
+            self.ended = True
+            return
+        *whole, self.buffer = (self.buffer + chunk).split(b"\n")
+        for line in whole:
+            line = line.decode()
+            if self.kept:
+                with open(self.kept, "a") as kept:
+                    kept.write(line + "\n")
+            if line.startswith("#read "):
+                self.read = int(line.split()[1])
+            else:
+                self.lines.append(line)
 
     def take(self, wait):
         """A line that has ended; nothing where none has within `wait` seconds; None, once, at the input's
@@ -164,12 +215,17 @@ class Input:
             ready, _, _ = select.select([0], [], [], remaining)
             if not ready:
                 return ""
-            chunk = os.read(0, 65536)
-            if not chunk:
-                self.ended = True
-                continue
-            *whole, self.buffer = (self.buffer + chunk).split(b"\n")
-            self.lines += [line.decode() for line in whole]
+            self.fill()
+
+    def stand(self, said):
+        """Waits until the run's case has read `said` of its lines, or the input has ended; the lines that come
+        meanwhile are kept for the run."""
+        while self.read < said and not self.ended:
+            select.select([0], [], [])
+            self.fill()
+
+
+FEED = Input()
 
 
 class Cancelled(Exception):
@@ -180,10 +236,29 @@ class Cancelled(Exception):
         self.words, self.code = words, code
 
 
+def under_its_finalizer(ends_with_it):
+    """What the finalizer gives the program it starts (Publication.cpp), as Popen's `preexec_fn`: a process
+    group of its own, and the kernel's termination when the finalizer ends. A test that is killed has its
+    launch's group ended (AmdProgramLifecycleTest.py, launched_apart), which is the finalizer's and not the
+    program's: with this a finalizer that is killed leaves no program playing. The stand-in has one thread,
+    which waits for the program."""
+    finalizer = os.getpid()
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+
+    def before_the_program():
+        os.setpgid(0, 0)
+        if ends_with_it:
+            prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+            if os.getppid() != finalizer:
+                os._exit(125)
+
+    return before_the_program
+
+
 def finalize(words):
     """The finalizer: a manifest, the program under it in a process group of its own with what it prints kept
     in the working directory, an interrupt handed on to that group, and the publication of a run that was
-    completed."""
+    completed. The program ends when its finalizer does."""
     told = json.loads(os.environ["LIST_STAND_IN"])
     fault = told.get("fault") or ""
     separator = words.index("--")
@@ -202,7 +277,8 @@ def finalize(words):
     interrupted = [0]
     with open(work / "pipeline.log", "w") as log:
         child = subprocess.Popen(command, env=dict(os.environ, HSTREAM_JOB_MANIFEST=str(manifest)), stdout=log,
-                                 stderr=subprocess.STDOUT, preexec_fn=lambda: os.setpgid(0, 0))
+                                 stderr=subprocess.STDOUT,
+                                 preexec_fn=under_its_finalizer(fault != "program_outlives_finalizer"))
 
         def forward(number, _frame):
             interrupted[0] = number
@@ -259,6 +335,11 @@ def finalize(words):
 def program(words):
     told = json.loads(os.environ["LIST_STAND_IN"])
     fault, application = told.get("fault") or "", told["application"]
+    STEP["on"] = os.environ.get(IN_STEP) == "1" and fault != "out_of_step"
+    if told.get("input"):
+        FEED.kept = told["input"]
+        with open(FEED.kept, "a") as kept:
+            kept.write("%s=%s\n" % (IN_STEP, os.environ.get(IN_STEP, "")))
     game, start, limit, clip_end, sinks, options = None, None, None, None, "", {}
     while words:
         word = words.pop(0)
@@ -430,7 +511,7 @@ def program(words):
         gain = 1.0
     run = dict(pairs=0, levels=[], times=[], generation=0, paused=False, stopping=False, interrupted=False,
                terminated=False, progress=1, record=time.monotonic(), at_end=False, count=count)
-    feed = Input()
+    feed = FEED
 
     def interrupt(*_):
         run["stopping"] = run["interrupted"] = True
@@ -453,9 +534,10 @@ def program(words):
                 for path in files.values():
                     path.unlink()
             if fault == "term_words":
-                complain(CANCELLED + "Program runtime cancelled")
+                said_at_a_signal(CANCELLED + "Program runtime cancelled", 2)
             if fault == "term_complete_then_dies":
-                last_record()
+                said_at_a_signal("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (
+                    run["pairs"], 7 * run["pairs"]))
             if fault != "term_handled":
                 die_by_the_signal()
         elif fault == "term_dies":
@@ -671,7 +753,11 @@ def program(words):
                 time.sleep(pace)
                 pair()
         while run["pairs"] < run["count"]:
-            serve(pace)
+            if fault == "out_of_step":
+                # It takes no word of how far it is read: it plays on, and takes no line while it has a pair.
+                time.sleep(pace)
+            else:
+                serve(pace)
             # A stop ends the run behind the pair it has, and a jump to the recording's end leaves no pair.
             if (run["stopping"] and fault != "stop_ignored") or run["pairs"] >= run["count"]:
                 break
