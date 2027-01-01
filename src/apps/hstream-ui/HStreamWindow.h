@@ -410,6 +410,7 @@ class HStreamWindow : public QMainWindow {
   QString selectedPipelinePreviewChannel() const;
   int previewReadyTimeoutMs() const;
   void clearPreviewFrames();
+  void updatePreviewWait();
   void updatePreviewTabResolution(const QString& channel, int width, int height);
   bool handleGpuPreviewStatus(const QString& line);
   bool handlePreviewOverlayDiagnostic(const QString& line);

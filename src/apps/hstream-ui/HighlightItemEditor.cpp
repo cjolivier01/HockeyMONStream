@@ -67,6 +67,7 @@ class Target : public hm::ui::NativePreviewSurface {
       setAttribute(Qt::WA_NativeWindow);
   }
   void active(bool n) {
+    wait.expect(n);
     native = n;
     setAttribute(Qt::WA_PaintOnScreen, n);
     setAttribute(Qt::WA_NoSystemBackground, n);
@@ -308,6 +309,7 @@ class Editor : public QDialog {
         timer.stop();
         target->active(false);
       } else if (s.finished) {
+        target->wait.expect(false);
         timer.stop();
         held_frame_ms = s.cancelled ? -1 : pending_frame_ms;
         pending_frame_ms = -1;
