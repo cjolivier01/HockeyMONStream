@@ -35537,13 +35537,17 @@ launch is opened. No case of the unit frames by the rink map, and nothing
 played changes.
 
 **Where the two programs answer differently** (each a change of AMD
-behaviour at the cutover; from a launch's own log on the Radeon 780M):
+behaviour at the cutover; from a launch's own log on the Radeon 780M, the
+launcher's of its control and the application's of the cases at
+`451137fc6`, below):
 
 | The launch | The AMD launcher | The one application |
 | --- | --- | --- |
-| A line that names the width the maps were made at, which no layer below the line names | plays (10.7 s, and 8.7 s once more) | frames the alignment again once (22.2 s), under a new owner, and writes the width into the game's settings; the same line then plays (10.5 s) |
-| A line that names no width over maps a limit narrowed (the cases' base: a limit of 2048 over a whole canvas of 17918) | solves from the input at the whole canvas (34.2 s, a canvas 16556 wide) | frames the saved alignment again to the whole canvas (35.4 s, a canvas 16555 wide): the alignment and its control points kept |
-| Another width by the line on a calibrated game, the solve's choices the layers' own | solves from the input under a new owner (21.3 s) | frames the saved alignment again (21.6 s): the alignment and its control points kept |
+| A line that names the width the maps were made at, which no layer below the line names | plays (10.7 s, and 8.7 s once more) | frames the alignment again once (27.6 s), under a new owner, and writes the width into the game's settings; the same line then plays (9.7 s) |
+| A line that names no width over maps a limit narrowed (the cases' base: a limit of 2048 over a whole canvas of 17918) | solves from the input at the whole canvas (34.2 s, a canvas 16556 wide) | frames the saved alignment again to the whole canvas (37.8 s, a canvas 16555 wide): the alignment and its control points kept |
+| Another width by the line on a calibrated game, the solve's choices the layers' own | solves from the input under a new owner (21.3 s) | frames the saved alignment again (23.7 s): the alignment and its control points kept |
+| That line stopped while `pano_modify` is held, then the same line | status 130; the same line then solves from the input | status 1, and the request its configurator staged is left in the game (pending from `canvas` under a new owner, the width in the game's settings, every published file as it was); the same line then plays that request |
+| Another width from the recording's beginning with a mask of the first frame, on a line whose limit is 15 pairs | solves in passes of its own and plays 15 pairs | frames the alignment again in the graph the launch asks for, keeps that graph (its restart's record says `kept`) and says 21 pairs from it: a kept graph is not bounded by a count of pairs, as after a solve |
 | Another width where a choice of the solve is not the layers' own | solves from the input (21.3 s) | refused before the claim, status 78 (0.3 s) |
 | A stop inside a reframe | status 130; the original generation and the request kept | status 1; the same |
 | A tool that fails in a reframe | status 1; the same | status 13; the same |
@@ -35565,7 +35569,7 @@ the whole canvas again. The case `class_whole` plays one: a request staged
 on a base the launcher calibrated without a width limit (canvas 16556 by
 5419), a projection and no width. Both programs frame it again to a canvas
 of 12537 by 4973, make the mask and play 15 pairs: 31.1 s by the launcher
-and 33.6 s by the application, the 13 published files the same bytes.
+and 42.5 s by the application, the 13 published files the same bytes.
 
 **The staging.** A request is staged by the desktop's own Save, offscreen
 and with no GPU in reach (`SavedViewEditE2E.h`'s case with `play: none`), on
@@ -35596,15 +35600,16 @@ of the saved maps; `amd_view_edit_case_test` holds the cases to it and to
 the same stand-in doing one thing wrong.
 
 **The timeline** (T4: `view_saved` by both programs,
-`scripts/calibration_timeline.py` on the timed logs of the check's two
-launches, no run made for it; seconds): the launcher 17.8 (before the canvas
-stage 3.2; projection 0.3; maps, seam, panorama, publication 1.3; mask graph
-to its frame 0.9; mask input capture, rink model, publication 6.3; up to
-calibration complete 0.3; tear down and rebuild for playback 5.5); the one
-application 16.2 (3.6; 0.3; 1.3; load stitcher, tear down, configure mask
-pass 0.5; mask graph to its frame 0.8; mask input capture, rink model,
-publication 5.4; up to calibration complete 0.1; tear down and rebuild for
-playback 4.1). One launch of each: no measure of a rate.
+`scripts/calibration_timeline.py` on the timed logs of two launches, the
+launcher's of the tree of `2bc3eff2b` and the application's of
+`cfa07c966`'s, no run made for it; seconds): the launcher 17.8 (before the
+canvas stage 3.2; projection 0.3; maps, seam, panorama, publication 1.3;
+mask graph to its frame 0.9; mask input capture, rink model, publication
+6.3; up to calibration complete 0.3; tear down and rebuild for playback
+5.5); the one application 16.2 (3.6; 0.3; 1.3; load stitcher, tear down,
+configure mask pass 0.5; mask graph to its frame 0.8; mask input capture,
+rink model, publication 5.4; up to calibration complete 0.1; tear down and
+rebuild for playback 4.1). One launch of each: no measure of a rate.
 
 **What a termination leaves, shown here for unit 30f.** `prompt_terminate`
 of unit 30f's cases, with the case's tidy taken out but for the claim, by
@@ -35618,84 +35623,159 @@ the crop, inside the review, then status 0 with 15 pairs). The two
 directories of a solve's stills and the terminated review's input directory
 stay in the game; nothing removes them.
 
-**Single edits.** Twenty-three edits of the unit's own lines, each built and
-run inside a container with no GPU in reach. Twenty before the last merges:
-the unit's list has 110; the first eight, the reading of a request's record,
-were run in the list's order, and twelve more were chosen by hand from the
+**Single edits.** Sixty-seven edits of the unit's own lines, one at a time,
+each test run inside a container with no GPU in reach (an edit's build is
+made outside it). Of the sides, thirty-five before the review's round: the
+unit's list has 110; the first eight, the reading of a request's record,
+were run in the list's order; twenty-two were chosen by hand from the
 functions behind it (the owner, a saved request, the settings, what the
 library frames, the tools, the source, the layers below the line, what the
-configurator makes) and named in a file before any was run. Eighteen fail a
-test. Two passed every test, both of the record's reading: a third still was
-read, and a hash of 63 digits passed for one of 64. Each has its row since,
-and a hash of 65 digits a third. Three at the merged tree, of the statements
-the merge of units 30c and 30d and the framed camera's commit gave the unit:
-the turn's refusal, the framed camera's and the scoreboard's, each taken
-out. Each fails its row of `amd_calibration_launch_test`.
+configurator makes, what the start-up sees and refuses) and named in a file
+before any was run; and five are of the statements the merge of units 30c
+and 30d and the framed camera's commit gave the unit. Thirty-one fail a
+test. Four passed every test: two of the record's reading (a third still was
+read; a hash of 63 digits passed for one of 64), each with its row since,
+and a hash of 65 digits a third; the line that tells the prompts' reading
+that a view is framed again, which has its row since and fails it; and the
+statement that tells the scoreboard's reading that a view framed again
+retires the corners, which no row holds while the refusal stands in front of
+it (above). Eighteen more are of the statements the round's answer adds or
+changes (the library's switches asked of a reframe; a fixed canvas under a
+review; the width a line names over a saved request; a frame plan's retained
+pictures; the saved request's alignment's files), run at the tree of
+`5a8d20d66`: seventeen fail a test, and one passed every test, the store's
+words for a bundle that does not load taken out; it has its row since and
+fails it. And fourteen are of the cases' assertions, each taken out, against
+the twin: each fails it.
 
-**Measure.** The branch holds master `2b6b348d3`, merged by hand in five
+**Measure.** The branch holds master `a6564cb58`, merged by hand in ten
 steps. `1b3d0dc06` took unit 30f's merge of master `eb73f9e74`: the build
 file (this unit's header last in the sides' list, its block of rules at the
 file's end) and the include list of `CalibrationLaunchTest.cpp` met.
-`7351927c6` took master `a137f49b4`, units 30b and 30e: four files met:
-`CalibrationLaunch.cpp` and its header's comment, where the view edit's
-block keeps its questions, the refusal of maps that do not fit takes unit
-30e's rule of a forced line, and a view edit under an output or in a managed
-run stays refused ahead of unit 30b's rule of a prompt beside an output; the
-rows of another canvas width in `CalibrationLaunchTest.cpp`; and
-`OneApplicationLaunchTest.py`. `a7ef5388d` took master `f09f07b4f`, units
-28b and 30h: the build file met again. `a885693dc` took master `b2259fc90`,
-units 30c and 30d: six files met: the build file; the comment of
-`CalibrationLaunch.h` and the start-up's head comment, which keep this
-unit's bullets of a view edit without the scoreboard's bullet that unit 30d
-took out; `CalibrationLaunch.cpp`, where unit 30d took the scoreboard's
-block out of the later part's question, which this unit had widened to a
-view framed again: the block stays out, and the two refusals above (the
-turn, the scoreboard without corners) stand with the view edit's others;
-`CalibrationLaunchTest.cpp`, whose main calls both units' sections; and
-`OneApplicationLaunchTest.py`, which keeps master's rows with this unit's
-refusal of another canvas width. `343f384f2` then closed the framed
-camera's launch (above). `582eaaf68` took master `2b6b348d3`, unit 24d and
-the prompts' twin's mend: nothing met.
+`25bc5b27e` took unit 30f's head and `143fcfd96` master `9506a0a55`, unit
+30f: nothing met in either. `7351927c6` took master `a137f49b4`, units 30b
+and 30e: four files met: `CalibrationLaunch.cpp` and its header's comment,
+where the view edit's block keeps its questions, the refusal of maps that do
+not fit takes unit 30e's rule of a forced line, and a view edit under an
+output or in a managed run stays refused ahead of unit 30b's rule of a
+prompt beside an output; the rows of another canvas width in
+`CalibrationLaunchTest.cpp`; and `OneApplicationLaunchTest.py`. `a7ef5388d`
+took master `f09f07b4f`, units 28b and 30h: the build file met again.
+`a885693dc` took master `b2259fc90`, units 30c and 30d: six files met: the
+build file; the comment of `CalibrationLaunch.h` and the start-up's head
+comment, which keep this unit's bullets of a view edit without the
+scoreboard's bullet that unit 30d took out; `CalibrationLaunch.cpp`, where
+unit 30d took the scoreboard's block out of the later part's question, which
+this unit had widened to a view framed again: the block stays out, and the
+two refusals above (the turn, the scoreboard without corners) stand with the
+view edit's others; `CalibrationLaunchTest.cpp`, whose main calls both
+units' sections; and `OneApplicationLaunchTest.py`, which keeps master's
+rows with this unit's refusal of another canvas width. `343f384f2` then
+closed the framed camera's launch (above). `582eaaf68` took master
+`2b6b348d3`, unit 24d and the prompts' twin's mend: nothing met.
+`451137fc6` took master `7e48ddfb3`, unit 31g and the comments' and the
+documents' mends: three files met: the start-up, whose head comment keeps
+this unit's sentence of a camera framed by the rink map with unit 31g's
+stitched-only job, and whose scoreboard's line keeps both units' halves (a
+view framed again retires the corners; a stitched-only job counts as an
+output); the build file; and `AGENTS.md`, merged sentence by sentence.
+`d1a5c253a` took master `3edef97a4`, unit 30h's follow-up: `AGENTS.md` met,
+again by sentences. `45f544e0f` took master `a6564cb58`, unit 30k: the
+build file met (this unit's header behind unit 30k's two in the sides'
+list, its block of rules behind unit 30k's at the file's end) and
+`AGENTS.md`, by sentences; the start-up, where unit 30k's question of the
+stitch's precision stands behind what the start-up sees of the calibration
+and ahead of this unit's questions, merged by itself. The head stands on
+`45f544e0f` and changes this document alone: "the head's tree" below is that
+commit's.
 
-On the Radeon 780M each case was played once by each role: the launcher's
-fourteen (19 launches; the line without a width twice) and the application's
-fifteen (20 launches), 0 failed; then the whole canvas's case once by each
-program, and the line without a width once more by the application once it
-was opened. No claim and no process was left, no line of a launch's output
-says that MIOpen could not keep its kernels, and the account's model stores
-were listed before and after and the same. The device runs are of the trees
-of `2bc3eff2b` (the launcher's control), `cfa07c966` (the application's
-fifteen) and `420396d37` (the whole canvas's case), whose programs' sources
-are the same, and of `7351927c6` (the line without a width by the
-application, after `6d7116001` opened it and master's units 30b and 30e were
-merged). No other case was played on the card at the merged tree: the two
-merges behind those runs change what the start-up refuses of a view edit
-(three launches more, none of them a case's) and nothing of a launch that
-is opened.
+On the Radeon 780M the one application played the unit's seventeen cases
+once at the tree of `451137fc6`: 17 cases played, 0 failed, in 23 launches
+(sixteen cases in 22 launches on the base and the requests staged over it,
+and the whole canvas's case in one). No claim and no process was left, no
+line of a launch's output says that MIOpen could not keep its kernels, and
+the account's model stores were listed before and after and the same. That
+tree holds master `7e48ddfb3`. Two masters came behind it. Unit 30h's
+follow-up (`3edef97a4`) changes no source of a program and no file the cases
+read: the one application and the launcher, built in one place at
+`451137fc6` and at the branch's tree with that master (`5a8d20d66`), are the
+same bytes (14 programs and shared objects hashed at each), and the cases'
+files are the same. Unit 30k (`a6564cb58`) gives the start-up one question
+more, of the stitch's precision, asked of every line; the cases were played
+before it came, and it answers nothing in their launches. No layer of a
+case's launch names the stitch's precision under any name (the cases'
+lines, the account's settings they are given and the staged games' own
+files were read for it), so the mode is the baseline's, `auto`, and the
+precision the cameras' own, ten bits: each of the application's 21 launches
+that came to its configurator says so in its own record
+(`HSTREAM_HIGH_BIT_DEPTH mode=auto enabled=1 sources=14 unknown=0
+minimum-source-bit-depth=10`; of the other two launches the cases made, one
+is refused before the game is claimed and one is the launcher's, which
+calibrates the base of the kept graph's case). No case writes a stitched
+archive. And the frame a game's rink mask keeps is asked only on a line that
+makes a mask, of a launch that is seen to make neither its alignment nor its
+mask: a view framed again on such a line makes its mask, so the frame is
+asked of the launches that play. There it is a ten-bit one within the
+baseline's limits: `half4-bits` in the staged games' manifests and in the
+record of each of the 15 launches that kept one (`Rink-mask input capture:
+format=half4-bits`), the largest of 717,559,920 raw bytes under a limit of
+2,147,483,648. The rows of `amd_playing_sides_test` that open a view edit
+pass at the head's tree with that question in the start-up, and it lets the
+reference game's launch below through to this unit's refusal. The cases'
+five Python files are the same at `451137fc6` and at the head.
+
+The launcher's control was played before the review's round, once: fourteen
+cases in 19 launches, eighteen of the tree of `2bc3eff2b` and one, the
+second play of the line without a width, of `cfa07c966`'s; the whole
+canvas's case of `85e8f4b6e`'s; and at `451137fc6` the new case,
+`view_width_stop`, once (one case played, 0 failed, in 2 launches). Every
+launch of the launcher's did what the cases' table as merged says of it. It
+was not played again: the launcher's two programs are the same bytes in each
+of four pairs built in one place (the control's tree with its master, the
+branch's tree of `582eaaf68` with its master, `5a8d20d66` with master
+`3edef97a4`, and the head with master `a6564cb58`), and each program has one
+hash in all four.
 
 Without a device, under ROCm on the Radeon RX 9060 XT's host, each test
-inside a container with no GPU in reach, at the merged tree:
-`amd_view_edit_launch_test` 198 checks, `amd_calibration_launch_test` 4738,
-`amd_prompt_launch_test` 257, `amd_playing_sides_test` 5940,
-`amd_program_launch_test` 945, `amd_rink_framing_launch_test` 49 and
-`one_application_launch_test` 879 launches, 0 failed each. The launcher's
-pair, master `2b6b348d3` against the merged tree, built in one place: the
-two programs, the eight objects of the launcher's own sources and the three
-shared objects the programs load were hashed, 13 files at each, the same
-bytes at both.
+inside a container with no GPU in reach, at the head's tree: every test rule
+of the package that the build tool's query says reaches a source the unit
+changes, less the manual ones (98 rules reach one; 37 are manual, each for a
+Radeon; the other 61 were built and run, exit 0 each), among them
+`amd_view_edit_launch_test` 212 checks, `amd_calibration_launch_test` 4791,
+`amd_prompt_launch_test` 258, `amd_playing_sides_test` 6516,
+`amd_program_launch_test` 945, `amd_rink_framing_launch_test` 49,
+`amd_job_launch_test` 185 and `one_application_launch_test` 914 launches, 0
+failed each. The reference game with a width in the account's settings
+(`stitching.max_output_width: 4096`), asked once of that tree's program with
+no GPU in reach, by the cases' line of the panorama and of Program: each
+line ends with status 78 before the game is claimed (`... the saved
+alignment of reference would be framed again (a view edit the configurator
+stages: the saved maps are of other limits than the launch's), and Reframe
+requires the complete retained selected PNG bundle`), no file of the game's
+saved state changed and no claim left. The launcher's pair, master
+`a6564cb58` against the head, built in one place: the two programs, the
+eight objects of the launcher's own sources and the three shared objects the
+programs load were hashed, 13 files at each, the same bytes at both.
 
 x86-64 and the Jetson: nothing was built for either, because no file that a
 CUDA rule compiles changes. The build file gains rules, which a CUDA build
-loads, so the target kinds were checked under each backend at the merged
-tree: under ROCm 1601 rules, of which a ROCm build has 1240 and leaves out
+loads, so the target kinds were checked under each backend at the head's
+tree: under ROCm 1612 rules, of which a ROCm build has 1251 and leaves out
 361 as NVIDIA-only and none by a constraint of its own, 0 problems; under
-CUDA 1601 rules, of which a CUDA build has 1316 and leaves out 284 as
-AMD-only and 1 by a constraint of its own, 0 problems. The portable test the unit adds was run by the build tool under a
-CUDA build (87 cases played, 0 failed) and once on the Jetson by the
-system's Python, in a container, with no build and no display (the same
-count). The package's manual graph tests (`amd_*_graph_test`) were not run:
-they link the sides' library, of which the unit changes the start-up's
-questions, asked before a game is claimed, which no graph test asks.
+CUDA the 1612, of which a CUDA build has 1318 and leaves out 293 as AMD-only
+and 1 by a constraint of its own, 0 problems. Three portable tests read
+files the unit adds or changes, and each was run by the build tool under a
+CUDA build and once on the Jetson by the system's Python, in a container,
+with no build and no display: `amd_view_edit_case_test`, which the unit adds
+(114 cases played, 0 failed), `amd_calibration_case_test`, whose cases' file
+the unit's cases read (247 cases), and `amd_window_line_statements_test`,
+which reads `ProgramLaunch.h`, `CalibrationLaunch.h` and `Startup.cpp` as
+text (946 checks). The package's manual graph tests (`amd_*_graph_test`)
+were not run: they link the sides' library, of which the unit changes the
+start-up's questions, asked before a game is claimed, which no graph test
+asks. The other units' cases by the one application were not played at the
+head's tree: the unit changes the start-up's questions of a view edit and
+nothing of a launch that plays.
 
 **What no check holds.**
 - Fourteen sentences of the stitching library's and one of the
@@ -35760,12 +35840,11 @@ questions, asked before a game is claimed, which no graph test asks.
 **Not done here.** A view edit under outputs and in a managed run, and a
 calibration's prompts under outputs or in a managed run, a solve's as a
 reframe's (the unit's second part, on unit 30b's outputs: it opens the
-prompts unit 30f left refused there); a view edit on a launch that turns
-the saved output (a row of
-unit 32's gate, above); a scoreboard without corners behind a view framed
-again (a later part of unit 30d's); a solve at another canvas where a choice
-of the solve is not the layers' own, which no unit owes; the desktop's own
-line that calibrates (30i).
+prompts unit 30f left refused there); a view edit on a launch that turns the
+saved output (a row of unit 32's gate, above); a scoreboard without corners
+behind a view framed again (a later part of unit 30d's); a solve at another
+canvas where a choice of the solve is not the layers' own, which no unit
+owes; the desktop's own line that calibrates (30i).
 
 ### Unit 30h: the desktop's line that plays
 
