@@ -3884,24 +3884,31 @@ launcher's shared graph, and draws or reads its crop at the game's time,
 across a pause of the process, a seek and a Stop. The start-up reads before
 the claim what would end such a launch behind it, in the words of whoever
 would say it: what the camera's reader refuses of its settings and of its
-files' headers, a sharpening the cropper cannot read, and a recording that
-has ended before the launch's start. It refuses by name what no launch has
-played: a live camera, a camera behind a calibration and a camera behind a
-view edit; a game with a camera is calibrated by the panorama's line, which
-draws and reads no board and is opened with the camera's switch on. The two
-programs answer differently in these: the game's time a camera's picture is
-asked for is the first pair's own time by the launcher and the first frame of
-the game's grid at or after the place by the application, under one frame
-apart, at a start and at a seek; a camera a run cannot play ends the launcher
-behind its claim with status 1 and the application before the claim with
-status 78, a live camera and a recording that has ended before the start
-among them; at a Stop the application's stop cancels the camera, whose
-cropper then ends its own stream and drops the pairs under way, where the
-launcher drains them: Program's outputs end with the cropper's last picture,
-and a stitched archive beside them holds the pairs Program's lack; and two
-launches the launcher plays, by its code and with no launch made for it, the
-application refuses: a sharpening spelled `0x0`, and a camera behind a
-calibration or a view edit. [The plan's
+files' headers; a filter or a sharpening the cropper does not take; a board
+the library cannot place in Program's picture, asked with the library's own
+plan; and a recording that has ended before the launch's start, where the
+board or the layout's editor asks the camera for a frame. It refuses by name
+what no launch has played: a live camera, a camera behind a calibration and a
+camera behind a view edit; a game with a camera is calibrated by the
+panorama's line, which draws and reads no board and is opened with the
+camera's switch on. The two programs answer differently in these: the game's
+time a camera's picture is asked for is the first pair's own time by the
+launcher and the first frame of the game's grid at or after the place by the
+application, under one frame apart, at a start and at a seek; a camera a run
+cannot play ends the launcher behind its claim with status 1 and the
+application before the claim with status 78, a live camera and a recording
+that has ended before the start among them; at a Stop the application's stop
+cancels the camera, whose cropper then ends its own stream and drops the pairs
+under way, where the launcher drains them: Program's outputs end with the
+cropper's last picture, and a stitched archive beside them holds the pairs
+Program's lack; and five launches that the launcher plays or ends behind its
+claim, by its code and with no launch made for it, the application refuses
+before the claim: a sharpening spelled `0x0`, a filter of a board that is not
+in use, a board the library cannot place, a recording that has ended with the
+layout's editor alone to ask the camera, and a camera behind a calibration or
+a view edit. At a Stop the application's last record counts the track
+observations that had left its tracker, which is more than its pictures hold.
+[The plan's
 section](gpu-backend-one-application-plan.md#unit-31i-the-scoreboards-own-camera)
 has the cause in the shared cropper and the batch demux, which the unit does
 not change, and what the sources' side does for it.
@@ -3909,19 +3916,20 @@ not change, and what the sources' side does for it.
 **The layout's frame.** With `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` the
 application pauses its pipeline at a pause of the process and keeps the board
 of the picture its preview presents (`frame.json`, `frame.png`), and takes a
-layout the editor writes there at the resume. The start-up keeps the variable
-on a line it sees play, Program's or the panorama's, where its value is an
-absolute path of a directory. Any other value is refused by name, though the
-application would take one that does not begin with `/` for no request. The
-application's own test of the directory, where it publishes a frame, is the
-stricter one: it follows no link and wants the user's own directory with no
-bit for anybody else, so a launch whose variable names a link, another user's
-directory or one that others may enter is opened, pauses, and keeps no frame. A
-launch the start-up sees calibrate is opened with the variable, which the
-desktop sets for every native launch; every launch that turns the saved
-output is refused, and so is one that frames a saved alignment again, and a
-benchmark's line, a player scan's and a
-materialization's with the variable are no line.
+layout the editor writes there at the resume. Of a board from its own camera
+the kept picture is the camera's frame, and its description names the camera
+as its source, by either program. The start-up keeps the variable on a line it
+sees play, Program's or the panorama's, where its value is an absolute path of
+a directory. Any other value is refused by name, though the application would
+take one that does not begin with `/` for no request. The application's own
+test of the directory, where it publishes a frame, is the stricter one: it
+follows no link and wants the user's own directory with no bit for anybody
+else, so a launch whose variable names a link, another user's directory or one
+that others may enter is opened, pauses, and keeps no frame. A launch the
+start-up sees calibrate is opened with the variable, which the desktop sets
+for every native launch; every launch that turns the saved output is refused,
+and so is one that frames a saved alignment again, and a benchmark's line, a
+player scan's and a materialization's with the variable are no line.
 
 **A seek while a selection is pending** is not taken
 (`amd_sides/SelectionWatch.h`). The cropper holds its process lock for as long

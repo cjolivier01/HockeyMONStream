@@ -2,8 +2,10 @@
 // (ScoreboardCameraLaunch.h): whether a launch has one; the recorded camera as both programs read it, its
 // length by its chapters' headers and its offset; each refusal of that reader, in its words; a live camera,
 // by name; the cropper's own read of the filter, for a sharpening the AMD launcher's resolver admits and the
-// cropper cannot read; a recording that has ended before the launch's start, to the nanosecond; a camera
-// behind a calibration; and that no reading makes or writes anything.
+// cropper cannot read, and for a board that is not in use; a recording that has ended before the launch's
+// start, to the nanosecond, by what asks the camera; the plan of a drawn board, by the library's own
+// function, and of each camera the scoreboard's cases play; a camera behind a calibration; and that no
+// reading makes or writes anything.
 //
 // The game is the launch readings' own, of files that hold nothing. The camera's recordings are this
 // test's, a few frames of one colour made with ffmpeg on the CPU: their headers are read, and no codec is

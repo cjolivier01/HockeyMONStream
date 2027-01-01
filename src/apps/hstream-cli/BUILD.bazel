@@ -5854,9 +5854,10 @@ py_test(
 # What the start-up reads of the board's own camera before the game is claimed
 # (amd_sides/ScoreboardCameraLaunch.h), on a game of the test's own with recordings the test makes with
 # ffmpeg on the CPU: whether a launch has a camera; the recorded camera as both programs read it; each
-# refusal of the camera's reader, in its words; a live camera; the cropper's own read of the filter; a
-# recording that has ended before the launch's start; a camera behind a calibration; and that no reading
-# makes anything. Headers are read and no codec is opened. No GPU is asked.
+# refusal of the camera's reader, in its words; a live camera; the cropper's own read of the filter; the
+# plan of a drawn board, by the library's own function, and of each camera the scoreboard's cases play; a
+# recording that has ended before the launch's start, by what asks the camera; a camera behind a
+# calibration; and that no reading makes anything. Headers are read and no codec is opened. No GPU is asked.
 cc_test(
     name = "amd_scoreboard_camera_launch_test",
     size = "small",
