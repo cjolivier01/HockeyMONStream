@@ -567,6 +567,7 @@ void TestAJobNotPlayedYet() {
   const auto own_graph = &amd::JobsCalibration::in_its_own_graph;
   const auto masks = &amd::JobsCalibration::masks;
   const auto precision = &amd::JobsCalibration::for_another_precision;
+  const auto switched_off = &amd::JobsCalibration::stitcher_makes_no_mask;
   const auto says = [](const std::string& why, const std::string& sentence) {
     return std::optional<std::string>(
         "an encode job of a game that would be calibrated first: game (" + why + "): " + sentence);
@@ -577,6 +578,10 @@ void TestAJobNotPlayedYet() {
   const std::string frames = "a job frames no saved alignment again";
   const std::string another_precision =
       "a job makes no rink mask again for a frame the game keeps at another precision than the launch stitches at";
+  const std::string makes_none =
+      "the launch's settings switch the stitcher's own rink mask off "
+      "(pipeline.hmstitcher.private-properties.calibrate-field-mask), so the application would make none and the job "
+      "would play without one";
   const auto no_operator = [](const std::string& variables) {
     return "a job has no operator to answer a calibration's prompt (" + variables + ")";
   };
@@ -645,6 +650,31 @@ void TestAJobNotPlayedYet() {
   Expect(
       ask(seen("why", {own_graph, masks, precision})) == says("why", plays_saved),
       "and a job that calibrates in its own graph before a mask of another precision");
+  // The stitcher's own switch of the mask, off in the launch's settings: the job the start-up sees make its mask
+  // would make none. Asked of a job that makes a mask and of no other, and behind every other refusal.
+  Expect(
+      ask(seen("no saved rink mask", {masks, switched_off})) == says("no saved rink mask", makes_none),
+      "a job whose rink mask the stitcher's own switch would not make");
+  Expect(
+      ask(seen("the saved output is of another rotation", {masks, switched_off})) ==
+          says("the saved output is of another rotation", makes_none),
+      "and a job that turns, whose turned output's mask it would not make");
+  Expect(!ask(seen("", {switched_off})), "a job of a game that plays with the switch off makes no mask and is played");
+  Expect(
+      !ask(seen("the saved output is of another rotation", {switched_off})),
+      "and a job that turns and makes no mask, as the stitched-only job does");
+  Expect(
+      ask(under(seen("why", {masks, switched_off}), "HSTREAM_RINK_LEVELING_FLOW")) ==
+          says("why", no_operator("HSTREAM_RINK_LEVELING_FLOW")),
+      "a prompt's variable is said before the switch");
+  Expect(ask(seen("why", {solves, masks, switched_off})) == says("why", plays_saved), "an alignment before the switch");
+  Expect(ask(seen("why", {reframes, masks, switched_off})) == says("why", frames), "a view framed again before it");
+  Expect(
+      ask(seen("why", {own_graph, masks, switched_off})) == says("why", plays_saved),
+      "the launch's own graph before it");
+  Expect(
+      ask(seen("why", {masks, precision, switched_off})) == says("why", another_precision),
+      "and a mask made again for another precision before it: the game has a mask, and the job would play with it");
 }
 
 int main(int argc, char* argv[]) {

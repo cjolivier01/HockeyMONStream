@@ -230,6 +230,10 @@ JOB_MASK_UNREVIEWED = ("the saved rink mask is not marked reviewed and HSTREAM_R
                        "review (rink.mask_frame.manually_reviewed)")
 # A job that turns the saved output is its line's launch that turns (unit 31j): Program's job, whose corners the
 # turn retires, would ask for them at a page behind the mask's passes, under its archive.
+JOB_MAKES_NO_MASK = ("an encode job of a game that would be calibrated first: game (%s): the launch's settings "
+                     "switch the stitcher's own rink mask off "
+                     "(pipeline.hmstitcher.private-properties.calibrate-field-mask), so the application would make "
+                     "none and the job would play without one")
 JOB_TURNS_TO_A_PAGE = ("selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
                        "preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask "
                        "for its corners at its first picture once the turned output's rink mask is made")
@@ -2329,6 +2333,30 @@ def main():
                 JOB_CALIBRATES % "no saved rink mask",
                 "the same job from later in the recording, whose graph the application would make again",
                 unmasked, **under)
+    # The stitcher's own switch of the mask, by a layer below the line: the application asks it where it
+    # decides whether a mask is made, and with it off makes no pass and no mask. The job the start-up sees
+    # make its mask is refused by the job's name, under each form the configurator's reader takes for off. On
+    # it goes on and needs a device: here it also names a key outside the closed table, and the table refuses.
+    for value in ("0", "false", "off", "'0'", "maybe"):
+        switched = program_game(
+            PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
+            "pipeline:\n  hmstitcher:\n    private-properties:\n      calibrate-field-mask: %s\n" % value,
+            without=("rink_mask_0.png",))
+        switched["~/run.yaml"] = running["~/run.yaml"]
+        job_refused(job, JOB_MAKES_NO_MASK % "no saved rink mask",
+                    f"a job of a game without its rink mask whose settings switch the stitcher's mask off [{value}]",
+                    switched, **under)
+    for value in ("1", "true", "'TRUE'", "~"):
+        switched = program_game(
+            PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
+            "pipeline:\n  hmstitcher:\n    private-properties:\n      calibrate-field-mask: %s\n" % value,
+            without=("rink_mask_0.png",))
+        switched["~/run.yaml"] = running["~/run.yaml"]
+        job_refused([*job, "--options=pipeline.hmaudio.source-id=1"],
+                    "calibrating: the launch's options or overlay name pipeline.hmaudio.source-id, and a launch "
+                    "that calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+                    f"the same job with the switch on [{value}] and a key outside the calibration's table",
+                    switched, **under)
     job_refused([*job, "--force-reconfigure"], JOB_CALIBRATES % "--force-reconfigure",
                 "a job with a forced calibration", running, **under)
     job_refused([*stitched_only, "--force-reconfigure"], JOB_CALIBRATES % "--force-reconfigure",

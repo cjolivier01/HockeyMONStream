@@ -11042,7 +11042,7 @@ void TheExportedJob(const fs::path& games) {
   unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
   // Each of the three variables, on a job of the game without its rink mask, whose mask would be made in
   // passes: refused by the job's name, under one variable as under all three. The same job of a game that
-  // plays calibrates nothing, is asked no prompt and goes on, whatever the variables say.
+  // calibrates nothing is asked no prompt and goes on.
   {
     const char* const variables[] = {
         "HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW"};
@@ -11059,8 +11059,12 @@ void TheExportedJob(const fs::path& games) {
           forced,
           calibrates + "--force-reconfigure" + no_operator + variable + ")",
           std::string("the stitched-only job with a forced calibration under ") + variable);
+      // Under the leveling's and the crop's variable a job of the game that plays calibrates nothing and is
+      // asked nothing. Under the review's, the game's saved mask, which is not marked reviewed, is made again
+      // under that review: the row above.
       plays(true, board_off);
-      opened(bare, std::string("a job of the game that plays under ") + variable + ": no calibration, no prompt");
+      if (std::string(variable) != "HSTREAM_RINK_MASK_PAINT_FLOW")
+        opened(bare, std::string("a job of the game that plays under ") + variable + ": no calibration, no prompt");
       setenv(variable, "2", 1);
       plays(false, board_off);
       opened(
@@ -11126,6 +11130,104 @@ void TheExportedJob(const fs::path& games) {
         "calibrating: the launch's options or overlay name pipeline.hmaudio.source-id, and a launch that calibrates "
         "saved names only the settings its table opens (kOpenCalibrationSettings)",
         "a job that calibrates and names a key outside the closed table");
+  }
+  // The stitcher's own switch of the mask. The start-up takes a mask to be made by the game's state and the
+  // mask's time; the application also asks the stitcher's own `calibrate-field-mask`, of whichever layer
+  // names it (StitcherOnePassConfig.h, which the configurator asks of its pipeline), and with it off makes
+  // no pass and no mask: Program's job that the start-up sees make its mask would play without one, and is
+  // refused by the job's name. The start-up asks the configurator's own reader, under each form it takes: a
+  // whole number, a YAML boolean, and a text, which is on as `1`, `true` or `TRUE` and off as anything
+  // else; no value and a value that is no scalar are the default, on. The line without the flag is as it
+  // was: what the start-up does not see of a line (unit 30b).
+  {
+    const std::string makes_none =
+        "): the launch's settings switch the stitcher's own rink mask off "
+        "(pipeline.hmstitcher.private-properties.calibrate-field-mask), so the application would make none and the "
+        "job would play without one";
+    const auto stitcher = [](const std::string& key, const std::string& value) {
+      return "pipeline:\n  hmstitcher:\n    private-properties:\n      " + key + ": " + value + "\n";
+    };
+    const char* const key = "calibrate-field-mask";
+    for (const char* off : {"0", "false", "False", "no", "off", "'0'", "maybe", "1.0", "tRUE"}) {
+      plays(false, board_off + stitcher(key, off));
+      refused_for(
+          bare,
+          calibrates + "no saved rink mask" + makes_none,
+          std::string("a job of the game without its rink mask whose own settings switch the stitcher's mask off: ") +
+              off);
+    }
+    plays(false, board_off + stitcher(key, "0"));
+    refused_for(
+        job(four), calibrates + "no saved rink mask" + makes_none, "a job into the four archives, the switch off");
+    refused_for(
+        job("ENCODE_STITCHED_FILE"),
+        calibrates + "no saved rink mask" + makes_none,
+        "Program's line into the stitched archive alone, as a job, the switch off");
+    opened(flagless(bare), "and the same line without the flag, the switch off, goes on as it did");
+    // The panorama's stage: the application writes the switch itself, by the line's own word for the mask,
+    // and the stitched-only job makes none whatever a layer says.
+    opened(stitched_only, "the stitched-only job of the game without its rink mask, the switch off");
+    for (const char* on :
+         {"1", "2", "-1", "true", "True", "TRUE", "yes", "on", "'1'", "'true'", "'TRUE'", "~", "", "{a: 0}", "[0]"}) {
+      plays(false, board_off + stitcher(key, on));
+      opened(
+          bare,
+          std::string("a job of the game without its rink mask whose own settings switch the stitcher's mask on: ") +
+              (*on ? on : "no value"));
+    }
+    // Another spelling of the key is not the configurator's switch: its reader takes the one, and a pass is
+    // shaped without the other (StitchingCalibrationMode.h).
+    plays(false, board_off + stitcher("calibrate_field_mask", "0"));
+    opened(bare, "a job of the game without its rink mask, the key's other spelling at nought");
+    // By the account's settings, under the game's own.
+    {
+      const fs::path account = games.parent_path() / "home" / ".hstream" / "hstream.yaml";
+      fs::create_directories(account.parent_path());
+      plays(false, board_off);
+      std::ofstream(account) << stitcher(key, "0");
+      refused_for(
+          bare,
+          calibrates + "no saved rink mask" + makes_none,
+          "a job of the game without its rink mask, the switch off by the account's settings");
+      plays(false, board_off + stitcher(key, "1"));
+      opened(bare, "and the game's own settings switch it on again");
+      fs::remove(account);
+    }
+    // By the line's own word the key is outside the calibration's closed table, with the flag as without
+    // it; at nought the job's own question comes first.
+    {
+      plays(false, board_off);
+      std::vector<std::string> named = bare;
+      named.push_back("--options=pipeline.hmstitcher.private-properties.calibrate-field-mask=0");
+      refused_for(
+          named,
+          calibrates + "no saved rink mask" + makes_none,
+          "a job whose own line switches the stitcher's mask off");
+      const std::string outside =
+          "calibrating: the launch's options or overlay name pipeline.hmstitcher.private-properties.calibrate-field-mask, "
+          "and a launch that calibrates saved names only the settings its table opens (kOpenCalibrationSettings)";
+      refused_for(flagless(named), outside, "and the same line without the flag: a key outside the closed table");
+      named.back() = "--options=pipeline.hmstitcher.private-properties.calibrate-field-mask=1";
+      refused_for(
+          named, outside, "a job whose own line switches the stitcher's mask on: a key outside the closed table");
+    }
+    // A job of the game that plays owes no mask, and the switch decides nothing of it.
+    plays(true, board_off + stitcher(key, "0"));
+    opened(bare, "a job of the game that plays, the switch off: no mask is owed");
+    // A job that turns the saved output makes the turned output's mask: with the switch off it would make
+    // none. The stitched-only job that turns makes none either way.
+    {
+      std::vector<std::string> turned = bare;
+      turned.push_back("--stitch-rotate-degrees=1.5");
+      turned.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+      not_played(
+          turned, calibrates, makes_none, "a job that turns the saved output and hides its board, the switch off");
+      opened(flagless(turned), "and the same line without the flag goes on as it did");
+      turned = stitched_only;
+      turned.push_back("--stitch-rotate-degrees=1.5");
+      opened(turned, "the stitched-only job that turns the saved output, the switch off");
+    }
+    plays(false, board_off);
   }
   // The stage is put back on the launcher's reading of the stitched-only job, which was made of Program's
   // line into the stitched archive alone: the panorama's line needs no rink mask, so the stitched-only job of

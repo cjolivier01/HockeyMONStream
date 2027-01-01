@@ -1288,13 +1288,22 @@ std::optional<std::string> Playback(
   // saved alignment again (a pending view edit, unit 30g), one that calibrates in the graph it asks for, kept or
   // made again, or one whose mask is made again only for the precision of the frame the game keeps (above): each
   // is refused by the job's name, here, before every other question of the calibration, the prompts' and the view
-  // edit's own among them, so that what another unit opens of those lines opens no job.
+  // edit's own among them, so that what another unit opens of those lines opens no job. Nor is Program's job
+  // opened for a mask the application would not make: where the stitcher's own switch of the mask is off in the
+  // launch's settings, the job the start-up sees make its mask would make none.
   if (job) {
     hm::application::amd::JobsCalibration of_the_job;
     of_the_job.solves = seen->solves;
     of_the_job.reframes = seen->reframes;
     of_the_job.in_its_own_graph = seen->in_its_own_graph;
     of_the_job.masks = seen->masks;
+    // The stitcher's own switch of the mask, as the configurator asks it of its pipeline
+    // (StitcherOnePassConfig.h): the start-up takes a mask to be made by the game's state and the mask's time,
+    // and with that switch off, by whichever layer, the application makes no pass and no mask. On the
+    // panorama's stage the application writes the switch itself, by the line's own word for the mask
+    // (StitchingCalibrationMode.h), and no layer's value decides.
+    of_the_job.stitcher_makes_no_mask =
+        !launch.calibration_only && !hm::StitcherCalibratesFieldMask(resolved->Restored().values["pipeline"]);
     of_the_job.for_another_precision = masks_for_another_precision;
     of_the_job.why = seen->why;
     const auto asked = hm::application::amd::PromptsTheEnvironmentAsksFor();

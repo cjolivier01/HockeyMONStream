@@ -27,8 +27,9 @@
 //
 //   the launch never takes the paced default of `playback.realtime`. On AMD the pace is read by a preview
 //   and by the sides' record of a graph that calibrates, which is kept or made again by it
-//   (CalibrationRecord.h): a job has no preview, and the one job that calibrates and is opened makes its
-//   rink mask in passes of their own, which no pace keeps or makes again (JobNotPlayedYet, below);
+//   (CalibrationRecord.h): a job has no preview, and a job that calibrates and is opened makes a rink mask in
+//   passes of their own, which no pace keeps or makes again: the job of a game short of its mask, and
+//   Program's job that turns the saved output (JobNotPlayedYet, below);
 //
 //   the job's telemetry is resolved as a managed run's is (Configurator::configure_job_telemetry), which a
 //   managed run without the flag asks too.
@@ -251,7 +252,20 @@ std::optional<std::string> JobLineRefused(
 //   stitches at". The pass is the one a job plays, but the launch stitches at another precision than the
 //   game's mask was made at (eight bits over a ten-bit frame, or ten over eight), and the AMD launcher,
 //   whose control a job is held to, stitches at ten bits whatever a game says: no launch has played that
-//   job.
+//   job;
+//
+//   "the launch's settings switch the stitcher's own rink mask off
+//   (pipeline.hmstitcher.private-properties.calibrate-field-mask), so the application would make none and
+//   the job would play without one", for Program's job that the start-up sees make its mask, of a game
+//   short of one or at a turn, while the stitcher's own switch of the mask is off in the launch's resolved
+//   pipeline. The start-up takes a mask to be made by the game's state and the mask's time; the
+//   application also asks that switch, of whichever layer names it (StitcherOnePassConfig.h,
+//   hm::StitcherCalibratesFieldMask, which the configurator asks of its pipeline and the start-up of the
+//   launch's), and with it off makes no pass and no mask: the job's own graph would play a game without
+//   one, which is not the job the start-up saw. On the panorama's stage the application writes the switch
+//   itself, by the line's own word for the mask (StitchingCalibrationMode.h), so no layer's value decides
+//   there and nothing is asked of it. The line without the flag is as it was: what the start-up does not
+//   see of such a line is told with unit 30b (CalibrationRecord.h).
 //
 // What the start-up sees of a job's launch that decides it (CalibrationLaunch.h, SeeCalibration;
 // StitchPrecision.h; PromptLaunch.h).
@@ -262,8 +276,11 @@ struct JobsCalibration {
   bool reframes = false;
   // It calibrates in the graph the line asks for.
   bool in_its_own_graph = false;
-  // It makes a rink mask.
+  // It makes a rink mask, by the game's state and the mask's time.
   bool masks = false;
+  // The stitcher's own switch of the mask is off in the launch's resolved pipeline, on Program's line: the
+  // application then makes none.
+  bool stitcher_makes_no_mask = false;
   // It makes that mask only because the frame the game keeps of it is of another precision than the launch
   // stitches at.
   bool for_another_precision = false;

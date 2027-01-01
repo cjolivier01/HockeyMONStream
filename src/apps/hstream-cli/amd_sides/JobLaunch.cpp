@@ -186,6 +186,11 @@ std::optional<std::string> JobNotPlayedYet(const std::string& game, const JobsCa
   if (seen.for_another_precision)
     return first +
         "a job makes no rink mask again for a frame the game keeps at another precision than the launch stitches at";
+  if (seen.masks && seen.stitcher_makes_no_mask)
+    return first +
+        "the launch's settings switch the stitcher's own rink mask off "
+        "(pipeline.hmstitcher.private-properties.calibrate-field-mask), so the application would make none and the "
+        "job would play without one";
   return std::nullopt;
 }
 
