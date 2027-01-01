@@ -108,8 +108,11 @@ The cases:
                 leaves it once the Rotation control is moved: the rotation in its settings, a whole number of
                 degrees, what depends on the rotation taken out of them (the stitched output's name, the mask's
                 frame, the ice's contours, the board's corners), the rink mask owed and its files and the
-                stitched still gone. Such a game holds no record of the rotation a mask was made for, so the
-                launch is one that turns. The job makes nothing: it plays the turned panorama into its archive,
+                stitched still gone. That Save leaves the configurator's record of the rotation a saved
+                output was last dropped for as it was; the case stages a game with no such record, so the
+                launch is one that turns (with the record of the saved rotation, which a Play at that
+                rotation leaves before the Save, the start-up sees no turn, and the job is one of a game
+                short of its rink mask). The job makes nothing: it plays the turned panorama into its archive,
                 the game then holds the record of that rotation, and it has no rink mask, no stitched still
                 and no corners. The launcher takes no archive on the panorama's line, and refuses its control
                 as it refuses the flag
@@ -768,9 +771,13 @@ class Case:
         (hm::stitching::invalidate_rotation_dependent_artifacts: ROTATION_DEPENDENT, and the board's corners left
         as nobody's); the rink mask marked as owed in the saved calibration's state; and the rink masks' files and
         the stitched still removed (hm::stitching::publish_game_config_without_rink_masks). The alignment, its
-        owner and every other byte of the settings stay. Such a game names no stitched output and holds no record
-        of the rotation its last mask was made for, so a launch at the rotation finds it stale by the
-        configurator's rule of that record: it is a launch that turns."""
+        owner and every other byte of the settings stay. Such a game names no stitched output. The Save does not
+        touch the configurator's record of the rotation a saved output was last dropped for
+        (`stitching.generated_field_mask_post_stitch_rotate_degrees`): it stays as it was. THIS STAGING IS OF A
+        GAME THAT HOLDS NO SUCH RECORD, which it asserts: a launch at the rotation then finds the game stale by
+        the configurator's rule of that record, and turns. A game that holds the record of the saved rotation,
+        as one a launch at that rotation played before the Save does, is not staged here: the start-up sees no
+        turn of it, and its job is one of a game short of its rink mask."""
         import yaml
         assert int(degrees) == degrees, (self.name, "the window's Rotation control holds whole degrees", degrees)
         job, start, _ = saved_job(self.config)
@@ -1475,12 +1482,13 @@ def stitched_only_case(context, name, mapped=False, turned=False, desktop=False)
     the panorama's line with the desktop's group, the count and the window's settings), which names no rotation,
     since a desktop's job resolves its rotation from the saved settings; and the game is as the window's Save
     Preset leaves it once the control is moved (`rotation_saved`): the rotation in its settings, what depends on
-    the rotation taken out, the rink mask owed and its files gone. The settings then name no stitched output
-    and hold no record of a mask's rotation, so the launch at the rotation is one the configurator finds stale by
-    that record's rule, a launch that turns: the job plays the turned panorama and makes no mask, and the game
-    then holds the record of the rotation and still names no output, since the panorama's line makes none. The
-    job is held by itself: the launcher writes no archive on the panorama's line, and the window's recipe of
-    that mode is no line of Program's.
+    the rotation taken out, the rink mask owed and its files gone. The settings then name no stitched output,
+    and the staged game holds no record of the rotation a saved output was dropped for (the Save leaves that
+    record as it was, and the case stages a game without one), so the launch at the rotation is one the
+    configurator finds stale by that record's rule, a launch that turns: the job plays the turned panorama and
+    makes no mask, and the game then holds the record of the rotation and still names no output, since the
+    panorama's line makes none. The job is held by itself: the launcher writes no archive on the panorama's
+    line, and the window's recipe of that mode is no line of Program's.
     """
     stitched = ["--options=pipeline.sink5.interpolation-method=default",
                 "--options=pipeline.sink5.bitrate=%d" % STITCHED_BPS]

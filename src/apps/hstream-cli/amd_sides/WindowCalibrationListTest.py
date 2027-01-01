@@ -18,9 +18,10 @@ column to them, both ways:
   - a line of the window's table is of both of the window's lines exactly where the list's builder writes its
     key on the panorama's line (Stitching Calibration mode), and of Program's line alone otherwise;
   - the lines the builder makes for a calibration the window has still to make hold the calibration's words
-    and variables, in the window's order, and name no key the column calls refused but the scoreboard's: Keep
-    timeline's word, which a Play without an archive of a game that keeps a timeline has on every line;
-  - every key such a line names by its own words is a line of a table on that line, the scoreboard's apart:
+    and variables, in the window's order, and name no key the column calls refused;
+  - every key such a line names by its own words is a line of a table on that line, the scoreboard's among
+    them (Keep timeline's word, which a Play without an archive of a game that keeps a timeline has on every
+    line, and the keys of the board's controls where one was moved: unit 30n's lines of the window's table):
     the keys of its options, and the keys the parser makes of its typed words (the window's `--output-label=`
     is the key `output.label`). Those typed words are the list's PARSERS_KEYS, held here to the statements of
     the parser the start-up reads a line with: a word the parser turns into an option, which the list has

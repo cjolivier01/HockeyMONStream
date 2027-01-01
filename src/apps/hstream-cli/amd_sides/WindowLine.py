@@ -53,8 +53,9 @@ WORDS = [
     Word("--clean-expected-invalidation-id=%1", 1, "the window holds a calibration's owner", OPEN,
          "every Play: the window makes an owner and, where no calibration is required, reserves it in the game's "
          "settings before it launches. The start-up takes the word where the line's owner is the saved "
-         "calibration's (unit 30a) and opens the line: two launches with no device. No launch on a device has "
-         "played a line that plays with it, and no case's line has it"),
+         "calibration's (unit 30a) and opens the line: two launches with no device, and on a device the Play "
+         "again of unit 30n's case `whole_stop`, a line that plays under an owner reserved as the window "
+         "reserves one"),
     Word("--stitching-calibration-only", 1, "Stitching Calibration mode", PLAYED, "units 24, 29b"),
     Word("--stitching-calibration-with-ice-mask", 1, "that mode with the ice mask's review switched on", PLAYED,
          "unit 30a, where the game has its mask; under the stitched monitor since unit 30b; no case sets it"),
@@ -415,13 +416,15 @@ Variable = namedtuple("Variable", "name inserted removed when plays by")
 # HStreamWindow::startPipeline, from the process's environment to the launch.
 VARIABLES = [
     Variable("hm::stitching::failure::kBindingEnvironment", 1, 1, "always: the failure analysis' binding", PLAYED,
-             "the shared configurator's context record; no case sets it"),
+             "the shared configurator's context record; set on a line that plays by the Play again of unit "
+             "30n's case `whole_stop`, and by no other case of a line that plays"),
     Variable("HM_GAME_DIR", 1, 0, "always", PLAYED, "unit 24"),
     Variable("HM_CONFIG_ROOT", 1, 0, "where the window has a configuration root", PLAYED,
              "unit 24, where it gives the program's own structural file"),
     Variable("HM_OUTPUT_WORK_DIR", 2, 0, "an archive or the DriveGPT database is asked for", PLAYED,
              "a managed run: units 26, 31a, 31e; a case's supervisor, the finalizer, does not give it, and no "
-             "case sets it"),
+             "case of the window's line that plays (unit 30h) sets it; every launch of unit 30n's cases is "
+             "given an output root of the case's own by it"),
     Variable("HSTREAM_ARCHIVE_RUN_ID", 1, 1, "the same", PLAYED, "a managed run: units 26, 31a, 31e"),
     Variable("HSTREAM_JOB_MANIFEST", 1, 1, "the same", PLAYED,
              "a managed run: units 26, 31a, 31e; on the stitched line refused by both programs"),
@@ -441,8 +444,8 @@ VARIABLES = [
              "a line that calibrates: unit 30i"),
     Variable("HSTREAM_CALIBRATION_INVALIDATION_ID", 1, 0, "the window holds a calibration's owner", OPEN,
              "every Play, with the line's word: the start-up takes it where it is the line's owner (unit 30a) and "
-             "opens the line: two launches with no device. No launch on a device has played a line that plays "
-             "with it, and no case sets it"),
+             "opens the line: two launches with no device, and on a device the Play again of unit 30n's case "
+             "`whole_stop`"),
     Variable("HSTREAM_RENDER_AUDIO_MUTED", 1, 0, "always", PLAYED, "unit 28"),
     Variable("HSTREAM_UI_PREVIEW_OVERLAYS", 1, 0, "always", PLAYED, "unit 28"),
     Variable("HSTREAM_UI_PREVIEW_RINK_MAP", 1, 0, "always", PLAYED, "unit 28; not drawn on the stitched line"),
@@ -644,15 +647,16 @@ def launch_keys(args):
     return keys
 
 
-PROMPTED = (PLAYED, "unit 30f: asked of a calibration that has an owner, where no output stands on the graph that "
-                    "calibrates and under no manifest")
+PROMPTED = (PLAYED, "unit 30f: asked of a calibration that has an owner; under outputs and under a manifest "
+                    "since the second part of unit 30g, where the calibration is made in passes or its graph is "
+                    "made again")
 MANAGED = (PLAYED, "unit 30b: a managed run whose calibration is made in passes before the run that is published; "
-                   "with a prompt asked, refused (unit 30f)")
+                   "with a prompt asked, the second part of unit 30g")
 PREVIEWED = (PLAYED, "unit 30b: a calibration under a preview, where the graph is made again behind it")
 CALIBRATING_VARIABLES = {
     "hm::stitching::failure::kBindingEnvironment": (
-        OPEN, "the shared configurator's context record, as on a line that plays; no launch on a device has "
-              "calibrated with it, and no case sets it"),
+        PLAYED, "the shared configurator's context record, as on a line that plays: the launches of the "
+                "window's line whole calibrate with it (unit 30n)"),
     "HM_GAME_DIR": (PLAYED, "as on a line that plays"),
     "HM_CONFIG_ROOT": (PLAYED, "as on a line that plays"),
     "HM_OUTPUT_WORK_DIR": MANAGED,
