@@ -4856,8 +4856,12 @@ cc_test(
 # has no owner but the one a program gives it; the review of a saved mask that is not marked, stopped and
 # answered; prompts held for longer than the sources' one deadline; a line's reference that is another
 # time; and a stale game under the crop's variable. The launcher's own check of a game edited while its
-# playback restarts is the calibration's case (amd_calibration_cases_test restart_edit). A case can be
-# named alone.
+# playback restarts is the calibration's case (amd_calibration_cases_test restart_edit). Since unit 30g's
+# second part also the prompts asked in the graph that plays, under outputs: a first-frame mask in one pass
+# with an archive and a preview, the panorama in its own graph under the stitched monitor, and the desktop's
+# Play in a managed run (with an archive and a preview, into an archive alone, for the telemetry alone, with
+# the telemetry beside the archive, and in one pass). A managed case runs its line through the finalizer,
+# which the two rules name (`--finalizer=PATH`). A case can be named alone.
 HSTREAM_AMD_PROMPT_SRCS = [
     "AmdPromptCases.py",
     "AmdCalibrationCases.py",
@@ -4884,8 +4888,16 @@ py_test(
     srcs = HSTREAM_AMD_PROMPT_SRCS,
     main = "AmdPromptCases.py",
     imports = ["."],
-    args = ["$(location :hstream-cli)", "$(location //scripts:reference_run_user_config.yaml)"],
-    data = [":hstream-cli", "//scripts:reference_run_user_config.yaml"],
+    args = [
+        "$(location :hstream-cli)",
+        "$(location //scripts:reference_run_user_config.yaml)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+    ],
+    data = [
+        ":hstream-cli",
+        "//scripts:reference_run_user_config.yaml",
+        "//src/apps/hstream-finalize:hstream-finalize",
+    ],
     env_inherit = HSTREAM_AMD_PROMPT_ENV,
     tags = ["manual", "local", "gpu", "amd-only"],
     timeout = "eternal",
@@ -4910,8 +4922,14 @@ py_test(
         "$(location //scripts:reference_run_user_config.yaml)",
         "--one",
         "--launcher=$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
     ],
-    data = [":hstream-cli", ":hstream-cli-one", "//scripts:reference_run_user_config.yaml"],
+    data = [
+        ":hstream-cli",
+        ":hstream-cli-one",
+        "//scripts:reference_run_user_config.yaml",
+        "//src/apps/hstream-finalize:hstream-finalize",
+    ],
     env_inherit = HSTREAM_AMD_PROMPT_ENV,
     tags = ["manual", "local", "gpu", "amd-only"],
     timeout = "eternal",
@@ -4922,6 +4940,7 @@ py_test(
 # does, and against the same program doing one thing wrong: no GPU, no recording and no backend.
 py_test(
     name = "amd_prompt_case_test",
+    timeout = "long",
     srcs = [
         "AmdCalibrationCases.py",
         "AmdCalibrationStandIn.py",
@@ -5643,7 +5662,12 @@ cc_test(
 # requests are made beforehand by the desktop's own opt-in case, offscreen and with no play
 # (SavedViewEditE2E.h), each by one plan whose keys the cases' head lists, and named in
 # HSTREAM_AMD_TEST_STAGED; HSTREAM_AMD_TEST_CONTROL names the lines the launcher's run of the cases printed,
-# which the application's run compares what it published with. A case can be named alone.
+# which the application's run compares what it published with. Since the unit's second part also a view
+# edit under outputs: a saved request with both archives, an archive alone, a preview alone, under the
+# stitched monitor and in a managed run; another width by the line with outputs and in a managed run (with a
+# preview, into archives alone, in the launch's own graph, and there with the telemetry on); the stop and
+# the failing tool with outputs; and a view under its review with outputs. A managed case runs its line
+# through the finalizer, which the two rules name (`--finalizer=PATH`). A case can be named alone.
 HSTREAM_AMD_VIEW_EDIT_SRCS = [
     "AmdViewEditCases.py",
     "AmdPromptCases.py",
@@ -5659,8 +5683,16 @@ py_test(
     srcs = HSTREAM_AMD_VIEW_EDIT_SRCS,
     main = "AmdViewEditCases.py",
     imports = ["."],
-    args = ["$(location :hstream-cli)", "$(location //scripts:reference_run_user_config.yaml)"],
-    data = [":hstream-cli", "//scripts:reference_run_user_config.yaml"],
+    args = [
+        "$(location :hstream-cli)",
+        "$(location //scripts:reference_run_user_config.yaml)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
+    ],
+    data = [
+        ":hstream-cli",
+        "//scripts:reference_run_user_config.yaml",
+        "//src/apps/hstream-finalize:hstream-finalize",
+    ],
     env_inherit = HSTREAM_AMD_VIEW_EDIT_ENV,
     tags = ["manual", "local", "gpu", "amd-only"],
     timeout = "eternal",
@@ -5680,8 +5712,14 @@ py_test(
         "$(location //scripts:reference_run_user_config.yaml)",
         "--one",
         "--launcher=$(location :hstream-cli)",
+        "--finalizer=$(location //src/apps/hstream-finalize:hstream-finalize)",
     ],
-    data = [":hstream-cli", ":hstream-cli-one", "//scripts:reference_run_user_config.yaml"],
+    data = [
+        ":hstream-cli",
+        ":hstream-cli-one",
+        "//scripts:reference_run_user_config.yaml",
+        "//src/apps/hstream-finalize:hstream-finalize",
+    ],
     env_inherit = HSTREAM_AMD_VIEW_EDIT_ENV,
     tags = ["manual", "local", "gpu", "amd-only"],
     timeout = "eternal",
@@ -5692,6 +5730,7 @@ py_test(
 # against the same program doing one thing wrong: no GPU, no recording, no desktop and no backend.
 py_test(
     name = "amd_view_edit_case_test",
+    timeout = "long",
     srcs = [
         "AmdCalibrationCases.py",
         "AmdCalibrationStandIn.py",
