@@ -38169,10 +38169,13 @@ the sides' headers there; the one question of
 `amd_sides/CalibrationLaunch.cpp` that opens a recording, with its account
 in `amd_sides/CalibrationLaunch.h`; and rows of
 `amd_sides/CalibrationLaunchTest.cpp`. The runs told here are of
-`68a88ed84`, the unit merged with the master that holds
-[unit 30k](#unit-30k-eight-bits), but thirty-five of the single edits,
-which are of `4171eeda8`, the unit merged with an earlier master. The
-branch's commits behind `68a88ed84` change documents alone.
+`2e0eec28d`: the unit merged with the master that holds
+[unit 30g](#unit-30g-the-view-edit), [unit T1](#unit-t1-the-tests-mend) and
+[unit 30d](#unit-30d-the-scoreboards-selection)'s second change
+(the merge is `cc138747d`), and three rows behind the merge. The single
+edits that were not made again there are of the unit merged with two
+earlier masters (below). The branch's commits behind `2e0eec28d` change
+documents alone.
 
 **For NVIDIA nothing changes, and nothing was built for it.** The unit
 changes no line of the application's four shared files, of a seam's header,
@@ -38184,22 +38187,23 @@ with one exception: `amd_sides/CalibrationLaunch.h` is also read, as text,
 by the portable `amd_window_line_statements_test`, which takes the two
 tables' lines from it; the unit changes comments of that header and no
 line of a table, and that test passes by the build tool under the CUDA
-build and by `python3` on the Jetson (`logs/monster-portable-j3.txt`,
-`logs/jetson-portable-j3.txt`). The package's build file changes in two
-places: one line more in the list of the sides' headers, which AMD-only
-rules alone read, and one rule more, the unit's test, of the kind
-`amd-only`. The kinds under CUDA exit 0 (1,609 rules, of which a CUDA build
-has 1,317 and leaves out 291 as AMD-only and one by a constraint of its
-own; `logs/monster-kinds-j3.txt`).
+build and by `python3` on the Jetson (946 checks each;
+`logs/monster-portable-t1.txt`, `logs/jetson-portable-t1.txt`).
+The package's build file changes in two places: one line more in the list
+of the sides' headers, which AMD-only rules alone read, and one rule more,
+the unit's test, of the kind `amd-only`. The kinds under CUDA exit 0
+(1,616 rules, of which a CUDA build has 1,320 and leaves out 295 as
+AMD-only and one by a constraint of its own;
+`logs/monster-kinds-t1.txt`).
 
 **The launcher keeps its bytes.** Built under ROCm on the Radeon RX 9060
 XT's host at master and at the unit merged with it, the AMD launcher's ten
 files (`hstream-cli`, `hstream-cli-streaming` and the objects of their own
-four sources) are the same bytes (`logs/ripper-launcher-pair-j3.txt`).
-The kinds under ROCm exit 0
-(1,609 rules, of which a ROCm build has 1,248 and leaves out 361 as
+four sources) are the same bytes
+(`logs/ripper-launcher-pair-t1.txt`). The kinds under ROCm exit 0
+(1,616 rules, of which a ROCm build has 1,255 and leaves out 361 as
 NVIDIA-only;
-`logs/kinds-ripper-rocm-j3.log`).
+`logs/kinds-ripper-rocm-t1.log`).
 
 **What was so.** On a line the start-up sees calibrate a saved game it
 asks, before the game is claimed, whether the calibration's reference
@@ -38271,14 +38275,16 @@ show that for a launch that makes its timed mask, on the Radeon RX 9060
 XT's host (each one traced launch with no device in reach; the counts are
 exact, and the times are of a traced program):
 by master's program the start-up reads the fourteen chapters before the
-claim, in 635 ms, and the application's own ask behind the claim, on its own
+claim, in 1,522 ms, and the application's own ask behind the claim, on its own
 thread before the first sources, looks at fourteen remembered lengths, in
-33 ms; by the unit's the start-up reads two, in 65 ms, and the
+52 ms; by the unit's the start-up reads two, in 186 ms, and the
 application's ask behind the claim reads the other twelve and looks at
-those two, in 602 ms (`logs/ask-spans-j3.txt`, which `tools/ask-spans87.py`
-made from the count's two traces). At the two merges before the four
-figures were 594 and 38 ms against 97 and 559 ms, and 889 and 37 ms
-against 176 and 939 ms (`logs/ask-spans-j2.txt`, `logs/ask-spans-c3.txt`).
+those two, in 561 ms (`logs/ask-spans-t1.txt`, which `tools/ask-spans87.py`
+made from the count's two traces).
+At the three merges before the four figures were 635 and 33 ms against 65
+and 602 ms, 594 and 38 ms against 97 and 559 ms, and 889 and 37 ms against
+176 and 939 ms (`logs/ask-spans-j3.txt`, `logs/ask-spans-j2.txt`,
+`logs/ask-spans-c3.txt`).
 Behind that ask [unit 24b](#unit-24b-the-chapters-lengths-read-ahead)'s
 thread finds all fourteen remembered, by either program.
 So the twelve reads move behind the claim: each chapter is read once either
@@ -38336,15 +38342,28 @@ questions. With a later chapter that is no recording, a
 place the first chapters decide reads nothing of it, and a place that needs
 it says nothing, as before, and asks the reader for it each time.
 
+A launch that frames a saved view again reaches the question since
+[unit 30g](#unit-30g-the-view-edit), which counts it among the launches
+that calibrate, and it is asked there what its line makes: the place of a
+graph that calibrates where it is played, and the frame of a mask of a
+selected time. Three rows hold what it reads, on the same chapters under
+other names, which the process has not read: a view framed again that
+makes neither is asked nothing and reads nothing; one with the baseline's
+mask reads the first chapter of each camera; one in its own graph, with a
+reference four seconds in, the two second chapters. No launch that frames
+again was traced.
+
 On the reference game, fourteen chapters, a launch that makes its timed
 mask (Program's line into the sink that discards, on a copy of the game
 without its rink mask's file), traced with no device in reach, opens
 fourteen chapters before the diagnostics' first file by master's program
 and two by the unit's, the first chapter of each camera
-(`logs/count-ripper-j3-base.txt`, `logs/count-ripper-j3-head.txt`). The same
-two counts were read at the two merges before
-(`logs/count-ripper-j2-base.txt`, `logs/count-ripper-j2-head.txt`;
-`logs/count-ripper-c3-base.txt`, `logs/count-ripper-c3-head.txt`).
+(`logs/count-ripper-t1-base.txt`,
+`logs/count-ripper-t1-head.txt`). The same two counts were read at
+the three merges before (`logs/count-ripper-j3-base.txt`,
+`logs/count-ripper-j3-head.txt`; `logs/count-ripper-j2-base.txt`,
+`logs/count-ripper-j2-head.txt`; `logs/count-ripper-c3-base.txt`,
+`logs/count-ripper-c3-head.txt`).
 
 No time is claimed. No case's line changes, so no case was played and no
 launch of the unit's program was made on a device. What the start-up's own
@@ -38364,24 +38383,43 @@ case hands the application's own reader a path that is not there, and it
 keeps that reader to its first backend for it, as
 [unit 24b](#unit-24b-the-chapters-lengths-read-ahead)'s test does: under a
 trace the test starts no program and asks for no device directory
-(`logs/test-opens-ripper-j3.txt`).
-`amd_calibration_launch_test` (4,571 checks) holds the question
+(`logs/test-opens-ripper-t1.txt`).
+`amd_calibration_launch_test` (4,851 checks) holds the question
 through the start-up's own reading of a launch: the rows above, beside the
 rows it had, which are of a recording of a fifth of a second and read every
-chapter as before. The build tool's query names fifty-nine test rules of
+chapter as before. The build tool's query names sixty-one test rules of
 the package, not manual and not NVIDIA's, that depend on a file the unit
 changes, these two among them. Each was run by hand, as the build tool
-starts it, in a container that reaches no GPU: all fifty-nine exit 0
-(`logs/ripper-set-j3.txt`; the list is `logs/ripper-set-j3.rules.txt`).
+starts it, in a container that reaches no GPU: all sixty-one exit 0
+(`logs/ripper-set-t1.txt`; the list is
+`logs/ripper-set-t1.rules.txt`). The package's portable
+`amd_launch_sessions_test` ([unit T1](#unit-t1-the-tests-mend)), which
+reads every Python file of the package, is no part of that set, since the
+unit adds no Python file; it was run once at the same commit, the same way:
+exit 0 (`logs/tests-ripper-sessions-t1.log`).
 
 **Single edits.** Forty-two, made by hand, each built under ROCm and run in
-a container that reaches no GPU. Thirty-five are of `4171eeda8`. Behind
-that commit the two edited sources change in one comment of
-`amd_sides/CalibrationLaunch.cpp`, in another function than the question,
-and the two tests gain rows and lose none, so those edits were not made
-again. Twenty are of `amd_sides/RecordingLength.cpp`, nineteen of the class
-against `amd_recording_length_test` and one of its reader against
-`amd_calibration_launch_test`, and fifteen of the wiring, against
+a container that reaches no GPU: thirty-five at `4171eeda8` and seven at
+`68a88ed84`, the unit merged with two earlier masters.
+Twenty-three were made again at `2e0eec28d`, every one that stands on a
+file that changed since (`sweep/hand-results-t1-a.tsv`,
+`sweep/hand-results-t1-b.tsv`, `sweep/hand-results-t1-c.tsv`): the
+nineteen of `amd_sides/CalibrationLaunch.cpp`, where
+[unit 30g](#unit-30g-the-view-edit) and
+[unit 30d](#unit-30d-the-scoreboards-selection) moved the question, whose
+own text is the same at the three commits (its SHA-256 begins
+`eba6f4aafc197929`), and the four of the reader that are run against
+`amd_calibration_launch_test`, whose source gained rows. Each did there
+what it did where it was first made. The other nineteen, of the class
+against `amd_recording_length_test`, were not made again:
+`amd_sides/RecordingLength.cpp` is the same file at the three commits (its
+blob begins `ed280c0cf129189c`), and `amd_sides/RecordingLengthTest.cpp` is
+at `2e0eec28d` the file it is at `68a88ed84` (`64d1a50dbf74c8f9`), where it
+gained the lines that keep the reader to its first backend and lost no
+check.
+Of the thirty-five, twenty are of `amd_sides/RecordingLength.cpp`, nineteen
+of the class against `amd_recording_length_test` and one of its reader
+against `amd_calibration_launch_test`, and fifteen of the wiring, against
 `amd_calibration_launch_test`. Thirty-four fail a test. One passes every
 test, and no row can tell it: the reader taking a chapter without frames
 for one that has a length. Such a chapter's length comes out as nought, and
@@ -38389,14 +38427,15 @@ the reader's next statement refuses a length that is not above nought;
 both are the application's statements, written a second time
 (`sweep/hand-results.tsv`; the list is `tools/hand-edits87.py`).
 
-Seven more are of `68a88ed84` (`sweep/hand-results-j3.tsv`; the list is
-`tools/hand-edits87b.py`). Three are of the question's new lines: a mask's
+The seven of `68a88ed84` (`sweep/hand-results-j3.tsv`; the list is
+`tools/hand-edits87b.py`): three are of the question's new lines: a mask's
 time counted from the beginning given no size; the question ended where
 the first chapters decide the reference, so that the mask's frame is not
 asked; and the bound asked of the reference where the place is the
 launch's start. Each opens a launch the question refuses, and before the
-three rows told above each passed `amd_calibration_launch_test` as it was,
-4,562 checks (`sweep/hand-results-before-rows.tsv`).
+rows of the three refusals told above each passed
+`amd_calibration_launch_test` as it was, 4,562 checks
+(`sweep/hand-results-before-rows.tsv`).
 Each now fails `amd_calibration_launch_test` at its own row, the first
 check that fails.
 Four are edits that no row can tell, each for its reason (below, under what
