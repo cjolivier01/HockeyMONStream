@@ -3049,8 +3049,9 @@ with both tables' names. A launch that frames a saved view again
 one the start-up sees calibrate, and the window's table is asked of it as of
 any such launch: its cameras' offsets are kept, so the method the line names
 is the one the launch resolves without its word. The window's own Play of a
-saved view edit carries the scoreboard layout's variable, for which a launch
-that frames a view again is refused. The panorama's own scaled window
+saved view edit carries the scoreboard layout's variable, which a launch
+that frames a view again keeps since unit 30g's second part. The panorama's
+own scaled window
 (`--show --show-scaled=R`, which the window writes where it embeds none) is
 asked on a line that calibrates what a calibration under a window is asked.
 A pace the application does not read, a memory profile that is none and two
@@ -3575,11 +3576,18 @@ Until the part that opens it, a desktop's Play of Program behind an edit of
 the view is refused by the one application wherever the launch draws or
 reads a scoreboard, which the baseline's settings do. With the board
 switched off (`pipeline.hmplaycropper.show-scoreboard=0`) that Play is
-played whatever its outputs: into the sink that discards, into its archives,
-under its preview and as the managed run an export makes of it; and so is
-the Play of the stitched panorama under its window. A calibration that is
-asked its operator's prompts is played under the same outputs and in a
-managed run (the unit's second part). A managed run there has no job's flag:
+played where the application does not keep the graph it frames in: into the
+sink that discards, into its archives, under its preview and as the managed
+run the window makes of it, with the scoreboard layout's variable that the
+window sets for every launch. The Play of the stitched panorama under its
+window frames in the line's own graph: from a later start than the
+recording's beginning, or at the source's pace, it is played; from the
+beginning at the baseline's pace the application keeps that graph, and an
+output on a kept graph stays refused ("Outputs on a graph that calibrates").
+A calibration that is asked its operator's prompts is played under the same
+outputs and in a managed run, a run for the telemetry alone and one that
+records beside its archive among them (the unit's second part), and stays
+refused on a kept graph the same way. A managed run there has no job's flag:
 a job that calibrates or frames a view again stays refused by the job's
 name.
 
@@ -3897,8 +3905,9 @@ stricter one: it follows no link and wants the user's own directory with no
 bit for anybody else, so a launch whose variable names a link, another user's
 directory or one that others may enter is opened, pauses, and keeps no frame. A
 launch the start-up sees calibrate is opened with the variable, which the
-desktop sets for every native launch; every launch that turns the saved
-output is refused, and so is one that frames a saved alignment again, and a
+desktop sets for every native launch, and so is one that frames a saved
+alignment again ("A view edit in the one application", above); every launch
+that turns the saved output is refused, and a
 benchmark's line, a player scan's and a
 materialization's with the variable are no line.
 
