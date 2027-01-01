@@ -2739,6 +2739,11 @@ absl::Status PipelineApplication::playPipelines(
   // now is found before the loop's first turn.
   if (const guint held_ms = test_delay_ms("HM_TEST_MAIN_LOOP_START_DELAY_MS"))
     g_usleep(static_cast<gulong>(held_ms) * 1000);
+  // A timed run's no-progress watchdog is this loop's timer, and its minute is of the loop's time. The stage
+  // armed it before it paused its pipelines for their models, where a detector's missing engine is built for
+  // longer than that minute. The stage's pipelines play: a pause the key p made in an earlier loop is over.
+  key_pause_active_ = false;
+  refresh_timed_run_watchdog();
   g_main_loop_run(main_loop_);
   hm::game_operation::StopCancellationWatch();
   report_stop_looks("loop-ended");
@@ -3952,6 +3957,12 @@ void PipelineApplication::record_timed_run_progress(uint64_t processed_ns) {
   }
 }
 
+void PipelineApplication::refresh_timed_run_watchdog() {
+  std::lock_guard<std::mutex> lock(playback_timing_mu_);
+  if (timed_run_last_progress_wall_ != std::chrono::steady_clock::time_point{})
+    timed_run_last_progress_wall_ = std::chrono::steady_clock::now();
+}
+
 void PipelineApplication::request_timed_run_stop() {
   timed_run_stop_requested_.store(true, std::memory_order_release);
   GMainContext* context = main_loop_ ? g_main_loop_get_context(main_loop_) : g_main_context_default();
@@ -4490,15 +4501,15 @@ gboolean PipelineApplication::check_for_interrupt() {
   }
   if (time_limit_ns_ > 0) {
     const auto stage = stage_app_contexts_.find(current_stage_);
-    if (stage != stage_app_contexts_.end() &&
-        std::any_of(stage->second.begin(), stage->second.end(), [](const auto& context) {
-          return pipeline_waiting_for_user_input(context.get());
-        })) {
+    if (process_pause_active_ || key_pause_active_ ||
+        (stage != stage_app_contexts_.end() &&
+         std::any_of(stage->second.begin(), stage->second.end(), [](const auto& context) {
+           return pipeline_waiting_for_user_input(context.get());
+         }))) {
       // Unrestricted sinks can enter PLAYING before the operator releases the
-      // first Program frame. Preserve the no-progress budget across that wait.
-      std::lock_guard<std::mutex> lock(playback_timing_mu_);
-      if (timed_run_last_progress_wall_ != std::chrono::steady_clock::time_point{})
-        timed_run_last_progress_wall_ = std::chrono::steady_clock::now();
+      // first Program frame. Preserve the no-progress budget across that wait,
+      // and across a pause of the process or one the operator made with the key p.
+      refresh_timed_run_watchdog();
       return TRUE;
     }
   }
@@ -6568,6 +6579,9 @@ bool PipelineApplication::handle_runtime_command_line(const std::string& line) {
       }
       process_clock_paused_.clear();
       process_pause_active_ = false;
+      // The desktop continues the process and then says so. The no-progress watchdog looks from a timer of
+      // its own, which can come after this command: it must not find the time the process stood.
+      refresh_timed_run_watchdog();
       hm::scoreboard::CameraClock::SetPaused(false);
       set_uri_playlist_process_paused(FALSE);
       // The pipelines play again. A browser is told first, on its signaling socket: the line below reaches
@@ -8819,13 +8833,17 @@ gboolean PipelineApplication::event_thread_func() {
       if (runtime_seek_blocks_pause_.load(std::memory_order_acquire))
         break;
       for (i = 0; i < app_ctx.size(); i++)
-        if (app_ctx[i])
-          pause_pipeline(app_ctx[i].get());
+        if (app_ctx[i] && pause_pipeline(app_ctx[i].get()))
+          key_pause_active_ = true;
       break;
     case 'r':
       for (i = 0; i < app_ctx.size(); i++)
         if (app_ctx[i])
           resume_pipeline(app_ctx[i].get());
+      // The operator's pause is over, whatever the pipelines make of the key: the no-progress watchdog
+      // counts again, from here.
+      key_pause_active_ = false;
+      refresh_timed_run_watchdog();
       break;
     case 'q':
       // Stop finalizes ordinary playback archives. A timed player scan still

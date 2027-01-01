@@ -140,6 +140,9 @@ class PipelineApplication {
   static void perf_cb_static(gpointer context, NvDsAppPerfStruct* str);
   void perf_cb(gpointer context, NvDsAppPerfStruct* str);
   void record_timed_run_progress(uint64_t processed_ns);
+  // Starts over the minute a timed run's no-progress watchdog gives, where the watchdog is armed: time in which
+  // the run could not have played is none of that minute.
+  void refresh_timed_run_watchdog();
   void request_timed_run_stop();
   // Bound a playback graph's cameras to the pairs its run holds, where the graph plays from its first pair.
   void bound_playback_frames(HmApp* app);
@@ -456,6 +459,8 @@ class PipelineApplication {
   uint64_t process_pause_generation_{0};
   std::vector<std::weak_ptr<HmApp>> process_clock_paused_;
   bool process_pause_active_{false};
+  // The operator paused a pipeline of the stage with the key p and has not pressed r since.
+  bool key_pause_active_{false};
   std::unique_ptr<hm::TerminalProgressUi> progress_ui_;
   std::mutex playback_timing_mu_;
   std::chrono::steady_clock::time_point timed_run_last_progress_wall_;
