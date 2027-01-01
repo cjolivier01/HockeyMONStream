@@ -31,6 +31,9 @@ constexpr char kLive[] =
 constexpr char kBehind[] =
     "a scoreboard from its own camera behind a calibration, with an archive or a preview on the launch "
     "(rink.scoreboard.camera.enabled)";
+constexpr char kBehindAViewEdit[] =
+    "a scoreboard from its own camera behind a view framed again (rink.scoreboard.camera.enabled): no launch of "
+    "the one application has played a scoreboard's camera behind a view edit";
 constexpr char kFilter[] = "Independent scoreboard requires bilinear sampling without sharpening";
 constexpr char kUnread[] = "Invalid scoreboard camera configuration: ";
 constexpr int64_t kSecond = 1000000000;
@@ -91,6 +94,7 @@ void NoCamera() {
   off["enabled"] = false;
   Expect(!amd::HasScoreboardCamera(With(off).configuration), "a camera that is switched off");
   Expect(Asked(off, {true, true, {}}) == "it is opened", "a camera that is switched off is asked nothing: " + Asked(off));
+  Expect(Asked(off, {true, true, {}, true}) == "it is opened", "nor behind a view framed again");
   // A switch that does not read is no camera here: the launcher's resolvers refuse it.
   YAML::Node odd = Camera({two_seconds});
   odd["enabled"] = "perhaps";
@@ -250,6 +254,14 @@ void BehindACalibration() {
   Expect(
       Asked(Camera({tree.root / "nowhere.mp4"}), {true, true, {}}) == kBehind,
       "behind a calibration under an output, a camera that would not read");
+  // Behind a view framed again (unit 30g) no launch has played a camera: refused on every set of sinks, in a
+  // sentence of its own, which is said ahead of the calibration's; the start-up sees a view edit calibrate.
+  const std::string reframed = Asked(camera, {true, false, {}, true});
+  Expect(reframed == kBehindAViewEdit, "behind a view framed again, into the sink that discards: " + reframed);
+  Expect(Asked(camera, {true, true, {}, true}) == kBehindAViewEdit, "behind a view framed again, under an output");
+  Expect(
+      Asked(Camera({tree.root / "nowhere.mp4"}), {true, false, {}, true}) == kBehindAViewEdit,
+      "behind a view framed again, a camera that would not read");
 }
 
 } // namespace

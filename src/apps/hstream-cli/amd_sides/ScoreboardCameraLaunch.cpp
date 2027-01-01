@@ -126,6 +126,12 @@ std::optional<std::string> RecordingEndedBeforeTheStart(const ScoreboardCamera& 
 std::optional<std::string> ScoreboardCameraNotOpened(const ProgramLaunch& launch, const CameraLine& line) {
   if (!HasScoreboardCamera(launch.configuration))
     return std::nullopt;
+  // Behind a view framed again no launch has played a camera: the start-up sees such a launch calibrate too,
+  // and this is said first, on every set of sinks.
+  if (line.reframes)
+    return std::string(
+        "a scoreboard from its own camera behind a view framed again (rink.scoreboard.camera.enabled): no launch "
+        "of the one application has played a scoreboard's camera behind a view edit");
   // Behind a calibration the camera is played into the sink that discards alone: it asks no page and no
   // corners. Under an archive or a preview it is refused by name.
   if (line.calibrates && line.outputs)

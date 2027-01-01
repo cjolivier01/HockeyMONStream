@@ -357,9 +357,10 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     if (!use.ok())
       return kLaunchers + std::string(use.status().message());
     // The board's own camera (ScoreboardCameraLaunch.h, unit 31i): what would end its launch behind the
-    // claim.
+    // claim, and what no launch has played.
     if (use->camera)
-      if (const auto refused = ScoreboardCameraNotOpened(launch, {line.calibrates, line.outputs, line.start_ns}))
+      if (const auto refused =
+              ScoreboardCameraNotOpened(launch, {line.calibrates, line.outputs, line.start_ns, line.reframes}))
         return *refused;
     const SelectorEnvironment environment = ReadSelectorEnvironment();
     const std::string game = launch.game.filename().string();

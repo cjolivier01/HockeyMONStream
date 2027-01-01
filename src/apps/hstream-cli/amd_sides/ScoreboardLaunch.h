@@ -291,8 +291,9 @@ struct ScoreboardLine {
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
 // refusal; nothing where it is. Program's line, in this order: what the launcher's resolvers refuse of the
 // scoreboard's settings, the board's own camera's among them, in the launcher's words ("a Program launch
-// the AMD launcher refuses: ..."); what would end a launch whose board is its own camera behind the claim
-// (ScoreboardCameraLaunch.h, ScoreboardCameraNotOpened); corners the launch's own layer names on a launch
+// the AMD launcher refuses: ..."); what would end a launch whose board is its own camera behind the claim,
+// and a camera no launch has played (ScoreboardCameraLaunch.h, ScoreboardCameraNotOpened); corners the
+// launch's own layer names on a launch
 // that makes its alignment or turns the saved output ("drawing a scoreboard at corners of the output a new
 // alignment leaves: ...", "... a turn leaves: ..."), which nothing holds to the output the launch makes
 // (CornersTheLaunchNames); a launch that would end at its first picture; the selector's page behind

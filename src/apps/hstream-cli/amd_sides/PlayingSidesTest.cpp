@@ -10222,6 +10222,33 @@ void TheViewFramedAgain(const fs::path& games) {
     unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
     fs::remove_all(frames);
   }
+  // The board's own camera behind a view edit (unit 31i, ScoreboardCameraLaunch.h): no launch has played it,
+  // and it is refused by name into the sink that discards too, where a camera behind another calibration is
+  // played. The camera is the game's own: a line that calibrates may not name one by its overlay. The row
+  // also holds the seventh value of the start-up's line of a scoreboard on its way to the camera's question.
+  {
+    WriteFramedGame(game);
+    const fs::path settings = game / "_hockeymon" / "config.yaml";
+    std::stringstream text;
+    text << std::ifstream(settings).rdbuf();
+    std::string saved = text.str();
+    const std::string zeros = "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n";
+    const auto at = saved.find(zeros);
+    Expect(at != std::string::npos, "the framed game's settings hold the board's line");
+    if (at != std::string::npos) {
+      saved.replace(
+          at,
+          zeros.size(),
+          "  scoreboard: {camera: {enabled: true, files: [/nowhere/board.mp4], source_dimensions: [256, 128], "
+          "polygon: [[10, 10], [200, 10], [200, 100], [10, 100]]}}\n");
+      std::ofstream(settings) << saved;
+      const std::string filmed =
+          "a scoreboard from its own camera behind a view framed again (rink.scoreboard.camera.enabled): no launch "
+          "of the one application has played a scoreboard's camera behind a view edit";
+      refused_for(with(program, {narrower}), filmed, "a view edit of a game whose scoreboard is its own camera");
+    }
+    WriteFramedGame(game);
+  }
   {
     WriteFramedGame(game, "pipeline:\n  ds-playtracker:\n    private-properties: {rink-camera-enable: 1}\n");
     std::ofstream(game / "_hockeymon" / "rink-map.yaml") << "a map\n";
@@ -10806,6 +10833,66 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
           "\"], source_dimensions: [256, 128], polygon: [[10, 10], [200, 10], [200, 100], [10, 100]]}}\n",
       "Program of a game whose scoreboard is its own camera");
   Expect(hm::application::amd::StartUpKept().scoreboard_camera, "the start-up's record says the camera");
+  // THE LINE'S OWN TWO VALUES of a camera's launch reach the camera's question through the start-up's line of
+  // a scoreboard, which is filled by position (its eighth and ninth): whether the launch writes an archive or
+  // shows a preview, and where the line says it plays from.
+  {
+    const auto with = [&](std::vector<std::string> line, const std::vector<std::string>& more) {
+      line.insert(line.end(), more.begin(), more.end());
+      return line;
+    };
+    const auto asked = [&](const std::vector<std::string>& line, const std::string& why) {
+      std::optional<int> finished = 1;
+      const std::string said = Says(why, [&] { finished = Start(line); });
+      return std::pair<std::optional<int>, std::string>(finished, said);
+    };
+    const std::vector<std::string> archived{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"};
+    // The recording is sixteen pictures at fifty a second: a line that starts a second in starts past its end.
+    {
+      const std::string why = "a camera's launch from a second in, past the camera's recording";
+      const auto [finished, said] = asked(with(program, {"--start-time=1"}), why);
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(
+          said.find("a launch that would end at its first picture: the scoreboard camera's recording is ") !=
+                  std::string::npos &&
+              said.find(
+                  ", and the launch starts 1.000 s into it (No scoreboard frame covers the requested output "
+                  "time)") != std::string::npos,
+          why + ": " + said);
+    }
+    // A rink mask of another time is made in passes, which discard: a camera behind that calibration is played
+    // into the sink that discards, and under an archive it is refused by name; the same archive of the game as
+    // it is saved, which calibrates nothing, is opened.
+    const std::string timed = "--options=stitching.rink_mask_frame_time=-2";
+    {
+      const std::string why = "a camera behind a calibration, into the sink that discards";
+      const auto [finished, said] = asked(with(program, {timed}), why);
+      Expect(!finished, why + ": the launch goes on: " + said);
+    }
+    {
+      const std::string why = "a camera behind a calibration, into an archive";
+      const auto [finished, said] = asked(with(archived, {timed}), why);
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(
+          said ==
+              Refusal(
+                  "hm::application::StartUp",
+                  "a scoreboard from its own camera behind a calibration, with an archive or a preview on the launch "
+                  "(rink.scoreboard.camera.enabled)"),
+          why + ": " + said);
+    }
+    {
+      const std::string why = "a camera into an archive, of a game that calibrates nothing";
+      const auto [finished, said] = asked(archived, why);
+      Expect(!finished, why + ": the launch goes on: " + said);
+    }
+    // The launches above leave the start-up's record as the first one made it: the game is opened again.
+    std::optional<int> finished = 1;
+    const std::string said = Says("the camera's launch once more", [&] { finished = Start(program); });
+    Expect(!finished, "the camera's launch once more: the launch goes on: " + said);
+    Expect(hm::application::amd::StartUpKept().scoreboard_camera, "the start-up's record says the camera again");
+  }
   {
     const std::string why = "a camera's launch, its sources made with a cropper";
     Watched watched = made(why);

@@ -5474,10 +5474,12 @@ cc_test(
     deps = [":amd_sides", ":player_frame_scan", "//src/libs/media:test_mp4"] + HSTREAM_CLI_ONE_DEPS,
 )
 
-# The pairs a cropper took and does not hand on, from its own end on (amd_sides/CropperPairs.h), against a
-# stand-in element with a cropper's two pads: nothing before the end, a pair handed on, the end that the
-# element sends itself with pairs inside, pairs it takes behind that end, a flush that begins the count
-# anew, lists, a watch that ends and an element that goes first, and two threads. No cropper and no GPU.
+# The pairs a cropper took and does not hand on, from its own end on, and the cameras' ends that are sent
+# ahead of an end of the cropper's own (amd_sides/CropperPairs.h), against a stand-in element with a
+# cropper's two pads: nothing before the end, a pair handed on, the end that the element sends itself with
+# pairs inside, pairs it takes behind that end, a flush that begins the count anew, lists, a watch that ends
+# and an element that goes first, and two threads; each camera's end once, behind the last picture and ahead
+# of the plain end, none for an end in order or for no camera, and anew behind a flush. No cropper and no GPU.
 cc_test(
     name = "amd_cropper_pairs_test",
     size = "small",

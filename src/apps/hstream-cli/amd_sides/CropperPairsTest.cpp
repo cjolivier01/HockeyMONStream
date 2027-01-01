@@ -350,6 +350,18 @@ void TestTheEndBeforeAFirstPair() {
       "each camera's end ahead of the plain end, with no picture: " + graph.Order());
 }
 
+void TestNoCamera() {
+  // A watch that is told of no camera counts as any other and sends nothing: the plain end goes on alone.
+  Graph graph;
+  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper), 0);
+  graph.Give();
+  graph.Consume();
+  graph.EndItself();
+  ExpectCounts(*pairs, 1, 0, true, 1, "a watch of no camera counts the pair that does not come");
+  Expect(graph.Order() == "end", "and sends no camera's end: " + graph.Order());
+  Expect(!pairs->SentCamerasEnds(), "none was sent for it");
+}
+
 void TestAFlush() {
   Graph graph;
   const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper), 2);
@@ -504,6 +516,7 @@ int main(int argc, char** argv) {
   TestNothingBeforeTheEnd();
   TestItsOwnEnd();
   TestTheEndBeforeAFirstPair();
+  TestNoCamera();
   TestAFlush();
   TestLists();
   TestAWatchThatEnds();

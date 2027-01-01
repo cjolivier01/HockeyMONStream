@@ -1391,7 +1391,9 @@ std::optional<std::string> Playback(
   // 30c), is asked without the corners the game has saved: the configurator retires them with the output
   // they were chosen on, and Program then asks for them at its first picture; behind a view framed again
   // that Program is not played yet, and was refused above. A player scan's graph (unit 31f) has no cropper
-  // either: it draws no board and asks for no corners, and is asked as the panorama's line is.
+  // either: it draws no board and asks for no corners, and is asked as the panorama's line is. The last two
+  // values are the board's own camera's (unit 31i, ScoreboardCameraLaunch.h): whether the launch writes an
+  // archive or shows a preview, and where the line says it plays from.
   const hm::application::amd::ScoreboardLine board{
       launch.calibration_only || scans,
       seen->Calibrates(),
