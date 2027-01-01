@@ -44,6 +44,10 @@ ZEROS = [[0, 0]] * 4
 UNSELECTED = ("Scoreboard readings require saved scoreboard corners. Select the board before running with prompts "
               "disabled.")
 BIND_HOST = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"
+# The page behind a calibration in a managed run, which no launch of the one application has played.
+MANAGED_PAGE = ("selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or "
+                "reads a scoreboard, and Program of %s would ask for its corners at its first picture once the game "
+                "is calibrated; no launch of the one application has played that page under a manifest")
 SNAPSHOT_CHANGED = ("Stitched snapshot changed while the scoreboard selector was open; reopen it on the current "
                     "canvas")
 RESTARTED = "HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted\n"
@@ -156,6 +160,12 @@ class Run:
         self.rate = Fraction(*told["rate"])
         self.pace = told.get("pace", 0.004)
         self.options, self.overlay, self.sinks, self.limit, self.start = {}, {}, set(), None, "0"
+        # The rotation the line names for the stitched output; none where it names none. Whether the launch
+        # turned the saved output.
+        self.rotation, self.turned = None, False
+        # Whether the line is the panorama's at another rotation than the saved output's: its frames name an
+        # output the game's corners are not of.
+        self.other_output = False
         self.panorama = "--stitching-calibration-only" in argv
         self.forced = "--force-reconfigure" in argv
         self.paced = "--render-realtime" in argv
@@ -169,6 +179,8 @@ class Run:
                 self.sinks = set(word.split("=", 1)[1].split(","))
             elif word.startswith("--start-time="):
                 self.start = word.split("=", 1)[1]
+            elif word.startswith("--stitch-rotate-degrees="):
+                self.rotation = Fraction(word.split("=", 1)[1])
             elif word.startswith("-t="):
                 self.limit = Fraction(word[3:])
             elif word.startswith("--options="):
@@ -187,9 +199,12 @@ class Run:
         self.position = self.setting("rink.scoreboard.position") or "upper-left"
         self.exposure = float(self.setting("video_out.tone.exposure") or 0)
         self.input = queue.Queue()
+        # Set once the input holds a line or has ended.
+        self.input_seen = threading.Event()
         threading.Thread(target=self.read, daemon=True).start()
         # What the run is in the middle of.
         self.stopped = self.paused = self.attempted = self.playing = False
+        self.input_awaited = False
         # A fault: a pause with a page open whose run stands paused once the page is answered.
         self.pause_pending = self.stands = False
         # Whether the application has said that it reads its commands.
@@ -242,8 +257,13 @@ class Run:
         return wrong and asks != (self.fault == "scale_other_way")
 
     def read(self):
+        if self.fault == "slow_reader":
+            # Not a fault of the program: a reader that has its input half a second late, as a loaded host's.
+            time.sleep(0.5)
         for line in sys.stdin:
             self.input.put(line.rstrip("\n"))
+            self.input_seen.set()
+        self.input_seen.set()
 
     # The end of a launch.
 
@@ -276,7 +296,44 @@ class Run:
     def generation(self):
         return dig(self.saved, "rink.stitched_output_generation") or ""
 
+    def turns(self):
+        """Whether the launch turns the saved output: its line names another rotation than the saved output's,
+        which the output's name says (none said is nought)."""
+        if self.rotation is None or not self.config.exists():
+            return False
+        saved = re.search(r"rotation:(-?[0-9.]+)", self.generation())
+        return self.rotation != (Fraction(saved.group(1)) if saved else 0)
+
+    def calibrates_first(self):
+        """Whether the launch calibrates before it plays, as `calibrate` decides it."""
+        time_asked = self.options.get("stitching.rink_mask_frame_time")
+        mask_time = "auto" if time_asked == "auto" else whole_time(time_asked) if time_asked else None
+        return (not self.config.exists() or self.forced or (self.turns() and not self.panorama) or
+                (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection")) or
+                (os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1" and self.fault != "completion_ignored"))
+
+    def turn(self):
+        """A turn of the saved output: another stitched output's name, and the corners of the one it replaces
+        retired."""
+        self.retired_corners = self.corners()
+        if self.fault != "turn_keeps_corners":
+            harness.write_scoreboard_corners(self.config, None)
+        self.turned = True
+        output = "stand-in-output-v1\\nrotation:%s\\noutput-size:%dx%d\\n" % (float(self.rotation), *CANVAS)
+        if self.fault != "turn_keeps_output":
+            self.config.write_text(re.sub(r'(?m)^(  stitched_output_generation: )".*"$',
+                                          lambda found: found.group(1) + '"%s"' % output, self.config.read_text()))
+        self.saved = yaml.safe_load(self.config.read_text())
+
     def calibrate(self):
+        turned = self.turns()
+        if turned and self.panorama:
+            # The panorama's line makes no mask and plays the turned panorama. The application's configurator
+            # retires the corners with the output they were chosen on; the launcher leaves the game as it was.
+            self.other_output = True
+            if self.application != (self.fault == "panorama_turn_other_way"):
+                self.turn()
+            return
         new = not self.config.exists()
         time_asked = self.options.get("stitching.rink_mask_frame_time")
         # A rink mask of the first frame is made in the graph the line asks for, and so is a completion the
@@ -285,7 +342,8 @@ class Run:
         first_frame = time_asked == "auto"
         mask_time = "auto" if first_frame else whole_time(time_asked) if time_asked else None
         solve = new or self.forced
-        mask = solve or (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection"))
+        # A turn on Program's line makes the turned output's mask again, in passes of its own.
+        mask = solve or turned or (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection"))
         completion = (not mask and os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1" and
                       self.fault != "completion_ignored")
         if not mask and not completion:
@@ -314,6 +372,8 @@ class Run:
                                               lambda found: found.group(1) + '"%s"' % output, self.config.read_text()))
             (self.state / "stitching_canvas_provenance").write_text("canvas-width=%d\ncanvas-height=%d\n" % CANVAS)
             self.snapshot.write_bytes(snapshot(*CANVAS))
+        if turned and not solve:
+            self.turn()
         if mask:
             say("HSTREAM_CALIBRATION stage=rink-mask status=started\n")
             say("HSTREAM_CALIBRATION stage=rink-mask status=complete\n")
@@ -353,7 +413,7 @@ class Run:
             say("HSTREAM_TIMING scope=calibration step=restart ms=1.2 detail=kept\n")
         # The launcher says that its playback starts; the application says the restart's completion alone.
         starts = (not self.application) != (self.fault == "restart_other_way")
-        if self.application and self.fault != "restart_late":
+        if self.application and self.fault not in ("restart_late", "pair_before_restart"):
             # The application's pipeline plays under the sink that discards before a picture has come.
             if starts:
                 say("HSTREAM_CALIBRATION stage=playback-restart status=started\n")
@@ -515,6 +575,12 @@ class Run:
         """Reads what is in the input. The application reads none before its pipeline plays, and none while
         its main context waits inside the cropper."""
         early = not self.application and self.fault != "late_input"
+        # The launcher reads its input before its first picture. A launch whose case writes at the launch
+        # (AmdScoreboardCases.py, INPUT_AT_LAUNCH) waits here, once, for that input or its end: what the reader
+        # has put into the queue by now is a pace's, not the launcher's order.
+        if early and not self.input_awaited and os.environ.get("STAND_IN_INPUT_AT_LAUNCH") == "1":
+            self.input_awaited = True
+            self.input_seen.wait(30)
         while not self.blocked and (self.playing or early):
             try:
                 line = self.input.get_nowait()
@@ -586,15 +652,27 @@ class Run:
         if at_page and self.fault == "pause_page_stands":
             self.pause_pending = True
         self.paused = True
-        if self.keeps_frame() and (self.calibrating or self.corners() in (None, ZEROS)):
+        without = self.corners() in (None, ZEROS)
+        # A faulty stitched playback at another rotation keeps a picture for the editor.
+        picture = self.other_output and self.fault == "monitor_keeps_picture"
+        if self.keeps_frame() and self.other_output and not picture:
+            # The turned panorama's frames name an output the game's corners, where it holds any, are not of:
+            # no picture, and the shared library's description of why, by either program.
+            why = ("Select the four scoreboard corners first." if self.fault == "monitor_says_cropper"
+                   else "Select the scoreboard corners for the current stitched output.")
+            (self.frames / "frame.json").write_text(json.dumps(dict(version=1, generation=str(generation), error=why)))
+        elif self.keeps_frame() and (self.calibrating or without) and not picture:
             # No picture to keep, and a description that says why: a pass has no frame yet, and a cropper
             # without corners has no board.
             why = ("Waiting for a current scoreboard frame." if self.calibrating
                    else "Select the scoreboard corners for this recording.")
+            if self.turned and not self.calibrating:
+                # A launch that turns plays on the shared graph in both programs: the shared cropper's words.
+                why = "Select the four scoreboard corners first."
             if self.fault == "pause_words_other":
                 why = "No picture."
             (self.frames / "frame.json").write_text(json.dumps(dict(version=1, generation=str(generation), error=why)))
-        elif self.keeps_frame() and self.corners() not in (None, ZEROS) and self.fault != "no_frame":
+        elif self.keeps_frame() and (picture or not without) and self.fault != "no_frame":
             width, height = 24, 12
             # A stitcher is given the board's corners where a layout is in use, and leaves them untoned: the
             # board then has the cameras' levels whatever the exposure. With no layout in use it has the
@@ -638,7 +716,10 @@ class Run:
     def emit(self):
         index = len(self.times)
         moment = self.first + round(index * Fraction(10**9) / self.rate)
-        self.restarted()
+        # The launcher acknowledges its restart at its first pair, whose record may stand ahead of the
+        # restart's: a fault says it so, in either role.
+        if not (self.fault == "pair_before_restart" and index == 0):
+            self.restarted()
         sequence = index + 1 if self.fault == "gap" and index >= 2 else index
         say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d\n" % (sequence, moment))
         self.times.append(moment)
@@ -674,6 +755,9 @@ class Run:
     def finish(self):
         say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d\n" % (
             len(self.times) + (self.fault == "wrong_last_record"), 0 if self.panorama else 7 * len(self.times)))
+        if self.turned and not self.panorama and self.fault == "turn_restores_corners":
+            # A faulty program gives the game back, at its end, the corners its turn retired.
+            harness.write_scoreboard_corners(self.config, self.retired_corners)
         if "ENCODE_FILE" in self.sinks and self.pictures:
             # An archive's output opens at its first picture: a run that hands none on writes none.
             path = Path(self.options.get("video_out.output_video_path") or
@@ -683,6 +767,12 @@ class Run:
             if self.fault == "archive_twice":
                 # One launch writes one archive.
                 path.with_name("program-again.mp4").write_text(path.read_text())
+        if "ENCODE_STITCHED_FILE" in self.sinks and self.times and self.fault != "stitched_unwritten":
+            # The stitched archive stands beside the cropper: it holds a picture for every pair.
+            path = Path(self.environment["HM_OUTPUT_WORK_DIR"]) / self.name / "stitched.mp4"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(dict(
+                frames=[dict(board=None, panel=False, stray=False) for _ in self.times], width=2048, height=1024)))
         keeps = self.application != (self.fault == "timeline_other_way")
         if self.readings and keeps:
             directory = Path(self.environment["HM_OUTPUT_WORK_DIR"]) / self.name
@@ -697,12 +787,39 @@ class Run:
     def play(self):
         no_prompts, detached = self.unattended()
         in_use = self.shows() or self.layout()
+        # A managed run of a game that has no state directory is refused by that name, ahead of every question
+        # of a scoreboard and whatever the launch's board is: the application asks it of what the launch records.
+        if (self.application and self.environment.get("HSTREAM_JOB_MANIFEST") and not self.state.exists() and
+                self.fault != "managed_new_played"):
+            self.refuse("a managed run of a game that has no state directory (%s)" % self.state)
         if self.application and in_use and self.corners() is None:
             # What would end the launch at its first picture is refused before the game is claimed.
             if self.layout() and (no_prompts or detached) and self.fault != "first_picture_plays":
                 self.refuse(UNSELECTED)
             if not (no_prompts or detached) and self.bind_refused():
                 self.refuse(BIND_HOST)
+            # The page behind a calibration in a managed run: refused by name before the claim.
+            if (not (no_prompts or detached) and self.environment.get("HSTREAM_JOB_MANIFEST") and
+                    self.calibrates_first() and self.fault != "managed_page_played"):
+                if self.fault == "managed_refused_otherwise":
+                    # A faulty application refuses the launch, in another sentence.
+                    self.refuse("a managed run of a game that would be calibrated first")
+                if self.fault == "managed_refusal_writes":
+                    # A faulty application writes the game before it refuses the launch.
+                    harness.write_scoreboard_corners(self.config, ZEROS)
+                self.refuse(MANAGED_PAGE % self.name)
+        # A faulty application refuses the layout's variable on a launch that turns the saved output.
+        if self.application and self.turns() and self.frames is not None and self.fault == "turn_refused":
+            self.refuse("the picture a paused run keeps for the scoreboard's layout "
+                        "(HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a launch that turns the saved output")
+        # The launcher admits a launch as its default runner does, which has no stitched archive: Program's
+        # line with that archive is refused as written unless the launch asks for the shared graph by name.
+        if (not self.application and not self.panorama and "ENCODE_STITCHED_FILE" in self.sinks and
+                self.environment.get("HSTREAM_AMD_PROGRAM_RUNNER") != "streaming" and
+                self.fault != "stitched_admitted"):
+            sys.stderr.write("hstream-cli: INVALID_ARGUMENT: AMD Program has no stitched archive sink\n")
+            # A faulty launcher refuses the line with another status.
+            self.leave(2 if self.fault == "stitched_refused_otherwise" else 1)
         stale = dig(self.overlay, "rink.stitched_output_generation")
         if not self.application and stale is not None and stale != self.generation() and self.fault != "stale_played":
             sys.stderr.write("hstream-cli: FAILED_PRECONDITION: The launch's scoreboard corners belongs to another "
