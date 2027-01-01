@@ -19,9 +19,11 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -256,6 +258,8 @@ struct Run {
   std::vector<std::string> channel_names;
   GstElement* channel = nullptr;
   bool makes_no_channel = false;
+  // Which channel the render sink's element is made as: Program's, or the stitched monitor's (unit 29b).
+  PreviewChannelName channel_kind{PreviewPicture::kProgram, 0};
   struct OpenedPreview {
     PreviewOutputSettings settings;
     PreviewClock clock;
@@ -373,7 +377,7 @@ struct Run {
       if (makes_no_channel)
         return nullptr;
       PreviewChannelParts parts;
-      parts.channel = {PreviewPicture::kProgram, 0};
+      parts.channel = channel_kind;
       parts.say = [this](const std::string& record) {
         std::lock_guard<std::mutex> said(mutex);
         records.push_back(record);
@@ -432,6 +436,8 @@ struct Instance {
   Run run;
   GstElement* pipeline = nullptr;
   GstElement* source = nullptr;
+  // What the pictures at the bin's pad `sink` are said to be: Program's, unless a test says otherwise.
+  std::string program_caps = "video/x-raw(memory:NVMM),format=RGBA,width=16,height=16,framerate=60000/1001";
   // The stitched panoramas' source, where the bin takes them, and their caps.
   GstElement* panoramas = nullptr;
   std::string panorama_caps = "video/x-raw(memory:NVMM),format=BGR10A2_LE,width=10240,height=2880,framerate=60000/1001";
@@ -485,8 +491,7 @@ struct Instance {
   void Start() {
     pipeline = gst_pipeline_new(nullptr);
     source = gst_element_factory_make("appsrc", nullptr);
-    GstCaps* caps =
-        gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA,width=16,height=16,framerate=60000/1001");
+    GstCaps* caps = gst_caps_from_string(program_caps.c_str());
     g_object_set(source, "caps", caps, "format", GST_FORMAT_TIME, nullptr);
     gst_caps_unref(caps);
     gst_bin_add_many(GST_BIN(pipeline), source, bin->bin, nullptr);
@@ -1259,6 +1264,209 @@ void TestThePreview(const fs::path& scratch) {
   }
 }
 
+// The stitched monitor at a render sink's place (unit 29b): on a launch that only stitches the instance's
+// stream is the panorama, and the render sink's branch is the element of the preview's `stitched` channel.
+// Its output is opened at the first panorama, of the panorama's size as the sinks' pad has it and not of
+// Program's, paced and with the instance's sound as Program's preview is, and where it fails the bin and the
+// launch name it by its own name.
+void TestTheStitchedMonitor(const fs::path& scratch) {
+  const PreviewChannelName monitor{PreviewPicture::kMonitor, 0};
+  const std::string panorama = "video/x-raw(memory:NVMM),format=RGBA,width=12348,height=3258,framerate=60000/1001";
+  ArchiveLaunch launch = Launch();
+  launch.render_sinks = monitor;
+  Expect(Launch().render_sinks.picture == PreviewPicture::kProgram, "a launch's render sink is Program's unless told");
+  for (const bool realtime : {false, true}) {
+    // A render sink and a sink that discards, with a camera's sound.
+    Instance instance(scratch / (realtime ? "monitor-paced" : "monitor"), {0, kPreview});
+    instance.run.channel_kind = monitor;
+    instance.run.preview.launch.realtime = realtime;
+    instance.program_caps = panorama;
+    absl::Status made;
+    const std::string printed = Printed([&] { made = instance.Make(launch); });
+    Expect(made.ok(), "sinks whose render sink is the stitched monitor are made: " + made.ToString());
+    if (!made.ok())
+      return;
+    Expect(printed.empty() && Files(instance.directory) == 0, "the monitor has no record at the launch and no file");
+    Expect(
+        instance.run.channel_names == std::vector<std::string>{"sink_sub_bin1"} &&
+            instance.bin->sub_bins[kPreview].bin == instance.run.channel && instance.run.channel,
+        "the branch's bin is the channel's element, asked for once by its branch's name");
+    const auto kind = ChannelOfPreviewElement(instance.run.channel);
+    Expect(kind && kind->picture == PreviewPicture::kMonitor, "which is the stitched monitor's channel");
+    Expect(HasLaunchPreview(instance.bin.get()), "an instance with a preview");
+    Expect(
+        RouteLaunchAudio(Block(1), instance.bin.get(), Monitor("hw:7", true)).ok(),
+        "the instance's sound, with how the monitor plays it");
+    Expect(MuteLaunchPreview(instance.bin.get(), false) == 1, "the monitor's sound takes a mute");
+    instance.Start();
+    instance.Push(0);
+    Expect(
+        Until([&] { return instance.run.controls->pictures == 1; }), "the first panorama opens the monitor's output");
+    {
+      std::lock_guard<std::mutex> lock(instance.run.mutex);
+      Expect(
+          instance.run.previews.size() == 1 && instance.run.opened.empty(), "the monitor's output, and no archive's");
+      if (instance.run.previews.size() == 1) {
+        const Run::OpenedPreview& opened = instance.run.previews[0];
+        Expect(opened.handoff == "sink_sub_bin_sink1", "for the element its branch ends in");
+        Expect(
+            opened.settings.channel.picture == PreviewPicture::kMonitor && opened.settings.picture_width == 12348 &&
+                opened.settings.picture_height == 3258,
+            "the stitched monitor's channel, of the panorama as the sinks' pad has it and not of Program's picture: " +
+                std::to_string(opened.settings.picture_width) + " by " +
+                std::to_string(opened.settings.picture_height));
+        const auto expected =
+            ResolvePreviewOutput(instance.run.preview.launch, monitor, 12348, 3258, 60000, 1001, 41943047, nullptr);
+        // The panorama is wider than the desktop's bounds, 3840 by 2160: it is shown in its own shape at
+        // their width, give or take the rounding to even sides.
+        const int shown_width = GST_VIDEO_INFO_WIDTH(&opened.settings.sink.video);
+        const int shown_height = GST_VIDEO_INFO_HEIGHT(&opened.settings.sink.video);
+        Expect(
+            expected.ok() && shown_width == GST_VIDEO_INFO_WIDTH(&expected->sink.video) &&
+                shown_height == GST_VIDEO_INFO_HEIGHT(&expected->sink.video) && shown_width >= 3838 &&
+                shown_width <= 3840 && shown_height >= 1010 && shown_height <= 1014,
+            "shown as large as the desktop's bounds allow the panorama: " + std::to_string(shown_width) + " by " +
+                std::to_string(shown_height));
+        Expect(
+            opened.settings.sink.window == 41943047 && opened.settings.sink.video.fps_n == 60000 &&
+                opened.settings.sink.video.fps_d == 1001 && opened.settings.sink.realtime == realtime &&
+                opened.settings.sink.operation_timeout == 30 * GST_SECOND,
+            "into the window the launch's preview names, at the pair clock's rate, paced where the launch is, with "
+            "the launch's waits whole");
+        Expect(
+            opened.clock.first_pair == 60'008'904'171 &&
+                gst_video_colorimetry_matches(&opened.clock.colorimetry, "bt709"),
+            "with the first pair's time and the cameras' colorimetry");
+        Expect(
+            opened.sound && opened.sound->device == "hw:7" && opened.sound->muted &&
+                opened.sound->paced.has_value() == realtime && !opened.sound->track.chapters.empty(),
+            "with the recorded track of the camera the block names, on its device, paced where the launch is");
+        Expect(!opened.rink_map, "and without a rink map");
+      }
+    }
+    instance.Push(1);
+    Expect(Until([&] { return instance.run.Pictures() == 2; }), "a pair is out for each panorama the monitor took");
+    // The output is lent to the channel, and the instance's mute reaches it.
+    Expect(
+        Until([&] {
+          const auto calls = instance.run.controls->Calls();
+          return std::find(calls.begin(), calls.end(), "muted 0") != calls.end();
+        }),
+        "the mute that came before the output stood reaches it when it opens");
+    instance.run.controls->Clear();
+    Expect(MuteLaunchPreview(instance.bin.get(), true) == 1, "a mute while the output stands");
+    Expect(instance.run.controls->Calls() == std::vector<std::string>{"muted 1"}, "reaches the monitor's output");
+    // A seek reaches it through its lender, the instance's sinks, as it reaches Program's preview.
+    instance.run.controls->Clear();
+    Expect(RunSeek::OfTheRun().Begin(95).ok(), "a seek begins");
+    Expect(
+        instance.run.controls->Calls() == std::vector<std::string>{"seek 95"},
+        "the monitor's output begins it, under its number");
+    RunSeek::OfTheRun().Flushed();
+    {
+      std::lock_guard<std::mutex> lock(instance.run.mutex);
+      instance.run.first->time = 75'000'000'000;
+    }
+    instance.run.controls->Clear();
+    instance.Push(2);
+    Expect(Until([&] { return instance.run.Pictures() == 3; }), "the new place's pair is out");
+    Expect(
+        instance.run.controls->Calls() == std::vector<std::string>{"first pair 75000000000"},
+        "its first panorama gives the output the first pair's time there, once");
+    RunSeek::OfTheRun().End();
+    gst_app_src_end_of_stream(GST_APP_SRC(instance.source));
+    Expect(Until([&] { return instance.Ended(); }), "the stream ends once the monitor has drawn what it was given");
+    Expect(instance.Errors().empty() && instance.run.Ends() == 1, "with no error, and the end said once");
+    gst_element_set_state(instance.pipeline, GST_STATE_NULL);
+    ForgetLaunchArchiveSinks();
+  }
+  // What the first panorama can find wrong: an error of the bin's that names the monitor by its own name.
+  const auto refused = [&](const char* name, const std::function<void(Instance&)>& change, const std::string& words) {
+    Instance instance(scratch / name, {kPreview});
+    instance.run.channel_kind = monitor;
+    instance.program_caps = panorama;
+    Expect(instance.Make(launch).ok(), std::string(name) + ": made");
+    change(instance);
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return !instance.Errors().empty(); }), std::string(name) + ": an error is said");
+    const auto errors = instance.Errors();
+    Expect(
+        errors.size() == 1 && errors[0] == "The preview of stitched could not be opened: " + words,
+        std::string(name) + ": " + (errors.empty() ? std::string("nothing") : errors[0]));
+  };
+  refused(
+      "monitor-no-first-pair",
+      [](Instance& instance) { instance.run.first.reset(); },
+      "The run's first pair is not known at its first picture");
+  refused(
+      "monitor-no-bounds",
+      [](Instance& instance) { instance.run.preview.launch.resolution = {}; },
+      "Invalid desktop preview geometry or GPU memory budget");
+  refused(
+      "monitor-sound-without-a-device",
+      [](Instance& instance) {
+        Expect(RouteLaunchAudio(Block(1), instance.bin.get()).ok(), "a block without how the monitor plays it");
+      },
+      "The preview of stitched plays the instance's sound and was given no device");
+  refused(
+      "monitor-refused",
+      [](Instance& instance) { instance.run.preview_refused = absl::UnavailableError("the window said no"); },
+      "the window said no");
+  refused(
+      "monitor-made-none", [](Instance& instance) { instance.run.preview_makes_none = true; }, "its opener made none");
+  // A launch whose render sink is the monitor and whose run hands over Program's channel has no channel for
+  // it: the panorama is found from the monitor's own.
+  {
+    Instance instance(scratch / "monitor-with-programs-channel", {kPreview});
+    instance.program_caps = panorama;
+    Expect(instance.Make(launch).ok(), "sinks whose render sink is the monitor, with Program's channel");
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return !instance.Errors().empty(); }), "an error is said");
+    const auto errors = instance.Errors();
+    Expect(
+        errors.size() == 1 &&
+            errors[0] == "The preview of stitched could not be opened: The preview of stitched has no channel",
+        "a monitor without a channel of its own: " + (errors.empty() ? std::string("nothing") : errors[0]));
+  }
+  // A seek the monitor cannot begin is answered in its name, for the sources' side to say.
+  {
+    Instance instance(scratch / "monitor-seek-stuck", {kPreview});
+    instance.run.channel_kind = monitor;
+    instance.program_caps = panorama;
+    Expect(instance.Make(launch).ok(), "sinks whose render sink is the monitor are made");
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return instance.run.Pictures() == 1; }), "a pair is out");
+    instance.run.controls->seek = absl::DeadlineExceededError("its timeline did not start again");
+    const absl::Status stuck = RunSeek::OfTheRun().Begin(96);
+    Expect(
+        absl::IsDeadlineExceeded(stuck) &&
+            stuck.message() == "The preview of stitched could not begin a seek: its timeline did not start again",
+        "a seek the stitched monitor cannot begin: " + stuck.ToString());
+    Expect(instance.Errors().empty(), "is answered, and no error is posted");
+    RunSeek::OfTheRun().End();
+    gst_element_set_state(instance.pipeline, GST_STATE_NULL);
+    ForgetLaunchArchiveSinks();
+  }
+  // Program's launch with the same panorama at its pad still opens Program's preview, of Program's picture.
+  {
+    Instance instance(scratch / "monitor-not-asked", {kPreview});
+    instance.program_caps = panorama;
+    Expect(instance.Make().ok(), "Program's sinks are made");
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return instance.run.Previews() == 1; }), "the preview's output opens");
+    std::lock_guard<std::mutex> lock(instance.run.mutex);
+    Expect(
+        instance.run.previews[0].settings.channel.picture == PreviewPicture::kProgram &&
+            instance.run.previews[0].settings.picture_width == 3840 &&
+            instance.run.previews[0].settings.picture_height == 2160,
+        "Program's picture is the launch's, whatever the caps at the pad say");
+  }
+}
+
 // A run that is told nowhere to say a pair or the end: the sinks play and end all the same.
 void TestARunToldNowhere(const fs::path& scratch) {
   Instance instance(scratch / "told-nowhere", {kCopy});
@@ -1936,6 +2144,149 @@ void TestTheProcessEnd(const fs::path& scratch, const char* self, const char* ba
       "a file an output took stays where the process ends with its sinks never destroyed, and so does the one "
       "the launch found");
 }
+
+// The pipeline to PAUSED and back between two branches' ends, through the launch's own channel (unit 26c): a
+// render sink with the sink that discards beside it, as the stitched monitor and as Program's preview. The
+// sink that discards ends when the stream's end reaches it; the channel ends when its output has read to
+// the end, which the test holds. A pipeline on its way to PAUSED forgets the end it was given, and the
+// sinks' bin is given it again when the pipeline plays: the pipeline's end comes once the channel's has.
+void TestAPauseBetweenTwoEndsUnderAWindow(const fs::path& scratch) {
+  for (const bool monitors : {true, false}) {
+    const std::string kind = monitors ? "the stitched monitor" : "Program's preview";
+    Instance instance(scratch / (monitors ? "monitor-keys" : "preview-keys"), {0, kPreview});
+    ArchiveLaunch launch = Launch();
+    if (monitors) {
+      launch.render_sinks = PreviewChannelName{PreviewPicture::kMonitor, 0};
+      instance.run.channel_kind = launch.render_sinks;
+      instance.program_caps = "video/x-raw(memory:NVMM),format=RGBA,width=12348,height=3258,framerate=60000/1001";
+    }
+    const absl::Status made = instance.Make(launch);
+    Expect(made.ok(), kind + " beside the sink that discards: the sinks are made: " + made.ToString());
+    if (!made.ok())
+      return;
+    std::atomic<bool> at_end{false}, go_on{false};
+    {
+      std::lock_guard<std::mutex> lock(instance.run.controls->mutex);
+      instance.run.controls->when_at_end = [&] {
+        at_end = true;
+        while (!go_on)
+          g_usleep(1000);
+      };
+    }
+    instance.Start();
+    instance.Push(0);
+    Expect(Until([&] { return instance.run.controls->pictures == 1; }), kind + ": the first picture opens its output");
+    gst_app_src_end_of_stream(GST_APP_SRC(instance.source));
+    Expect(Until([&] { return at_end.load(); }), kind + ": its output has read to the stream's end, and holds it");
+    // The sink that discards has said its end by now, and the bin was given it: the stream's end reached both
+    // branches together.
+    g_usleep(200000);
+    Expect(!instance.Ended(), kind + ": the pipeline has no end while the channel's branch has not ended");
+    const auto to = [&](GstState state) {
+      return gst_element_set_state(instance.pipeline, state) != GST_STATE_CHANGE_FAILURE &&
+          gst_element_get_state(instance.pipeline, nullptr, nullptr, 10 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS;
+    };
+    Expect(to(GST_STATE_PAUSED) && to(GST_STATE_PLAYING), kind + ": the pipeline waits and plays again");
+    g_usleep(200000);
+    Expect(!instance.Ended(), kind + ": and still has no end");
+    go_on = true;
+    Expect(
+        Until([&] { return instance.Ended(); }),
+        kind +
+            ": the pipeline's end comes once the channel's branch has ended, though the sink that discards had "
+            "ended before the pipeline waited");
+    Expect(
+        instance.Errors().empty() && instance.run.Ends() == 1,
+        kind + ": with no error, and the run's end said once: " + std::to_string(instance.run.Ends()));
+    gst_element_set_state(instance.pipeline, GST_STATE_NULL);
+    ForgetLaunchArchiveSinks();
+  }
+}
+
+
+void TestAClosedLaunch(const fs::path& scratch) {
+  // A launch whose outputs are closed (unit 30b): the sinks of a graph that is retired for the calibration
+  // it prepares, and then the same instance's sinks made again, open, as the application makes that graph
+  // again on one context.
+  Instance instance(scratch / "closed", {kProgram, kStitched, kCopy});
+  // The 4K copy's file is reserved, as a supervised run's is.
+  {
+    const int reserved = open(instance.copy_file.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0640);
+    Expect(reserved >= 0, "the test reserves a file for the closed launch");
+    close(reserved);
+  }
+  const auto reserved = Stat(instance.copy_file);
+  ArchiveLaunch closed = Launch();
+  closed.closed = true;
+  int asked_up = 0;
+  closed.going_up = [&asked_up] {
+    ++asked_up;
+    return absl::OkStatus();
+  };
+  absl::Status made;
+  const std::string said = Printed([&] { made = instance.Make(closed); });
+  Expect(made.ok(), "a closed launch's sinks are made: " + made.ToString());
+  if (!made.ok())
+    return;
+  Expect(said.empty(), "a closed launch says no archive's line: " + said);
+  Expect(
+      !fs::exists(instance.program_file) && !fs::exists(instance.stitched_file),
+      "a closed launch takes no file's place");
+  Expect(
+      Stat(instance.copy_file).st_ino == reserved.st_ino && Stat(instance.copy_file).st_size == 0,
+      "and leaves a reserved file as it stands");
+  Expect(HasLaunchArchiveSinks(instance.bin.get()), "the closed instance is kept, for what the application asks of it");
+  Expect(RouteLaunchAudio(Block(1), instance.bin.get()).ok(), "its sound is routed as an open instance's is");
+  Expect(ArchiveSinksTakeStitchedCanvas(instance.bin.get()), "and it takes the stitched canvas");
+  Expect(asked_up == 0, "the launch is not asked before its sinks go up");
+  instance.Start();
+  Expect(asked_up == 1, "the launch is asked once as its sinks go up");
+  for (int picture = 0; picture < 3; ++picture) {
+    instance.Push(picture);
+    instance.PushPanorama(picture);
+  }
+  Expect(Until([&] { return instance.run.Pictures() == 3; }), "a closed launch's pictures are counted");
+  Expect(instance.run.Opens() == 0, "and no output of it is opened");
+  Expect(
+      gst_element_set_state(instance.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+      "its pipeline arrives in PAUSED with no further picture");
+  Expect(
+      gst_element_set_state(instance.pipeline, GST_STATE_NULL) == GST_STATE_CHANGE_SUCCESS,
+      "and goes down without an end");
+  Expect(instance.run.Opens() == 0 && instance.run.Ends() == 0, "nothing was opened and no end was said");
+  Expect(instance.Errors().empty(), "a closed launch says no error");
+  Expect(
+      !fs::exists(instance.program_file) && !fs::exists(instance.stitched_file) &&
+          Stat(instance.copy_file).st_ino == reserved.st_ino && Stat(instance.copy_file).st_size == 0,
+      "the files are as the closed launch found them");
+
+  // The graph is made again on the same record: an open launch, which says its lines and takes its files.
+  gst_object_unref(instance.pipeline);
+  instance.pipeline = nullptr;
+  instance.source = nullptr;
+  instance.panoramas = nullptr;
+  std::memset(static_cast<void*>(instance.bin.get()), 0, sizeof(NvDsSinkBin));
+  const size_t parties = OutputsInThePause();
+  const std::string then = Printed([&] { made = instance.Make(); });
+  Expect(made.ok(), "the same instance's sinks are made again, open: " + made.ToString());
+  if (!made.ok())
+    return;
+  Expect(
+      OutputsInThePause() == parties,
+      "the instance has one place in the process's pause: the open sinks' takes the closed sinks'");
+  Expect(
+      then ==
+          "HSTREAM_AMD_ARCHIVE sink=2 width=3840 height=2160 bitrate-kbps=29506\n"
+          "HSTREAM_AMD_ARCHIVE sink=6 width=3840 height=2160 bitrate-kbps=29506\n",
+      "the open launch says each Program archive's line: " + then);
+  Expect(
+      fs::exists(instance.program_file) && Stat(instance.program_file).st_size == 0 &&
+          fs::exists(instance.stitched_file) && Stat(instance.copy_file).st_ino == reserved.st_ino,
+      "and takes its files: a new one where none stood, the reserved one where it stands");
+  instance.Start();
+  instance.Push(0);
+  Expect(Until([&] { return instance.run.Opens() == 2; }), "the open launch opens its outputs at its first picture");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -1958,6 +2309,7 @@ int main(int argc, char** argv) {
   TestTheSound(scratch);
   TestTheSeamsSound(scratch);
   TestThePreview(scratch);
+  TestTheStitchedMonitor(scratch);
   TestARunToldNowhere(scratch);
   TestTheFirstPicture(scratch);
   TestTheStitchedArchive(scratch);
@@ -1967,6 +2319,8 @@ int main(int argc, char** argv) {
   TestRefused(scratch);
   TestForgotten(scratch);
   TestTheProcessEnd(scratch, argv[0], argv[1]);
+  TestAPauseBetweenTwoEndsUnderAWindow(scratch);
+  TestAClosedLaunch(scratch);
   fs::remove_all(scratch);
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

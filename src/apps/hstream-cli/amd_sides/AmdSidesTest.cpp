@@ -18,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <map>
@@ -47,10 +48,13 @@
 #include "src/apps/hstream-cli/BrowserSession.h"
 #include "src/apps/hstream-cli/DeepStreamPlayerFrameScan.h"
 #include "src/apps/hstream-cli/ModelPreparation.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
+#include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
+#include "src/apps/hstream-cli/amd_sides/SelectionWatch.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
@@ -310,11 +314,14 @@ void StartupAndIdentity() {
   // A question word among other words asks nothing: an option takes it as its value, and the launch it
   // would be is refused like any launch, with every word of it in the line. Neither does a cleanup's word
   // that the launcher's parser reads as another option's value make a cleanup: the line is a launch too,
-  // and is not let through to a second reading even where a capture would be. The decode benchmark's
-  // line is read by nobody here, and is refused in the capture program as well. A cleanup's word is one of
+  // and is not let through to a second reading even where a capture would be. A cleanup's word is one of
   // the two, bare or given a value: a word that only begins as one, or that has its `=` where a cleanup's
   // would stand, names none. Neither does the capture program take a launch that asks for the game to be
   // configured anew, by the option's name or by its letter: the application would clean the game first.
+  // (The decode benchmark's line is finished by the start-up, in either program: unit 31c. It starts
+  // GStreamer, so the built program is asked: one_application_launch_test.)
+  // Nor does the job's flag (unit 31g) make a line of words that are none: without its sources, or with the
+  // flag's word in a value's place, the line is a launch like any other.
   for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
            {"p", "--game-id", "g", "--version"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "-v"},
@@ -324,8 +331,6 @@ void StartupAndIdentity() {
            {"p", "--version", "--label"},
            {"p", "-v", "x"},
            {"p", "x", "-?"},
-           {"p", "--benchmark-decode", "-v"},
-           {"p", "--benchmark-decode", "--help"},
            {"p", "-g", "--clean", "--enable-sinks=FAKE"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--clean"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--clean-from-control-points=1"},
@@ -339,7 +344,15 @@ void StartupAndIdentity() {
            {"p", "-g", "game", "--enable-sinks=FAKE", "-f"},
            {"p", "-fg", "game", "--enable-sinks=FAKE"},
            {"p", "-g", "game", "--enable-sinks=FAKE", "--force-reconfigured"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "-c=configs/of.yaml"}}) {
+           {"p", "-g", "game", "--enable-sinks=FAKE", "-c=configs/of.yaml"},
+           {"p", "-g", "game", "--enable-sinks=ENCODE_FILE", "--encode-job"},
+           {"p",
+            "-g",
+            "game",
+            "--enable-sources=URI-MULTIPLE",
+            "--enable-sinks=ENCODE_FILE",
+            "--label",
+            "--encode-job"}}) {
     std::string asked;
     bool cleanup_word = false, anew = false;
     for (size_t index = 1; index < launch.size(); ++index) {
@@ -352,12 +365,12 @@ void StartupAndIdentity() {
     }
     for (const char* place : {"", "/somewhere"}) {
       setenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT", place, 1);
-      [[maybe_unused]] const bool stays = cleanup_word || anew || launch[1] == "--benchmark-decode";
+      [[maybe_unused]] const bool stays = cleanup_word || anew;
       finished.reset();
       said = Written(STDERR_FILENO, [&] { finished = Start(launch); });
 #ifdef HSTREAM_CONFIGURATOR_GUARD
-      // The capture program takes a launch that has the place, but not one that holds a cleanup's word,
-      // not one that asks for the game to be configured anew, and not the decode benchmark's.
+      // The capture program takes a launch that has the place, but not one that holds a cleanup's word
+      // and not one that asks for the game to be configured anew.
       if (*place && !stays) {
         Expect(!finished && said.empty(), "a capture with a question's word as a value goes on: " + asked);
         continue;
@@ -467,11 +480,49 @@ void ModelsPreviewAndGraph() {
           "The resolved document was asked for where no application holds one",
       "no application, no resolved document");
   Silent("ReleasePreparedModels", [] { ReleasePreparedModels(); });
-  Returns("hm::application::SelectedBenchmarkDetector", "the detection benchmark's detector", [&] {
-    return SelectedBenchmarkDetector(YAML::Node(), path).status();
+  // The detection benchmark's two questions are answered (unit 31c; amd_detection_benchmark_test holds the
+  // functions behind the two answers): asked of no section, each says what it could not read, on no
+  // stream, and the second says no record.
+  Silent("hm::application::SelectedBenchmarkDetector", [&] {
+    const absl::Status selected = SelectedBenchmarkDetector(YAML::Node(), path).status();
+    Expect(
+        selected.code() == absl::StatusCode::kInvalidArgument &&
+            selected.message() == "pipeline.primary-gie is not a map",
+        "the detection benchmark's detector of no section: " + selected.ToString());
   });
-  Returns("hm::application::ReportDetectionBenchmark", "the detection benchmark's record", [&] {
-    return ReportDetectionBenchmark(YAML::Node(), path, "x");
+  Silent("hm::application::ReportDetectionBenchmark", [&] {
+    const absl::Status reported = ReportDetectionBenchmark(YAML::Node(), path, "x");
+    Expect(
+        reported.code() == absl::StatusCode::kInvalidArgument &&
+            reported.message() == "pipeline.primary-gie is not a map",
+        "the detection benchmark's record of no section: " + reported.ToString());
+  });
+  // Asked of a section whose inference file is named from the configuration's directory, each reads the
+  // file in that directory: the first answers the record's words, and the second, while no detector is
+  // kept, refuses with the file's own name. What the second hands on of the words that were selected
+  // stands in the record alone, which a kept detector says: amd_model_preparation_graph_test asks that on
+  // a device.
+  const std::filesystem::path models =
+      std::filesystem::path(std::getenv("TEST_TMPDIR") ? std::getenv("TEST_TMPDIR") : "/tmp") /
+      ("amd-sides-detector-" + std::to_string(getpid()));
+  std::filesystem::create_directories(models);
+  std::ofstream(models / "half.yaml") << "property:\n  network-mode: 2\n";
+  const YAML::Node named = YAML::Load("config-file: half.yaml\n");
+  Silent("hm::application::SelectedBenchmarkDetector", [&] {
+    const auto selected = SelectedBenchmarkDetector(named, models);
+    Expect(
+        selected.ok() && *selected == "config=half.yaml precision=fp16 tiled=0",
+        "the detection benchmark's detector of a file named from the directory: " + selected.status().ToString());
+  });
+  Silent("hm::application::ReportDetectionBenchmark", [&] {
+    const absl::Status reported = ReportDetectionBenchmark(named, models, "x");
+    Expect(
+        reported.code() == absl::StatusCode::kFailedPrecondition &&
+            reported.message() ==
+                "The detection benchmark's record: no detector is kept for " +
+                    std::filesystem::canonical(models / "half.yaml").string(),
+        "the detection benchmark's record of a file named from the directory, with nothing kept: " +
+            reported.ToString());
   });
   // The sides read nothing of the application they are handed but its stitcher bin, which is none here:
   // room for one is enough.
@@ -696,8 +747,32 @@ void ModelsPreviewAndGraph() {
         "INTERNAL: the tracker's bin is no part of a pipeline of the stage the application is on",
         [&] { return !create_tracking_bin(&tracker, &tracker_bin) && !tracker_bin.bin; });
   }
-  Says("hm::pipeline::DeepStreamPlayerFrameScanGraph", "the player scan's graph", [] {
-    return hm::pipeline::DeepStreamPlayerFrameScanGraph(nullptr) == nullptr;
+  // The player scan's graph (unit 31f, ScanGraph.h): what the shared scan asks of a context whose pipeline
+  // was built. No context has none, as on NVIDIA. A context with nothing built has one, which says by name
+  // what it lacks where the scan asks for it: the detector where the scan asks for the detector's identity,
+  // which is before a graph runs, and the elements where it asks for those. Nothing is printed for either:
+  // the scan says its own status. amd_scan_graph_test holds the answers of a context that has its bins.
+  Silent("hm::pipeline::DeepStreamPlayerFrameScanGraph", [] {
+    Expect(hm::pipeline::DeepStreamPlayerFrameScanGraph(nullptr) == nullptr, "no context has no scan's graph");
+    AppCtx* const unbuilt = static_cast<AppCtx*>(std::calloc(1, sizeof(AppCtx)));
+    {
+      const auto graph = hm::pipeline::DeepStreamPlayerFrameScanGraph(unbuilt);
+      Expect(graph != nullptr, "a context has a scan's graph");
+      if (graph) {
+        const auto identity = graph->DetectorModelIdentity();
+        Expect(
+            identity.status().code() == absl::StatusCode::kFailedPrecondition &&
+                identity.status().message() == "Player frame scan: requires the panorama's detector with interval zero",
+            "a context without a detector: " + identity.status().ToString());
+        const auto elements = graph->Describe();
+        Expect(
+            elements.status().code() == absl::StatusCode::kFailedPrecondition &&
+                elements.status().message() ==
+                    "Player frame scan: analysis graph is missing inference, rink mask or stitching",
+            "a context with nothing built: " + elements.status().ToString());
+      }
+    }
+    std::free(unbuilt);
   });
 }
 
@@ -837,6 +912,118 @@ void SinksAndAudio() {
       Expect(
           sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
           "a seek is taken once the process goes on");
+    });
+  }
+  // Nor in a graph that prepares a stitching calibration (unit 30a): a pass and a graph that is made again
+  // take none, whatever has come out of them; a graph that is kept takes none before its first picture, which
+  // is its calibration's end, and one from then on. This reason has a line of its own too.
+  {
+    namespace calibration = hm::application::amd::calibration;
+    namespace run = hm::application::amd::run;
+    const char* const kCalibrates = "A seek is not taken in a graph that calibrates its stitching";
+    // A run whose records are not said: its pictures are counted and nothing is printed.
+    run::Begin({}, /*said=*/false);
+    for (const calibration::Record record : {calibration::Record::kPrepares, calibration::Record::kKept}) {
+      calibration::GraphBegan(record);
+      Fails("sink_type_admits_seek", kCalibrates, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+      Fails("sink_type_admits_seek", kCalibrates, [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+      // A sink no seek runs under answers for itself, and says nothing of the calibration.
+      Silent("sink_type_admits_seek", [] {
+        Expect(!sink_type_admits_seek(NV_DS_SINK_ENCODE_FILE, FALSE), "an archive's answer in a graph that calibrates");
+      });
+    }
+    run::PictureOut(0);
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a graph that is kept takes a seek from its first picture on");
+    });
+    calibration::GraphBegan(calibration::Record::kPrepares);
+    Fails("sink_type_admits_seek", kCalibrates, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    calibration::GraphBegan(calibration::Record::kPlays);
+    run::Begin({});
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken in a graph that plays");
+    });
+  }
+  // Nor in a player scan's graph (unit 31f), whatever has come out of it: a scan samples its recording in the
+  // order of its frames and ends itself. This reason has a line of its own too.
+  {
+    namespace calibration = hm::application::amd::calibration;
+    namespace run = hm::application::amd::run;
+    const char* const kScans = "A seek is not taken in a player scan's graph";
+    // A run whose records are not said: its pictures are counted and nothing is printed.
+    run::Begin({}, /*said=*/false);
+    calibration::GraphBegan(calibration::Record::kScans);
+    for (int pictures = 0; pictures < 2; ++pictures) {
+      Fails("sink_type_admits_seek", kScans, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+      Fails("sink_type_admits_seek", kScans, [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+      // A sink no seek runs under answers for itself, and says nothing of the scan.
+      Silent("sink_type_admits_seek", [] {
+        Expect(!sink_type_admits_seek(NV_DS_SINK_ENCODE_FILE, FALSE), "an archive's answer in a player scan's graph");
+      });
+      // And the same once a picture has come out of it.
+      Silent("hm::application::amd::run::PictureOut", [&] { run::PictureOut(pictures); });
+    }
+    calibration::GraphBegan(calibration::Record::kPlays);
+    run::Begin({});
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken again in a graph that plays");
+    });
+  }
+  // Nor while the scoreboard's selection is pending (unit 30d, SelectionWatch.h): the first picture of a
+  // launch that asks for its corners there is still owed, or the selector's page is open, which the
+  // application says at the sources' seam. Each has a line of its own.
+  {
+    using hm::application::amd::SelectionWatch;
+    namespace run = hm::application::amd::run;
+    const char* const kOwed =
+        "A seek is not taken before the first picture of a launch that asks for the scoreboard's corners there";
+    const char* const kOpen =
+        "A seek is not taken while the scoreboard's corners are being chosen: the selector is open";
+    NvDsSrcParentBin sources{};
+    // A run whose records are not said: its pictures are counted and nothing is printed.
+    run::Begin({}, /*said=*/false);
+    SelectionWatch::OfTheRun().Begin(true);
+    Fails("sink_type_admits_seek", kOwed, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    Fails("sink_type_admits_seek", kOwed, [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+    // A sink no seek runs under answers for itself, and says nothing of the selection.
+    Silent("sink_type_admits_seek", [] {
+      Expect(!sink_type_admits_seek(NV_DS_SINK_ENCODE_FILE, FALSE), "an archive's answer before the first picture");
+    });
+    // The page of that picture: the application says the operator's selection phase of the sources' bin.
+    update_uri_playlist_operator_selection_phase(&sources, TRUE);
+    Fails("sink_type_admits_seek", kOpen, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    Fails("sink_type_admits_seek", kOpen, [] { return !sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE); });
+    update_uri_playlist_operator_selection_phase(&sources, FALSE);
+    Fails("sink_type_admits_seek", kOwed, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    run::PictureOut(0);
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken once the first picture is out");
+    });
+    // A page on request, in a run whose first picture is long out.
+    update_uri_playlist_operator_selection_phase(&sources, TRUE);
+    Fails("sink_type_admits_seek", kOpen, [] { return !sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE); });
+    update_uri_playlist_operator_selection_phase(&sources, FALSE);
+    // A seek's new run of pairs counts from nought: the first picture is not owed again.
+    run::Sought({});
+    Silent("sink_type_admits_seek", [] {
+      Expect(sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE), "a seek behind a seek, before its picture is out");
+    });
+    // A launch that does not ask owes nothing, and neither does a pipeline that is gone.
+    SelectionWatch::OfTheRun().Begin(true);
+    SelectionWatch::OfTheRun().Forget();
+    run::Begin({});
+    Silent("sink_type_admits_seek", [] {
+      Expect(
+          sink_type_admits_seek(NV_DS_SINK_FAKE, FALSE) && sink_type_admits_seek(NV_DS_SINK_RENDER_EGL, FALSE),
+          "a seek is taken where no selection is pending");
     });
   }
   // Nor once the stream's end has reached an output of the run, which shows its run once: the application

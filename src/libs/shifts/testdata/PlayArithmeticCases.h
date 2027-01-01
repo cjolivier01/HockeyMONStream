@@ -1,8 +1,8 @@
 #pragma once
 
-// Numbers on which numpy's and Python's arithmetic gives another answer than a simpler arithmetic would,
-// with the answer numpy or Python gives. play_arithmetic_cases.py finds them and writes
-// play_arithmetic_cases.inc, and says there what each row is and which other arithmetic it tells apart.
+// Numbers with the answer numpy or Python gives for them. But for the four sums of fewer than eight numbers,
+// a simpler arithmetic gives another answer on each row. play_arithmetic_cases.py finds the numbers and
+// writes play_arithmetic_cases.inc, and says what each row is and which other arithmetic the rows tell apart.
 
 #include <array>
 #include <cstddef>
@@ -23,10 +23,12 @@ inline constexpr PlaySumCase kPlaySumCases[] = {
 #define PLAY_SUM_CASE(n, seed, bits) {n, seed, bits},
 #define PLAY_QUANTILE_CASE(a, b, bits25, bits50, bits90)
 #define PLAY_TOTAL_CASE(origin, lead, p0, gap, p1, g1, p2, g2, p3, g3, p4, periods)
+#define PLAY_GAP_CASE(a, b, length, at, answer)
 #include "src/libs/shifts/testdata/play_arithmetic_cases.inc"
 #undef PLAY_SUM_CASE
 #undef PLAY_QUANTILE_CASE
 #undef PLAY_TOTAL_CASE
+#undef PLAY_GAP_CASE
 };
 
 struct PlayQuantileCase {
@@ -37,10 +39,12 @@ inline constexpr PlayQuantileCase kPlayQuantileCases[] = {
 #define PLAY_SUM_CASE(n, seed, bits)
 #define PLAY_QUANTILE_CASE(a, b, bits25, bits50, bits90) {a, b, bits25, bits50, bits90},
 #define PLAY_TOTAL_CASE(origin, lead, p0, gap, p1, g1, p2, g2, p3, g3, p4, periods)
+#define PLAY_GAP_CASE(a, b, length, at, answer)
 #include "src/libs/shifts/testdata/play_arithmetic_cases.inc"
 #undef PLAY_SUM_CASE
 #undef PLAY_QUANTILE_CASE
 #undef PLAY_TOTAL_CASE
+#undef PLAY_GAP_CASE
 };
 
 struct PlayTotalCase {
@@ -54,10 +58,30 @@ inline constexpr PlayTotalCase kPlayTotalCases[] = {
 #define PLAY_QUANTILE_CASE(a, b, bits25, bits50, bits90)
 #define PLAY_TOTAL_CASE(origin, lead, p0, gap, p1, g1, p2, g2, p3, g3, p4, periods) \
   {origin, lead, {p0, gap, p1, g1, p2, g2, p3, g3, p4}, periods},
+#define PLAY_GAP_CASE(a, b, length, at, answer)
 #include "src/libs/shifts/testdata/play_arithmetic_cases.inc"
 #undef PLAY_SUM_CASE
 #undef PLAY_QUANTILE_CASE
 #undef PLAY_TOTAL_CASE
+#undef PLAY_GAP_CASE
+};
+
+struct PlayGapCase {
+  double a, b; // a signal's values on either side of a gap: single-precision numbers
+  size_t length; // how many samples lie from the one to the other
+  size_t at; // the sample of the gap that is asked for, counted from the first value
+  double answer; // what that sample holds once the gap is filled
+};
+inline constexpr PlayGapCase kPlayGapCases[] = {
+#define PLAY_SUM_CASE(n, seed, bits)
+#define PLAY_QUANTILE_CASE(a, b, bits25, bits50, bits90)
+#define PLAY_TOTAL_CASE(origin, lead, p0, gap, p1, g1, p2, g2, p3, g3, p4, periods)
+#define PLAY_GAP_CASE(a, b, length, at, answer) {a, b, length, at, answer},
+#include "src/libs/shifts/testdata/play_arithmetic_cases.inc"
+#undef PLAY_SUM_CASE
+#undef PLAY_QUANTILE_CASE
+#undef PLAY_TOTAL_CASE
+#undef PLAY_GAP_CASE
 };
 
 // The numbers of a sum's row, as the script's Sum(n, seed) makes them: multiples of 1/1024 between -1 and

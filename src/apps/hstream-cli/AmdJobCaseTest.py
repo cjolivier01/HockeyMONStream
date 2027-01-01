@@ -1,0 +1,371 @@
+"""The exported job's cases on a stand-in program and finalizer, with the real exporter: no GPU and no game.
+
+    AmdJobCaseTest.py --exporter=PATH
+
+AmdJobCases.py is what says, on real hardware, that the script `hstream-job` exports is played by the one
+application as the managed run its line is read as, and what each program answers where a job is refused or
+stopped. This holds the cases themselves: to a program that does each as each of the two does
+(AmdJobStandIn.py), which every case has to accept in both roles, and to the same program, or its finalizer,
+doing one thing wrong, which the case named beside each fault has to refuse, for the reason named.
+
+`--exporter=PATH` is `hstream-job`, the exporter itself: every script a case runs here is one it wrote, for the
+stand-in as its runner and its finalizer.
+"""
+
+import contextlib
+from decimal import Decimal
+from fractions import Fraction
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import sys
+import tempfile
+
+RATE = Fraction(60000, 1001)
+# The stand-in's recording, and its clock: a pair every 2 ms.
+RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pairs": 2400, "pace": 0.002}
+START = "3"
+# What the stand-in's pictures measure at the worst one, in dB, where two of its archives differ in the panel of
+# the rink map alone: the two readings of the real pair (MAP_FLOOR of AmdJobCases.py). Panels at one place whose
+# last lines say other words; and a panel that one archive has and the other has not, or has elsewhere.
+PANELS_WORDS_DB, PANEL_DB = 41.2, 24.2
+
+
+def cases():
+    spec = importlib.util.spec_from_file_location("job_cases", Path(__file__).with_name("AmdJobCases.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def program(directory, name, application, fault=None, mode=None):
+    """A launcher for the stand-in in one role, with one fault or none; `mode` makes it the finalizer."""
+    told = dict(RECORDING, application=application, fault=fault)
+    path = directory / name
+    path.write_text("#!/bin/sh\nJOB_STAND_IN={} exec {} -B {} {}\"$@\"\n".format(
+        shlex.quote(json.dumps(told)), shlex.quote(sys.executable),
+        shlex.quote(str(Path(__file__).with_name("AmdJobStandIn.py"))), (mode + " ") if mode else ""))
+    path.chmod(0o755)
+    return str(path)
+
+
+def archive(path, frames):
+    """The stand-in's archive is a text: how many pictures it holds, and that it is whole."""
+    told = json.loads(Path(path).read_text())
+    assert told["frames"] == frames and not told["partial"], ("the archive's pictures", str(path), told, frames)
+
+
+def compare(one, other, kinds, floor=None):
+    """Why the stand-in's archives in two directories are not the same, or nothing: each directory holds one
+    of each kind that is named and no other, a text of what it holds. With `floor`, in dB, two archives that
+    differ in the panel of the rink map alone are measured instead, and differ where the measure is under it;
+    whatever else two archives differ in is a difference with a floor as without one."""
+    names = {"program": "program_8k_output", "program-4k": "program_4k_output",
+             "program-mobile": "program_mobile_output", "stitched": "stitched_output"}
+    differences = []
+    for kind in kinds.split(","):
+        texts = []
+        for directory in (one, other):
+            found = sorted(Path(directory).glob("*.mp4"))
+            assert len(found) == len(kinds.split(",")), (
+                "the archives to compare", [path.name for path in found], kinds)
+            named = [path for path in found if names[kind] in path.name]
+            assert len(named) == 1, ("the archives to compare", [path.name for path in found], kind)
+            texts.append(json.loads(named[0].read_text()))
+        keys = [key for key in sorted(set(texts[0]) | set(texts[1])) if texts[0].get(key) != texts[1].get(key)]
+        if floor is not None and keys == ["rink_map"]:
+            panels = [told["rink_map"] for told in texts]
+            measure = PANELS_WORDS_DB if all(panels) and panels[0]["place"] == panels[1]["place"] else PANEL_DB
+            if measure < floor:
+                differences.append("%s's pictures measure %.1f dB at the worst one, under the %s dB asked"
+                                   % (kind, measure, floor))
+        else:
+            differences += [kind + "'s " + key for key in keys]
+    if not differences:
+        return None
+    return "the stand-in's archives differ: " + ", ".join(differences)
+
+
+def recording(path):
+    """The stand-in's recording is a text: the game, whether it is complete, how it ended, its samples."""
+    told = json.loads(Path(path).read_text())
+    return told["game"], told["completed"], told["outcome"], told["samples"]
+
+
+def end(_context, _case):
+    """Where the stand-in's recording ends, in seconds: at the end of its last pair."""
+    period = Fraction(10**9) / RATE
+    return (Decimal(int(RECORDING["phase_ns"] + RECORDING["pairs"] * period)) / 10**9).quantize(Decimal("0.000000001"))
+
+
+def main(arguments):
+    exporter = next((word[len("--exporter="):] for word in arguments if word.startswith("--exporter=")), None)
+    if not exporter:
+        print(__doc__, file=sys.stderr)
+        return 2
+    exporter = os.path.abspath(exporter)
+    module = cases()
+    failures = []
+
+    def expect(condition, what):
+        if not condition:
+            failures.append(what)
+            print("FAILED: " + what, flush=True)
+
+    # Every program the cases start is given a proxy that is not there.
+    for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
+        os.environ[name] = "http://127.0.0.1:9"
+    os.environ["no_proxy"] = "127.0.0.1,localhost"
+    with tempfile.TemporaryDirectory(prefix="job-case-") as scratch:
+        scratch = Path(scratch)
+        # A saved game as far as the cases, the exporter and the stand-in read it: settings that save a
+        # desktop's job, which each case writes over, the two journals, the locks a saved game has, and
+        # artifacts.
+        state = scratch / "games" / "twin" / "_hockeymon"
+        state.mkdir(parents=True)
+        (state / "config.yaml").write_text(
+            "game:\n  videos:\n    left:\n      - a.mp4\n    right:\n      - b.mp4\n"
+            "hstream_ui:\n  camera_controls:\n    Zoom_In_Aggressiveness: 100\n"
+            "  job:\n    arguments:\n      - --enable-sinks=RENDER,ENCODE_PROGRAM_4K_FILE\n      - --show\n"
+            "      - --start-time=00:00:01\n    capture_telemetry: true\n"
+            "  stitching_calibration:\n    status: complete\n    rink_mask_status: complete\n"
+            "rink:\n  mask_frame:\n    selection: -00:00:01\n"
+            "  scoreboard:\n    perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]\n"
+            "playback:\n  start_seconds: 1\n")
+        for name in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1", ".manifest.lock",
+                     ".hstream-config.lock", ".game-operation.lock", ".hstream-rink.lock", ".hstream-stitch.lock"):
+            (state / name).write_bytes(b"")
+        for name in ("hm_project.pto", "mapping_0000_x.tif", "seam_file.png", "stitching_canvas_provenance",
+                     "stitching_generation_id", "rink_mask_0.png", "s.png"):
+            (state / name).write_text(name + "\n")
+        (scratch / "games" / "twin" / "a.mp4").write_bytes(b"")
+        os.environ["HM_GAME_DIR"] = str(scratch / "games")
+        for name in ("HSTREAM_AMD_TEST_MODEL_CACHE", "HSTREAM_AMD_TEST_LOGS", "HSTREAM_JOB_MANIFEST"):
+            os.environ.pop(name, None)
+        programs = scratch / "programs"
+        programs.mkdir()
+        count = [0]
+
+        def play(case, application, fault=None, launcher=False, finalizer_fault=None, launcher_fault=None):
+            count[0] += 1
+            role = "one" if application else "launcher"
+            tag = "%s-%s-%d" % (role, fault or finalizer_fault or launcher_fault or "plays", count[0])
+            context = module.Context(
+                program(programs, tag, application, fault), application, "twin", START, scratch / ("run-%d" % count[0]),
+                exporter=exporter, rate=RATE, patience=60, archive=archive, compare=compare, recording=recording,
+                end=end,
+                launcher=program(programs, tag + "-launcher", False, launcher_fault) if launcher else None,
+                finalizer=program(programs, tag + "-finalizer", application, finalizer_fault, "--finalize"))
+            module.play_case(context, case)
+            return context
+
+        def accepted(case, application, what, **more):
+            try:
+                play(case, application, **more)
+            except AssertionError as refused:
+                expect(False, "%s: %s is accepted: %s" % (what, case, str(refused)[:900]))
+
+        def refused(fault, case, application, *named, **more):
+            role = "the one application" if application else "the launcher"
+            try:
+                # A refused run is printed whole by its case: not here, where it is expected.
+                with contextlib.redirect_stderr(io.StringIO()):
+                    play(case, application, fault, **more)
+            except AssertionError as error:
+                said = str(error)
+                expect(all(word in said for word in named),
+                       "%s in %s's role: %s refuses it for %s: %s" % (
+                           fault or more, role, case, named, said[:600]))
+            else:
+                expect(False, "%s in %s's role: %s refuses it" % (fault or more, role, case))
+
+        # A program that plays a job as each of the two does is accepted by every case: the launcher, the one
+        # application alone, and the one application beside the launcher it is held to.
+        for case in module.CASES:
+            accepted(case, False, "the launcher's role")
+            accepted(case, True, "the one application's role")
+            accepted(case, True, "the one application held to the launcher", launcher=True)
+        expect(len(module.CASES) == 16, "sixteen cases")
+
+        both = (False, True)
+        status, claim, process = ("the finalizer's status",), ("claimed",), ("a process is left",)
+        for fault, case, roles, named in (
+                # A job that publishes: what the program does.
+                ("status", "second_run", both, status),
+                ("claim_left", "capture_off", both, claim),
+                ("leaves_a_process", "label", both, process),
+                ("archive_short", "archives", both, ("the archive's pictures",)),
+                ("no_recording", "moved", both, ("what was published",)),
+                ("records_nothing", "label", both, ("the receipt's kind",)),
+                ("records_anyway", "capture_off", both, ("the receipt's kind",)),
+                ("incomplete_recording", "second_run", both, ("the published recording is not closed complete",)),
+                ("fewer_samples", "archives", both, ("the samples",)),
+                ("fewer_samples", "bare", both, ("the archive's pictures",)),
+                ("stops_short", "bare", both, ("the pairs to the recording's end",)),
+                ("artifact", "moved", both, ("an artifact of the calibration changed",)),
+                ("stranger", "label", both, ("changed in the game",)),
+                # The launcher's answer to the job's flag.
+                ("launcher_plays_the_job", "bare", (False,), status),
+                ("refusal_other_words", "archives", (False,), ("the program's words",)),
+                ("refusal_status", "label", (False,), status),
+                ("refusal_succeeds", "moved", (False,), ("the run's record",)),
+                ("refusal_claims", "second_run", (False,), claim),
+                ("refusal_plays", "capture_off", (False,), ("a refused job played",)),
+                ("launcher_plays_the_job", "stitched_only", (False,), ("the program's words",)),
+                ("refusal_other_words", "stitched_only", (False,), ("the program's words",)),
+                ("refusal_claims", "stitched_only", (False,), claim),
+                # The launcher's answer to an archive on the panorama's line, the stitched-only job's control.
+                ("launcher_plays_the_panorama", "stitched_only", (False,), status),
+                ("panorama_other_words", "stitched_only", (False,), ("the program's words",)),
+                ("refusal_other_words", "direct", (False,), ("the launcher's words",)),
+                ("refusal_status", "direct", (False,), ("the status of a refused job",)),
+                ("refusal_claims", "watch", (False,), claim),
+                ("refusal_plays", "prompts", (False,), ("a refused job played",)),
+                # The one application's refusals of a job, each before the game is claimed.
+                ("application_plays_everything", "direct", (True,), ("the start-up's one line",)),
+                ("application_plays_everything", "watch", (True,), ("the start-up's one line",)),
+                ("application_plays_everything", "prompts", (True,), ("the start-up's one line",)),
+                ("refusal_two_lines", "watch", (True,), ("the start-up's one line",)),
+                ("refusal_plays", "direct", (True,), ("the start-up's one line",)),
+                ("refusal_status", "prompts", (True,), status),
+                ("refusal_status", "direct", (True,), ("the status of a refused job",)),
+                ("refusal_succeeds", "watch", (True,), status),
+                ("refusal_claims", "direct", (True,), claim),
+                ("refusal_writes", "prompts", (True,), ("a refused job changed the game",)),
+                ("refusal_writes", "direct", (True,), ("a refused job changed the game",)),
+                # The stitched-only job, which the one application publishes.
+                ("refuses_the_stitched_job", "stitched_only", (True,), status),
+                ("archive_short", "stitched_only", (True,), ("the archive's pictures",)),
+                ("records_anyway", "stitched_only", (True,), ("the receipt's kind",)),
+                ("claim_left", "stitched_only", (True,), claim),
+                # The same job with the game's rink map on its archive: the launcher's two refusals, and a
+                # map the application says it cannot load.
+                ("launcher_plays_the_job", "stitched_map", (False,), ("the program's words",)),
+                ("launcher_plays_the_panorama", "stitched_map", (False,), status),
+                ("refuses_the_stitched_job", "stitched_map", (True,), status),
+                ("map_unavailable", "stitched_map", (True,), ("the job says that its rink map is unavailable",)),
+                # A game whose scoreboard is in use. Drawn at saved corners: the launcher's answer to the flag.
+                # Read with a layout: the readings' timeline, which the application keeps and its run
+                # publishes, and the launcher does not and says so.
+                ("launcher_plays_the_job", "board_drawn", (False,), status),
+                ("launcher_keeps_timeline", "board_read", (False,), ("what was published",)),
+                ("launcher_silent_on_timeline", "board_read", (False,),
+                 ("the launcher's words for the readings' timeline",)),
+                ("no_timeline", "board_read", (True,), ("what was published",)),
+                ("timeline_other_lines", "board_read", (True,),
+                 ("the timeline's lines are not the run's reading records",)),
+                ("timeline_no_first_line", "board_read", (True,), ("the timeline's first line",)),
+                # A job that is stopped: each program's own answer.
+                ("launcher_completes", "terminated", (False,), ("the working archive",)),
+                ("cancel_keeps_claim", "terminated", (False,), ("the game's claim",)),
+                ("cancel_leaves_archive", "terminated", (False,), ("the working archive",)),
+                ("application_cancels", "terminated", (True,), ("the game's claim",)),
+                ("claim_left", "interrupted", both, ("the game's claim",)),
+                ("leaves_a_process", "interrupted", both, process),
+        ):
+            for application in roles:
+                refused(fault, case, application, *named)
+
+        # What the finalizer does wrong.
+        for fault, case, roles, named in (
+                ("number_off", "second_run", both, ("the published names",)),
+                ("label_missing", "label", both, ("the published names",)),
+                ("no_sidecar", "archives", both, ("what was published",)),
+                ("sidecar_kind", "capture_off", both, ("the sidecar's game and kind",)),
+                ("publishes_nothing", "moved", both, ("what was published",)),
+                ("receipt_state", "bare", both, ("the receipt's state",)),
+                ("receipt_not_required", "label", both, ("the receipt's kind",)),
+                ("work_left", "second_run", both, ("the working directory is left",)),
+                ("receipt_not_admitted", "stitched_only", (False,), ("the receipt of a run that failed",)),
+                ("number_off", "stitched_only", (True,), ("the published names",)),
+                ("receipt_not_admitted", "interrupted", both, ("the receipt of a run that failed",)),
+                ("records_no_status", "watch", both, ("the run's record",)),
+                ("records_no_failure", "prompts", (True,), ("the run's record",)),
+                ("records_no_failure", "terminated", (True,), ("the run's record",)),
+                ("keeps_the_signal", "interrupted", both, ("the pairs of a run that was stopped",)),
+                ("keeps_the_signal", "terminated", both, ("the pairs of a run that was stopped",)),
+                ("takes_the_programs_status", "interrupted", both, status),
+        ):
+            for application in roles:
+                refused(None, case, application, *named, finalizer_fault=fault)
+
+        # The one application beside the launcher: what the comparison of the two holds.
+        refused("other_pictures", "capture_off", True, "the job's archives are not the launcher's control's",
+                launcher=True)
+        refused("ignores_the_bitrate_key", "archives", True, "the job's archives are not the launcher's control's",
+                launcher=True)
+        refused(None, "label", True, "the job's archives are not the launcher's control's", launcher=True,
+                launcher_fault="ignores_the_bitrate_key")
+        refused("own_detector", "second_run", True, "the application's detector was not the launcher's compiled one",
+                launcher=True)
+        refused(None, "moved", True, "the finalizer's status", launcher=True, launcher_fault="status")
+        refused(None, "bare", True, "claimed", launcher=True, launcher_fault="claim_left")
+        refused("other_pictures", "stitched_only", True,
+                "the job's archive is not the stitched archive of Program's line", launcher=True)
+        refused(None, "stitched_only", True, "the archive's pictures", launcher=True, launcher_fault="archive_short")
+        # The stitched-only job with the rink map on, whose pictures are held to a floor and not to being the
+        # launcher's: a job that says its map is unavailable; an archive without the map's panel, whichever
+        # of the two programs leaves it out, and one with the panel elsewhere, whose pictures are under the
+        # floor; and what a floor of the pictures does not excuse, the time of a picture.
+        within = ("the job's archive with the rink map is not within the floor of the stitched archive of Program's "
+                  "line")
+        refused("map_unavailable", "stitched_map", True, "the job says that its rink map is unavailable",
+                launcher=True)
+        refused("draws_no_map", "stitched_map", True, within, "24.2 dB", launcher=True)
+        refused(None, "stitched_map", True, within, "24.2 dB", launcher=True, launcher_fault="draws_no_map")
+        refused("map_elsewhere", "stitched_map", True, within, "24.2 dB", launcher=True)
+        refused("other_pictures", "stitched_map", True, within, "first_ns", launcher=True)
+        # A scoreboard in use, beside the launcher: an archive without the board, whichever program leaves it
+        # out; readings that are not the launcher's; and a launcher that keeps a timeline.
+        controls = "the job's archives are not the launcher's control's"
+        refused("draws_no_board", "board_drawn", True, controls, "board", launcher=True)
+        refused(None, "board_drawn", True, controls, "board", launcher=True, launcher_fault="draws_no_board")
+        refused("draws_no_board", "board_read", True, controls, "board", launcher=True)
+        refused("other_readings", "board_read", True, "the job's reading records are not the launcher's control's",
+                launcher=True)
+        refused(None, "board_read", True, "what was published", launcher=True,
+                launcher_fault="launcher_keeps_timeline")
+        refused(None, "board_read", True, "the launcher's words for the readings' timeline", launcher=True,
+                launcher_fault="launcher_silent_on_timeline")
+
+        try:
+            module.play_case(module.Context("/no/such/program", False, "twin", START, scratch / "none", rate=RATE),
+                             "nothing")
+        except AssertionError as error:
+            expect("no such case" in str(error), "a case that is none is refused by name: " + str(error))
+        else:
+            expect(False, "a case that is none is refused")
+        # A game whose scoreboard is not switched off is none the cases play: a case says so by its own line,
+        # before it exports anything.
+        board = scratch / "games" / "board"
+        shutil.copytree(scratch / "games" / "twin", board, symlinks=True)
+        settings = board / "_hockeymon" / "config.yaml"
+        settings.write_text(settings.read_text().replace(
+            "[[0, 0], [0, 0], [0, 0], [0, 0]]", "[[10, 10], [90, 10], [90, 50], [10, 50]]"))
+        try:
+            module.play_case(
+                module.Context(program(programs, "board", True), True, "board", START, scratch / "run-board",
+                               exporter=exporter, rate=RATE, patience=60, archive=archive, compare=compare,
+                               recording=recording, end=end,
+                               finalizer=program(programs, "board-finalizer", True, None, "--finalize")),
+                "bare")
+        except AssertionError as error:
+            expect("the cases' game switches its scoreboard off" in str(error),
+                   "a game whose scoreboard is in use is refused by the case's own line: " + str(error)[:300])
+        else:
+            expect(False, "a game whose scoreboard is in use is refused by the cases")
+        print("%d cases played" % count[0], flush=True)
+
+    if failures:
+        print("%d FAILED" % len(failures), flush=True)
+        return 1
+    print("every expectation of the exported job's cases holds against the stand-in", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -32,7 +32,10 @@
 // holds the whole graph to that pace: every other branch has then taken all that reached it. A pipeline that
 // is asked for PAUSED, as the application's pause key asks, has arrived when every sink that waits for a
 // picture has one, and at those branches the next picture stands behind the preview's: the pipeline would
-// never arrive. A bin without a render sink keeps its sinks as GStreamer makes them.
+// never arrive. Without a render sink an archive's own element waits for its first picture, as GStreamer's
+// sinks do. Two kinds of sink never wait, in any bin: a sink that drops Program's pictures, and every sink
+// of the element the stitched archive's output brings (below). So a launch into the stitched archive alone
+// has no sink that waits, and its pipeline, asked for PAUSED, has arrived with no picture.
 //
 // What is the bin's own, and why it is a class of its own:
 //
@@ -50,8 +53,11 @@
 // reaches it, while its output is still encoding. The bin keeps that message back, finishes the output on
 // a thread of its own, and hands the message on once the output is whole: so the bin's own end, and the
 // pipeline's, come when every file is written. An output that is not whole is an error on the bus in the
-// message's place. A branch's end goes on once: said again, while its output is finished or after, it is
-// dropped.
+// message's place. A branch's end said again is dropped while its output is finished (the message kept
+// back stands for it) and while its first end is on its way behind the run's own; once that first end
+// has gone on, it goes on to the bin. A sink at its end says so again when a paused pipeline plays, and
+// GStreamer's bin, which lets go of every end it kept on its way to PAUSED, needs each again before it
+// says its own: the pause key and the key that ends it, between two ends, would leave a run without its end.
 //
 // A pipeline that is taken down without an end must not wait: going down, the bin gives every output up
 // that is not whole and drops what it kept back.
@@ -81,7 +87,18 @@
 // of its flush is the old place's: it finishes nothing and ends no branch, and goes no further. A seek
 // that comes once a branch's end has been seen does not begin, and the bin answers so: an output shows
 // its run once.
-// docs/gpu-backend-one-application-plan.md, units 26 to 29.
+//
+// A closed bin (unit 30b) is the sinks of a graph that prepares a stitching calibration and is retired for
+// it (CalibrationRecord.h, OutputsOf). The application makes the graph again once the calibration is
+// complete, on the same context: the same archive paths and the same windows. So the first graph's bin opens
+// nothing. It is laid out as the open one, so that the application finds each branch, the tee and the
+// render sink's channel it asks for: every branch that takes Program's pictures ends in a sink that drops
+// them and counts them, the render sink's inside its channel's bin, and the pad `stitched_sink` drops the
+// panorama and every event that would go on. No sink of it waits for a picture at a change of state: the
+// application takes a retiring pipeline to PAUSED when no further picture comes. Its pairs are counted as
+// any bin's, a pair being out when every branch has dropped its picture, and its branches' ends go on as a
+// discarding branch's do.
+// docs/gpu-backend-one-application-plan.md, units 26 to 29 and 30b.
 namespace hm::application::amd {
 
 // One output once it is open: what takes one branch's pictures and makes its file of them.
@@ -164,6 +181,19 @@ struct ArchiveSinksOutputs {
   // seek (RunSeek::TakeFirst for the bin's party). Asked for every Program picture, on the thread that
   // brings it, before anything else; a bin that is given none meets no seek.
   std::function<bool()> first_of_a_place;
+  // What the render sink's output is called where an error of the bin's names it: it could not be opened,
+  // did not end, could not be paused or resumed, could not begin a seek or take up the place one came to.
+  // Program's preview, unless the bin's maker says otherwise: on a launch that only stitches the render
+  // sink's output is the stitched monitor, which is no preview of Program (StitchedMonitor.h, unit 29b).
+  std::string preview_words = "Program's preview";
+  // The bin is closed: no output is opened, and neither opener is asked for or needed. The render sink's
+  // branch is still made in the bin `preview_branch` hands over, which is the channel the application
+  // publishes.
+  bool closed = false;
+  // What the bin's maker asks of the pipeline when the bin goes from NULL to READY: every bin of the
+  // pipeline stands by then, and nothing flows yet. Asked once a bin, on the thread that changes the
+  // pipeline's state. A failure fails the change of state and is the bin's error.
+  std::function<absl::Status()> going_up;
 };
 
 // Fills `bin` for the archives, the render sink and the sinks that discard which the configuration enables
@@ -175,7 +205,8 @@ struct ArchiveSinksOutputs {
 // Refused by name, with nothing made and `bin` as it was: a source with no archive and no render sink, a
 // sink of any other type than these, a sink that discards where no render sink is enabled, a second
 // stitched archive, and a second render sink. Missing arguments, and outputs that cannot open what the
-// configuration enables, are invalid arguments.
+// configuration enables, are invalid arguments. A closed bin is refused the same things and needs no
+// opener: only the render sink's channel.
 absl::Status MakeArchiveSinks(
     guint count,
     NvDsSinkSubBinConfig* configs,

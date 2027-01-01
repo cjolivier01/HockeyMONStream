@@ -21,7 +21,7 @@ std::string string(const QString& s) {
 }
 // Mirrors the recorded Program crop's rotation about its camera center. The
 // Program camera and edge rotations come from the same saved frame/run. The
-// mapping itself is the recording library's, which a reader without Qt shares.
+// mapping itself is the recording library's (ProgramView.h), which has no Qt.
 QPointF map(
     double x,
     double y,

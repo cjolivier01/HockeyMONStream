@@ -740,7 +740,12 @@ absl::StatusOr<Origin> FindArchiveStart(const ArchiveStartRequest& request) {
     origin.ns = *start * 1'000'000;
     origin.source = "receipt";
   }
-  if (origin.source.empty()) {
+  // A run's database is asked only for a name that is an archive's of the game. The pairing reads the number at
+  // the end of any name: the desktop fills a field with its answer, which its operator can change, and here
+  // nobody is asked. A Highlights reel, a player's video or another game's archive that ends in a run's number
+  // is not that run's.
+  const bool published = recording::ParsePublishedArchiveName(request.game_id, request.archive_name).has_value();
+  if (origin.source.empty() && published) {
     // The database of the archive's run, by the first of its possible names that is there.
     for (const std::string& name : recording::TelemetryDatabaseNamesFor(request.game_id, request.archive_name)) {
       struct stat status {};
@@ -786,9 +791,15 @@ absl::StatusOr<Origin> FindArchiveStart(const ArchiveStartRequest& request) {
     origin.source = "person";
     return origin;
   }
-  std::string said = "the game time at which " + request.archive_name +
-      " begins is not recorded: no completed receipt names it, no database of its run states a start and it has no "
-      "sidecar that does. No start is assumed";
+  std::string said = "the game time at which " + request.archive_name + " begins is not recorded: ";
+  if (published)
+    said += "no completed receipt names it, no database of its run states a start and it has no sidecar that does";
+  else
+    said +=
+        "no completed receipt names it and it has no sidecar that states a start; its name is not that of an "
+        "archive of the game " +
+        request.game_id + ", so no run's database is asked";
+  said += ". No start is assumed";
   for (const std::string& note : origin.notes)
     said += "; " + note;
   return absl::FailedPreconditionError(said);

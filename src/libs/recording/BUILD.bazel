@@ -58,8 +58,8 @@ cc_library(
 )
 
 # Where a point of the stitched canvas lies in a Program picture or in the stitched one, from what a
-# run recorded of its Program camera. The arithmetic alone: the desktop's Highlights tracking and
-# the shift scan read their rows themselves.
+# run recorded of its Program camera. The arithmetic alone: a caller reads the run's rows itself, as
+# the desktop's Highlights tracking does.
 cc_library(
     name = "program_view",
     hdrs = ["ProgramView.h"],

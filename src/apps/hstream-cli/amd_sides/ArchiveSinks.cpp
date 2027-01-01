@@ -46,6 +46,9 @@ struct Branch {
   std::unique_ptr<ArchiveOutput> output;
   // Its end has been seen and its output is being finished; its end has gone on.
   bool finishing = false, ended = false;
+  // It has ended and its first end is still on its way to the bin, behind the run's own end where this
+  // branch was the last: an end it says again meanwhile is dropped, because the one on its way stands for it.
+  bool handing = false;
   // Its output was paused for a pause of the process, and is to be resumed.
   bool paused = false;
   // The end's message while the output is finished, and the thread that finishes it.
@@ -70,6 +73,16 @@ class Sinks {
   // While the bin is made, before anything flows.
   void Set(ArchiveSinksOutputs outputs) {
     outputs_ = std::move(outputs);
+  }
+
+  // The bin goes from NULL to READY: what its maker asks of the pipeline then (`going_up`), once a bin. Why
+  // it failed, where it did; nothing where it is done or was not asked for.
+  std::string GoUp() {
+    if (gone_up_ || !outputs_.going_up)
+      return {};
+    gone_up_ = true;
+    const absl::Status up = outputs_.going_up();
+    return up.ok() ? std::string() : std::string(up.message());
   }
   size_t Add(Branch branch) {
     branches_.push_back(std::move(branch));
@@ -183,8 +196,7 @@ class Sinks {
       auto output = outputs_.open_program(branch.place, branch.handoff, TakenBy(at));
       if (!output.ok() || !*output) {
         Fail(
-            std::string(branch.kind == BranchKind::kPreview ? "Program's preview" : "An archive's output") +
-                " could not be opened: " +
+            std::string(Whose(branch)) + " could not be opened: " +
                 (output.ok() ? std::string("its opener made none") : std::string(output.status().message())),
             &opening);
         return;
@@ -308,6 +320,7 @@ class Sinks {
   // first, on a thread of its own, which hands the message on or says an error in its place.
   bool EndSeen(GstObject* source, GstMessage* message) {
     bool all = false;
+    size_t at = 0;
     std::string broken;
     {
       std::lock_guard<std::mutex> lock(mutex_);
@@ -317,7 +330,7 @@ class Sinks {
       });
       if (found == branches_.end())
         return false;
-      const size_t at = static_cast<size_t>(found - branches_.begin());
+      at = static_cast<size_t>(found - branches_.begin());
       if (seeking_) {
         // Between a seek's beginning and the end of its flush: the old place's end, which reached the
         // branch behind the seek's beginning. The flush takes back what the branch holds, and the output,
@@ -327,10 +340,20 @@ class Sinks {
         gst_message_unref(message);
         return true;
       }
-      if (branches_[at].ended || branches_[at].finishing) {
-        // The branch's end said again. It goes on once: while the output is finished the message kept
-        // back stands for it, and handed on now it would be this branch's end to the bin with the file
-        // not whole yet; after that the bin has had this branch's end.
+      if (branches_[at].ended) {
+        // The branch has ended and says its end again. A sink at its end does when a paused pipeline plays
+        // again, and the bin, which let go of every end it kept on its way to PAUSED, needs this one again
+        // before it can say its own (GstBaseSink and GstBin, the same in GStreamer 1.24 and 1.28). It goes
+        // on: nothing is finished and nothing is said out a second time. Not while the branch's first end
+        // is on its way: that one is handed on next and stands for it.
+        if (!branches_[at].handing)
+          return false;
+        gst_message_unref(message);
+        return true;
+      }
+      if (branches_[at].finishing) {
+        // The branch's end said again while its output is finished: the message kept back stands for it,
+        // and handed on now it would be this branch's end to the bin with the file not whole yet.
         gst_message_unref(message);
         return true;
       }
@@ -348,6 +371,7 @@ class Sinks {
       } else {
         // No output: nothing was written here, and nothing is to finish.
         branch.ended = true;
+        branch.handing = true;
         all = AllOut();
       }
     }
@@ -358,7 +382,14 @@ class Sinks {
     }
     if (all && outputs_.end_out)
       outputs_.end_out();
+    Handed(at);
     return false;
+  }
+
+  // The branch's first end is about to go on to the bin: from here an end it says again goes on as well.
+  void Handed(size_t at) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    branches_[at].handing = false;
   }
 
   // Going down. Every output that is not whole is given up; a thread that finishes one then drops the
@@ -499,9 +530,11 @@ class Sinks {
     return false;
   }
 
-  // Whose output a branch's is, where an error of the bin's names it.
-  static const char* Whose(const Branch& branch) {
-    return branch.kind == BranchKind::kPreview ? "Program's preview" : "An archive's output";
+  // Whose output a branch's is, where an error of the bin's names it: the render sink's in the words the
+  // bin was given for it with its outputs (unit 29b), which are Program's preview's unless its maker said
+  // otherwise. The words are set while the bin is made and stand from then on.
+  const char* Whose(const Branch& branch) const {
+    return branch.kind == BranchKind::kPreview ? outputs_.preview_words.c_str() : "An archive's output";
   }
 
   // With the pairs' lock held.
@@ -683,6 +716,7 @@ class Sinks {
         // The pipeline is going down without this end: nobody waits for it.
       } else if (whole.ok()) {
         branch.ended = true;
+        branch.handing = true;
         forward = true;
         all = AllOut();
       } else {
@@ -695,14 +729,14 @@ class Sinks {
     if (forward) {
       if (all && outputs_.end_out)
         outputs_.end_out();
+      Handed(at);
       HandOn(bin_, held);
       return;
     }
     if (say) {
       // An archive that is not whole; a preview that did not draw what it was given to its end.
-      const std::string broken =
-          std::string(
-              branch.kind == BranchKind::kPreview ? "Program's preview did not end: " : "An archive is not whole: ") +
+      const std::string broken = (branch.kind == BranchKind::kPreview ? std::string(Whose(branch)) + " did not end: "
+                                                                      : std::string("An archive is not whole: ")) +
           std::string(whole.message());
       GST_ELEMENT_ERROR(bin_, RESOURCE, WRITE, ("%s", broken.c_str()), (nullptr));
     }
@@ -756,6 +790,9 @@ class Sinks {
   std::vector<GstEvent*> early_;
   // What every Program picture asks first: whether the Program outputs are open.
   std::atomic<bool> program_open_{false};
+  // The bin has gone from NULL to READY once: its maker's `going_up` is asked no more. Read and written on
+  // the thread that changes the pipeline's state.
+  bool gone_up_ = false;
   std::mutex pairs_mutex_;
   uint64_t pairs_ = 0;
 };
@@ -801,6 +838,14 @@ GstStateChangeReturn ChangeState(GstElement* element, GstStateChange transition)
   // (ArchiveRinkMap.h, unit 31b).
   if (transition == GST_STATE_CHANGE_NULL_TO_READY && !InstallArchiveRinkMap(element))
     return GST_STATE_CHANGE_FAILURE;
+  // And what else the bin's maker asks of the pipeline now that every bin of it stands (`going_up`): once a
+  // bin, as the map's players are.
+  if (transition == GST_STATE_CHANGE_NULL_TO_READY) {
+    if (const std::string why = sinks->GoUp(); !why.empty()) {
+      GST_ELEMENT_ERROR(element, CORE, STATE_CHANGE, ("%s", why.c_str()), (nullptr));
+      return GST_STATE_CHANGE_FAILURE;
+    }
+  }
   if (transition == GST_STATE_CHANGE_PAUSED_TO_READY)
     sinks->GiveUp();
   const GstStateChangeReturn result =
@@ -859,6 +904,18 @@ GstPadProbeReturn AtStitchedPad(GstPad* pad, GstPadProbeInfo* info, gpointer dat
   }
   // With the element behind the pad, the pad is the element's from here on.
   return at->sinks->AtPanorama(pad, at->branch) ? GST_PAD_PROBE_REMOVE : GST_PAD_PROBE_DROP;
+}
+
+// The pad `stitched_sink` of a closed bin, which never gets a target: the panorama stops here, and so does
+// every event that would go on behind the pad. A sticky event goes on to the pad, which holds it, as before
+// an open bin's first panorama; the stream's end has nothing behind the pad to end.
+GstPadProbeReturn AtClosedStitchedPad(GstPad*, GstPadProbeInfo* info, gpointer) {
+  if (GST_PAD_PROBE_INFO_TYPE(info) & GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM) {
+    GstEvent* event = GST_PAD_PROBE_INFO_EVENT(info);
+    return GST_EVENT_IS_STICKY(event) && GST_EVENT_TYPE(event) != GST_EVENT_EOS ? GST_PAD_PROBE_OK
+                                                                              : GST_PAD_PROBE_DROP;
+  }
+  return GST_PAD_PROBE_DROP;
 }
 
 GstPadProbeReturn AtDiscard(GstPad*, GstPadProbeInfo* info, gpointer data) {
@@ -976,8 +1033,11 @@ absl::Status MakeArchiveSinks(
   // From here an output takes Program's pictures wherever a sink does.
   if (program.empty() && stitched < 0)
     return Unsupported(kBuilder, "a source without a sink");
-  if ((!program.empty() && (!outputs.open_program || !outputs.pending_events)) ||
-      (stitched >= 0 && !outputs.open_stitched) || (preview >= 0 && !outputs.preview_branch))
+  // A closed bin opens no output and needs no opener: only the channel of its render sink.
+  if ((!outputs.closed &&
+       ((!program.empty() && (!outputs.open_program || !outputs.pending_events)) ||
+        (stitched >= 0 && !outputs.open_stitched))) ||
+      (preview >= 0 && !outputs.preview_branch))
     return absl::InvalidArgumentError(
         "The archive sinks were asked for without the outputs of the archives the configuration enables");
 
@@ -992,13 +1052,15 @@ absl::Status MakeArchiveSinks(
   }
   // A branch whose sink drops Program's pictures: every picture is still said, so that a pair is out when
   // it has been dropped here and every output has taken it.
+  // `bin` makes the branch's bin where it is not a plain one: a closed bin's render sink is dropped inside
+  // its channel's bin.
   std::vector<std::pair<guint, Made>> branches;
-  const auto discard_at = [&](guint place) {
+  const auto discard_at = [&](guint place, const std::function<GstElement*(const char* name)>& bin = {}) {
     GstElement* discard = gst_element_factory_make(NVDS_ELEM_SINK_FAKESINK, nullptr);
     if (discard)
       g_object_set(
           G_OBJECT(discard), "enable-last-sample", FALSE, "sync", FALSE, "async", FALSE, "qos", FALSE, nullptr);
-    const Made branch = MakeBranch(parent, tee, place, discard);
+    const Made branch = MakeBranch(parent, tee, place, discard, bin);
     if (!branch.bin)
       return false;
     branches.emplace_back(place, branch);
@@ -1013,6 +1075,16 @@ absl::Status MakeArchiveSinks(
     const auto [place, kind] = program[at];
     if (kind == BranchKind::kDiscard) {
       made = discard_at(place);
+      continue;
+    }
+    // A closed bin drops Program's pictures at every branch: an archive's as a sink that discards does, and
+    // the render sink's inside the bin its channel is, with no output behind either.
+    if (outputs.closed) {
+      made = kind == BranchKind::kPreview
+          ? discard_at(
+                place,
+                [&outputs, place = place](const char* name) { return outputs.preview_branch(place, name); })
+          : discard_at(place);
       continue;
     }
     GstElement* handoff = program::NewProgramHandoffSink(outputs.pending_events);
@@ -1050,13 +1122,24 @@ absl::Status MakeArchiveSinks(
   if (made && stitched >= 0) {
     GstPad* pad = gst_ghost_pad_new_no_target(kStitchedPad, GST_PAD_SINK);
     gst_element_add_pad(parent, pad);
-    const size_t at = sinks->Add(Branch{BranchKind::kStitched, static_cast<guint>(stitched), nullptr, nullptr});
-    gst_pad_add_probe(
-        pad,
-        GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
-        AtStitchedPad,
-        new At{sinks, at},
-        FreeAt);
+    if (outputs.closed) {
+      // A closed bin has the pad, because the application links the panorama to it, and no branch behind
+      // it: nothing of the panorama is counted, opened or ended.
+      gst_pad_add_probe(
+          pad,
+          GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
+          AtClosedStitchedPad,
+          nullptr,
+          nullptr);
+    } else {
+      const size_t at = sinks->Add(Branch{BranchKind::kStitched, static_cast<guint>(stitched), nullptr, nullptr});
+      gst_pad_add_probe(
+          pad,
+          GstPadProbeType(GST_PAD_PROBE_TYPE_BUFFER | GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM),
+          AtStitchedPad,
+          new At{sinks, at},
+          FreeAt);
+    }
   }
   if (!made) {
     gst_object_unref(gst_object_ref_sink(parent));

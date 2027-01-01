@@ -58,9 +58,47 @@
 // frame out of its branch's batch, and the element its output reads (program/ProgramHandoffSink.h). Its
 // first picture opens its output on the thread that brings it. A picture that finds the process paused waits
 // there for the resume, with no clock: no output opens while the process is paused. An output that cannot
-// be opened is an error of the element, and the channel has failed: a stand-in then takes the branch's
-// pictures and drops them, so that the branch holds nobody up. Its name has `gpu_preview` in it: the
-// application's bus handlers tell by that that an error is a preview's own and leave the run alone.
+// be opened is an error of the element, and the channel has failed. From then on the channel takes its
+// pictures and its stream's events off the stream at its entry and answers the stream's end itself, so
+// that the branch holds nobody up and the run still ends with its stream. Nothing more is asked of the
+// element an output would have read: an opener that fails on a thread of its own, as the AMD launcher's
+// does, has ended that element, and an ended one refuses every picture and the stream's end
+// (program/ProgramHandoffSink.h). Such a channel keeps the layers it is asked for and reads them back, as
+// one does before its output opens, and a capture of it says at once that the preview has failed. The
+// element's name has `gpu_preview` in it: the application's bus handlers tell by that that an error is a
+// preview's own and leave the run alone.
+//
+// A channel whose output opened fails the same way where its branch fails later. The launcher's output ends
+// the element it reads where its own thread cannot go on (caps it cannot take, a frame without its
+// metadata), with an error of that element's, and that element fails by itself where it is given more
+// events than it keeps for a reader. An error of any child of the element is the channel's failure, said
+// under the request the channel is shown under with the error's own words, and the error goes on to the
+// pipeline as it came. A picture that is past the entry by then is refused by the branch: the entry turns
+// that answer (PreviewChannel.cpp, EntryChain), so that whoever pushed the picture reads that it was taken,
+// and the channel has failed there if the error has not come yet. An end that passed the entry while the
+// output read is the channel's to answer from then on. The output itself is given up when the element goes
+// down and is not asked to finish. Program's channel is not of this kind: an error of its branch is the
+// run's.
+//
+// What a branch past its stream's end answers a picture goes up as it is, and so does what a flush of the
+// stream's answers. But not every flushing answer is the stream's, and the entry tells the two apart. The
+// launcher's output ends the sink it reads where its thread cannot go on (program/VaProgramBridge.cpp,
+// Work). A sink that is ended so answers the picture it was being offered with an error
+// (program/ProgramHandoffSink.cpp, Render), then sends its own pad a flush-start, and only then posts its
+// error (EndProgramHandoff). From that flush-start on, its pad answers every picture as a flushing pad
+// does, though no flush of the stream's has passed the entry and no flush-stop will follow. A second
+// picture that reaches the branch before the error has reached the channel is answered so. Taken for a
+// flush of the stream's, that answer would stop the tee before the channel for every branch and leave the
+// source waiting for a flush's end that never comes, without a word on the bus. So a flushing answer is
+// the stream's in two cases: a flush is under way at the entry, its start having passed there and its stop
+// not; or the element is going down. Any other is the branch's own, and the entry turns it as it turns an
+// error. The first case is kept by the channel and is not the entry's pad's own flag: a flush's stop clears
+// that flag and then waits for the pad's stream lock (gst_pad_send_event_unchecked), which whoever pushed
+// the picture holds until the answer has gone up, so the flag can read clear while the answer of that very
+// flush is still on its way. By the same lock a flush that began while a picture was inside is still under
+// way when that picture's answer comes. The channel tells a flush's two events by the events' own type:
+// GStreamer gives a pad's probes the flush's type for both where a peer pushes them, and for the start alone
+// where they are sent to the pad.
 //
 // Going down, the element lets its output finish only where the sink the output reads from has handed it
 // the stream's end, which the element learns from that sink's own end-of-stream message. The output then
@@ -80,7 +118,9 @@
 //
 // Program's channel is the render sink's branch of the sinks' bin, which makes the element, fills it, and
 // owns the output: the bin opens it with its other outputs, keeps the stream's end back for it and gives
-// it up. The output is lent to the channel while it stands.
+// it up. The output is lent to the channel while it stands. On a launch that only stitches (unit 29b) the
+// render sink's branch is the stitched monitor's channel, `stitched`: made, filled, owned and lent in the
+// same way, and what is said here of Program's channel as the lent one is said of it too.
 //
 // Two things pause an output, and it stays paused while either holds. One is the process's pause, which the
 // desktop asks for before it stops the process (RunPause.h): Stitched's and a camera's channel take it
@@ -92,7 +132,9 @@
 // any other's, and lets it go on when the pipeline plays again. A pipeline on its way down passes through
 // PAUSED as well and pauses nothing: its next step gives the outputs up. An output that opens while
 // something holds is not asked to pause: it has no picture yet, and its clock has not started. One
-// function of the channel asks the output, for both and for every channel.
+// function of the channel asks the output, for both and for every channel. A pause of the process that finds
+// the channel's own output behind its stream's end, with nothing to pause, waits until that output has drawn
+// what it holds: it draws each picture against a deadline of its own, which a stopped process would run out.
 //
 // A seek (RunSeek.h, unit 29) replaces the sources under a pipeline that stays, and every channel stays
 // with it. Before the graph is flushed the output behind each channel begins the seek
@@ -108,7 +150,7 @@
 // and the end of its flush at the channel's entry is the old place's, and the output is not let finish
 // by it when the element goes down. An output that has had the stream's end before the seek cannot begin
 // it, and the seek does not begin (PreviewChannelSeekParty).
-// docs/gpu-backend-one-application-plan.md, units 28 and 29.
+// docs/gpu-backend-one-application-plan.md, units 28, 29 and 29b.
 namespace hm::application::amd {
 
 // What a preview's window draws have done (VaProgramSink::PreviewDrawn).
@@ -199,11 +241,12 @@ struct PreviewChannelParts {
 
 // Stitched's or a camera's channel, whole, with the pad `sink`: named `stitched_gpu_preview_sink` or
 // `source<N>_gpu_preview_sink`. A floating reference, or null where it could not be made: for Program's
-// channel, without an opener or without a count of events.
+// channel or the stitched monitor's, without an opener or without a count of events.
 GstElement* MakePreviewChannel(PreviewChannelParts parts);
 
-// Program's channel: a bin of the channel's class named `name` and nothing in it, for the sinks' bin to
-// fill as it fills a branch. A floating reference, or null for a channel that is not Program's.
+// The render sink's channel, Program's or the stitched monitor's: a bin of the channel's class named `name`
+// and nothing in it, for the sinks' bin to fill as it fills a branch. A floating reference, or null for a
+// channel that is neither.
 GstElement* NewProgramPreviewChannel(const char* name, PreviewChannelParts parts);
 
 // Which channel `element` is; nothing for an element that is no channel of this class.
@@ -243,7 +286,9 @@ struct PreviewChannelCapture {
 };
 // Not found where the channel has no output yet or shows no picture; the output's own words otherwise.
 // Behind a seek the window has nothing of the new place until the channel's output has taken a picture
-// there: a capture that comes before that waits for the picture, for at most `wait`, and then asks.
+// there: a capture that comes before that waits for the picture, for at most `wait`, and then asks. A
+// channel that has failed takes no picture: its capture does not wait, and one that is waiting when the
+// channel's branch fails waits no longer.
 absl::StatusOr<PreviewChannelCapture> CapturePreviewChannel(
     GstElement* channel,
     size_t maximum_bytes,
@@ -297,6 +342,8 @@ absl::StatusOr<bool> SetPreviewChannelWindow(GstElement* channel, uintptr_t wind
 // The process is about to be stopped (`paused`), or goes on: the channel's output is paused behind the
 // picture it has, and no output opens until the resume. True where a pause is made and a resume owed;
 // false for a channel that has gone down. The output's own status where it could not be paused or resumed.
+// An output that had nothing to pause and has been handed its stream's end is let finish before the pause
+// is answered.
 absl::StatusOr<bool> PausePreviewChannel(GstElement* channel, bool paused);
 
 // The process's pause for the output that is lent to Program's channel, which its lender asks in the place
@@ -311,6 +358,13 @@ std::optional<PreviewDraws> PreviewChannelDrawn(GstElement* channel);
 
 // The size the channel's window shows, once its output has opened.
 std::optional<std::pair<int, int>> PreviewChannelSize(GstElement* channel);
+
+// The stitched output the run is on has changed (unit 30c, TurnedOutput.h): a channel that draws the Rink
+// layer gives its output its layers again, so that the layer's mask is asked for the output that plays now
+// (PreviewRinkMasks.h) and the output is handed that mask. Nothing for a channel whose Rink layer is off,
+// and nothing for a camera's. Whoever says it may not wait (the stitcher's worker says it, at the turned
+// output's first frame): the mask is read and handed on, on a thread of GStreamer's own.
+void FollowPreviewChannelOutput(GstElement* channel);
 
 // The watch that takes a launch's looks: a timeout on a main context that stands while a channel owes an
 // answer and is gone when none does. Each turn looks at every channel it was given. An answer that is

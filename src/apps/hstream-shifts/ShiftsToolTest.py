@@ -15,8 +15,10 @@ is held to the same, and to what it says where a step fails after a video has it
 
 `import` and `list` on games made here: a table, one player's times and a detector's document become lists
 under `_hockeymon/shifts/`, the game's inventory names them with the producer `shifts`, the game's root gains
-no file, and each exit status the two commands can give is given. Every game, player and number is made up;
-SOMEBODY stands where a sheet holds a person's name.
+no file, and each exit status the two commands can give is given. A game's id and an archive's name that are
+not UTF-8 are refused before a list is written. What `list` prints is its result: it fails where that cannot
+be written, and it stops, before it prints and while its output waits. Every game, player and number is made
+up; SOMEBODY stands where a sheet holds a person's name.
 
 `video` on games with an archive written by hand and an imported list: a video a player and its sidecar under
 the game's `shifts/`, which the inventory does not list; the game's root gains that directory and no file; a
@@ -217,6 +219,14 @@ def handles(pid, number):
     return False
 
 
+def sleeps(pid):
+    """Whether a process waits in a call that a signal ends, as the kernel tells it."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "S"
+    except OSError:
+        return False
+
+
 def standard_descriptors(pid):
     """What a process's standard input, output and error are open on, as the kernel tells it: None for a closed one."""
     found = []
@@ -311,6 +321,8 @@ def main(tool, maker, baseline, schema):
         import_times(games)
         import_a_document(games)
         lists(games)
+        list_output(games)
+        other_encodings(games)
         import_usage(games)
         import_refusals(games)
         import_edges(games)
@@ -1530,6 +1542,24 @@ def import_times(games):
         f"hstream-shifts import: {absent} is not in the game directory now: the list names it and its start\n")
     document = json.loads(path.read_text())
     assert document["source"]["archive"] == {"name": absent, "route": "stitched", "start_time_ms": 600000}
+    # A file that is no archive of the game is of no run, whatever its name ends in: a reel as Highlights names
+    # one, the third made of Program 7, is not run 3's, whose database stands in the game. No start is assumed
+    # for it, and the person's word is its start.
+    reel = "game-a-highlights-program-7-3.mp4"
+    before = path.read_text()
+    assert imported(archive=reel) == (
+        REFUSED, "", f"hstream-shifts import: the game time at which {reel} begins is not recorded: no completed "
+        "receipt names it and it has no sidecar that states a start; its name is not that of an archive of the game "
+        "game-a, so no run's database is asked. No start is assumed: give it with --archive-start\n"), imported(
+            archive=reel)
+    assert path.read_text() == before
+    assert imported("--archive-start", "0", archive=reel) == (
+        DONE, f"imported 3 shifts of 1 player as imported-seventeen: {path}\nits times were positions in {reel}, "
+        "which begins at 00:00:00.000 of the game (person)\n",
+        f"hstream-shifts import: {reel} is not in the game directory now: the list names it and its start\n")
+    document = json.loads(path.read_text())
+    assert document["clock"] == {"origin_ns": 0, "origin_source": "person"}, document["clock"]
+    assert document["source"]["archive"] == {"name": reel, "start_time_ms": 0}, document["source"]
     # An archive is a file of the game directory, named there or by a path that leads there.
     assert imported(archive=game / ARCHIVE)[0] == DONE
     outside = games.file("elsewhere.mp4", "video")
@@ -1789,6 +1819,215 @@ def lists(games):
     assert result.returncode == MISSING and result.stderr == "hstream-shifts list: --json is not a game directory\n"
 
 
+def list_output(games):
+    """What `list` prints is its result: it ends well when all of it is written, and it stops as every command does.
+
+    A write that fails is the command's failure. A stop is a signal, and under --follow-stdin a line `q` or the
+    end of the input: it is looked for before anything is printed and while the output takes nothing.
+    """
+    game = games.new()
+    shifts = game / "_hockeymon" / "shifts"
+    assert games.run("import", game, "--name", "a", games.table, "--format", "table", "--clock",
+                     "game").returncode == DONE
+    stopped = "hstream-shifts list: stopped before the list was printed to its end\n"
+
+    def not_written(code):
+        return f"hstream-shifts list: cannot write the list to the standard output: {os.strerror(code)}\n"
+
+    def run(*words, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.run([str(games.tool), "list", str(game), *words], env=games.environment(None),
+                              stderr=subprocess.PIPE, timeout=60, **options)
+
+    def start(*words, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.Popen([str(games.tool), "list", str(game), *words], env=games.environment(None),
+                                stderr=subprocess.PIPE, **options)
+
+    def ended(process):
+        """A started command's status and what it said, or a failed expectation where it does not end."""
+        try:
+            status = process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise AssertionError("a list that was asked to stop did not end") from None
+        errors = process.stderr.read().decode()
+        process.stderr.close()
+        return status, errors
+
+    def held(read_end):
+        """What a pipe holds once nobody writes to it any more."""
+        pieces = b""
+        while True:
+            piece = os.read(read_end, 1 << 16)
+            if not piece:
+                break
+            pieces += piece
+        os.close(read_end)
+        return pieces
+
+    whole = run(stdout=subprocess.PIPE)
+    assert whole.returncode == DONE and whole.stderr == b"" and whole.stdout.startswith(b"imported-a: game game-a, ")
+
+    # An output that takes nothing, as a full disk: nothing is printed, which is said, and the command fails.
+    for words in ((), ("--json",)):
+        with open("/dev/full", "wb") as full:
+            result = run(*words, stdout=full)
+        assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.ENOSPC)), (words, result)
+    # A reader that is gone: the tool takes no signal for it, and says what the write said.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    result = run(stdout=write_end)
+    os.close(write_end)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.EPIPE)), result
+
+    # The end of a followed input is a stop, and so is a line `q` on it: both are seen before anything is
+    # printed. A line that is no command, with the input still open, stops nothing.
+    result = run("--follow-stdin", stdout=subprocess.PIPE)
+    assert (result.returncode, result.stdout, result.stderr.decode()) == (STOPPED, b"", stopped), result
+    for line, status, printed, said in ((b"q\n", STOPPED, b"", stopped), (b"quit\r\n", STOPPED, b"", stopped),
+                                        (b"x\nqq\n", DONE, whole.stdout, "")):
+        read_end, write_end = os.pipe()
+        os.write(write_end, line)
+        result = run("--follow-stdin", stdin=read_end, stdout=subprocess.PIPE)
+        os.close(read_end)
+        os.close(write_end)
+        assert (result.returncode, result.stdout, result.stderr.decode()) == (status, printed, said), (line, result)
+
+    # A signal while the output waits: it goes into a pipe that takes no more, and the tool is asleep there
+    # when the signal is sent. The command stops, and the pipe has none of its text.
+    for number in (signal.SIGINT, signal.SIGTERM):
+        read_end, write_end = full_pipe()
+        process = start(stdout=write_end)
+        os.close(write_end)
+        wait_until(lambda: handles(process.pid, number) and sleeps(process.pid), "list to wait for its output")
+        process.send_signal(number)
+        assert ended(process) == (STOPPED, stopped), number
+        assert held(read_end).strip(b"x") == b"", number
+    # A line `q` in that state, where no signal wakes the tool: it looks for a stop while it waits.
+    read_end, write_end = full_pipe()
+    input_read, input_write = os.pipe()
+    process = start("--follow-stdin", stdin=input_read, stdout=write_end)
+    os.close(write_end)
+    os.close(input_read)
+    wait_until(lambda: handles(process.pid, signal.SIGTERM) and sleeps(process.pid), "list to wait for its output")
+    os.write(input_write, b"q\n")
+    assert ended(process) == (STOPPED, stopped)
+    os.close(input_write)
+    assert held(read_end).strip(b"x") == b""
+
+    # A list of more than one piece of output: 128 players and 64 warnings. The tool reads any list that keeps
+    # the format, whoever wrote it.
+    long = json.loads((shifts / "imported-a.json").read_text())
+    long["players"] = [{"side": side, "number": str(number),
+                        "shifts": [{"start_ms": 1000 * number, "end_ms": 1000 * number + 500, "confidence": 1.0,
+                                    "inferred": True}]} for side in ("home", "away") for number in range(64)]
+    long["warnings"] = [f"warning {number} of a long list: " + "w" * 160 for number in range(64)]
+    (shifts / "imported-long.json").write_text(json.dumps(long))
+    named = ("--shifts", "imported-long")
+    expected = (f"imported-long: game game-a, imported from a table, made {long['created_utc']}\n"
+                "an interval is a stay on the ice\n")
+    for side in ("home", "away"):
+        expected += side + "\n" + "".join(f"  {number:<4}1 shift, on ice 00:00:00.500, 1 without a read\n"
+                                          for number in range(64))
+    expected += "".join(f"warning: {warning}\n" for warning in long["warnings"])
+    assert len(expected) > 3 * 4096, len(expected)
+    # Every byte of it is printed, through a pipe and into a file, and as JSON it is one whole document.
+    reference = run(*named, stdout=subprocess.PIPE)
+    assert (reference.returncode, reference.stderr) == (DONE, b"") and reference.stdout.decode() == expected, reference
+    into = games.root / "long-list.txt"
+    with open(into, "wb") as file:
+        assert run(*named, stdout=file).returncode == DONE
+    assert into.read_bytes() == reference.stdout
+    summary = run(*named, "--json", stdout=subprocess.PIPE)
+    assert summary.returncode == DONE and len(summary.stdout) > 3 * 4096, len(summary.stdout)
+    assert len(json.loads(summary.stdout)["players"]) == 128 and summary.stdout.endswith(b"}\n")
+    # A stop in the middle of it. The output is a pipe of one buffer, which the first piece fills: the tool
+    # waits to print the second, a line `q` stops it, and the pipe holds the list's first piece and no more.
+    read_end, write_end = os.pipe()
+    fcntl.fcntl(write_end, fcntl.F_SETPIPE_SZ, 4096)
+    input_read, input_write = os.pipe()
+    process = start(*named, "--follow-stdin", stdin=input_read, stdout=write_end)
+    os.close(write_end)
+    os.close(input_read)
+    wait_until(lambda: fcntl.ioctl(read_end, termios.FIONREAD, bytes(4)) == struct.pack("i", 4096)
+               and sleeps(process.pid), "the list's first piece")
+    os.write(input_write, b"q\n")
+    assert ended(process) == (STOPPED, stopped)
+    os.close(input_write)
+    assert held(read_end) == reference.stdout[:4096]
+    # A reader that reads late hears all of it: the tool waited, and nothing stopped it.
+    read_end, write_end = os.pipe()
+    fcntl.fcntl(write_end, fcntl.F_SETPIPE_SZ, 4096)
+    process = start(*named, stdout=write_end)
+    os.close(write_end)
+    wait_until(lambda: fcntl.ioctl(read_end, termios.FIONREAD, bytes(4)) == struct.pack("i", 4096)
+               and sleeps(process.pid), "the list's first piece")
+    assert held(read_end) == reference.stdout
+    assert ended(process) == (DONE, "")
+
+
+def other_encodings(games):
+    """A game's id and an archive's name are bytes: a directory's name, a word of a command line.
+
+    A list is JSON, and a reader of JSON takes UTF-8 alone. So a list holds such a name only where it is
+    UTF-8; any other is refused by the member it would be, before anything is written, because a list that
+    held it would be a document no command reads.
+    """
+    table = os.fsencode(games.table)
+    base = (b"--name", b"a", table, b"--format", b"table", b"--clock", b"game")
+    archived = (b"--name", b"a", table, b"--format", b"table", b"--clock", b"archive", b"--archive-start", b"10",
+                b"--archive")
+
+    def run(*arguments):
+        """The tool's status, output and errors as bytes: what it says can hold a name that is no text."""
+        result = subprocess.run([os.fsencode(games.tool), *map(os.fsencode, arguments)],
+                                env=games.environment(None), stdin=subprocess.DEVNULL, capture_output=True,
+                                timeout=60)
+        return result.returncode, result.stdout, result.stderr
+
+    def not_utf8(member):
+        return REFUSED, b"", b"hstream-shifts import: " + table + b": " + member + b" must be UTF-8\n"
+
+    game = games.new()
+    # One letter in two encodings: as the one byte of Latin-1, which is no UTF-8, and as the two bytes of UTF-8.
+    latin, utf8 = (os.fsencode(game.parent) + b"/game-" + letter for letter in (b"\xe9", b"\xc3\xa9"))
+    os.mkdir(latin)
+    os.mkdir(utf8)
+    # A directory whose name is not UTF-8: the name cannot be the game's id.
+    refused = run(b"import", latin, *base)
+    assert refused == not_utf8(b"game_id"), refused
+    assert os.listdir(latin) == [], os.listdir(latin)
+    # An id given on the command line, and an archive named there, are held to the same.
+    refused = run(b"import", game, *base, b"--game-id", b"g\xc3")
+    assert refused == not_utf8(b"game_id"), refused
+    refused = run(b"import", game, *archived, b"x\xff.mp4")
+    assert refused == not_utf8(b"source.archive.name"), refused
+    assert sorted(os.listdir(game)) == ["notes.txt"], os.listdir(game)
+    # Such a directory is a game all the same: told an id that is text, the import writes its list, and
+    # `list` reads it.
+    path = latin + b"/_hockeymon/shifts/imported-a.json"
+    written = run(b"import", latin, *base, b"--game-id", b"game-e")
+    assert written == (DONE, b"imported 3 shifts of 2 players as imported-a: " + path + b"\n", b""), written
+    code, out, errors = run(b"list", latin)
+    assert (code, errors) == (DONE, b"") and out.startswith(b"imported-a: game game-e, imported from a table, "), out
+    # The letter in UTF-8 is part of a game's id and of an archive's name like any other, in the list and in
+    # what `list` says of it.
+    name = b"game-\xc3\xa9-program_4k_output-with-audio-3.mp4"
+    code, out, errors = run(b"import", utf8, *archived, name)
+    assert code == DONE and errors == (b"hstream-shifts import: " + name + b" is not in the game directory now: the "
+                                       b"list names it and its start\n"), (code, errors)
+    with open(utf8 + b"/_hockeymon/shifts/imported-a.json", "rb") as file:
+        document = json.loads(file.read())
+    assert document["game_id"] == "game-\u00e9", document["game_id"]
+    assert document["source"]["archive"]["name"] == "game-\u00e9-program_4k_output-with-audio-3.mp4", document
+    code, out, errors = run(b"list", utf8)
+    assert (code, errors) == (DONE, b""), (code, errors)
+    assert out.startswith(b"imported-a: game game-\xc3\xa9, imported from a table, "), out
+    assert b"\nthe archive " + name + b" begins at 00:00:10.000 of the game (person)\n" in out, out
+
+
 def import_usage(games):
     game = games.new()
     usage = f"Usage: hstream-shifts {IMPORT} [--no-wait] [--follow-stdin]\n"
@@ -1931,11 +2170,12 @@ def import_refusals(games):
     result = games.run("import", games.table, games.table, *base)
     assert result.returncode == MISSING and result.stderr == (
         f"hstream-shifts import: {games.table} is not a game directory\n"), result
-    # A file that cannot be read is a failure, and so is a shift directory that is not the game's own.
+    # A file that cannot be read is a failure.
     result = games.run("import", game, game, *base)
     assert result.returncode == FAILED and result.stderr == (
         f"hstream-shifts import: cannot read {game}: Is a directory\n"), result
     assert sorted(os.listdir(game)) == ["notes.txt"], os.listdir(game)
+    # A shift directory that is not the game's own is refused, and nothing is written through it.
     linked = games.new()
     (linked / "_hockeymon").mkdir()
     elsewhere = games.root / "elsewhere"
@@ -2123,7 +2363,7 @@ def waits_and_owners(games):
     out, errors = waiting.communicate(timeout=60)
     assert waiting.returncode == DONE and errors == "" and (shifts / "imported-c.json").exists(), (errors, out)
 
-    # An operation owns the game: the import stops at once with the owner's record and where it is released.
+    # An operation owns the game: the import gives up at once with the owner's record and where it is released.
     # The record outlives a run that died, so it is said how to release it. The owner's token is not said.
     (game / "_hockeymon" / "game-operation.yaml").write_text(
         "schema: 2\ngame_admission: exclusive\nkind: pipeline\nid: made-up-run\ntoken: a-token-nobody-reads\n"

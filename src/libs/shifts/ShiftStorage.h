@@ -81,8 +81,10 @@ class ShiftLock {
   ShiftLock& operator=(const ShiftLock&) = delete;
 
   // Writes a document of the shift directory whole: into a temporary under `work/`, synchronized, renamed
-  // into place, the directory synchronized. Whatever stands in `work/` first is removed: everything there is
-  // written under this lock, so it is what a process that died left.
+  // into place, the directory synchronized. The files and links that stand in `work/` first are removed: a
+  // save writes its temporary there under this lock, so a file there is what a process that died left. A
+  // directory there goes with its files as well (OpenWork); one that holds a directory is nothing a save or
+  // an export made and stays, and where it has a temporary's name it fails that document's save.
   absl::Status Save(const std::string& file_name, std::string_view bytes);
 
   // `work/` of the shift directory, where everything is written before it gets its name: made where it is
@@ -160,9 +162,11 @@ struct RunOriginRequest {
 };
 absl::StatusOr<Origin> FindRunOrigin(const RunOriginRequest& request);
 
-// Game time of the first picture of an archive of the game: a completed receipt that names it; else the
-// origin of the run whose database the archive's name pairs it with; else its own sidecar; else the person's
-// word, in whole milliseconds. NotFound where none of them says: no start is assumed.
+// Game time of the first picture of a file of the game directory, by the file's name: a completed receipt that
+// names it; else, where the name is an archive's of the game (recording::ParsePublishedArchiveName), the origin
+// of the run whose database the name pairs it with; else the file's own sidecar; else the person's word, in
+// whole milliseconds. A file of any other name is of no run by its name, whatever number the name ends in: no
+// database is asked for it. FailedPrecondition where none of them says: no start is assumed.
 struct ArchiveStartRequest {
   std::filesystem::path game;
   std::string game_id;
@@ -172,8 +176,9 @@ struct ArchiveStartRequest {
 absl::StatusOr<Origin> FindArchiveStart(const ArchiveStartRequest& request);
 
 // Whether a detected list is the list of a run in `database`: the run's identifier, its number of samples and
-// its origin, which the list's clock has to begin at to the millisecond. FailedPrecondition says which of the
-// three is another's, with both values.
+// its origin, which the list's clock has to begin at to the millisecond. Where one of the three is another's,
+// FailedPrecondition says which: with both values for the samples and the origin, and with the list's run for
+// the identifier.
 absl::Status CheckRunBinding(
     const ShiftList& list,
     const std::filesystem::path& game,

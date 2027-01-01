@@ -307,7 +307,8 @@ The same tool keeps a game's shift lists. `hstream-shifts import GAME --name
 NAME FILE --format table|times|list --clock game` makes a list from a table of
 shifts, from one player's times or from a detector's document, and
 `hstream-shifts list GAME` prints who has how many shifts and how long on the
-ice. A list holds sides and numbers and no names.
+ice. A list names a player by a side and a number and has no member for a
+person's name.
 
 `hstream-shifts video GAME --player home:17` cuts that player's video from a
 list: the clips of his shifts, copied out of the run's 4K archive into
