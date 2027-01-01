@@ -163,9 +163,11 @@ def main():
             # the launcher's role, which does nothing wrong.
             launcher = (program(programs, "premise-%d" % count[0], answers_of("launcher"), module.ANSWERS["launcher"],
                                 False) if application else None)
+            # A stand-in's pause is short: how long the process stands stopped, and how long it is then watched.
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
                                      str(snapshot), patience=60, launcher=launcher, staged=str(staged),
                                      control=control, held=HELD,
+                                     pace=calibration.Pace(still=0.2, quiet=0.2, settle=0.2, key_quiet=0.3),
                                      finalizer=finalizer(programs, "finalizer-%d" % count[0], unpublished))
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
@@ -236,7 +238,13 @@ def main():
               ("view_width_monitor_kept", "launcher", "frames", 15), ("view_width_monitor_kept", "one", "frames", 22),
               ("view_width_kept_preview", "launcher", "width", "solves"),
               ("view_width_kept_preview", "one", "width", "reframes"),
-              ("view_width_kept_preview", "launcher", "frames", 15), ("view_width_kept_preview", "one", "frames", 22),
+              # The application's launch of it is two seconds long and is paused once under the scoreboard
+              # layout's variable: it says its limit's pairs and some more, and its pause keeps the cropper's
+              # sentence. The launcher's is a quarter of a second, with no pause.
+              ("view_width_kept_preview", "launcher", "limit", 15), ("view_width_kept_preview", "one", "limit", 120),
+              ("view_width_kept_preview", "launcher", "frames", 15), ("view_width_kept_preview", "one", "frames", 127),
+              ("view_width_kept_preview", "launcher", "kept", None),
+              ("view_width_kept_preview", "one", "kept", "Select the four scoreboard corners first."),
               # The width's line stopped inside what it makes, then the same line: the launcher calibrates
               # again, the application plays the request its configurator staged.
               ("view_width_stop", "launcher", "stopped", 130), ("view_width_stop", "one", "stopped", 1),
@@ -402,6 +410,17 @@ def main():
                 ("preview_archives", "view_width_kept_preview", both, ("the archives written",)),
                 ("picture_unfitted", "view_width_kept_preview", both, ("the size of the channel's first picture",)),
                 ("recorded_width_other", "view_width_kept_preview", (True,), ("the width the maps are of",)),
+                # The application's pause of that launch under the scoreboard layout's variable, on a game
+                # without corners: it keeps the cropper's sentence and no picture. A program that keeps
+                # nothing, a picture all the same or another owner's sentence; a pause that fails, that says a
+                # pair, or whose resume is said twice.
+                ("layout_keeps_nothing", "view_width_kept_preview", (True,), ("what the pause kept of a game",)),
+                ("layout_keeps_picture", "view_width_kept_preview", (True,), ("what the pause kept of a game",)),
+                ("layout_other_sentence", "view_width_kept_preview", (True,), ("what the pause kept of a game",)),
+                ("pause_fails", "view_width_kept_preview", (True,), ("the pause failed",)),
+                ("pause_says_pairs", "view_width_kept_preview", (True,),
+                 ("a pair was said while the process was paused",)),
+                ("resume_twice", "view_width_kept_preview", (True,), ("the acknowledgments",)),
                 # The width's line stopped inside what it makes, and the same line again.
                 ("stop_status", "view_width_stop", both, ("stopped inside it", "the status")),
                 ("failed_on_stop", "view_width_stop", both, ("stopped inside it", "a failed record")),

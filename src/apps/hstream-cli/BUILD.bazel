@@ -5744,12 +5744,16 @@ cc_test(
 # again before a board that is drawn. In the launch's own graph: with no four real corners in the game's
 # file the selector's page, left open and answered, in the graph the application keeps and in the one it
 # makes again; with four, each program's own answer. In passes: the page into the sink that discards, into
-# the role's archives alone and under a preview. A case can be named alone.
+# the role's archives alone and under a preview. Since unit 30m's second part the application's launch of a
+# view framed again in the graph it keeps, under Program's preview, has the scoreboard layout's variable and
+# is paused once (the runner that sends the pause is the pause cases', AmdPauseCommandCases.py). A case can
+# be named alone.
 HSTREAM_AMD_VIEW_EDIT_SRCS = [
     "AmdViewEditCases.py",
     "AmdPromptCases.py",
     "AmdCalibrationCases.py",
     "AmdOnePassCalibrationTest.py",
+    "AmdPauseCommandCases.py",
     "AmdProgramLifecycleTest.py",
 ]
 
@@ -5813,6 +5817,7 @@ py_test(
         "AmdCalibrationCases.py",
         "AmdCalibrationStandIn.py",
         "AmdOnePassCalibrationTest.py",
+        "AmdPauseCommandCases.py",
         "AmdProgramLifecycleTest.py",
         "AmdPromptCases.py",
         "AmdPromptStandIn.py",

@@ -649,7 +649,9 @@ def launch_keys(args):
 
 PROMPTED = (PLAYED, "unit 30f: asked of a calibration that has an owner; under outputs and under a manifest "
                     "since the second part of unit 30g, where the calibration is made in passes or its graph is "
-                    "made again, and under a preview alone where the application keeps the graph (unit 30m)")
+                    "made again, and under a preview alone where the application keeps the graph (unit 30m), "
+                    "but on a launch that turns the saved output there, or makes its alignment there where its "
+                    "settings hold four real corners of its scoreboard")
 MANAGED = (PLAYED, "unit 30b: a managed run whose calibration is made in passes before the run that is published; "
                    "with a prompt asked, the second part of unit 30g")
 PREVIEWED = (PLAYED, "unit 30b: a calibration under a preview, where the graph is made again behind it")
@@ -689,7 +691,9 @@ CALIBRATING_VARIABLES = {
                 "output, where its value is an absolute path of a directory, as the window's is, a launch "
                 "paused in a graph the application keeps under a preview among them (unit 30m); refused on one "
                 "that calibrates in a graph the application keeps with an archive on its line or in a managed "
-                "run, and on one that turns the saved output there under a preview (unit 30m)"),
+                "run; on one that, under a preview there, turns the saved output or makes its alignment where "
+                "its settings hold four real corners of its scoreboard; and on Program's line that frames a "
+                "saved view again in the graph it asks for, over four real corners (unit 30m)"),
     "HM_NO_SCOREBOARD": (PLAYED, "the shared selector's and the cropper's own; a board in use: unit 30d"),
     "HSTREAM_UI_BACKEND_SESSION": (NEVER, "another backend's"),
     "HM_UI_INITIAL_LAUNCH": (NEVER, "another backend's"),
