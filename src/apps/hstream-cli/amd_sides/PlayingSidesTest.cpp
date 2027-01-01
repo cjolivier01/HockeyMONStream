@@ -10185,6 +10185,41 @@ void TheViewFramedAgain(const fs::path& games) {
       "Program of saved would find no corners for it at its first picture once its view is framed again (" +
           seen + "); no launch of the one application has played a scoreboard without corners behind a view edit",
       "a view edit before a scoreboard that would find no corners");
+  // Corners the launch's own layer names behind a view edit (unit 30d, CornersTheLaunchNames): they are not
+  // the game's, which the view edit retires, and the board would be drawn at them on the view the launch
+  // leaves. Refused in that unit's wording for a view edit, not as a board without corners.
+  {
+    const fs::path corners = games.parent_path() / "view-corners.yaml";
+    std::ofstream(corners)
+        << "rink: {scoreboard: {perspective_polygon: [[10, 10], [200, 10], [200, 100], [10, 100]]}}\n";
+    refused_for(
+        with(program, {narrower, "--settings-overlay", corners.string()}),
+        "drawing a scoreboard at corners of the output a view edit leaves: the launch's options or overlay name "
+        "them (rink.scoreboard.perspective_polygon); the view framed again retires the corners of saved's own "
+        "file (" +
+            seen + ") and leaves the line's, and nothing holds those to the stitched output the launch makes",
+        "a view edit with corners by the launch's overlay");
+    fs::remove(corners);
+  }
+  // The layout's variable on a launch that frames a view again (unit 30d): refused by name on both lines, in a
+  // sentence of the view edit's own: no launch has played one with the variable. The same two lines without
+  // the variable are opened above. These rows also hold the last value of the start-up's line of a
+  // scoreboard, which is filled by position: without it both launches are opened.
+  {
+    const fs::path frames = games.parent_path() / "view-layout-frames";
+    fs::create_directories(frames);
+    setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+    const std::string frame =
+        "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
+        "launch that frames the saved alignment again";
+    refused_for(with(program, {narrower, undrawn}), frame, "a view edit under the layout's variable");
+    refused_for(
+        with(program, {narrower, "--stitching-calibration-only"}),
+        frame,
+        "a view edit on the panorama's line under the layout's variable");
+    unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+    fs::remove_all(frames);
+  }
   {
     WriteFramedGame(game, "pipeline:\n  ds-playtracker:\n    private-properties: {rink-camera-enable: 1}\n");
     std::ofstream(game / "_hockeymon" / "rink-map.yaml") << "a map\n";

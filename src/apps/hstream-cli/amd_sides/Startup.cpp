@@ -119,8 +119,8 @@
 //    would be calibrated or turned first is refused by the job's name ahead of this question. The picture
 //    a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) is kept on a line
 //    the start-up sees play or calibrate, Program's or the panorama's, where the variable's value is an
-//    absolute path of a directory; any other value, and every launch that turns the saved output
-//    (item 16), are refused by name, and a
+//    absolute path of a directory; any other value, every launch that turns the saved output
+//    (item 16) and every launch that frames a saved alignment again (unit 30g), are refused by name, and a
 //    benchmark's line, a player scan's and a materialization's with the variable are no line. The
 //    directory the readings' timeline is written to is
 //    asked on both lines. The record keeps whether the launch asks at its first picture (StartUpRecord.h),
@@ -1384,7 +1384,8 @@ std::optional<std::string> Playback(
   // A scoreboard (unit 30d, ScoreboardLaunch.h), on both lines: a launch that would end at its first
   // picture behind the claim, the selector's page behind a calibration into archives alone and behind a
   // turn of the saved output under an archive or a preview, the picture a paused run keeps for the layout's
-  // editor on a launch that turns the saved output, and the directory of the readings' timeline. A
+  // editor on a launch that turns the saved output or frames the saved alignment again, and the directory of
+  // the readings' timeline. A
   // launch the start-up sees make its alignment, frame it again (unit 30g) or turn the saved output (unit
   // 30c), is asked without the corners the game has saved: the configurator retires them with the output
   // they were chosen on, and Program then asks for them at its first picture; behind a view framed again
@@ -1396,7 +1397,8 @@ std::optional<std::string> Playback(
       seen->solves || seen->reframes || seen->turns,
       (archives || stitched_job) && !renders,
       seen->turns && (archives || renders || stitched_job),
-      seen->turns};
+      seen->turns,
+      seen->reframes};
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the

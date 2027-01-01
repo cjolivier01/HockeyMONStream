@@ -456,6 +456,18 @@ void TheVariable() {
       "a directory, on a launch that turns the saved output: " +
           Text(amd::LayoutFrameNotKept(directory.string(), true)));
   Expect(amd::LayoutFrameNotKept("frames", true) == no_path, "the value is asked first");
+  // A launch that frames a saved alignment again (unit 30g) is refused it too, in a sentence of its own: no
+  // launch has played a view edit with the variable. A turn is said first.
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), false, true) ==
+          what + " on a launch that frames the saved alignment again",
+      "a directory, on a launch that frames a view again: " +
+          Text(amd::LayoutFrameNotKept(directory.string(), false, true)));
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), true, true) == what + " on a launch that turns the saved output",
+      "a turn is said ahead of a view framed again");
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, false, true), "no variable, on a launch that frames a view again");
+  Expect(amd::LayoutFrameNotKept("frames", false, true) == no_path, "the value is asked first there too");
   // As the variable is set.
   ClearEnvironment();
   Expect(!amd::ReadLayoutFrameVariable(), "not set");
@@ -977,6 +989,20 @@ void TheWholeQuestion() {
   Expect(
       said == frame + " on a launch that turns the saved output",
       "on Program's line at another rotation, which makes its mask: " + Text(said));
+  // A launch that frames a saved alignment again (unit 30g) calibrates and retires the corners, and turns
+  // nothing: refused by name on either line, in the view edit's own sentence. Its board is off here: with a
+  // board that would find no corners the view edit's own question answers first (CalibrationLaunch.h).
+  amd::ScoreboardLine reframed = solves, reframed_panorama = panorama;
+  reframed.reframes = true;
+  reframed_panorama.calibrates = reframed_panorama.retires_corners = reframed_panorama.reframes = true;
+  said = Whole({kHidden}, reframed);
+  Expect(
+      said == frame + " on a launch that frames the saved alignment again",
+      "on Program's line that frames a view again: " + Text(said));
+  said = Whole({kShown}, reframed_panorama);
+  Expect(
+      said == frame + " on a launch that frames the saved alignment again",
+      "on the panorama's line that frames a view again: " + Text(said));
   Set(kVariable, "frames");
   for (const amd::ScoreboardLine& line : {plays, panorama, calibrates}) {
     said = Whole({kShown}, line);
@@ -984,6 +1010,9 @@ void TheWholeQuestion() {
   }
   ClearEnvironment();
   Expect(!Whole({kShown}, turned_panorama), "the panorama alone at another rotation, without the variable");
+  Expect(
+      !Whole({kHidden}, reframed) && !Whole({kShown}, reframed_panorama),
+      "a launch that frames a view again, without the variable");
   Expect(!amd::AsksAtTheFirstPicture(Resolved({kShown}), turned_panorama), "and it has no cropper to ask");
   Set(kVariable, "frames");
   // The first picture's refusal comes before the variable's.
