@@ -331,6 +331,7 @@ def main(tool, maker, baseline, schema, part):
             correction_corners(games, maker)
             roster_corners(games)
             list_corners(games, maker)
+            list_views(games, maker)
             list_checks(games)
             return
         source = written(maker, "h264", root / "source.mp4")
@@ -1975,9 +1976,9 @@ def list_output(games):
     named = ("--shifts", "imported-long")
     expected = (f"imported-long: game game-a, imported from a table, made {long['created_utc']}\n"
                 "an interval is a stay on the ice\n")
+    words = "1 shift, on ice 00:00:00.500, read 0%, 1 without a read, video holds 0: 1 uncertain, 1 to review"
     for side in ("home", "away"):
-        expected += side + "\n" + "".join(f"  {number:<4}1 shift, on ice 00:00:00.500, 1 without a read\n"
-                                          for number in range(64))
+        expected += side + "\n" + "".join(f"  {number:<4}{words}\n" for number in range(64))
     expected += "".join(f"warning: {warning}\n" for warning in long["warnings"])
     assert len(expected) > 3 * 4096, len(expected)
     # Every byte of it is printed, through a pipe and into a file, and as JSON it is one whole document.
@@ -5622,6 +5623,33 @@ def list_corners(games, maker):
         "     2  00:05:30.000  00:00:06.000  0.60  1 read    imported, for review",
         "    c1  00:05:02.000  00:00:04.000  0.20  1 read    shown by paths",
         "    c2  00:05:44.000  00:00:06.000  0.38            shown by presence", "times are game time"], result.stdout
+
+
+def list_views(games, maker):
+    """Each view of `list` prints its result as the default view does: it fails where the text cannot be written,
+    and it stops before it prints. What a view says on the way, of an archive or a video, stands before that."""
+    game = video_game(games, maker)
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    stopped = "hstream-shifts list: stopped before the list was printed to its end"
+    not_written = f"hstream-shifts list: cannot write the list to the standard output: {os.strerror(errno.ENOSPC)}"
+
+    def run(*words, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.run([str(games.tool), "list", str(game), *words], env=games.environment(None),
+                              stderr=subprocess.PIPE, timeout=60, **options)
+
+    for view in (("--player", "home:17"), ("--review", "5"), ("--format", "times", "--player", "home:17"),
+                 ("--format", "chapters", "--player", "home:17")):
+        whole = run(*view, stdout=subprocess.PIPE)
+        assert whole.returncode == DONE and whole.stdout, (view, whole)
+        # An output that takes nothing, as a full disk.
+        with open("/dev/full", "wb") as full:
+            result = run(*view, stdout=full)
+        assert (result.returncode, result.stderr.decode().splitlines()[-1:]) == (FAILED, [not_written]), (view, result)
+        # The end of a followed input is a stop, seen before anything is printed.
+        result = run(*view, "--follow-stdin", stdout=subprocess.PIPE)
+        assert (result.returncode, result.stdout, result.stderr.decode().splitlines()[-1:]) == (
+            STOPPED, b"", [stopped]), (view, result)
 
 
 def list_checks(games):
