@@ -773,12 +773,12 @@ PAUSES = ["pause_quit", "pause_desktop_quit", "pause_sigint", "pause_long", "pau
 def pauses_beside_preview_case(context, name):
     """The archives' pause cases, each line with the render sink beside its archives.
 
-    A sinks' bin with a render sink differs from one without in one setting: none of its branches' sinks
-    waits for a picture at a change of state. The eight pause cases of a run into archives are each played
-    by their own function, as they are written, with a preview into no window beside the archives, which
-    plays the recorded sound to the device that plays nothing. What each holds, it holds here: the
-    acknowledgments, no pair while the run is paused, a run that goes on, no output opened while the run is
-    paused, the status, and every archive whole with as many pictures as pairs were reported.
+    No sink of a sinks' bin waits for a picture at a change of state, with a render sink or without; beside a
+    preview that keeps the source's pace that lets a pause arrive. The eight pause cases of a run into archives
+    are each played by their own function, as they are written, with a preview into no window beside the
+    archives, which plays the recorded sound to the device that plays nothing. What each holds, it holds here:
+    the acknowledgments, no pair while the run is paused, a run that goes on, no output opened while the run
+    is paused, the status, and every archive whole with as many pictures as pairs were reported.
     """
     base = commands()
 

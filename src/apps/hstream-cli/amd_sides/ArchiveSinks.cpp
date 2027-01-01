@@ -691,10 +691,10 @@ class Sinks {
       kept->Cancel();
   }
 
-  // An output could not be opened. The error goes to the bus, once, and that is all. A pipeline's wait
-  // for its sinks fails on an error on its bus, so the application's wait for the first picture ends on
-  // it as its main loop does; the application stops the run, and the bin gives up what is open when it
-  // goes down. Nothing is ended here, and the pictures go on to the branches.
+  // An output could not be opened. The error goes to the bus, once, and that is all. No pipeline of this
+  // bin waits for its sinks (ArchiveSinks.h), so no wait for a first picture stands that the error would
+  // have to end: the application's main loop reads the error on the bus and stops the run, and the bin
+  // gives up what is open when it goes down. Nothing is ended here, and the pictures go on to the branches.
   // `opening` is the opening the failure came from, where it came from one: it is over before the error
   // is posted. A pause of the process waits for an opening under the run's pause's lock, and a posted
   // message runs the application's synchronous handler on this thread (ElementError.h): posted inside the
@@ -1112,16 +1112,11 @@ absl::Status MakeArchiveSinks(
     GstElement* handoff = program::NewProgramHandoffSink(outputs.pending_events);
     // An archive's `sync`, as NVIDIA's file sink takes it: whether the branch keeps the pipeline's clock.
     // The preview's branch never does: its output keeps the run's pace itself.
-    // Beside a render sink no branch's sink waits for a picture at a change of state (ArchiveSinks.h): a
-    // preview that keeps the source's pace holds the graph to that pace, and a pipeline that is asked for
-    // PAUSED would wait at every other branch for a picture that stands behind the preview's.
+    // No branch's sink waits for a picture at a change of state, in any bin (ArchiveSinks.h), as NVIDIA's
+    // file sinks do not: a pipeline that is asked for PAUSED arrives in the call, whatever stands in the
+    // graph before the sink.
     g_object_set(
-        G_OBJECT(handoff),
-        "sync",
-        kind == BranchKind::kProgram && configs[place].sync != 0,
-        "async",
-        preview < 0,
-        nullptr);
+        G_OBJECT(handoff), "sync", kind == BranchKind::kProgram && configs[place].sync != 0, "async", FALSE, nullptr);
     const Made branch = kind == BranchKind::kPreview
         ? MakeBranch(
               parent,
