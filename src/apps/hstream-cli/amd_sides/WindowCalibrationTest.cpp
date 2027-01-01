@@ -892,6 +892,23 @@ void TheScoreboard(const fs::path& settings, const fs::path& layouts) {
   Row(NotOpened({record + "=false"}),
       kUnread + board + "flip_vertical requires a boolean",
       "the game's flip that is no boolean");
+  // Two of the scale's seven keys in one layer: the later of the list is the launch's, as the mapping takes it.
+  std::ofstream(settings) << "rink: {scoreboard: {scoreboard_scale: 1.5}}\n"
+                          << "pipeline: {hmplaycropper: {scoreboard-scale: 0}}\n";
+  Row(NotOpened({record + "=false"}), unscaled, "the game's two scales, the later of them none");
+  std::ofstream(settings) << "rink: {scoreboard: {scoreboard_scale: 0}}\n"
+                          << "pipeline: {hmplaycropper: {scoreboard-scale: 1.5}}\n";
+  Row(NotOpened({record + "=false"}), "nothing", "the game's two scales, the earlier of them none and passed over");
+  // Two of the position's seven in one layer: each is read where it stands as high as the ones before it.
+  std::ofstream(settings) << "rink: {scoreboard: {position: upper-left}}\n"
+                          << "pipeline: {hmplaycropper: {scoreboard-position: middle}}\n";
+  Row(NotOpened({record + "=false"}), unplaced, "the game's two positions, the later of them none");
+  // A key of the board's own in the game's file that does not read, on a line that names nothing of the
+  // board: the reader is asked where the launch's own layer names a key of the board, and not for a layer
+  // under it, whose value the mapping refuses with nothing written.
+  std::ofstream(settings) << "rink: {scoreboard: {scoreboard_scale: 0}}\n";
+  Row(NotOpened({}), "nothing", "the game's own scale that is none, on a line that names nothing of the board");
+  Row(NotOpened({record + "=false"}), unscaled, "and on a line of the board's");
   // A null is the baseline's value, for the scale and for a flip, and the first position.
   std::ofstream(settings) << "rink: {scoreboard: {scoreboard_scale: ~, flip_horizontal: ~, position: ~}}\n";
   Row(NotOpened({record + "=false"}), "nothing", "a game that sets the scale, a flip and the position to null");
@@ -946,7 +963,7 @@ void WhereItIsAsked(const fs::path& settings) {
   // A launch that only turns the saved output (unit 30c) is asked the window's readers too (unit 30n), in a
   // turn's words: the configurator drops the saved mask, the still and the corners of such a launch before
   // it reads the tone, so a tone of the game's own settings that does not read would end it with the game
-  // written. The window's constant is asked of it, and the keys of the window's table are its to name.
+  // written. The keys of the window's table are its to name; the window's constant is not asked of it.
   const auto turning = [&](const std::vector<std::string>& options) {
     return Asked(options, [&](const amd::ProgramLaunch& launch) {
       return amd::CalibratingLaunchNotOpened(launch, program, *configs, /*calibrates=*/false, /*turns_alone=*/true);
@@ -983,6 +1000,21 @@ void WhereItIsAsked(const fs::path& settings) {
   Row(turning({"runtime.gpu_memory_profile=tiny"}),
       turned + "runtime.gpu_memory_profile must be auto, low, or standard (got 'tiny')",
       "a memory profile that is none, turning alone");
+  Row(turning({"stitching.canvas_renderer=cairo"}),
+      turned + "stitching.canvas_renderer must be \"native\" or \"hugin\", not \"cairo\"",
+      "a renderer that is none, turning alone");
+  // The two values the application's parsers refuse, on a launch that only turns: in a turn's words.
+  Row(turning({"pipeline.primary-gie.model-engine-file=/dev/null/x.engine"}),
+      turned +
+          "pipeline.primary-gie.model-engine-file is a path the detector's parser does not resolve "
+          "(/dev/null/x.engine): Could not parse model-engine-file in primary-gie",
+      "an engine's path that does not resolve, turning alone");
+  Row(turning({"pipeline.ds-playtracker.private-properties.telemetry-game-id=g;h"}),
+      turned +
+          "pipeline.ds-playtracker.private-properties.telemetry-game-id: Private plugin property value for "
+          "'telemetry-game-id' must not contain '=' or ';' (the launch records nothing, so the play tracker's parser "
+          "reads the name as it stands)",
+      "a game's name the parser refuses, turning alone");
   Row(turning({"rink.camera.fixed_edge_rotation_angle=1"}),
       "turning the stitched output: the launch's options or overlay name rink.camera.fixed_edge_rotation_angle, and "
       "a launch that turns the saved output of game names only the settings its two tables open "
@@ -995,6 +1027,30 @@ void WhereItIsAsked(const fs::path& settings) {
       !mine(another_method) && !Begins(another_method, turned) &&
           another_method.find("synchroniz") == std::string::npos,
       "another method on a launch that only turns is not this question's: " + another_method);
+  // That the method such a launch resolves reads is asked of it, whichever layer holds it: the configurator
+  // gathers the game's playlists behind the turn's drop. A word that is none of the three in the game's own
+  // settings, and a value that is no word, are refused in a turn's words; a launch that calibrates is asked
+  // by its own question of the method.
+  const std::string method = "stitching.sync_method";
+  std::ofstream(settings) << "stitching: {sync_method: radio}\n";
+  Row(turning({}),
+      turned + method + " must be audio, imu, or auto; got: radio",
+      "a synchronization method in the game's settings that is none, turning alone");
+  Row(opened({}, true),
+      std::string(kUnread) + method + " must be audio, imu, or auto; got: radio",
+      "the same game, calibrating");
+  std::ofstream(settings) << "stitching: {sync_method: [audio, imu]}\n";
+  Row(turning({}), turned + method + " is not set", "a synchronization method that is a list, turning alone");
+  fs::remove(settings, ignored);
+  Row(Asked({}, [](const amd::ProgramLaunch& launch) { return amd::SynchronizationDoesNotRead(launch); }),
+      "nothing",
+      "the baseline's method reads");
+  for (const char* word : {"audio", "imu", "auto"})
+    Row(Asked(
+            {method + "=" + word},
+            [](const amd::ProgramLaunch& launch) { return amd::SynchronizationDoesNotRead(launch); }),
+        "nothing",
+        std::string("the method ") + word + " reads");
   // The two values the application's parsers refuse behind the calibration's writes, through that question.
   Row(opened({"pipeline.primary-gie.model-engine-file=/dev/null/x.engine"}, true),
       std::string(kUnread) +

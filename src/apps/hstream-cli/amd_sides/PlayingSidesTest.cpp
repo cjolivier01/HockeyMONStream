@@ -5812,15 +5812,31 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
               "--options=pipeline.hmaudio.enable=1"}),
         "a turn by the window's line of Stitching Calibration mode");
     // Each is read before the claim as a launch that calibrates has it read: the configurator drops the
-    // saved mask, the still and the corners of a launch that turns before it reads the tone. A tone past
-    // its bounds is the AMD launcher's own resolver's to refuse, of every line and ahead of the tables
-    // (unit 31h's form of words); the window's readers of a turn are held on plain inputs
-    // (amd_window_calibration_test).
+    // saved mask, the still and the corners of a launch that turns before it reads the tone. A tone the AMD
+    // launcher's own resolver of the outputs reads past its bounds is that resolver's to refuse, of every
+    // line and ahead of the tables (unit 31h's form of words). That resolver reads the tone's two native keys
+    // in one order, the stitcher's own over the cropper's own, and holds floats; the window's reader reads
+    // both orders, as doubles, so a tone the resolver takes can reach the reader: below.
     not_taken(
         with({turn, "--options=video_out.tone.exposure=9"}),
         "settings the AMD launcher ends a launch for (Program tone controls exceed their supported range)",
         "correct the setting that sentence names",
         "a turn whose line names a tone past its bounds");
+    // The line's exposure a float's width past its bound is 1.3 to the launcher's resolver and past the bound
+    // to the window's reader: refused on a turn in a turn's words, where the same line without the rotation
+    // plays.
+    refused_for(
+        with({turn, "--options=video_out.tone.exposure=1.30000001"}),
+        "turning the stitched output with a setting that does not read: video_out.tone.exposure must be from 0 "
+        "through 1.3",
+        "a turn whose line names a tone that reaches the window's reader");
+    opened(with({"--options=video_out.tone.exposure=1.30000001"}), "and the same line without the rotation");
+    // A renderer that is none, by the line, in a turn's words.
+    refused_for(
+        with({turn, "--options=stitching.canvas_renderer=cairo"}),
+        "turning the stitched output with a setting that does not read: stitching.canvas_renderer must be "
+        "\"native\" or \"hugin\", not \"cairo\"",
+        "a turn whose line names a renderer that is none");
     // The sound's switch on a launch that only turns is the closed table's, 0 or 1 of the line's own word
     // (unit 31j), as it was before the window's table was such a launch's: the window's constant is not
     // asked of it. A word that is no switch is refused by the closed table's reader. A launch that turns and
@@ -5842,6 +5858,40 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "synchronize the cameras again, which a line that plays does not",
         "a turn whose line names another method");
     Expect(Listing(game) == listed, "each with the game as it was");
+  }
+  // What a launch that only turns is asked of the layers under its line (unit 30n): the configurator reads
+  // them behind the turn's drop of the saved rink mask, the stitched still and the scoreboard's corners.
+  {
+    const fs::path settings = game / "_hockeymon" / "config.yaml";
+    std::string text;
+    {
+      std::ifstream in(settings);
+      text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    const auto stamp = fs::last_write_time(settings);
+    const std::string turn = "--options=stitching.post_stitch_rotate_degrees=1.5";
+    const std::string turned = "turning the stitched output with a setting that does not read: ";
+    // The cropper's own exposure out of bounds under the stitcher's own in bounds, in the game's file. The
+    // launcher's resolver reads the stitcher's own and takes the launch; the window's reader reads both,
+    // because which of the two the application reads is the stitch's precision's. A ten-bit stitch plays
+    // such a game, and the line that plays goes on; on a turn it is refused, as on a line that calibrates.
+    std::ofstream(settings) << text << "pipeline:\n  hmstitcher:\n    properties: {exposure: 0.5}\n"
+                            << "  hmplaycropper:\n    properties: {exposure: 5}\n";
+    refused_for(
+        with({turn}),
+        turned + "pipeline.hmplaycropper.properties.exposure must be from 0 through 1.3",
+        "a turn of a game whose cropper's own tone is out of bounds under the stitcher's own");
+    opened(with({}), "and the same game's line that plays");
+    // A synchronization method that is none, in the game's file, on a line that names none: the configurator
+    // gathers the game's playlists behind the turn's drop and would end there.
+    std::ofstream(settings) << text << "stitching: {sync_method: radio}\n";
+    refused_for(
+        with({turn}),
+        turned + "stitching.sync_method must be audio, imu, or auto; got: radio",
+        "a turn of a game whose own file holds a synchronization method that is none");
+    std::ofstream(settings) << text;
+    fs::last_write_time(settings, stamp);
+    opened(with({turn}), "and the game as it was turns");
   }
   refused_for(
       with({"--options=stitching.post_stitch_rotate_degrees=1.5", "--options=stitching.use_cuda_pano_n=true"}),
@@ -13230,8 +13280,8 @@ void TheExportedJob(const fs::path& games) {
     const std::vector<std::string> toned = job("ENCODE_PROGRAM_4K_FILE", {"--options=video_out.tone.exposure=0"});
     opened(toned, "a job of a game without its rink mask whose line names the tone");
     opened(flagless(toned), "and the same line without the flag: the tone is a key of the window's table");
-    // A tone past its bounds is the AMD launcher's own resolver's to refuse, of every line and ahead of the
-    // tables (unit 31h's form of words): with the flag as without it.
+    // A tone the AMD launcher's own resolver of the outputs reads past its bounds is that resolver's to
+    // refuse, of every line and ahead of the tables (unit 31h's form of words): with the flag as without it.
     const std::vector<std::string> mistoned = job("ENCODE_PROGRAM_4K_FILE", {"--options=video_out.tone.exposure=9"});
     const std::string past_its_bounds =
         "The AMD application does not take settings the AMD launcher ends a launch for (Program tone controls exceed "

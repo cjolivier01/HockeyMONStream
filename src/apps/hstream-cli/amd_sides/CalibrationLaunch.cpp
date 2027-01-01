@@ -1691,13 +1691,15 @@ std::optional<std::string> CalibrationOfALaterPart(
         return std::string("a launch the application refuses once the game is claimed: ") + kReplayNeedsCalibration +
             " (" + name + " would be calibrated first: " + seen.why + ")";
     }
-    // A view framed again is a new stitched output: the commit of its passes retires the corners the game
-    // has saved, and a Program that draws or reads a board then finds none at its first picture, whatever
-    // the game's file held: the commit sets the game's corners to null, the four zeros that switch a board
-    // off among them (hm::stitching::reframe_stitching). Unit 30d plays a board without corners behind a new
+    // A view framed again is a new stitched output: its commit retires the corners the game has saved, in
+    // the game's file (it sets them to null, the four zeros that switch a board off among them:
+    // hm::stitching::reframe_stitching). WHERE THE VIEW IS FRAMED IN PASSES the graph that plays is configured
+    // behind that commit, and a Program that draws or reads a board finds none at its first picture, whatever
+    // the game's file held. Unit 30d plays a board without corners behind a new
     // alignment, into the sink that discards: the selector's page, the four zeros saved, and the run that
     // asks nobody. Behind a view edit unit 30n plays the selector's page, by the desktop's main window's line
-    // of a saved request: such a launch goes on to the scoreboard's own question, which asks it as a launch
+    // of a saved request, which is framed in passes: such a launch goes on to the scoreboard's own question,
+    // which asks it as a launch
     // that retires its corners. A launch with nobody to ask, prompts disabled or a detached run, was played
     // behind a new alignment alone: behind a view edit it stays refused by name. Asked with that unit's
     // reading of the launch without its corners (ScoreboardLaunch.h); settings a resolver refuses are that
@@ -1725,7 +1727,10 @@ std::optional<std::string> CalibrationOfALaterPart(
     // or reads the board at them on the new view, and where they lie outside it the launch ends at its first
     // picture, its view edit committed (a launch of each has shown it, by a kept graph and by a graph made
     // again: no page). Refused by name. In passes of their own the graph that plays is configured from the
-    // layers read again, behind the commit that retired the corners, and asks.
+    // layers read again, behind the commit that retired the corners, and asks. Where the launch resolves no
+    // four real points (a null, nothing, or the four zeros, whichever layer) the cropper of the launch's own
+    // graph is handed none and asks at its first picture, in the graph the application keeps as in the one it
+    // makes again: the view edit's cases play both.
     if (seen.reframes && !line.calibration_only) {
       const auto use = ReadScoreboardUseWithoutCorners(launch);
       if (use.ok() && !use->camera && use->unselected) {

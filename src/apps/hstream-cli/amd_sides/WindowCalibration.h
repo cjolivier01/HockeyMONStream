@@ -42,10 +42,13 @@
 // stitch reads, is in bounds. The window writes the canonical keys, which stand above both.
 // One exception to the two groups is left. On a line that names another reference than the game's
 // (`--stitch-frame-time`), the configurator publishes the game as pending where it reconciles the reference,
-// before it completes the configuration: there a value of the first group that a layer under the line's
-// gives and that does not read ends the launch behind that write. Of the first group this table reads what
-// the line names, and the detector's tiling with the batch's size a layer names; such a line is written by
-// hand.
+// before it completes the configuration: there a value that the completion reads first (the label, the
+// memory profile, the detector's tiling, the rink framing, the play tracker's file), given by a layer under
+// the line's and not reading, ends the launch behind that write. What the canonical mapping reads does not:
+// the application applies the mapping once ahead of that reconciliation (PipelineApp.cpp,
+// Configurator::apply_supported_baseline_mappings), where a value that does not read ends the launch with
+// nothing written. Of the first group this table reads what the line names, and the detector's tiling with
+// the batch's size a layer names; such a line is written by hand.
 //
 // The tone is no setting of a calibration: the stitcher captures the frame a rink mask keeps before the
 // tone, and converts the mask's own picture from the untoned canvas (stitcher.cpp, GenerateOutput).
@@ -592,6 +595,16 @@ inline constexpr hm::stitching::SynchronizationMethod kSynchronizedBy[] = {
 //     the one the launch resolves without its word (the game's, else the account's, else the baseline's).
 std::optional<std::string> SynchronizationNotOpened(const ProgramLaunch& launch, bool forced);
 
+// Why the synchronization method a launch resolves does not read, whichever layer holds it, as the words of
+// a refusal; nothing where it is one of the three words. The stitching library's own reading where it
+// gathers a game's playlists (hm::stitching::GatherCalibrationPlaylists): a value that is no scalar is not
+// set, and a word is one of `audio`, `imu` and `auto`. Asked of a launch that only turns the saved output:
+// the configurator gathers the playlists behind the turn's drop of the saved rink mask, the stitched still
+// and the scoreboard's corners, and a word that is none of the three ends the launch there with the three
+// gone. Whether a method the line names is the one the game's cameras were synchronized by is not asked
+// here: that is the rule of a line that plays.
+std::optional<std::string> SynchronizationDoesNotRead(const ProgramLaunch& launch);
+
 // Why a launch the start-up sees calibrate is not opened for the precision of its stitch, as the words of a
 // refusal; nothing where it is.
 //
@@ -660,9 +673,11 @@ std::optional<std::string> RendererNotOpened(const ProgramLaunch& launch);
 // calibrates, in the words of a turn ("turning the stitched output with a setting that does not read:
 // ..."). That is a reason for the readers and none for the constant, which is not asked of it: the sound's
 // switch on a launch that only turns stays the closed table's, 0 or 1 of the line's own word, as it was
-// before the window's table was such a launch's. The method and the precision are not asked here either:
-// such a launch keeps its calibration, and what its line names of the two is the question of a line that
-// plays (WindowLine.h, WindowLineNotPlayed), which the start-up asks behind this one.
+// before the window's table was such a launch's. The renderer's question is asked of it in the same words.
+// Of the method and the precision, such a launch keeps its calibration, and what its line names of the two
+// is the question of a line that plays (WindowLine.h, WindowLineNotPlayed), which the start-up asks behind
+// this one; that the method the launch resolves reads, whichever layer holds it, is asked here
+// (SynchronizationDoesNotRead), because the configurator reads it behind the drop.
 std::optional<std::string> WindowCalibrationNotOpened(
     const ProgramLaunch& launch,
     bool program,

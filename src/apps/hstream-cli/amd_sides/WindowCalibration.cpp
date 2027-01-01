@@ -448,9 +448,10 @@ std::optional<std::string> WindowSettingDoesNotRead(
       }
     }
     // The scoreboard's settings, where Program's line names one: as the configurator's mapping reads them
-    // (ScoreboardSettingsDoNotRead). The mapping is among the first things the configurator completes a
-    // configuration with, ahead of what it writes of a calibration, so a value a layer under the line's gives
-    // ends the launch with nothing of its game written, but on a line that names another reference.
+    // (ScoreboardSettingsDoNotRead). The application applies the mapping ahead of everything it writes of a
+    // calibration, a line's other reference included (PipelineApp.cpp,
+    // Configurator::apply_supported_baseline_mappings), so a value a layer under the line's gives ends the
+    // launch with nothing of its game written.
     const auto& ranks = launch.configuration.ranks;
     if (program && std::any_of(ranks.begin(), ranks.end(), [](const auto& named) {
           return named.second >= kLaunchRank && named.first.rfind(kScoreboard, 0) == 0;
@@ -591,6 +592,20 @@ std::optional<std::string> SynchronizationNotOpened(const ProgramLaunch& launch,
   return std::nullopt;
 }
 
+std::optional<std::string> SynchronizationDoesNotRead(const ProgramLaunch& launch) {
+  try {
+    const auto method = get_node(launch.Restored().values, kSynchronizationMethod);
+    if (!method || !method->IsScalar())
+      return Unread(std::string(kSynchronizationMethod) + " is not set");
+    const auto parsed = hm::stitching::parse_synchronization_method(method->as<std::string>());
+    if (!parsed.ok())
+      return Unread(std::string(parsed.status().message()));
+  } catch (const std::exception& error) {
+    return Unread(std::string("Invalid ") + kSynchronizationMethod + ": " + error.what());
+  }
+  return std::nullopt;
+}
+
 std::optional<std::string> PrecisionNotOpened(const ProgramLaunch& launch, bool stitched_archive) {
   if (!stitched_archive)
     return std::nullopt;
@@ -673,8 +688,13 @@ std::optional<std::string> WindowCalibrationNotOpened(
   if (const auto profile = MemoryProfileNotOpened(launch))
     return AsATurns(profile, turns);
   // A launch that only turns the saved output keeps its calibration: the method and the precision its line
-  // names are asked by the rule of a line that plays (WindowLine.h, WindowLineNotPlayed), behind this.
-  if (!turns) {
+  // names are asked by the rule of a line that plays (WindowLine.h, WindowLineNotPlayed), behind this. That
+  // the method it resolves reads is asked here, whichever layer holds it: the configurator gathers the game's
+  // playlists behind the turn's drop, and a word that is no method ends the launch there.
+  if (turns) {
+    if (const auto method = SynchronizationDoesNotRead(launch))
+      return AsATurns(method, turns);
+  } else {
     if (const auto method = SynchronizationNotOpened(launch, forced))
       return method;
     if (const auto precision = PrecisionNotOpened(launch, stitched_archive))
