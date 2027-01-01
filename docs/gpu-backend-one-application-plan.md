@@ -21182,9 +21182,10 @@ written for, as "The check" tells.
   of the process's pause, which the side's stop made before this unit, and
   not this unit's line; with the layout's frame asked for it meets the line
   as a stop behind the key does, and no launch showed it.
-- *A kept graph that writes or shows.* The start-up refuses it, so no launch
-  plays a kept graph into an archive or under a preview, and none was
-  played.
+- *A kept graph that writes or shows.* When this unit was built the start-up
+  refused it, so no launch of this unit played a kept graph into an archive
+  or under a preview.
+  [Unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps) plays it.
 - *More than one output behind a kept graph's stitcher*, and a kept graph
   whose stitcher hands on a picture of its own between two batches: the
   count's rules for them are unit 30a's rows, with a stand-in.
@@ -33583,19 +33584,19 @@ keeps no mute across a graph it makes again on NVIDIA either.
   first open build whose selected channel owes nothing, and every line the
   start-up opens or refuses under outputs, under the monitor and in a
   managed run; `amd_calibration_launch_test` the table, the question of a
-  kept graph (an output or none, a calibration in its own graph, in passes
-  or none, the line's and the settings' pace, start and reference, and a
-  claim's reference against the layers' with the application's own
-  configurator loaded beside it), what a saved claim binds at that
-  reference, the replay's sentence and the statements;
+  kept graph as this unit had it (an output or none, a calibration in its
+  own graph, in passes or none, the line's and the settings' pace, start and
+  reference, and a claim's reference against the layers' with the
+  application's own configurator loaded beside it), what a saved claim binds
+  at that reference, the replay's sentence and the statements;
   `amd_rink_framing_launch_test` framing over a new alignment;
   `one_application_launch_test` the two built programs.
 - *The twin.* `amd_calibration_case_test` plays the cases against a stand-in
   that answers as each program does, and against the same stand-in doing one
   thing wrong: a retired graph that writes or shows, an archive that is
   missing or short, a channel that never draws, a Rink layer that loads no
-  mask, a replay or a framed camera that is opened, a kept graph that the
-  application plays or the launcher refuses.
+  mask, a replay or a framed camera that is opened and, as the cases were
+  then, a kept graph that the application plays or the launcher refuses.
 - *On the RX 9060 XT.* The seven new cases of `AmdCalibrationCases.py` by the
   one application, each once, and by the launcher as the control, each once
   but `framed_refused`, which is the application's alone. The clip test's
@@ -34272,8 +34273,9 @@ the launch's own graph then plays a calibrated game. On a launch whose mask
 is of the first frame the launch calibrates in the graph it asks for, which
 is [unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)'s: the
 application makes that graph again, with the first one's outputs closed, or
-keeps it, and an output on a kept graph is refused by name; no case plays a
-turn in that graph. A player scan of a turned output: the start-up refuses
+keeps it, where an output was refused by name until
+[unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps); no case plays
+a turn in that graph. A player scan of a turned output: the start-up refuses
 it in [unit 31f](#unit-31f-the-player-scan)'s sentence, whichever layer
 names the rotation, and asks a scan's line for its rotation ahead of what it
 sees of the calibration (`scan::ScanOfATurnedOutput`), so that a scan at a
