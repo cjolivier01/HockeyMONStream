@@ -192,6 +192,9 @@ CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", 
 # How many pairs a launch has reported, after its preview's first picture where it shows one, when it is told
 # to stop.
 STOPPED_AFTER = 30
+# What the play tracker's database says of a complete run its operator stopped: that the stream ended, or that
+# the run was stopped on purpose. A case says which it found.
+STOPPED = ("end-of-stream", "intentional-stop")
 
 # What each program says where the answer is one program's own.
 #   precision, kept
@@ -889,14 +892,14 @@ def published(line, play, frames, what):
     """What the last launch's managed run published, and nothing else in the game's directory: for a Play
     without an export the play tracker's database alone; with one, each archive of the line with a picture for
     each pair the run said, the database under the archives' number, and the scoreboard's timeline where the
-    program keeps one. The database holds one run, complete, with a sample for each pair the run said.
-    Returns what was published."""
+    program keeps one. The database holds one run, complete, with a sample for each pair the run said; how it
+    says the run ended, which the window's `q` ended, is returned with it. Returns what was published."""
     case = line.case
     if not play.archives:
         name = case.published_telemetry(line.managed_run, what)
-        return dict(database=dict(name=name, **case.recorded(case.game / name, what, line.run, frames)))
+        return dict(database=dict(name=name, **case.recorded(case.game / name, what, line.run, frames, STOPPED)))
     archives = case.published_run(line.managed_run, what, frames, ",".join(window.sinks(play)))
-    database = case.published_database(line.managed_run, what, line.run, frames)
+    database = case.published_database(line.managed_run, what, line.run, frames, STOPPED)
     return dict(archives=archives, database=database, timeline=published_timeline(line, what))
 
 

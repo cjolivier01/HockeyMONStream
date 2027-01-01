@@ -392,7 +392,9 @@ def program(words):
         if word == "-g":
             game = words.pop(0)
         elif word.startswith("--start-time="):
-            start = Decimal(word.split("=", 1)[1])
+            # Seconds, or the desktop's hours, minutes and seconds.
+            parts = word.split("=", 1)[1].split(":")
+            start = sum(Decimal(part) * 60 ** index for index, part in enumerate(reversed(parts)))
         elif word.startswith("-t="):
             limit = Fraction(word.split("=", 1)[1])
         elif word.startswith("--enable-sinks="):
@@ -406,8 +408,10 @@ def program(words):
         elif word == "--stitching-calibration-only":
             stage = True
         elif word.startswith("--options="):
-            key, value = word[len("--options="):].split("=", 1)
-            options[key] = value
+            # One setting, or the desktop's group of several.
+            for item in word[len("--options="):].split(","):
+                key, value = item.split("=", 1)
+                options[key] = value
         elif word != "--enable-sources=URI-MULTIPLE":
             print("no line the stand-in plays: " + word, file=sys.stderr)
             return 78
@@ -420,6 +424,14 @@ def program(words):
     state = root / "_hockeymon"
     claim = state / "game-operation.yaml"
     manifest = os.environ.get("HSTREAM_JOB_MANIFEST")
+    # A line that names no rotation has the one the game's settings name, as the desktop's Save Preset writes
+    # one: a desktop's job resolves its rotation from the saved settings.
+    named_in_settings = re.search(r"^  post_stitch_rotate_degrees: *(\S+)", (state / "config.yaml").read_text(), re.M) \
+        if (state / "config.yaml").is_file() else None
+    if rotation == 0 and named_in_settings and named_in_settings.group(1) not in ("~", "null"):
+        rotation = Decimal(named_in_settings.group(1))
+    # The settings the desktop's main window names on every line it writes, by which a recipe is the desktop's.
+    desktops = "stitching.canvas_renderer" in options and "video_out.tone.exposure" in options
 
     def refused(words_of_it, status):
         """A launch that is turned down before its game is opened: one line, a status, and nothing touched,
@@ -464,6 +476,11 @@ def program(words):
         elif fault == "refuses_the_mask_job" and calibration_state(state / "config.yaml").get(
                 "rink_mask_status") == "pending":
             what = "an encode job of a game that would be calibrated first: %s (no saved rink mask)" % game
+        elif fault == "refuses_the_desktops_recipe" and desktops:
+            # As before a job's line was opened the window's table: a job that makes its mask, or turns the
+            # saved output, is refused for the first setting of the window's that its line names.
+            what = ("calibrating: the launch's options or overlay name stitching.canvas_renderer, and a launch "
+                    "that calibrates %s names only the settings its table opens (kOpenCalibrationSettings)" % game)
         if what:
             return refused(REFUSED_AT_THE_START % ("starting a launch" if fault == "refusal_other_words" else what), 78)
     if not manifest or (stage and not stitched_job and fault != "launcher_plays_the_panorama"):

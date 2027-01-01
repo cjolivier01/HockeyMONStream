@@ -5493,9 +5493,13 @@ HSTREAM_AMD_JOB_SRCS = [
     "AmdJobCases.py",
     "AmdProgramLifecycleTest.py",
     "amd_sides/ArchivePairs.py",
+    # The list of the desktop's main window's words: its builder makes the recipe the window saves for a job
+    # (unit 30n: the desktop's own job of a game short of its rink mask, and at a turn).
+    "amd_sides/WindowLine.py",
 ]
 
 HSTREAM_AMD_JOB_TOOLS = [
+    "//configs:baseline.yaml",
     "//src/apps/hstream-finalize:hstream-finalize",
     "//src/apps/hstream-job:hstream-job",
     "//src/libs/media:clip_probe",

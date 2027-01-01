@@ -769,6 +769,11 @@ class Play:
         # path of the compiled detector, which the window writes together.
         self.player_boxes = None
         self.detector = None
+        # THE LINE THE WINDOW EXPORTS AS A JOB (unit 30n): pipelineArguments(true, true), a line that stands
+        # alone. It has no window, no pace, no owner and no rotation's word, its sinks are the archives the
+        # window has on (the baseline's export routes where it has none), a line into the stitched archive
+        # alone is the panorama's, and it names no switch of the job's recording (JOB_STATEMENTS).
+        self.job = False
         # A CALIBRATION THE WINDOW HAS STILL TO MAKE (unit 30i). The window plans it before it launches: it
         # makes the calibration's owner, publishes the game pending under it from the plan's stage and cleans
         # for that owner in its own process; the line then names the owner by a word and a variable. `pending`
@@ -828,6 +833,10 @@ def side_of(document):
 
 def sinks(play):
     """HStreamWindow::enabledSinkNames for a launch, then what pipelineArguments makes of it."""
+    if play.job:
+        # A job's sinks are the archives the window has on, whatever its mode.
+        assert play.archives, "a job's state names its archives: the baseline's export routes where the window has none"
+        return [sink for sink in ARCHIVES if sink in play.archives]
     named = [sink for sink in ARCHIVES if sink in play.archives
              and (not play.calibration_mode or sink == "ENCODE_STITCHED_FILE")]
     if play.render and "RENDER" not in named:
@@ -845,6 +854,13 @@ def words(play, baseline):
     """The words of the window's line for `play`, in the window's order, with every control at the value the
     `baseline` document gives it: the window loads its controls from the launch's settings, so an untouched
     control names what the launch resolves without it."""
+    if play.job:
+        # A job's line stands alone: what a running launch alone has is not the job's, and a job into the
+        # stitched archive alone is the panorama's line.
+        assert not (play.render or play.embedded or play.realtime or play.owner or play.forced or play.pending), (
+            "a job's line has no window, no pace, no owner and no pending calibration")
+        assert play.calibration_mode == (sinks(play) == ["ENCODE_STITCHED_FILE"]) or play.calibration_mode, (
+            "a job into the stitched archive alone is the panorama's line")
     args = ["--output-label=" + play.label, "-g", play.game, "--enable-sources=URI-MULTIPLE"]
     if play.render and play.realtime:
         args.append("--render-realtime")
@@ -876,8 +892,9 @@ def words(play, baseline):
         args.append("--ui-preview-active=" + (first if play.render else "none"))
     precision = play.precision or text(setting(baseline, "pipeline.hmstitcher.properties.high-bit-depth"))
     args.append("--options=pipeline.hmstitcher.properties.high-bit-depth=" + precision)
-    if play.rotation is not None:
-        # QString::arg of a double writes it as `%g` does.
+    if play.rotation is not None and not play.job:
+        # QString::arg of a double writes it as `%g` does. A job's line has no such word: an exported job
+        # resolves its rotation from the saved settings.
         args.append("--options=stitching.post_stitch_rotate_degrees=%g" % play.rotation)
     for key in ("stitching.canvas_renderer", "stitching.blend_mode"):
         args.append("--options=%s=%s" % (key, text(setting(baseline, key))))
@@ -921,7 +938,8 @@ def words(play, baseline):
             private = "--options=pipeline.ds-playtracker.private-properties."
             args.append(private + "telemetry-db-dir=" + str(play.telemetry_directory))
             args.append(private + "telemetry-game-id=" + play.game)
-    args.append("--options=hstream_ui.job.capture_telemetry=" + text(play.capture_telemetry()))
+    if not play.job:
+        args.append("--options=hstream_ui.job.capture_telemetry=" + text(play.capture_telemetry()))
     if not play.calibration_mode:
         board = "--options=rink.scoreboard."
         # The board's placement, each control where it is not the saved value (GOVERNING).
@@ -935,10 +953,14 @@ def words(play, baseline):
                 setting(baseline, "rink.scoreboard.position") or "upper-left"):
             args.append(board + "position=" + play.scoreboard_position)
         display = play.display or setting(baseline, "rink.scoreboard.display")
-        if display != setting(baseline, "rink.scoreboard.display"):
+        # A job that draws the generated graphic names the display, the layout and both sides whatever is
+        # saved: it can run on a host with other defaults.
+        graphic = play.job and display in ("generated", "both")
+        if graphic or display != setting(baseline, "rink.scoreboard.display"):
             args.append(board + "display=" + display)
         saved_layout = setting(baseline, "rink.scoreboard.readings.layout") or ""
-        if play.layout is not None and play.layout != saved_layout:
+        assert not graphic or play.layout, "a job that draws the graphic names the layout it resolves"
+        if graphic or (play.layout is not None and play.layout != saved_layout):
             # An absolute path goes as a local URI, whole, with the two characters an option's value cannot hold.
             encoded = play.layout
             if encoded.startswith("/"):
@@ -960,11 +982,55 @@ def words(play, baseline):
             for side in ("home", "away"):
                 saved_side = setting(baseline, "rink.scoreboard.teams." + side)
                 chosen = dict(saved_side, **play.teams.get(side, {}))
-                if chosen != saved_side:
+                if play.job or chosen != saved_side:
                     args += [board + "teams.%s.%s=%s" % (side, field, chosen[field])
                              for field in ("name", "color", "icon")]
     args.append("--options=pipeline.hmaudio.enable=1")
     return args
+
+
+# THE RECIPE THE WINDOW SAVES FOR A JOB (HStreamWindow::applySavedControlConfig, `hstream_ui.job.arguments`):
+# the words of pipelineArguments(true, true) less four, as these statements of the window leave them out: the
+# game and the structural file, each with its letter, the sources' word, and the session's memory profile.
+RECIPE_STATEMENTS = [
+    "const QStringList standalone_arguments = pipelineArguments(true, true, &telemetry_error, validate_telemetry);",
+    'if (argument == "-g" || argument == "-c") {',
+    'if (argument == "--enable-sources=URI-MULTIPLE")',
+    'if (argument.startsWith("--options=runtime.gpu_memory_profile="))',
+    'config["hstream_ui"]["job"]["arguments"] = job_arguments;',
+]
+# What a line that stands alone and is exported leaves out or writes otherwise, as the window's statements say:
+# no window and no picture, no pace, no forced calibration and no owner, the panorama's line for the stitched
+# archive alone, no rotation's word, and no switch of the job's recording. (Each is a statement of GOVERNING or
+# DECIDED_BY too, where a word stands under it.)
+JOB_STATEMENTS = [
+    "const bool render_video = !job_export && (!render_video_toggle_ || render_video_toggle_->isChecked());",
+    "const bool embed_render_window = !standalone &&",
+    "if (!standalone && render_video && realtime_playback_toggle_ && realtime_playback_toggle_->isChecked())",
+    "if (!standalone && active_force_reconfigure_)",
+    "if (!standalone && !active_calibration_invalidation_id_.isEmpty())",
+    "isCalibrationRun() || (job_export && enabledSinkNames(true) == QStringList{\"ENCODE_STITCHED_FILE\"});",
+    "if (calibration_only || (!standalone && calibration_pending_)) {",
+    "if (!job_export && stitch_rotation.has_value()) {",
+    "if (!job_export) {",
+]
+
+
+def recipe(play, baseline):
+    """The recipe the window saves for the job of `play`, a state whose `job` is set: the job's words less the
+    four the window leaves out of a recipe."""
+    assert play.job, "a recipe is a job's"
+    words_of_the_job, kept, index = words(play, baseline), [], 0
+    while index < len(words_of_the_job):
+        word = words_of_the_job[index]
+        index += 1
+        if word in ("-g", "-c"):
+            index += 1
+            continue
+        if word == "--enable-sources=URI-MULTIPLE" or word.startswith("--options=runtime.gpu_memory_profile="):
+            continue
+        kept.append(word)
+    return kept
 
 
 def started_words(play, run_directory):
