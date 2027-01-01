@@ -442,12 +442,22 @@ class PlexLinksTest(unittest.TestCase):
             'game/shifts/game-shifts-home-17-archive-v1.mp4',
             'game/shifts/game-sheet-shifts-3-v1.csv',
             'game/shifts/game-sheet-shifts-3-v2.csv',
+            'game/shifts/game-sheet-imported-scoresheet-v1.csv',
+            'game/shifts/game-sheet-shifts--trial-8-v1.csv',
             'game/shifts/game-shifts-home-17-program_4k-3-stills-v1.png',
             'game/shifts/game-shifts-home-17-program_4k-3-stills-v2.png',
             'a-tracking_output/shifts/a-tracking_output-shifts-home-17-program_4k-3-v1.mp4',
             'a-tracking_output/shifts/a-tracking_output-shifts-home-17-program_4k-3-v2.mp4',
             'b_telemetry-1/shifts/b_telemetry-1-shifts-home-17-program_4k-3-v1.mp4',
             'b_telemetry-1/shifts/b_telemetry-1-shifts-home-17-program_4k-3-v2.mp4',
+            # A sheet as `hstream-shifts sheet` names one, GAME-sheet-LIST-vK.csv, in those games and in one
+            # whose name is the first word of a telemetry table's, with the dash a label begins with.
+            'a-tracking_output/shifts/a-tracking_output-sheet-shifts-3-v1.csv',
+            'a-tracking_output/shifts/a-tracking_output-sheet-shifts-3-v2.csv',
+            'b_telemetry-1/shifts/b_telemetry-1-sheet-shifts-3-v1.csv',
+            'b_telemetry-1/shifts/b_telemetry-1-sheet-shifts-3-v2.csv',
+            'tracking-/shifts/tracking--sheet-shifts-3-v1.csv',
+            'tracking-/shifts/tracking--sheet-shifts-3-v2.csv',
         )]
         for name in kept:
             for pattern in (VIDEO_RE, TELEMETRY_RE, CONFIG_BASE_RE, CONFIG_EVENT_RE, MASK_RE):
