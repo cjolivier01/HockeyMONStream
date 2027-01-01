@@ -729,9 +729,11 @@ line, and either is refused where it is not UTF-8: `game_id must be UTF-8`,
 `source.archive.name must be UTF-8`, by the names of the list's members they
 would be. No command reads a list that holds a text in another encoding.
 
-Not checked: whether a number is on a roster, since a game has no roster
-document yet; and whether two intervals of one player overlap. They are kept
-as they are, and `list` counts the time they share once.
+Not checked: whether a number is on the game's roster, and whether two
+intervals of one player overlap. Both are kept as they are. `list` names a
+player with a shift who is not on the roster among its checks, where the
+roster lists his side's players ("Look at a list"), and counts the time two
+intervals share once.
 
 ### Look at a list
 
