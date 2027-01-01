@@ -2908,19 +2908,18 @@ decides (`amd_sides/WindowLine.*`,
 The method is open where it is the method the launch resolves without the
 line's own word. The precision is open where its mode is the mode the launch
 resolves without the line's word, which is what the window's own Play names.
-Where the operator moved the box, ten bits is open where nothing compares it
-(the panorama alone, a mask of the first frame, a game that names no kept
-frame) or the frame the game's rink mask keeps is of ten bits. Refused by
-name before the game is claimed: another method (`synchronizing the cameras
-again: ...`), for which the configurator can drop a game's saved camera
-roles and offsets and synchronize its cameras again; eight bits by the
-line's own word, forced or the cameras' own, on every line (`stitching at
-eight bits by the launch's own word: ...`), because no launch of the one
-application has stitched at eight bits; and ten bits over a frame kept at
-eight (`making the rink mask again at another precision: ...`), for which
-the configurator makes the rink mask again. Eight bits with the stitched
-archive on the line are refused in the sinks' words. Eight bits that a
-game's own settings give is asked nothing by this question.
+Where the operator moved the box, the precision the line gives is open where
+nothing compares it (the panorama alone, a mask of the first frame, a game
+that names no kept frame) or the frame the game's rink mask keeps is of that
+precision, eight bits as ten. Refused by name before the game is claimed:
+another method (`synchronizing the cameras again: ...`), for which the
+configurator can drop a game's saved camera roles and offsets and
+synchronize its cameras again; and a precision that is not the kept frame's
+(`making the rink mask again at another precision: ...`), for which the
+configurator makes the rink mask again. Eight bits with the stitched archive
+on the line are refused in the sinks' words. What a game's own settings give
+is asked by the start-up's question of every line (the paragraph on eight
+bits, below).
 The AMD launcher reads neither key on a line that plays: it stitches at ten
 bits whatever the line says and plays a line with another method as it plays
 any. `amd_sides/WindowLine.py` lists the window's words, keys and variables
@@ -2929,11 +2928,74 @@ desktop's sources in the places it reads (`amd_window_line_statements_test`),
 and `AmdWindowLineCases.py` plays nine of the window's lines by either
 program in its role (`amd_window_line_lifecycle_test`,
 `amd_window_line_one_test`, manual on a Radeon; `amd_window_line_case_test`
-with a stand-in). A case's line leaves out four things the window writes,
-which other units open: `--show`, the stitched group's show key, the
-stitched line's reference word and the scoreboard layout's variable, which a
-line that plays keeps from unit 30d on. The lines a desktop writes for a
+with a stand-in). A case's line has `--show` on a line with a preview, the
+stitched preview's whole group on the stitched line, the reference's word on
+every line of a game whose reference is not the baseline's, and the
+scoreboard layout's variable at a directory of the case's own. It does not
+have three things the window writes on a line that plays: the calibration's
+owner, which the window reserves in the game's settings before every Play
+and names by `--clean-expected-invalidation-id` and in the environment; the
+failure analysis' binding (`HSTREAM_FAILURE_BINDING`); and a managed run's
+`HM_OUTPUT_WORK_DIR`. No case pauses its launch, so the layout's directory
+has to stay empty, and no launch may write a scoreboard timeline: a Play
+without an archive is told to keep none, and the game reads no board. The
+game of the cases has no board in use, and the application's Program archive
+of the line that writes one is held, picture for picture, to its own without
+the layout's variable, and compared with the launcher's of the same line; on
+the RX 9060 XT the encoded pictures and the encoded sound of the three
+archives are the same bytes, 1,361,018 bytes a file, though the two programs
+name rates of their own. The lines a desktop writes for a
 calibration and a rotation on the window's line are other units'.
+
+The one application plays a stitch at eight bits ([unit
+30k](gpu-backend-one-application-plan.md#unit-30k-eight-bits)). Its
+configurator, as on NVIDIA, takes the precision from the stitcher's key
+(`pipeline.hmstitcher.properties.high-bit-depth`, the desktop's ten-bit box)
+and, where that says `auto`, from the cameras' own depth: a game of eight-bit
+cameras under the baseline's `auto`, a game saved with the box off and a line
+that says `0` are stitched at eight bits, with the tone in the cropper
+instead of the stitcher on Program's line and with none on a stitched
+playback. The AMD launcher stitches at ten bits whatever a game or a line
+says and reads neither key, so on such a game the two programs make different
+pictures; the pairs, their times and the last record's count of pairs are the
+same. Before the game is claimed the start-up asks the precision of every
+line (`amd_sides/StitchPrecision.*`). A launch at eight bits with the
+stitched archive on its line is refused in the sinks' side's words: that
+archive is ten-bit HEVC of the stitcher's ten-bit panorama. And where the
+game's rink mask is of a selected time, the game keeps the stitched frame the
+mask was made from, in the format of the stitch that made it; the
+configurator makes the mask again, in passes of their own, for a kept frame
+of another precision than the launch's, and that pass replaces the kept frame
+and the mask's files. A game the launcher calibrated keeps a ten-bit frame
+whatever its cameras, so the first Program launch of the one application on a
+game of eight-bit cameras with such a mask makes the mask again. The start-up
+sees that launch make its mask, and it goes the way of a launch that does:
+into the sink that discards, into archives and under a preview it is played,
+and a line that names what a calibrating line may not is refused by name. A
+player scan makes no mask and is not asked the kept frame. The kept frame's
+format is read from its manifest, held to the name the game's record gives
+the frame and to the limits the launch's settings give a kept frame
+(`stitching.rink_mask_input`), and no byte of the frame is read
+(`amd_sides/KeptFrameFormat.*`); a frame over those limits is refused by
+name, because the configurator would not load it and would make the mask
+again under the same limits. A mode of the precision that names no mode is
+refused in the configurator's sentence, which the configurator would say once
+the game is claimed. The sources' side reads the stitcher's precision as
+well, from the switch the configurator writes over its own key as 1 or 0,
+under each spelling of the stitcher's typed property, which has four: the
+stitcher's bin finds a property as GLib does, with `_` for `-` at each place.
+So that the start-up and that side read one precision, a launch whose
+settings, in a layer under its own options and overlay, name the switch any
+other way (another spelling of that property than the configurator's
+`high-bit-depth`, or `high-bit-depth` or `high_bit_depth` among the
+stitcher's private properties) is refused by name before the game is claimed,
+on every line. The AMD launcher reads none of those names and plays such a
+game at its ten bits. `AmdEightBitCases.py` plays a game that resolves to
+eight bits by either program in its role (`amd_eight_bit_lifecycle_test`,
+`amd_eight_bit_one_test`, and with `--cameras` for a game of eight-bit
+cameras `amd_eight_bit_cameras_lifecycle_test`,
+`amd_eight_bit_cameras_one_test`, manual on a Radeon;
+`amd_eight_bit_case_test` with a stand-in).
 
 The run's two records are the playback's. The launcher says them of the
 playback that follows a calibration and never of the calibration, and the
@@ -3823,10 +3885,31 @@ rink has a layout (`rink.scoreboard.readings.layout: "@rink"`). A job plays
 both, as every line into archives does: the board is in the job's archives
 of Program's picture, and a job that reads a board publishes the readings'
 timeline with them, `GAME_scoreboard-N.jsonl`, which the launcher's managed
-run does not keep. A job has nobody to choose a board's corners: where the
-launch draws or reads a board and the game has saved none, the job is
-refused by name before the game is claimed, and so is a job whose
-scoreboard has its own camera.
+run does not keep. A job whose scoreboard has its own camera is refused by
+name before the game is claimed.
+
+Where the launch draws or reads a board and the game has saved no corners
+for it, the shared cropper answers at the job's first picture by the
+environment the job runs in, as on the same line without the flag
+([unit 31j](gpu-backend-one-application-plan.md#unit-31j-the-jobs-that-are-not-played-yet)).
+The exported script neither sets nor unsets the two variables it reads: a
+job runs with its caller's.
+
+| The job's environment | At its first picture |
+| --- | --- |
+| `HSTREAM_PROGRAM_BATCH=1`, a detached run, which the cluster's stage sets for the script it runs | Nobody is asked and nothing is saved: the job plays without a scoreboard |
+| `HM_NO_SCOREBOARD=1` | The four zeros that switch the scoreboard off are saved into the game, and the job plays without one |
+| Either, with a reading layout in use | The run would end there, so the launch is refused before the game is claimed, in the cropper's sentence |
+| Neither | The selector's page opens, and the job waits for its operator for as long as the page lives, thirty minutes. Under the finalizer the page's address is a line of the run's log, `pipeline.log`, whose path the finalizer prints. When the page expires the selector answers the cropper with an error (`Scoreboard selector capability expired`) and the run ends by it; by the code, not run: no launch waited thirty minutes |
+
+So an unattended job is run detached, as the cluster runs it:
+
+```sh
+HSTREAM_PROGRAM_BATCH=1 bash GAMES/GAME/hstream-job.sh < /dev/null
+```
+
+With neither variable a job waits for its operator for as long as the page
+lives, thirty minutes: the shared application's answer on both backends.
 
 A job is played of a game that plays. Without the flag a managed run of
 Program's line goes on where its game is calibrated first, and where the
