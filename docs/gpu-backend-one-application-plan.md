@@ -46913,7 +46913,10 @@ was made.
   `//src/gst-plugins/gst-videoprep/playcropper` (manual, on a GPU, built for
   both backends): it gives the cropper a timeline at several origins and
   holds each picture to the recording's frame of its game time. It was not
-  run for this unit.
+  run for this unit. That test gives the cropper a timeline and holds the
+  picture to it: what hands the cropper its timeline in a launch, the
+  configurator at a start, where a pipeline is made again and at a seek, is
+  held by no case of either program.
 - `camera_pause` shows that a process stopped for twice the camera's own
   deadline plays on and leaves its archive whole. No launch shows that it
   would end without the clock's exclusion of the pause.
