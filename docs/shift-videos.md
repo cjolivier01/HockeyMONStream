@@ -1093,8 +1093,9 @@ the output is gone, it says what the system said and ends with status 1.
 
 `cut` writes into no game and reads no baseline: it never returns 78, and its
 one 75 is its own, a source that changed after its index was read. `video`,
-`roster`, `correct` and `solve` have their own tables below. `scan` returns
-each of the eight; `docs/shift-detection.md` says what each means for a scan.
+`roster`, `correct`, `solve` and `sheet` have their own tables below. `scan`
+returns each of the eight; `docs/shift-detection.md` says what each means for
+a scan.
 
 ### What was measured
 
@@ -2340,9 +2341,9 @@ took back action 1, 6 statements:
 ```
 
 A sheet that says what the list says already writes nothing, with `--apply`
-and without. `--sheet` goes with `--shifts` and `--run` and with no other
-word of `correct`: it names every player and every time itself. Where
-neither is given, the list is the one the sheet names.
+and without. Beside `--apply`, `--sheet` goes with `--shifts` and `--run` and
+with no other word of `correct`: it names every player and every time itself.
+Where neither is given, the list is the one the sheet names.
 
 What the command prints where it writes nothing is its result, as what `list`
 prints is: it ends with 0 only when all of it is written. A write that fails
