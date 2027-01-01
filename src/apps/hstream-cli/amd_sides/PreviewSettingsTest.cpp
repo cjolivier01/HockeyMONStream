@@ -2,7 +2,7 @@
 // environment asks, the rink map's choice, the document's part of a launch, each channel's output settings
 // with their sizes and waits, the window a channel is given, and each refusal's words. Nothing is made or
 // drawn: no device, no display and no file but the baseline.
-// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
+// docs/gpu-backend-one-application-plan.md, units 28, 29b and 31h.
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -822,6 +822,59 @@ void TestAnOutput() {
       absl::StatusCode::kInvalidArgument,
       bounds,
       "a budget that holds no picture");
+
+  // A window the launch sized (unit 31h: the panorama's own window, scaled): the preview is of that size,
+  // whatever the desktop's bounds give the picture, larger than they give it or larger than the picture; the
+  // picture and everything else of the output are as without a size.
+  {
+    const auto plain = ResolvePreviewOutput(launch, kMonitor, 12348, 3258, 30, 1, 0, nullptr);
+    Expect(
+        plain.ok() && GST_VIDEO_INFO_WIDTH(&plain->sink.video) == 1778 &&
+            GST_VIDEO_INFO_HEIGHT(&plain->sink.video) == 468,
+        "the stitched monitor without a size is as large as the desktop's bounds allow: " + plain.status().ToString());
+    for (const auto& size : std::vector<std::pair<int, int>>{{2656, 700}, {1328, 350}, {5312, 1402}, {20000, 5276}}) {
+      const std::string name = std::to_string(size.first) + " by " + std::to_string(size.second);
+      const auto sized = ResolvePreviewOutput(launch, kMonitor, 12348, 3258, 30, 1, 0, nullptr, size);
+      Expect(
+          sized.ok() && GST_VIDEO_INFO_WIDTH(&sized->sink.video) == size.first &&
+              GST_VIDEO_INFO_HEIGHT(&sized->sink.video) == size.second && sized->picture_width == 12348 &&
+              sized->picture_height == 3258,
+          "a window of " + name + " is a preview of that size: " + sized.status().ToString());
+      Expect(
+          sized.ok() && plain.ok() && sized->sink.realtime == plain->sink.realtime &&
+              sized->sink.pool_frames == plain->sink.pool_frames &&
+              sized->sink.operation_timeout == plain->sink.operation_timeout && sized->filter == plain->filter &&
+              GST_VIDEO_INFO_FORMAT(&sized->sink.video) == GST_VIDEO_INFO_FORMAT(&plain->sink.video) &&
+              sized->sink.video.fps_n == plain->sink.video.fps_n && sized->sink.video.fps_d == plain->sink.video.fps_d,
+          "a window of " + name + " changes nothing else of the output");
+    }
+    // A size the picture's own bounds would refuse is taken as the launch asked for it: the bounds are the
+    // desktop's, for a preview it sizes.
+    PreviewLaunch narrow = launch;
+    narrow.resolution.max_gpu_bytes = 1024;
+    const auto unbounded =
+        ResolvePreviewOutput(narrow, kMonitor, 12348, 3258, 30, 1, 0, nullptr, std::pair<int, int>(2656, 700));
+    Expect(
+        unbounded.ok() && GST_VIDEO_INFO_WIDTH(&unbounded->sink.video) == 2656,
+        "a sized window under a budget that holds no picture: " + unbounded.status().ToString());
+    for (const auto& size : std::vector<std::pair<int, int>>{{0, 700}, {2656, 0}, {0, 0}, {-2, 700}, {2656, -2}})
+      ExpectStatus(
+          ResolvePreviewOutput(launch, kMonitor, 12348, 3258, 30, 1, 0, nullptr, size),
+          absl::StatusCode::kInvalidArgument,
+          "The preview of stitched was asked for a window of no size",
+          "a window of " + std::to_string(size.first) + " by " + std::to_string(size.second));
+    // The picture and the rate are asked before the size.
+    ExpectStatus(
+        ResolvePreviewOutput(launch, kMonitor, 0, 0, 30, 1, 0, nullptr, std::pair<int, int>(0, 0)),
+        absl::StatusCode::kInvalidArgument,
+        "The preview of stitched has no picture",
+        "neither a picture nor a size");
+    ExpectStatus(
+        ResolvePreviewOutput(launch, kMonitor, 12348, 3258, 0, 1, 0, nullptr, std::pair<int, int>(0, 0)),
+        absl::StatusCode::kInvalidArgument,
+        "The preview of stitched has no frame rate",
+        "neither a rate nor a size");
+  }
 
   // The baseline's own launch gives the cases' Program picture whole.
   const auto shipped = ReadPreviewLaunch(baseline, false, false);

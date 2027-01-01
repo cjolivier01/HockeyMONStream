@@ -263,7 +263,7 @@ struct CalibratingLine {
   // function of its own (configure_selected_frame_materialization_pipeline). It solves nothing. For this
   // line alone a game that saves a frame plan without its retained frames is opened where the start-up sees
   // the launch solve: retaining them is what the line is for, and the stitcher's own preconditions are asked
-  // before, with the plan's clock: the plan is a wrapped scan's (scan::MaterializationNotRun).
+  // before, with what the plan's clock asks of the launch (scan::MaterializationNotRun).
   bool materializes = false;
   // The line asks for the source's pace (`--render-realtime`).
   bool paced = false;

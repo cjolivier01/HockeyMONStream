@@ -15,7 +15,6 @@
 #include <vector>
 
 #include "hstream/src/libs/common/ConfigPath.h"
-#include "hstream/src/libs/program/AmdProgramAdmission.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
@@ -602,34 +601,29 @@ void TestTheScansLaunch(const Tree& tree) {
       named + "stitching.projection" + none,
       "a scan that names a setting and turns the cache off");
 
-  // THE STITCHED OUTPUT IS NOT TURNED: a launch whose rotation resolves to anything but nought is refused in
-  // the sentence the launcher's admission has for a turned output on Program's line, whichever layer names
-  // the rotation.
+  // THE STITCHED OUTPUT MAY BE TURNED (unit 31h): this reading passes a launch at a rotation, whichever layer
+  // names it. Whether the game's saved output is of that rotation is what the start-up sees of the
+  // calibration, and a scan of a launch that would turn the saved output is refused where the start-up asks
+  // that (ScanNeedsACalibration; amd_playing_sides_test has the rows).
   {
-    const std::string turned =
-        std::string("a player scan of a turned stitched output, which the one application does not scan yet: ") +
-        scan::kProgramNeedsAnUnturnedOutput;
     const std::string rotation = "stitching.post_stitch_rotate_degrees";
-    Refused({rotation + "=17.3"}, turned, "a scan whose options turn the stitched output");
-    Refused({rotation + "=-5"}, turned, "a scan whose options turn it the other way");
-    Refused(With(desktops, {rotation + "=1.5"}), turned, "the desktop's scan with a rotation beside its settings");
+    Opened({rotation + "=17.3"}, "a scan whose options turn the stitched output");
+    Opened({rotation + "=-5"}, "a scan whose options turn it the other way");
+    Opened(With(desktops, {rotation + "=1.5"}), "the desktop's scan with a rotation beside its settings");
     {
       // By the game's own settings, as a game whose saved output is turned has them, and by an overlay.
       YAML::Node turns = YAML::Clone(tree.saved);
       turns["stitching"]["post_stitch_rotate_degrees"] = 17.3;
       Write(tree.settings, turns);
-      Refused({}, turned, "a scan of a game whose own settings turn the stitched output");
-      // An option that takes the rotation back is passed by this reading: a launch of another rotation than
-      // the saved output's is one the start-up sees calibrate (unit 30c), and a scan of a game that would be
-      // calibrated first is refused where the start-up asks that (ScanNeedsACalibration).
+      Opened({}, "a scan of a game whose own settings turn the stitched output");
       Opened({rotation + "=0"}, "a scan of that game whose options name nought, as far as this reading goes");
       Write(tree.settings, tree.saved);
       const fs::path overlay = tree.root / "turned.yaml";
       Write(overlay, YAML::Load("stitching: {post_stitch_rotate_degrees: 2}"));
-      Refused({}, turned, "a scan whose overlay turns the stitched output", overlay);
+      Opened({}, "a scan whose overlay turns the stitched output", overlay);
       fs::remove(overlay);
     }
-    // A nought is no rotation, however it is written: the launcher's resolver reads each as nought.
+    // A nought, however it is written: the launcher's resolver reads each as nought.
     for (const char* nought : {"0", "0.0", "-0.0", "-0"})
       Opened({rotation + "=" + nought}, std::string("a scan whose options name the rotation ") + nought);
     // A rotation that does not resolve, in the resolver's words.
@@ -637,32 +631,23 @@ void TestTheScansLaunch(const Tree& tree) {
     const auto angle = hm::program::ResolveCalibrationRotation(Resolved(unread).configuration);
     Expect(!angle.ok(), "a rotation that is a word does not resolve");
     Refused(unread, refuses + std::string(angle.status().message()), "a scan whose rotation does not resolve");
-    // The sentence is the one the launcher's admission says of the same launch, asked as the start-up asks
-    // it of Program's line for what the one application does not play yet.
-    const absl::Status admission = hm::program::ValidateAmdProgramAdmission(
-        Resolved({rotation + "=17.3"}).configuration, true, true, true, true, /*rotates_output=*/false);
-    Expect(
-        !admission.ok() && admission.message() == scan::kProgramNeedsAnUnturnedOutput,
-        "the sentence is the launcher's admission's of the same launch: " + admission.ToString());
-    // What the line names comes first, and a setting read in two places before the rotation.
+    // What the line names comes first.
     Refused(
         {rotation + "=17.3", "stitching.projection=cylindrical"},
         named + "stitching.projection" + none,
         "a scan that names a setting and turns the output");
-    // The rotation's question by itself, as the start-up asks it ahead of what it sees of the calibration
-    // (unit 30c, a launch that turns the saved output calibrates): nothing for a nought, the same two
-    // sentences for anything else, and nothing of what else the line names.
-    Expect(!scan::ScanOfATurnedOutput(Resolved({})), "asked by itself, the rotation passes a launch that names none");
-    Expect(!scan::ScanOfATurnedOutput(Resolved({rotation + "=-0.0"})), "and a nought written -0.0");
+    // The scan that would write its game: refused by the game's name, with the reason the start-up saw,
+    // whether Program's line of the launch would calibrate or turn the saved output.
+    const std::string first =
+        "a player scan of a game that would be calibrated first: " + Resolved({}).game.filename().string() + " (";
+    const std::string sentence = std::string("): ") + scan::kScanNeedsACalibration;
     Expect(
-        scan::ScanOfATurnedOutput(Resolved({rotation + "=17.3"})) == turned,
-        "asked by itself, a rotation is refused in the admission's sentence");
+        scan::ScanNeedsACalibration(Resolved({rotation + "=17.3"}), true, "the saved output is rotated by 0") ==
+            first + "the saved output is rotated by 0" + sentence,
+        "a scan of a launch that would turn the saved output is one of a game that would be calibrated first");
     Expect(
-        scan::ScanOfATurnedOutput(Resolved(unread)) == refuses + std::string(angle.status().message()),
-        "and one that does not resolve in the resolver's words");
-    Expect(
-        scan::ScanOfATurnedOutput(Resolved({rotation + "=17.3", "stitching.projection=cylindrical"})) == turned,
-        "and it asks nothing of what else the line names");
+        !scan::ScanNeedsACalibration(Resolved({rotation + "=17.3"}), false, ""),
+        "and one of a launch that writes nothing of its game is scanned");
   }
 
   // WHAT THE TWO PROGRAMS READ IN TWO PLACES is not named, by any layer: the field mask's two ratios by the
@@ -743,8 +728,9 @@ void TestAGameToCalibrate() {
 // A frame plan of one pair for the test's game, whose reference is five seconds into the recording, as a
 // promoted selection saves one (the cleanups' cases make theirs the same way). `clock` is the scan clock
 // the plan names: the wrapped scan's, as every scan of the present desktop leaves, another, or with null
-// none, as a scan from a start time leaves.
-YAML::Node Plan(const fs::path& game, const char* clock = scan::kWrappedScanClock) {
+// none, as a scan from a start time leaves. `anchor` is where the plan says its scan began, in nanoseconds
+// as a scan writes it; with null the plan says none.
+YAML::Node Plan(const fs::path& game, const char* clock = scan::kWrappedScanClock, const char* anchor = "5000000000") {
   st::PlayerFrameSelectionPlan plan;
   plan.settings.frame_count = 1;
   for (const char* key :
@@ -757,7 +743,8 @@ YAML::Node Plan(const fs::path& game, const char* clock = scan::kWrappedScanCloc
         "fieldmask_settings",
         "output_rotation_degrees"})
     plan.context[key] = "fixture";
-  plan.context["decode_anchor_ns"] = "5000000000";
+  if (anchor)
+    plan.context["decode_anchor_ns"] = anchor;
   if (clock) {
     plan.context["scan_clock"] = clock;
     plan.context["scan_reference_ns"] = "5000000000";
@@ -781,23 +768,26 @@ void TestTheMaterialization(const Tree& tree) {
   pending["hstream_ui"]["stitching_calibration"]["status"] = "pending";
   pending["hstream_ui"]["stitching_calibration"]["invalidation_id"] = "capture";
   pending["stitching"]["calibration_frame_selection"] = Plan(tree.game);
-  const auto line_of = [](const Words& options, const char* reference = nullptr) {
+  // `start` is where the line says the launch plays from (`--start-time`), in nanoseconds.
+  const auto line_of = [](const Words& options, const char* reference = nullptr, std::optional<uint64_t> start = {}) {
     AmdPipelineOptions line = Launch(options);
     line.sinks = {"FAKE"};
     line.materialize_selected_frames = line.calibration_only = true;
     line.expected_invalidation = "capture";
     if (reference)
       line.saved_stitch_time = reference;
+    line.start = line.start_nearest = start;
     return line;
   };
   const Words counted{"pipeline.hmstitcher.calibration-frame-count=1"};
   const auto asked = [&](const YAML::Node& saved,
                          const Words& options,
                          const char* owner = "capture",
-                         const char* reference = nullptr) {
+                         const char* reference = nullptr,
+                         std::optional<uint64_t> start = {}) {
     Write(tree.settings, saved);
-    const auto refused =
-        Unchanged([&] { return scan::MaterializationNotRun(Resolved(options), line_of(options, reference), owner); });
+    const auto refused = Unchanged(
+        [&] { return scan::MaterializationNotRun(Resolved(options), line_of(options, reference, start), owner); });
     Write(tree.settings, tree.saved);
     return refused;
   };
@@ -863,16 +853,11 @@ void TestTheMaterialization(const Tree& tree) {
         "a game whose frame plan does not read");
   }
 
-  // The plan's clock: the wrapped scan's is the one plan a launch of the one application has retained (one
-  // pair captured, the plan's stills read from the recordings). A plan that names none, of a scan from a
-  // start time, has its pairs taken from the stream by the stitcher's selector: refused by name. A clock the
-  // stitcher does not know is refused in its sentence.
+  // The plan's clock. For the wrapped scan's the stitcher captures one pair and reads the plan's stills from
+  // the recordings. For a plan that names none, of a scan from a start time, it takes the plan's pairs from
+  // the stream as they pass (unit 31h): the stream has to begin at the plan's first pair, where its scan
+  // began. A clock the stitcher does not know is refused in its sentence.
   {
-    const std::string not_yet =
-        "a materialization the one application does not run yet: the frame plan game saves names no scan clock "
-        "(stitching.calibration_frame_selection.context.scan_clock), so the stitcher would take its pairs from "
-        "the stream as they pass; the one application retains the plan of a wrapped scan alone, whose stills "
-        "the stitcher reads from the recordings";
     const auto clock_of = [](const YAML::Node& game) {
       return hm::get_node(game, "stitching.calibration_frame_selection.context.scan_clock");
     };
@@ -885,10 +870,118 @@ void TestTheMaterialization(const Tree& tree) {
         !clock_of(forward) && st::player_frame_selection_fingerprint(forward).ok() &&
             !st::player_frame_selection_fingerprint(forward)->empty(),
         "a plan of a scan from a start time reads, and names no clock");
-    refused_with(asked(forward, counted), not_yet, "the plan of a scan from a start time");
-    // With its reference on the line too: the clock is asked before the count and the reference.
-    refused_with(asked(forward, counted, "capture", "00:00:05"), not_yet, "that plan with its reference on the line");
-    refused_with(asked(forward, {}), not_yet, "that plan on a line that names no count");
+    const std::string plan =
+        "the frame plan game saves names no scan clock, so the stitcher takes its pairs from the stream as they "
+        "pass, from the pair its scan began at (stitching.calibration_frame_selection.context.decode_anchor_ns";
+    // The reference is the plan's anchor, by the line or by the game's own setting: the graph begins there.
+    opened(
+        asked(forward, counted, "capture", "00:00:05"), "the plan of a scan from a start time, its anchor on the line");
+    // A spelling the library reads and the application's parser does not is the start-up's own to refuse
+    // before this is asked: nothing is said of it here.
+    opened(asked(forward, counted, "capture", "5"), "the same anchor in a spelling the library alone reads");
+    {
+      YAML::Node saves = YAML::Clone(forward);
+      saves["stitching"]["stitch_frame_time"] = "00:00:05";
+      opened(asked(saves, counted), "that plan with its anchor as the game's own reference");
+      // Where the launch plays from does not move a graph whose reference is not the recording's beginning.
+      opened(asked(saves, counted, "capture", nullptr, 2'000'000'000), "and with a start of its own on the line");
+      opened(asked(saves, {counted[0], "playback.start_seconds=7"}), "and with another start in the settings");
+    }
+    // A reference that is not the anchor: the settings', where the line names none.
+    const std::string not_there = "a materialization whose reference is not where its frame plan's scan began: ";
+    refused_with(
+        asked(forward, counted),
+        not_there + plan + ", at 5.000 s), and the launch's reference is at 0.000 s (stitching.stitch_frame_time)",
+        "that plan on a line and a game that name no reference");
+    {
+      YAML::Node later = YAML::Clone(forward);
+      later["stitching"]["stitch_frame_time"] = "00:00:06";
+      // The library holds the game's own reference to the plan where the line names one too.
+      refused_with(
+          asked(later, counted),
+          not_there + plan + ", at 5.000 s), and the launch's reference is at 6.000 s (stitching.stitch_frame_time)",
+          "that plan in a game whose own reference is another time");
+      YAML::Node from_the_end = YAML::Clone(forward);
+      from_the_end["stitching"]["stitch_frame_time"] = "-00:00:05";
+      refused_with(
+          asked(from_the_end, counted),
+          not_there + plan +
+              ", at 5.000 s), and the launch's reference is counted from the recording's end "
+              "(stitching.stitch_frame_time)",
+          "that plan in a game whose own reference is counted from the end");
+    }
+    // Another reference on the line is the library's to refuse, as for a wrapped scan's plan.
+    refused_with(
+        asked(forward, counted, "capture", "00:00:06"),
+        "a materialization whose reference is not the one its game holds it to: The saved player-rich frames fix "
+        "the reference time. Restore that time or explicitly change the frame count to replace the selection; the "
+        "saved frames have been preserved.",
+        "that plan with another reference on the line");
+    // The count is asked before the stream's beginning.
+    refused_with(
+        asked(forward, {}, "capture", "00:00:05"),
+        "a materialization whose frame count the line does not name: it names the number of pairs of the frame plan "
+        "game saves (pipeline.hmstitcher.calibration-frame-count)",
+        "that plan on a line that names no count");
+    // A scan that began at the recording's beginning: the application begins the graph of a reference of
+    // nought where the launch plays from.
+    {
+      YAML::Node first = YAML::Clone(pending);
+      first["stitching"]["calibration_frame_selection"] = Plan(tree.game, nullptr, "0");
+      opened(asked(first, counted), "a plan whose scan began at the recording's beginning");
+      opened(asked(first, counted, "capture", "00:00:00"), "with that reference on the line");
+      opened(asked(first, counted, "capture", nullptr, 0), "with a start of nought on the line");
+      const std::string elsewhere = "a materialization whose stream does not begin where its frame plan's scan began: ";
+      const std::string nought =
+          ", at 0.000 s), and the application begins the graph of a reference of nought where the launch plays "
+          "from, at ";
+      refused_with(
+          asked(first, counted, "capture", nullptr, 2'000'000'000),
+          elsewhere + plan + nought + "2.000 s (--start-time)",
+          "that plan on a line that plays from another place");
+      refused_with(
+          asked(first, {counted[0], "playback.start_seconds=7.5"}),
+          elsewhere + plan + nought + "7.500 s (playback.start_seconds)",
+          "that plan where the settings play from another place");
+      // The line's start is the launch's, whatever the settings say.
+      opened(
+          asked(first, {counted[0], "playback.start_seconds=7.5"}, "capture", nullptr, 0),
+          "that plan with the settings' start and a start of nought on the line");
+    }
+    // A plan that does not say where its scan began.
+    const std::string unsaid = "a materialization whose frame plan does not say where its scan began: ";
+    // Nineteen digits and more are no place in a recording.
+    for (const char* anchor : {"soon", "-5", "5.5", "1000000000000000000"}) {
+      YAML::Node unanchored = YAML::Clone(pending);
+      unanchored["stitching"]["calibration_frame_selection"] = Plan(tree.game, nullptr, anchor);
+      refused_with(
+          asked(unanchored, counted),
+          unsaid + plan + ", which is no number of nanoseconds)",
+          std::string("an anchor that is no number of nanoseconds (") + anchor + ")");
+    }
+    {
+      YAML::Node unanchored = YAML::Clone(pending);
+      unanchored["stitching"]["calibration_frame_selection"] = Plan(tree.game, nullptr, nullptr);
+      refused_with(
+          asked(unanchored, counted),
+          unsaid + plan + ", which is no number of nanoseconds)",
+          "a plan that names no anchor");
+      // With a reference on the line the library reads the anchor first, and refuses the line in its words.
+      const auto by_the_library = asked(unanchored, counted, "capture", "00:00:05");
+      Expect(
+          by_the_library &&
+              by_the_library->rfind("a materialization whose reference is not the one its game holds", 0) == 0,
+          "a plan that names no anchor, with a reference on the line: " + Text(by_the_library));
+    }
+    // The wrapped scan's plan is asked none of this: its stills are read from the recordings.
+    {
+      YAML::Node wrapped = YAML::Clone(pending);
+      wrapped["stitching"]["calibration_frame_selection"] = Plan(tree.game, scan::kWrappedScanClock, "soon");
+      opened(asked(wrapped, counted), "a wrapped scan's plan whose anchor is no number");
+      opened(
+          asked(pending, {counted[0], "playback.start_seconds=7.5"}, "capture", nullptr, 2'000'000'000),
+          "a wrapped scan's plan on a line that plays from anywhere");
+    }
     YAML::Node unknown = YAML::Clone(pending);
     unknown["stitching"]["calibration_frame_selection"] = Plan(tree.game, "another-clock");
     refused_with(

@@ -50,8 +50,8 @@ WORDS = [
     Word("--enable-sinks=%1", 2, "always", PLAYED, "units 24, 26, 28, 29b, 31e"),
     Word("--show", 2, "Render on, or a window the desktop embeds", PLAYED,
          "unit 30e, with the render sink among the line's sinks"),
-    Word("--show-scaled=%1", 1, "Stitching Calibration mode with Render on and no embedded window", REFUSED,
-         "unit 31h"),
+    Word("--show-scaled=%1", 1, "Stitching Calibration mode with Render on and no embedded window", PLAYED,
+         "unit 31h: the panorama's own window, of the size the configurator writes for the ratio"),
     Word("--options=%1", 1, "Stitching Calibration mode or a pending calibration: the constant group", PLAYED,
          "the mux's five: named, outside the calibration's settings; pipeline.hmstitcher.show: open at the "
          "desktop's value by kOpenCalibrationSettings (unit 30e)"),
@@ -490,7 +490,7 @@ TYPED_STATEMENTS = {
 # recording's two of amd_sides/RecordingLaunch.h): the options that take a value, the flags that stand bare,
 # and the two letters the window writes, each with the option it is. A typed word the list calls played or
 # open on a line that plays is a word of these, and one it calls refused is a word of none.
-STARTUP_VALUES = ["kPlaybackValues", "kPreviewValues", "kCalibrationValues", "kRecordingValues"]
+STARTUP_VALUES = ["kPlaybackValues", "kPreviewValues", "kCalibrationValues", "kRecordingValues", "kScaledWindow"]
 STARTUP_FLAGS = ["kPlaybackStage", "kPreviewPace", "kPreviewShow", "kCalibrationFlags", "kRecordingFlags"]
 STARTUP_LETTERS = {"-g": "game-id", "-c": "cfg-file"}
 

@@ -169,14 +169,21 @@ absl::StatusOr<PreviewOutputSettings> ResolvePreviewOutput(
     int rate_n,
     int rate_d,
     uintptr_t window,
-    GstContext* gl_context) {
+    GstContext* gl_context,
+    const std::optional<std::pair<int, int>>& sized) {
   const std::string name = PreviewChannelText(channel);
   if (width <= 0 || height <= 0)
     return absl::InvalidArgumentError("The preview of " + name + " has no picture");
   if (rate_n <= 0 || rate_d <= 0)
     return absl::InvalidArgumentError("The preview of " + name + " has no frame rate");
-  const auto size = hm::preview::NativePreviewSize(
-      launch.resolution, static_cast<unsigned>(width), static_cast<unsigned>(height), launch.pool_frames);
+  if (sized && (sized->first <= 0 || sized->second <= 0))
+    return absl::InvalidArgumentError("The preview of " + name + " was asked for a window of no size");
+  // A window the launch sized is of that size; any other preview is as large as the desktop's bounds allow.
+  const absl::StatusOr<std::pair<unsigned, unsigned>> size = sized
+      ? absl::StatusOr<std::pair<unsigned, unsigned>>(
+            std::pair<unsigned, unsigned>(static_cast<unsigned>(sized->first), static_cast<unsigned>(sized->second)))
+      : hm::preview::NativePreviewSize(
+            launch.resolution, static_cast<unsigned>(width), static_cast<unsigned>(height), launch.pool_frames);
   if (!size.ok())
     return size.status();
   PreviewOutputSettings settings;

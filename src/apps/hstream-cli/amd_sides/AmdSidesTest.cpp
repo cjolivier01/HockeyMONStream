@@ -96,6 +96,11 @@ std::string Words(const char* function, const char* what) {
   return std::string("The AMD application does not yet support ") + what + " (" + function + ")";
 }
 
+// The start-up's words for a form of a line that the application does not take (unit 31h, LaunchForms.h).
+std::string NotTaken(const std::string& what, const std::string& write) {
+  return "The AMD application does not take " + what + ": " + write + " (hm::application::StartUp)";
+}
+
 // What `call` writes to stderr while it runs; what it writes to stdout goes to `printed`.
 std::string Said(const std::function<void()>& call, std::string* printed) {
   std::string said;
@@ -293,15 +298,25 @@ void StartupAndIdentity() {
         "and nothing is kept or selected");
   }
   unsetenv("HSTREAM_AMD_VA_RUNTIME");
-  // Anything else ends there, with the status of a launch that cannot be made, and says what was asked.
+  // Anything else ends there, with the status of a launch that cannot be made, and says what was asked: a
+  // form of a line that the application does not take by its name, with what to write instead (unit 31h),
+  // and any other launch by its words.
+  const std::string no_sources =
+      NotTaken("a line that does not name its sources", "write --enable-sources=URI-MULTIPLE");
   said = Written(STDERR_FILENO, [&] { finished = Start({"p", "-g", "game", "--enable-sinks=FAKE"}); });
-  Expect(
-      said == Words("hm::application::StartUp", "starting a launch: -g game --enable-sinks=FAKE") + "\n",
-      "a launch is refused: " + said);
+  Expect(said == no_sources + "\n", "a launch is refused: " + said);
   Expect(finished && *finished == 78, "a refused launch ends with 78");
   said = Written(STDERR_FILENO, [&] { finished = Start({"p"}); });
-  Expect(said == Words("hm::application::StartUp", "starting a launch") + "\n", "a bare launch is refused: " + said);
+  Expect(
+      said ==
+          NotTaken("a launch of no words", "write -g GAME --enable-sources=URI-MULTIPLE --enable-sinks=SINKS") + "\n",
+      "a bare launch is refused: " + said);
   Expect(finished && *finished == amd::kRefusedLaunch, "a bare launch ends with 78");
+  said = Written(STDERR_FILENO, [&] { finished = Start({"p", "--no-such-option", "x"}); });
+  Expect(
+      finished && *finished == 78 &&
+          said == Words("hm::application::StartUp", "starting a launch: --no-such-option x") + "\n",
+      "a launch of words nobody knows is refused by its words: " + said);
   // The three words are questions only in main's own form.
   for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
            {"p", "--tensorrt-runtime-info", "x"},
@@ -313,7 +328,7 @@ void StartupAndIdentity() {
     Expect(finished && *finished == 78 && !said.empty(), "not a question: " + launch[1]);
   }
   // A question word among other words asks nothing: an option takes it as its value, and the launch it
-  // would be is refused like any launch, with every word of it in the line. Neither does a cleanup's word
+  // would be is refused like any launch. Neither does a cleanup's word
   // that the launcher's parser reads as another option's value make a cleanup: the line is a launch too,
   // and is not let through to a second reading even where a capture would be. A cleanup's word is one of
   // the two, bare or given a value: a word that only begins as one, or that has its `=` where a cleanup's
@@ -321,39 +336,68 @@ void StartupAndIdentity() {
   // configured anew, by the option's name or by its letter: the application would clean the game first.
   // (The decode benchmark's line is finished by the start-up, in either program: unit 31c. It starts
   // GStreamer, so the built program is asked: one_application_launch_test.)
-  // Nor does the job's flag (unit 31g) make a line of words that are none: without its sources, or with the
-  // flag's word in a value's place, the line is a launch like any other.
-  for (const std::vector<std::string>& launch : std::vector<std::vector<std::string>>{
-           {"p", "--game-id", "g", "--version"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "-v"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--help"},
-           {"p", "--version", "-g", "game"},
-           {"p", "--label", "--help"},
-           {"p", "--version", "--label"},
-           {"p", "-v", "x"},
-           {"p", "x", "-?"},
-           {"p", "-g", "--clean", "--enable-sinks=FAKE"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--clean"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--clean-from-control-points=1"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--clean=0"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--label=x"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--clean-expected-invalidation-id=8829c680"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--cleaner"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--clean-from-control-points-too"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--force-reconfigure"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--force-reconfigure=1"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "-f"},
-           {"p", "-fg", "game", "--enable-sinks=FAKE"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "--force-reconfigured"},
-           {"p", "-g", "game", "--enable-sinks=FAKE", "-c=configs/of.yaml"},
-           {"p", "-g", "game", "--enable-sinks=ENCODE_FILE", "--encode-job"},
-           {"p",
-            "-g",
-            "game",
-            "--enable-sources=URI-MULTIPLE",
-            "--enable-sinks=ENCODE_FILE",
-            "--label",
-            "--encode-job"}}) {
+  // Each is refused by the first form of the line the start-up names (unit 31h): the question among the
+  // words, the value that begins with a dash, the letters in a group, the flag that is given a value, or,
+  // where no word of it is one, the sources the line does not name.
+  struct Refused {
+    std::vector<std::string> launch;
+    std::string words;
+  };
+  const auto question = [](const std::string& word) {
+    return NotTaken("a question among a launch's words (" + word + ")", "ask it alone");
+  };
+  const auto dashed = [](const std::string& option, const std::string& name, const std::string& value) {
+    return NotTaken(
+        "a value that begins with a dash as a word of its own (" + option + " " + value + ")",
+        "write --" + name + "=" + value);
+  };
+  const auto grouped = [](const std::string& word) {
+    return NotTaken(
+        "letters in a group, or a letter with its value attached (" + word + ")",
+        "write each option as a word of its own, and its value as --name=value");
+  };
+  for (const Refused& row : std::vector<Refused>{
+           {{"p", "--game-id", "g", "--version"}, question("--version")},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "--label", "-v"}, dashed("--label", "label", "-v")},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--help"},
+            dashed("--options", "options", "--help")},
+           {{"p", "--version", "-g", "game"}, question("--version")},
+           {{"p", "--label", "--help"}, dashed("--label", "label", "--help")},
+           {{"p", "--version", "--label"}, question("--version")},
+           {{"p", "-v", "x"}, question("-v")},
+           {{"p", "x", "-?"},
+            NotTaken("a word that is neither an option nor an option's value (x)", "write it as --name=value")},
+           {{"p", "-g", "--clean", "--enable-sinks=FAKE"}, dashed("-g", "game-id", "--clean")},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--clean"}, dashed("--label", "label", "--clean")},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--clean-from-control-points=1"},
+            dashed("--options", "options", "--clean-from-control-points=1")},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "--options", "--clean=0"},
+            dashed("--options", "options", "--clean=0")},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "--label=x"}, no_sources},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "--clean-expected-invalidation-id=8829c680"}, no_sources},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--cleaner"},
+            dashed("--label", "label", "--cleaner")},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "--label", "--clean-from-control-points-too"},
+            dashed("--label", "label", "--clean-from-control-points-too")},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "--force-reconfigure"}, no_sources},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "--force-reconfigure=1"},
+            NotTaken("a flag that is given a value (--force-reconfigure=1)", "write --force-reconfigure")},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "-f"}, no_sources},
+           {{"p", "-fg", "game", "--enable-sinks=FAKE"}, grouped("-fg")},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "--force-reconfigured"}, no_sources},
+           {{"p", "-g", "game", "--enable-sinks=FAKE", "-c=configs/of.yaml"}, grouped("-c=configs/of.yaml")},
+           // Nor does the job's flag (unit 31g) make a line of words that are none: without its sources, or
+           // with the flag's word in a value's place, the line is named by its form like any other.
+           {{"p", "-g", "game", "--enable-sinks=ENCODE_FILE", "--encode-job"}, no_sources},
+           {{"p",
+             "-g",
+             "game",
+             "--enable-sources=URI-MULTIPLE",
+             "--enable-sinks=ENCODE_FILE",
+             "--label",
+             "--encode-job"},
+            dashed("--label", "label", "--encode-job")}}) {
+    const std::vector<std::string>& launch = row.launch;
     std::string asked;
     bool cleanup_word = false, anew = false;
     for (size_t index = 1; index < launch.size(); ++index) {
@@ -378,8 +422,7 @@ void StartupAndIdentity() {
       }
 #endif
       Expect(
-          finished && *finished == 78 &&
-              said == Words("hm::application::StartUp", ("starting a launch: " + asked).c_str()) + "\n",
+          finished && *finished == 78 && said == row.words + "\n",
           "a launch is refused, whatever word it holds as a value: " + asked + ": " + said);
     }
   }
@@ -397,8 +440,7 @@ void StartupAndIdentity() {
     }
 #endif
     Expect(
-        finished && *finished == 78 &&
-            said == Words("hm::application::StartUp", "starting a launch: -g game --enable-sinks=FAKE") + "\n",
+        finished && *finished == 78 && said == no_sources + "\n",
         std::string("a launch is refused with the capture's place '") + place + "': " + said);
   }
   unsetenv("HSTREAM_CONFIGURATOR_GUARD_OUTPUT");
