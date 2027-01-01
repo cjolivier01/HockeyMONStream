@@ -50,6 +50,9 @@ what the window's line adds to a line of those cases:
     game's settings and retires the corners of its board; the mask is made next. The application asks for a
     board's corners behind that as behind any calibration; with nobody to ask it refuses the launch before it
     takes the game;
+  - the window's line with Render off has the render sink and the previews' windows and names no channel to
+    show: no channel says a first picture, by either program, and the launch is otherwise the line's with
+    Render on;
   - an interrupt at the open page of the scoreboard's selector: nothing is saved, and the launch ends as one
     ends at its recording's end, by either program: the pairs that were under way are played with no board,
     its channel shows its first picture, and its last record counts them;
@@ -183,6 +186,15 @@ class Launch(prompts.Launch):
             if node is not None:
                 return node
         return None
+
+    def shown_first(self):
+        """The channel the launch shows first. The window with Render off names none among its previews'
+        windows (`--ui-preview-active=none`): such a launch shows no channel until one is selected, and none
+        says a first picture. A faulty program shows Program's all the same."""
+        channel = super().shown_first()
+        if channel == "none":
+            return "program" if self.fault == "shows_when_off" else None
+        return channel
 
     def reads_a_board(self, saved):
         """Whether the launch reads its board with a layout: the rink's own is none for a game without a

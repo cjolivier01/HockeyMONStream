@@ -97,6 +97,16 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     a game without a catalog has none: such a run reads no board, and the application writes
                     a timeline only for a run that has readings, so the baseline's Play with an export
                     publishes none.)
+    whole_off       `whole_play` with Render off. The window embeds its previews whatever the Render box
+                    says (the platform decides that, HStreamWindow::pipelineArguments), so the line keeps its
+                    render sink and the previews' windows and differs in one word: it names no channel to
+                    show (`--ui-preview-active=none`). It is not paced: the window writes `--render-realtime`
+                    with Render on alone. No channel says a first picture; the page behind the calibration is
+                    announced and answered all the same; the run plays to the window's stop and publishes
+                    the database alone
+    whole_off_archive  `whole_archive` with Render off: the render sink beside the Program archive, no
+                    channel shown. The run publishes the archive, the database and what each program keeps
+                    of a timeline
     whole_stop      the operator's Stop at the open page of `whole_archive`'s run, as the window stops a run
                     that has shown no picture yet: by an interrupt. Nothing is published and no corners are
                     saved; the calibration, complete by then, stays the window's owner's. The program plays
@@ -201,7 +211,8 @@ def launches():
 
 
 CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", "sensors", "board_moved", "new_named",
-         "turned_stitched", "whole_play", "whole_archive", "whole_stop", "view_board"]
+         "turned_stitched", "whole_play", "whole_archive", "whole_stop", "view_board", "whole_off",
+         "whole_off_archive"]
 # The variable that names the directory of the saved requests the desktop staged, each as PLAN/_hockeymon
 # (AmdViewEditCases.py has the account), and the plan `view_board` plays: the width limit brought down.
 STAGED, STAGED_PLAN = "HSTREAM_AMD_TEST_STAGED", "width"
@@ -1032,21 +1043,37 @@ def turned_stitched(line):
     return dict(first=first["frames"], frames=frames, had=had, left=left)
 
 
-def whole(line, archives, what):
+def whole(line, archives, what, render=True):
     """The window's whole line of a new game in one launch, as the baseline's window writes it: DriveGPT on,
     so a managed run; both dialogs on, each prompt answered; Render on under the embedded windows; the
     baseline's board, whose corners nobody has chosen, its page answered; the layout's variable; the
     calibration's owner by its word, its variable and the game's pending state; and the failure analysis'
     binding. With `archives`, a reading layout is saved in the game, so that the board is read at the corners
-    the page saves. The game is staged and the launch's binding made; returns the owner and the window's
+    the page saves. Without `render` the Render box is off: the window embeds its previews all the same, so
+    the line keeps the render sink, the window's word and the previews' windows, names no channel to show,
+    and is not paced. The game is staged and the launch's binding made; returns the owner and the window's
     state."""
     board = merged(BASELINES_BOARD, READS_A_BOARD) if archives else BASELINES_BOARD
     owner = line.staged(board=board)
     line.binding = uuid.uuid4().hex + uuid.uuid4().hex
-    play = line.play(owner, archives=list(archives))
-    assert play.managed() and play.capture_telemetry() and play.render and play.embedded, (line.name, "the state")
+    play = line.play(owner, archives=list(archives), render=render)
+    assert play.managed() and play.capture_telemetry() and play.render == render and play.embedded, (
+        line.name, "the state")
+    words = window.words(play, line.settings())
     keeps = "--options=rink.scoreboard.readings.record=false"
-    assert (keeps in window.words(play, line.settings())) == (not archives), (line.name, "Keep timeline's word")
+    assert (keeps in words) == (not archives), (line.name, "Keep timeline's word")
+    # What the Render box changes on the line of a window that embeds its previews: the channel it shows
+    # first, and nothing of its sinks. The window writes its pace's word with Render on alone.
+    sinks = ["RENDER", *archives]
+    active = "--ui-preview-active=" + ("program" if render else "none")
+    assert window.sinks(play) == sinks and "--enable-sinks=" + ",".join(sinks) in words and "--show" in words and (
+        active in words and any(word.startswith("--ui-preview-windows=") for word in words)), (
+            line.name, "the sinks and the channel of the window's line", window.sinks(play), words)
+    assert "--render-realtime" not in words, (line.name, "the line is paced", words)
+    if not render:
+        # With Render off the line is the same whatever the normal-speed box says: not paced.
+        paced = line.play(owner, archives=list(archives), render=False, realtime=True)
+        assert window.words(paced, line.settings()) == words, (line.name, "Render off, at normal speed", words)
     return owner, play
 
 
@@ -1076,6 +1103,26 @@ def whole_archive(line):
     timeline, read at the corners the page saved."""
     what = "the window's first Play of a new game with the Program archive, whole"
     owner, play = whole(line, ["ENCODE_FILE"], what)
+    return whole_played(line, owner, play, what)
+
+
+def whole_off(line):
+    """The whole line without an export and with Render off: the window's first Play of a new game on a desktop
+    whose operator has switched the Render box off. The line has the render sink and the previews' windows,
+    and names no channel to show; no channel says a first picture (`paired` holds that for a launch that shows
+    none). The rest is `whole_play`'s: the calibration under its prompts, the page behind the restart,
+    answered, the run to the window's stop, and the play tracker's database published alone."""
+    what = "the window's first Play of a new game with Render off, whole"
+    owner, play = whole(line, [], what, render=False)
+    return whole_played(line, owner, play, what)
+
+
+def whole_off_archive(line):
+    """The whole line with the Program archive on and Render off, of a game whose settings hold a reading
+    layout: the render sink beside the archive, no channel shown. The run publishes the archive, the database
+    under its number and, where the program keeps one, the scoreboard's timeline."""
+    what = "the window's first Play of a new game with the Program archive and Render off, whole"
+    owner, play = whole(line, ["ENCODE_FILE"], what, render=False)
     return whole_played(line, owner, play, what)
 
 

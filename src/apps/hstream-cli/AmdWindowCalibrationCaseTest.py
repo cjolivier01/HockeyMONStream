@@ -29,7 +29,8 @@ START = "60"
 # a calibration still to make, where that is not its one launch; and which are managed runs, where any is.
 LAUNCHES = dict(turned_stitched=2, whole_stop=2)
 PENDING = dict(restart=[True, True], turned_stitched=[True, False], whole_stop=[True, False])
-MANAGED = dict(whole_play=[True], whole_archive=[True], whole_stop=[True, True], view_board=[True])
+MANAGED = dict(whole_play=[True], whole_archive=[True], whole_stop=[True, True], view_board=[True],
+               whole_off=[True], whole_off_archive=[True])
 # What a pending launch's four variables say, where that is not a calibration from its input with the
 # baseline's two numbers: a saved view edit is pending from the stage that frames, with the saved
 # calibration's own numbers.
@@ -344,7 +345,7 @@ def main():
                 # Restart Stage forces in Stitching Calibration mode alone.
                 expect(all("--stitching-calibration-only" in args for args, _ in lines[at:] if
                            "--force-reconfigure" in args), "%s: a forced line is the panorama's" % case)
-        expect(len(module.CASES) == 13, "thirteen cases")
+        expect(len(module.CASES) == 15, "fifteen cases")
         # What a case found is each program's own where the table says so: both play the line at eight bits
         # by the box, the application at eight bits and the launcher at ten.
         for role, said in (("launcher", 0), ("one", 1)):
@@ -386,7 +387,9 @@ def main():
                    and got.get("left") == dict(mask=keeps, still=keeps, corners=keeps) and got.get("frames", 0) >= 30,
                    "turned_stitched in the %s's role: %s" % (role, got))
             records = module.ANSWERS[role]["binding"]
-            for case, archives in (("whole_play", False), ("whole_archive", True)):
+            # The whole line with Render on and with Render off: the same calibration, page and publication.
+            for case, archives in (("whole_play", False), ("whole_archive", True), ("whole_off", False),
+                                   ("whole_off_archive", True)):
                 got = found.get((case, role)) or {}
                 published = got.get("published") or {}
                 expect(got.get("prompts") == ["leveling", "crop"] and got.get("page")
@@ -530,6 +533,20 @@ def main():
                 ("context_invalid", "whole_archive", True, ("a record under the binding that does not read",)),
                 ("binds_other", "whole_play", False, ("a record under a binding this program does not read",)),
                 ("binds_other", "whole_archive", True, ("the records under the binding",)),
+                # THE WHOLE LINE WITH RENDER OFF: the window names no channel among its previews' windows, and
+                # no channel says a first picture; the page, the pairs and the publication are the line's
+                # with Render on.
+                ("shows_when_off", "whole_off", True, ("the preview's first picture",)),
+                ("shows_when_off", "whole_off_archive", False, ("the preview's first picture",)),
+                ("no_page", "whole_off", True, ("the pages announced",)),
+                ("page_unsaved", "whole_off_archive", False, ("the corners saved",)),
+                ("page_before_restart", "whole_off", False, ("the restart was not acknowledged",)),
+                ("telemetry_unrecorded", "whole_off", True, ("the telemetry published",)),
+                ("archive_short", "whole_off_archive", True, ("the pictures of the published",)),
+                ("no_timeline", "whole_off_archive", True, ("the timelines the run published",)),
+                ("launcher_keeps_timeline", "whole_off_archive", False, ("a timeline by a program that keeps none",)),
+                ("binding_unsaid", "whole_off", True, ("the records under the binding",)),
+                ("first_pair_elsewhere", "whole_off_archive", True, ("the first pair",)),
                 # A STOP AT THE OPEN PAGE of a managed run: the role's status, nothing published, no corners
                 # saved, and what the run leaves as the table says.
                 # A finalizer that forgets it was interrupted: the program's run ended well behind the stop, so
