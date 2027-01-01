@@ -2186,17 +2186,32 @@ LAYOUT_FRAMES = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"
 CORNERS = [[100, 20], [300, 20], [300, 120], [100, 120]]
 
 
+def with_corners(text, corners):
+    """A game's settings with the scoreboard's corners (`rink.scoreboard.perspective_polygon`) written as a
+    writer of the game writes them: that key's value alone, every other byte of the text as it was. The key
+    can be there with a value on its line or with one written over the lines below it, or not be there, and
+    so can the board's map."""
+    value = json.dumps(corners)
+    board = (yaml.safe_load(text).get("rink") or {}).get("scoreboard")
+    if not (isinstance(board, dict) and board):
+        return set_saved_scalar(text, ["rink", "scoreboard"], json.dumps(dict(perspective_polygon=corners)))
+    if "perspective_polygon" not in board:
+        return set_saved_scalar(text, ["rink", "scoreboard", "perspective_polygon"], value)
+    node = yaml.compose(text)
+    for name in ("rink", "scoreboard"):
+        node = next(child for key, child in node.value if key.value == name)
+    key, held = next((key, child) for key, child in node.value if key.value == "perspective_polygon")
+    # A value written over the lines below its key ends where the next line's first word begins: the key's
+    # line and those lines are replaced by one. A value on its key's line is replaced where it stands.
+    line = text.rfind("\n", 0, held.end_mark.index) + 1
+    if held.end_mark.line > key.start_mark.line and not text[line:held.end_mark.index].strip():
+        return text[:key.start_mark.index] + "perspective_polygon: " + value + "\n" + text[line:]
+    return text[:held.start_mark.index] + value + text[held.end_mark.index:]
+
+
 def choose_corners(case, corners):
-    """The scoreboard's corners written into the game's settings as a writer of the game writes them: that
-    key's value alone, every other byte of the file as it was."""
-    text = case.config.read_text()
-    held = (yaml.safe_load(text).get("rink") or {}).get("scoreboard")
-    if isinstance(held, dict) and held:
-        held = dict(held, perspective_polygon=corners)
-        text = set_saved_scalar(text, ["rink", "scoreboard"], json.dumps(held))
-    else:
-        text = set_saved_scalar(text, ["rink", "scoreboard"], json.dumps(dict(perspective_polygon=corners)))
-    case.config.write_text(text)
+    """The scoreboard's corners written into the game's settings (`with_corners`)."""
+    case.config.write_text(with_corners(case.config.read_text(), corners))
     saved = ((case.saved().get("rink") or {}).get("scoreboard") or {}).get("perspective_polygon")
     assert saved == corners, (case.name, "the corners were not written", saved)
 

@@ -194,6 +194,31 @@ def main():
         for case in module.NOT_PLAYED["launcher"]:
             refused(None, case, False, "not played by this program")
         expect(len(module.CASES) == 49, "forty-nine cases")
+        # The scoreboard's corners as the case of a paused kept graph writes them into a game's settings: that
+        # key's value alone, in every shape a settings file holds the key in or lacks it.
+        shapes = {
+            "a value on the key's line": "rink:\n  scoreboard:\n    perspective_polygon: ~\n    flip: false\n  "
+                                         "stitched_output_generation: g\nother: 2\n",
+            "a value over the lines below": "rink:\n  scoreboard:\n    perspective_polygon:\n    - - 1\n      - 2\n"
+                                            "    - - 3\n      - 4\n    flip: false\n  stitched_output_generation: g\n",
+            "such a value, the last of its map": "rink:\n  scoreboard:\n    flip: false\n    perspective_polygon:\n"
+                                                 "    - - 1\n      - 2\n  stitched_output_generation: g\nother: 2\n",
+            "such a value, the last of the file": "rink:\n  stitched_output_generation: g\n  scoreboard:\n"
+                                                  "    perspective_polygon:\n      - [1, 2]\n      - [3, 4]\n",
+            "a board without the key": "rink:\n  scoreboard:\n    flip: false\n  stitched_output_generation: g\n",
+            "no board": "rink:\n  mask_frame:\n    sources: [left, right]\n  stitched_output_generation: g\n",
+            "an empty board": "rink:\n  scoreboard: {}\n  stitched_output_generation: g\n",
+        }
+        import yaml  # The cases' own dependency: a settings file is read as they read one.
+        for shape, text in shapes.items():
+            wanted = yaml.safe_load(text)
+            wanted["rink"]["scoreboard"] = dict(wanted["rink"].get("scoreboard") or {},
+                                                perspective_polygon=module.CORNERS)
+            try:
+                written = yaml.safe_load(module.with_corners(text, module.CORNERS))
+            except Exception as error:  # A text that no longer reads is the failure this holds.
+                written = "does not read: %s" % error
+            expect(written == wanted, "the corners written into settings with %s: %s" % (shape, written))
         # The case that solves from an edited match set needs the program that makes one, and says so.
         count[0] += 1
         bare = module.Context(program(programs, "one-bare", answers_of("one"), True), True, source, START,
