@@ -11596,6 +11596,49 @@ void TheViewFramedAgain(const fs::path& games) {
         "the same line with the board switched off is the tables' to refuse");
     fs::remove(corners);
   }
+  // FOUR REAL CORNERS IN THE GAME'S OWN FILE (unit 30n). A view edit retires them with the output they were
+  // chosen on, and what the cropper that plays is handed goes by the graph the view is framed in. In passes
+  // of their own (a rink mask of a selected time, as this game's is) the graph that plays is configured from
+  // the layers read again, behind the commit: it is handed none, and asks at the selector's page; the line
+  // goes on. In the graph the launch asks for (a mask of the first frame), kept from the recording's
+  // beginning or made again from later, the cropper was handed the game's corners at the launch and keeps
+  // them: refused by name, whichever of the two graphs it is.
+  {
+    const fs::path settings = game / "_hockeymon" / "config.yaml";
+    const auto with_corners = [&](const std::string& corners) {
+      WriteFramedGame(game);
+      std::ifstream in(settings);
+      std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      const std::string zeros = "[[0, 0], [0, 0], [0, 0], [0, 0]]";
+      const size_t at = text.find(zeros);
+      Expect(at != std::string::npos && text.find(zeros, at + 1) == std::string::npos, "the game's corners stand once");
+      text.replace(at, zeros.size(), corners);
+      std::ofstream(settings) << text;
+    };
+    const std::string first_frame = "--options=stitching.rink_mask_frame_time=auto";
+    const std::string handed =
+        "selecting the scoreboard's corners behind a view framed again in the launch's own graph: saved would be "
+        "framed again in the graph the launch asks for (" +
+        seen +
+        "), and the cropper of that graph is handed, at the launch, the corners the launch's settings hold for "
+        "the view it replaces: it would ask nobody, and draw or read the scoreboard at them; frame the view with "
+        "a rink mask of a selected time, which is made in passes, or from settings that hold no corners";
+    with_corners("[[100, 20], [300, 20], [300, 120], [100, 120]]");
+    opened(with(program, {narrower}), "a view edit in passes over a game that holds four real corners");
+    refused_for(
+        with(program, {narrower, first_frame, "--start-time=0"}),
+        handed,
+        "a view edit in a graph the application keeps over a game that holds four real corners");
+    refused_for(
+        with(program, {narrower, first_frame, "--start-time=60"}),
+        handed,
+        "a view edit in a graph made again over a game that holds four real corners");
+    // With the board switched off nothing is drawn at them: the launch goes on, as a view edit with no board.
+    opened(
+        with(program, {narrower, first_frame, "--start-time=0", undrawn}),
+        "the same kept graph with the board switched off");
+    WriteFramedGame(game);
+  }
   // The layout's variable on a launch that frames a view again: the desktop sets it on every launch of the
   // native runner, and a view edit is opened with it on both lines, as without it above (unit 30g's second
   // part, whose cases carry the variable).

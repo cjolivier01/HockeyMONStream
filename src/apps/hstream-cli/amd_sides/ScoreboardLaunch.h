@@ -106,6 +106,10 @@ struct ScoreboardUse {
   // all nought and the game's own file holds none: a null by a layer over a game with corners asks nobody,
   // and the zeros by a layer over a game without corners ask.
   bool unselected = false;
+  // The launch resolves four points that are not all nought, the game's or a layer's: the configurator hands
+  // them to the cropper of every graph it configures from the launch's document as it stands at the launch
+  // (unit 30n asks it of a view framed again in the launch's own graph, whose cropper keeps them).
+  bool handed = false;
 };
 
 // The use of a resolved launch; an error, in the launcher's words, where a resolver refuses its settings:

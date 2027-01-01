@@ -93,6 +93,7 @@ absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& conf
     // and nobody is asked; none there, and the cropper asks.
     if (*board && (*board)->corners != hm::program::ScoreboardCorners::kSaved)
       use.unselected = !game_holds_corners;
+    use.handed = *board && (*board)->corners == hm::program::ScoreboardCorners::kSaved;
     // A camera's cropper never asks for corners.
     if (use.camera)
       use.unselected = false;

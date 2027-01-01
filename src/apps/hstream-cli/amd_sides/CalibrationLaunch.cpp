@@ -1714,11 +1714,33 @@ std::optional<std::string> CalibrationOfALaterPart(
     // where the commit writes none: such a board is asked for like the game's own. A board that the
     // cropper's own switch turns off, with no reading layout in use, is drawn nowhere, and this question
     // says nothing of it.
+    //
+    // WHERE THE VIEW IS FRAMED IN THE GRAPH THE LAUNCH ASKS FOR (a rink mask of the first frame, or none: no
+    // pass of its own) the corners the launch resolves at its start are not retired for that graph's
+    // cropper: the configurator hands the cropper the corners of the launch's document
+    // (Configurator::apply_scoreboard_perspective), the two places that take a stale output's corners out of
+    // that document are passed over for a request to frame a view again, a graph made again is built from
+    // the same document, and no frame of a view framed again carries corners. Four real points there, the
+    // game's own or a lower layer's, are of the view the launch replaces: the cropper asks nobody and draws
+    // or reads the board at them on the new view, and where they lie outside it the launch ends at its first
+    // picture, its view edit committed (a launch of each has shown it, by a kept graph and by a graph made
+    // again: no page). Refused by name. In passes of their own the graph that plays is configured from the
+    // layers read again, behind the commit that retired the corners, and asks.
     if (seen.reframes && !line.calibration_only) {
       const auto use = ReadScoreboardUseWithoutCorners(launch);
       if (use.ok() && !use->camera && use->unselected) {
         if (const auto key = CornersTheLaunchNames(launch))
           return DrawnAtCornersOfTheOutputLeft("a view edit", *key, "the view framed again", name, seen.why);
+        if (seen.in_its_own_graph) {
+          const auto as_launched = ReadScoreboardUse(launch);
+          if (as_launched.ok() && as_launched->handed)
+            return "selecting the scoreboard's corners behind a view framed again in the launch's own graph: " + name +
+                " would be framed again in the graph the launch asks for (" + seen.why +
+                "), and the cropper of that graph is handed, at the launch, the corners the launch's settings "
+                "hold for the view it replaces: it would ask nobody, and draw or read the scoreboard at them; "
+                "frame the view with a rink mask of a selected time, which is made in passes, or from settings "
+                "that hold no corners";
+        }
         const FirstPicture at_the_picture = AtTheFirstPicture(use->read, ReadSelectorEnvironment()).does;
         if (at_the_picture == FirstPicture::kSavesTheZeros || at_the_picture == FirstPicture::kAsksNobody)
           return "a scoreboard without corners behind a view framed again, with nobody to ask: the launch draws or "

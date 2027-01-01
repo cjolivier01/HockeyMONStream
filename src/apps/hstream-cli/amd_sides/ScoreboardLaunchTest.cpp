@@ -95,11 +95,19 @@ std::string Use(const std::vector<std::string>& options, bool without = false, c
   return use.ok() ? Said(*use) : "refused: " + std::string(use.status().message());
 }
 
+// Whether the launch hands its cropper four real corners at its start (ScoreboardUse::handed): the launch as it
+// resolves, its corners among it.
+bool Handed(const std::vector<std::string>& options, const fs::path& overlay = {}) {
+  const auto use = amd::ReadScoreboardUse(Resolved(options, overlay));
+  return use.ok() && use->handed;
+}
+
 void TheUse() {
   const std::string camera = "rink.scoreboard.camera.enabled=true";
   // Four zeros and no layout, as the fixture is saved: no scoreboard at all.
   SaveCorners(kZeros);
   Expect(Use({kShown}) == "", "the four zeros switch the board off: " + Use({kShown}));
+  Expect(!Handed({kShown}), "and the cropper is handed none for the four zeros");
   Expect(
       Use({kShown, layout_option}) == "read ",
       "a layout read with the board switched off: " + Use({kShown, layout_option}));
@@ -107,6 +115,11 @@ void TheUse() {
   SaveCorners(kCorners);
   Expect(Use({kShown}) == "", "the board drawn at saved corners: " + Use({kShown}));
   Expect(Use({kShown, layout_option}) == "read ", "drawn and read: " + Use({kShown, layout_option}));
+  // Four real points are handed to the cropper at the launch, drawn or read; a board that is neither has
+  // no cropper's corners to hand.
+  Expect(Handed({kShown}), "four real corners are handed to the cropper at the launch");
+  Expect(Handed({kHidden, layout_option}), "and where the board is read there");
+  Expect(!Handed({kHidden}), "a board that is neither drawn nor read is handed none");
   Expect(Use({kHidden}) == "", "the board hidden, with no layout: " + Use({kHidden}));
   Expect(Use({kHidden, layout_option}) == "read ", "the board hidden and read: " + Use({kHidden, layout_option}));
   // No corners: the cropper asks where the board is drawn or read, and not where it is neither.
@@ -179,7 +192,9 @@ void TheUse() {
   const fs::path native = tree.root / "native-corners.yaml";
   Write(native, YAML::Load("pipeline: {hmplaycropper: {scoreboard-perspective-polygon: '1,1,9,1,9,5,1,5'}}"));
   SaveCorners("~");
+  Expect(!Handed({kShown}), "no corners in the game's file: none are handed");
   Expect(Use({kShown}, false, native) == "", "corners by the cropper's own key: " + Use({kShown}, false, native));
+  Expect(Handed({kShown}, native), "corners by the cropper's own key are handed too");
   Expect(Use({kShown}, true, native) == "unselected", "and without them: " + Use({kShown}, true, native));
   // The launch's own document is left as it was.
   SaveCorners(kCorners);
