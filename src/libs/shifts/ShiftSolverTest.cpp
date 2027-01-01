@@ -5,10 +5,11 @@
 // case for case, on the made-up games. To the roster suggestion's table. And to the list a solve writes: which
 // player is which, where the solver's seconds lie in game time, what binds the list to its run and its
 // roster, on evidence made by hand and on the made-up games.
-// No expectation here holds the -ffp-contract=off of the suggestion's and the list writer's targets: the
-// suggestion gives out whole numbers and the writer rounds a look's box to whole pixels, so a fused product
-// shows only for a look on the boundary between two sides, or a box's edge on half a pixel, to the last
-// place, and nothing here is such an input. The vote's option is held by solver_vote_test.
+// The boxes worked out by hand at the three cameras that were looked for (ATurnedPicture) hold the list
+// writer's -ffp-contract=off: each camera puts a box on half a pixel to the last place, where a fused product
+// gives the other pixel. No expectation here holds the suggestion's: it gives out whole numbers, and a fused
+// product changes one only for a look on the boundary between its two sides to the last place, which nothing
+// here is. The vote's option is held by solver_vote_test.
 // usage: shift_solver_test BASELINE.yaml
 #include "hstream/src/libs/shifts/ShiftSolver.h"
 
@@ -3023,6 +3024,27 @@ void TheEvidenceBetweenTwoGameTimes() {
   }
 }
 
+// A look's box in a picture of `width` by `height` as the list's writer works it out, once more by hand, a
+// product and a sum each: the camera's box moved and scaled, the box's centre turned about the camera's
+// centre, the box upright. With the left edge and the top as they are before they become whole pixels.
+struct BoxByHand {
+  std::array<int64_t, 4> box;
+  double left, top;
+};
+BoxByHand ArchiveBoxByHand(const EvidenceLook& seen, const EvidenceInstant& instant, double width, double height) {
+  const double scale_x = width / instant.camera_width, scale_y = height / instant.camera_height;
+  const double box_width = seen.width * scale_x, box_height = seen.height * scale_y;
+  const double angle = instant.angle_deg * M_PI / 180;
+  const double cx = instant.camera_left + instant.camera_width / 2, cy = instant.camera_top + instant.camera_height / 2;
+  const double x = seen.left + seen.width / 2 - cx, y = seen.top + seen.height / 2 - cy;
+  const double x_cos = x * std::cos(angle), y_sin = y * std::sin(angle);
+  const double x_sin = x * std::sin(angle), y_cos = y * std::cos(angle);
+  const double turned_x = cx + x_cos - y_sin, turned_y = cy + x_sin + y_cos;
+  const double across = (turned_x - instant.camera_left) * scale_x, down = (turned_y - instant.camera_top) * scale_y;
+  const double left = across - box_width / 2, top = down - box_height / 2;
+  return {{std::llround(left), std::llround(top), std::llround(box_width), std::llround(box_height)}, left, top};
+}
+
 void ATurnedPicture() {
   // Every instant's picture turned by ten degrees about the camera's centre: a look's box in the picture has
   // its centre where recording/ProgramView.h puts it, and stands upright. Once with a camera of half the
@@ -3085,6 +3107,65 @@ void ATurnedPicture() {
     Expect(
         looks == 30 && moved >= 29,
         what + ": every look of the turned picture lies elsewhere than in the picture that is not turned");
+  }
+  // The box once more by hand, to the pixel. At the two cameras above no box lies near half a pixel. The
+  // other three cameras were looked for: each puts one look's box on half a pixel to the last place (its
+  // top on 510.5; its left edge on 44.5; its left edge two last places below 880.5), where a product of the
+  // turned place that is fused into the sum after it gives the pixel on the other side. These three hold the
+  // target's -ffp-contract=off: the first the products of the turned point's y and of the top, the second
+  // the first product of the turned point's x and the left edge's, the third the second product of x.
+  struct Sought {
+    Camera camera;
+    size_t on_a_half;
+  };
+  for (const Sought& sought :
+       {Sought{{0, 0, 4000, 1000}, 0},
+        Sought{{500, 100, 3000, 750}, 0},
+        Sought{{500, 99.98585019760873, 3000, 750}, 1},
+        Sought{{496.9321820520462, 100, 3000, 750}, 1},
+        Sought{{501.58230843670316, 100, 3000, 750}, 1}}) {
+    const Camera& camera = sought.camera;
+    char numbers[96];
+    std::snprintf(numbers, sizeof numbers, "%.17g, %.17g", camera.left, camera.top);
+    const std::string what = std::string("A picture turned, by hand, the camera from ") + numbers;
+    Evidence evidence = Scanned("same_twice");
+    for (EvidenceInstant& instant : evidence.instants) {
+      instant.angle_deg = 10;
+      instant.camera_left = camera.left;
+      instant.camera_top = camera.top;
+      instant.camera_width = camera.width;
+      instant.camera_height = camera.height;
+    }
+    const SolveResult result =
+        Take(SolveToList(evidence, RosterOf(kHome, kAway), baseline, model, Request()), "a turned picture by hand");
+    size_t looks = 0, on_a_half = 0;
+    for (const Player& player : result.list.players)
+      for (const Shift& shift : player.shifts) {
+        if (!shift.best_look)
+          continue;
+        const Look& look = *shift.best_look;
+        const EvidenceLook* seen = nullptr;
+        for (const EvidenceLook& candidate : evidence.looks)
+          if (evidence.instants[static_cast<size_t>(candidate.k)].sample_id == look.sample_id &&
+              std::llround(candidate.left) == look.box[0] && std::llround(candidate.top) == look.box[1])
+            seen = &candidate;
+        Expect(seen != nullptr, what + ": the look's box is a look's of its instant");
+        if (!seen)
+          continue;
+        const BoxByHand by_hand = ArchiveBoxByHand(*seen, evidence.instants[static_cast<size_t>(seen->k)], 2000, 500);
+        Expect(
+            look.archive_box == by_hand.box,
+            what + ": the box is the one worked out by hand, at " + std::to_string(by_hand.left) + ", " +
+                std::to_string(by_hand.top));
+        // Within a million-millionth of half a pixel: a few last places of a number of some hundreds.
+        for (const double edge : {by_hand.left, by_hand.top})
+          on_a_half += std::fabs(edge - std::floor(edge) - 0.5) < 1e-12;
+        ++looks;
+      }
+    Expect(looks == 30, what + ": thirty looks");
+    Expect(
+        on_a_half == sought.on_a_half,
+        what + ": the boxes that lie on half a pixel to the last place, " + std::to_string(on_a_half));
   }
 }
 

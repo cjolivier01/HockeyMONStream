@@ -2166,18 +2166,25 @@ All on made-up numbers.
   more often is that number misread and is not suggested, and is a number like another once the rule is set
   aside; and of two numbers seen in nine minutes each, the two-digit one is suggested and the one-digit one,
   under its own thresholds, is not.
-- Two targets of this part are compiled with `-ffp-contract=off` and have no test that fails without it.
-  The roster suggestion (five lines with a fused product; 42 fused instructions for x86-64 with `-mfma`, 9
-  for ARM64) gives out whole numbers alone: its arithmetic only puts each look on one of two sides, first
-  by the side of the middle it lies on along the direction the colours vary most in, then by the nearer of
-  the two sides' means. A fused product changes a side only for a look that lies at the boundary between
-  the two to within the arithmetic's own last places, and no test has such a look. For the first of the
-  two rules the measured program has no answer to hold the port to there: it takes the direction from its
-  linear algebra, and the port finds it by multiplying until no part of it moves by 1e-13. The list's
-  writer (ten instructions on both) computes one thing, a look's box in a turned picture: four of its
-  fused products are a half, which is exact, and the box is rounded to whole pixels, so the other six show
-  only where an edge lies within a last place of half a pixel, which no box of a test does, and the turned
-  place takes the C library's sine and cosine besides.
+- The same test holds the list writer's `-ffp-contract=off`. The writer computes one thing, a look's box in
+  a turned picture, and rounds it to whole pixels, so a fused product shows only where an edge of the box
+  lies on half a pixel to the last place. The test works the box out once more by hand, a product and a sum
+  each, at five cameras, and the list's box is that to the pixel. Three of the cameras were looked for: each
+  puts one look's box on half a pixel to the last place (a top of 510.5, a left edge of 44.5, a left edge
+  two last places below 880.5), and the test counts the boxes that lie so at each camera. Of the ten
+  products GCC 13.3 fuses there without the option (for x86-64 with `-mfma` and for ARM64), four are a
+  half, which is exact; the test fails for each of the other six when that product is fused alone, with
+  `std::fma`. The place takes the C library's sine and cosine: on a host whose library gives another last
+  place for ten degrees the three boxes still lie within a million-millionth of half a pixel, which is
+  what the test counts, and the test passes, but a fused product may no longer give the other pixel there.
+- The roster suggestion's target is compiled with `-ffp-contract=off` and has no test that fails without
+  it (five lines with a fused product; 42 fused instructions for x86-64 with `-mfma`, 9 for ARM64). It
+  gives out whole numbers alone: its arithmetic only puts each look on one of two sides, first by the side
+  of the middle it lies on along the direction the colours vary most in, then by the nearer of the two
+  sides' means. A fused product changes a side only for a look that lies at the boundary between the two
+  to within the arithmetic's own last places, and no test has such a look. For the first of the two rules
+  the measured program has no answer to hold the port to there: it takes the direction from its linear
+  algebra, and the port finds it by multiplying until no part of it moves by 1e-13.
 - The same test holds the list: the sides and the numbers' spelling, a `7` beside a `07`, a player who is
   not dressed, a sweater without a number, a goalie; the clock, with a first instant that is not the
   archive's first picture; every member of the list of one game against the evidence and the roster it was
