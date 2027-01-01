@@ -26331,29 +26331,18 @@ not kept, and nothing of it is in this unit's files.
 **What the readings show of the application.** On the stitched monitor each of
 the application's three programs, master's among them, read 0.979 to 0.983 of
 the launcher; into the 4K copy 0.997 to 0.999. The two queues of the sinks'
-bin are not where the monitor's two percent are. GStreamer's scheduling log
-and its buffer pools' log of one launch of each of the three programs on that
-line (`GST_DEBUG=GST_SCHEDULING:6,bufferpool:6`; under the log no rate is the
-line's own; `logs/launch-ripper-after-p*-gst-pool-*.log`, read by
-`tools/cycle84.py`, `tools/pools84.py` and `tools/timeline84.py`) show the
-same hands on a camera's converted frames in each: a converter has two output
-buffers, a pair's two frames go through the mux into the stitcher, and the
-stitcher's thread gives both buffers back just before it pushes that pair's
-panorama; nothing of the sinks' bin or of the monitor holds one. A period is a
-stitch and the wait for the next pair's two frames. A converter is handed its
-next frame when its last one is at the mux, and where that was before the push
-ahead its two buffers are out until that push: its next conversion begins
-behind the push, where the stitcher waits for it, and not beside the stitch.
-That is what differs. A converter stands without a buffer 0.9 ms a frame by
-the mean in the launcher's log and 2.9 and 3.6 ms in the application's two,
-and both frames of the next pair come behind the push ahead in 5 of 100
-periods of the launcher's log and in 38 and 25 of 100 of the application's.
-The bin's two queues change neither. The application's graph has one more
-hand-over between threads ahead of the stitcher, a queue that the shared
-builder of the stitcher's bin makes: under the log the next pair is at the
-stitcher 0.21 ms behind its later frame at the mux, where the launcher's is
-0.05 ms behind it. Whether that is what sets the two programs' converters
-apart is not shown, and nothing is changed for it here.
+bin are not where the monitor's two percent are. The line has five users of
+the HIP runtime's four hardware queues in both programs, and the
+application's output shares a camera converter's queue where the launcher's
+two converters share one (the runtime's own log of its queues beside
+GStreamer's log of the elements' changes of state, one launch of each program:
+`logs/launch-ripper-after-ql2*-states_named-*.log`). With five queues or more
+named by the launch's environment (the runtime's `GPU_MAX_HW_QUEUES`, four
+where nothing names it) the application's line read 0.993 to 0.997 of the
+launcher, where it read 0.984 as it is in the same reading: three runs each of
+the launcher, of the application as it is and of the application at five, six,
+eight and sixteen queues, in turn, one of them not counted
+(`logs/turns-ripper-after-qn.txt`). No mend is made here.
 
 **Single edits.** Six edits of the one statement, listed before any was run
 (`edits/e1.list`), each built by itself and run against
@@ -26421,9 +26410,10 @@ sink, two by its row of the preview's element and an archive's beside it.
   now has the sinks that account is about.
 
 **Not done here.** The application's stitched monitor at 0.979 of the
-launcher's on a card stays a listed difference
-([`docs/amd-gpu.md`](amd-gpu.md), under the stitched playback's window) and a
-row of the cutover's gate. A launch that selects the scoreboard's corners
+launcher's on a card stays a listed difference, with its cause
+([`docs/amd-gpu.md`](amd-gpu.md), under the stitched playback's window), and a
+row of the cutover's gate: no mend is made for it. A launch that selects the
+scoreboard's corners
 behind a calibration into archives alone is still refused by name at the
 start-up ([unit 30d](#unit-30d-the-scoreboards-selection)).
 

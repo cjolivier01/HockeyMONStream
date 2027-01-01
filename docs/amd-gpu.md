@@ -2229,15 +2229,14 @@ that, and is kept:
   discards the two played one rate, in runs that are no counted reading. The
   two queues of the sinks' bin, behind which the panorama reaches the monitor,
   are not where the time is: a bin laid out without them read the same rate.
-  In GStreamer's logs of one launch of each program the cameras' converters
-  stand without an output buffer longer in the application, 2.9 and 3.6 ms a
-  frame by the mean in its two logs against 0.9 ms in the launcher's: each
-  converter has two, the stitcher gives a pair's two back when it pushes that
-  pair's panorama, and a conversion that did not begin beside a stitch is
-  waited for behind it. Nothing is changed for it here: [unit
+  The line has five users of the HIP runtime's four hardware queues in both
+  programs, and the application's output shares a camera converter's queue
+  where the launcher's two converters share one. With five queues or more
+  named by the launch's environment (the runtime's `GPU_MAX_HW_QUEUES`) the
+  application's line read 0.993 to 0.997 of the launcher. No mend is made:
+  [unit
   26d](gpu-backend-one-application-plan.md#unit-26d-the-archives-sinks-wait-for-no-picture)
-  has the readings and what the logs show, and it is a row of the cutover's
-  gate.
+  has the readings, and it is a row of the cutover's gate.
 
 Refused by name at the start-up, before the game is claimed: an archive
 beside the window where the line names it among its sinks, which the
