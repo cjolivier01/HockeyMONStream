@@ -1,26 +1,44 @@
-load("@rules_cc//cc:defs.bzl", "cc_binary")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_library")
 load("@rules_python//python:defs.bzl", "py_test")
+
+# What the tool's two programs share: the words every command takes, the stop a command watches for, the run
+# of one command.
+cc_library(
+    name = "commands",
+    srcs = ["Commands.cpp"],
+    hdrs = ["Commands.h"],
+    deps = [
+        "//src/libs/common:baseline_config",
+        "@com_google_absl//absl/status",
+        "@yaml-cpp",
+    ],
+)
 
 # The command-line tool for shift videos. It uses neither Qt nor a GPU, so it builds for both GPU
 # backends and in the plain Jetson build. One source a command; main.cpp names them.
+# It links neither libavcodec nor ONNX Runtime, so that it starts in milliseconds and in a process that may
+# start no thread: `scan`, which needs both, is the program below, and the tool starts it from beside its own
+# file (ScanProgram.cpp). The tool test reads the built tool's needed libraries for the two.
 cc_binary(
     name = "hstream-shifts",
     srcs = [
-        "Commands.h",
         "Correct.cpp",
         "Cut.cpp",
         "Import.cpp",
         "List.cpp",
         "Progress.h",
         "Roster.cpp",
-        "Scan.cpp",
+        "ScanProgram.cpp",
         "Shown.cpp",
         "Shown.h",
         "Video.cpp",
         "main.cpp",
     ],
+    # What the tool starts is built with it, into the same directory.
+    data = [":hstream-shifts-scan"],
     visibility = ["//visibility:public"],
     deps = [
+        ":commands",
         "//src/libs/common:baseline_config",
         "//src/libs/common:game_storage",
         "//src/libs/media:mp4_splice",
@@ -30,18 +48,41 @@ cc_binary(
         "//src/libs/shifts:correct",
         "//src/libs/shifts:documents",
         "//src/libs/shifts:effective",
-        "//src/libs/shifts:evidence",
         "//src/libs/shifts:import",
         "//src/libs/shifts:json",
-        "//src/libs/shifts:number_reader",
-        "//src/libs/shifts:reader_cpus",
-        "//src/libs/shifts:run",
-        "//src/libs/shifts:scan",
-        "//src/libs/shifts:scan_settings",
         "//src/libs/shifts:settings",
         "//src/libs/shifts:storage",
         "//src/libs/shifts:time",
         "//src/libs/shifts:videos",
+        "@com_google_absl//absl/status",
+        "@com_google_absl//absl/status:statusor",
+        "@yaml-cpp",
+    ],
+)
+
+# `hstream-shifts scan` as a program of its own: the scan, with the decoder and the number reader's runtime.
+# The tool finds it beside its own file, so the two are built and installed together; started by itself it
+# takes the command's words.
+cc_binary(
+    name = "hstream-shifts-scan",
+    srcs = [
+        "Scan.cpp",
+        "ScanMain.cpp",
+    ],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":commands",
+        "//src/libs/common:baseline_config",
+        "//src/libs/shifts:evidence",
+        "//src/libs/shifts:json",
+        "//src/libs/shifts:number_reader",
+        "//src/libs/shifts:numbers_read",
+        "//src/libs/shifts:reader_cpus",
+        "//src/libs/shifts:run",
+        "//src/libs/shifts:scan",
+        "//src/libs/shifts:scan_settings",
+        "//src/libs/shifts:storage",
+        "//src/libs/shifts:time",
         "//src/libs/shifts:work_directory",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
@@ -66,7 +107,8 @@ cc_binary(
 # `scan`; `shifts_correct_tool_test` those of `roster`, `correct`, what `list` shows of a corrected list and
 # of what is for review, and the review file. The scans that read pictures need this host's ffmpeg to encode
 # the pictures the test draws and this build to decode them; where either cannot, the test says SKIPPED and
-# holds what `scan` refuses.
+# holds what `scan` refuses. Every scan is started through the tool, which finds hstream-shifts-scan beside
+# its own file: the tool's `data` builds it there.
 [
     py_test(
         name = name,
