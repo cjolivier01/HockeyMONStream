@@ -553,8 +553,9 @@ class Watch:
             return None
         if self.found == "page":
             self.pages += 1
-            # A page nobody of the case answers stands until the launch's patience ends: the case fails there.
-            return self.page(process, self.announced) if self.page else None
+            # The first page is answered, by whoever the case has for it. A page nobody answers stands until the
+            # launch's patience ends, and a second announcement is counted and left: the case fails on either.
+            return self.page(process, self.announced) if self.page and self.pages == 1 else None
         return "q"
 
     def steps(self):
