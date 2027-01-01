@@ -21,6 +21,8 @@ import tempfile
 import yaml
 
 START = "60"
+# How long the page's operator holds an answer here: the cases' own is longer than a launch's waits.
+HELD = 0.5
 # The staged plans, as the cases' head lists them: each on maps made under a width limit of 2048, but `whole`,
 # whose maps are of the whole canvas.
 PLANS = dict(width=dict(max_output_width=1536),
@@ -161,9 +163,11 @@ def main():
             # the launcher's role, which does nothing wrong.
             launcher = (program(programs, "premise-%d" % count[0], answers_of("launcher"), module.ANSWERS["launcher"],
                                 False) if application else None)
+            # A stand-in's pause is short: how long the process stands stopped, and how long it is then watched.
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
                                      str(snapshot), patience=60, launcher=launcher, staged=str(staged),
-                                     control=control,
+                                     control=control, held=HELD,
+                                     pace=calibration.Pace(still=0.2, quiet=0.2, settle=0.2, key_quiet=0.3),
                                      finalizer=finalizer(programs, "finalizer-%d" % count[0], unpublished))
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
@@ -194,7 +198,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 30, "thirty cases")
+        expect(len(module.CASES) == 37, "thirty-seven cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
@@ -225,6 +229,22 @@ def main():
               ("view_width_kept", "launcher", "limit", 15), ("view_width_kept", "one", "limit", 15),
               ("view_width_kept", "launcher", "frames", 15), ("view_width_kept", "one", "frames", 22),
               ("view_width_kept", "launcher", "graph", "passes"), ("view_width_kept", "one", "graph", "kept"),
+              # The same under a preview: the stitched monitor on the panorama's line, by a saved request and
+              # by the line's width, and Program's preview.
+              ("view_monitor_kept", "launcher", "limit", 15), ("view_monitor_kept", "one", "limit", 15),
+              ("view_monitor_kept", "launcher", "frames", 15), ("view_monitor_kept", "one", "frames", 22),
+              ("view_width_monitor_kept", "launcher", "width", "solves"),
+              ("view_width_monitor_kept", "one", "width", "reframes"),
+              ("view_width_monitor_kept", "launcher", "frames", 15), ("view_width_monitor_kept", "one", "frames", 22),
+              ("view_width_kept_preview", "launcher", "width", "solves"),
+              ("view_width_kept_preview", "one", "width", "reframes"),
+              # The application's launch of it is two seconds long and is paused once under the scoreboard
+              # layout's variable: it says its limit's pairs and some more, and its pause keeps the cropper's
+              # sentence. The launcher's is a quarter of a second, with no pause.
+              ("view_width_kept_preview", "launcher", "limit", 15), ("view_width_kept_preview", "one", "limit", 120),
+              ("view_width_kept_preview", "launcher", "frames", 15), ("view_width_kept_preview", "one", "frames", 127),
+              ("view_width_kept_preview", "launcher", "kept", None),
+              ("view_width_kept_preview", "one", "kept", "Select the four scoreboard corners first."),
               # The width's line stopped inside what it makes, then the same line: the launcher calibrates
               # again, the application plays the request its configurator staged.
               ("view_width_stop", "launcher", "stopped", 130), ("view_width_stop", "one", "stopped", 1),
@@ -237,6 +257,39 @@ def main():
               ("view_forced", "launcher", "frames", 15), ("view_forced", "one", "frames", 15),
               ("view_saved", "one", "same", 13), ("class_tools", "one", "same", 9),
               ("view_saved", "one", "launcher_by", "a copy played here")) + widths, found)
+        # A view framed in the launch's own graph before a board that is drawn. With no four real points in
+        # the game's file both programs make the view and ask at one page, held open, with no pair ahead of its
+        # answer: the application in the graph it keeps (more pairs than the line's limit) and in the graph it
+        # makes again, the launcher in passes. With four real points the launcher solves and asks, and the
+        # application refuses both launches.
+        for case in ("view_own_page", "view_own_zeros"):
+            for role, did, graphs, pairs in (("launcher", "solves", ("passes", "passes"), (15, 15)),
+                                             ("one", "reframes", ("kept", "rebuild"), (22, 15))):
+                got = found.get((case, role)) or {}
+                for game, graph, frames in zip(("kept", "again"), graphs, pairs):
+                    part = got.get(game) or {}
+                    expect(part.get("did") == did and part.get("graph") == graph and part.get("frames") == frames
+                           and part.get("limit") == 15
+                           and part.get("page") == dict(line=part["page"]["line"], held=HELD, pairs_before_answer=0),
+                           "%s by the %s, %s: %s" % (case, role, game, part))
+        # A view framed in passes before a board that asks, on three sets of sinks: the page on each, by both
+        # programs, the archives written and the preview's channel shown behind it. The application says how
+        # many pictures the channel drew, and the launcher says no such count.
+        for role, did, counts in (("launcher", "solves", False), ("one", "reframes", True)):
+            got = found.get(("view_page_outputs", role)) or {}
+            drew = (got.get("preview") or {}).get("drawn")
+            expect(all((got.get(name) or {}).get("did") == did and (got.get(name) or {}).get("frames") == 15
+                       and ((got.get(name) or {}).get("page") or {}).get("pairs_before_answer") == 0
+                       for name in ("discards", "archives", "preview"))
+                   and (got.get("archives") or {}).get("archives") and ((drew or 0) > 0 if counts else drew is None),
+                   "view_page_outputs by the %s: %s" % (role, got))
+        got = found.get(("view_own_corners", "launcher")) or {}
+        expect(all((got.get(game) or {}).get("did") == "solves" and (got.get(game) or {}).get("page")
+                   for game in ("kept", "again")), "view_own_corners by the launcher: %s" % got)
+        got = found.get(("view_own_corners", "one")) or {}
+        expect(all((got.get(game) or {}).get("did") == "refuses" and "page" not in (got.get(game) or {})
+                   and (got.get(game) or {}).get("frames") == 0 for game in ("kept", "again")),
+               "view_own_corners by the one application: %s" % got)
         for case in ("view_saved", "class_in_process", "class_tools", "class_crop", "class_leveling"):
             for role in ("launcher", "one"):
                 expect((found.get((case, role)) or {}).get("frames") == 15, "%s by the %s plays" % (case, role))
@@ -337,6 +390,39 @@ def main():
                 ("kept_at_limit", "view_width_kept", (True,), ("the pairs against the line's limit",)),
                 ("kept_past_limit", "view_width_kept", (False,), ("the pairs against the line's limit",)),
                 ("graph_rebuilt", "view_width_kept", (True,), ("the restart's own record of its graph",)),
+                # The same under a preview (unit 30m's second part): the channel shown, its picture's size, no
+                # file, the pairs by role, and the application's own record.
+                ("kept_at_limit", "view_monitor_kept", (True,), ("the pairs against the line's limit",)),
+                ("kept_past_limit", "view_monitor_kept", (False,), ("the pairs against the line's limit",)),
+                ("graph_rebuilt", "view_monitor_kept", (True,), ("the restart's own record of its graph",)),
+                ("monitor_archives", "view_monitor_kept", both, ("the archives written",)),
+                ("picture_unfitted", "view_monitor_kept", both, ("the size of the channel's first picture",)),
+                ("reframe_solves", "view_monitor_kept", both, ("the stages of a reframe",)),
+                ("request_left", "view_monitor_kept", both, ("the saved state after a reframe",)),
+                ("kept_at_limit", "view_width_monitor_kept", (True,), ("the pairs against the line's limit",)),
+                ("graph_rebuilt", "view_width_monitor_kept", (True,), ("the restart's own record of its graph",)),
+                ("width_other", "view_width_monitor_kept", both, ("the table says",)),
+                ("monitor_archives", "view_width_monitor_kept", both, ("the archives written",)),
+                ("picture_unfitted", "view_width_monitor_kept", both, ("the size of the channel's first picture",)),
+                ("kept_at_limit", "view_width_kept_preview", (True,), ("the pairs against the line's limit",)),
+                ("kept_past_limit", "view_width_kept_preview", (False,), ("the pairs against the line's limit",)),
+                ("graph_rebuilt", "view_width_kept_preview", (True,), ("the restart's own record of its graph",)),
+                ("preview_archives", "view_width_kept_preview", both, ("the archives written",)),
+                ("picture_unfitted", "view_width_kept_preview", both, ("the size of the channel's first picture",)),
+                ("recorded_width_other", "view_width_kept_preview", (True,), ("the width the maps are of",)),
+                # The application's pause of that launch under the scoreboard layout's variable, on a game
+                # without corners: it keeps the cropper's sentence and no picture. A program that keeps
+                # nothing, a picture all the same or another owner's sentence; a pause that fails, that says a
+                # pair, or whose resume is said twice.
+                ("layout_keeps_nothing", "view_width_kept_preview", (True,), ("what the pause kept of a game",)),
+                ("layout_keeps_picture", "view_width_kept_preview", (True,), ("what the pause kept of a game",)),
+                ("layout_other_sentence", "view_width_kept_preview", (True,), ("what the pause kept of a game",)),
+                ("layout_other_number", "view_width_kept_preview", (True,),
+                 ("the pause the kept description names",)),
+                ("pause_fails", "view_width_kept_preview", (True,), ("the pause failed",)),
+                ("pause_says_pairs", "view_width_kept_preview", (True,),
+                 ("a pair was said while the process was paused",)),
+                ("resume_twice", "view_width_kept_preview", (True,), ("the acknowledgments",)),
                 # The width's line stopped inside what it makes, and the same line again.
                 ("stop_status", "view_width_stop", both, ("stopped inside it", "the status")),
                 ("failed_on_stop", "view_width_stop", both, ("stopped inside it", "a failed record")),
@@ -407,6 +493,26 @@ def main():
                 # And a managed run into archives alone.
                 ("finalizer:publishes_nothing", "view_width_managed_archives", both, ("the archives published",)),
                 ("archive_short", "view_width_managed_archives", both, ("the pictures of the published",)),
+                # A view framed in the launch's own graph before a board that is drawn. The application plays a
+                # game whose file holds four real corners, at them; the view keeps the corners it replaced; no
+                # page comes; a pair comes while the page stands; the page saves nothing; the application says
+                # that it made again a graph it keeps.
+                ("own_corners_played", "view_own_corners", (True,), ("the launch reframes; the table says refuses",)),
+                ("view_keeps_corners", "view_own_zeros", both, ("the pages announced",)),
+                ("view_keeps_corners", "view_own_corners", (False,), ("the pages announced",)),
+                ("no_page", "view_own_page", both, ("the pages announced",)),
+                ("pair_at_page", "view_own_page", both, ("a pair came ahead of the page's answer",)),
+                ("pair_at_page", "view_own_zeros", (True,), ("a pair came ahead of the page's answer",)),
+                ("page_unsaved", "view_own_page", both, ("the corners saved",)),
+                ("graph_rebuilt", "view_own_page", (True,), ("the restart's own record of its graph",)),
+                ("kept_at_limit", "view_own_zeros", (True,), ("the pairs against the line's limit",)),
+                # And framed in passes, on three sets of sinks.
+                ("no_page", "view_page_outputs", both, ("the pages announced",)),
+                ("pair_at_page", "view_page_outputs", both, ("a pair came ahead of the page's answer",)),
+                ("archive_missing", "view_page_outputs", both, ("the archives written",)),
+                ("channel_silent", "view_page_outputs", both, ("the channels that said a first picture",)),
+                ("ready_before_page", "view_page_outputs", both,
+                 ("a first picture was shown before the page was answered",)),
         ):
             for application in roles:
                 refused(fault, case, application, *named)

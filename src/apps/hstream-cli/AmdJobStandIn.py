@@ -30,12 +30,15 @@ file gone) has its mask made first, on Program's line, by both programs: the mas
 complete, the mask's file and the frame it was made from are written, and the calibration is complete under
 the owner it had; nothing of it is in an archive.
 
-A launch at a rotation (`--stitch-rotate-degrees`) that is not the one the game's saved output is of turns that
-output, by both programs: the saved rink mask, the stitched still and the scoreboard's corners go, and the
-settings name the turned output. Program's line then makes the turned output's mask first, as above; the
-panorama's line makes none and leaves the game without the three. An archive says the rotation its pictures
-are of. A line that hides the board (`pipeline.hmplaycropper.show-scoreboard=0`) draws and reads none and
-asks for no corners.
+A launch at a rotation (`--stitch-rotate-degrees`, or the rotation the game's settings name where the line
+names none) that is not the one the game's saved output is of turns that output, by both programs: the saved
+rink mask, the stitched still and the scoreboard's corners go, the saved output's name goes out of the
+settings, and the settings hold the record of the rotation the saved output was dropped for. So does a rotated
+launch of a game whose settings name no stitched output and hold no such record, or another rotation's.
+Program's line then makes the turned output's mask first, as above, and its settings name the turned output;
+the panorama's line makes none: its settings name no output, and the game is left without the three.
+An archive says the rotation its pictures are of. A line that hides the board
+(`pipeline.hmplaycropper.show-scoreboard=0`) draws and reads none and asks for no corners.
 
 A run claims the game while it plays and leaves what a playback writes. It begins at the line's start, or at the
 game's saved one (`playback.start_seconds`), with the first pair at or after it, and plays the line's limit or
@@ -392,7 +395,9 @@ def program(words):
         if word == "-g":
             game = words.pop(0)
         elif word.startswith("--start-time="):
-            start = Decimal(word.split("=", 1)[1])
+            # Seconds, or the desktop's hours, minutes and seconds.
+            parts = word.split("=", 1)[1].split(":")
+            start = sum(Decimal(part) * 60 ** index for index, part in enumerate(reversed(parts)))
         elif word.startswith("-t="):
             limit = Fraction(word.split("=", 1)[1])
         elif word.startswith("--enable-sinks="):
@@ -406,8 +411,10 @@ def program(words):
         elif word == "--stitching-calibration-only":
             stage = True
         elif word.startswith("--options="):
-            key, value = word[len("--options="):].split("=", 1)
-            options[key] = value
+            # One setting, or the desktop's group of several.
+            for item in word[len("--options="):].split(","):
+                key, value = item.split("=", 1)
+                options[key] = value
         elif word != "--enable-sources=URI-MULTIPLE":
             print("no line the stand-in plays: " + word, file=sys.stderr)
             return 78
@@ -420,6 +427,14 @@ def program(words):
     state = root / "_hockeymon"
     claim = state / "game-operation.yaml"
     manifest = os.environ.get("HSTREAM_JOB_MANIFEST")
+    # A line that names no rotation has the one the game's settings name, as the desktop's Save Preset writes
+    # one: a desktop's job resolves its rotation from the saved settings.
+    named_in_settings = re.search(r"^  post_stitch_rotate_degrees: *(\S+)", (state / "config.yaml").read_text(), re.M) \
+        if (state / "config.yaml").is_file() else None
+    if rotation == 0 and named_in_settings and named_in_settings.group(1) not in ("~", "null"):
+        rotation = Decimal(named_in_settings.group(1))
+    # The settings the desktop's main window names on every line it writes, by which a recipe is the desktop's.
+    desktops = "stitching.canvas_renderer" in options and "video_out.tone.exposure" in options
 
     def refused(words_of_it, status):
         """A launch that is turned down before its game is opened: one line, a status, and nothing touched,
@@ -464,6 +479,11 @@ def program(words):
         elif fault == "refuses_the_mask_job" and calibration_state(state / "config.yaml").get(
                 "rink_mask_status") == "pending":
             what = "an encode job of a game that would be calibrated first: %s (no saved rink mask)" % game
+        elif fault == "refuses_the_desktops_recipe" and desktops:
+            # As before a job's line was opened the window's table: a job that makes its mask, or turns the
+            # saved output, is refused for the first setting of the window's that its line names.
+            what = ("calibrating: the launch's options or overlay name stitching.canvas_renderer, and a launch "
+                    "that calibrates %s names only the settings its table opens (kOpenCalibrationSettings)" % game)
         if what:
             return refused(REFUSED_AT_THE_START % ("starting a launch" if fault == "refusal_other_words" else what), 78)
     if not manifest or (stage and not stitched_job and fault != "launcher_plays_the_panorama"):
@@ -510,19 +530,37 @@ def program(words):
         (state / "left-behind.txt").write_text("x\n")
 
     # A launch at another rotation than the game's saved output turns it, by both programs: the saved rink mask,
-    # the stitched still and the scoreboard's corners go, and the settings name the turned output. Program's
-    # line then makes the turned output's mask, below; the panorama's line makes none.
+    # the stitched still and the scoreboard's corners go, with the saved output's name. Program's line then
+    # makes the turned output's mask, below, and its settings name the turned output; the panorama's line makes
+    # none, and its settings name no output.
     saved_text = (state / "config.yaml").read_text()
     named = re.search(r"^  stitched_output_generation: (.*)$", saved_text, re.M)
     output = "unturned" if rotation == 0 else "turned by %s%s" % (
         rotation, ", in its own words" if fault == "names_another_output" else "")
-    turns = named is not None and named.group(1) != output and fault != "does_not_turn"
+    # A game that names no saved output is stale for a rotated launch by the record of the rotation the saved
+    # output was last dropped for (`stitching.generated_field_mask_post_stitch_rotate_degrees`): where the game
+    # holds none, or another rotation's, the launch turns, and writes the record.
+    recorded = re.search(r"^  generated_field_mask_post_stitch_rotate_degrees: *(\S+)", saved_text, re.M)
+    stale = rotation != 0 and (recorded is None or Decimal(recorded.group(1)) != rotation)
+    turns = (named.group(1) != output if named is not None else stale) and fault != "does_not_turn"
     if turns:
         for gone in ("rink_mask_0.png", "s.png"):
             if (state / gone).exists() and not (fault == "turn_keeps_the_mask" and gone == "rink_mask_0.png"):
                 (state / gone).unlink()
         if fault != "turn_keeps_the_name":
-            saved_text = saved_text.replace(named.group(0), "  stitched_output_generation: " + output)
+            # The saved output's name goes, and the settings hold the record of the turn. Where the line makes
+            # the turned output's mask, Program's, the settings then name the turned output; the panorama's
+            # line makes none and names none.
+            if named is not None:
+                saved_text = (saved_text.replace(named.group(0) + "\n", "") if stage else
+                              saved_text.replace(named.group(0), "  stitched_output_generation: " + output))
+            record = "  generated_field_mask_post_stitch_rotate_degrees: %s" % rotation
+            if recorded is not None:
+                saved_text = saved_text.replace(recorded.group(0), record)
+            elif re.search(r"^stitching:$", saved_text, re.M):
+                saved_text = re.sub(r"^stitching:$", "stitching:\n" + record, saved_text, count=1, flags=re.M)
+            else:
+                saved_text += "stitching:\n" + record + "\n"
         if fault != "turn_keeps_the_corners":
             saved_text = re.sub(r"^(\s*perspective_polygon:).*$", r"\1 ~", saved_text, flags=re.M)
         (state / "config.yaml").write_text(saved_text)

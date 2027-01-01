@@ -190,7 +190,7 @@ def main(arguments):
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
             accepted(case, True, "the one application held to the launcher", launcher=True)
-        expect(len(module.CASES) == 22, "twenty-two cases")
+        expect(len(module.CASES) == 24, "twenty-four cases")
 
         both = (False, True)
         status, claim, process = ("the finalizer's status",), ("claimed",), ("a process is left",)
@@ -324,6 +324,27 @@ def main(arguments):
                 ("artifact", "turned_stitched", (True,), ("an artifact of the calibration changed",)),
                 ("launcher_plays_the_job", "turned_stitched", (False,), ("the program's words",)),
                 ("launcher_plays_the_panorama", "turned_stitched", (False,), status),
+                # THE DESKTOP'S OWN JOBS (unit 30n): the recipe the main window saves, with the window's
+                # settings on the job's line. Of a game short of its rink mask: what mask_passes is held to,
+                # and an application that refuses the job for the first setting of the window's. At a turn,
+                # by the rotation the game's settings name: what the stitched-only job that turns is held to.
+                ("makes_no_mask", "desktop_mask_passes", both, ("the stages the run says of its calibration",)),
+                ("solves_too", "desktop_mask_passes", both, ("the stages the run says of its calibration",)),
+                ("another_owner", "desktop_mask_passes", both, ("the calibration the run left",)),
+                ("replaces_the_maps", "desktop_mask_passes", both, ("the run replaced the alignment's files",)),
+                ("pass_in_the_archive", "desktop_mask_passes", both, ("the archive's pictures",)),
+                ("records_nothing", "desktop_mask_passes", (True,), ("the receipt's kind",)),
+                ("refuses_the_desktops_recipe", "desktop_mask_passes", (True,), status),
+                ("launcher_plays_the_job", "desktop_mask_passes", (False,), status),
+                # The game of the desktop's job at a turn is as the window's Save leaves it: its mask, its still
+                # and its corners are gone before the job, and a program that does not turn is known by the
+                # record of the rotation the game then holds.
+                ("does_not_turn", "desktop_turned", (True,), ("the job left no record of the rotation",)),
+                ("turn_keeps_the_name", "desktop_turned", (True,), ("the job left no record of the rotation",)),
+                ("panorama_turn_says_a_stage", "desktop_turned", (True,),
+                 ("the stitched-only job that turns says a stage of a calibration",)),
+                ("refuses_the_desktops_recipe", "desktop_turned", (True,), status),
+                ("launcher_plays_the_panorama", "desktop_turned", (False,), status),
                 # A job that is stopped: each program's own answer.
                 ("launcher_completes", "terminated", (False,), ("the working archive",)),
                 ("cancel_keeps_claim", "terminated", (False,), ("the game's claim",)),
