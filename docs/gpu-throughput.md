@@ -62,9 +62,13 @@ Neither exception prints a line: the keys are then ignored in silence.
   reader. `PipelineApplication::configureInstances` makes the choice by the
   test `create_multi_source_bin` counts playlists with. A stop retires what
   `init_uri_playlist` listed, and the two differ for one form that only a
-  hand-written file has: a source of type URI whose `uri-list` holds no entry,
-  only blanks or separators, is counted, gets the read-ahead and is not
-  retired. Only the first function of the manual
+  hand-written file has: a source of type URI whose `uri-list` names no file
+  and is kept all the same. The parser drops an empty item and keeps a blank
+  one, so that is a list with an item of blanks (`uri-list: " "` or `" ; "`)
+  or with a sequence item that is only a separator (`- ";"`). Such a source is
+  counted, gets the read-ahead and is not retired. An empty list, or one
+  scalar of separators alone (`uri-list: ";"`), is not kept: its source is not
+  counted and gets no read-ahead. Only the first function of the manual
   `pipeline_runtime_control_test` holds this choice. No test that runs without
   a GPU does.
 * A file sink that keeps the clock (a sink section's `sync: 1`, on NVIDIA) is
