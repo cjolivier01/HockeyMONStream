@@ -36987,9 +36987,9 @@ a constraint of its own, 0 problems (the build file changes in four manual,
 AMD-only rules, which take the finalizer). The portable tests whose scripts
 or data the part changes were run by the build tool under a CUDA build and
 once on the Jetson by the system's Python: `amd_view_edit_case_test` (185
-cases), `amd_prompt_case_test` (141), `amd_calibration_case_test` (247) and
-`amd_window_line_statements_test` (946 checks). No single edit was run at
-this tree.
+cases), `amd_prompt_case_test` (141) and `amd_window_line_statements_test`
+(946 checks), and with them `amd_calibration_case_test` (247 cases), which
+the part does not change. No single edit was run at this tree.
 
 **What no check holds.**
 - Fourteen sentences of the stitching library's and one of the
