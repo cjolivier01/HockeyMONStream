@@ -40,14 +40,14 @@ int ExitStatusOf(const absl::Status& status);
 // command asks before every piece of long work.
 bool StopRequested();
 
-// Writes what a command prints as its result to the standard output: the text of a `list`, the plan of a dry
-// run, a synopsis that was asked for. Such a command ends well only when all of it is written: a write that
-// fails is the command's failure, Unknown, "cannot write WHAT to the standard output: " and the system's
-// word. A stop is looked for before every piece, and every tenth of a second while the output is not ready for
-// one, as the pipe to a pager is that nobody scrolls: Cancelled, "stopped before WHAT was printed to its end".
-// A piece is at most PIPE_BUF bytes, which a pipe that is ready takes whole and at once: behind a pipe the
-// command waits where it sees a stop, not inside a write. A command whose result is a file says its lines
-// without this, and goes on where nobody reads them.
+// Writes what a command prints as its result to the standard output, such as the text of a `list`, the plan of a dry
+// run, a roster that is shown or a synopsis that was asked for. Such a command ends well only when all of it is
+// written: a write that fails is the command's failure, Unknown, "cannot write WHAT to the standard output: " and the
+// system's word. A stop is looked for before every piece, and every tenth of a second while the output is not ready for
+// one, as the pipe to a pager is that nobody scrolls: Cancelled, "stopped before WHAT was printed to its end". A piece
+// is at most PIPE_BUF bytes, which a pipe that is ready takes whole and at once: behind a pipe the command waits where
+// it sees a stop, not inside a write. A command whose result is a file says its lines without this, and goes on where
+// nobody reads them.
 absl::Status PrintCommandResult(std::string_view text, const std::string& what);
 
 // Whether a signal has asked the command to stop, without a look at the standard input: for a command that

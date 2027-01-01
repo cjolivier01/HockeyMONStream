@@ -9,7 +9,7 @@
 // The colour of a sweater as 69 numbers: what a solver tells two teams apart by. It is a port of the
 // descriptor the measured scanner computed with numpy and OpenCV, and is held to that program's results
 // bit for bit: a solver's team model is fitted on these numbers inside each game, so another descriptor is
-// another solver. docs/shift-detection.md, "The colour of a sweater".
+// another solver. docs/shift-detection.md, "What it takes of a run".
 namespace hm::shifts {
 
 inline constexpr size_t kColourValues = 69;

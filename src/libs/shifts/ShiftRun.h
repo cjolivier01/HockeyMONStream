@@ -14,7 +14,7 @@
 
 // What a scan reads of a run's telemetry database: one pass, read-only, in one read transaction, every query
 // by the run's id. The database is the one a run published; nothing is written to it and nothing beside it.
-// docs/shift-detection.md, "What a scan reads".
+// docs/shift-detection.md, "Which files" and "What it takes of a run".
 namespace hm::shifts {
 
 // What the database says of the run before its tracked boxes are read.
