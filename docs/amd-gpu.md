@@ -2053,10 +2053,12 @@ that is not X11, each in the launcher's words. `--show` is a word of a line
 with `RENDER` among its sinks, from
 [unit 30e](gpu-backend-one-application-plan.md#unit-30e-the-solves-stitching-experiments-asks-for)
 on: Program's preview line says the same pairs and the same last record with
-the word and without it. Refused as a launch:
-`--show-scaled`, `--source-render-window-ids`, `--web-preview-run-id` and
-`--headless-render-video`, and the desktop's channels without a window for
-Program. A launch that is to leave a paused picture for the scoreboard's
+the word and without it. Named, each by its own form
+([the line's remaining forms](#the-lines-remaining-forms-in-the-one-application)):
+`--show-scaled`, which is the panorama's line's own,
+`--source-render-window-ids`, `--web-preview-run-id` and
+`--headless-render-video`. Refused as a launch: the desktop's channels
+without a window for Program. A launch that is to leave a paused picture for the scoreboard's
 layout is [the scoreboard's](#a-scoreboard-in-the-one-application). A seek
 under a preview is
 [unit 29](gpu-backend-one-application-plan.md#unit-29-seek)'s, and a stitched
@@ -2166,7 +2168,10 @@ launcher's own output for this stage
 (`VaProgramBridge::CreateStitchedMonitor`) behind the branch Program's
 preview has on a Program launch (`amd_sides/StitchedMonitor.h`). It shows
 the whole panorama with the brand mark at the size the desktop's preview
-budget allows, is opened as the launcher's paced output with
+budget allows, or, on a line with `--show-scaled` and a ratio above nought,
+at the size the configurator writes for the ratio
+([the line's remaining forms](#the-lines-remaining-forms-in-the-one-application)),
+is opened as the launcher's paced output with
 `--render-realtime` and plays one camera's recorded track. Without
 `--ui-preview-windows` the launch has that one window, the preview's own or
 the one `--render-window-id` names.
@@ -2233,8 +2238,11 @@ capture` for the telemetry alone); and the stitching benchmark with the
 render sink, which plays into the sink that discards alone. `--show` is a
 word of the line, from
 [unit 30e](gpu-backend-one-application-plan.md#unit-30e-the-solves-stitching-experiments-asks-for)
-on: the Stitching Experiments dialog's preview says it. Refused as a launch:
-`--show-scaled`, which the launcher plays. A
+on: the Stitching Experiments dialog's preview says it. `--show-scaled`
+with a ratio above nought is a word of the line too, as the desktop writes
+it beside `--show`
+([the line's remaining forms](#the-lines-remaining-forms-in-the-one-application));
+a ratio of nought is named. A
 calibration's four options may stand on the line: what the application then
 opens, and what it refuses, is under
 [Outputs on a graph that calibrates](#outputs-on-a-graph-that-calibrates).
@@ -3941,30 +3949,54 @@ Named in the reading of a playback's line, each before the claim:
   the launch's start or outlasts its time limit, a pace given as `1` or `0`
   (`playback.realtime`: the application's reader takes `true` and `false`),
   and the sample application's tiled display on Program's line;
+- output settings the launcher's resolver of Program's output refuses (a
+  `video_out` size that is odd, a tone outside its range, a
+  `runtime.amd.output.keyframe_interval` that is no positive number), on
+  every line the launcher's main asks that resolver of: Program's and the
+  panorama's. The application reads none of those on a stitched playback
+  into the sink that discards and would play it; such a line is refused
+  all the same, as the launcher's main refuses it. A scan's line and a
+  detection benchmark's are not asked;
 - the cropper's own property maps for its crop and its size, on Program's
   line; the output's rink map by settings that do not resolve, on a line
   that is not Program's; and the stitcher's own preview sink
   (`pipeline.hmstitcher.ui-preview`).
 
-**The configuration's root.** Where `HM_CONFIG_ROOT` names the
-configuration's directory, that directory has to be the application's own,
-by the directory's identity, and the line is otherwise refused by the
-variable's name. The launcher reads the structural file from the root it is
-named, and with it what the file refers to by a relative name; the
-application reads those from beside its own file. A link to the program's
-file from another directory is the same file and another launch. Where
-nothing names the root it is found from the program's own place, by the
-files. What is found there in a build's tree can be a view of the tree made
-of links, as a test's runfiles are, in which every link stands for the
-program's own file: there the file's identity is asked alone, and one file
-under two directories is one launch. The desktop always names the root to
-its runner. Installed, the root and the `-c` file it writes are in
-`/opt/hstream/configs`. In a build tree the root is usually the execution
-root's `configs`, a link to the source tree's directory, which is one
-directory. A desktop whose root is its own runfiles' `configs`, a directory
-of links, is refused: "a configuration root whose ds_hockey_app_config.yaml
-is not this program's own (HM_CONFIG_ROOT): unset HM_CONFIG_ROOT, or name
-the root this program is installed with".
+**The configuration's root.** `HM_CONFIG_ROOT` names the configuration's
+directory to both programs, and the desktop names it to every runner it
+starts, beside the `-c` file it writes. Where the variable names the
+application's own directory, by the directory's identity (a link to it is
+that directory), nothing more is asked and no directory is opened:
+installed, the root and the `-c` file are in `/opt/hstream/configs`; in a
+build tree the root is usually the execution root's `configs`, a link to
+the source tree's directory. A root that is another directory is taken
+where it is a view of the application's own:
+
+1. every file under the root, its directories walked and its links
+   followed, is the program's own file of that name, by the file's
+   identity. One that is another file, or that the program's own directory
+   does not hold, is refused by that file's name;
+2. `baseline.yaml` and `ds_hockey_app_config.yaml` stand under the root;
+3. on a line that names no structural file, every file of the program's own
+   directory stands under the root too: one that is missing is refused by
+   its name.
+
+A desktop under the build tool's test runner has such a root: its runfiles'
+`configs`, links to the part of the program's files that the test's data
+name, with a `-c` that is the file of that directory. Its line is opened.
+Rule 3 is for a line written by hand: without a structural file named the
+application looks a setting's relative reference up in its own directory
+first, where the start-up's reading looks in the root, so the root may then
+lack none of the program's files. The walk is bounded: a directory is read
+once, so a link that leads back to one is refused by its name, and a root
+holds at most 2,048 entries. A launch pays nothing where no root is named
+or the root is the program's own directory, and one walk of the root
+otherwise. The refusal says what to do, for a desktop as for a launch by
+hand: "a configuration root whose FILE is another file than this program's
+own (HM_CONFIG_ROOT): start the desktop or the launch with
+HM_CONFIG_ROOT=DIRECTORY, this program's own directory". Where nothing
+names the root it is found from the program's own place, by the files, and
+the structural file's identity is asked alone.
 
 What the unit opens:
 
@@ -4037,17 +4069,24 @@ stays:
 | --- | --- | --- |
 | an option or a letter of the NVIDIA application's alone | its parser turns the line down | named, with what to write |
 | `--benchmark-stitching` | its own loop over raw pairs | named: `--benchmark-stitching-only` measures the application's graph |
-| a question among other words | answers the question | named: ask it alone |
+| a question among other words | answers a help word (`--help`, `-h`, `-?`, `--help-all`) with its option table; its parser turns the other six question words down as options it does not know | named: ask it alone |
+| the launcher's own letter for a launch's options, `-o` | plays | named: write `--options=KEY=VALUE` |
+| the end of the options (`--`) behind them, a value that begins with a dash as a word of its own, a flag given a value, a number with a nought before it, the game named twice | plays, each read in its parser's own way | named |
+| a structural file of the launch's own (`-c FILE`) | plays | refused, in words that stood before |
 | a line without its sources | plays the saved cameras | named |
 | the sink that discards beside archives | plays | named |
 | the cropper's own maps, the stitcher's own preview sink, the rink map's settings on a line that is not Program's | plays | named |
 | a configuration that is not completed, two tiles with another batch size, the converter by an option, the tiled display | plays | named |
 | `playback.realtime` given as `1` or `0` | plays at that pace | named: write `true` or `false` |
 | a benchmark whose duration is a clip's end | runs its own benchmark to that end | named: write `--time-limit=SECONDS` |
-| a clip that ends at or before the launch's start, a time limit shorter than the clip, a memory profile that is none | its main ends the launch, status 1, once it has read the game's settings: a journal's time changes | named, status 78, the game as it was |
+| a clip that ends at or before the launch's start, a time limit shorter than the clip | its main ends the launch, status 1, once it has read the game's settings and before it claims the game: a journal's time moves | named, status 78, the game as it was |
+| a memory profile that is none | its main ends the launch, status 1, once it holds the game: a journal's time moves, and the time of the state's directory, by the claim it takes and gives back | named, status 78, the game as it was |
+| a preview and the sink that discards beside a detector that passes frames by | its main ends the launch once it holds the game, the same way | refused before the claim, in words that stood before |
 | `--show-scaled=0` | plays into no window | named: write `--enable-sinks=FAKE` |
+| `--show-scaled` on the panorama's line without the render sink | plays | named: write `--enable-sinks=RENDER` beside it |
 | `HSTREAM_AMD_PROGRAM_RUNNER` | chooses its graph; refuses another word | plays; says one line |
-| `HM_CONFIG_ROOT` naming another directory that holds or links the same files | plays | refused by the variable's name |
+| `HM_CONFIG_ROOT` naming a copy of the configuration's directory, or links to a part of it on a line that names no structural file | plays | refused by the name of the first file that is another, or that is missing |
+| `HM_CONFIG_ROOT` naming links to the program's files where the line names the root's structural file, or a whole tree of links | plays | plays |
 | a game of camera directories whose record names another synchronization method than the launch's settings resolve | plays the saved roles and offsets | infers the roles and synchronizes again, once, and records the method: about 35 s more at that launch's start on the Radeon RX 9060 XT |
 | the stitching benchmark of such a game | (its own benchmark) | infers and synchronizes in memory at every such launch, about 24 s of its start on the same card, and writes nothing of the cameras |
 | a detection benchmark, a player scan or a materialization of such a game | plays | refused by the game's name |
@@ -4055,8 +4094,10 @@ stays:
 
 `AmdLineFormCases.py` launches each form once as a person could write it,
 against either program by its role, and holds each program to its own
-answer; it also plays a launch under the runner's variable, the forced
-calibration's letter and the panorama's scaled window, whose size it reads
+answer, the game as it was to every path's time, a directory's among them;
+it also plays a launch under the runner's variable, the forced
+calibration's letter, a configuration root that is a view of the program's
+own directory, and the panorama's scaled window, whose size it reads
 without a display at two ratios. The application's window is read where
 its preview is captured, and the application saves a captured picture at
 no more than 1600 by 900, so the two ratios are a fifth and a tenth. `amd_line_form_lifecycle_test` runs it
