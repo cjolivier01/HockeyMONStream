@@ -3931,15 +3931,32 @@ HSTREAM_PROGRAM_BATCH=1 bash GAMES/GAME/hstream-job.sh < /dev/null
 With neither variable a job waits for its operator for as long as the page
 lives, thirty minutes: the shared application's answer on both backends.
 
-A job is played of a game that plays. Without the flag a managed run of
-Program's line goes on where its game is calibrated first, and where the
-launch turns the saved output. With the flag the application shapes every
-stage's sinks by it and never takes the settings' pace, and no launch has
-played a job that calibrates or turns: each is refused by name before the
-game is claimed (`an encode job of a game that would be calibrated first`,
-`an encode job that would turn the saved output`), until
-[unit 31j](gpu-backend-one-application-plan.md#unit-31j-the-jobs-that-are-not-played-yet)
-plays it. A job under `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` is no line. A
+A job is played of a game that plays, and of two more
+([unit 31j](gpu-backend-one-application-plan.md#unit-31j-the-jobs-that-are-not-played-yet)).
+A game that is short of its rink mask alone, where the mask is of a selected
+time, as the baseline's is: the application makes the mask first, in passes
+of their own that discard, and then plays the job. And a job at a rotation
+that is not the saved output's (`--stitch-rotate-degrees` in its recipe): it
+turns the saved output as its line does. The stitched-only job plays the
+turned panorama and leaves the game without its rink mask, its stitched still
+and its scoreboard's corners; Program's job makes the turned output's mask in
+passes and plays, and since the turn retires the game's corners it is run
+detached, with `HM_NO_SCOREBOARD=1`, or with its board hidden by its recipe
+(`pipeline.hmplaycropper.show-scoreboard=0`): with a board in use and neither
+variable it would ask at a page behind the mask's passes, which is refused
+by name.
+
+Refused by name before the game is claimed (`an encode job of a game that
+would be calibrated first`): a job that makes its alignment (a game that is
+new or pending, a forced line); a job whose rink mask is made in the graph it
+asks for, a mask of the first frame; and a job of a game whose rink mask
+keeps its frame at another precision than the job stitches at, for which the
+mask would be made again. The application never takes the settings' pace for
+a job, so where a job with a first-frame mask plays from the recording's
+beginning its graph is kept whatever `playback.realtime` says, and the job is
+refused there in the sentence of an output on a kept graph; from a later
+start it is refused by the job's name. A job under
+`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` is no line. A
 job whose recipe names the two settings the desktop's main window writes on
 every line (`stitching.sync_method`,
 `pipeline.hmstitcher.properties.high-bit-depth`) is played where its line
