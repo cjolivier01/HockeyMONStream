@@ -190,8 +190,10 @@ class Run:
         threading.Thread(target=self.read, daemon=True).start()
         # What the run is in the middle of.
         self.stopped = self.paused = self.attempted = self.playing = False
-        # A pause of the pipeline that did not arrive in its time, and a run that stands paused behind it.
+        # A fault: a pause with a page open whose run stands paused once the page is answered.
         self.pause_pending = self.stands = False
+        # Whether the application has said that it reads its commands.
+        self.commands_said = False
         self.requested = 0
         self.page = self.blocked = self.late_capture = None
         self.restart_owed = self.ready_said = self.layout_said = self.editor = self.calibrating = False
@@ -444,6 +446,8 @@ class Run:
         answer, page, self.page = self.page.answer, self.page, None
         page.close()
         if answer == ("refused",):
+            if self.fault == "refusal_ends_late":
+                time.sleep(self.told.get("late", 3.0))
             self.fail(SNAPSHOT_CHANGED)
         if answer == ("save",):
             say("Loaded scoreboard perspective polygon from config reload\n")
@@ -461,15 +465,17 @@ class Run:
             self.capture(late)
         if self.fault == "end_runs_out" and time.monotonic() - opened > 0.2:
             self.fail("The source waited too long for its last pairs")
-        if self.pause_pending and self.fault != "pause_page_plays_on":
-            # The pause that failed completes now that the cropper hands its picture on, and nothing plays
-            # the pipeline again.
+        if self.pause_pending:
+            # The fault's run: the pause's change of state completes now that the cropper hands its picture
+            # on, and nothing plays the pipeline again.
             self.stands = True
 
     def cropper(self):
         """What the cropper does with a picture before it draws: a selection that was asked for, and the
         first picture of a game nobody chose corners for."""
         self.playing = True
+        if self.fault != "commands_behind_page":
+            self.reads_commands()
         if self.panorama:
             return
         again = self.fault == "second_page" and self.requested > 1
@@ -498,6 +504,12 @@ class Run:
         self.select()
 
     # The commands.
+
+    def reads_commands(self):
+        """The application's line where it begins to read its commands, once; the launcher says none."""
+        if self.application and not self.commands_said:
+            self.commands_said = True
+            say("\nRuntime commands:\n")
 
     def serve(self, open_page=False):
         """Reads what is in the input. The application reads none before its pipeline plays, and none while
@@ -564,15 +576,15 @@ class Run:
         return self.frames is not None
 
     def pause(self, generation, open_page):
-        fails = self.application != (self.fault == "pause_page_wrong")
-        if open_page and self.frames is not None and self.sinks == {"ENCODE_FILE"} and fails:
-            # The variable makes a pause first pause the pipeline, and an archive's sink waits for a picture
-            # the cropper holds: the pause does not arrive in its time, and the change of state stays
-            # pending.
+        at_page = open_page and self.frames is not None and self.sinks == {"ENCODE_FILE"}
+        if at_page and self.fault == "pause_page_fails":
+            # A fault: an archive's sink that waits for a picture the cropper holds. The variable makes a
+            # pause first pause the pipeline, the pause does not arrive in its time, and the program says so.
             sys.stderr.write("runtime process pause failed: paced pipeline did not quiesce\n")
             sys.stderr.flush()
-            self.pause_pending = True
             return
+        if at_page and self.fault == "pause_page_stands":
+            self.pause_pending = True
         self.paused = True
         if self.keeps_frame() and (self.calibrating or self.corners() in (None, ZEROS)):
             # No picture to keep, and a description that says why: a pass has no frame yet, and a cropper
@@ -662,7 +674,8 @@ class Run:
     def finish(self):
         say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d\n" % (
             len(self.times) + (self.fault == "wrong_last_record"), 0 if self.panorama else 7 * len(self.times)))
-        if "ENCODE_FILE" in self.sinks:
+        if "ENCODE_FILE" in self.sinks and self.pictures:
+            # An archive's output opens at its first picture: a run that hands none on writes none.
             path = Path(self.options.get("video_out.output_video_path") or
                         Path(self.environment["HM_OUTPUT_WORK_DIR"]) / self.name / "program.mp4")
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -732,6 +745,7 @@ class Run:
             if self.stopped:
                 break
             self.cropper()
+            self.reads_commands()
             if self.stands and not self.stopped:
                 # A run that stands paused: its position does not move, and a timed run's watch ends it,
                 # here at once and in a program after a minute. The pair that waited comes out as it ends.

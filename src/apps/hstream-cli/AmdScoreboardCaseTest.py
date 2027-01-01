@@ -21,15 +21,17 @@ import tempfile
 import AmdScoreboardCases as cases
 
 RATE = Fraction(60000, 1001)
-# The stand-in's recording: the first pair a little after the start, and a pair every 3 ms.
-RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pace": 0.003}
+# The stand-in's recording: the first pair a little after the start, and a pair every 3 ms. `late` is how long
+# a program whose fault is to end late behind a refusal takes: twice the time the cases give one here.
+RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pace": 0.003, "late": 2.0}
 START = "3"
 CANVAS = (1200, 400)
-# The operator's long look is a third of a second here, and a run that has stopped answering is known in two.
-PACE = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=30)
+# The operator's long look is a third of a second here, a run that has stopped answering is known in two, and
+# a run ends behind its cropper's refusal within one.
+PACE = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=30, ends=1.0)
 # The patience of a play that is to run out of it: several times what a program without a fault takes of
 # the same case, so that a play is refused for its fault and not for a slow host.
-STALLED = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=8)
+STALLED = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=8, ends=1.0)
 
 GAME = """game:
   videos:
@@ -169,9 +171,9 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in cases.CASES:
             accepted(case, True, "the one application's role")
-        expect(len(cases.CASES) == 37 and
+        expect(len(cases.CASES) == 39 and
                cases.CAMERA_CASES == ["camera_drawn", "camera_read", "camera_stop", "camera_pause"],
-               "thirty-seven cases, and the camera's four")
+               "thirty-nine cases, and the camera's four")
         expect(cases.cases_of(True) == cases.CASES + cases.CAMERA_CASES == cases.cases_of(False),
                "either program plays the camera's four where no case is named")
         expect(cases.ANSWERS["launcher"]["camera_stop"] == "drains" and cases.ANSWERS["one"]["camera_stop"] == "drops",
@@ -246,6 +248,10 @@ def main():
                 ("request_twice_answered", "second_request", False, ("the two requests' answers",)),
                 ("request_twice_answered", "second_request", True, ("the two requests' answers",)),
                 ("stop_drops_pair", "stop_at_first", False, ("the pair that waited for the operator",)),
+                ("stop_drops_pair", "stop_first_archive", False, ("the pair that waited for the operator",)),
+                ("commands_behind_page", "stop_first_archive", True, ("reads its commands before the page",)),
+                ("claim_left", "stop_first_archive", True, ("claimed",)),
+                ("status", "stop_first_archive", False, ("the status",)),
                 ("stop_drops_pair", "stop_page_archive", False, ("the pair that waited for the operator",)),
                 ("stop_drops_pair", "stop_page_archive", True, ("the pair that waited for the operator",)),
                 ("status", "stop_page_archive", True, ("the status",)),
@@ -253,6 +259,11 @@ def main():
                 ("end_runs_out", "wait_at_end", True, ("the status",)),
                 ("save_taken_stale", "save_refused", False, ("the status",)),
                 ("save_taken_stale", "save_refused", True, ("the status",)),
+                ("save_taken_stale", "save_refused_archive", False, ("the status",)),
+                ("save_taken_stale", "save_refused_archive", True, ("the status",)),
+                ("refusal_ends_late", "save_refused_archive", False, ("did not end behind its cropper's refusal",)),
+                ("refusal_ends_late", "save_refused_archive", True, ("did not end behind its cropper's refusal",)),
+                ("claim_left", "save_refused_archive", True, ("claimed",)),
                 ("request_twice_answered", "request_at_launch", True, ("the request's answer",)),
                 ("late_input", "request_at_launch", False, ("a request before the first picture",)),
                 ("first_picture_plays", "refused_first_picture", False, ("the status",)),
@@ -361,8 +372,10 @@ def main():
                 ("gap", "forms_preview", True, ("the pairs do not count from nought",)),
                 ("wrong_last_record", "reselect_setting", False, ("the last record",)),
                 ("wrong_last_record", "layout_discard", True, ("the last record",)),
-                # The application's run plays on behind a pause that failed with its page open: it stands.
-                ("pause_page_plays_on", "layout_pause_page", True, ("the run stopped answering at step",))):
+                # A run that stands paused behind its page, once the pause is resumed and the page answered:
+                # its limit's watch ends it short of its pairs.
+                ("pause_page_stands", "layout_pause_page", False, ("a run that plays on behind its pause",)),
+                ("pause_page_stands", "layout_pause_page", True, ("a run that plays on behind its pause",))):
             refused(fault, case, application, *named)
         # A program that has stopped answering, or that asks an operator nobody stands in for, does not end:
         # the case gives it its patience, here eight seconds, and refuses it.
@@ -373,8 +386,10 @@ def main():
             ("seek_taken", "reselect_open", True), ("setting_other_way", "reselect_setting", False),
             ("second_page", "second_request", False), ("second_page", "second_request", True),
             ("stop_ignored_at_page", "stop_at_first", False), ("stop_ignored_at_page", "stop_at_first", True),
-            ("detached_asks", "detached", True), ("pause_page_wrong", "layout_pause_page", False),
-            ("pause_page_wrong", "layout_pause_page", True))
+            ("stop_ignored_at_page", "stop_first_archive", False),
+            ("stop_ignored_at_page", "stop_first_archive", True),
+            ("detached_asks", "detached", True), ("pause_page_fails", "layout_pause_page", False),
+            ("pause_page_fails", "layout_pause_page", True))
         # A program without a fault ends well inside that patience, in each of those cases and roles.
         for case, application in sorted({(case, application) for _, case, application in stalled}):
             accepted(case, application, "a program without a fault, under the patience a stalled one runs out",
@@ -384,6 +399,12 @@ def main():
         # Beside the one application: readings that are not the launcher's, and a picture that is not.
         refused("readings_differ", "forms_discard", True, "the two programs' readings", launcher=True)
         refused("board_elsewhere", "graphic_archive", True, "the two programs' pictures", launcher=True)
+
+        # A Stop at a first picture's page into an archive: the one application's answer lets its run end
+        # without the pair that waited. The case takes that run, and holds that a run that says no pair left
+        # no archive.
+        found = accepted("stop_first_archive", True, "the one application's run that says no pair", "stop_drops_pair")
+        expect(found.get("frames") == 0, "stop_first_archive takes a run that says no pair and leaves no archive")
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("forms_discard", False, "a setting that waits, in a run with no page", "setting_other_way")
