@@ -18,6 +18,11 @@ import resource
 import sys
 from pathlib import Path
 
+# MMDetection can load ONNX Runtime's package (through an mmcv that imports
+# kornia), and that package makes an event client when it is imported. This,
+# set before the import, leaves the client unmade (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
+
 
 # MMDetection 3.x still calls pkgutil.find_loader(), removed in Python 3.14.
 # Keep this source-only oracle compatible without altering the production

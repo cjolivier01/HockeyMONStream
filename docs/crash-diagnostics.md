@@ -98,11 +98,16 @@ finalized at the time is lost. The thread dump names where each thread was
 parked, which is usually enough to tell a stuck encoder or decoder release
 apart from a pad lock left behind by an earlier failure.
 
-A Program run that prepared its rink mask lists a thread named `rink-session`
-there whatever wedged the shutdown. One that waits in a futex is ONNX
-Runtime's own, idle from the first rink session of the process to its end. One
-that runs or sleeps is a session still being created, which the stitcher's
-destruction waits for; `docs/calibration-wall-time.md` describes that wait.
+A thread named `rink-session` there is the thread that creates the rink
+model's session, or one started from it. The creating thread is in the list
+while a session is still being created, which the stitcher's destruction waits
+for; `docs/calibration-wall-time.md` describes that wait. When it creates the
+session on the CPU, the session's worker threads start from it and carry the
+name for as long as the session is held. A report from before ONNX Runtime's
+event client was switched off (`docs/user-storage.md`) can list one more: the
+first session of a process started the client's thread, which took the name of
+the thread that made that session and stayed until the process ended, waiting
+in a futex whenever it was looked at. HStream's programs no longer start it.
 
 `HM_SHUTDOWN_WATCHDOG_SECONDS` overrides the budget; `0` disables the watchdog
 entirely, which is the right setting when attaching a debugger to a hang. The
