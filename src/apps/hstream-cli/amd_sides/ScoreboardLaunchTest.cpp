@@ -480,6 +480,20 @@ void TheVariable() {
       "a directory, on a launch that turns the saved output: " +
           Text(amd::LayoutFrameNotKept(directory.string(), true)));
   Expect(amd::LayoutFrameNotKept("frames", true) == no_path, "the value is asked first");
+  // A launch that calibrates in a graph the application keeps, with an archive or a preview on it (unit 30m),
+  // is refused it too, in a sentence of its own: no launch has played the pause that keeps the picture on a
+  // graph that calibrated and has the launch's outputs on it. A turn is said first.
+  const std::string on_a_kept_graph =
+      what + " on a launch that calibrates in a graph the application keeps, with an archive or a preview on it";
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), false, true) == on_a_kept_graph,
+      "a directory, on a kept graph under an output: " +
+          Text(amd::LayoutFrameNotKept(directory.string(), false, true)));
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), true, true) == what + " on a launch that turns the saved output",
+      "a turn is said ahead of a kept graph under an output");
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, false, true), "no variable, on a kept graph under an output");
+  Expect(amd::LayoutFrameNotKept("frames", false, true) == no_path, "the value is asked first there too");
   // As the variable is set.
   ClearEnvironment();
   Expect(!amd::ReadLayoutFrameVariable(), "not set");
@@ -885,6 +899,36 @@ void TheWholeQuestion() {
   Set("HM_NO_SCOREBOARD", "1");
   Expect(!Whole({kShown}, turned), "a turn under an output with nobody to ask: the zeros, and no page");
   ClearEnvironment();
+  // Behind a calibration that is made in a graph the application keeps (unit 30m), under an archive or a
+  // preview, no launch has played the page: the outputs of a kept graph are that graph's own, and the launches
+  // that showed it draw and read no board. Refused by name, in a sentence of its own, whichever the sinks and
+  // ahead of the archives' own; a turn's is said first. Into the sink that discards a kept graph is the lines
+  // `calibrates` and `solves` above, whose page is played.
+  amd::ScoreboardLine kept = solves, kept_mask = calibrates, kept_archives = solves, kept_turned = solves;
+  kept.kept_under_outputs = kept_mask.kept_under_outputs = true;
+  kept_archives.kept_under_outputs = kept_archives.archives_alone = true;
+  kept_turned.kept_under_outputs = kept_turned.turns_under_outputs = true;
+  const std::string behind_kept =
+      "selecting the scoreboard's corners behind a calibration made in a graph the application keeps, with an "
+      "archive or a preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask "
+      "for its corners at the first picture of the graph that calibrated, with the launch's outputs on it";
+  Expect(
+      Whole({kShown}, kept) == behind_kept,
+      "a solve in a graph that is kept, under an archive or a preview: " + Text(Whole({kShown}, kept)));
+  Expect(Whole({kHidden, layout_option}, kept) == behind_kept, "the same for a board that is read");
+  Expect(Whole({kShown}, kept_archives) == behind_kept, "and into archives alone, in the kept graph's sentence");
+  Expect(Whole({kShown}, kept_turned) == behind_turn, "a turn's page is said ahead of the kept graph's");
+  Expect(!Whole({kHidden}, kept), "a kept graph under an output, of a launch without a board");
+  Expect(!Whole({kShown, layout_option}, kept_mask), "a mask alone made in a kept graph keeps the corners: no page");
+  Set("HM_NO_SCOREBOARD", "1");
+  Expect(!Whole({kShown}, kept), "a kept graph under an output with nobody to ask: the zeros, and no page");
+  ClearEnvironment();
+  SaveCorners("~");
+  Expect(
+      Whole({kShown}, kept_mask) == behind_kept,
+      "no corners, behind a mask alone made in a kept graph, under an output");
+  Expect(!Whole({kShown}, calibrates), "and the same into the sink that discards: the page of the kept graph");
+  SaveCorners(kCorners);
 
   // Corners the launch's own layer names, on a launch that makes its alignment or turns the saved output.
   // The game's own are retired with the output they were chosen on, and the game's null then stands over
@@ -1017,6 +1061,21 @@ void TheWholeQuestion() {
   Expect(
       !Whole({kShown}, reframed_panorama),
       "on the panorama's line that frames a view again: " + Text(Whole({kShown}, reframed_panorama)));
+  // A launch that calibrates in a graph the application keeps, with an archive or a preview on it (unit 30m):
+  // refused by name on either line, in a sentence of its own. The graph into the sink that discards, and the
+  // graph that is made again, keep the variable: those are the lines `calibrates` and `solves`.
+  amd::ScoreboardLine kept_program = calibrates, kept_panorama = panorama;
+  kept_program.kept_under_outputs = true;
+  kept_panorama.calibrates = kept_panorama.kept_under_outputs = true;
+  for (const amd::ScoreboardLine& line : {kept_program, kept_panorama}) {
+    said = Whole({kShown}, line);
+    Expect(
+        said == frame + " on a launch that calibrates in a graph the application keeps, with an archive or a "
+                        "preview on it",
+        std::string("on a kept graph under an output, ") +
+            (line.calibration_only ? "the panorama's line: " : "Program's line: ") + Text(said));
+  }
+  Expect(!Whole({kShown}, calibrates), "a line that calibrates and is no kept graph under an output keeps it");
   Set(kVariable, "frames");
   for (const amd::ScoreboardLine& line : {plays, panorama, calibrates}) {
     said = Whole({kShown}, line);

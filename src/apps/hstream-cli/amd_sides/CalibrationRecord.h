@@ -119,12 +119,14 @@ constexpr bool SaysTheEnd(Record record) {
 // A graph that calibrates and is kept has its outputs open: they open at its first picture, which comes
 // when its calibration is complete. But the graph is made before that calibration, so what a side would
 // read of the game's calibration where the graph is made is not there yet, or is of the calibration the
-// graph replaces: such a thing is read at its first use. No launch the start-up sees calibrate comes here
-// with an archive, a preview or the stitched monitor: the start-up refuses an output on a kept graph by
-// name, because the stitched ones end such a launch at their first picture (CalibrationLaunch.h,
-// OutputsOnAGraphTheCalibrationKeeps). What comes here so is a game that only the configurator finds stale,
-// and a launch whose mask of a selected time a layer below the line switches off at the stitcher
-// (`calibrate-field-mask`): the start-up sees passes there, and the application calibrates in the line's graph.
+// graph replaces: such a thing is read at its first use. And where the stitcher of such a graph made the
+// alignment it says its caps a second time, with its canvas's size, once the graph's sources and sinks
+// stand: the sides hand those caps on behind a batch demux (LaterCaps.h), so that an output is given
+// pictures of the size its caps name (unit 30m). A launch comes here with an archive, a preview or the
+// stitched monitor where the start-up sees it calibrate in the graph it asks for, where only the
+// configurator finds its game stale, and where a layer below the line switches a mask of a selected time
+// off at the stitcher (`calibrate-field-mask`): the start-up sees passes there, and the application
+// calibrates in the line's graph.
 struct Outputs {
   // The outputs take pictures. False: every one is closed.
   bool open = true;

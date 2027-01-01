@@ -564,11 +564,16 @@ the timed-mask lifecycle test's stand-in session, which takes 5 s to create,
 the stopped run printed the line, then "Pipeline dispose did not finish within
 2 s" with `name=rink-session wchan=hrtimer_nanosleep` in its list, and exited
 70. `/proc` showed the thread under that name in each of the seven samples taken
-before the process was gone. With the real model a second thread carries the
-name, and keeps it: ONNX Runtime starts a thread of its own with the first
-session of a process, from the thread that creates that session, and it stays
-until the process ends. A `rink-session` that waits in a futex while no
-session is being created is that one. Interrupted Program runs on the
+before the process was gone. With the real model a second thread carried the
+name at the time, and kept it: the first session of a process started the
+thread of ONNX Runtime's event client, from the thread that creates that
+session, and it stayed until the process ended, in a futex whenever it was
+looked at. HStream's programs no longer start that client
+(`docs/user-storage.md`). With it off, a probe of the session code in a
+process that already held the GPU's context listed no thread of that name once
+the creating thread had ended, while a session on the GPU was held or after
+it. A session that thread creates on the CPU has its worker threads under the
+name until it is released. Interrupted Program runs on the
 16673x5418 canvas, master and this build taking turns, nine runs each for the
 first Stop and four for the second:
 
