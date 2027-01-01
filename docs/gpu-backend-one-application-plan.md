@@ -43115,102 +43115,138 @@ request's first head were made at earlier trees, each named below.
 - What a kept graph's outputs do behind a seek was played under the monitor
   alone, and the process's pause and the keys likewise.
 
-**How the second part was checked.** Its code is `104414fef69d`, which holds
-master `3bc83483b56d`; what stands behind that commit changes texts alone.
-The launches on the card were made at `022cfe5d7752`, on master
-`923499d30237`. Behind them came, in order: the merge of master
+**How the second part was checked.** Its code is `6f6019b5d53d`, which holds
+master `81ba05198e74`; what stands behind that commit changes texts alone.
+The launches on the card were made at three commits: the eight cases, each
+by each program, at `022cfe5d7752`, on master `923499d30237`; the launch
+that showed the cropper's corners at `104414fef69d`; and
+`view_width_kept_preview` as it stands, by the one application, at the
+checked code. Behind `022cfe5d7752` came, in order: the merge of master
 `e6e91de5a23a`, which brings the third change of
 [unit 30d](#unit-30d-the-scoreboards-selection) (the page into archives
 alone, its refusal in a managed run, and the layout's variable on a launch
 that turns, whose word left the variable's question); one row of
 `amd_playing_sides_test`, for a board in use behind a view framed again in
 a kept graph; the merge of master `3bc83483b56d`, which switches ONNX
-Runtime's telemetry off in a library every program links; and the two
-refusals of a turn in a kept graph under a preview, with their rows. None
-of the launches played here draws or reads a board, turns an output or is a
+Runtime's telemetry off in a library every program links; the two refusals
+of a turn in a kept graph under a preview, with their rows; the merge of
+master `29bd3e391b82` ([unit 30n](#unit-30n-the-windows-lines-whole)), with
+that row written again for master's answers; the refusals over four real
+corners with the reader, the pause in the view edit's case, and rows; and
+the merge of master `81ba05198e74`
+([unit 24c](#unit-24c-the-reader-made-beside-the-models)). None of the
+launches played here draws or reads a board, turns an output or is a
 managed run.
 
-- *Without a device*, at `104414fef69d`. On a host with no card, against the
-  shared SDK, which is another than the cards' hosts', by the build tool and
-  contained with no GPU in reach: 114 of the package's 131 device-free
-  rules, and all pass. On the RX 9060 XT's host, against its own SDK, by
-  hand in three sets and contained the same way: 57 of those rules, the
-  fourteen that hold this unit's sides and cases among them, and all pass;
-  the rest of the set was not run there. On the Radeon 780M's host, against
-  its own SDK, by hand and contained the same way:
-  `amd_playing_sides_test` 8578 checks, `amd_calibration_launch_test` 5354,
-  `amd_scoreboard_launch_test` 327, `amd_prepared_detector_test` 126 and
-  `one_application_launch_test` 966 launches. Seventeen rules, the case
-  twins of other units, which name no file this part changes, were not run.
-- *Single edits.* Twenty, each made in an export of the commit on the host
-  with no card, built under ROCm with no cache beside the export's own root
-  and run with the four tests that hold this part's rows, the unedited
-  sources before and after them: each is refused by a row. (The RX's host
-  ran the unedited sources and the first of the twenty the same way, in a
-  clone put at the commit; the rest was not run there.) Of the
-  start-up's statements and the two questions of a kept graph: every
-  preview counted as an archive; a managed run under a preview opened; the
-  manifest alone, which takes in a managed run into the sink that discards;
-  an archive opened; the variable asked by the page's member, in the
-  start-up and in the question; the prompt's question of every kept graph;
-  and the variable never refused on a kept graph. Of the turn's two words:
-  the variable's never asked; asked of every turn under an output, which is
-  the word unit 30d's third change took out; asked of every kept graph
-  under an output; said ahead of the kept graph's own sentence; the
-  prompt's never asked; asked of a turn with no output on its graph; said
+- *Without a device*, at the checked code. On a host with no card, against
+  the shared SDK, which is another than the cards' hosts', by the build tool
+  and contained with no GPU in reach: 115 of the package's 132 device-free
+  rules, and all pass. Seventeen rules, the case twins of other units, which
+  name no file this part changes, were not run. On the Radeon 780M's host,
+  against its own SDK, by hand and contained the same way: five of the 115,
+  `amd_playing_sides_test` 9133 checks, `amd_calibration_launch_test` 5429,
+  `amd_scoreboard_launch_test` 389, `amd_prepared_detector_test` 126 and
+  `one_application_launch_test` 966 launches. On the RX 9060 XT's
+  host, against its own SDK and the same way: the first four of those five,
+  with the same counts, as the unedited sources of the single edits there,
+  and nothing else of the set at the checked code. (At `104414fef69d` 57
+  rules of it were run there in three sets, by hand; two tests of this
+  part's own sources, `amd_scoreboard_launch_test` and
+  `amd_window_calibration_case_test`, were in none of the three.)
+- *Single edits.* Forty-eight, each made in an export or a clone of the
+  checked code, built under ROCm and run with the four tests that hold this
+  part's rows, contained with no GPU in reach: each is refused by a row.
+  Forty on the host with no card, in an export and by the build tool, where
+  the unedited sources pass the four before the edits and after them. Eight
+  on the RX 9060 XT's host, in a clone and by hand, where the unedited
+  sources pass the four before them: of the list below, the first four of
+  the start-up's, the variable asked by the page's member both ways, the
+  prompt's question of every kept graph and the variable never refused on
+  one. Of the start-up's statements and the two questions of a kept graph:
+  every preview counted as an archive; a managed run under a preview
+  opened; the manifest alone, which takes in a managed run into the sink
+  that discards; an archive opened; an empty manifest's variable counted as
+  a managed run; the variable asked by the page's member, in the start-up
+  and in the question; the prompt's question of every kept graph; the
+  variable never refused on a kept graph; a prompt said ahead of a view. Of
+  the turn's two words: the variable's never asked; asked of every turn
+  under an output,
+  which is the word unit 30d's third change took out; asked of every kept
+  graph under an output; said ahead of the kept graph's own sentence; the
+  prompt's never asked; a prompt asked with no output on its graph; said
   ahead of the kept graph's own sentence; and the turn's reason said twice.
   Of the side's keeper: the launch's maker without it; `std::cout` alone
-  kept; the flags not put back; the precision not put back. The twelve that
-  are no turn's were also run at `022cfe5d7752` and at `b8f2157d727a`, the
-  first merged tree, on the host with no card.
+  kept; the flags not put back; the notation alone put back; the precision
+  not put back. Of the reader of four real corners: none real; a camera's
+  taken for real; the first place found, whatever its layer; the first of
+  one layer; a held handle assigned, which writes the launch's document;
+  the four zeros taken for real; a layout always in use. Of a view framed
+  again over them: the cropper's picture asked on the panorama's line too;
+  any value of the variable taken for a request; asked of a view framed in
+  passes; of a launch that frames no view; over no corners; the stitcher's
+  corners without a layout; at eight bits; a depth not known let go on; the
+  question never asked; and asked without the variable. Of a new alignment
+  over them: the variable's word never asked; asked of a mask alone; over no
+  corners; the start-up not saying that the launch solves; said ahead of the
+  turn's; the prompt's never asked; asked of a mask alone; over no corners.
 - *The keeper's rows* (`amd_prepared_detector_test`). A stand-in maker
   leaves the three streams in fixed notation with two decimals, as the SDK's
-  compile leaves `std::cout`: asked by itself it leaves them so, and asked
-  through the keeper it leaves nothing, with the streams in their first
-  state and in one set before (a precision of 17, scientific notation,
-  hexadecimal), where the maker fails and where it throws. The launch's own
-  maker is held through the one thing the launcher's detector calls back
-  before it reaches a device, the launch's question whether it was stopped:
-  a question that leaves the streams fixed leaves nothing behind the maker.
+  compile leaves `std::cout`, and with one flag that is none of the
+  notation's: asked by itself it leaves them so, and asked through the
+  keeper it leaves nothing, with the streams in their first state and in one
+  set before (a precision of 17, scientific notation, hexadecimal), where
+  the maker fails and where it throws. The launch's own maker is held
+  through the one thing the launcher's detector calls back before it
+  reaches a device, the launch's question whether it was stopped: a question
+  that leaves the streams fixed leaves nothing behind the maker.
 - *Nine portable rules name a file this part changes.* Four twins play its
   cases or its stand-ins: the calibration cases' (`amd_calibration_case_test`:
   439 plays of the 49 cases), the prompts' (198 plays of 22), the view
-  edit's (254 of 33) and the window calibration's (142 of 9), each case
+  edit's (292 of 37) and the window calibration's (281 of 21), each case
   accepted of a stand-in that answers as its role does and refused of one
   that does one thing wrong. Two words a stand-in can be told are no fault,
   and the cases accept both: the host's other pace, at which the
   application's solve comes to a prompt before the application has read a
   pause's resume, and the other notation of an answer's numbers. Four name
   the list of the window's line or read the start-up's sources as text (the
-  window line's twin, 143 plays; its statements' test, 955 checks; the
-  list's test, 778; the records', 8250), and the sessions' test reads every
-  Python file of the package. At `104414fef69d` the nine pass among the 114
-  above, by the build tool under the CUDA build on the x86-64 host (the
-  calibration cases' twin in 184 s, the sessions' test with 91 files read),
+  window line's twin, 143 plays; its statements' test, 1126 checks; the
+  list's test, 928; the records', 8250), and the sessions' test reads every
+  Python file of the package. At the checked code the nine pass among the
+  115 above, by the build tool under the CUDA build on the x86-64 host (the
+  calibration cases' twin in 182 s, the sessions' test with 91 files read),
   and by `python3` on the Jetson, contained, on an export of that commit
-  (that twin in 244 s; 90 files read).
-- *The kinds, and NVIDIA's build,* at `104414fef69d` against master
-  `3bc83483b56d`. On the x86-64 host: 52 manual rules at both; 10203
-  outputs at each, every one with the same bytes; 2106 compile command
-  lines, identical; under CUDA 1634 rules at both, 1326 built, 307 left out
-  as AMD-only and one by a constraint of its own, none wrong. The root the
-  two were built in held an earlier master; that master's snapshot ran 181
-  actions on top of it and the commit's ran none, with no cache beside the
-  root's own. One manual rule,
-  `configurator_scoreboard_uri_test`, links at neither commit, as on
-  master. On the Radeon 780M's host under ROCm: the AMD launcher's ten
-  files (its two programs and the objects of their own four sources), built
-  at both commits in one root, have the same bytes. On the RX 9060 XT's
-  host under ROCm, at the commit: 1634 rules, of which a ROCm build has 1273
-  and leaves out 361 as NVIDIA-only, none wrong.
+  (that twin in 246 s; 90 files read).
+- *The kinds, and NVIDIA's build,* at the checked code against master
+  `81ba05198e74`. On the x86-64 host: 52 manual rules at both; 10176
+  outputs at each, 10174 of them with the same bytes; 2106 compile command
+  lines, identical; under CUDA 1636 rules at both, 1326 built, 309 left out
+  as AMD-only and one by a constraint of its own, none wrong. The two
+  outputs that differ are the runfiles manifest of
+  `amd_view_edit_case_test`, the view edit's portable twin, in its two
+  places: it gains one line, the pause cases' file, which this part adds
+  to that rule's sources, and the commit's manifest without that line has
+  master's hash. No program, library or object differs. The two were built
+  one after the other in a root and a clone that held nothing before them,
+  with no cache: master's snapshot ran every action (8765 processes, none
+  answered from a cache), and the commit's, on top of it, fifteen internal
+  ones. One manual rule, `configurator_scoreboard_uri_test`, links at
+  neither commit, as on master, and each snapshot's build ends with status 1
+  for it. On the Radeon 780M's host under ROCm: the AMD launcher's ten files
+  (its two programs and the objects of their own four sources), built at
+  both commits in one root, have the same bytes; and the kinds at the
+  checked code: 1636 rules, of which a ROCm build has 1275 and leaves out
+  361 as NVIDIA-only and none by a constraint of its own, none wrong.
 - *On the Radeon 780M*, under GStreamer 1.28.2, at `022cfe5d7752`: each of
   the eight new cases once by each program, every preview into no window and
   no sound device, each case on a game of its own that holds the two cameras
   and nothing else. The window's three cases play the window's own lines,
-  which have no limit of time and the baseline's four calibration pairs; the
-  other five are the calibration's, the prompts' and the view edit's own
-  lines, with one calibration pair and a limit of a quarter of a second (15
-  pairs). The cases were started by a runner of this unit's, by hand of the
+  which have no limit of time and the baseline's four calibration pairs.
+  Four of the other five are the prompts' and the view edit's own lines,
+  with one calibration pair and a limit of a quarter of a second (15
+  pairs). The fifth, `kept_layout_picture`, calibrates its game beforehand
+  by such a launch into the sink that discards; its paused launch has a
+  limit of half a minute under the render sink and is stopped by the case's
+  `q`. The cases were started by a runner of this unit's, by hand of the
   built programs, inside the card's container.
   - The one application. `kept_stitched`: the first pause prepared at once,
     ahead of the features' end, and its resume acknowledged before the
@@ -43255,6 +43291,20 @@ managed run.
     solve, 15 pairs each; `view_monitor_kept`: 15 pairs, no mask made. The
     window's three were also played at `2e3f6898e3e5` (53 pairs; 35, then
     36; 43).
+- *On the Radeon 780M, at `104414fef69d`*: the one launch that showed the
+  cropper's corners (above), by the one application: status 0, 22 pairs,
+  every step taken.
+- *On the Radeon 780M, at the checked code*: `view_width_kept_preview` once
+  by the one application, started as its rule starts it, in the rule's own
+  runfiles. Its game was calibrated by the launcher first, as the case
+  does. The view framed again in the graph it kept (`detail=kept`, once) to
+  a canvas 1428 wide; `HSTREAM_SCOREBOARD_LAYOUT_READY source=none
+  reason=corners` behind the restart's record; Program's first picture at
+  3840x2160; the pause prepared and resumed, each acknowledged once, no
+  pair between; the pause kept a description alone, "Select the four
+  scoreboard corners first.", under the pause's number; 127 pairs for a
+  limit of 120; Program's channel drew 129; status 0. The model was loaded
+  from the model cache.
 
 **What no check holds of the second part.**
 
@@ -43405,9 +43455,11 @@ managed run.
   another pause than its own, are each refused of a stand-in that does it.
 - The device-free set was run whole by the build tool on a host with no
   card, against the shared SDK, which is not the SDK the cards' hosts build
-  against. On the cards' hosts the five tests named above were run on the
-  Radeon 780M's and 57 rules of the set on the RX's, and no more of it. The
-  single edits were run on the host with no card, but for one.
+  against. On the cards' hosts, at the checked code, the five tests named
+  above were run on the Radeon 780M's and four of them on the RX 9060 XT's,
+  and no more of it; 57 rules of the set were run on the RX's at
+  `104414fef69d`. Forty of the single edits were run on the host with no
+  card and eight on the RX 9060 XT's.
 - The cases were played by a runner of this unit's own, by hand of the built
   programs inside the card's container: the build tool started none of
   them, and the manual rules of the cases were not started.
