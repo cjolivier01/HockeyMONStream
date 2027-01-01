@@ -26,7 +26,8 @@ pending in the application's words, ends a run that is stopped in a mask, and ha
 saved output of another rotation, on the panorama's line too.
 
 ROTATION_STAND_IN is JSON: `role` (`launcher`, `one` or `desk`), `fault` (a name or null), `pace` (seconds
-between two pairs), `mask` (seconds a rotation's mask takes).
+between two pairs), `mask` (seconds a rotation's mask takes), and `input` (a file: a run keeps there every
+line of its input).
 """
 
 import json
@@ -565,6 +566,8 @@ class Playback:
         self.times, self.geometries, self.order = [], [], []
         self.rink_layer = False
         self.masks = 0
+        # Whether the mask that is being made stands until the cases say it may end (their two marks).
+        self.stands = False
         self.commands = queue.Queue()
         threading.Thread(target=self.read, daemon=True).start()
         limit = float(launch.values.get("time-limit", "0.25"))
@@ -576,6 +579,9 @@ class Playback:
 
     def read(self):
         for line in sys.stdin:
+            if self.launch.told.get("input"):
+                with open(self.launch.told["input"], "a") as heard:
+                    heard.write(line)
             self.commands.put(line.rstrip("\n"))
         self.commands.put(None)
 
@@ -795,6 +801,20 @@ class Playback:
 
     def command(self, line):
         """One command of the desktop's. True where it stops the run."""
+        if line.startswith("#"):
+            # The cases' two marks around a mask (AmdRotationCases.py, mask_stands), and no command of the
+            # desktop's: a mask that something has to land in stands until the case says that it may end.
+            # A mask's own seconds are short here, and a command that is late behind them is a pace of the
+            # host's, not a fault of a program's.
+            if line == "#mask-stands" and self.fault != "mask_ends_early":
+                self.stands = True
+            elif line == "#mask-may-end":
+                self.stands = False
+            return False
+        if self.fault == "mask_ends_early" and self.job is not None:
+            # The mask ends by itself before the next command is answered.
+            self.begin_job()
+            self.finish_job()
         if line == "q":
             return True
         if line.startswith(("@set-properties ", "@set-property ")):
@@ -910,7 +930,7 @@ class Playback:
                 return 1
             if self.job is not None:
                 self.begin_job()
-                if time.monotonic() >= self.finishes:
+                if time.monotonic() >= self.finishes and not self.stands:
                     self.finish_job()
                 elif self.paused and self.fault == "paused_takes_frame":
                     say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (self.frames, self.pair * FRAME_NS))

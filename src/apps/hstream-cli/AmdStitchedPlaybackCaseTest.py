@@ -15,8 +15,12 @@ import json
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 import tempfile
+import threading
+import time
+import types
 
 RATE = Fraction(60000, 1001)
 # The recording: its pair 0 a little after nought, a minute and more of pairs. A run nobody stops plays for
@@ -268,6 +272,141 @@ def main():
         after = lifecycle.saved_state(scratch / "games", "twin")
         expect(after == given, "the game the cases are given is left as it was: " + str(
             sorted(path for path in set(given) | set(after) if given.get(path) != after.get(path))))
+
+    # A test that is killed leaves no launch behind: a launch is a session of its own, and ends with the test
+    # that made it all the same (AmdProgramLifecycleTest.py, launched_apart).
+    left = lifecycle.left_by_a_killed_test(
+        Path(__file__).with_name("AmdProgramLifecycleTest.py"), "cases.stitched_playback(args, env, patience=120)")
+    expect(not left, f"a launch whose test is killed ends with it: left {left}")
+    # The row can tell: a launch in a session of its own that is given nothing is left by its killed test.
+    left = lifecycle.left_by_a_killed_test(
+        Path(__file__).with_name("AmdProgramLifecycleTest.py"),
+        "import subprocess\nsubprocess.Popen(args, env=env, start_new_session=True).wait()")
+    expect(len(left) == 1, f"a launch that is given no end with its test is left by a killed one: {left}")
+    # A launch that is stopped when its test is killed ends too: a stopped process acts on a kill alone.
+    left = lifecycle.left_by_a_killed_test(
+        Path(__file__).with_name("AmdProgramLifecycleTest.py"), "cases.stitched_playback(args, env, patience=120)",
+        stopped=True)
+    expect(not left, f"a stopped launch whose test is killed ends with it: left {left}")
+    # A build tool ends a test at its rule's time by its process group. The watch is a session of its own, so
+    # that kill does not reach it, and the launch ends all the same.
+    left = lifecycle.left_by_a_killed_test(
+        Path(__file__).with_name("AmdProgramLifecycleTest.py"), "cases.stitched_playback(args, env, patience=120)",
+        group=True)
+    expect(not left, f"a launch whose test is killed with its process group ends with it: left {left}")
+    # The row can tell: a watch that is not apart, one the test keeps in its own group, ends a launch whose
+    # test's process alone is killed, and is killed with its test where the group is, which leaves the launch.
+    kept_close = "\n".join([
+        "import subprocess",
+        "watch = subprocess.Popen([sys.executable, '-I', '-c', cases.WATCH], stdin=subprocess.PIPE)",
+        "launch = subprocess.Popen(args, env=env, start_new_session=True)",
+        "watch.stdin.write(('%d %s\\n' % (launch.pid, cases.started_at(launch.pid))).encode())",
+        "watch.stdin.flush()",
+        "launch.wait()"])
+    left = lifecycle.left_by_a_killed_test(Path(__file__).with_name("AmdProgramLifecycleTest.py"), kept_close)
+    expect(not left, f"a watch in its test's own group ends the launch of a test that is killed alone: left {left}")
+    left = lifecycle.left_by_a_killed_test(
+        Path(__file__).with_name("AmdProgramLifecycleTest.py"), kept_close, group=True)
+    expect(len(left) == 1,
+           f"a watch in its test's own group is killed with that group, and the launch is left: {left}")
+    # A row whose own test does not come as far as its kill is a failed expectation of the twin's, with its
+    # reason, whichever count the row expects: neither nothing nor one process.
+    left = lifecycle.left_by_a_killed_test(
+        Path(__file__).with_name("AmdProgramLifecycleTest.py"), "raise SystemExit(3)")
+    expect(len(left) == 2 and "ended by itself, with status 3" in left[1],
+           f"a row whose own test ended before its launch says so, and is neither nothing nor one process: {left}")
+    # Nothing of a launch's life hangs on the thread that made it: one made by a thread that has ended goes on.
+    waits, made = [sys.executable, "-c", "import time; time.sleep(60)"], []
+    maker = threading.Thread(target=lambda: made.append(lifecycle.launched_apart(waits, stdin=subprocess.DEVNULL)))
+    maker.start()
+    maker.join()
+    time.sleep(0.5)
+    expect(len(made) == 1 and made[0].poll() is None, "a launch made by a thread that has ended goes on")
+    # The watch itself: it ends when its input closes and its work is done, and it signals a number only as
+    # a launch it was told and its test never waited for. A test that ends in order has waited for every launch
+    # and told its watch so: the watch has forgotten them, and kills nothing. Where a number it still knows is
+    # another process's by then, which the kernel tells by the process's start, it leaves that process alone.
+    # Told a launch and nothing more, it ends the launch.
+    for launch in made:
+        own = lifecycle.started_at(launch.pid)
+        for lines, ends, what in (
+                (["%d 1" % launch.pid], False,
+                 "leaves a process alone that has a told launch's number and another start"),
+                (["%d %s" % (launch.pid, own), "%d -" % launch.pid], False,
+                 "leaves a launch alone that its test has waited for"),
+                (["%d %s" % (launch.pid, own)], True, "ends the launch it was told when its input closes")):
+            watch = subprocess.Popen([sys.executable, "-I", "-c", lifecycle.WATCH], stdin=subprocess.PIPE)
+            watch.stdin.write(("\n".join(lines) + "\n").encode())
+            watch.stdin.close()
+            try:
+                status = watch.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                status = None
+                watch.kill()
+                watch.wait()
+            expect(status == 0, f"a watch ends when its input closes and its work is done: {status}")
+            time.sleep(0.5)
+            expect((launch.poll() is not None) == ends, "a watch " + what)
+        launch.kill()
+        launch.wait()
+    # A number that no process has says nothing of whose group it is: the watch signals nothing whose start it
+    # cannot compare. A launch whose first process has ended and was waited for, with a second process still
+    # in its group: a watch that is told that group, with the start its first process had, leaves it alone.
+    # The second process waits for the end of a pipe from this test, and ends by itself.
+    stays, held = os.pipe()
+    first = lifecycle.launched_apart(
+        [sys.executable, "-c", "import os\nsecond = os.fork()\nif second:\n    print(second, flush=True)\n"
+                               "    os._exit(0)\nos.read(0, 1)\n"],
+        stdin=stays, stdout=subprocess.PIPE)
+    os.close(stays)
+    second = int(first.stdout.readline() or 0)
+    first.stdout.close()
+    started = lifecycle.started_at(first.pid)
+    first.wait()
+
+    def lives(process, group):
+        try:
+            with open("/proc/%d/stat" % process) as stat:
+                fields = stat.read().rsplit(")", 1)[1].split()
+        except (OSError, IndexError):
+            return False
+        return fields[0] != "Z" and int(fields[2]) == group
+
+    expect(second > 1 and lives(second, first.pid) and not os.path.exists("/proc/%d" % first.pid),
+           f"a launch's second process lives in the launch's group when its first has ended: {second}")
+    watch = subprocess.Popen([sys.executable, "-I", "-c", lifecycle.WATCH], stdin=subprocess.PIPE)
+    watch.stdin.write(("%d %s\n" % (first.pid, started)).encode())
+    watch.stdin.close()
+    try:
+        status = watch.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        status = None
+        watch.kill()
+        watch.wait()
+    time.sleep(0.5)
+    expect(status == 0 and lives(second, first.pid),
+           f"a watch leaves a told group alone whose first process is gone: status {status}")
+    os.close(held)
+    # What a test tells its watch: a launch when it makes it, by its group and its start, and to forget it once
+    # it has waited for it. Read from a pipe in the watch's place.
+    state = sys.modules["amd_launch_watch"]
+    read, write = os.pipe()
+    with state.lock:
+        real, state.watch = state.watch, types.SimpleNamespace(
+            poll=lambda: None, stdin=types.SimpleNamespace(fileno=lambda: write))
+    try:
+        launch = lifecycle.launched_apart(waits, stdin=subprocess.DEVNULL)
+        own = lifecycle.started_at(launch.pid)
+        launch.kill()
+        launch.wait()
+    finally:
+        with state.lock:
+            state.watch = real
+    os.close(write)
+    told = os.read(read, 4096).decode().splitlines()
+    os.close(read)
+    expect(told == ["%d %s" % (launch.pid, own), "%d -" % launch.pid],
+           f"a test tells its watch a launch when it makes it and to forget it when it has waited for it: {told}")
 
     print(f"{count[0]} cases played, {len(failures)} failed expectations")
     return 1 if failures else 0

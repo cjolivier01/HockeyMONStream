@@ -6,7 +6,8 @@
 // pauses its pipeline between the flush and the stop, empties its bus after the removal, gives the new
 // element its place before the element starts, and plays the pipeline again. Its sources' side makes an
 // element as the real side makes one, keeps it by a reference of its own, and lets that go when the steps
-// ask. The source counts its pairs out at the sink, as a run's does.
+// ask. As the real side, it lends the reader the old element's thread left to the element it makes next
+// (LentReader.h, unit 29d). The source counts its pairs out at the sink, as a run's does.
 //
 // What it holds of the order a seek keeps (docs/gpu-backend-element-contracts.md, "Seek"), for what ends
 // at the mux:
@@ -18,22 +19,27 @@
 //   the new stream's segment;
 // - the first new pair is the first pair at or after the place asked for: its time is zero, and the
 //   cameras' sequences and the mux's count start at zero again;
-// - the old reader and both converters' pools are gone before the new source is made: no surface is
-//   alive and no chapter is open.
+// - both converters' pools of the old source are gone before the new source is made: no surface is alive;
+// - the old source's reader is not gone (unit 29d): its thread leaves it where it was stopped while it
+//   played, the side carries it to the new element, and the new element places it and plays from it. The
+//   cameras stay open across the seek, and one reader serves a run of seeks. A reader that is not the new
+//   source's (other settings) is ended by the new element, which makes its own; so is one that cannot be
+//   placed, as where the seek is past the recording's end.
 // And of the seeks themselves: forward, backward into the first chapter and across its end, with a pair
 // held at the sink and the graph full behind it, straight after the start while the first reader is being
 // made, one after another, to the last pair, behind which the stream ends, to the recording's end and
 // behind its last pair, where the new element has nothing to play and says so, and past the end, which is
 // the new element's error too; that a sought source plays on to the recording's end and ends the stream
 // there; that a new source which is held before it starts, as the sources' side holds it until the
-// application has published the replacement, stands in its hold with its reader made where the steps
-// return, hands no pair on until it is let go, and then begins with the first pair at or after the place;
+// application has published the replacement, stands in its hold with its reader at its place where the
+// steps return, hands no pair on until it is let go, and then begins with the first pair at or after the
+// place;
 // that the last step's wait fails the step at its bound, and ends at once, as no failure of the step,
 // where the reader fails, which the element says on the bus before the pipeline plays again, and where the
 // source's waits are ended; that a new source which is finished while it is held, before its first pair,
 // hands that pair on and ends the stream behind it; that the pipeline's bus is told that the start can be
-// asked for; and that every surface is back when the graphs are gone.
-// docs/gpu-backend-one-application-plan.md, unit 29.
+// asked for; and that every surface is back and no chapter open when the graphs are gone.
+// docs/gpu-backend-one-application-plan.md, units 29 and 29d.
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
@@ -60,10 +66,15 @@
 #include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
+#include "src/apps/hstream-cli/amd_sides/LentReader.h"
 #include "src/apps/hstream-cli/amd_sides/RunSeek.h"
 #include "src/apps/hstream-cli/amd_sides/SeekSteps.h"
 
 namespace {
+using hm::application::amd::EndLentReader;
+using hm::application::amd::GiveLentReaderTo;
+using hm::application::amd::LendReaderOf;
+using hm::application::amd::LentReaderOfTheProcess;
 using hm::application::amd::RunSeek;
 using hm::application::amd::SeekOwner;
 using hm::application::amd::SeekSteps;
@@ -171,9 +182,11 @@ struct Graph {
   std::chrono::milliseconds pace{15};
   // The pairs that reached the sink since the source that stands was made: what its end waits for.
   std::atomic<uint64_t> out{0};
-  // What a making found before it made anything: the surfaces alive and the chapters open.
+  // What a making found before it made anything: the surfaces alive, the chapters open, and whether a
+  // reader stood lent; and whether the element it made took that reader.
   unsigned long live_at_make = 0;
   int chapters_at_make = -1;
+  bool lent_at_make = false, given_at_make = false;
   // How long a seek's last step waits for a new source that is held back to stand in its hold.
   GstClockTime ready_bound = 30 * GST_SECOND;
   // The new source's element once a seek has made it, how many sources were made, and whether the last
@@ -195,6 +208,7 @@ struct Graph {
     owner.make = [this](guint, NvDsSourceConfig*, NvDsSrcParentBin* bin) -> gboolean {
       live_at_make = hm_dsbase_live_surfaces();
       chapters_at_make = OpenChapters(files);
+      lent_at_make = LentReaderOfTheProcess().Holds();
       out.store(0);
       const auto made = VaStereoSourceElement::Create(settings);
       if (!made.ok()) {
@@ -202,6 +216,8 @@ struct Graph {
         return FALSE;
       }
       kept = GST_ELEMENT(gst_object_ref_sink(*made));
+      // As the sources' side: the element that is made is given the reader the one before it left.
+      given_at_make = GiveLentReaderTo(kept);
       this->made.store(kept);
       makings.fetch_add(1);
       bin->bin = kept;
@@ -213,8 +229,11 @@ struct Graph {
       return TRUE;
     };
     owner.release = [this](NvDsSrcParentBin*) {
-      if (kept)
+      // As the sources' side: the reader the stopped element's thread left goes to the source made next.
+      if (kept) {
+        LendReaderOf(kept);
         gst_object_unref(kept);
+      }
       kept = nullptr;
     };
     owner.interrupt = [](NvDsSrcParentBin* bin) { VaStereoSourceElement::Interrupt(bin->bin); };
@@ -248,6 +267,8 @@ struct Graph {
       gst_object_unref(kept);
     gst_object_unref(bus);
     gst_object_unref(pipeline);
+    // As the application at a pass's end: a reader that was lent and that no source took ends.
+    EndLentReader();
   }
 
   static GstPadProbeReturn AtSink(GstPad*, GstPadProbeInfo* info, gpointer data) {
@@ -538,14 +559,17 @@ bool IsThePair(const Arrival& arrival, unsigned frame, unsigned place) {
 
 // A seek to the pair `frame` went through, and what reached the sink from its flush on is the flush's two
 // events, the new stream's segment and then the new place's pairs in their order, `pairs` of them at
-// least. `played` says that the old source had delivered pairs, so its pools held surfaces.
+// least. `played` says that the old source had delivered pairs, so its pools held surfaces and its thread,
+// stopped while it played, left its reader: the new source plays from that reader, unless `own` says that
+// the new source is made from other settings, whose element ends the reader it is given and makes its own.
 void ExpectTheNewPlace(
     Graph& graph,
     const Sought& sought,
     unsigned frame,
     const std::string& what,
     bool played,
-    size_t pairs = 2) {
+    size_t pairs = 2,
+    bool own = false) {
   Expect(sought.failed.empty(), what + ": the seek failed at " + sought.failed);
   if (!sought.failed.empty())
     return;
@@ -583,9 +607,25 @@ void ExpectTheNewPlace(
       graph.live_at_make == graph.initial,
       what + ": " + std::to_string(graph.live_at_make - graph.initial) +
           " surfaces of the old source were alive when the new one was made");
-  Expect(
-      graph.chapters_at_make == 0,
-      what + ": " + std::to_string(graph.chapters_at_make) + " chapters were open when the new source was made");
+  const bool used = VaStereoSourceElement::UsedGivenReader(graph.sources->bin);
+  if (played) {
+    // The old source's reader went on: lent when the new source was made, its cameras open, given to the
+    // new element, which plays from it or, where it is made from other settings, from one of its own.
+    Expect(
+        graph.lent_at_make && graph.given_at_make && graph.chapters_at_make > 0,
+        what + ": the old source's reader was lent to the new one, its cameras open (" +
+            std::to_string(graph.chapters_at_make) + " chapters)");
+    Expect(used != own, what + (own ? ": a reader of other settings is not used" : ": the new source plays from it"));
+  } else {
+    // A source that was stopped before it had a reader lends none, and one stopped just behind it lends it.
+    Expect(
+        graph.lent_at_make == graph.given_at_make && (graph.lent_at_make || !used),
+        what + ": a reader is given where one was lent, and used only then");
+    std::cout << what << ": the old source "
+              << (graph.lent_at_make ? "had made its reader, which the new one "
+                                     : "was stopped before it had a reader; the new one made its own")
+              << (graph.lent_at_make ? (used ? "plays from" : "did not use") : "") << std::endl;
+  }
 }
 
 // Forward while the graph plays, and on to the recording's end.
@@ -653,6 +693,19 @@ void TestOneAfterAnother(const Files& files) {
   }
 }
 
+// A reader that is not the new source's: the source that follows is made from other settings, another
+// queue, so its element ends the reader it is given before it makes its own, and plays from the place.
+void TestAReaderOfOtherSettings(const Files& files) {
+  Graph graph(files);
+  Expect(graph.Start(0), "the graph plays");
+  Expect(graph.Until([&] { return graph.Count(Arrival::kPair) >= 2; }), "pairs of the start arrive");
+  graph.settings.queued_pairs = 3;
+  const Sought sought = graph.Seek(7 * kFrame);
+  ExpectTheNewPlace(graph, sought, 7, "a source of other settings", true, 2, /*own=*/true);
+  Expect(graph.Ends(), "the stream ends at the recording's end");
+  ExpectTheNewPlace(graph, sought, 7, "a source of other settings, to the end", true, kPairs - 7, /*own=*/true);
+}
+
 // To the last pair: it comes alone, and the stream ends behind it.
 void TestToTheLastPair(const Files& files) {
   Graph graph(files);
@@ -687,14 +740,23 @@ void TestToTheEnd(const Files& files) {
         graph.Count(Arrival::kPair) == 0 && graph.Count(Arrival::kEnd) == 0 && since.size() >= 2 &&
             since[0].kind == Arrival::kFlushStart && since[1].kind == Arrival::kFlushStop,
         "the flush, no pair and no end: " + Describe(since));
+    // The new element was given the old one's reader and failed with it: a thread that fails leaves none.
+    Expect(graph.lent_at_make && graph.given_at_make, "the new source was given the old one's reader");
+    Expect(
+        graph.Until([&] { return OpenChapters(files) == 0; }, 5s) &&
+            !VaStereoSourceElement::TakeReader(graph.sources->bin),
+        "a source that fails at its place ends its reader: no chapter is open");
   }
 }
 
-// The hold for the publication: a new source that is held before it starts makes its reader and takes its
-// place, and hands the graph no pair, for as long as it is held; the flush is over for what the sources
-// feed, and the bus is told that the start can be asked for. Let go, its first pair is the first pair at or
-// after the place asked for, from time, sequence and count zero: the pair the application answers a seek
-// with, whenever it lets the source go. A graph that goes down with its source still held goes down.
+// The hold for the publication: a new source that is held before it starts has its reader at its place,
+// here the reader the old source left, and hands the graph no pair, for as long as it is held; the flush is
+// over for what the sources feed, and the bus is told that the start can be asked for. Let go, its first
+// pair is the first pair at or after the place asked for, from time, sequence and count zero: the pair the
+// application answers a seek with, whenever it lets the source go. A graph that goes down with its source
+// still held goes down. The cameras' chapters are open from the old source's stop on, whatever the new
+// source has done, so what tells that the new source's thread has its reader at its place is the
+// element's own word that it used the reader it was given, which it says once it has placed it.
 void TestHeldForThePublication(const Files& files) {
   {
     Graph graph(files);
@@ -703,11 +765,13 @@ void TestHeldForThePublication(const Files& files) {
     const Sought sought = graph.Seek(9 * kFrame, /*held=*/true, /*publish=*/false);
     Expect(sought.failed.empty(), "the seek with its new source held failed at " + sought.failed);
     // The worker's last step waited for the source: where the steps return it stands in its hold, its
-    // reader made, and the bus has been told. Nothing here waits for it.
+    // reader at its place, and the bus has been told. Nothing here waits for it.
     Expect(
         VaStereoSourceElement::Hold(graph.sources->bin, true, 0),
         "where the steps return, a held source stands in its hold");
-    Expect(OpenChapters(files) > 0, "and has made its reader: its chapters are open");
+    Expect(
+        VaStereoSourceElement::UsedGivenReader(graph.sources->bin),
+        "and has its reader at its place: the reader it was given");
     Expect(graph.StartCanBeAskedFor(), "and the bus is told that its start can be asked for");
     Expect(graph.Publish(), "the pipeline plays again");
     std::this_thread::sleep_for(400ms);
@@ -737,7 +801,8 @@ void TestHeldForThePublication(const Files& files) {
     const Sought sought = graph.Seek(4 * kFrame, /*held=*/true);
     Expect(sought.failed.empty(), "the second seek with its new source held failed at " + sought.failed);
     Expect(
-        graph.Until([&] { return OpenChapters(files) > 0; }, 5s), "the held source has made its reader before it goes");
+        graph.Until([&] { return VaStereoSourceElement::UsedGivenReader(graph.sources->bin); }, 5s),
+        "the held source has its reader at its place before it goes");
     Expect(graph.Count(Arrival::kPair) == 0, "and has handed no pair on");
   }
   const auto took =
@@ -882,6 +947,7 @@ int Run(const Files& files) {
   TestWithPairsUnderWay(files);
   TestWhileTheReaderIsMade(files);
   TestOneAfterAnother(files);
+  TestAReaderOfOtherSettings(files);
   TestToTheLastPair(files);
   TestToTheEnd(files);
   TestHeldForThePublication(files);
@@ -890,6 +956,7 @@ int Run(const Files& files) {
   TestPastTheEnd(files);
   Expect(hm_dsbase_live_surfaces() == live, "every surface of the graphs is back");
   Expect(OpenChapters(files) == 0, "no chapter is left open");
+  Expect(!LentReaderOfTheProcess().Holds(), "and no reader is left lent");
   return failures ? 1 : 0;
 }
 } // namespace

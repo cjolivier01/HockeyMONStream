@@ -363,10 +363,11 @@ def program(words):
         if ARCHIVES[kind][1] not in options and not (kind == "program-4k" and manifest):
             print("no Program the stand-in plays: an archive without its file: " + kind, file=sys.stderr)
             return 78
-    # The application refuses a line under a runner's name and a structural file that is not the one.
+    # The application has one Program graph: it plays under the launcher's runner variable and says so. It
+    # refuses a structural file that is not the one.
     if application and os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER"):
-        print("The AMD application does not yet support starting a launch", file=sys.stderr)
-        return 78
+        print("AMD session: HSTREAM_AMD_PROGRAM_RUNNER=%s is ignored: this program has one Program graph."
+              % os.environ["HSTREAM_AMD_PROGRAM_RUNNER"], file=sys.stderr)
     if files and (len(files) > 1 or os.path.realpath(files[0]) != os.path.realpath(told["structural"])):
         print("a structural file of the launch's own", file=sys.stderr)
         return 78 if application else 1
@@ -673,6 +674,10 @@ def program(words):
             number += 1
         database = directory / ("%s_telemetry-%d.db" % (label, number))
         connection = sqlite3.connect(database)
+        # A stand-in's recording waits for no disk. Each statement of the schema that writes is a transaction of
+        # its own, which SQLite would synchronize, and a twin plays hundreds of launches: on a host whose disk
+        # other work keeps busy the recording cases' twin spent most of its time in those waits.
+        connection.execute("PRAGMA synchronous = OFF")
         connection.executescript(Path(told["schema"]).read_text())
         connection.execute("INSERT INTO runs(run_id,game_id,started_utc,producer,source_config,effective_config) "
                            "VALUES(?,?,?,?,?,?)", (run, label, "2026-12-28T00:00:00Z", "hstream", "{}", "{}"))
@@ -802,6 +807,10 @@ def program(words):
         if waited:
             # A run that waited goes on with the pair after the last it reported.
             skipped += {"pause_drops_pair": 1, "pause_doubles_pair": -1}.get(fault, 0)
+            if renders and shown["channel"]:
+                # A window whose pipeline waited draws one picture more than its pairs when the run goes on,
+                # as a device's does.
+                draws[shown["channel"]][0] += 1
         moment = round(phase + (first + index + skipped) * period)
         sequence = len(times) + (1 if fault == "gap" and len(times) >= 3 else 0)
         say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, moment))
@@ -997,6 +1006,12 @@ def program(words):
     if renders and fault != "preview_no_draws":
         for channel in windows:
             pictures, cleared = draws[channel]
+            # A preview that stops drawing behind its first picture, and one that draws three pictures more
+            # than its pairs.
+            if fault == "preview_draws_one" and channel == "program":
+                pictures = 1
+            if fault == "preview_draws_three_more" and channel == "program":
+                pictures += 3
             say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=%d" % (
                 channel, 0 if fault == "preview_draws_nothing" else pictures, cleared))
     if fault != "no_complete":

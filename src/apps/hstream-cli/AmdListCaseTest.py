@@ -5,6 +5,11 @@ clipped and told what to write: for the AMD launcher, and for the one applicatio
 the cases themselves: to a program that plays and answers as each of the two does (AmdListStandIn.py), which
 every case has to accept in both roles, and to the same program doing one thing wrong, which the case named
 beside each fault has to refuse, for the reason named.
+
+The stand-in's run is a fraction of a second where a device's is seconds, so the launch whose commands follow
+one another's answers is read in step (AmdPauseCommandCases.py, play): the stand-in stands behind each line
+until its case has read it. Only a stand-in's launch is: the context this test makes says so, a program's does
+not, and rows below hold what each is sent.
 """
 
 import contextlib
@@ -26,6 +31,10 @@ RATE = Fraction(60000, 1001)
 RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pairs": 1500, "pace": 0.002,
              "drain": 0.3, "interval": 0.05}
 START = "3"
+# How late the operator of one row is with a launch's first command: more than twice what the stand-in's run of
+# six tenths of a second of video lasts with the end of its archives (thirty-six pairs at RECORDING's pace and
+# its three tenths of a second).
+LATE = 1.0
 # The stitched canvas of the stand-in's game, as its saved calibration's provenance names it.
 CANVAS = (10000, 3000)
 
@@ -78,6 +87,7 @@ def levels(path):
 
 def main():
     module = cases()
+    harness = module.lifecycle()
     failures = []
 
     def expect(condition, what):
@@ -110,7 +120,7 @@ def main():
         programs.mkdir()
         count = [0]
 
-        def play(case, application, fault=None, finalizer_fault=None, **more):
+        def play(case, application, fault=None, finalizer_fault=None, in_step=True, **more):
             count[0] += 1
             role = "one" if application else "launcher"
             tag = "%s-%s-%d" % (role, fault or finalizer_fault or "plays", count[0])
@@ -120,7 +130,9 @@ def main():
             context = module.Context(
                 program(programs, tag, application, fault, **more), application, "twin", START,
                 scratch / ("run-%d" % count[0]), rate=RATE, pace=pace, reads=reads,
-                finalizer=program(programs, tag + "-finalizer", application, finalizer_fault, finalizer=True))
+                finalizer=program(programs, tag + "-finalizer", application, finalizer_fault, finalizer=True),
+                # The launches a case allows it for are read in step; `in_step` False is a program's context.
+                in_step=in_step)
             module.play_case(context, case)
 
         def accepted(case, application, what, fault=None, **more):
@@ -338,6 +350,10 @@ def main():
                 ("pause_shortens", "archive_controls", False, ("the archive's length",)),
                 ("one_more", "archive_controls", False, ("the bounded run's pairs",)),
                 ("launcher_lock", "archive_controls", False, (destination,)),
+                # A stand-in that takes no word of how far it is read, and plays on: its run is over before
+                # the first of the commands is in.
+                ("out_of_step", "archive_controls", False, (stopped,)),
+                ("out_of_step", "archive_controls", True, (stopped,)),
                 # The recording's end, and an archive without sound.
                 ("ends_early", "source_eos", False, (to_the_end,)),
                 ("ends_early", "source_eos", True, (to_the_end,)),
@@ -422,6 +438,57 @@ def main():
         # than Program is, and the case says that it cannot tell the two apart.
         refused(None, "stitched", False, "the stitched archive has Program's shape", canvas=[7680, 4320])
 
+        # Only a stand-in's launch is read in step, and only where its case allows it. What a launch found in
+        # its environment and in its input, kept by the stand-in: a launch made with a program's context is
+        # sent no word of how far it is read; a stand-in's is, each command behind the word for the line
+        # before the one that asked for it; and a stand-in's launch of a case that does not allow it is played
+        # as a program's. The case's verdict is not asked here: a run that is not read in step can be over
+        # before its commands are in. A stand-in that kept nothing is a failed expectation of the row that
+        # reads it.
+        def heard(case, in_step):
+            kept = scratch / ("heard-%d" % count[0])
+            with contextlib.suppress(AssertionError), contextlib.redirect_stderr(io.StringIO()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                play(case, True, in_step=in_step, input=str(kept))
+            return kept.read_text().splitlines() if kept.exists() else []
+
+        def marks(lines):
+            return [line for line in lines if line.startswith("#")]
+
+        in_step = module.launches().IN_STEP
+        plain = heard("archive_controls", False)
+        expect(plain[:1] == [in_step + "="] and not marks(plain),
+               f"a launch made with a program's context is sent no word of how far it is read: {plain[:6]}")
+        # The launch's own account says which of its lines asked for its first command: what that line made
+        # the case send stands in the launch's input behind the word that the line before it is read, and
+        # before the word that the line itself is. A play that says a line is read before it sends what the
+        # line asked for fails here: its stand-in is let go before the command is in.
+        with harness.late_operator(module.launches()) as launches:
+            marked = heard("archive_controls", True)
+        expect(marked[:1] == [in_step + "=1"] and marks(marked) and all(
+            line.startswith("#read ") for line in marks(marked)),
+               f"a stand-in's launch that its case allows is read in step: {marked[:6]}")
+        asked = next((launch.run.taken[launch.command][1] for launch in launches
+                      if launch.command is not None and len(launch.run.taken) > launch.command), 0)
+        before, behind = "#read %d" % (asked - 1) if asked > 1 else in_step + "=1", "#read %d" % asked
+        low = marked.index(before) if before in marked else len(marked)
+        high = marked.index(behind) if behind in marked else 0
+        expect(asked > 0 and low + 1 < high and not marks(marked[low + 1:high]),
+               f"what the launch's line {asked} asked for stands behind the word that line {asked - 1} is read "
+               f"and before the word that line {asked} is: {marked[:asked + 4]}")
+        other = heard("quit_one", True)
+        expect(other[:1] == [in_step + "="] and not marks(other),
+               f"a stand-in's launch of a case that does not allow it is not read in step: {other[:6]}")
+        # A stand-in stands. The first of the desktop's commands is sent LATE seconds after the line that asked
+        # for it, which is longer than the stand-in's whole run lasts with its archives' end: the case accepts
+        # the run all the same, in both roles, because the run stood behind that line until the command was
+        # in. A stand-in that does not stand has played to its end by then, and its case refuses it.
+        with harness.late_operator(module.launches(), LATE):
+            for application in (False, True):
+                accepted("archive_controls", application,
+                         "a command that comes later than the stand-in's run lasts finds the run at the line "
+                         "that asked for it")
+
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("limit_one", False, "a clip's reason, in a run with no clip", "clip_reason")
         accepted("quit_one", True, "an application that ends at its input's end, in a run whose input stays",
@@ -469,6 +536,23 @@ def main():
         sleeper.kill()
         sleeper.wait()
         expect(sleeper.pid not in module.children_of(os.getpid()), "a process that has ended is no child any more")
+
+        # A test that is killed leaves no launch behind. A managed run's launch is the finalizer, whose group
+        # ends with the test (AmdProgramLifecycleTest.py, launched_apart); the program under it has a group
+        # of its own and ends with its finalizer, as hstream-finalize's program does. A finalizer that gives
+        # its program no end leaves it.
+        def left_under(finalizer):
+            call = "\n".join([
+                "game = os.path.join(scratch, 'game')",
+                "os.makedirs(os.path.join(game, '_hockeymon'))",
+                "words = ['--game-dir', game, '--run-id', 'killed', '--work-root', scratch, '--']",
+                "cases.play([%r] + words + args, env, patience=120)" % finalizer])
+            return module.lifecycle().left_by_a_killed_test(Path(__file__).with_name("AmdPauseCommandCases.py"), call)
+
+        left = left_under(program(programs, "killed-finalizer", False, finalizer=True))
+        expect(not left, f"a managed launch whose test is killed leaves no program: left {left}")
+        left = left_under(program(programs, "killed-outlived", False, "program_outlives_finalizer", finalizer=True))
+        expect(len(left) == 1, f"a finalizer that gives its program no end leaves it when its test is killed: {left}")
 
     print(f"{count[0]} cases played, {len(failures)} failed expectations")
     return 1 if failures else 0

@@ -34,7 +34,10 @@ host is, and at once where no hold is coming).
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
+import sqlite3
+import subprocess
 import sys
 import time
 import uuid
@@ -60,6 +63,9 @@ def number(value):
 class Launch(base.Launch):
     def __init__(self, arguments, told):
         super().__init__(arguments, told)
+        if self.fault == "channel_silent":
+            # A faulty program's channel never says its first picture.
+            self.first_picture = lambda: None
         # A variable asks where its value is exactly 1.
         self.asks = {prompt: os.environ.get(variable) == "1" for prompt, variable in VARIABLES.items()}
         if self.fault == "interrupt_status":
@@ -420,9 +426,135 @@ class Launch(base.Launch):
             return stopped.status
 
 
+def finalize(words):
+    """A finalizer as far as the cases read one (`--finalize --game-dir GAME --work-root ROOT --run-id ID --
+    PROGRAM ...`): a working directory of the run's own below the root, the program under a manifest's
+    variable with what it prints kept in the run's log, and, where the program ended well, every archive it
+    wrote moved into the game under a published name with its sidecar beside it, the play tracker's database
+    where the program recorded one, under the archives' number, a receipt in the game's state that names them
+    and says complete, and the publication's lock beside the receipt; then the working directory is gone, the
+    log with it, at once. The program is told to write below the run's directory, which a real program reads
+    from the manifest. FINALIZER_FAULT names one thing it does wrong."""
+    fault = os.environ.get("FINALIZER_FAULT", "")
+    game = Path(words[words.index("--game-dir") + 1])
+    run = words[words.index("--run-id") + 1]
+    work = Path(words[words.index("--work-root") + 1]) / game.name / "runs" / run
+    command = words[words.index("--") + 1:]
+    work.mkdir(parents=True)
+    (work / "run.yaml").write_text("state: running\n")
+    say("Encoding job; log: " + str(work / "pipeline.log"))
+    with open(work / "pipeline.log", "w") as log:
+        status = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT,
+                                env=dict(os.environ, HSTREAM_JOB_MANIFEST=str(work / "run.yaml"),
+                                         HM_OUTPUT_WORK_DIR=str(work / "output"))).returncode
+    state = game / "_hockeymon"
+    receipt = state / ("hstream-job-" + run + ".yaml")
+    if status != 0:
+        receipt.write_text(json.dumps(dict(state="failed", artifacts=[])) + "\n")
+        return status
+    artifacts = []
+    for path in sorted(work.rglob("*")):
+        if path.suffix.lower() in (".mp4", ".mkv") and path.is_file() and fault != "publishes_nothing":
+            kind = "stitched" if path.name.startswith("stitched") else "program"
+            # A publication makes each archive an MP4, whatever its program wrote it as.
+            # One number for every archive of a run. A faulty finalizer gives the stitched one another.
+            destination = game / ("%s-%s_output-with-audio-%d.mp4" % (
+                game.name, "stitched" if kind == "stitched" else "program_8k",
+                2 if fault == "two_numbers" and kind == "stitched" else 1))
+            say("Preparing " + destination.name)
+            shutil.move(str(path), str(destination))
+            sidecar = Path(str(destination) + ".hstream-archive.json")
+            sidecar.write_text("{}\n")
+            artifacts += [dict(kind=kind, destination=str(destination)),
+                          dict(kind="sidecar", video_kind=kind, destination=str(sidecar))]
+    # The play tracker's database, where the program recorded one: published once, under the archives'
+    # number. A run for the telemetry alone publishes it and nothing else. A faulty finalizer publishes none,
+    # or a second copy under the next number.
+    for path in sorted(work.rglob("*.db")):
+        if fault == "telemetry_unpublished":
+            continue
+        for number in (1, 2) if fault == "telemetry_twice" else (1,):
+            database = game / ("%s_telemetry-%d.db" % (game.name, number))
+            say("Preparing " + database.name)
+            shutil.copyfile(str(path), str(database))
+            artifacts.append(dict(kind="telemetry", destination=str(database)))
+    if fault == "game_debris":
+        (game / ".hstream-publication-staging").write_text("")
+    (state / ".hm-output-publication.lock").write_text("")
+    if fault != "work_left":
+        shutil.rmtree(work)
+    receipt.write_text(json.dumps(dict(state="running" if fault == "receipt_open" else "complete",
+                                       artifacts=artifacts)) + "\n")
+    return 0
+
+
+def said_drawn(launch):
+    """What the application's preview says at a run's end where the line has a render sink and none of the
+    desktop's channels: the pictures Program's preview, or the stitched monitor, drew into no window. (Under
+    the desktop's channels the calibration's stand-in says it.) A faulty program says none."""
+    if (launch.application and "RENDER" in launch.sinks() and not launch.shown_first()
+            and os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") == "1" and launch.fault != "preview_undrawn"):
+        channel = "stitched" if "stitching-calibration-only" in launch.flags else "program"
+        say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=0" % (channel, base.PAIRS))
+
+
+def recorded(launch):
+    """The play tracker's database of a managed run that records (a manifest, the telemetry's switch on, a
+    line that tracks): below the run's output directory, where the finalizer finds it. One run, complete at
+    the stream's end, with a sample for each pair the launch said, at that pair's time from the first. A graph
+    the application retires for its calibration has a play tracker of its own, which opened the database
+    first; the application stops it and retires what it opened. A faulty program leaves that graph's run in the
+    database, closes its run as failed, leaves a sample out, or begins its samples a pair late."""
+    if (not os.environ.get("HSTREAM_JOB_MANIFEST") or launch.options.get("telemetry.enabled") != "1"
+            or "stitching-calibration-only" in launch.flags):
+        return
+    output = Path(os.environ["HM_OUTPUT_WORK_DIR"]) / launch.game.name
+    output.mkdir(parents=True, exist_ok=True)
+    pairs = base.PAIRS - 1 if launch.fault == "telemetry_short" else base.PAIRS
+    late = 1 if launch.fault == "telemetry_late" else 0
+    connection = sqlite3.connect(str(output / (launch.game.name + "_telemetry.db")))
+    try:
+        connection.executescript(
+            "CREATE TABLE runs(game_id TEXT, completed INTEGER, outcome TEXT, sample_count INTEGER);"
+            "CREATE TABLE frames(sample_id INTEGER PRIMARY KEY, pts_ns INTEGER);"
+            "CREATE TABLE tracks(sample_id INTEGER);"
+            "CREATE TABLE cameras(sample_id INTEGER, role TEXT);"
+            "CREATE TABLE config_events(kind TEXT, artifact_contents TEXT);")
+        if launch.fault == "telemetry_retired_run":
+            connection.execute("INSERT INTO runs VALUES (?, 0, 'failed', 0)", (launch.game.name,))
+        failed = launch.fault == "telemetry_failed"
+        connection.execute("INSERT INTO runs VALUES (?, ?, ?, ?)",
+                           (launch.game.name, 0 if failed else 1, "failed" if failed else "end-of-stream", pairs))
+        for pair in range(pairs):
+            connection.execute("INSERT INTO frames VALUES (?, ?)", (pair + 1, (pair + late) * 16683333))
+            connection.execute("INSERT INTO tracks VALUES (?)", (pair + 1,))
+            connection.execute("INSERT INTO cameras VALUES (?, 'program')", (pair + 1,))
+        connection.execute("INSERT INTO config_events VALUES ('run-configuration', 'schema: stand-in')")
+        connection.commit()
+    finally:
+        connection.close()
+
+
+def kept_frame(launch):
+    """The scoreboard layout's directory, which the desktop names on every launch of the native runner
+    (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR): a launch keeps a frame there only at a pause of the process, which
+    no case of these asks for. A faulty program keeps one."""
+    frames = os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR")
+    if frames and launch.fault == "layout_frame_kept":
+        Path(frames, "frame.png").write_bytes(b"a frame")
+
+
 def main():
+    if sys.argv[1:2] == ["--finalize"]:
+        return finalize(sys.argv[2:])
     told = json.loads(os.environ["PROMPT_STAND_IN"])
-    return Launch(sys.argv[1:], told).run()
+    launch = Launch(sys.argv[1:], told)
+    status = launch.run()
+    if status == 0:
+        said_drawn(launch)
+        recorded(launch)
+    kept_frame(launch)
+    return status
 
 
 if __name__ == "__main__":
