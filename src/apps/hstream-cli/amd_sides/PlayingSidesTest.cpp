@@ -11504,6 +11504,22 @@ void TheViewFramedAgain(const fs::path& games) {
       std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
       unprepared();
       opened(archived, "and with the Program archive beside the preview");
+      // The same two lines with Render off: the window embeds its previews whatever the Render box says, so
+      // the line keeps the render sink and the previews' windows, and names no channel to show.
+      const auto hidden = [](std::vector<std::string> line) {
+        for (std::string& word : line)
+          if (word == "--ui-preview-active=program")
+            word = "--ui-preview-active=none";
+        return line;
+      };
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      unprepared();
+      opened(
+          with(hidden(whole), {"--options=rink.scoreboard.readings.record=false"}),
+          "the window's whole line with Render off: the render sink, no channel shown");
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      unprepared();
+      opened(hidden(archived), "and with the Program archive beside the render sink, no channel shown");
       unsetenv("HSTREAM_JOB_MANIFEST");
       unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
       fs::remove(manifest);
