@@ -1093,8 +1093,9 @@ the output is gone, it says what the system said and ends with status 1.
 
 `cut` writes into no game and reads no baseline: it never returns 78, and its
 one 75 is its own, a source that changed after its index was read. `video`,
-`roster` and `correct` have their own tables below. `scan` returns each of the
-eight; `docs/shift-detection.md` says what each means for a scan.
+`roster`, `correct`, `solve` and `sheet` have their own tables below. `scan`
+returns each of the eight; `docs/shift-detection.md` says what each means for
+a scan.
 
 ### What was measured
 
@@ -1619,6 +1620,19 @@ so far to the share before the file was removed.
   moved aside; none of the eight names reads as an archive's or a camera
   file's; and the sweep listed the export that run superseded and no file of
   `GAME/shifts`.
+- **The other settings.** The baseline's comments give these beside the keys
+  of `shifts.video`. The lead-in is three seconds because a detected puck drop
+  is within 1.3 to 1.6 s nine times in ten, and a change on the fly is known
+  to about three seconds; the tail is five because a detected whistle is
+  within 3.7 to 5.2 s nine times in ten, and late after goals. A stoppage of
+  more than 60 s is cut down, where the median stoppage is 26 s. A player is
+  back on the ice within 30 s in 0.1 % of 6,331 hand-recorded rests, which is
+  why two stays that close are joined. A shift no read of the number supports
+  is left out because in eight games such shifts were right 72 to 80 % of the
+  time, where all shifts were right 90.5 to 94.5 %; and under a confidence of
+  0.5 a detected shift is right about half the time, 20 of 36 in eight games.
+  The two values of `shifts.correct` were reasoned, not measured: half of a
+  shift, and six seconds, twice the three a boundary is known to.
 
 ### Stopping it and what it returns
 
@@ -2327,9 +2341,9 @@ took back action 1, 6 statements:
 ```
 
 A sheet that says what the list says already writes nothing, with `--apply`
-and without. `--sheet` goes with `--shifts` and `--run` and with no other
-word of `correct`: it names every player and every time itself. Where
-neither is given, the list is the one the sheet names.
+and without. Beside `--apply`, `--sheet` goes with `--shifts` and `--run` and
+with no other word of `correct`: it names every player and every time itself.
+Where neither is given, the list is the one the sheet names.
 
 What the command prints where it writes nothing is its result, as what `list`
 prints is: it ends with 0 only when all of it is written. A write that fails

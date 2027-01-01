@@ -448,7 +448,8 @@ once whether an operation owns the game (`game_operation::Inspect`) and writes
 nothing where one does. While the game's admission is busy, which a save of
 the game's settings makes it for a moment, it asks again for
 `workflow.poll_interval_ms`. `video` looks before each player's video, and
-once more when it has the shift lock.
+once more when it has the shift lock; `solve` looks before it solves, and
+again before it writes.
 
 `corrections.json` and `roster.json` are saved as a list is, with one rule
 more: under the lock the file is read again, and the save is refused where it
