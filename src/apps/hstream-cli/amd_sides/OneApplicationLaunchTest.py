@@ -2336,6 +2336,19 @@ def main():
                 "launch that turns the saved output of game names only the settings the calibration's table opens "
                 "(kOpenCalibrationSettings)",
                 "the stitched-only job that turns the saved output, with a key outside the table", running, **under)
+    # The stitched archive's filter and bitrate are read before the claim as the application reads them behind
+    # it, where that archive is among the line's sinks: a turn has written its game by then.
+    job_refused([*stitched_only, "--stitch-rotate-degrees=1.5", "--options=pipeline.sink5.bitrate=0"],
+                "calibrating with a setting that does not read: pipeline.sink5.bitrate is no bitrate of the stitched "
+                "archive (0): the application reads a whole number above nought that an int holds",
+                "the stitched-only job that turns the saved output, with its archive's bitrate at nought", running,
+                **under)
+    job_refused([*stitched_only, "--stitch-rotate-degrees=1.5",
+                 "--options=pipeline.sink5.interpolation-method=none-such"],
+                "calibrating with a setting that does not read: pipeline.sink5.interpolation-method is no filter's "
+                "name (none-such): the application reads default, nearest, bilinear, algo1 to algo4, cubic or "
+                "bicubic, super, lanczos, nicest, or 0 to 6",
+                "the stitched-only job that turns the saved output, with a filter that is none", running, **under)
     # A job under the variable of the layout's editor is no line, either of them.
     refused_at_the_start(job, game=running, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="/tmp", **under)
     refused_at_the_start(stitched_only, game=running, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="/tmp", **under)

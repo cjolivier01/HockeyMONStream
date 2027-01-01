@@ -28,6 +28,7 @@
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/media/CutFrameOffset.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
+#include "hstream/src/libs/program/ArchiveInterpolation.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
@@ -70,6 +71,8 @@ namespace {
 
 constexpr char kSourcesBuilder[] = "create_multi_source_bin";
 constexpr char kTrackerBuilder[] = "create_tracking_bin";
+// The stitched archive among a line's sinks, by its word.
+constexpr char kStitchedArchive[] = "ENCODE_STITCHED_FILE";
 
 // Whether `text` begins with `with`. A key of a map that is no scalar has no text, and begins with nothing.
 bool Begins(std::string_view text, std::string_view with) {
@@ -337,6 +340,34 @@ std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& laun
         value && value->IsDefined() && !value->IsNull() &&
         !(value->IsScalar() && (value->Scalar() == "0" || value->Scalar() == "1")))
       return unread("pipeline.hmaudio.enable is no switch of the recorded sound: it reads as 0 or 1");
+    // The stitched archive's filter and bitrate (unit 31j), where that archive is among the line's sinks. The
+    // application's parser of a sink's section reads no key of a sink that is switched off, and of one that is
+    // on it reads these two once the game is written (deepstream_sink_yaml.cpp, parse_sink_yaml): the filter by
+    // its name, with the application's own function for it, and it ends the parse for a text that is no
+    // filter's; the bitrate as a whole number (`as<gint>()`, which throws for a text and for a number no int
+    // holds). A bitrate that a layer names is the archive's own: the configurator takes it for explicit and
+    // leaves the cameras' bits a pixel out (configurator.cpp, `native_bitrate_is_fixed`), and the sinks' side
+    // then refuses one that is not above nought (ArchiveSettings.cpp). The structural file names neither key.
+    if (line.sinks.count(kStitchedArchive) != 0) {
+      if (const auto value = get_node(document, "pipeline.sink5.interpolation-method"); value && value->IsDefined() &&
+          !value->IsNull() && !hm::interpolation_method_from_string(value->as<std::string>()))
+        return unread(
+            "pipeline.sink5.interpolation-method is no filter's name (" + value->as<std::string>() +
+            "): the application reads default, nearest, bilinear, algo1 to algo4, cubic or bicubic, super, lanczos, "
+            "nicest, or 0 to 6");
+      if (const auto value = get_node(document, "pipeline.sink5.bitrate");
+          value && value->IsDefined() && !value->IsNull()) {
+        std::optional<int> bits;
+        try {
+          bits = value->as<int>();
+        } catch (const YAML::Exception&) {
+        }
+        if (!bits || *bits <= 0)
+          return unread(
+              "pipeline.sink5.bitrate is no bitrate of the stitched archive (" + value->as<std::string>() +
+              "): the application reads a whole number above nought that an int holds");
+      }
+    }
     // The rotation, by the two keys its option writes: the launcher's resolver reads each value as the
     // configurator's own reader does, one finite number, but for an option's text that is one of YAML's
     // nulls, which is nothing to the resolver and a text that is no number to the configurator.

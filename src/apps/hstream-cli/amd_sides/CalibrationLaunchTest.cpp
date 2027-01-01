@@ -1928,6 +1928,40 @@ void TheSides(const fs::path& configs, const fs::path& root) {
         value_row(
             std::string("pipeline.hmaudio.enable=") + value,
             unread + "pipeline.hmaudio.enable is no switch of the recorded sound: it reads as 0 or 1");
+      // The stitched archive's filter and bitrate (unit 31j), where that archive is among the line's sinks: the
+      // filter's name by the application's own function for it, and the bitrate a whole number above nought
+      // that an int holds, which is what the application's parser and its sinks' side take between them. On a
+      // line without that archive the parser reads no key of its sink, and neither value is asked.
+      {
+        const amd::CalibratingLine stitched = Program({"ENCODE_FILE", "ENCODE_STITCHED_FILE"});
+        const auto sink_row = [&](const std::string& option, const std::string& expected) {
+          const std::string said = Said(calibrating({option}, stitched));
+          Expect(said == expected, "a launch that calibrates into the stitched archive and " + option + ": " + said);
+          const std::string without = Said(calibrating({option}, Program({"ENCODE_FILE"})));
+          Expect(without.rfind(unread, 0) != 0, "which a line without the stitched archive is not asked: " + without);
+        };
+        for (const char* filter : {"none-such", "7", "-1", "Cubic2"})
+          sink_row(
+              std::string("pipeline.sink5.interpolation-method=") + filter,
+              unread + "pipeline.sink5.interpolation-method is no filter's name (" + filter +
+                  "): the application reads default, nearest, bilinear, algo1 to algo4, cubic or bicubic, super, "
+                  "lanczos, nicest, or 0 to 6");
+        for (const char* bits : {"fast", "0", "-5", "3000000000", "1.5"})
+          sink_row(
+              std::string("pipeline.sink5.bitrate=") + bits,
+              unread + "pipeline.sink5.bitrate is no bitrate of the stitched archive (" + bits +
+                  "): the application reads a whole number above nought that an int holds");
+        for (const char* good :
+             {"pipeline.sink5.interpolation-method=default",
+              "pipeline.sink5.interpolation-method=algo2",
+              "pipeline.sink5.interpolation-method=6",
+              "pipeline.sink5.bitrate=40000000"}) {
+          const std::string said = Said(calibrating({good}, stitched));
+          Expect(
+              said.rfind(unread, 0) != 0,
+              std::string("a value the application reads is not refused: ") + good + ": " + said);
+        }
+      }
       // The blend, which the Stitching Experiments dialog names on every line it makes: a mode the live
       // stitcher does not run and an alpha blend's width outside its bounds, each in the words of the reader
       // that refuses it, which are the configurator's.

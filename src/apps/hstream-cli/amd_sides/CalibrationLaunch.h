@@ -108,9 +108,11 @@ namespace hm::application::amd {
 // for the instance's audio there (ArchiveLaunch.h). The job's case `mask_passes` is its launch for real.
 // With it stand the stitched archive's filter and bitrate, two settings of that archive's own sink that a
 // job's recipe names (a job that turns the saved output writes its game, so its line is held to this
-// table): a pass has that sink switched off, and the graph that plays is asked for the archive's settings
-// by the archives' own question before the claim, on a line that calibrates or turns as on one that plays
-// (ProgramArchivesNotWritten). The job's cases `turned_stitched` and `turned_program` are their launches.
+// table): a pass has that sink switched off, and the graph that plays reads both where the stitched archive
+// is among the line's sinks, once the game is written. So each value is read before the claim as the
+// application reads it there (CalibrationValueDoesNotRead): the filter's name by the application's own
+// function for it, and the bitrate as a whole number above nought that an int holds. The job's cases
+// `turned_stitched` and `turned_program` are their launches.
 //
 // The nine after it are what the Stitching Experiments dialog names on the line of a candidate's solve
 // beside its count (unit 30e; StitchingExperimentDialog.cpp, base_arguments). Six are constants of the
@@ -162,10 +164,11 @@ inline constexpr OpenSetting kOpenCalibrationSettings[] = {
      "the switch of the recorded sound, which the exported job's line names: a calibration's pass has no audio "
      "branch whatever it says, and the graph that plays takes it as a line that plays does"},
     {"pipeline.sink5.interpolation-method",
-     "the stitched archive's resize filter, which a job's recipe names for the AMD launcher's sake: the "
-     "archives' own question reads it before the claim (ArchiveLaunch.h)"},
+     "the stitched archive's resize filter, which a job's recipe names for the AMD launcher's sake: where that "
+     "archive is among the line's sinks, CalibrationValueDoesNotRead reads its name as the application does"},
     {"pipeline.sink5.bitrate",
-     "the stitched archive's bitrate, which a job's recipe names beside its filter: read by the same question"},
+     "the stitched archive's bitrate, which a job's recipe names beside its filter: where that archive is among "
+     "the line's sinks, CalibrationValueDoesNotRead reads a whole number above nought, as the application does"},
 };
 
 // A setting the desktop writes at one value itself, and that value as its source has it. The six are one
@@ -337,6 +340,12 @@ struct CalibratingLine {
 //     whole number and keeps what it had for a text that is none (parse_hmaudio_yaml, set_config_from_yaml,
 //     which prints the error and goes on); the AMD launcher's resolver reads 0, 1 or a YAML boolean
 //     (hm::program::ResolveProgramAudioConfig). One of the two numbers is what both read alike;
+//   - the stitched archive's filter and bitrate (`pipeline.sink5.interpolation-method`, `pipeline.sink5.bitrate`,
+//     unit 31j), where the stitched archive is among the line's sinks: the application's parser reads no key
+//     of a sink that is switched off. The filter is a name hm::interpolation_method_from_string knows, which
+//     is the parser's own test (parse_sink_yaml ends the parse for any other text). The bitrate is what the
+//     parser's `as<gint>()` reads, a whole number an int holds, and above nought: a bitrate that a layer names
+//     is the archive's own, and the sinks' side refuses one that is not (ArchiveSettings.cpp);
 //   - the detector's file, the model cache's directory and the sound device are texts: any one value;
 //   - the rotation's two keys: hm::program::ResolveCalibrationRotation, which reads each value as the
 //     configurator's own reader does (Configurator's effective_stitch_output_rotation: one finite number,

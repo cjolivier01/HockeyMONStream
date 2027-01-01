@@ -10932,6 +10932,47 @@ void TheExportedJob(const fs::path& games) {
     turned.push_back("--options=pipeline.sink5.interpolation-method=default");
     turned.push_back("--options=pipeline.sink5.bitrate=40000000");
     opened(turned, "the stitched-only job that turns, with its archive's filter and bitrate named");
+    // Each of the two is read before the claim as the application reads it behind it, where the stitched archive
+    // is among the line's sinks: a filter that is no filter's name would end the application's parse, and a
+    // bitrate that is no whole number above nought its parse or its sinks, once the turn has written the game.
+    {
+      const std::string unread = "calibrating with a setting that does not read: ";
+      const auto with_value = [&](const std::string& option) {
+        std::vector<std::string> line = stitched_only;
+        line.push_back("--stitch-rotate-degrees=1.5");
+        line.push_back("--options=" + option);
+        return line;
+      };
+      const auto no_filter = [&](const std::string& name) {
+        return unread + "pipeline.sink5.interpolation-method is no filter's name (" + name +
+            "): the application reads default, nearest, bilinear, algo1 to algo4, cubic or bicubic, super, lanczos, "
+            "nicest, or 0 to 6";
+      };
+      const auto no_bitrate = [&](const std::string& bits) {
+        return unread + "pipeline.sink5.bitrate is no bitrate of the stitched archive (" + bits +
+            "): the application reads a whole number above nought that an int holds";
+      };
+      refused_for(
+          with_value("pipeline.sink5.interpolation-method=none-such"),
+          no_filter("none-such"),
+          "the stitched-only job that turns with a filter that is none");
+      refused_for(
+          flagless(with_value("pipeline.sink5.interpolation-method=7")),
+          no_filter("7"),
+          "the same line without the flag, with a filter's number past the last");
+      for (const char* bits : {"fast", "0", "-5", "3000000000", "1.5"})
+        refused_for(
+            with_value(std::string("pipeline.sink5.bitrate=") + bits),
+            no_bitrate(bits),
+            std::string("the stitched-only job that turns with the bitrate ") + bits);
+      opened(with_value("pipeline.sink5.interpolation-method=algo2"), "and with a filter's name the application reads");
+      // A line without the stitched archive reads neither: the application's parser reads no key of a sink
+      // that is switched off.
+      std::vector<std::string> copy = job("ENCODE_PROGRAM_4K_FILE", {"--options=pipeline.sink5.bitrate=0"});
+      copy.push_back("--stitch-rotate-degrees=1.5");
+      copy.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+      opened(copy, "Program's job that turns into the 4K copy alone, with the stitched archive's bitrate at nought");
+    }
     turned.push_back("--options=pipeline.sink5.codec=2");
     refused_for(
         turned,
