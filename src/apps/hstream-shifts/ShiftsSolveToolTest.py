@@ -6,7 +6,10 @@ On evidence written here, so on every host: one of the solver's made-up games
 file, an archive written by hand under the name the evidence states, and a roster typed with `roster`. What
 `solve` takes and refuses with each exit status it can give, the list it writes with explicit files and into a
 game, what the inventory then names, a solve stopped before it writes, a side nobody typed, and then the way a
-person goes on: `list`, `list --review`, `correct`, `video`.
+person goes on: `list`, `list --review`, `correct`, `video`. A list's warnings name no command, and the tool says
+under them how a command answers two; what `roster --suggest` prints is a result, which fails where it cannot
+be written; evidence whose names no list can state is refused where it is opened; and a solve whose list has
+its name where the flush of the shift directory fails says so, lists it and fails.
 
 `detect` scans in the program the tool starts for a scan, hstream-shifts-scan, and solves in the tool's own
 process. On every host, with a copy of the tool in a directory of its own: without the program `detect` ends
@@ -14,7 +17,8 @@ by the program's name with the status of something missing, and `solve` and `ros
 do beside it; with a script of the program's name that stands in for it, what the scan is handed, a scan
 that ends well and is followed by the solve, a scan's status that ends the detection, the scan as the tool's
 child in the tool's process group, a stop sent to the tool alone, which is the scan's and the detection's,
-a stop that finds the scan through, a tool that is killed, and the standard input under --follow-stdin.
+a stop that finds the scan through, a stop that reaches the tool before it starts the scan, a tool that is
+killed, and the standard input under --follow-stdin.
 
 On the scan's made-up run (ShiftsToolTest.py: a telemetry database from the shipped schema, an archive this
 host's ffmpeg encodes, a graph that stands in for the reader): `detect` on a game without a roster, which
@@ -43,7 +47,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
-
+import types
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -646,6 +650,45 @@ def solve_in_a_game(made, by_files):
     assert base.shifts_of(json.loads(listed.read_text())) == base.shifts_of(document)
     assert sorted(os.listdir(game)) == sorted(root_before + ["shifts"]), os.listdir(game)
     return game
+
+
+def solve_after_the_name(made):
+    """A solve of a game whose list has its name, where the step after that fails: the flush of the shift
+    directory, which is what makes the name last through a power cut. The list stands and the command says so,
+    in the line `import` says of its list, lists it in the game's inventory and fails."""
+    plain = made.new_game()
+    assert made.games.run("solve", plain).returncode == DONE
+    written = json.loads((plain / "_hockeymon" / "shifts" / "shifts-3.json").read_text())
+
+    game = made.new_game()
+    shifts = game / "_hockeymon" / "shifts"
+    listed = shifts / "shifts-3.json"
+    result = base.unflushed(made.games, game, "solve", game)
+    assert (result.returncode, result.stderr) == (
+        FAILED, f"hstream-shifts solve: {base.left_unflushed(listed)}\n"), result
+    # The solve's steps were said; its summary, which is of a solve that ended well, is not.
+    steps, lines = progress(result.stdout)
+    assert steps == [(0, 4), (1, 4), (2, 4), (3, 4), (4, 4)] and lines == [], result.stdout
+    document = json.loads(listed.read_text())
+    assert {**document, "created_utc": ""} == {**written, "created_utc": ""}, "the list that stands is the solve's"
+    assert base.tree(game) == base.tree(plain) and base.inventory(game) == base.inventory(plain), base.tree(game)
+    assert ("_hockeymon/shifts/shifts-3.json", "file", "saved-state", "shifts") in base.inventory(game), (
+        base.inventory(game))
+    # `list` reads it, and the same solve again replaces it and ends well.
+    assert made.games.run("list", game).returncode == DONE
+    solved_lines(made.games.run("solve", game), "shifts-3.evidence", listed)
+    # Where the inventory cannot be refreshed either, both are said, in one line: the list is there all the same.
+    game = made.new_game()
+    listed = game / "_hockeymon" / "shifts" / "shifts-3.json"
+    # A directory in the place of the inventory's lock, which the roster's save left as a file.
+    (game / "_hockeymon" / ".manifest.lock").unlink()
+    (game / "_hockeymon" / ".manifest.lock").mkdir()
+    result = base.unflushed(made.games, game, "solve", game)
+    assert result.returncode == FAILED and result.stderr.startswith(
+        f"hstream-shifts solve: {base.left_unflushed(listed)}. And the game's inventory could not be refreshed: "), (
+            result)
+    assert result.stderr.count("\n") == 1 and base.shifts_of(json.loads(listed.read_text())) == base.shifts_of(
+        written), result
 
 
 def solve_refusals(made):
@@ -1254,6 +1297,39 @@ def detect_program(made):
     assert (result.returncode, result.stderr) == (
         FAILED, "hstream-shifts detect: cannot write the suggestion to the standard output: "
         f"{os.strerror(errno.ENOSPC)}\n"), result
+    # A detection's solve whose list has its name where the flush of the shift directory fails: the solve's
+    # line and the status of a failure, and the list stands.
+    flushed = made.new_game()
+    listed = flushed / "_hockeymon" / "shifts" / "shifts-3.json"
+    shim = base.slow(types.SimpleNamespace(directory=flushed / "_hockeymon" / "shifts"), directory_error=errno.EIO)
+    result = run("detect", flushed, env={**environment, **{name: shim[name] for name in (
+        "LD_PRELOAD", "HSTREAM_SLOW_FILES_IN", "HSTREAM_DIRECTORY_FSYNC_ERROR")}})
+    assert (result.returncode, result.stderr) == (
+        FAILED, f"hstream-shifts solve: {base.left_unflushed(listed)}\n"), result
+    assert json.loads(listed.read_text())["source"]["kind"] == "detected" and (
+        "_hockeymon/shifts/shifts-3.json", "file", "saved-state", "shifts") in base.inventory(flushed), (
+            base.inventory(flushed))
+
+    # A stop that reaches the tool after it has set its answer to one and before it starts the scan's program
+    # starts no scan, and so no detection: the scan's line, and nothing suggested or solved. The shim makes
+    # the tool wait where it looks for the program, and the stop is sent into that wait.
+    stands_in("echo started\nexit 0\n")
+    slowed = {**environment, "LD_PRELOAD": str(base.SHIM), "HSTREAM_SLOW_ACCESS_OF": str(alone / program.name),
+              "HSTREAM_SLOW_ACCESS_MS": "60000"}
+    for number in (signal.SIGTERM, signal.SIGINT):
+        process = subprocess.Popen([str(copied), "detect", str(game)], text=True, stdin=subprocess.DEVNULL,
+                                   env=slowed, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            base.wait_until(lambda: base.handles(process.pid, number) and base.sleeps(process.pid),
+                            "the tool to look for the program")
+            process.send_signal(number)
+            output, errors = process.communicate(timeout=30)
+        finally:
+            if process.poll() is None:
+                process.kill()
+        assert (process.returncode, output, errors) == (
+            STOPPED, "", "hstream-shifts scan: stopped; nothing was written\n"), (number, process.returncode, errors)
+    assert base.tree(shifts) == held, base.tree(shifts)
 
     # Under --follow-stdin the program is handed the switch and the standard input, and the tool reads that
     # input once the program has ended. Its end stops the detection there, and so does a line `q` that the
@@ -1481,6 +1557,7 @@ def main(tool, maker, baseline, schema, table, cases_script):
         solve_usage(made)
         by_files = solve_by_files(made)
         solve_in_a_game(made, by_files)
+        solve_after_the_name(made)
         solve_refusals(made)
         solve_configuration(made)
         what_a_side_line_says(made)

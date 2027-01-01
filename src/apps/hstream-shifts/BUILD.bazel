@@ -171,6 +171,7 @@ py_test(
     ],
     data = [
         ":hstream-shifts",
+        ":slow_file_shim.so",
         "//configs:baseline.yaml",
         "//src/libs/media:synthetic_mp4_file",
         "//src/libs/recording:schema.sql",
