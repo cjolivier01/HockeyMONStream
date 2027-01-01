@@ -2138,7 +2138,11 @@ All on made-up numbers.
   and more; a weak number; each part of the confidence against its arithmetic; candidates of five seconds
   and of four, a hole that is not closed, what one decoder shows beyond a shift and inside a hole the
   clean-up closed; unnamed stretches at the least length, a mean of two and a half and of three and a half
-  empty places, a team without a skater.
+  empty places, a team without a skater. A shift's and a candidate's confidence are also held to the bit
+  at weights that were looked for, the bias and then each weight's product added by itself: that holds the
+  target's `-ffp-contract=off`. Of the six products GCC 13.3 fuses in the vote without the option, the
+  test fails for four when that product is fused alone, with `std::fma`; the other two are a weight by
+  one or by nothing, which is exact.
 - `//src/libs/shifts:shift_solver_test` holds the port to the program on the made-up games of
   `solver_cases.py`. `testdata/solver_vote_cases.inc` is what the program, whole, answered for 33 runs: the
   22 of `solver_cases.py` and eleven that change the vote's settings or leave decoders out (a vote of one
@@ -2162,6 +2166,18 @@ All on made-up numbers.
   more often is that number misread and is not suggested, and is a number like another once the rule is set
   aside; and of two numbers seen in nine minutes each, the two-digit one is suggested and the one-digit one,
   under its own thresholds, is not.
+- Two targets of this part are compiled with `-ffp-contract=off` and have no test that fails without it.
+  The roster suggestion (five lines with a fused product; 42 fused instructions for x86-64 with `-mfma`, 9
+  for ARM64) gives out whole numbers alone: its arithmetic only puts each look on one of two sides, first
+  by the side of the middle it lies on along the direction the colours vary most in, then by the nearer of
+  the two sides' means. A fused product changes a side only for a look that lies at the boundary between
+  the two to within the arithmetic's own last places, and no test has such a look. For the first of the
+  two rules the measured program has no answer to hold the port to there: it takes the direction from its
+  linear algebra, and the port finds it by multiplying until no part of it moves by 1e-13. The list's
+  writer (ten instructions on both) computes one thing, a look's box in a turned picture: four of its
+  fused products are a half, which is exact, and the box is rounded to whole pixels, so the other six show
+  only where an edge lies within a last place of half a pixel, which no box of a test does, and the turned
+  place takes the C library's sine and cosine besides.
 - The same test holds the list: the sides and the numbers' spelling, a `7` beside a `07`, a player who is
   not dressed, a sweater without a number, a goalie; the clock, with a first instant that is not the
   archive's first picture; every member of the list of one game against the evidence and the roster it was

@@ -5,6 +5,10 @@
 // case for case, on the made-up games. To the roster suggestion's table. And to the list a solve writes: which
 // player is which, where the solver's seconds lie in game time, what binds the list to its run and its
 // roster, on evidence made by hand and on the made-up games.
+// No expectation here holds the -ffp-contract=off of the suggestion's and the list writer's targets: the
+// suggestion gives out whole numbers and the writer rounds a look's box to whole pixels, so a fused product
+// shows only for a look on the boundary between two sides, or a box's edge on half a pixel, to the last
+// place, and nothing here is such an input. The vote's option is held by solver_vote_test.
 // usage: shift_solver_test BASELINE.yaml
 #include "hstream/src/libs/shifts/ShiftSolver.h"
 
