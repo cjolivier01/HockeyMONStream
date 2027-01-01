@@ -42070,15 +42070,19 @@ line and the recipe among them), `amd_window_calibration_list_test` (928),
   the layout's variable and for a prompt under an output
   ([unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps)). The
   window's case of that mode starts behind the beginning.
-- *The whole line with Render off.* Each launch of the whole line has the
-  preview. With Render off the window's first Play of a new game writes
-  another set of sinks, the Program archive alone or, with no export, none
-  for the telemetry alone. No launch of this unit played either and no row
-  of this unit holds either: into the archive alone the page behind the
-  calibration is refused by the scoreboard's own question, as behind any
-  calibration. Both are owed a launch by each program where that question
-  changes for a managed run
-  ([unit 30d](#unit-30d-the-scoreboards-selection)'s third change).
+- *The whole line with Render off.* Each launch of the whole line has
+  Render on. What Render off makes of the window's line depends on whether
+  the window embeds its previews, which the Render box does not decide
+  (`HStreamWindow::pipelineArguments`, `embed_render_window`: the platform
+  does). A window that embeds them, as the cases' does, keeps the render
+  sink and the previews' windows on its line whatever the box says, and
+  with Render off names no channel to show (`--ui-preview-active=none`). A
+  window that embeds none writes, with Render off, the Program archive
+  alone or, with no export, the sink that discards. No launch of this unit
+  played the whole line of a new game with Render off, of either window,
+  and no row of this unit holds one. Into the archive alone the page behind
+  the calibration is refused by the scoreboard's own question, as behind
+  any calibration.
 - *The whole line with another export than the Program archive.* The 4K
   copy, the mobile copy and the stitched archive are each played behind a
   calibration by the units that opened them; the one launch that holds the
