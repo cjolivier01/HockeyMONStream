@@ -562,9 +562,12 @@ std::optional<std::string> WindowCalibrationNotOpened(
     bool program,
     bool forced,
     bool stitched_archive,
-    const std::filesystem::path& structural_directory) {
-  if (const auto constant = WindowConstantIsAnother(launch))
-    return constant;
+    const std::filesystem::path& structural_directory,
+    bool job) {
+  // The sound's switch on an exported job's line is the closed table's, 0 or 1 (unit 31j).
+  if (!job)
+    if (const auto constant = WindowConstantIsAnother(launch))
+      return constant;
   if (const auto unread = WindowSettingDoesNotRead(launch, program, structural_directory))
     return unread;
   if (const auto profile = MemoryProfileNotOpened(launch))

@@ -5709,9 +5709,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       refused_for(archived, selecting, std::string("the page behind the mask into archives alone: ") + sinks);
     }
     // None of these launches is an exported job's (unit 31g, JobLaunch.h). A job's sinks are file encoders
-    // alone, so it has no preview to ask under; and a job of this game, which would be calibrated first, is
-    // refused by the job's name ahead of the scoreboard's question, where the same line without the flag
-    // is refused for its page into archives alone.
+    // alone, so it has no preview to ask under; and a job of this game, whose rink mask is made in passes of
+    // its own (unit 31j), reaches the scoreboard's question as the same line without the flag does, and is
+    // refused for its page into archives alone.
     {
       const fs::path manifest = games.parent_path() / "page-job-run.yaml";
       std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
@@ -5720,11 +5720,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       job.back() = "--enable-sinks=ENCODE_FILE";
       refused_for(job, selecting, "a managed run of this game into the Program archive, which is no job");
       job.push_back("--encode-job");
-      refused_for(
-          job,
-          "an encode job of a game that would be calibrated first: saved (no saved rink mask): a job plays a saved "
-          "calibration",
-          "the same line as an exported job: refused by the job's name");
+      refused_for(job, selecting, "the same line as an exported job: refused for its page, as its line is");
       job[4] = "--enable-sinks=RENDER,ENCODE_FILE";
       refused_for(
           job,
@@ -8799,7 +8795,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       refused_for(
           job("ENCODE_PROGRAM_4K_FILE"),
           "an encode job of a game that would be calibrated first: saved (" + why +
-              "): a job plays a saved calibration",
+              "): a job makes no rink mask again for a frame the game keeps at another precision than the launch "
+              "stitches at",
           what + ": a job's refusal says why the launch calibrates");
       unsetenv("HSTREAM_JOB_MANIFEST");
       refused_for(and_word(program, pair_word), closed, what + ": the launch is seen to calibrate");
@@ -9074,7 +9071,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           copy,
           "an encode job of a game that would be calibrated first: saved (the saved rink mask keeps its frame at ten "
           "bits (half4-bits) and the launch stitches at eight bits (" +
-              key + "=auto, the cameras' own precision)): a job plays a saved calibration",
+              key + "=auto, the cameras' own precision)): a job makes no rink mask again for a frame the game keeps "
+                    "at another precision than the launch stitches at",
           "a job of a game of eight-bit cameras whose mask keeps a ten-bit frame: a job that calibrates");
       // The box off.
       game_with(ten, "ten", kBoxOff);
@@ -10737,6 +10735,22 @@ void TheViewFramedAgain(const fs::path& games) {
         "framing a saved alignment again in a managed run: " + again +
             " before the run that is published; no launch of the one application has framed a view under a manifest",
         "a view edit in a managed run");
+    // An exported job that frames again (unit 31j, JobLaunch.h): no launch with the job's flag has played one,
+    // and the job's own name answers it, behind what the start-up sees and before the view edit's own questions,
+    // on either of a job's lines.
+    std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+    const std::string framed_job = "an encode job of a game that would be calibrated first: saved (" + seen +
+        "): a job frames no saved alignment again";
+    std::vector<std::string> job = program;
+    job.back() = "--enable-sinks=ENCODE_PROGRAM_4K_FILE";
+    refused_for(
+        with(job, {"--encode-job", narrower, undrawn}),
+        framed_job,
+        "an exported job of a game whose view would be framed again");
+    job.back() = "--enable-sinks=ENCODE_STITCHED_FILE";
+    const std::vector<std::string> stitched_only{
+        "--encode-job", "--stitching-calibration-only", "--options=hstream_ui.job.capture_telemetry=false", narrower};
+    refused_for(with(job, stitched_only), framed_job, "the stitched-only job of that game");
     fs::remove(manifest);
     unsetenv("HSTREAM_JOB_MANIFEST");
   }
@@ -10892,6 +10906,28 @@ void TheViewFramedAgain(const fs::path& games) {
         "than the request's (stitching.max_output_width: 1024, the request's 1536), for which the configurator would "
         "stage the request again: a saved request is played as it was saved",
         "a saved request on a line that names another width");
+    // An exported job of the game that saves the request (unit 31j, JobLaunch.h): refused by the job's name,
+    // as a job whose line stages one is (above), with the start-up's words for what it sees between.
+    {
+      const fs::path manifest = games.parent_path() / "framed-job-run.yaml";
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      std::vector<std::string> job = program;
+      job.back() = "--enable-sinks=ENCODE_PROGRAM_4K_FILE";
+      const std::string what = "an exported job of a game that saves a request to frame its alignment again";
+      std::optional<int> finished;
+      const std::string said = Says(what, [&] { finished = Start(with(job, {"--encode-job", undrawn})); });
+      const std::string head =
+          "The AMD application does not yet support an encode job of a game that would be calibrated first: saved (";
+      const std::string tail = "): a job frames no saved alignment again (hm::application::StartUp)\n";
+      Expect(finished && *finished == 78, what + ": refused with 78");
+      Expect(
+          said.rfind(head, 0) == 0 && said.size() > head.size() + tail.size() &&
+              said.compare(said.size() - tail.size(), tail.size(), tail) == 0,
+          what + ": " + said);
+      fs::remove(manifest);
+      unsetenv("HSTREAM_JOB_MANIFEST");
+    }
   }
   WriteMaskedGame(game);
 }
@@ -11219,12 +11255,12 @@ void TheExportedJob(const fs::path& games) {
   const fs::path game = games / "saved";
   // A game that plays Program: its calibration complete, its rink mask with the frame it was made from, a
   // record of its maps that reads, and its scoreboard switched off.
-  const auto plays = [&](bool with_its_mask) {
+  const std::string board_off = "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n";
+  const auto plays = [&](bool with_its_mask, const std::string& board) {
     WriteGame(
         game,
         std::string(kCompleteSettings) +
-            (with_its_mask ? "    rink_mask_status: complete\nrink:\n" + kMaskFrame : std::string("rink:\n")) +
-            "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n");
+            (with_its_mask ? "    rink_mask_status: complete\nrink:\n" + kMaskFrame : std::string("rink:\n")) + board);
     if (with_its_mask)
       std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
     std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
@@ -11232,7 +11268,7 @@ void TheExportedJob(const fs::path& games) {
            "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
            "max-canvas-dimension-applied=0\n";
   };
-  plays(true);
+  plays(true, board_off);
   const auto job = [](const std::string& sinks, std::vector<std::string> more = {}) {
     std::vector<std::string> line{
         "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks, "--encode-job"};
@@ -11536,13 +11572,15 @@ void TheExportedJob(const fs::path& games) {
   Expect(
       hm::application::amd::StartUpKept().runner.has_value(), "a job under a runner's name: the record keeps its line");
   unsetenv("HSTREAM_AMD_PROGRAM_RUNNER");
-  // A job is played of a game that plays. One the start-up sees calibrate, and one that turns the saved
-  // output, is refused by the job's name, with the start-up's few words for what it sees, before every other
-  // question of the calibration: the same line without the flag is its line's own.
+  // A job is played of a game that plays, of one that is short of its rink mask alone where the mask is of
+  // a selected time, which is made in passes of its own, and at a rotation that turns the saved output (unit
+  // 31j). One that makes its alignment and one that calibrates in the graph it asks for is refused by the
+  // job's name, with the start-up's few words for what it sees, before every other question of the
+  // calibration: the same line without the flag is its line's own.
   const std::string calibrates = "an encode job of a game that would be calibrated first: saved (";
-  const std::string plays_saved = "): a job plays a saved calibration";
-  const std::string turns = "an encode job that would turn the saved output: saved (";
-  const std::string at_its_rotation = "): a job plays the saved output at its own rotation";
+  const std::string plays_saved =
+      "): a job plays a saved alignment, and makes a rink mask only where it is of a selected time, in passes of "
+      "its own";
   const auto not_played = [&](
                               const std::vector<std::string>& line,
                               const std::string& begins,
@@ -11565,25 +11603,247 @@ void TheExportedJob(const fs::path& games) {
   const std::string unreviewed =
       "the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
       "(rink.mask_frame.manually_reviewed)";
+  // A job that calibrates while a prompt's variable asks for its prompt: the stitching library waits for a
+  // prompt's answer with no deadline, and under a finalizer nobody answers. The job's own name refuses it,
+  // whatever calibration it would make and whatever the prompts' own question answers of the same line
+  // without the flag, which is a managed run that is asked a prompt.
+  const std::string no_operator = "): a job has no operator to answer a calibration's prompt (";
+  const std::string asked_a_prompt =
+      "calibrating with a prompt in a managed run: saved would be calibrated before the run that is published (" +
+      unreviewed + ") and asked its operator's answer there";
   setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
   refused_for(
       bare,
-      calibrates + unreviewed + plays_saved,
+      calibrates + unreviewed + no_operator + "HSTREAM_RINK_MASK_PAINT_FLOW)",
       "a job under the variable of the mask's review, of a game whose mask is not marked reviewed");
-  refused_for(
-      flagless(bare),
-      "calibrating with a prompt in a managed run: saved would be calibrated before the run that is published (" +
-          unreviewed + ") and asked its operator's answer there",
-      "and the same line without the flag: a managed run that is asked a prompt");
+  refused_for(flagless(bare), asked_a_prompt, "and the same line without the flag: a managed run that is asked a prompt");
   unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
-  plays(false);
-  refused_for(bare, calibrates + "no saved rink mask" + plays_saved, "a job of a game the start-up sees calibrate");
+  // Each of the three variables, on a job of the game without its rink mask, whose mask would be made in
+  // passes: refused by the job's name, under one variable as under all three. The same job of a game that
+  // calibrates nothing is asked no prompt and goes on.
+  {
+    const char* const variables[] = {
+        "HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW"};
+    std::vector<std::string> forced = stitched_only;
+    forced.push_back("--force-reconfigure");
+    for (const char* variable : variables) {
+      plays(false, board_off);
+      setenv(variable, "1", 1);
+      refused_for(
+          bare,
+          calibrates + "no saved rink mask" + no_operator + variable + ")",
+          std::string("a job of the game without its rink mask under ") + variable);
+      refused_for(
+          forced,
+          calibrates + "--force-reconfigure" + no_operator + variable + ")",
+          std::string("the stitched-only job with a forced calibration under ") + variable);
+      // Under the leveling's and the crop's variable a job of the game that plays calibrates nothing and is
+      // asked nothing. Under the review's, the game's saved mask, which is not marked reviewed, is made again
+      // under that review: the row above.
+      plays(true, board_off);
+      if (std::string(variable) != "HSTREAM_RINK_MASK_PAINT_FLOW")
+        opened(bare, std::string("a job of the game that plays under ") + variable + ": no calibration, no prompt");
+      setenv(variable, "2", 1);
+      plays(false, board_off);
+      opened(
+          bare, std::string("a job of the game without its rink mask with ") + variable + " at another value than 1");
+      unsetenv(variable);
+    }
+    for (const char* variable : variables)
+      setenv(variable, "1", 1);
+    refused_for(
+        bare,
+        calibrates + "no saved rink mask" + no_operator +
+            "HSTREAM_RINK_LEVELING_FLOW, HSTREAM_PROJECTION_CROP_FLOW, HSTREAM_RINK_MASK_PAINT_FLOW)",
+        "a job of the game without its rink mask under the three variables");
+    for (const char* variable : variables)
+      unsetenv(variable);
+    plays(true, board_off);
+  }
+  // The game without its rink mask, whose mask is of a selected time: the mask is made in passes of its own,
+  // which discard with the flag as without it, and the job goes on, the exporter's own switch of the
+  // recorded sound on its line.
+  plays(false, board_off);
+  opened(bare, "a job of a game without its rink mask: the mask is made in passes of its own");
+  opened(job("ENCODE_PROGRAM_4K_FILE"), "the same job with no option on its line");
+  opened(job(four), "a job into the four archives, of the game without its rink mask");
+  // The same game with corners nobody has chosen: the page would open behind the mask's passes, into archives
+  // alone, which the scoreboard's own question refuses (unit 30d's second change), with the flag as without
+  // it; run detached, the job asks nobody and goes on.
+  {
+    plays(false, "  scoreboard: {}\n");
+    const std::string behind_passes =
+        "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or reads a "
+        "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
+        "calibrated";
+    refused_for(bare, behind_passes, "a job of a game without its rink mask whose board's corners nobody has chosen");
+    refused_for(flagless(bare), behind_passes, "and the same line without the flag, in the same sentence");
+    setenv("HSTREAM_PROGRAM_BATCH", "1", 1);
+    opened(bare, "the same job run detached: nobody is asked, and the mask is made in passes of its own");
+    unsetenv("HSTREAM_PROGRAM_BATCH");
+    plays(false, board_off);
+  }
   opened(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
       "and the same line without the flag and with no option: a managed run that calibrates goes on");
+  {
+    // The switch of the recorded sound has two rules, each asked where its table is. On a job's line it is
+    // the closed table's: 0 or 1 of the line's own word, so a job that makes its mask with the sound switched
+    // off goes on. On a line without the flag the window's table is asked too (unit 30i), and holds the
+    // line's own word to 1, its one constant: switched off there it is that constant at another value. A job
+    // that calibrates and names another key is refused by the table, as its line without the flag is by its
+    // two.
+    const std::string sound_off =
+        "a constant of the desktop's lines at another value: the launch's options or overlay name "
+        "pipeline.hmaudio.enable at 0, and a line names it at 1 alone";
+    std::vector<std::string> silent = job("ENCODE_PROGRAM_4K_FILE", {"--options=pipeline.hmaudio.enable=0"});
+    opened(silent, "a job of the game without its rink mask, with the recorded sound switched off");
+    refused_for(flagless(silent), sound_off, "and the same line without the flag: the window's constant");
+    std::vector<std::string> spelled = job("ENCODE_PROGRAM_4K_FILE", {"--options=pipeline.hmaudio.enable=true"});
+    refused_for(
+        spelled,
+        "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the recorded "
+        "sound: it reads as 0 or 1",
+        "a job that calibrates with the sound's switch spelled as a boolean");
+    refused_for(
+        flagless(spelled),
+        "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the recorded "
+        "sound: it reads as 0 or 1",
+        "and the same line without the flag");
+    std::vector<std::string> outside = job("ENCODE_PROGRAM_4K_FILE", {"--options=pipeline.hmaudio.source-id=1"});
+    refused_for(
+        outside,
+        "calibrating: the launch's options or overlay name pipeline.hmaudio.source-id, and a launch that calibrates "
+        "saved names only the settings its table opens (kOpenCalibrationSettings)",
+        "a job that calibrates and names a key outside the closed table");
+    // The switch is read of the line's own word. A game whose own settings spell it as a boolean, which the
+    // launcher's resolver takes and the application's parser says and passes over, is calibrated as it was
+    // before the key was a line of the table: the launch goes on, with the flag as without it, and the line's
+    // own boolean over it is refused as above.
+    for (const char* lower : {"true", "false"}) {
+      plays(false, board_off + "pipeline:\n  hmaudio:\n    enable: " + lower + "\n");
+      opened(
+          job("ENCODE_PROGRAM_4K_FILE"),
+          std::string("a job that calibrates over the game's own sound switch of ") + lower);
+      opened(
+          flagless(job("ENCODE_PROGRAM_4K_FILE")),
+          std::string("and the same line without the flag, over the game's own ") + lower);
+      opened(silent, std::string("the line's own 0 over the game's own ") + lower);
+      refused_for(
+          spelled,
+          "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the recorded "
+          "sound: it reads as 0 or 1",
+          std::string("the line's own boolean over the game's own ") + lower);
+    }
+    plays(false, board_off);
+  }
+  // The stitcher's own switch of the mask. The start-up takes a mask to be made by the game's state and the
+  // mask's time; the application also asks the stitcher's own `calibrate-field-mask`, of whichever layer
+  // names it (StitcherOnePassConfig.h, which the configurator asks of its pipeline), and with it off makes
+  // no pass and no mask: Program's job that the start-up sees make its mask would play without one, and is
+  // refused by the job's name. The start-up asks the configurator's own reader, under each form it takes: a
+  // whole number, a YAML boolean, and a text, which is on as `1`, `true` or `TRUE` and off as anything
+  // else; no value and a value that is no scalar are the default, on. The line without the flag is as it
+  // was: what the start-up does not see of a line (unit 30b).
+  {
+    const std::string makes_none =
+        "): the launch's settings switch the stitcher's own rink mask off "
+        "(pipeline.hmstitcher.private-properties.calibrate-field-mask), so the application would make none and the "
+        "job would play without one";
+    const auto stitcher = [](const std::string& key, const std::string& value) {
+      return "pipeline:\n  hmstitcher:\n    private-properties:\n      " + key + ": " + value + "\n";
+    };
+    const char* const key = "calibrate-field-mask";
+    for (const char* off : {"0", "false", "False", "no", "off", "'0'", "maybe", "1.0", "tRUE"}) {
+      plays(false, board_off + stitcher(key, off));
+      refused_for(
+          bare,
+          calibrates + "no saved rink mask" + makes_none,
+          std::string("a job of the game without its rink mask whose own settings switch the stitcher's mask off: ") +
+              off);
+    }
+    plays(false, board_off + stitcher(key, "0"));
+    refused_for(
+        job(four), calibrates + "no saved rink mask" + makes_none, "a job into the four archives, the switch off");
+    refused_for(
+        job("ENCODE_STITCHED_FILE"),
+        calibrates + "no saved rink mask" + makes_none,
+        "Program's line into the stitched archive alone, as a job, the switch off");
+    opened(flagless(bare), "and the same line without the flag, the switch off, goes on as it did");
+    // The panorama's stage: the application writes the switch itself, by the line's own word for the mask,
+    // and the stitched-only job makes none whatever a layer says.
+    opened(stitched_only, "the stitched-only job of the game without its rink mask, the switch off");
+    for (const char* on :
+         {"1", "2", "-1", "true", "True", "TRUE", "yes", "on", "'1'", "'true'", "'TRUE'", "~", "", "{a: 0}", "[0]"}) {
+      plays(false, board_off + stitcher(key, on));
+      opened(
+          bare,
+          std::string("a job of the game without its rink mask whose own settings switch the stitcher's mask on: ") +
+              (*on ? on : "no value"));
+    }
+    // Another spelling of the key is not the configurator's switch: its reader takes the one, and a pass is
+    // shaped without the other (StitchingCalibrationMode.h).
+    plays(false, board_off + stitcher("calibrate_field_mask", "0"));
+    opened(bare, "a job of the game without its rink mask, the key's other spelling at nought");
+    // By the account's settings, under the game's own.
+    {
+      const fs::path account = games.parent_path() / "home" / ".hstream" / "hstream.yaml";
+      fs::create_directories(account.parent_path());
+      plays(false, board_off);
+      std::ofstream(account) << stitcher(key, "0");
+      refused_for(
+          bare,
+          calibrates + "no saved rink mask" + makes_none,
+          "a job of the game without its rink mask, the switch off by the account's settings");
+      plays(false, board_off + stitcher(key, "1"));
+      opened(bare, "and the game's own settings switch it on again");
+      fs::remove(account);
+    }
+    // By the line's own word the key is outside the calibration's closed table, with the flag as without
+    // it; at nought the job's own question comes first.
+    {
+      plays(false, board_off);
+      std::vector<std::string> named = bare;
+      named.push_back("--options=pipeline.hmstitcher.private-properties.calibrate-field-mask=0");
+      refused_for(
+          named,
+          calibrates + "no saved rink mask" + makes_none,
+          "a job whose own line switches the stitcher's mask off");
+      const std::string names =
+          "calibrating: the launch's options or overlay name pipeline.hmstitcher.private-properties.calibrate-field-mask, "
+          "and a launch that calibrates saved names only the settings its ";
+      const std::string outside = names + "table opens (kOpenCalibrationSettings)";
+      refused_for(
+          flagless(named),
+          names + "two tables open (kOpenCalibrationSettings, kWindowCalibrationSettings)",
+          "and the same line without the flag: a key outside its two tables");
+      named.back() = "--options=pipeline.hmstitcher.private-properties.calibrate-field-mask=1";
+      refused_for(
+          named, outside, "a job whose own line switches the stitcher's mask on: a key outside the closed table");
+    }
+    // A job of the game that plays owes no mask, and the switch decides nothing of it.
+    plays(true, board_off + stitcher(key, "0"));
+    opened(bare, "a job of the game that plays, the switch off: no mask is owed");
+    // A job that turns the saved output makes the turned output's mask: with the switch off it would make
+    // none. The stitched-only job that turns makes none either way.
+    {
+      std::vector<std::string> turned = bare;
+      turned.push_back("--stitch-rotate-degrees=1.5");
+      turned.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+      not_played(
+          turned, calibrates, makes_none, "a job that turns the saved output and hides its board, the switch off");
+      opened(flagless(turned), "and the same line without the flag goes on as it did");
+      turned = stitched_only;
+      turned.push_back("--stitch-rotate-degrees=1.5");
+      opened(turned, "the stitched-only job that turns the saved output, the switch off");
+    }
+    plays(false, board_off);
+  }
   // With the settings the main window writes on every line (unit 30i, WindowCalibration.h): the window's table
-  // opens them on a line the start-up sees calibrate, and not for a job, whose name answers before either
-  // table is asked. The same line without the flag is a managed run that calibrates, and goes on.
+  // opens them by name on a line the start-up sees calibrate, and not on a job's line. A job whose rink mask
+  // is made in passes is opened (unit 31j) and is asked the closed table alone for what its line names: a
+  // setting of the window's table there is a key outside its table, said with the one table's name. The same
+  // line without the flag is a managed run that calibrates, and goes on.
   {
     const std::vector<std::string> by_the_window =
         job("ENCODE_PROGRAM_4K_FILE",
@@ -11595,22 +11855,44 @@ void TheExportedJob(const fs::path& games) {
              "--options=pipeline.hmaudio.enable=1"});
     refused_for(
         by_the_window,
-        calibrates + "no saved rink mask" + plays_saved,
-        "a job of a game the start-up sees calibrate, the window's settings on its line");
+        "calibrating: the launch's options or overlay name pipeline.hmstitcher.properties.high-bit-depth, and a "
+        "launch that calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
+        "a job of a game without its rink mask, the window's settings on its line");
     opened(
         flagless(by_the_window),
         "and the same line without the flag: a managed run that calibrates, the window's settings on its line");
+    // One key the window's table alone has, the tone's: refused of a job by that key's name, and open to the
+    // same line without the flag.
+    const std::vector<std::string> toned = job("ENCODE_PROGRAM_4K_FILE", {"--options=video_out.tone.exposure=0"});
+    refused_for(
+        toned,
+        "calibrating: the launch's options or overlay name video_out.tone.exposure, and a launch that calibrates "
+        "saved names only the settings its table opens (kOpenCalibrationSettings)",
+        "a job of a game without its rink mask whose line names the tone");
+    opened(flagless(toned), "and the same line without the flag: the tone is a key of the window's table");
+    // What only refuses of the window's table is asked of a job's line as of any. The path of the other
+    // backend's compiled detector, which the application's parser refuses once the game is written, in the
+    // game's own settings: a job that makes its mask is refused before the claim, in the parser's words, as
+    // its line without the flag is.
+    {
+      plays(false, board_off + "pipeline:\n  primary-gie:\n    model-engine-file: /dev/null/x.engine\n");
+      const std::string unparsed =
+          "calibrating with a setting that does not read: pipeline.primary-gie.model-engine-file is a path the "
+          "detector's parser does not resolve (/dev/null/x.engine): Could not parse model-engine-file in primary-gie";
+      refused_for(bare, unparsed, "a job of a game without its rink mask over an engine's path that does not resolve");
+      refused_for(flagless(bare), unparsed, "and the same line without the flag, in the same sentence");
+      plays(false, board_off);
+    }
   }
   // The stage is put back on the launcher's reading of the stitched-only job, which was made of Program's
   // line into the stitched archive alone: the panorama's line needs no rink mask, so the stitched-only job of
-  // the game without its mask goes on, where Program's line into the same archive, as a job, is a managed
-  // run that calibrates.
+  // the game without its mask goes on, and plays; Program's line into the same archive, as a job, makes the
+  // mask in passes first.
   opened(stitched_only, "the stitched-only job of the game without its rink mask goes on");
-  refused_for(
+  opened(
       job("ENCODE_STITCHED_FILE"),
-      calibrates + "no saved rink mask" + plays_saved,
       "Program's line into the stitched archive alone, as a job, of the game without its rink mask");
-  plays(true);
+  plays(true, board_off);
   // A forced calibration, on either of a job's lines.
   {
     std::vector<std::string> forced = stitched_only;
@@ -11620,15 +11902,29 @@ void TheExportedJob(const fs::path& games) {
     forced.push_back("--force-reconfigure");
     refused_for(forced, calibrates + "--force-reconfigure" + plays_saved, "a job with a forced calibration");
   }
-  // The pace. A job whose rink mask is made again in the graph it asks for, from the recording's beginning:
-  // the application keeps that graph where the launch is not paced, and never takes the settings' pace for a
-  // job, where the question of an output on a kept graph reads the settings' pace for a line that is no
-  // job's. The job is refused by its own name before that question, whether the game's settings pace playback
-  // or not; the same line without the flag, of the game whose settings pace it, goes on.
+  // A job whose rink mask is made in the graph it asks for, a mask of the first frame. The application keeps
+  // that graph where the launch plays from the recording's beginning and is not paced, and makes it again
+  // otherwise; it never takes the settings' pace for a job. No launch with the flag has played either, and
+  // the job is refused by its own name whichever the application would do: from the beginning as from later,
+  // and whether the game's settings pace playback or not. The same line without the flag, of the game whose
+  // settings pace it, goes on.
   {
     std::vector<std::string> first_frame = bare;
     first_frame.push_back("--options=stitching.rink_mask_frame_time=auto");
-    not_played(first_frame, calibrates, plays_saved, "a job whose mask is made again in the graph it asks for");
+    not_played(
+        first_frame,
+        calibrates,
+        plays_saved,
+        "a job whose mask is made in the graph it asks for, from the beginning: a graph that is kept");
+    {
+      std::vector<std::string> later = first_frame;
+      later.push_back("--start-time=5");
+      not_played(
+          later,
+          calibrates,
+          plays_saved,
+          "the same job from later in the recording, whose graph the application would make again");
+    }
     WriteGame(
         game,
         std::string(kCompleteSettings) + "    rink_mask_status: complete\nrink:\n" + kMaskFrame +
@@ -11648,16 +11944,93 @@ void TheExportedJob(const fs::path& games) {
          "--options=stitching.rink_mask_frame_time=auto"},
         "and the same line without the flag, of the game whose settings pace playback: its graph is made again");
     opened(bare, "the job of the game whose settings pace playback, which plays");
-    plays(true);
+    plays(true, board_off);
   }
-  // A job that turns the saved output, on either of its lines.
+  // A job that turns the saved output is its line's launch that turns (unit 30c), on either of its lines.
+  // The stitched-only job plays the turned panorama. Program's job makes the turned output's mask in passes
+  // of its own, and its corners are retired with the output they were chosen on: the board the baseline
+  // draws is then asked for at the first picture, and the page there, behind the passes and under an
+  // archive, is refused in the scoreboard's own sentence, with the flag as without it; a detached run, a
+  // run with prompts disabled and a line that hides the board ask nobody and go on.
   {
+    const std::string page_behind =
+        "selecting the scoreboard's corners behind a turn of the saved output, with an archive or a preview on the "
+        "launch: the launch draws or reads a scoreboard, and Program of saved would ask for its corners at its "
+        "first picture once the turned output's rink mask is made";
     std::vector<std::string> turned = bare;
     turned.push_back("--stitch-rotate-degrees=1.5");
-    not_played(turned, turns, at_its_rotation, "a job that turns the saved output");
+    refused_for(turned, page_behind, "a job that turns the saved output, whose board would be asked for at a page");
+    refused_for(flagless(turned), page_behind, "and the same line without the flag, in the same sentence");
+    for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+      setenv(unattended, "1", 1);
+      opened(turned, std::string("a job that turns the saved output, with nobody to ask: ") + unattended);
+      unsetenv(unattended);
+    }
+    std::vector<std::string> hidden = turned;
+    hidden.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+    opened(hidden, "a job that turns the saved output and hides its board");
+    {
+      // A turn whose mask is of the first frame is made in the graph the job asks for.
+      std::vector<std::string> first_frame = hidden;
+      first_frame.push_back("--options=stitching.rink_mask_frame_time=auto");
+      first_frame.push_back("--start-time=5");
+      not_played(first_frame, calibrates, plays_saved, "a job that turns with a mask of the first frame");
+    }
     turned = stitched_only;
     turned.push_back("--stitch-rotate-degrees=1.5");
-    not_played(turned, turns, at_its_rotation, "the stitched-only job that turns the saved output");
+    opened(turned, "the stitched-only job that turns the saved output");
+    // The stitched archive's filter and bitrate, which a job's recipe names, are lines of the closed table.
+    turned.push_back("--options=pipeline.sink5.interpolation-method=default");
+    turned.push_back("--options=pipeline.sink5.bitrate=40000000");
+    opened(turned, "the stitched-only job that turns, with its archive's filter and bitrate named");
+    // Each of the two is read before the claim as the application reads it behind it, where the stitched archive
+    // is among the line's sinks: a filter that is no filter's name would end the application's parse, and a
+    // bitrate that is no whole number above nought its parse or its sinks, once the turn has written the game.
+    {
+      const std::string unread = "calibrating with a setting that does not read: ";
+      const auto with_value = [&](const std::string& option) {
+        std::vector<std::string> line = stitched_only;
+        line.push_back("--stitch-rotate-degrees=1.5");
+        line.push_back("--options=" + option);
+        return line;
+      };
+      const auto no_filter = [&](const std::string& name) {
+        return unread + "pipeline.sink5.interpolation-method is no filter's name (" + name +
+            "): the application reads default, nearest, bilinear, algo1 to algo4, cubic or bicubic, super, lanczos, "
+            "nicest, or 0 to 6";
+      };
+      const auto no_bitrate = [&](const std::string& bits) {
+        return unread + "pipeline.sink5.bitrate is no bitrate of the stitched archive (" + bits +
+            "): the application reads a whole number above nought that an int holds";
+      };
+      refused_for(
+          with_value("pipeline.sink5.interpolation-method=none-such"),
+          no_filter("none-such"),
+          "the stitched-only job that turns with a filter that is none");
+      refused_for(
+          with_value("pipeline.sink5.interpolation-method=7"),
+          no_filter("7"),
+          "the stitched-only job that turns with a filter's number past the last");
+      for (const char* bits : {"fast", "0", "-5", "3000000000", "1.5"})
+        refused_for(
+            with_value(std::string("pipeline.sink5.bitrate=") + bits),
+            no_bitrate(bits),
+            std::string("the stitched-only job that turns with the bitrate ") + bits);
+      opened(with_value("pipeline.sink5.interpolation-method=algo2"), "and with a filter's name the application reads");
+      // A line without the stitched archive reads neither: the application's parser reads no key of a sink
+      // that is switched off.
+      std::vector<std::string> copy = job("ENCODE_PROGRAM_4K_FILE", {"--options=pipeline.sink5.bitrate=0"});
+      copy.push_back("--stitch-rotate-degrees=1.5");
+      copy.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+      opened(copy, "Program's job that turns into the 4K copy alone, with the stitched archive's bitrate at nought");
+    }
+    turned.push_back("--options=pipeline.sink5.codec=2");
+    refused_for(
+        turned,
+        "turning the stitched output: the launch's options or overlay name pipeline.sink5.codec, and a launch that "
+        "turns the saved output of saved names only the settings the calibration's table opens "
+        "(kOpenCalibrationSettings)",
+        "the stitched-only job that turns and names another key of its archive's sink");
   }
   // A job under the variable of the layout's editor is no line, either of them; the same line without the
   // flag keeps the picture a paused run shows, where the variable names a directory by its absolute path.
@@ -11785,7 +12158,7 @@ void TheExportedJob(const fs::path& games) {
     hidden.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
     opened(hidden, "a job of the same game with the board switched off by the launch");
     Expect(!hm::application::amd::StartUpKept().asks_at_first_picture, "and that job asks nobody");
-    plays(true);
+    plays(true, board_off);
   }
   fs::remove(manifest);
   unsetenv("HSTREAM_JOB_MANIFEST");
@@ -12855,7 +13228,8 @@ void TheJobsLineWithTheForms(const fs::path& games) {
               Refusal(
                   "hm::application::StartUp",
                   "an encode job of a game that would be calibrated first: saved (--force-reconfigure): a job plays "
-                  "a saved calibration"),
+                  "a saved alignment, and makes a rink mask only where it is of a selected time, in passes of its "
+                  "own"),
           why + ": " + said);
     }
   }

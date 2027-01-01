@@ -168,14 +168,29 @@ std::optional<std::string> JobLineRefused(
   return std::nullopt;
 }
 
-std::optional<std::string> JobNotPlayedYet(
-    const std::string& game, bool turns, bool calibrates, const std::string& why) {
-  if (turns)
-    return "an encode job that would turn the saved output: " + game + " (" + why +
-        "): a job plays the saved output at its own rotation";
-  if (calibrates)
-    return "an encode job of a game that would be calibrated first: " + game + " (" + why +
-        "): a job plays a saved calibration";
+std::optional<std::string> JobNotPlayedYet(const std::string& game, const JobsCalibration& seen) {
+  if (!seen.Calibrates())
+    return std::nullopt;
+  const std::string first = "an encode job of a game that would be calibrated first: " + game + " (" + seen.why + "): ";
+  const char* const plays_saved =
+      "a job plays a saved alignment, and makes a rink mask only where it is of a selected time, in passes "
+      "of its own";
+  if (!seen.prompted.empty())
+    return first + "a job has no operator to answer a calibration's prompt (" + seen.prompted + ")";
+  if (seen.solves)
+    return first + plays_saved;
+  if (seen.reframes)
+    return first + "a job frames no saved alignment again";
+  if (seen.in_its_own_graph)
+    return first + plays_saved;
+  if (seen.for_another_precision)
+    return first +
+        "a job makes no rink mask again for a frame the game keeps at another precision than the launch stitches at";
+  if (seen.masks && seen.stitcher_makes_no_mask)
+    return first +
+        "the launch's settings switch the stitcher's own rink mask off "
+        "(pipeline.hmstitcher.private-properties.calibrate-field-mask), so the application would make none and the "
+        "job would play without one";
   return std::nullopt;
 }
 
