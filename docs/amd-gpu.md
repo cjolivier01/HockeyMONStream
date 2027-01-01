@@ -1913,6 +1913,21 @@ refuses them as no command. A stop behind the key `p` ends as any stop does:
 the application plays the paused pipeline again and says nothing of that to
 its sources, so the sources' graceful stop ends the pause the key said.
 
+No sink of the application's sinks waits for a picture when its pipeline
+changes state, with a render sink or without, as NVIDIA's file sinks do not
+([unit 26d](gpu-backend-one-application-plan.md#unit-26d-the-archives-sinks-wait-for-no-picture)).
+The pipeline has arrived in PAUSED in the call that asks, whatever stands in
+the graph before a sink: at the start, where on a device that is no APU's
+graphics the application starts its main loop only then; at the key `p`; and
+at a pause of the process where the scoreboard's layout is asked for, which
+pauses the pipeline first. So the application's pipeline plays, and its
+commands are read, before a first picture has to come, on either Radeon and
+into every set of sinks: in the unit's launches into an archive on the Radeon
+RX 9060 XT the first picture came 1.2 to 2.0 s later. Nothing makes that
+order. There a pause that stood in the input at the launch of a run into an
+archive was prepared before the run's first pair, where without that unit
+the run's first three pairs came first.
+
 The commands are `@set-property` and `@set-properties` for the properties
 of `RuntimePropertyAllowlist.h`, the typed tone transaction
 (`@query-tone-controls`, `@set-tone-controls`), `@set-player-drawing`, the
@@ -2088,8 +2103,18 @@ refuses a seek, as the launcher's does, in the application's words.
 
 The application's seek replaces its sources. The stereo source element that
 stands is flushed behind, stopped and removed, and a new one is made at the
-place asked, with a reader of its own (`amd_sides/SeekSteps.h`); the
-launcher seeks its readers in place. The new source is held until the
+place asked (`amd_sides/SeekSteps.h`); the launcher seeks its readers in
+place. From
+[unit 29d](gpu-backend-one-application-plan.md#unit-29d-the-reader-lent-across-a-seek-and-a-restart)
+the new element is given the cameras the old one had open and seeks them to
+the place, as the launcher does, where it made a reader of its own before
+(`amd_sides/LentReader.h`); a calibration's restart, which makes the
+pipeline again, hands them on the same way. It takes them only where every
+chapter's file is still what it was when they were opened, asked by one
+stat a chapter; where one was touched, linked or replaced since, it opens
+the cameras anew, as every seek did, and plays the chapter as it is. The
+launcher's one reader keeps a chapter as it was at the launch, and ends the
+run where it next opens one that changed. The new source is held until the
 application has published the replacement, so that its first pair is the
 picture the seek completes on. The run's outputs retire their work on the
 old place when the flush begins (`amd_sides/RunSeek.h`), and none is paused
@@ -2114,15 +2139,22 @@ A seek that is asked once the stream's end has reached an output is
 `rejected ... nonlocal-output-active`, with a line that says why: an AMD
 output shows its run once, and the run ends as it was ending.
 
-On the Radeon RX 9060 XT the one application's seek takes longer than the
-launcher's in every kind of launch. At the median its first pair comes
-after 1.4 to 1.5 s and its answer after 1.4 to 1.6 s, where the launcher's
-first pair comes after 1.1 to 1.2 s and its answer after 1.0 to 1.1 s, and
-single seeks of the application took up to 4.6 s to the answer, the
-launcher's longest 1.4 s. On the Radeon 780M the two programs' ranges
-overlap: 1.9 to 2.0 s to the first pair against the launcher's 1.8 to
-2.3 s. The plan's section has the readings and their parts. No check holds
-a seek's time.
+On the Radeon RX 9060 XT a seek's first pair comes, at the median, after
+1,126 ms by the one application in Program into the sink that discards,
+after 1,122 ms under a window and after 1,140 ms in a stitched playback,
+where the launcher's comes after 1,204 ms into the sink that discards and
+after 1,086 ms in a stitched playback. Its answer comes after 1,164, 1,148
+and 1,194 ms, the launcher's after 1,121 and 1,039 ms in those two kinds;
+the launcher has no counted reading under a window. No single seek of the
+application took more than 1.4 s to its answer. That is the reading of
+[unit 29d](gpu-backend-one-application-plan.md#unit-29d-the-reader-lent-across-a-seek-and-a-restart),
+which hands the cameras on to a seek's new source: before it the
+application's first pair came about 0.2 s later in each kind. On the Radeon
+780M, read once and not as a timed reading, the application's first pair
+comes after 1.6 to 1.8 s and the launcher's after 1.8 to 2.3 s. The plan's
+sections of [unit 29](gpu-backend-one-application-plan.md#unit-29-seek) and
+of unit 29d have the readings and their parts. No check holds a seek's
+time.
 
 Two answers that are no seek's are the stereo source element's from this
 unit on. A launch started where the recording has no pair, at its length or
@@ -2211,16 +2243,21 @@ that, and is kept:
 - The desktop's Rink checkbox (`HSTREAM_UI_PREVIEW_RINK_MAP=1`) brings no map
   on this line in either program, whatever its other variables hold, and
   neither says a word of one: the monitor draws none.
-- The monitor's fit runs beside a stitch more often than in the launcher.
-  The launcher's stitcher hands its panorama to the monitor on its own
-  thread, so the fit is on the card before the next stitch; in the
-  application the panorama passes the two queues of the sinks' bin first.
-  On the Radeon RX 9060 XT, under Stitched's window with the fit by area,
-  the application's runs played 52.1 to 56.6 pairs a second where the
-  launcher's played 54.7 to 56.5, and into the sink that discards the two
-  played one rate; none of these is a counted reading. Nothing is changed
-  for it here: the plan's section has the readings, and it is a row of the
-  cutover's gate.
+- The stitched monitor plays about two percent under the launcher's on a card.
+  On the Radeon RX 9060 XT, under Stitched's window with the fit by area and
+  not paced, the application read 54.78 pairs a second where the launcher read
+  55.94 in the same two readings, six runs of each (0.979); into the sink that
+  discards the two played one rate, in runs that are no counted reading. The
+  two queues of the sinks' bin, behind which the panorama reaches the monitor,
+  are not where the time is: a bin laid out without them read the same rate.
+  The line has five users of the HIP runtime's four hardware queues in both
+  programs, and the application's output shares a camera converter's queue
+  where the launcher's two converters share one. With five queues or more
+  named by the launch's environment (the runtime's `GPU_MAX_HW_QUEUES`) the
+  application's line read 0.993 to 0.997 of the launcher. No mend is made:
+  [unit
+  26d](gpu-backend-one-application-plan.md#unit-26d-the-archives-sinks-wait-for-no-picture)
+  has the readings, and it is a row of the cutover's gate.
 
 Refused by name at the start-up, before the game is claimed: an archive
 beside the window where the line names it among its sinks, which the
@@ -3718,7 +3755,7 @@ first, is taken and meets the page.
 **Where the two programs answer differently.** Each is a change of AMD
 behaviour at the cutover. Both programs' launches show the seek while a
 selection is pending, the setting while the page is open, the restart's
-record, the pause with the layout's variable, the overlay that names another
+record, the overlay that names another
 output, the launch that would end at its first picture, the Stop with the page
 open into an archive, an overlay's zeros over a game with corners and the
 mapping's refusal of a scale; the other rows hold the application's answer by
@@ -3731,14 +3768,12 @@ runner's, which the scoreboard's cases do not launch.
 | A seek between an accepted request and its page | refused, as above | taken: it meets the page |
 | A setting of the cropper while the page is open (`@set-property`, `@set-player-drawing`, the Pipeline tab) | refused: `the scoreboard selector is open`; the players' drawing is held | the application's main thread waits in the cropper for the operator: no command and no Stop is read until the page is answered |
 | An output epoch while a page is open; a request while an output is turned | refused by name | set: a Save under it is refused by the selector, which ends the run; a cancel plays on |
-| `playback-restart status=complete` behind a calibration, and the page | said when the page opens | said when the pipeline plays: before the page into the sink that discards |
-| A pause with the layout's variable, into archives alone, with a page on request open | prepared at once; the run plays on behind the page | the pipeline's pause comes first and does not arrive in its five seconds: `runtime process pause failed: paced pipeline did not quiesce`. It completes when the page is answered, and nothing plays the pipeline again: a run with a limit is ended a minute later by the watch of its position, short of its pairs, with status 0; a run without one stands paused until a Stop |
+| `playback-restart status=complete` behind a calibration, and the page | said when the page opens | said when the pipeline plays, which no sink of it waits a picture for: before the page |
 | Corners by an overlay that names another stitched output | refused: `belongs to another stitched output` | no such check: the game's saved name decides |
 | The footer's two commands in a run that needs no selector | the default runner refuses both | taken in every run |
 | A launch that would end at its first picture | plays to that picture and ends there, with status 1 | refused before the claim with status 78, in the same sentence |
 | The four zeros for the corners by an overlay or by the account's settings | handed to the cropper: the board is off and nobody is asked | the cropper is handed none and reads the game's own file: the game's board over a game with corners; a page at the first picture over a game without, or the refusal before the claim of a launch that page would end |
 | A setting the configurator's mapping refuses of every scoreboard, on a launch whose board is neither drawn nor read (a scale that is not positive; a size, a position, a flip or corners that do not read) | not asked: the launch plays | ends once the game is claimed, with the mapping's status and sentence and the claim given back; corners with a fraction or as one scalar in the canonical key differ so for a board in use too |
-| A first picture's page into archives alone, on a card that is no APU's graphics | reads its commands while the page is open | runs no main loop until the page is answered: no command is read; an interrupt ends the launch as cancelled where the picture reaches the archive's sink within five seconds, and otherwise ends the process with status 130 and the game left claimed |
 | A Stop with the page open in a run that writes | drains | the pairs behind the cropper have the application's five seconds: in the case's launches the archive was whole and the last record said 0.73 s behind the Stop on the Radeon RX 9060 XT and 0.79 s behind it on the Radeon 780M |
 
 `amd_scoreboard_cases_test` plays the cases on a Radeon with the launcher
@@ -3746,9 +3781,11 @@ asked for its shared graph, and `amd_scoreboard_cases_one_test` with
 `hstream-cli-one` and the launcher beside it (both manual): the forms, the
 generated graphic at saved corners, the panorama's line with a layout in use,
 a setting the configurator refuses of a hidden board, the selector at a first
-picture and on request, a Stop with the page open into an archive, the
-unattended launches, the page behind a calibration, and the layout's frame on
-each set of sinks. The
+picture and on request, a Stop with the page open into an archive, a Stop and
+a refused Save at a first picture's page into an archive, the unattended
+launches, the page behind a calibration, the layout's frame on each set of
+sinks, and a pause with the layout's variable while a page on request is
+open. The
 selector's page is answered over HTTP: no display and no browser. The
 proposal's model is named by `HM_SCOREBOARD_ONNX_MODEL`, so that a launch
 with a home of its own fetches none. `amd_scoreboard_case_test` holds the
@@ -3954,10 +3991,31 @@ rink has a layout (`rink.scoreboard.readings.layout: "@rink"`). A job plays
 both, as every line into archives does: the board is in the job's archives
 of Program's picture, and a job that reads a board publishes the readings'
 timeline with them, `GAME_scoreboard-N.jsonl`, which the launcher's managed
-run does not keep. A job has nobody to choose a board's corners: where the
-launch draws or reads a board and the game has saved none, the job is
-refused by name before the game is claimed, and so is a job whose
-scoreboard has its own camera.
+run does not keep. A job whose scoreboard has its own camera is refused by
+name before the game is claimed.
+
+Where the launch draws or reads a board and the game has saved no corners
+for it, the shared cropper answers at the job's first picture by the
+environment the job runs in, as on the same line without the flag
+([unit 31j](gpu-backend-one-application-plan.md#unit-31j-the-jobs-that-are-not-played-yet)).
+The exported script neither sets nor unsets the two variables it reads: a
+job runs with its caller's.
+
+| The job's environment | At its first picture |
+| --- | --- |
+| `HSTREAM_PROGRAM_BATCH=1`, a detached run, which the cluster's stage sets for the script it runs | Nobody is asked and nothing is saved: the job plays without a scoreboard |
+| `HM_NO_SCOREBOARD=1` | The four zeros that switch the scoreboard off are saved into the game, and the job plays without one |
+| Either, with a reading layout in use | The run would end there, so the launch is refused before the game is claimed, in the cropper's sentence |
+| Neither | The selector's page opens, and the job waits for its operator for as long as the page lives, thirty minutes. Under the finalizer the page's address is a line of the run's log, `pipeline.log`, whose path the finalizer prints. When the page expires the selector answers the cropper with an error (`Scoreboard selector capability expired`) and the run ends by it; by the code, not run: no launch waited thirty minutes |
+
+So an unattended job is run detached, as the cluster runs it:
+
+```sh
+HSTREAM_PROGRAM_BATCH=1 bash GAMES/GAME/hstream-job.sh < /dev/null
+```
+
+With neither variable a job waits for its operator for as long as the page
+lives, thirty minutes: the shared application's answer on both backends.
 
 A job is played of a game that plays. Without the flag a managed run of
 Program's line goes on where its game is calibrated first, and where the
