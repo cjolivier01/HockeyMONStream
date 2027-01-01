@@ -56,7 +56,8 @@ from AmdProgramLifecycleTest import telemetry_run
 LAYOUT_FRAMES = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"
 
 CASES = ["desk_calibration", "desk_outputs", "desk_one_pass", "desk_kept", "desk_panorama", "outputs_one_pass",
-         "monitor_panorama", "monitor_own_graph", "desk_managed", "desk_managed_archives", "desk_telemetry_managed",
+         "monitor_panorama", "monitor_own_graph", "monitor_kept_graph", "desk_managed", "desk_managed_archives",
+         "desk_telemetry_managed",
          "desk_managed_recording", "one_pass_managed", "prompt_stop",
          "prompt_terminate", "prompt_no_owner", "review", "prompt_held", "other_reference", "stale_prompted",
          "restart_edit"]
@@ -303,6 +304,14 @@ def streams(path):
     return ", ".join(said)
 
 
+def numbers(words):
+    """Each of these words as a number; nothing where one of them is no number."""
+    try:
+        return [float(word) for word in words]
+    except ValueError:
+        return None
+
+
 class Operator:
     """Who answers a launch's prompts. `script` maps a prompt (`leveling`, `crop`, `paint`) to its answers, in
     the order that prompt is asked: an answer is the text of its file, or a function of the process and the
@@ -531,24 +540,29 @@ class Case(calibration.Case):
             self.name, what, "what the game's directory gained", sorted(path.name for path in gained))
         return named["telemetry"].name
 
-    def recorded(self, database, what, run, frames):
+    def recorded(self, database, what, run, frames, outcomes=None, tracked=True):
         """What a published database of the play tracker holds of `run`, whose pairs were `frames`: one run,
         complete at the stream's end, with a sample for each pair the run said, at that pair's time from the
         first, and Program's camera with some of them. So nothing of a graph the launch retired for its
         calibration is in it: such a graph says no pair. Returns how many rows each of its tables holds and its
-        configuration events by kind, which is what the two programs' databases of one launch are compared by."""
+        configuration events by kind, which is what the two programs' databases of one launch are compared by.
+        `outcomes` are the ways a complete run may say it ended, where the run was not one that played to its
+        limit: a run its operator stopped; the one found is then returned too. `tracked` is whether the run
+        tracked a player: the camera starts at the first frame with players, so a run that tracked none has
+        no row of Program's camera."""
         try:
             (_, complete, outcome, counted), samples, _, cameras, _ = telemetry_run(database)
         except AssertionError as error:
             raise AssertionError((self.name, what, "the database holds one run, whole", str(error)[:600]))
-        assert (complete, outcome, counted) == (1, "end-of-stream", frames), (
+        assert (complete, counted) == (1, frames) and outcome in (outcomes or ("end-of-stream",)), (
             self.name, what, "what the database says of its run", complete, outcome, counted, frames)
         said = [int(moment) for moment in
                 re.findall(r"^HSTREAM_AMD_FRAME sequence=\d+ time-ns=(\d+)", text_of(run), re.M)]
         assert len(said) == frames and samples == [moment - said[0] for moment in said], (
             self.name, what, "the database's samples against the pairs the run said", samples[:4], said[:4],
             len(samples), len(said))
-        assert 0 < cameras <= frames, (self.name, what, "Program's camera in the database", cameras, frames)
+        assert (0 < cameras <= frames) if tracked else cameras == 0, (
+            self.name, what, "Program's camera in the database", cameras, frames, tracked)
         connection = sqlite3.connect("file:%s?mode=ro" % database, uri=True)
         try:
             tables = [row[0] for row in connection.execute(
@@ -557,12 +571,12 @@ class Case(calibration.Case):
             events = dict(connection.execute("SELECT kind, count(*) FROM config_events GROUP BY kind ORDER BY kind"))
         finally:
             connection.close()
-        return dict(rows=rows, events=events)
+        return dict(rows=rows, events=events, **(dict(outcome=outcome) if outcomes else {}))
 
-    def published_database(self, managed, what, run, frames):
+    def published_database(self, managed, what, run, frames, outcomes=None):
         """The play tracker's database that a managed run which records published beside its archives: one,
-        under the archives' number, holding the run as `recorded` says. Returns its name with what `recorded`
-        found."""
+        under the archives' number, holding the run as `recorded` says (`outcomes` is its word). Returns its
+        name with what `recorded` found."""
         receipt = yaml.safe_load((self.state / ("hstream-job-" + managed + ".yaml")).read_text())
         found = [Path(item["destination"]) for item in receipt.get("artifacts") or []
                  if item.get("kind") == "telemetry"]
@@ -574,7 +588,7 @@ class Case(calibration.Case):
             for item in receipt.get("artifacts") or []) if match}
         assert number and videos <= {number.group(1)}, (
             self.name, what, "the database's number against its archives'", found[0].name, sorted(videos))
-        return dict(name=found[0].name, **self.recorded(found[0], what, run, frames))
+        return dict(name=found[0].name, **self.recorded(found[0], what, run, frames, outcomes))
 
     def previewed(self, run, what, channel="program"):
         """A preview with none of the desktop's channels on the line drew its pictures: where the role's program
@@ -676,11 +690,17 @@ class Case(calibration.Case):
         assert operator.prompts() == [prompt for prompt, _ in expected], (
             self.name, what, "the prompts asked", operator.prompts())
         for (prompt, reply), (_, status, rest) in zip(expected, records[1::2]):
+            # A record's numbers are read as numbers: a program writes each with a double's precision and
+            # the notation its standard output has at that moment (`0.5`, `0.50000000000000000`), and a
+            # reader takes either, as the desktop does.
             if prompt == "leveling" and reply != SKIP:
-                yaw, pitch, roll = reply.split()[1:]
-                assert rest == "yaw=%s pitch=%s roll=%s" % (yaw, pitch, roll), (self.name, what, "the angles", rest)
+                said = re.fullmatch(r"yaw=(\S+) pitch=(\S+) roll=(\S+)", rest)
+                assert said and numbers(said.groups()) == numbers(reply.split()[1:]), (
+                    self.name, what, "the angles", rest)
             if prompt == "crop":
-                assert rest == "auto=" + " ".join(reply.split()[1:]), (self.name, what, "the crop", rest)
+                words, wanted = rest.split(), reply.split()[1:]
+                assert (len(words) == 5 and words[0] == "auto=" + wanted[0]
+                        and numbers(words[1:]) == numbers(wanted[1:])), (self.name, what, "the crop", rest)
 
     def leveled(self, what, angles=LEVELED, crop=CROPPED):
         """What the answers left in the game: the framing the operator chose."""
@@ -1022,17 +1042,43 @@ def monitor_own_graph(case):
     retires that graph with its output closed and makes it again for the playback; the launcher calibrates in
     passes of its own. The stitched channel says its first picture once, behind the last prompt. No archive is
     written."""
-    owner, maps = case.desk_game()
-    what = "the panorama's calibration under its prompts in the line's own graph, under the stitched monitor"
+    return under_the_monitor(case, None, "the panorama's calibration under its prompts in the line's own graph, "
+                             "under the stitched monitor")
+
+
+def monitor_kept_graph(case):
+    """That Play from the recording's start: the application keeps the graph it calibrates in and goes on
+    playing in it, with the stitched monitor on it. Every prompt is asked in that graph, the ice mask's review
+    among them, while the monitor's channel stands selected and has no picture yet; its first picture comes
+    once, behind the last prompt, at the size of the canvas the answers gave. The launcher calibrates in passes
+    of its own and plays. The application says that it kept its graph, and how many pairs a launch says against
+    its line's limit is each program's own, as on every kept graph."""
+    return under_the_monitor(case, "0", "the panorama's calibration under its prompts in the graph that goes on "
+                             "playing, under the stitched monitor")
+
+
+def under_the_monitor(case, start, what):
+    """The panorama's line with its rink mask of the first frame under the stitched monitor, of a game a desktop
+    has still to calibrate, from `start` (nothing: where every case begins; "0": the recording's start, where
+    the application keeps its graph)."""
+    owner, maps = case.desk_game(start)
     replies = [("leveling", LEVEL), ("crop", CROP), ("paint", STROKE)]
     line = with_sinks(case.line("--stitching-calibration-only", "--stitching-calibration-with-ice-mask",
                                 "--clean-expected-invalidation-id=" + owner,
                                 "--options=stitching.rink_mask_frame_time=auto", calibration.SOUND,
-                                *calibration.MONITORS), "RENDER")
+                                *calibration.MONITORS, start=start), "RENDER")
     run, operator = case.prompted(line, dict(leveling=[LEVEL], crop=[CROP], paint=[STROKE]),
                                   calibration.unseen(case, case.desk(owner)))
     case.ended_well(run, what)
     frames = case.played(run, what, tracks=False)
+    if start == "0":
+        # The application says in its restart's own record that it kept the graph that calibrated; the
+        # launcher, which calibrates in passes, says no such record. And the pairs against the line's limit
+        # are each program's own.
+        said = re.findall(r"^HSTREAM_TIMING scope=calibration step=restart ms=\S+ detail=(\S+)$", text_of(run), re.M)
+        wanted = ["kept"] if case.context.answers["kept_count"] == "more" else []
+        assert said == wanted, (case.name, what, "the restart's own record of its graph", said, wanted)
+        calibration.against_the_limit(case, what, line, run, frames)
     case.solved_under(run, what)
     case.answered(run, operator, replies, what)
     case.nothing_left(operator, what)

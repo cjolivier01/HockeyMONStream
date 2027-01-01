@@ -42,10 +42,13 @@
 // stitch reads, is in bounds. The window writes the canonical keys, which stand above both.
 // One exception to the two groups is left. On a line that names another reference than the game's
 // (`--stitch-frame-time`), the configurator publishes the game as pending where it reconciles the reference,
-// before it completes the configuration: there a value of the first group that a layer under the line's
-// gives and that does not read ends the launch behind that write. Of the first group this table reads what
-// the line names, and the detector's tiling with the batch's size a layer names; such a line is written by
-// hand.
+// before it completes the configuration: there a value that the completion reads first (the label, the
+// memory profile, the detector's tiling, the rink framing, the play tracker's file), given by a layer under
+// the line's and not reading, ends the launch behind that write. What the canonical mapping reads does not:
+// the application applies the mapping once ahead of that reconciliation (PipelineApp.cpp,
+// Configurator::apply_supported_baseline_mappings), where a value that does not read ends the launch with
+// nothing written. Of the first group this table reads what the line names, and the detector's tiling with
+// the batch's size a layer names; such a line is written by hand.
 //
 // The tone is no setting of a calibration: the stitcher captures the frame a rink mask keeps before the
 // tone, and converts the mask's own picture from the untoned canvas (stitcher.cpp, GenerateOutput).
@@ -97,7 +100,8 @@ inline constexpr WindowSetting kWindowCalibrationSettings[] = {
      "1",
      "the launch's sound, which the window switches on for every line: a pass of a calibration writes none, and "
      "the cameras are synchronized from their own tracks; the closed table holds the key too, as 0 or 1 of an "
-     "exported job's own word, and this constant is not asked of a job's line (CalibrationLaunch.h)"},
+     "exported job's own word, and this constant is not asked of a job's line or of a launch that only turns the "
+     "saved output (CalibrationLaunch.h)"},
     {"output.label",
      WindowSettingKind::kPlaying,
      WindowLines::kBoth,
@@ -328,6 +332,61 @@ inline constexpr WindowSetting kWindowCalibrationSettings[] = {
      WindowLines::kProgram,
      nullptr,
      "the same, under the analytics' own key, which the window writes beside it"},
+    // The scoreboard's settings, which the window writes in Program's mode: Keep timeline's word on every Play
+    // that writes no archive of a game whose settings keep a timeline, and each control of the board where the
+    // operator moved it (HStreamWindow::pipelineArguments). The cropper of the graph that plays draws and reads
+    // the board; no pass of a calibration has a cropper.
+    {"rink.scoreboard.readings.record",
+     WindowSettingKind::kPlaying,
+     WindowLines::kProgram,
+     nullptr,
+     "Keep timeline: whether the run keeps the board's readings as a timeline beside its archives, which the "
+     "window writes as `false` on every Play without an archive: the graph that plays reads the board"},
+    {"rink.scoreboard.readings.per_second",
+     WindowSettingKind::kPlaying,
+     WindowLines::kProgram,
+     nullptr,
+     "how many readings of the board a second the graph that plays publishes"},
+    {"rink.scoreboard.readings.layout",
+     WindowSettingKind::kPlaying,
+     WindowLines::kProgram,
+     nullptr,
+     "the layout the board is read with"},
+    {"rink.scoreboard.display",
+     WindowSettingKind::kPlaying,
+     WindowLines::kProgram,
+     nullptr,
+     "which board Program shows: the arena's, the generated graphic, both or none"},
+    {"rink.scoreboard.scoreboard_scale",
+     WindowSettingKind::kPlaying,
+     WindowLines::kProgram,
+     nullptr,
+     "the size the cropper draws the board at"},
+    {"rink.scoreboard.position",
+     WindowSettingKind::kPlaying,
+     WindowLines::kProgram,
+     nullptr,
+     "where on Program's picture the cropper draws the board"},
+    {"rink.scoreboard.flip_horizontal",
+     WindowSettingKind::kPlaying,
+     WindowLines::kProgram,
+     nullptr,
+     "whether the cropper mirrors the board"},
+    {"rink.scoreboard.flip_vertical",
+     WindowSettingKind::kPlaying,
+     WindowLines::kProgram,
+     nullptr,
+     "the same, upside down"},
+    {"rink.scoreboard.teams.home.name",
+     WindowSettingKind::kPlaying,
+     WindowLines::kProgram,
+     nullptr,
+     "the generated graphic's sides, which the window names where that graphic is selected: Home's name"},
+    {"rink.scoreboard.teams.home.color", WindowSettingKind::kPlaying, WindowLines::kProgram, nullptr, "its colour"},
+    {"rink.scoreboard.teams.home.icon", WindowSettingKind::kPlaying, WindowLines::kProgram, nullptr, "its logo"},
+    {"rink.scoreboard.teams.away.name", WindowSettingKind::kPlaying, WindowLines::kProgram, nullptr, "Away's name"},
+    {"rink.scoreboard.teams.away.color", WindowSettingKind::kPlaying, WindowLines::kProgram, nullptr, "its colour"},
+    {"rink.scoreboard.teams.away.icon", WindowSettingKind::kPlaying, WindowLines::kProgram, nullptr, "its logo"},
     {"stitching.sync_method",
      WindowSettingKind::kCalibrations,
      WindowLines::kBoth,
@@ -381,6 +440,48 @@ inline constexpr const char* kToneStatements[] = {
 // change places with the stitch's precision, so both orders are read), a number inside its bounds or a
 // switch spelled true, false, 1 or 0.
 std::optional<std::string> ToneDoesNotRead(const ProgramLaunch& launch);
+
+// The statements of Configurator::apply_scoreboard_perspective that the scoreboard's reader below writes a
+// second time: where the scale, the position and the two flips are taken from and how each is read.
+// amd_window_calibration_test holds each to standing once in configurator.cpp.
+inline constexpr const char* kScoreboardPlacementStatements[] = {
+    "const auto readings = scoreboard::ResolveReadingSettings(config_);",
+    "for (const char* path : hm::scoreboard::kScalePaths) {",
+    "if (rank >= scale_rank) {",
+    "const auto baseline = get_node(recording_config_layers_, \"baseline.rink.scoreboard.scoreboard_scale\");",
+    "return absl::InvalidArgumentError(\"Scoreboard scale reset requires its baseline value\");",
+    "if (!scale.IsScalar())",
+    "if (!std::isfinite(value) || value <= 0)",
+    "for (const char* path : hm::scoreboard::kPositionPaths) {",
+    "if (rank < position_rank)",
+    "if (!value->IsNull() && (!value->IsScalar() || !hm::scoreboard::ParsePosition(value->Scalar())))",
+    "return absl::InvalidArgumentError(\"Scoreboard position must be upper-left, upper-center or upper-right\");",
+    "for (const std::string axis : {\"horizontal\", \"vertical\"}) {",
+    "const std::string path = \"rink.scoreboard.flip_\" + axis;",
+    "value = get_node(recording_config_layers_, \"baseline.\" + path);",
+    "if (!value || !value->IsScalar())",
+    "cropper[\"private-properties\"][\"scoreboard-flip-\" + axis] = value->as<bool>() ? \"1\" : \"0\";",
+};
+
+// Why the scoreboard's settings of a resolved launch do not read, in the configurator's words; nothing where
+// they read. As Configurator::apply_scoreboard_perspective reads them, which is one of the mappings the
+// configurator completes a configuration with first, ahead of what it writes of a calibration:
+//   - the readings', the display's and the sides' settings by the library's own reader, which the
+//     configurator asks (hm::scoreboard::ResolveReadingSettings): the display one of four words, the rate a
+//     whole number from 1 to 1000, Keep timeline's switch and the readings' log booleans, the timeline's
+//     bound, a layout that is the rink's default, a managed one of the game's catalog, a bundled one by its
+//     name or a file by its absolute path, read and parsed, and the two sides of a generated graphic;
+//   - the scale: the value that stands highest among the canonical key and the cropper's six (by the layer
+//     that wrote it, and among equals the later of hm::scoreboard::kScalePaths), the baseline's where that
+//     is null: one value, a number that is finite and above nought;
+//   - the position: each of the canonical key and the cropper's six that stands at least as high as the
+//     ones before it (hm::scoreboard::kPositionPaths): null, or one of the three words
+//     hm::scoreboard::ParsePosition takes;
+//   - the two flips: the canonical key's value, the baseline's where it is null: a YAML boolean.
+// The AMD launcher's own resolvers are asked of the same launch by the scoreboard's question, which the
+// start-up asks of every Program line before the tables (ScoreboardLaunch.h): a value both refuse is
+// refused there first, in the launcher's words.
+std::optional<std::string> ScoreboardSettingsDoNotRead(const ProgramLaunch& launch);
 
 // What the application's own parsers refuse of two settings of this table, as the words of a refusal without
 // their beginning; nothing where the parsers take both. Whichever layer holds the value, because the parsers
@@ -494,6 +595,16 @@ inline constexpr hm::stitching::SynchronizationMethod kSynchronizedBy[] = {
 //     the one the launch resolves without its word (the game's, else the account's, else the baseline's).
 std::optional<std::string> SynchronizationNotOpened(const ProgramLaunch& launch, bool forced);
 
+// Why the synchronization method a launch resolves does not read, whichever layer holds it, as the words of
+// a refusal; nothing where it is one of the three words. The stitching library's own reading where it
+// gathers a game's playlists (hm::stitching::GatherCalibrationPlaylists): a value that is no scalar is not
+// set, and a word is one of `audio`, `imu` and `auto`. Asked of a launch that only turns the saved output:
+// the configurator gathers the playlists behind the turn's drop of the saved rink mask, the stitched still
+// and the scoreboard's corners, and a word that is none of the three ends the launch there with the three
+// gone. Whether a method the line names is the one the game's cameras were synchronized by is not asked
+// here: that is the rule of a line that plays.
+std::optional<std::string> SynchronizationDoesNotRead(const ProgramLaunch& launch);
+
 // Why a launch the start-up sees calibrate is not opened for the precision of its stitch, as the words of a
 // refusal; nothing where it is.
 //
@@ -547,18 +658,33 @@ std::optional<std::string> RendererNotOpened(const ProgramLaunch& launch);
 // says `--force-reconfigure`, `stitched_archive` that the stitched archive is among the line's sinks, and
 // `structural_directory` is the directory of the structural file the launch reads.
 //
-// `job` says that the line is an exported job's, which calibrates and is opened (unit 31j, JobLaunch.h). Such
-// a line names the closed table's keys alone, so this table opens nothing for it by name
-// (CalibrationNamesOutsideItsTable), and the one key both tables hold, the sound's switch, is the closed
-// table's there: 0 or 1 of the line's own word, so the constant is not asked. Everything else here is asked
-// of a job's line as of any: each of those questions only refuses, some for a value a lower layer holds, and
-// keeps a job from ending behind the claim with its game written.
+// `job` says that the line is an exported job's, which calibrates and is opened (unit 31j, JobLaunch.h). The
+// recipe the window saves for a job names this table's keys as its other lines do (unit 30n), and the one
+// key both tables hold, the sound's switch, is the closed table's there: 0 or 1 of the line's own word, so
+// the constant is not asked. Everything else here is asked of a job's line as of any: each of those
+// questions only refuses, some for a value a lower layer holds, and keeps a job from ending behind the claim
+// with its game written.
+//
+// `turns` says that the launch only turns the saved output and calibrates nothing (unit 30c; the window's
+// Stitching Calibration mode with its Rotation control moved). The application's configurator drops the
+// saved rink mask, the stitched still and the scoreboard's corners of such a launch where it finds the
+// rotation changed, and reads the second group of the launch's settings behind that: the tone's three
+// among them. So every playing setting and the memory profile are asked of it as of a launch that
+// calibrates, in the words of a turn ("turning the stitched output with a setting that does not read:
+// ..."). That is a reason for the readers and none for the constant, which is not asked of it: the sound's
+// switch on a launch that only turns stays the closed table's, 0 or 1 of the line's own word, as it was
+// before the window's table was such a launch's. The renderer's question is asked of it in the same words.
+// Of the method and the precision, such a launch keeps its calibration, and what its line names of the two
+// is the question of a line that plays (WindowLine.h, WindowLineNotPlayed), which the start-up asks behind
+// this one; that the method the launch resolves reads, whichever layer holds it, is asked here
+// (SynchronizationDoesNotRead), because the configurator reads it behind the drop.
 std::optional<std::string> WindowCalibrationNotOpened(
     const ProgramLaunch& launch,
     bool program,
     bool forced,
     bool stitched_archive,
     const std::filesystem::path& structural_directory,
-    bool job = false);
+    bool job = false,
+    bool turns = false);
 
 } // namespace hm::application::amd

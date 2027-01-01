@@ -9,10 +9,20 @@
 // ends at something the context's document refuses, before the device's render node is looked for.
 // And the configurator's own mapping of a scoreboard's settings is asked on such a context (unit 30d): what
 // it refuses, it refuses with a status and one of nine sentences.
-// docs/gpu-backend-one-application-plan.md, units 23 to 26 and 30d.
+// And the recording's reader that model preparation begins ahead (unit 24c, ReaderAhead.h): what of it the
+// pipeline's document says, against the application's own parse of the same sections, and of sections the
+// configurator's own three functions wrote; where it is placed, against the application's own function; and
+// the step in its place among the steps, with stand-ins for the detector's maker and for what opens the
+// cameras: no camera is opened here. A plan requires GStreamer's VA plugin, as a making of sources does,
+// and that plugin opens the device's node where it registers: those rows run with a stand-in of its name
+// in the registry and the plugin itself out of it, and the launch's own makers, which are the device's, are
+// asked by amd_reader_ahead_graph_test. So this process opens no device's file on any host, which its last
+// row holds.
+// docs/gpu-backend-one-application-plan.md, units 23 to 26, 24c and 30d.
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -25,6 +35,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -32,21 +43,48 @@
 
 #include "hstream/src/apps/apps-common/deepstream_config_yaml.h"
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
+#include "hstream/src/libs/gpu/vaapi/VaCameraTestFile.h"
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "src/apps/hstream-cli/ApplicationPreview.h"
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/PlayerFrameScan.h"
+#include "src/apps/hstream-cli/StitchFrameTimePlan.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ArchiveRinkMap.h"
 #include "src/apps/hstream-cli/amd_sides/DetectorRequest.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
+#include "src/apps/hstream-cli/amd_sides/ReaderAhead.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/configurator.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 // The application's parser of the stitcher's section, which no header declares.
 gboolean parse_hmstitcher_yaml(HmStitcherConfig* config, const YAML::Node& yaml_node, const std::string& config_dir);
+
+namespace hm {
+// The configurator's own three functions that write what a reader is made from into a pipeline's document,
+// asked as its whole configuration asks them, in its order: each camera's rate and offset, the two lists,
+// and the stitcher's depth.
+struct ConfiguratorTestAccess {
+  static absl::Status WriteTheCameras(
+      Configurator* configurator,
+      const std::vector<std::string>& left,
+      const std::vector<std::string>& right,
+      const YAML::Node& offsets,
+      YAML::Node pipeline) {
+    size_t width = 0, height = 0, area = 0, sources = 0;
+    if (const absl::Status written =
+            configurator->apply_frame_offsets_and_sizes(left, right, offsets, width, height, area, pipeline);
+        !written.ok())
+      return written;
+    configurator->configure_audio(pipeline, left, right, sources);
+    return configurator->configure_source_bit_depth(
+        pipeline, {std::optional<std::string>(left.front()), std::optional<std::string>(right.front())}, false, nullptr);
+  }
+};
+} // namespace hm
 
 namespace {
 namespace fs = std::filesystem;
@@ -1383,6 +1421,107 @@ std::string Said(const std::function<void()>& call) {
   return text;
 }
 
+// What `call` writes to each of the two outputs: the standard output's text, then the standard error's. A
+// record of the application's is a line of its standard output, so what a step says is read on both.
+struct SaidOnEach {
+  std::string out, error;
+  bool Nothing() const {
+    return out.empty() && error.empty();
+  }
+  std::string Both() const {
+    return "on the standard output [" + out + "], on the standard error [" + error + "]";
+  }
+};
+SaidOnEach SaidOnBoth(const std::function<void()>& call) {
+  std::cout.flush();
+  std::fflush(nullptr);
+  FILE* const files[2] = {std::tmpfile(), std::tmpfile()};
+  const int outputs[2] = {STDOUT_FILENO, STDERR_FILENO};
+  int saved[2];
+  for (int output = 0; output < 2; ++output) {
+    saved[output] = dup(outputs[output]);
+    dup2(fileno(files[output]), outputs[output]);
+  }
+  call();
+  std::cout.flush();
+  std::fflush(nullptr);
+  SaidOnEach said;
+  for (int output = 0; output < 2; ++output) {
+    dup2(saved[output], outputs[output]);
+    close(saved[output]);
+    std::rewind(files[output]);
+    std::string& text = output ? said.error : said.out;
+    char buffer[4096];
+    for (size_t count; (count = std::fread(buffer, 1, sizeof buffer, files[output])) > 0;)
+      text.append(buffer, count);
+    std::fclose(files[output]);
+  }
+  return said;
+}
+
+// Runs `call` with GStreamer's VA plugin out of the registry and a stand-in of its name in its place: a
+// plugin with no file, which counts as loaded. A reader's plan requires the VA plugin, as a making of
+// sources does (Sources.cpp, PrepareToRead), and the plugin itself opens the device's render node where it
+// registers its elements: loaded here, a test that makes no launch would open a device wherever one is in
+// reach. The rows of this file that ask for no plan keep that plugin out (WithoutPlugin); the rows that
+// ask for one run under this. Nothing of the plugin is loaded by taking it out or by putting it back.
+void WithAStandInForTheVaPlugin(const std::function<void()>& call) {
+  GstRegistry* const registry = gst_registry_get();
+  GstPlugin* const real = gst_registry_find_plugin(registry, "va");
+  GList* features = nullptr;
+  if (real) {
+    features = gst_registry_get_feature_list_by_plugin(registry, "va");
+    gst_registry_remove_plugin(registry, real);
+  }
+  const bool registered = gst_plugin_register_static(
+      GST_VERSION_MAJOR,
+      GST_VERSION_MINOR,
+      "va",
+      "A stand-in for the VA plugin",
+      [](GstPlugin*) -> gboolean { return TRUE; },
+      "1.0",
+      "LGPL",
+      "hstream",
+      "hstream",
+      "https://github.com/cjolivier01/HockeyMONStream");
+  GstPlugin* const stand_in = gst_registry_find_plugin(registry, "va");
+  Expect(
+      registered && stand_in && !gst_plugin_get_filename(stand_in),
+      "the registry's VA plugin is a stand-in, which has no file to load");
+  call();
+  GstPlugin* const required = gst_registry_find_plugin(registry, "va");
+  Expect(
+      required && required == stand_in && !gst_plugin_get_filename(required),
+      "the VA plugin a plan required was the stand-in to the end: the plugin's file was never loaded");
+  if (required)
+    gst_object_unref(required);
+  if (stand_in) {
+    gst_registry_remove_plugin(registry, stand_in);
+    gst_object_unref(stand_in);
+  }
+  if (real) {
+    gst_registry_add_plugin(registry, real);
+    for (GList* feature = features; feature; feature = feature->next)
+      gst_registry_add_feature(registry, GST_PLUGIN_FEATURE(feature->data));
+    gst_plugin_feature_list_free(features);
+    gst_object_unref(real);
+  }
+}
+
+// How many descriptors of this process are open on a device's file: a DRM node (the VA plugin and the GPU's
+// runtime open the render node) or the GPU runtime's own device.
+int OpenDeviceFiles() {
+  int open = 0;
+  std::error_code ignored;
+  for (const auto& entry : fs::directory_iterator("/proc/self/fd", ignored)) {
+    std::error_code gone;
+    const std::string target = fs::read_symlink(entry.path(), gone).string();
+    if (!gone && (target.rfind("/dev/dri/", 0) == 0 || target == "/dev/kfd"))
+      ++open;
+  }
+  return open;
+}
+
 // The archives' sinks of a stage (unit 26). create_sink_bin makes an instance's archives from the context
 // its bin belongs to, and reads that context's document before it asks the device anything: the rink
 // map's settings and, where the map is on, the game's map (unit 31b), then the launch's own. Held here: that
@@ -1558,6 +1697,578 @@ void TheScoreboardsMapping(const fs::path& games) {
 }
 } // namespace
 
+// The recording's reader that model preparation begins ahead (unit 24c, ReaderAhead.h).
+//
+// What of a reader the pipeline's document says before the application has parsed it (AskedOfDocument): the
+// configurator's own form of two sources and a stitcher, held here against the application's own parse of
+// the same sections (AskedOfConfiguration over parse_source_yaml and parse_hmstitcher_yaml), and each form
+// that is not the configurator's, which says nothing. Where the launch's first source will begin
+// (PlaceAsked), against the application's own function. And the step in its place among the steps
+// (models::Prepare), with a stand-in for the detector's maker and one for what opens the cameras: begun
+// behind every step that refuses and ahead of the compile, for a launch that has a detector and a line
+// whose start was kept; ended by a preparation that fails behind it; and saying nothing. The chapters are
+// two cameras' files with a header each; no camera is opened.
+void TheReaderBegunAhead(const fs::path& games, const fs::path& root) {
+  namespace amd = hm::application::amd;
+  namespace ahead = hm::application::amd::ahead;
+  namespace models = hm::application::amd::models;
+  using hm::program::VaStereoLentReader;
+  const fs::path left_first = root / "ahead left 1.mp4", left_second = root / "ahead left 2.mp4";
+  const fs::path right = root / "ahead right.mp4";
+  hm::gpu::test::WriteMain10Camera(left_first, 384, 192, 25, 3, 96);
+  hm::gpu::test::WriteMain10Camera(left_second, 384, 192, 25, 5, 80);
+  hm::gpu::test::WriteMain10Camera(right, 256, 128, 50, 16, 120);
+
+  // The pipeline as the configurator writes it for a Program launch of two recorded cameras, as far as a
+  // reader is made from it: each source with its first chapter and its list, and the stitcher with its
+  // depth and the cameras' offsets.
+  const auto sources = [&](const std::string& more = "") {
+    return YAML::Load(
+        "source0: {enable: 1, type: 3, gpu-id: 0, uri: 'file://" + left_first.string() + "', uri-list: ['file://" +
+        left_first.string() + "', 'file://" + left_second.string() + "']}\n" +
+        "source1: {enable: 1, type: 3, gpu-id: 0, uri: 'file://" + right.string() + "', uri-list: ['file://" +
+        right.string() + "']}\n" +
+        "streammux: {gpu-id: 0}\n"
+        "hmstitcher: {enable: 1, gpu-id: 0, properties: {high-bit-depth: 1}, left-frame-offset-ns: 0, "
+        "right-frame-offset-ns: 40000000}\n" +
+        more);
+  };
+  const YAML::Node written = sources();
+  const auto asked = ahead::AskedOfDocument(written);
+  Expect(asked.has_value(), "the configurator's form of two sources and a stitcher says what a reader is made from");
+  if (asked) {
+    Expect(
+        asked->chapters[0] == std::vector<fs::path>{left_first, left_second} &&
+            asked->chapters[1] == std::vector<fs::path>{right},
+        "each camera's chapters, in the list's order");
+    Expect(asked->ten_bit, "the stitcher's depth");
+    Expect(asked->offsets_ns == (std::array<uint64_t, 2>{0, 40000000}), "and the cameras' offsets");
+  }
+  // Against the application's own parse of the same sections: the four values are the ones a making of
+  // sources reads from the parsed configuration.
+  const auto parsed = [&](const YAML::Node& pipeline) -> absl::StatusOr<ahead::Asked> {
+    NvDsSourceConfig configs[2]{};
+    HmStitcherConfig stitcher{};
+    const YAML::Node& sections = pipeline;
+    if (!parse_source_yaml(&configs[0], sections["source0"], "/") ||
+        !parse_source_yaml(&configs[1], sections["source1"], "/") ||
+        !parse_hmstitcher_yaml(&stitcher, sections["hmstitcher"], "/"))
+      return absl::InvalidArgumentError("the application's parser refuses a section");
+    return ahead::AskedOfConfiguration(configs, stitcher);
+  };
+  const auto same = [&](const YAML::Node& pipeline, const std::string& what) {
+    const auto of_document = ahead::AskedOfDocument(pipeline);
+    const auto of_parse = parsed(pipeline);
+    Expect(
+        of_document && of_parse.ok() && *of_document == *of_parse,
+        what + ": the document's reading is the parse's" + (of_parse.ok() ? "" : ": " + of_parse.status().ToString()));
+  };
+  same(written, "ten bits and an offset");
+  // The depth, in each form the configurator and a layer write it, and each spelling of its name; the
+  // offsets; and a stitcher with no properties at all.
+  for (const char* depth : {"1", "0", "true", "false", "'TRUE'", "' 0 '"}) {
+    YAML::Node pipeline = sources();
+    pipeline["hmstitcher"]["properties"]["high-bit-depth"] = YAML::Load(depth);
+    same(pipeline, std::string("a depth of ") + depth);
+  }
+  {
+    YAML::Node pipeline = sources();
+    pipeline["hmstitcher"]["properties"] = YAML::Load("{high_bit_depth: 0, other: text}");
+    same(pipeline, "the depth under its other spelling, beside another property");
+    const auto eight = ahead::AskedOfDocument(pipeline);
+    Expect(eight && !eight->ten_bit, "eight bits where the property says so");
+    pipeline["hmstitcher"].remove("properties");
+    same(pipeline, "a stitcher without properties");
+    const auto none = ahead::AskedOfDocument(pipeline);
+    Expect(none && !none->ten_bit, "a stitcher that names no depth stitches at eight bits");
+    pipeline["hmstitcher"]["properties"] = YAML::Load("{high-bit-depth: 0, high_bit_depth: 1}");
+    same(pipeline, "the depth said twice: the later stands");
+    pipeline["hmstitcher"]["left-frame-offset-ns"] = "123456789";
+    pipeline["hmstitcher"].remove("right-frame-offset-ns");
+    same(pipeline, "an offset as a text, and one the section does not have");
+    const auto offsets = ahead::AskedOfDocument(pipeline);
+    Expect(offsets && offsets->offsets_ns == (std::array<uint64_t, 2>{123456789, 0}), "the offsets as they stand");
+  }
+  // Every form that is not the configurator's says nothing: the first source then opens its cameras
+  // itself, as it did.
+  const auto nothing = [&](const std::string& what, const std::function<void(YAML::Node&)>& change) {
+    YAML::Node pipeline = sources();
+    change(pipeline);
+    Expect(!ahead::AskedOfDocument(pipeline).has_value(), what + " says nothing");
+  };
+  Expect(!ahead::AskedOfDocument(YAML::Node()).has_value(), "no pipeline says nothing");
+  Expect(!ahead::AskedOfDocument(YAML::Load("[1, 2]")).has_value(), "a pipeline that is no map says nothing");
+  nothing("a third source that is on", [](YAML::Node& pipeline) { pipeline["source2"] = YAML::Load("{enable: 1}"); });
+  nothing("a source of another name that is on", [](YAML::Node& pipeline) {
+    pipeline["source-attr-all"] = YAML::Load("{enable: 1}");
+  });
+  nothing("a second source that is off", [](YAML::Node& pipeline) { pipeline["source1"]["enable"] = 0; });
+  nothing("a source without its switch", [](YAML::Node& pipeline) { pipeline["source1"].remove("enable"); });
+  nothing("a source's switch that is a truth value", [](YAML::Node& pipeline) { pipeline["source0"]["enable"] = true; });
+  nothing("a source's switch that is a list", [](YAML::Node& pipeline) {
+    pipeline["source0"]["enable"] = YAML::Load("[1]");
+  });
+  nothing("a source that is no map", [](YAML::Node& pipeline) { pipeline["source0"] = "text"; });
+  nothing("a source section that is off and no map", [](YAML::Node& pipeline) { pipeline["source7"] = "text"; });
+  nothing("a list in one text", [&](YAML::Node& pipeline) {
+    pipeline["source0"]["uri-list"] = "file://" + left_first.string() + ";file://" + left_second.string();
+  });
+  nothing("a list under its other spelling", [&](YAML::Node& pipeline) {
+    pipeline["source0"]["uri_list"] = pipeline["source0"]["uri-list"];
+  });
+  nothing("a source without a list", [](YAML::Node& pipeline) { pipeline["source1"].remove("uri-list"); });
+  nothing("an empty list", [](YAML::Node& pipeline) { pipeline["source1"]["uri-list"] = YAML::Load("[]"); });
+  nothing("an entry that is no file's", [](YAML::Node& pipeline) {
+    pipeline["source1"]["uri-list"] = YAML::Load("['rtsp://camera/stream']");
+  });
+  nothing("an entry with a path the parser would complete", [](YAML::Node& pipeline) {
+    pipeline["source1"]["uri-list"] = YAML::Load("['file://right.mp4']");
+  });
+  nothing("a plain path", [&](YAML::Node& pipeline) { pipeline["source1"]["uri-list"][0] = right.string(); });
+  nothing("an entry a making would cut in two", [&](YAML::Node& pipeline) {
+    pipeline["source1"]["uri-list"][0] = "file://" + right.string() + ";file://" + right.string();
+  });
+  nothing("an entry that is a list", [](YAML::Node& pipeline) {
+    pipeline["source1"]["uri-list"] = YAML::Load("[['file:///a.mp4']]");
+  });
+  nothing("a pipeline without a stitcher", [](YAML::Node& pipeline) { pipeline.remove("hmstitcher"); });
+  nothing("a stitcher that is off", [](YAML::Node& pipeline) { pipeline["hmstitcher"]["enable"] = 0; });
+  nothing("a stitcher that is no map", [](YAML::Node& pipeline) { pipeline["hmstitcher"] = "text"; });
+  nothing("properties that are no map", [](YAML::Node& pipeline) { pipeline["hmstitcher"]["properties"] = "text"; });
+  nothing("a property that is a list", [](YAML::Node& pipeline) {
+    pipeline["hmstitcher"]["properties"]["other"] = YAML::Load("[1, 2]");
+  });
+  nothing("a property that is null", [](YAML::Node& pipeline) {
+    pipeline["hmstitcher"]["properties"]["other"] = YAML::Node();
+  });
+  nothing("a depth that is no switch", [](YAML::Node& pipeline) {
+    pipeline["hmstitcher"]["properties"]["high-bit-depth"] = "maybe";
+  });
+  nothing("an offset under its other spelling", [](YAML::Node& pipeline) {
+    pipeline["hmstitcher"]["left_frame_offset_ns"] = 0;
+  });
+  nothing("an offset below nought", [](YAML::Node& pipeline) { pipeline["hmstitcher"]["left-frame-offset-ns"] = -1; });
+  nothing("an offset that is no whole number", [](YAML::Node& pipeline) {
+    pipeline["hmstitcher"]["right-frame-offset-ns"] = "1.5";
+  });
+  nothing("an offset that is a list", [](YAML::Node& pipeline) {
+    pipeline["hmstitcher"]["right-frame-offset-ns"] = YAML::Load("[1]");
+  });
+  nothing("an offset of twenty digits", [](YAML::Node& pipeline) {
+    pipeline["hmstitcher"]["right-frame-offset-ns"] = "12345678901234567890";
+  });
+  // The sources in another order: the second is the parser's first.
+  {
+    YAML::Node other = YAML::Load("source1: {enable: 1}\n");
+    for (const auto& entry : written)
+      if (entry.first.Scalar() != "source1")
+        other[entry.first.Scalar()] = entry.second;
+    other["source1"] = written["source1"];
+    Expect(!ahead::AskedOfDocument(other).has_value(), "the two sources in another order say nothing");
+  }
+
+  // The place: the application's own function, with the line's start or the document's, the document's
+  // reference and whether the graph calibrates.
+  Application application;
+  const auto preview = application.MakePreview();
+  const auto context = Context(games, "ahead");
+  application.stage_contexts[0].push_back(context);
+  YAML::Node document = Written(context);
+  document["pipeline"] = sources("primary-gie: {enable: 0, gpu-id: 0, config-file: detector.yaml}\n");
+  YAML::Node pipeline = document["pipeline"];
+  const YAML::Node& resolved = document;
+  const uint64_t line = 60 * GST_SECOND + 250 * GST_MSECOND;
+  const auto place = [&](const std::optional<ahead::Plays>& plays) {
+    return ahead::PlaceAsked(resolved, pipeline, plays);
+  };
+  using hm::pipeline_internal::stitch_frame_initial_position;
+  Expect(!place(std::nullopt), "a line the start-up kept no start of has no place: no reader is begun for it");
+  Expect(
+      place(ahead::Plays{line}) == std::optional<uint64_t>(line) &&
+          line == stitch_frame_initial_position(line, 0, false, false),
+      "a line that plays begins at the start it names");
+  document["playback"]["start_seconds"] = 12.5;
+  Expect(
+      place(ahead::Plays{}) == std::optional<uint64_t>(12 * GST_SECOND + 500 * GST_MSECOND),
+      "a line that names no start begins at the document's playback.start_seconds");
+  Expect(place(ahead::Plays{line}) == std::optional<uint64_t>(line), "the line's start stands before the document's");
+  document["playback"]["start_seconds"] = 0;
+  Expect(place(ahead::Plays{}) == std::optional<uint64_t>(0), "a start of nought is a place: the recording's beginning");
+  for (const char* no_start : {"soon", "-1", ".inf", "1e30", "[1]"}) {
+    document["playback"]["start_seconds"] = YAML::Load(no_start);
+    Expect(!place(ahead::Plays{}), std::string("a playback.start_seconds of ") + no_start + " is no place");
+    Expect(place(ahead::Plays{line}).has_value(), "and is not asked where the line names its start");
+  }
+  document["playback"]["start_seconds"] = 0;
+  // A reference plays no part in a graph that does not calibrate.
+  document["stitching"]["stitch_frame_time"] = "00:01:30";
+  Expect(place(ahead::Plays{line}) == std::optional<uint64_t>(line), "a graph that plays begins at its start whatever the reference");
+  // A graph that calibrates: the stitcher's private generation, which the application issues for it.
+  YAML::Node settings = pipeline["hmstitcher"]["private-properties"];
+  settings["calibration-run-generation"] = "3";
+  Expect(
+      place(ahead::Plays{line}) == std::optional<uint64_t>(90 * GST_SECOND) &&
+          90 * GST_SECOND == stitch_frame_initial_position(line, 90 * GST_SECOND, true, false),
+      "a calibrating graph begins at its reference");
+  document["stitching"]["stitch_frame_time"] = "00:00:00";
+  Expect(
+      place(ahead::Plays{line}) == std::optional<uint64_t>(line) &&
+          line == stitch_frame_initial_position(line, 0, true, false),
+      "and at the launch's start where the reference is nought");
+  document["stitching"].remove("stitch_frame_time");
+  Expect(place(ahead::Plays{line}) == std::optional<uint64_t>(line), "as where the document names no reference");
+  document["stitching"]["stitch_frame_time"] = "-00:00:01";
+  Expect(!place(ahead::Plays{line}), "a reference counted from the recording's end is not foretold");
+  settings["calibration-run-generation"] = "";
+  Expect(
+      place(ahead::Plays{line}) == std::optional<uint64_t>(line),
+      "an empty generation is a graph that does not calibrate: it begins at its start");
+  settings["calibration-run-generation"] = YAML::Load("[3]");
+  Expect(!place(ahead::Plays{line}), "a generation that is a list is no place");
+  settings.remove("calibration-run-generation");
+  document["stitching"]["stitch_frame_time"] = "not a time";
+  Expect(!place(ahead::Plays{line}), "a reference that is no time is no place");
+  document["stitching"].remove("stitch_frame_time");
+  // A pass of a mask's preparation, and a graph that only retains frames.
+  settings["mask-preparation"] = 1;
+  Expect(!place(ahead::Plays{line}), "a pass of a mask's preparation has no place foretold");
+  settings["mask-preparation"] = 0;
+  Expect(place(ahead::Plays{line}).has_value(), "a graph that is no pass has");
+  settings["mask-preparation"] = "perhaps";
+  Expect(!place(ahead::Plays{line}), "a pass's mark that does not read is no place");
+  settings.remove("mask-preparation");
+  settings["materialize-selected-frames-only"] = 1;
+  Expect(!place(ahead::Plays{line}), "a graph that only retains a plan's frames has no place foretold");
+  settings.remove("materialize-selected-frames-only");
+  Expect(place(ahead::Plays{line}) == std::optional<uint64_t>(line), "and the document as it was has its place again");
+
+  // The plan: the four values, the place, `runtime.amd` and each camera's first chapter, by the functions
+  // a making of sources reads them with.
+  ahead::KeepPlays(ahead::Plays{line});
+  const auto plan = ahead::PlanReader(resolved, pipeline);
+  Expect(plan.has_value(), "a launch that has its line's start and the configurator's pipeline has a plan");
+  if (plan) {
+    const auto& cameras = plan->settings.cameras;
+    Expect(
+        cameras[0].chapters == std::vector<fs::path>{left_first, left_second} &&
+            cameras[1].chapters == std::vector<fs::path>{right},
+        "the plan's chapters are the document's");
+    Expect(
+        cameras[0].fps_n == 25 && cameras[0].fps_d == 1 && cameras[1].fps_n == 50 && cameras[1].fps_d == 1,
+        "each camera's rate is its first chapter's");
+    Expect(
+        cameras[0].display_width == 384 && cameras[0].display_height == 192 && cameras[1].display_width == 256 &&
+            cameras[1].display_height == 128 && cameras[0].codec == hm::gpu::VaVideoCodec::kHevc,
+        "each camera's size and codec are its first chapter's");
+    Expect(plan->settings.decoded_format == GST_VIDEO_FORMAT_P010_10LE, "the decoders hand on ten bits");
+    Expect(
+        plan->settings.queued_pairs == 2 && plan->settings.reader_pool_frames == 8 &&
+            plan->settings.operation_timeout == 30 * GST_SECOND && plan->settings.cancellation_poll == 10 * GST_MSECOND &&
+            plan->settings.gpu_id == 0,
+        "the device and the decoders' numbers are runtime.amd's");
+    // 40 ms at the right camera's 50 frames a second: two frames.
+    Expect(plan->frame_offsets == (std::array<double, 2>{0, 2}), "the offsets in frames, at each camera's own rate");
+    Expect(plan->place == line, "and the place");
+  }
+  ahead::KeepPlays(std::nullopt);
+  Expect(!ahead::PlanReader(resolved, pipeline), "with no start kept there is no plan");
+  ahead::KeepPlays(ahead::Plays{line});
+  {
+    const fs::path away = left_first.string() + ".away";
+    fs::rename(left_first, away);
+    Expect(!ahead::PlanReader(resolved, pipeline), "with a camera's first chapter away there is no plan");
+    fs::rename(away, left_first);
+    pipeline["hmstitcher"]["properties"]["high-bit-depth"] = "maybe";
+    Expect(!ahead::PlanReader(resolved, pipeline), "nor with a document that says nothing");
+    pipeline["hmstitcher"]["properties"]["high-bit-depth"] = 1;
+    WithoutPlugin("isomp4", [&] {
+      Expect(!ahead::PlanReader(resolved, pipeline), "nor without a plugin a reader needs");
+    });
+    WithoutPlugin("va", [&] {
+      Expect(!ahead::PlanReader(resolved, pipeline), "nor without the VA plugin, which a making of sources requires too");
+    });
+    Expect(ahead::PlanReader(resolved, pipeline).has_value(), "and with all of them there is one again");
+  }
+
+  // The sections as the configurator itself writes them. The rows above read a document this test wrote in
+  // the configurator's form; here the configurator's own three functions write the two cameras into a
+  // pipeline's document, as its whole configuration asks them for a game of two recorded cameras
+  // (apply_frame_offsets_and_sizes, configure_audio, configure_source_bit_depth): each camera's offset from
+  // its frames, the two lists, and the stitcher's depth from the chapters' headers. What they write is in
+  // the form the step reads, says what the application's own parse says, and gives the launch's plan: were
+  // the configurator to write a list, an offset or the depth otherwise, the step would begin no reader and
+  // say nothing, and this row would fail. (That the whole configuration calls the three for a launch's
+  // cameras is a launch's to show: the plan's section names it.)
+  {
+    const auto of_the_configurator = Context(games, "ahead-written");
+    YAML::Node its_document = Written(of_the_configurator);
+    // What the structural file gives the configurator of two cameras and a stitcher, before a game's
+    // recordings are written into it.
+    its_document["pipeline"] = YAML::Load(
+        "source0: {enable: 1, type: 3, gpu-id: 0, source-id: 0}\n"
+        "source1: {enable: 1, type: 3, gpu-id: 0, source-id: 1}\n"
+        "hmstitcher: {enable: 1, gpu-id: 0}\n");
+    YAML::Node its_pipeline = its_document["pipeline"];
+    const absl::Status wrote = hm::ConfiguratorTestAccess::WriteTheCameras(
+        &of_the_configurator->configurator(),
+        {left_first.string(), left_second.string()},
+        {right.string()},
+        YAML::Load("{left: 0, right: 2}"),
+        its_pipeline);
+    Expect(wrote.ok(), "the configurator writes two recorded cameras into its pipeline's document: " + wrote.ToString());
+    const auto reads = ahead::AskedOfDocument(its_pipeline);
+    Expect(reads.has_value(), "what the configurator's own functions wrote says what a reader is made from");
+    if (reads) {
+      Expect(
+          reads->chapters[0] == std::vector<fs::path>{left_first, left_second} &&
+              reads->chapters[1] == std::vector<fs::path>{right},
+          "each camera's chapters, as the configurator lists them");
+      Expect(reads->ten_bit, "the depth the configurator decided for two ten-bit cameras");
+      Expect(
+          reads->offsets_ns == (std::array<uint64_t, 2>{0, 40000000}),
+          "and the offsets it cut from the cameras' frames: two of the right camera's fifty a second");
+    }
+    same(its_pipeline, "the sections the configurator wrote");
+    const auto its_plan = ahead::PlanReader(its_document, its_pipeline);
+    Expect(
+        its_plan && its_plan->place == line && its_plan->frame_offsets == (std::array<double, 2>{0, 2}) &&
+            its_plan->settings.cameras[0].chapters == std::vector<fs::path>{left_first, left_second} &&
+            its_plan->settings.cameras[1].chapters == std::vector<fs::path>{right} &&
+            its_plan->settings.decoded_format == GST_VIDEO_FORMAT_P010_10LE,
+        "a document the configurator wrote gives the launch's plan");
+  }
+
+  // The step among the steps, with stand-ins: a detector's maker that says what stood when it was asked,
+  // and an opener whose work runs until it is let go or stopped.
+  struct Opened {
+    std::mutex mutex;
+    std::vector<ahead::Plan> plans;
+    std::atomic<int> began{0}, stopped{0};
+    std::atomic<bool> release{false};
+    size_t Plans() {
+      std::lock_guard<std::mutex> lock(mutex);
+      return plans.size();
+    }
+  } opened;
+  struct Compiled {
+    int asked = 0;
+    bool reader_stood = false;
+    size_t plans_before = 0;
+    absl::Status answer = absl::OkStatus();
+  } compiled;
+  models::Makers makers;
+  makers.reader = [&](const ahead::Plan& of) -> amd::Ahead<VaStereoLentReader>::Work {
+    {
+      std::lock_guard<std::mutex> lock(opened.mutex);
+      opened.plans.push_back(of);
+    }
+    return [&opened, of](amd::AheadStop& stop) -> std::optional<VaStereoLentReader> {
+      ++opened.began;
+      while (!stop.Asked() && !opened.release.load())
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+      if (stop.Asked()) {
+        ++opened.stopped;
+        return std::nullopt;
+      }
+      VaStereoLentReader lent;
+      lent.config.frame_offsets = of.frame_offsets;
+      lent.placed = of.place;
+      return lent;
+    };
+  };
+  makers.detector = [&](size_t, std::optional<hm::gpu::MigraphxCacheConfig>, std::function<bool()>) {
+    return [&](const amd::DetectorRequest&) -> absl::StatusOr<GstElement*> {
+      ++compiled.asked;
+      compiled.reader_stood = amd::ReaderAheadOfTheProcess().Standing();
+      compiled.plans_before = opened.Plans();
+      if (!compiled.answer.ok())
+        return compiled.answer;
+      return gst_element_factory_make("identity", nullptr);
+    };
+  };
+  const fs::path inference = games / "detector.yaml";
+  std::ofstream(inference) << "property:\n  gie-unique-id: 1\n";
+  const fs::path cache = games / "ahead-miopen-cache";
+  setenv("MIOPEN_CUSTOM_CACHE_DIR", cache.c_str(), 1);
+  hm::application::ModelPreparation preparation;
+  preparation.announce = [](const char*) {};
+  preparation.cancelled = [] { return false; };
+  const auto prepare = [&] { return models::Prepare(pipeline, games, preparation, makers); };
+  auto& slot = amd::LentReaderOfTheProcess();
+  auto& making = amd::ReaderAheadOfTheProcess();
+  const auto nothing_stands = [&] { return !making.Standing() && !slot.Holds(); };
+
+  // A launch without a detector begins none: nothing of it takes the time a reader would run beside.
+  absl::Status status = prepare();
+  Expect(
+      status.ok() && compiled.asked == 0 && opened.Plans() == 0 && nothing_stands(),
+      "a launch without a detector begins no reader: " + status.ToString());
+  // A detector, and a line whose start was kept: the reader is begun ahead of the compile, with the plan.
+  pipeline["primary-gie"]["enable"] = 1;
+  const SaidOnEach said = SaidOnBoth([&] { status = prepare(); });
+  Expect(status.ok(), "a launch with a detector is prepared: " + status.ToString());
+  Expect(
+      compiled.asked == 1 && compiled.plans_before == 1 && compiled.reader_stood,
+      "the reader was begun before the detector's maker was asked, and stood while it worked");
+  Expect(
+      opened.Plans() == 1 && opened.plans[0].place == line &&
+          opened.plans[0].frame_offsets == (std::array<double, 2>{0, 2}),
+      "what opens the cameras was asked once, with the launch's plan");
+  Expect(making.Standing() && !slot.Holds(), "and the making stands behind the preparation, for the first source");
+  // On both outputs: a record of the application's is a line of its standard output.
+  Expect(said.Nothing(), "the step says nothing, on the standard error or on the standard output: " + said.Both());
+  // The first making waits for it and takes what it made.
+  opened.release = true;
+  Expect(amd::AwaitReaderAhead(5 * GST_SECOND), "the making is waited for");
+  {
+    auto taken = slot.Take();
+    Expect(
+        taken && taken->placed == std::optional<GstClockTime>(line) &&
+            taken->config.frame_offsets == (std::array<double, 2>{0, 2}),
+        "what it made stands in the slot, at the launch's start");
+  }
+  opened.release = false;
+  hm::application::ReleasePreparedModels();
+  // What the step says with and without a reader begun is the same: nothing.
+  ahead::KeepPlays(std::nullopt);
+  const SaidOnEach without = SaidOnBoth([&] { status = prepare(); });
+  Expect(
+      status.ok() && opened.Plans() == 1 && compiled.asked == 2 && !compiled.reader_stood && nothing_stands(),
+      "a launch whose line's start was not kept begins none: " + status.ToString());
+  Expect(
+      without.out == said.out && without.error == said.error,
+      "and says on each output what a launch with a reader begun says: " + without.Both());
+  hm::application::ReleasePreparedModels();
+  ahead::KeepPlays(ahead::Plays{line});
+
+  // A preparation that fails behind the step ends what it began: a compile that fails, one that is stopped.
+  for (const absl::Status& failure :
+       {absl::ResourceExhaustedError("no room for the model"), absl::CancelledError("stopped")}) {
+    compiled.answer = failure;
+    const int stopped = opened.stopped.load();
+    const size_t plans = opened.Plans();
+    status = prepare();
+    Expect(status == failure, "a compile's failure is the preparation's: " + status.ToString());
+    Expect(
+        opened.Plans() == plans + 1 && compiled.reader_stood && opened.stopped.load() == stopped + 1 && nothing_stands(),
+        "the reader it began was stopped and waited for, and nothing stands: " + failure.ToString());
+  }
+  compiled.answer = absl::OkStatus();
+  // And the graph's plugins that cannot be loaded, behind a compile that was made.
+  if (GstPluginFeature* converter = gst_registry_lookup_feature(gst_registry_get(), "dsxvideoconvert")) {
+    gst_registry_remove_feature(gst_registry_get(), converter);
+    const int stopped = opened.stopped.load();
+    status = prepare();
+    Expect(
+        absl::IsFailedPrecondition(status) && opened.stopped.load() == stopped + 1 && nothing_stands(),
+        "a preparation that fails at its last step ends the reader it began: " + status.ToString());
+    gst_registry_add_feature(gst_registry_get(), converter);
+    gst_object_unref(converter);
+  } else {
+    Expect(false, "the converter's factory is in the registry once a launch was prepared");
+  }
+  hm::application::ReleasePreparedModels();
+
+  // Begun behind every step that refuses by the document: a launch that one of the steps 1 to 6 refuses opens
+  // no camera. (One that is refused inside the compile's call, or behind it, has had its cameras' opening
+  // begun, and what was begun is ended: the rows above.)
+  const size_t before = opened.Plans();
+  const int compiles = compiled.asked;
+  pipeline["secondary-gie0"] = YAML::Load("{enable: 1}");
+  status = prepare();
+  Expect(
+      absl::IsUnimplemented(status) && opened.Plans() == before && nothing_stands(),
+      "a launch refused for a model AMD prepares none for begins no reader: " + status.ToString());
+  pipeline.remove("secondary-gie0");
+  pipeline["source1"]["gpu-id"] = 1;
+  status = prepare();
+  Expect(
+      absl::IsInvalidArgument(status) && opened.Plans() == before && nothing_stands(),
+      "nor one whose section names another device: " + status.ToString());
+  pipeline["source1"]["gpu-id"] = 0;
+  pipeline["primary-gie"]["plugin-type"] = 1;
+  status = prepare();
+  Expect(
+      absl::IsUnimplemented(status) && opened.Plans() == before && nothing_stands(),
+      "nor one whose detector is refused: " + status.ToString());
+  pipeline["primary-gie"].remove("plugin-type");
+  std::ofstream(inference) << "property:\n  gie-unique-id: 1\n  interval: 3\n";
+  status = prepare();
+  Expect(
+      absl::IsUnimplemented(status) && opened.Plans() == before && nothing_stands(),
+      "nor one whose interval only the inference file names: " + status.ToString());
+  std::ofstream(inference) << "property:\n  gie-unique-id: 1\n";
+  {
+    const fs::path file = games / "ahead-not-a-directory";
+    std::ofstream(file) << "x";
+    setenv("MIOPEN_CUSTOM_CACHE_DIR", file.c_str(), 1);
+    status = prepare();
+    Expect(
+        absl::IsFailedPrecondition(status) && opened.Plans() == before && nothing_stands(),
+        "nor one whose MIOpen cannot keep its kernels: " + status.ToString());
+    setenv("MIOPEN_CUSTOM_CACHE_DIR", cache.c_str(), 1);
+  }
+  Expect(compiled.asked == compiles, "and none of them reached the detector's maker");
+
+  // A launch for which nothing is foretold begins none and is prepared as it was: a pass, a graph that
+  // retains frames, a reference from the end, a pipeline that is not the configurator's.
+  const auto begins_none = [&](const std::string& what) {
+    const size_t plans = opened.Plans();
+    status = prepare();
+    Expect(
+        status.ok() && opened.Plans() == plans && !compiled.reader_stood && nothing_stands(),
+        what + " begins no reader and is prepared: " + status.ToString());
+    hm::application::ReleasePreparedModels();
+  };
+  settings["mask-preparation"] = 1;
+  begins_none("a pass of a mask's preparation");
+  settings.remove("mask-preparation");
+  settings["materialize-selected-frames-only"] = 1;
+  begins_none("a graph that only retains frames");
+  settings.remove("materialize-selected-frames-only");
+  settings["calibration-run-generation"] = "4";
+  document["stitching"]["stitch_frame_time"] = "-00:00:01";
+  begins_none("a calibrating graph whose reference is counted from the end");
+  document["stitching"]["stitch_frame_time"] = "00:01:30";
+  {
+    // A calibrating graph with a reference from the beginning is begun, at the reference.
+    const size_t plans = opened.Plans();
+    status = prepare();
+    Expect(
+        status.ok() && opened.Plans() == plans + 1 && opened.plans.back().place == 90 * GST_SECOND &&
+            compiled.reader_stood,
+        "a calibrating graph is begun at its reference: " + status.ToString());
+    hm::application::ReleasePreparedModels();
+    Expect(nothing_stands(), "and the release of what was prepared ends a making nobody took");
+  }
+  settings.remove("calibration-run-generation");
+  document["stitching"].remove("stitch_frame_time");
+  pipeline["source1"]["uri-list"][0] = right.string();
+  begins_none("a pipeline whose list is not the configurator's");
+  pipeline["source1"]["uri-list"][0] = "file://" + right.string();
+  // An opener that gives no work, and none at all.
+  {
+    models::Makers none = makers;
+    none.reader = [&](const ahead::Plan&) { return amd::Ahead<VaStereoLentReader>::Work(); };
+    status = models::Prepare(pipeline, games, preparation, none);
+    Expect(status.ok() && !compiled.reader_stood && nothing_stands(), "an opener that gives no work begins none");
+    hm::application::ReleasePreparedModels();
+    none.reader = nullptr;
+    status = models::Prepare(pipeline, games, preparation, none);
+    Expect(status.ok() && !compiled.reader_stood && nothing_stands(), "and preparation without an opener begins none");
+    hm::application::ReleasePreparedModels();
+  }
+  // The launch's own makers are the device's (models::LaunchMakers): its opener opens the cameras on the
+  // device's render node, and its detector compiles on the device. They are asked where a device is, by
+  // amd_reader_ahead_graph_test, and not here: asked here, this test would begin a real reader on a card
+  // wherever one is in reach.
+
+  ahead::KeepPlays(std::nullopt);
+  unsetenv("MIOPEN_CUSTOM_CACHE_DIR");
+  fs::remove(inference);
+  application.stage_contexts[0].clear();
+}
+
 int main() {
   const char* const scratch = std::getenv("TEST_TMPDIR");
   const fs::path root =
@@ -1580,9 +2291,14 @@ int main() {
   TheContextOfAPart(games);
   TheSteps(games);
   ModelPreparation(games);
+  WithAStandInForTheVaPlugin([&] { TheReaderBegunAhead(games, root); });
   TheDevice(games);
   TheArchivesOfAStage(games);
   TheScoreboardsMapping(games);
+  // What keeps this test off a card: no row loads GStreamer's VA plugin or asks the GPU's runtime, and no
+  // row begins a reader with the launch's own opener. Where a card is in reach, either would leave one of
+  // these open.
+  Expect(OpenDeviceFiles() == 0, "this process has no device's file open: " + std::to_string(OpenDeviceFiles()));
   std::error_code ignored;
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

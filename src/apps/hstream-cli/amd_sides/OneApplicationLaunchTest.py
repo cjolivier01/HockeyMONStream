@@ -1447,19 +1447,19 @@ def main():
     program_refused(["--enable-sinks=RENDER"], managed + "Archive publication requires a video sink",
                     "a managed run into archives whose line has a preview alone", run_of, line=PROGRAM_OF,
                     HSTREAM_JOB_MANIFEST="../home/run.yaml")
-    # The selector's page behind a calibration in a managed run: no launch has played one under a manifest,
-    # and it is refused by name before the game is claimed, into archives alone and under a preview beside
-    # an archive. The desktop's Play into archives of a new game is such a run.
+    # The selector's page behind a calibration in a managed run is played under a preview behind a calibration
+    # made in passes (unit 30n), a launch that needs a device: the start-up's own test holds that one to going
+    # on. On every other managed run it is refused by name before the game is claimed: into archives alone,
+    # which the desktop's Play into archives of a new game is where the window embeds no preview.
     under_manifest = ("selecting the scoreboard's corners behind a calibration in a managed run: the launch draws "
                       "or reads a scoreboard, and Program of game would ask for its corners at its first picture "
-                      "once the game is calibrated; no launch of the one application has played that page under a "
-                      "manifest")
+                      "once the game is calibrated; the launch has no preview, and no launch of the one "
+                      "application has played that page under a manifest without one")
     run_of = dict(complete)
     run_of["~/run.yaml"] = "state: running\ntelemetry_only: false\n"
-    for sinks in ("ENCODE_FILE", "RENDER,ENCODE_FILE"):
-        program_refused(["--enable-sinks=" + sinks], under_manifest,
-                        f"a managed run into {sinks} of a game without a rink mask, with an operator to ask", run_of,
-                        line=PROGRAM_OF, HSTREAM_JOB_MANIFEST="../home/run.yaml", HSTREAM_AMD_PREVIEW_OFFSCREEN="1")
+    program_refused(["--enable-sinks=ENCODE_FILE"], under_manifest,
+                    "a managed run into ENCODE_FILE of a game without a rink mask, with an operator to ask", run_of,
+                    line=PROGRAM_OF, HSTREAM_JOB_MANIFEST="../home/run.yaml", HSTREAM_AMD_PREVIEW_OFFSCREEN="1")
     recorded = beside + "beside a recording the launch names (a telemetry directory with RENDER and FAKE)"
     named = "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=../home/recordings"
     program_refused([named], recorded,
@@ -1524,14 +1524,14 @@ def main():
     # its own output, or plays the turned panorama. The start-up resolves the launch's layers without writing
     # anything, so the turn is seen whichever layer names the rotation. A launch that turns goes on and needs
     # a device, so what is made here is what a turn is refused for, each with everything as it was: a setting
-    # outside the calibration's table, which a line that plays may name, and an angle that six digits do not
+    # outside its two tables, which a line that plays may name, and an angle that six digits do not
     # hold, each in the turn's own name; and a scoreboard whose corners the turn retires, which is asked as
     # one without corners (unit 30d) and refused where its first picture's page would end the launch, or
     # would open behind the mask's passes under an archive.
     def turned_names(key):
         return (f"turning the stitched output: the launch's options or overlay name {key}, and a launch that turns "
-                "the saved output of game names only the settings the calibration's table opens "
-                "(kOpenCalibrationSettings)")
+                "the saved output of game names only the settings its two tables open "
+                "(kOpenCalibrationSettings, kWindowCalibrationSettings)")
 
     def playback_refused(arguments, words, name, game, **more):
         run = launch(*PLAYBACK, *arguments, game=game, **more)
@@ -2500,13 +2500,30 @@ def main():
         PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n",
         without=("rink_mask_0.png",))
     unmasked["~/run.yaml"] = running["~/run.yaml"]
-    # The job of a game without its rink mask goes on and needs a device. Here it also names a key the
-    # calibration's closed table does not open, and the refusal names that key: the job's name is not what
-    # refuses it, and the exporter's own switch of the recorded sound is a line of that table.
+    # The job of a game without its rink mask goes on and needs a device. Here it also names a key that
+    # neither table of a line that calibrates opens, and the refusal names that key: the job's name is not
+    # what refuses it, and the exporter's own switch of the recorded sound is a line of the closed table.
     job_refused([*job, "--options=pipeline.hmaudio.source-id=1"],
                 "calibrating: the launch's options or overlay name pipeline.hmaudio.source-id, and a launch that "
-                "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
-                "a job of a game without its rink mask, with a key outside the calibration's table", unmasked,
+                "calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
+                "kWindowCalibrationSettings)",
+                "a job of a game without its rink mask, with a key outside its two tables", unmasked,
+                **under)
+    # The window's table (unit 30i) is a job's line's too (unit 30n): the recipe the window saves for a job
+    # names the window's settings. The tone's key goes on with such a job and needs a device; a tone past its
+    # bounds is the AMD launcher's own resolver's to refuse, of every line and ahead of the tables, and the
+    # synchronization method the window names is the window's table's own question of a job's line: another
+    # than the saved game's is refused by name.
+    not_taken_at_the_start(
+        [*job, "--options=video_out.tone.exposure=9"],
+        "settings the AMD launcher ends a launch for (Program tone controls exceed their supported range)",
+        "correct the setting that sentence names", game=unmasked, **under)
+    job_refused([*job, "--options=stitching.sync_method=imu"],
+                "naming another synchronization method on a launch that keeps the cameras' offsets: the launch's "
+                "options or overlay name stitching.sync_method as imu and game resolves audio without it: the "
+                "application takes a game's generated camera roles for expired where the method is not the one they "
+                "were made with",
+                "a job of a game without its rink mask whose line names another method than the game's", unmasked,
                 **under)
     # The same game with corners nobody has chosen (unit 30d). The job's page behind the mask's passes is the
     # managed run's refusal, as its line's. With nobody to ask the job would come to its first picture without
@@ -2519,12 +2536,6 @@ def main():
         job_refused(job, JOB_NOBODY_BEHIND % variable,
                     f"the same job with nobody to ask behind the mask's passes, under {variable}", unchosen, **under,
                     **{variable: "1"})
-    # The window's table (unit 30i) opens no key for a job's line: the tone's, which a line without the flag that
-    # calibrates may name, is a key outside the job's one table.
-    job_refused([*job, "--options=video_out.tone.exposure=0"],
-                "calibrating: the launch's options or overlay name video_out.tone.exposure, and a launch that "
-                "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
-                "a job of a game without its rink mask whose line names the tone", unmasked, **under)
     job_refused([*job_of("ENCODE_PROGRAM_4K_FILE"), "--options=pipeline.hmaudio.enable=true"],
                 "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the "
                 "recorded sound: it reads as 0 or 1",
@@ -2549,7 +2560,7 @@ def main():
     # The stitcher's own switch of the mask, by a layer below the line: the application asks it where it
     # decides whether a mask is made, and with it off makes no pass and no mask. The job the start-up sees
     # make its mask is refused by the job's name, under each form the configurator's reader takes for off. On
-    # it goes on and needs a device: here it also names a key outside the closed table, and the table refuses.
+    # it goes on and needs a device: here it also names a key outside its two tables, and the tables refuse.
     for value in ("0", "false", "off", "'0'", "maybe"):
         switched = program_game(
             PROGRAM_SETTINGS + "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n"
@@ -2567,8 +2578,9 @@ def main():
         switched["~/run.yaml"] = running["~/run.yaml"]
         job_refused([*job, "--options=pipeline.hmaudio.source-id=1"],
                     "calibrating: the launch's options or overlay name pipeline.hmaudio.source-id, and a launch "
-                    "that calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
-                    f"the same job with the switch on [{value}] and a key outside the calibration's table",
+                    "that calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
+                    "kWindowCalibrationSettings)",
+                    f"the same job with the switch on [{value}] and a key outside its two tables",
                     switched, **under)
     job_refused([*job, "--force-reconfigure"], JOB_CALIBRATES % "--force-reconfigure",
                 "a job with a forced calibration", running, **under)
@@ -2576,7 +2588,7 @@ def main():
                 "the stitched-only job with a forced calibration", running, **under)
     # A job that turns the saved output is its line's launch that turns. Program's job would ask for its
     # board's corners at a page behind the mask's passes, under its archive: the scoreboard's own refusal. The
-    # stitched-only job goes on and needs a device; here it also names a key the closed table does not open.
+    # stitched-only job goes on and needs a device; here it also names a key neither of its tables opens.
     job_refused([*job, "--stitch-rotate-degrees=1.5"], JOB_TURNS_TO_A_PAGE,
                 "a job that turns the saved output, whose board would be asked for at a page", running, **under)
     # Run detached the same job would come to its first picture without corners: the job's own refusal, in
@@ -2585,9 +2597,9 @@ def main():
                 "a detached job that turns the saved output", running, **under, HSTREAM_PROGRAM_BATCH="1")
     job_refused([*stitched_only, "--stitch-rotate-degrees=1.5", "--options=pipeline.sink5.codec=2"],
                 "turning the stitched output: the launch's options or overlay name pipeline.sink5.codec, and a "
-                "launch that turns the saved output of game names only the settings the calibration's table opens "
-                "(kOpenCalibrationSettings)",
-                "the stitched-only job that turns the saved output, with a key outside the table", running, **under)
+                "launch that turns the saved output of game names only the settings its two tables open "
+                "(kOpenCalibrationSettings, kWindowCalibrationSettings)",
+                "the stitched-only job that turns the saved output, with a key outside its tables", running, **under)
     # The stitched archive's filter and bitrate are read before the claim as the application reads them behind
     # it, where that archive is among the line's sinks: a turn has written its game by then.
     job_refused([*stitched_only, "--stitch-rotate-degrees=1.5", "--options=pipeline.sink5.bitrate=0"],

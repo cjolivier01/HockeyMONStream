@@ -44,6 +44,7 @@ from pathlib import Path
 import queue
 import re
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -71,7 +72,10 @@ CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "s
          "kept_preview", "kept_channels", "kept_camera", "kept_commands",
          # Three more launches of a kept graph: a forced line of a calibrated game with every output, a stop
          # inside the calibration with outputs on the line, and the panorama into the sink that discards.
-         "kept_forced", "kept_stopped", "kept_panorama"]
+         "kept_forced", "kept_stopped", "kept_panorama",
+         # A kept graph under the monitor that is paused with the scoreboard layout's variable, and keeps a
+         # picture (unit 30m's second part).
+         "kept_layout_picture"]
 
 # The stages of a solve and of a rink mask, by the names the stitcher's records give them.
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
@@ -2173,6 +2177,136 @@ def kept_commands(case):
     assert not case.archives(), (case.name, what, "an archive was written", case.archives())
     assert not (case.state / "rink_mask_0.png").exists(), (case.name, "a mask was made")
     return dict(frames=frames, sought_ns=stretches[1][0], period_ns=period, drawn=drew)
+
+
+# The variable the desktop names a directory by on every launch of the native runner: a paused run keeps the
+# picture for the scoreboard layout's editor there.
+LAYOUT_FRAMES = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"
+# The corners a case chooses on the canvas of a game the cases calibrate, which is 2048 wide.
+CORNERS = [[100, 20], [300, 20], [300, 120], [100, 120]]
+
+
+def with_corners(text, corners):
+    """A game's settings with the scoreboard's corners (`rink.scoreboard.perspective_polygon`) written as a
+    writer of the game writes them: that key's value alone, every other byte of the text as it was. The key
+    can be there with a value on its line or with one written over the lines below it, or not be there, and
+    so can the board's map."""
+    value = json.dumps(corners)
+    board = (yaml.safe_load(text).get("rink") or {}).get("scoreboard")
+    if not (isinstance(board, dict) and board):
+        return set_saved_scalar(text, ["rink", "scoreboard"], json.dumps(dict(perspective_polygon=corners)))
+    if "perspective_polygon" not in board:
+        return set_saved_scalar(text, ["rink", "scoreboard", "perspective_polygon"], value)
+    node = yaml.compose(text)
+    for name in ("rink", "scoreboard"):
+        node = next(child for key, child in node.value if key.value == name)
+    key, held = next((key, child) for key, child in node.value if key.value == "perspective_polygon")
+    # A value written over the lines below its key ends where the next line's first word begins: the key's
+    # line and those lines are replaced by one. A value on its key's line is replaced where it stands.
+    line = text.rfind("\n", 0, held.end_mark.index) + 1
+    if held.end_mark.line > key.start_mark.line and not text[line:held.end_mark.index].strip():
+        return text[:key.start_mark.index] + "perspective_polygon: " + value + "\n" + text[line:]
+    return text[:held.start_mark.index] + value + text[held.end_mark.index:]
+
+
+def choose_corners(case, corners):
+    """The scoreboard's corners written into the game's settings (`with_corners`)."""
+    case.config.write_text(with_corners(case.config.read_text(), corners))
+    saved = ((case.saved().get("rink") or {}).get("scoreboard") or {}).get("perspective_polygon")
+    assert saved == corners, (case.name, "the corners were not written", saved)
+
+
+def kept_picture(directory):
+    """What a paused run kept for the layout's editor: the files' names, the description, and the size its
+    picture's own header names (a PNG's first chunk), or nothing where there is no picture."""
+    names = sorted(path.name for path in directory.iterdir())
+    described = json.loads((directory / "frame.json").read_text()) if "frame.json" in names else None
+    size = None
+    if "frame.png" in names:
+        data = (directory / "frame.png").read_bytes()
+        if data[:8] == b"\x89PNG\r\n\x1a\n" and data[12:16] == b"IHDR":
+            size = struct.unpack(">II", data[16:24])
+    return names, described, size
+
+
+def kept_layout_picture(case):
+    """A calibrated game with its scoreboard's corners chosen, whose panorama's line asks for a rink mask of the
+    first frame under the stitched monitor, from the recording's start and not paced, with the scoreboard
+    layout's variable; paused behind the monitor's first picture as a desktop pauses it: the command, the
+    acknowledgment, the process stopped for a while, and the resume. The alignment stands, and the corners
+    with it, which were chosen on its output; the mask alone is made: by the launcher in a pass of its own, by
+    the application in the graph the line asks for, which it keeps and goes on playing in, with the monitor
+    on it. Under the variable the application asks its pipeline to wait before it acknowledges the pause.
+    Held: the pause and its resume acknowledged, each once, and no pair said between the acknowledgment and
+    the request of the resume; what the pause kept for the layout's editor, a description without an error
+    and a picture, the stitched picture inside the corners, of the source `stitched`, under the pause's
+    number, with as many pixels as the description says; the mask made, alone and once; the maps, the owner,
+    the corners and the output's name as they were; the monitor's first picture, once, at the canvas's size;
+    and the run ended by its `q` with status 0."""
+    base, context = commands(), case.context
+    pace = context.pace
+    case.calibrated()
+    owner, maps = case.owner(), case.maps()
+    choose_corners(case, CORNERS)
+    output = case.saved()["rink"]["stitched_output_generation"]
+    what = "the panorama with a first-frame mask owed under its monitor at the start, paused with the layout's variable"
+    kept = case.root / "layout-frames"
+    # A run publishes its paused picture only into a directory that is its user's alone.
+    kept.mkdir(mode=0o700, parents=True, exist_ok=True)
+    line = ["-t=30" if word.startswith("-t=") else word for word in monitored_line(
+        case, "--show", "--stitching-calibration-with-ice-mask", "--options=stitching.rink_mask_frame_time=auto",
+        start="0")]
+    assert line.count("-t=30") == 1, (case.name, "the line names its limit once", line)
+    seen = {}
+
+    def keeps(process, found):
+        seen["kept"] = kept_picture(kept)
+        for path in kept.iterdir():
+            path.unlink()
+        return base.stand_still(pace.still)(process, found)
+
+    def acknowledged(text):
+        # A pause the program says has failed is acknowledged by no line: the wait for one ends here.
+        assert not text.startswith("runtime process pause failed"), (case.name, what, "the pause failed", text.strip())
+        return text == base.prepared(3)
+
+    steps = [("HSTREAM_PREVIEW channel=stitched status=ready ", None), (base.More(6), "@process-pause 3"),
+             (acknowledged, keeps), (base.After(pace.quiet), "@process-resume 3"), (base.resumed(3), None),
+             (base.More(6), "q")]
+    sent = base.play(line, case.environment(unseen(case, {LAYOUT_FRAMES: str(kept)})), steps, context.patience)
+    run = Run(sent.code, [text for _, text in sent.log], sent.left)
+    case.keep(run)
+    case.ended_well(run, what)
+    text = text_of(run)
+    assert len(sent.taken) == len(steps), (case.name, what, "the run stopped answering at step", len(sent.taken),
+                                           text[-3000:])
+    assert "runtime process pause failed" not in text, (case.name, what, "the pause failed", text[-2000:])
+    frames = case.played(run, what, tracks=False)
+    case.masked(run, what)
+    drew = shown(case, run, what, "stitched")
+    told = [entry for entry in run.log if entry.startswith("HSTREAM_PROCESS_PAUSE ")]
+    assert told == [base.prepared(3), base.resumed(3)], (case.name, what, "the acknowledgments", told)
+    paused = [entry for _, entry in sent.log[sent.taken[2][1]:sent.taken[3][1]]
+              if entry.startswith("HSTREAM_AMD_FRAME ")]
+    assert not paused, (case.name, what, "a pair was said while the process was paused", paused[:2])
+    names, described, size = seen["kept"]
+    assert names == ["frame.json", "frame.png"] and "error" not in described, (
+        case.name, what, "what the pause kept", names, described)
+    assert described.get("source") == "stitched" and described.get("generation") == "3", (
+        case.name, what, "the description of the picture the pause kept", described)
+    assert size and size == (int(described["width"]), int(described["height"])) and size[0] * size[1] > 0, (
+        case.name, what, "the picture's size by its own header and by its description", size, described)
+    assert not sorted(kept.iterdir()), (case.name, what, "the launch kept more behind its pause",
+                                       sorted(path.name for path in kept.iterdir()))
+    saved = case.saved()
+    assert saved["rink"]["mask_frame"]["selection"] == "auto", (case.name, saved["rink"]["mask_frame"])
+    assert saved["rink"]["scoreboard"]["perspective_polygon"] == CORNERS and (
+        saved["rink"]["stitched_output_generation"] == output), (case.name, what, "the corners or the output's name",
+                                                                 saved["rink"])
+    assert case.maps() == maps, (case.name, "the launch replaced the maps")
+    assert case.owner() == owner, (case.name, "the owner", owner, case.owner())
+    assert not case.archives(), (case.name, what, "an archive was written", case.archives())
+    return dict(frames=frames, drawn=drew, picture=list(size), source=described["source"])
 
 
 def kept_monitor(case):
