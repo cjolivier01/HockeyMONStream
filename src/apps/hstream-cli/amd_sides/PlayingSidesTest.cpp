@@ -6097,7 +6097,47 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         in_passes.back() = "--enable-sinks=RENDER";
         in_passes.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
         opened(in_passes, "the layout's variable under a preview on a launch that calibrates in passes");
+        // A launch that turns the saved output in the graph it keeps. This game has no record of a rotation,
+        // so at any rotation but nought the start-up sees it turn (TurnedLaunch.h), and its mask of the first
+        // frame is made in the line's graph, which the application keeps. The launches that play the variable
+        // on a turn (unit 30d's third change) turn where the mask is made in passes or none is made, and the
+        // launches that pause a kept graph (unit 30m's second part) calibrate at the rotation their game has:
+        // under a preview the variable stays refused there, in a sentence of its own; with an archive the
+        // kept graph's own answers. Into the sink that discards, from a second in, at the source's pace and
+        // where the mask is made in passes the launch goes on; and without the variable.
+        std::vector<std::string> turned_kept = first;
+        turned_kept.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+        turned_kept.push_back("--options=stitching.post_stitch_rotate_degrees=1.5");
+        const size_t turned_sinks = turned_kept.size() - 4;
+        refused_for(
+            turned_kept,
+            "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on "
+            "a launch that turns the saved output in a graph the application keeps, under a preview: no launch "
+            "has paused such a graph",
+            "the layout's variable on a turn in a kept graph under a preview, its board switched off");
+        turned_kept[turned_sinks] = "--enable-sinks=RENDER,ENCODE_FILE";
+        refused_for(
+            turned_kept,
+            "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on "
+            "a launch that calibrates in a graph the application keeps, with an archive on it or in a managed "
+            "run: no launch has paused such a graph",
+            "the layout's variable on a turn in a kept graph beside an archive: the kept graph's sentence");
+        turned_kept[turned_sinks] = "--enable-sinks=FAKE";
+        opened(turned_kept, "the layout's variable on a turn in a kept graph into the sink that discards");
+        turned_kept[turned_sinks] = "--enable-sinks=RENDER";
+        {
+          std::vector<std::string> later = turned_kept;
+          later.push_back("--start-time=1");
+          opened(later, "the layout's variable on a turn under a preview, from a second in: the graph is made again");
+          std::vector<std::string> paced = turned_kept;
+          paced.push_back("--render-realtime");
+          opened(paced, "the layout's variable on a turn under a preview at the source's pace");
+          std::vector<std::string> passes = in_passes;
+          passes.push_back("--options=stitching.post_stitch_rotate_degrees=1.5");
+          opened(passes, "the layout's variable on a turn under a preview whose mask is made in passes");
+        }
         unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+        opened(turned_kept, "a turn in a kept graph under a preview, without the layout's variable");
       }
       first.push_back("--start-time=1");
       opened(first, "the page behind a mask of the first frame under a preview, from a second in");
@@ -11533,6 +11573,38 @@ void TheViewFramedAgain(const fs::path& games) {
     opened(
         with(archive, {"--force-reconfigure", undrawn, first_frame, "--start-time=1"}),
         "from a second in, the prompted calibration under an archive goes on");
+    // A launch that turns the saved output in the graph it keeps, asked a prompt: the forced line at a rotation
+    // the game has no record of. What unit 30m's second part plays under a preview calibrates at the rotation
+    // its game has, so under the stitched monitor and under Program's preview this launch is refused in a
+    // sentence of its own; with an archive the kept graph's answers; from a second in, where the graph is made
+    // again, and into the sink that discards it goes on.
+    {
+      const std::string rotated = "--options=stitching.post_stitch_rotate_degrees=1.5";
+      const std::string turned_prompt =
+          "calibrating with a prompt on a launch that turns the saved output in a graph the application keeps, "
+          "under a preview: saved would be calibrated in the launch's own graph (--force-reconfigure; the game's "
+          "record of the rotation its rink mask was made for is none and the launch's stitched output is rotated "
+          "by 1.5) and asked its operator's answer there; no launch has played one";
+      refused_for(
+          with(monitor, {"--force-reconfigure", rotated}),
+          turned_prompt,
+          "a forced line at another rotation under the leveling's variable, under the stitched monitor");
+      refused_for(
+          with(preview, {"--force-reconfigure", undrawn, first_frame, rotated}),
+          turned_prompt,
+          "and on Program's line under its preview");
+      refused_for(
+          with(archive, {"--force-reconfigure", undrawn, first_frame, rotated}),
+          PromptedOnAKeptGraph("--force-reconfigure"),
+          "with an archive the kept graph's sentence answers a forced line at another rotation");
+      unprepared();
+      opened(
+          with(monitor, {"--force-reconfigure", rotated, "--start-time=1"}),
+          "from a second in, a forced line at another rotation under the monitor goes on under its prompt");
+      opened(
+          with(program, {"--force-reconfigure", undrawn, first_frame, rotated}),
+          "into the sink that discards a forced line at another rotation goes on under its prompt");
+    }
     unsetenv("HSTREAM_RINK_LEVELING_FLOW");
     unsetenv("HM_NONA");
     unsetenv("HM_ENBLEND");
@@ -11570,6 +11642,47 @@ void TheViewFramedAgain(const fs::path& games) {
           "in a managed run for the telemetry alone into the sink that discards the variable is kept on a kept graph");
       unsetenv("HSTREAM_JOB_MANIFEST");
       fs::remove(manifest);
+      // A launch that turns the saved output in the graph it keeps (the game has no record of a rotation):
+      // Program's line with a mask of the first frame, and the panorama alone with the completion asked.
+      // Under a preview the variable stays refused there, in the turn's sentence; beside an archive in the
+      // kept graph's. Where the mask is made in passes, from a minute in and into the sink that discards the
+      // variable is kept on a turn, as unit 30d's third change leaves it; and without the variable a turn in
+      // a kept graph under a preview goes on.
+      {
+        const std::string rotated = "--options=stitching.post_stitch_rotate_degrees=1.5";
+        const std::string turned_layout =
+            "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
+            "launch that turns the saved output in a graph the application keeps, under a preview: no launch has "
+            "paused such a graph";
+        refused_for(
+            with(preview, {undrawn, first_frame, rotated}),
+            turned_layout,
+            "the layout's variable on a turn whose mask is made in a kept graph, under Program's preview");
+        refused_for(
+            with(monitor, {rotated}),
+            turned_layout,
+            "and on the panorama alone at another rotation under the stitched monitor, a completion asked");
+        refused_for(
+            with(preview_archive, {undrawn, first_frame, rotated}),
+            layout,
+            "beside an archive the kept graph's sentence answers a turn");
+        unprepared();
+        opened(
+            with(preview, {undrawn, rotated}),
+            "a turn whose mask is made in passes keeps the variable under Program's preview");
+        unprepared();
+        opened(
+            with(preview, {undrawn, first_frame, rotated, "--start-time=60"}),
+            "from a minute in, where the graph is made again, a turn keeps the variable under Program's preview");
+        opened(
+            with(program, {undrawn, first_frame, rotated}),
+            "into the sink that discards a turn in a kept graph keeps the variable");
+        unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+        unprepared();
+        opened(
+            with(preview, {undrawn, first_frame, rotated}),
+            "without the variable a turn in a kept graph under Program's preview goes on");
+      }
       unsetenv("HSTREAM_CALIBRATION_PENDING");
       unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
     }

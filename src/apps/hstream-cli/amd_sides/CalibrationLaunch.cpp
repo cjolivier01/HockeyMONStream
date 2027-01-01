@@ -1799,20 +1799,36 @@ std::optional<std::string> ViewEditOrPromptOnAKeptGraph(
     const ProgramLaunch& launch,
     const SeenCalibration& seen,
     bool archived_or_managed,
-    bool kept) {
-  if (!kept || !archived_or_managed)
+    bool kept,
+    bool turned_under_outputs) {
+  if (!kept || (!archived_or_managed && !turned_under_outputs))
     return std::nullopt;
   const std::string name = launch.game.filename().string();
-  const char* outputs = ", with an archive on it or in a managed run: ";
-  if (seen.reframes)
-    return std::string("framing a saved alignment again in a graph the application keeps") + outputs + name +
-        " would be framed again (" + seen.why +
-        ") in the launch's own graph, which then goes on playing with its outputs";
-  if (PromptsOf(PromptsTheEnvironmentAsksFor(), ReadPromptedCalibration(launch, seen)).Any())
-    return std::string("calibrating with a prompt in a graph the application keeps") + outputs + name +
-        " would be calibrated in the launch's own graph (" + seen.why +
-        ") and asked its operator's answer there, and the graph then goes on playing with its outputs";
-  return std::nullopt;
+  const auto prompted = [&] {
+    return PromptsOf(PromptsTheEnvironmentAsksFor(), ReadPromptedCalibration(launch, seen)).Any();
+  };
+  if (archived_or_managed) {
+    const char* outputs = ", with an archive on it or in a managed run: ";
+    if (seen.reframes)
+      return std::string("framing a saved alignment again in a graph the application keeps") + outputs + name +
+          " would be framed again (" + seen.why +
+          ") in the launch's own graph, which then goes on playing with its outputs";
+    if (prompted())
+      return std::string("calibrating with a prompt in a graph the application keeps") + outputs + name +
+          " would be calibrated in the launch's own graph (" + seen.why +
+          ") and asked its operator's answer there, and the graph then goes on playing with its outputs";
+    return std::nullopt;
+  }
+  // A turn in a kept graph under a preview alone. What the second part of unit 30m plays under a preview
+  // calibrates at the rotation its game has. A view framed again on a launch that turns was refused before
+  // this is asked.
+  if (!prompted())
+    return std::nullopt;
+  const std::string turn = WhyItTurns(seen.turn);
+  return "calibrating with a prompt on a launch that turns the saved output in a graph the application keeps, "
+         "under a preview: " +
+      name + " would be calibrated in the launch's own graph (" + (seen.why == turn ? turn : seen.why + "; " + turn) +
+      ") and asked its operator's answer there; no launch has played one";
 }
 
 std::optional<std::string> CalibrationFrameOutsideRecording(

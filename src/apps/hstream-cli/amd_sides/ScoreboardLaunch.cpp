@@ -300,7 +300,8 @@ std::optional<std::string> ReadLayoutFrameVariable() {
 
 std::optional<std::string> LayoutFrameNotKept(
     const std::optional<std::string>& variable,
-    bool kept_archived_or_managed) {
+    bool kept_archived_or_managed,
+    bool kept_turned_under_a_preview) {
   if (!variable)
     return std::nullopt;
   const std::string what =
@@ -314,6 +315,10 @@ std::optional<std::string> LayoutFrameNotKept(
     return what +
         " on a launch that calibrates in a graph the application keeps, with an archive on it or in a "
         "managed run: no launch has paused such a graph";
+  if (kept_turned_under_a_preview)
+    return what +
+        " on a launch that turns the saved output in a graph the application keeps, under a preview: no "
+        "launch has paused such a graph";
   return std::nullopt;
 }
 
@@ -438,7 +443,12 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     // A stitched playback reads no board, and the configurator resolves the reading settings of every line.
     return kApplications + std::string(readings.status().message());
   }
-  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.kept_archived_or_managed))
+  // A turn in a kept graph under an output is the line's two members together: the start-up fills each for
+  // its own question, the page's.
+  if (const auto frame = LayoutFrameNotKept(
+          ReadLayoutFrameVariable(),
+          line.kept_archived_or_managed,
+          line.kept_under_outputs && line.turns_under_outputs))
     return *frame;
   return TimelineDirectoryNotResolved(launch, hm::scoreboard::PausedLayoutFrame::Requested());
 }

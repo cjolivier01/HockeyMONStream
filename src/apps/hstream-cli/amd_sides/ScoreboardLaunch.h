@@ -35,7 +35,8 @@
 // page of a graph the application keeps (unit 30m), which is played into the sink that discards alone. A kept
 // graph's outputs are that graph's own since unit 30m, and until then unit 30b's question of such a graph
 // refused these launches ahead of this one. The layout's variable on a kept graph is refused by name where
-// the launch writes an archive or is a managed run, and kept under a preview alone (LayoutFrameNotKept). One
+// the launch writes an archive or is a managed run, and where it turns the saved output there, and is
+// otherwise kept under a preview alone (LayoutFrameNotKept). One
 // launch that asks nobody is refused too: an exported job whose board is drawn and would have no corners
 // behind a calibration, run detached or with prompts disabled (unit 31j plays both of a game that plays, and
 // no job behind a calibration).
@@ -269,9 +270,18 @@ std::optional<std::string> ReadLayoutFrameVariable();
 // the pause would be the pipeline's the same way, and no launch has paused such a graph: the variable stays
 // refused there until one has. Where the line's own graph calibrates and is made again, and behind a
 // calibration's passes, the variable is kept, as into the sink that discards.
+// `kept_turned_under_a_preview`: the start-up sees the launch turn the saved output in a graph the
+// application keeps, with an archive or a preview on it (ScoreboardLine::kept_under_outputs and
+// turns_under_outputs together): Program's line, or the panorama's with its mask, at another rotation where
+// the mask is of the first frame, and the panorama alone at another rotation with a completion asked.
+// Refused in a sentence of its own, which is reached under a preview alone, the one before it answering an
+// archive and a managed run. The launches that play the variable on a turn (unit 30d's third change) turn
+// where the mask is made in passes or none is made, and the launches that pause a kept graph (unit 30m's
+// second part) solve or make a mask alone: no launch has paused a kept graph that turns.
 std::optional<std::string> LayoutFrameNotKept(
     const std::optional<std::string>& variable,
-    bool kept_archived_or_managed = false);
+    bool kept_archived_or_managed = false,
+    bool kept_turned_under_a_preview = false);
 
 // Why the directory a launch's readings' timeline is written to does not resolve, as the words of a
 // refusal; nothing where it resolves and where the launch keeps none. The configurator resolves it once the

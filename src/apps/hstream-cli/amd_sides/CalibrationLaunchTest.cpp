@@ -3812,6 +3812,39 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         completes.in_its_own_graph = true;
         completes.why = "a completion";
         row(on_a_kept_graph(completes, true, true), "nothing", "a completion, which makes no mask, under the variable");
+        // A launch that turns the saved output in a kept graph, under an output (the fifth word): asked a
+        // prompt under a preview alone it is refused in a sentence of its own, which names why it turns once;
+        // with an archive on the line or in a managed run the kept graph's sentence answers; and a launch
+        // that is asked no prompt, or whose graph is made again, or that has no output, is told nothing.
+        const auto turned = [&](const amd::SeenCalibration& seen, bool archived_or_managed, bool kept) {
+          return amd::ViewEditOrPromptOnAKeptGraph(*launch, seen, archived_or_managed, kept, true).value_or("nothing");
+        };
+        amd::SeenCalibration turns = masked;
+        turns.turns = true;
+        turns.turn.turn = amd::turned::Turn::kDropsByRecord;
+        turns.turn.angle.configured = 1.5;
+        const std::string why_it_turns =
+            "the game's record of the rotation its rink mask was made for is none and the launch's stitched output is "
+            "rotated by 1.5";
+        const std::string turned_head =
+            "calibrating with a prompt on a launch that turns the saved output in a graph the application keeps, "
+            "under a preview: game would be calibrated in the launch's own graph (";
+        const std::string turned_tail = ") and asked its operator's answer there; no launch has played one";
+        row(turned(turns, false, true),
+            turned_head + "no saved rink mask; " + why_it_turns + turned_tail,
+            "a mask under its review on a turn in a kept graph under a preview: what it makes, and why it turns");
+        turns.why = why_it_turns;
+        row(turned(turns, false, true),
+            turned_head + why_it_turns + turned_tail,
+            "the same where the turn alone makes the mask: its reason once");
+        row(turned(turns, true, true),
+            "calibrating with a prompt" + outputs + "calibrated in the launch's own graph (" + why_it_turns +
+                ") and asked its operator's answer there, and the graph then goes on playing with its outputs",
+            "a turn under its review with an archive on a kept graph: the kept graph's sentence");
+        row(turned(turns, false, false), "nothing", "a turn under its review where the graph is made again");
+        row(on_a_kept_graph(turns, false, true), "nothing", "a turn under its review with no output on its graph");
+        setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "0", 1);
+        row(turned(turns, false, true), "nothing", "a turn in a kept graph under a preview that is asked no prompt");
         unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
       }
     }

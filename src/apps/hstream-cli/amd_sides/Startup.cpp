@@ -134,7 +134,8 @@
 //    and a launch that turns the saved output (item 16) among them, where the variable's value is an
 //    absolute path of a directory; any other value, and a launch that calibrates in a graph the
 //    application keeps, with an archive on the line or in a managed run (unit 30m; under a preview alone
-//    such a launch keeps the picture: that unit's second part), are refused by name, and a
+//    such a launch keeps the picture: that unit's second part), are refused by name, as is a launch that
+//    turns the saved output in a kept graph under a preview, which no launch has paused, and a
 //    benchmark's line, a player scan's and a materialization's with the variable are no line. The
 //    directory the readings' timeline is written to is
 //    asked on both lines. The record keeps whether the launch asks at its first picture (StartUpRecord.h),
@@ -234,7 +235,8 @@
 //    the graph that calibrates, both are played under a preview alone (unit 30m's second part: the stitched
 //    monitor, Program's preview), and with an archive on the line or in a managed run each stays refused by
 //    its own name (ViewEditOrPromptOnAKeptGraph): no launch has played either in a graph that goes on
-//    playing there.
+//    playing there. A prompt on a launch that turns the saved output in a kept graph stays refused under a
+//    preview too, in a sentence of its own: what that part plays calibrates at the rotation its game has.
 //    No solve is opened that a changed choice asks for on a line that does not make the calibration again by
 //    its own word: a matcher, a filter or a selection's method of the control points that is not the saved
 //    calibration's own, read as the configurator resolves them, and a count that is not the one the
@@ -417,7 +419,9 @@
 //    or a preview that page is refused by name: no launch has played the page behind a turn. The
 //    picture a paused run keeps for the layout's editor is kept on a launch that turns, Program's line
 //    that makes its mask again and the panorama's line that makes none: until corners are chosen on the
-//    turned output a pause keeps a description that says so, and no picture.
+//    turned output a pause keeps a description that says so, and no picture. Where the turn is made in a
+//    graph the application keeps, under an output, the variable is refused by name (unit 30m): with an
+//    archive or in a managed run as on any kept graph, and under a preview in a sentence of the turn's.
 //    A rotation that was authorized while the game played, and neither published nor taken back, is read
 //    as the configurator's settling reads the saved settings (SeeAuthorization). One nobody holds, its
 //    process gone, is settled by the configurator when it loads the game, which gives back the corners the
@@ -1679,9 +1683,11 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // Program's preview. With an archive on the line, alone or beside a preview, and under a preview in a
   // managed run each stays refused by its own name. (A managed run into the sink that discards has no output
   // on its graph and is asked nothing here, as before.)
+  // A launch that turns the saved output there is not among what that part plays: asked a prompt under an
+  // output, it is refused under a preview too, in a sentence of its own.
   const bool archived_or_managed = archives || stitched_job || (renders && manifest && *manifest);
-  if (const auto kept =
-          hm::application::amd::ViewEditOrPromptOnAKeptGraph(*resolved, *seen, archived_or_managed, keeps))
+  if (const auto kept = hm::application::amd::ViewEditOrPromptOnAKeptGraph(
+          *resolved, *seen, archived_or_managed, keeps, seen->turns && (archives || renders || stitched_job)))
     return *kept;
   // The panorama's own window, scaled (unit 31h), on a kept graph. Unit 31h's launches of the window play a
   // game that needs nothing made, and unit 30m's launches of a kept graph's monitor name no ratio. On a
@@ -1706,7 +1712,8 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // alignment again, behind which no launch has played a camera. Two are the kept graph's (unit 30m):
   // whether the launch calibrates in a graph the application keeps with an archive or a preview on it,
   // which the page is asked by, and whether it does with an archive on it or in a managed run, which the
-  // layout's variable is asked by.
+  // layout's variable is asked by. The variable is asked by the first of the two as well, together with
+  // the turn's under outputs: a turn in a kept graph under a preview keeps no picture either.
   // Two are the page's and the job's behind a calibration: whether the launch is a managed run's, in which
   // that page is refused, and whether the line holds the job's flag, by which a job with nobody to ask is.
   // The line is filled by name, member by member: all but one of its members are truth values, and a value

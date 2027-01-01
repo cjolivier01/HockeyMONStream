@@ -483,6 +483,22 @@ void TheVariable() {
           Text(amd::LayoutFrameNotKept(directory.string(), true)));
   Expect(!amd::LayoutFrameNotKept(std::nullopt, true), "no variable, on a kept graph with an archive");
   Expect(amd::LayoutFrameNotKept("frames", true) == no_path, "the value is asked first there too");
+  // A launch that turns the saved output in a graph the application keeps, under an output: the launches
+  // that play the variable on a turn turn where the mask is made in passes or none is made, and the launches
+  // that pause a kept graph solve or make a mask alone. Refused in a sentence of its own, which is reached
+  // under a preview alone: with an archive on the line or in a managed run the kept graph's is said first.
+  const std::string on_a_kept_turn = what +
+      " on a launch that turns the saved output in a graph the application keeps, under a preview: no launch "
+      "has paused such a graph";
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), false, true) == on_a_kept_turn,
+      "a directory, on a turn in a kept graph under a preview: " +
+          Text(amd::LayoutFrameNotKept(directory.string(), false, true)));
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), true, true) == on_a_kept_graph,
+      "a turn in a kept graph with an archive or in a managed run: the kept graph's sentence first");
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, false, true), "no variable, on a turn in a kept graph");
+  Expect(amd::LayoutFrameNotKept("frames", false, true) == no_path, "the value is asked first there as well");
   // As the variable is set.
   ClearEnvironment();
   Expect(!amd::ReadLayoutFrameVariable(), "not set");
@@ -1141,6 +1157,43 @@ void TheWholeQuestion() {
       "on a kept graph under Program's preview, the board off, the variable is kept: " +
           Text(Whole({kHidden}, shown_program)));
   Expect(!Whole({kShown}, calibrates), "a line that calibrates and is no kept graph under an output keeps it");
+  // A launch that turns the saved output in a kept graph, under an output: the line says it by the page's
+  // member and the turn's together. Under a preview alone the variable is refused in the turn's sentence,
+  // on either line; with an archive or in a managed run in the kept graph's. A turn under an output on a
+  // graph that is not kept, and a turn into the sink that discards, keep the variable, as unit 30d's third
+  // change leaves them. The board is off, or the line the panorama's: a board that would ask is the page's.
+  amd::ScoreboardLine kept_turn = calibrates, kept_turn_panorama = panorama;
+  kept_turn.kept_under_outputs = kept_turn.turns_under_outputs = kept_turn.turns = kept_turn.retires_corners = true;
+  kept_turn_panorama.calibrates = kept_turn_panorama.kept_under_outputs = kept_turn_panorama.turns_under_outputs =
+      kept_turn_panorama.turns = kept_turn_panorama.retires_corners = true;
+  const std::string on_a_kept_turn = frame +
+      " on a launch that turns the saved output in a graph the application keeps, under a preview: no launch has "
+      "paused such a graph";
+  said = Whole({kHidden}, kept_turn);
+  Expect(said == on_a_kept_turn, "on a turn in a kept graph under Program's preview, the board off: " + Text(said));
+  said = Whole({kShown}, kept_turn_panorama);
+  Expect(said == on_a_kept_turn, "on a turn in a kept graph under the stitched monitor: " + Text(said));
+  amd::ScoreboardLine kept_turn_archived = kept_turn;
+  kept_turn_archived.kept_archived_or_managed = true;
+  said = Whole({kHidden}, kept_turn_archived);
+  Expect(
+      said ==
+          frame +
+              " on a launch that calibrates in a graph the application keeps, with an archive on it or in a "
+              "managed run: no launch has paused such a graph",
+      "on a turn in a kept graph with an archive, the kept graph's sentence: " + Text(said));
+  amd::ScoreboardLine turn_made_again = calibrates, turn_discarded = calibrates;
+  turn_made_again.turns_under_outputs = turn_made_again.turns = turn_made_again.retires_corners = true;
+  turn_discarded.turns = turn_discarded.retires_corners = true;
+  Expect(
+      !Whole({kHidden}, turn_made_again),
+      "a turn under an output on a graph that is not kept keeps the variable: " +
+          Text(Whole({kHidden}, turn_made_again)));
+  Expect(
+      !Whole({kHidden}, turn_discarded),
+      "a turn into the sink that discards keeps the variable: " + Text(Whole({kHidden}, turn_discarded)));
+  ClearEnvironment();
+  Expect(!Whole({kHidden}, kept_turn), "a turn in a kept graph under a preview, without the variable");
   Set(kVariable, "frames");
   for (const amd::ScoreboardLine& line : {plays, panorama, calibrates}) {
     said = Whole({kShown}, line);

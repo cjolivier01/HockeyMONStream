@@ -1116,7 +1116,10 @@ absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch);
 // (ScoreboardLine::kept_archived_or_managed), a view framed again and a calibration that is asked a prompt
 // (ViewEditOrPromptOnAKeptGraph, below); and the panorama's own window, scaled (ScaledWindowOnAKeptGraph,
 // below). Under a preview alone, which is the stitched monitor on the panorama's line and Program's preview on
-// Program's, the second part of unit 30m plays the three. This says which graph they are asked of.
+// Program's, the second part of unit 30m plays the three, of a launch that does not turn the saved output:
+// on one that turns, the layout's variable and a prompt stay refused under a preview too, each in a
+// sentence of its own (LayoutFrameNotKept, ViewEditOrPromptOnAKeptGraph). This says which graph they are
+// asked of.
 //
 // The three facts are read as the application reads them (PipelineApp.cpp):
 //   - the pace: the line's `--render-realtime`, or `playback.realtime` of the launch's settings where it
@@ -1175,11 +1178,26 @@ std::optional<std::string> ScaledWindowOnAKeptGraph(const ProgramLaunch& launch,
 // the line has an archive (the stitched-only job's among them) or shows a preview in a managed run; `kept`
 // is what TheCalibrationKeepsItsGraph answers for the launch. The prompts are the environment's, as
 // PromptedCalibrationNotOpened reads them (PromptLaunch.h, PromptsOf of what the launch makes).
+//
+// A launch that turns the saved output (`seen.turns`, unit 30c) is not among what the second part of unit
+// 30m plays under a preview: its launches calibrate at the rotation their game has, a new game's at nought.
+// `turned_under_outputs`: the start-up sees the launch turn, and the launch writes an archive or shows a
+// preview. Where that launch is asked a prompt in a kept graph, and the two sentences above do not answer
+// (so under a preview alone), it is refused in a sentence of its own:
+//   "calibrating with a prompt on a launch that turns the saved output in a graph the application keeps,
+//    under a preview: GAME would be calibrated in the launch's own graph (WHY) and asked its operator's
+//    answer there; no launch has played one"
+// WHY is what the start-up saw the launch make and, where that is not the turn itself, why it turns. Such a
+// launch is a forced line at another rotation than the game's record, the first calibration of a game at
+// any rotation but nought, and a turn's mask of the first frame under the ice mask's review. A view framed
+// again on a launch that turns is refused before this is asked (CalibrationOfALaterPart). Into the sink
+// that discards, and where the graph is made again, a turn under a prompt goes on as before.
 std::optional<std::string> ViewEditOrPromptOnAKeptGraph(
     const ProgramLaunch& launch,
     const SeenCalibration& seen,
     bool archived_or_managed,
-    bool kept);
+    bool kept,
+    bool turned_under_outputs = false);
 
 // Why a launch the start-up sees calibrate is not opened for a frame its calibration is made from, as the
 // words of a refusal; nothing where the frames are in the recording, and nothing where that cannot be known
