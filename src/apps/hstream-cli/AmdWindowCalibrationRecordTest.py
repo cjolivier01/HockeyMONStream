@@ -42,8 +42,12 @@ import tempfile
 import yaml
 
 import AmdWindowRecorder as recorder
-import WindowLine as window
-import WindowTables as tables
+
+# The list and the tables' reader stand in amd_sides, which the rule names among its imports: a run by hand,
+# with the rule's arguments and no more, finds them there too.
+sys.path.insert(0, str(Path(__file__).with_name("amd_sides")))
+import WindowLine as window  # noqa: E402
+import WindowTables as tables  # noqa: E402
 
 checked = 0
 failures = []
