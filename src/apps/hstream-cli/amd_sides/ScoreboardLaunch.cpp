@@ -2,6 +2,8 @@
 // docs/gpu-backend-one-application-plan.md, unit 30d.
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 
+#include "src/apps/hstream-cli/amd_sides/ScoreboardCameraLaunch.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
@@ -63,15 +65,10 @@ bool ValidPublicHost(const std::string& host) {
 // done with them what it does (a new alignment retires them).
 absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& configuration, bool game_holds_corners) {
   ScoreboardUse use;
-  // The board's own camera first: it supplies the picture and needs no corners, and nothing else is read
-  // of a launch that has it. A switch that does not read is the launcher's own readers' to refuse, below.
-  try {
-    const auto camera = get_node(configuration.values, "rink.scoreboard.camera");
-    use.camera = camera && (*camera)["enabled"].as<bool>();
-  } catch (const std::exception&) {
-  }
-  if (use.camera)
-    return use;
+  // The board's own camera supplies the picture and needs no corners (unit 31i). A switch that does not
+  // read is the launcher's own readers' to refuse, below, as is what else they refuse of a camera's launch:
+  // its crop, its size, a filter the AMD scoreboard does not have.
+  use.camera = HasScoreboardCamera(configuration);
   try {
     const auto unselected = hm::program::ProgramScoreboardUnselected(configuration);
     if (!unselected.ok())
@@ -96,6 +93,9 @@ absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& conf
     // and nobody is asked; none there, and the cropper asks.
     if (*board && (*board)->corners != hm::program::ScoreboardCorners::kSaved)
       use.unselected = !game_holds_corners;
+    // A camera's cropper never asks for corners.
+    if (use.camera)
+      use.unselected = false;
     return use;
   } catch (const std::exception& error) {
     // What the loader makes of a document it cannot read a key of.
@@ -351,10 +351,19 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     const auto use = UseOn(launch, line);
     if (!use.ok())
       return kLaunchers + std::string(use.status().message());
-    if (use->camera)
-      return std::string(
-          "what the one application does not play yet: a scoreboard from its own camera "
-          "(rink.scoreboard.camera.enabled)");
+    // The board's own camera (ScoreboardCameraLaunch.h, unit 31i): what would end its launch behind the
+    // claim, and what no launch has played. The camera's line is filled by name: three of its four members
+    // are truth values, and a value given by position can land in another member unseen.
+    if (use->camera) {
+      CameraLine camera;
+      camera.calibrates = line.calibrates;
+      camera.outputs = line.outputs;
+      camera.start_ns = line.start_ns;
+      camera.reframes = line.reframes;
+      camera.editor = hm::scoreboard::PausedLayoutFrame::Requested();
+      if (const auto refused = ScoreboardCameraNotOpened(launch, camera))
+        return *refused;
+    }
     const SelectorEnvironment environment = ReadSelectorEnvironment();
     const std::string game = launch.game.filename().string();
     // Corners the launch's own layer names, on a launch that makes its alignment or turns the saved output:

@@ -90,17 +90,21 @@
 // 7. Program of a saved game into a sink that discards goes on (unit 25): the same line without the stage's
 //    flag, under the same rules for its words and its environment, and only where the launch as the AMD
 //    launcher would resolve it, read here without writing anything (ProgramLaunch.h), asks of a
-//    recording what unit 31a plays (RecordingLaunch.h), passes the launcher's admission, has no scoreboard
-//    from its own camera, is sized by its settings as the launcher sizes it and names no setting of the
-//    calibration that its table does not open, as for the stitched playback. Each of those is refused by
-//    name. A launch of another rotation than the saved output's makes the rink mask again (item 16), and
-//    a rotation left authorized is read as that item says. What the start-up cannot see
+//    recording what unit 31a plays (RecordingLaunch.h), passes the launcher's admission, is sized by its
+//    settings as the launcher sizes it and names no setting of the calibration that its table does not
+//    open, as for the stitched playback. Each of those is refused by name. A launch of another rotation
+//    than the saved output's makes the rink mask again (item 16), and a rotation left authorized is read
+//    as that item says. What the start-up cannot see
 //    meets model preparation and the builders: what the application's own configurator makes of the
 //    options (a section that runs a model AMD prepares none for), and a game that changes before it is
 //    claimed.
 //    A scoreboard in use is played on every line Program has (unit 30d, ScoreboardLaunch.h): a board
 //    drawn at saved corners, one read with a layout, the generated graphic, and a board whose corners
-//    nobody has chosen, for which the shared cropper opens the selector at its first picture. Refused by
+//    nobody has chosen, for which the shared cropper opens the selector at its first picture; and a board
+//    from its own recorded camera (unit 31i, ScoreboardCameraLaunch.h), which the cropper decodes itself:
+//    refused by name are a live camera, a camera behind a calibration or a view framed again, which no
+//    launch has played, and a camera whose settings or recording would end the launch behind the claim.
+//    Refused by
 //    name is a launch that would end at that picture behind the claim: a layout in use with nobody to ask
 //    (`HM_NO_SCOREBOARD=1`, or a detached run, `HSTREAM_PROGRAM_BATCH=1`), in the cropper's sentence, and
 //    a bind host the selector turns down, in the selector's. With nobody to ask and no layout the cropper
@@ -443,9 +447,9 @@
 //    layout are played, and a job that reads a board keeps the readings' timeline, which its run publishes.
 //    Corners nobody has chosen are answered as on the line without the flag (unit 31j): a detached run
 //    asks nobody, prompts disabled save the zeros, either with a layout in use is refused before the claim,
-//    and with neither the selector's page opens at the job's first picture. A job plays no scoreboard's
-//    camera, which is refused by the job's name (JobsScoreboardNotPlayed). The window's two settings on a
-//    job's line are item 15's.
+//    and with neither the selector's page opens at the job's first picture. No launch has played a job
+//    with a scoreboard's camera (unit 31i plays the camera on a line that is no job's): it is refused by
+//    the job's name (JobsScoreboardNotPlayed). The window's two settings on a job's line are item 15's.
 //    Every other refusal of a job is its line's own without the flag.
 //    The stitched-only job goes on too: the panorama's line into the stitched archive alone, in a managed
 //    run. The launcher's parser takes no archive on that line, so its reading is made of the line without
@@ -614,6 +618,7 @@
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ScoreboardCameraLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/SettingsBesideAPreview.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
@@ -1645,14 +1650,22 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // 30c), is asked without the corners the game has saved: the configurator retires them with the output
   // they were chosen on, and Program then asks for them at its first picture; behind a view framed again
   // that Program is not played yet, and was refused above. A player scan's graph (unit 31f) has no cropper
-  // either: it draws no board and asks for no corners, and is asked as the panorama's line is.
-  const hm::application::amd::ScoreboardLine board{
-      launch.calibration_only || scans,
-      seen->Calibrates(),
-      seen->solves || seen->reframes || seen->turns,
-      (archives || stitched_job) && !renders,
-      seen->turns && (archives || renders || stitched_job),
-      seen->turns};
+  // either: it draws no board and asks for no corners, and is asked as the panorama's line is. The last three
+  // members are the board's own camera's (unit 31i, ScoreboardCameraLaunch.h): whether the launch writes an
+  // archive or shows a preview, where the line says it plays from, and whether the launch frames a saved
+  // alignment again, behind which no launch has played a camera.
+  // The line is filled by name, member by member: all but one of its members are truth values, and a value
+  // given by position can land in another member unseen.
+  hm::application::amd::ScoreboardLine board;
+  board.calibration_only = launch.calibration_only || scans;
+  board.calibrates = seen->Calibrates();
+  board.retires_corners = seen->solves || seen->reframes || seen->turns;
+  board.archives_alone = (archives || stitched_job) && !renders;
+  board.turns_under_outputs = seen->turns && (archives || renders || stitched_job);
+  board.turns = seen->turns;
+  board.outputs = archives || renders || stitched_job;
+  board.start_ns = launch.start;
+  board.reframes = seen->reframes;
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the
@@ -1771,6 +1784,10 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // The launch goes on. Whether it asks for its scoreboard's corners at its first picture is kept for the
   // selection's watch (SelectionWatch.h).
   record.asks_at_first_picture = hm::application::amd::AsksAtTheFirstPicture(*resolved, board);
+  // And whether its scoreboard is the board's own camera, for the sources' side's count at the cropper
+  // (unit 31i, CropperPairs.h). The panorama's line and a scan's have no cropper and decode no camera.
+  record.scoreboard_camera =
+      !board.calibration_only && hm::application::amd::HasScoreboardCamera(resolved->configuration);
   return std::string();
 }
 

@@ -30,6 +30,7 @@
 #include <utility>
 #include <vector>
 
+#include <gst-nvevent.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
@@ -7067,13 +7068,17 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       fs::remove(manifest);
       unsetenv("HSTREAM_JOB_MANIFEST");
     }
-    // A scoreboard in use: this game's four corners at nought are none. The board's own camera is refused
-    // on every line of Program's; saved corners at which the board is drawn are played (unit 30d).
-    const std::string not_yet = "what the one application does not play yet: ";
+    // A scoreboard in use: this game's four corners at nought are none. The camera's switch alone is no
+    // camera to the launcher's resolver, which draws from the camera's own crop: refused in the launcher's
+    // words (unit 31i; a camera with its crop and a recording is ScoreboardCameraLaunchTest's). Saved
+    // corners at which the board is drawn are played (unit 30d).
+    const std::string no_crop =
+        "a Program launch the AMD launcher refuses: AMD scoreboard requires a saved polygon; select it before "
+        "playback";
     refused_for(
         program_with("--options=rink.scoreboard.camera.enabled=true"),
-        not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
-        "Program with the scoreboard's own camera");
+        no_crop,
+        "Program with the scoreboard camera's switch alone");
     WriteGame(
         game,
         std::string(kCompleteSettings) +
@@ -7411,10 +7416,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     masked("");
     std::vector<std::string> filmed = archived;
     filmed.push_back("--options=rink.scoreboard.camera.enabled=true");
-    refused_for(
-        filmed,
-        not_yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)",
-        "an archive's line with the scoreboard's own camera");
+    refused_for(filmed, no_crop, "an archive's line with the scoreboard camera's switch alone");
     WriteGame(game, kCompleteSettings);
   }
   // Program into its archives (unit 26): the Program archive, the 4K copy, the mobile copy and the stitched
@@ -10971,6 +10973,33 @@ void TheViewFramedAgain(const fs::path& games) {
     unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
     fs::remove_all(frames);
   }
+  // The board's own camera behind a view edit (unit 31i, ScoreboardCameraLaunch.h): no launch has played it,
+  // and it is refused by name in the view edit's own sentence, which is said ahead of the calibration's. The
+  // camera is the game's own: a line that calibrates may not name one by its overlay. The row
+  // also holds the seventh value of the start-up's line of a scoreboard on its way to the camera's question.
+  {
+    WriteFramedGame(game);
+    const fs::path settings = game / "_hockeymon" / "config.yaml";
+    std::stringstream text;
+    text << std::ifstream(settings).rdbuf();
+    std::string saved = text.str();
+    const std::string zeros = "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n";
+    const auto at = saved.find(zeros);
+    Expect(at != std::string::npos, "the framed game's settings hold the board's line");
+    if (at != std::string::npos) {
+      saved.replace(
+          at,
+          zeros.size(),
+          "  scoreboard: {camera: {enabled: true, files: [/nowhere/board.mp4], source_dimensions: [256, 128], "
+          "polygon: [[10, 10], [200, 10], [200, 100], [10, 100]]}}\n");
+      std::ofstream(settings) << saved;
+      const std::string filmed =
+          "a scoreboard from its own camera behind a view framed again (rink.scoreboard.camera.enabled): no launch "
+          "of the one application has played a scoreboard's camera behind a view edit";
+      refused_for(with(program, {narrower}), filmed, "a view edit of a game whose scoreboard is its own camera");
+    }
+    WriteFramedGame(game);
+  }
   {
     WriteFramedGame(game, "pipeline:\n  ds-playtracker:\n    private-properties: {rink-camera-enable: 1}\n");
     std::ofstream(game / "_hockeymon" / "rink-map.yaml") << "a map\n";
@@ -11394,6 +11423,452 @@ void TheSelectionsWatchAtTheSources(const fs::path& games, const Chapters& chapt
     const auto context = made(why, true);
     taken(why);
     released(context, why);
+  }
+  WriteMaskedGame(game);
+}
+
+// The count at the cropper of a launch whose scoreboard is the board's own camera (unit 31i,
+// CropperPairs.h), as the sources' side makes it: in such a launch alone, from the first event of the
+// pipeline's first source on, and kept across a seek. The application's stop cancels that camera, and a
+// cropper whose camera is cancelled ends its own stream and consumes the pairs that reach it: the source's
+// count of the pairs that are out has them from the cropper's end on, so that a source that is finished
+// ends in order behind the pairs it took, before a first pair too. The cropper here is a stand-in with the
+// two pads, which takes every pair and hands on what the row says.
+void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) {
+  namespace run = hm::application::amd::run;
+  const fs::path game = games / "saved";
+  const std::vector<std::string> program{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+  Application application;
+  const auto preview = application.MakePreview();
+  // The start-up's record of a launch of the saved game, with these lines of its scoreboard.
+  const auto started = [&](const std::string& board, const std::string& why) {
+    WriteGame(
+        game,
+        std::string(kCompleteSettings) +
+            "    rink_mask_status: complete\n"
+            "rink:\n" +
+            std::string(kMaskFrame) + board);
+    std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+    std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+        << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+           "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+           "max-canvas-dimension-applied=0\n";
+    std::optional<int> finished = 1;
+    const std::string said = Says(why, [&] { finished = Start(program); });
+    Expect(!finished, why + ": the launch goes on: " + said);
+  };
+  // A pipeline's sources made through the seam, with a stand-in at the context's cropper.
+  struct Watched {
+    std::shared_ptr<HmApp> context;
+    GstElement* cropper = nullptr;
+    GstPad* in = nullptr;
+    GstPad* out = nullptr;
+    // What takes what the stand-in hands on, and what reached it, in its order: "picture", a camera's end as
+    // "end-N", the plain end as "end".
+    GstPad* collector = nullptr;
+    std::shared_ptr<std::string> left = std::make_shared<std::string>();
+    int probes() const {
+      return GST_PAD(in)->num_probes + GST_PAD(out)->num_probes;
+    }
+  };
+  const auto made = [&](const std::string& why) {
+    Watched watched;
+    watched.context = Context(games, "counted", chapters);
+    application.stage_contexts[0] = {watched.context};
+    watched.context->config.hmplaycropper_config.enable = TRUE;
+    watched.cropper = gst_bin_new("stand-in-cropper");
+    gst_object_ref_sink(watched.cropper);
+    watched.in = gst_pad_new("sink", GST_PAD_SINK);
+    watched.out = gst_pad_new("src", GST_PAD_SRC);
+    gst_pad_set_chain_function(
+        watched.in, +[](GstPad*, GstObject*, GstBuffer* buffer) {
+          gst_buffer_unref(buffer);
+          return GST_FLOW_OK;
+        });
+    gst_pad_set_active(watched.in, TRUE);
+    gst_pad_set_active(watched.out, TRUE);
+    gst_element_add_pad(watched.cropper, watched.in);
+    gst_element_add_pad(watched.cropper, watched.out);
+    watched.collector = GST_PAD(gst_object_ref_sink(gst_pad_new("collector", GST_PAD_SINK)));
+    gst_pad_set_element_private(watched.collector, watched.left.get());
+    gst_pad_set_chain_function(
+        watched.collector, +[](GstPad* pad, GstObject*, GstBuffer* buffer) {
+          auto* left = static_cast<std::string*>(gst_pad_get_element_private(pad));
+          *left += (left->empty() ? "" : " ") + std::string("picture");
+          gst_buffer_unref(buffer);
+          return GST_FLOW_OK;
+        });
+    gst_pad_set_event_function(
+        watched.collector, +[](GstPad* pad, GstObject*, GstEvent* event) -> gboolean {
+          auto* left = static_cast<std::string*>(gst_pad_get_element_private(pad));
+          if (GST_EVENT_TYPE(event) == GST_EVENT_EOS) {
+            *left += (left->empty() ? "" : " ") + std::string("end");
+          } else if (static_cast<guint>(GST_EVENT_TYPE(event)) == static_cast<guint>(GST_NVEVENT_STREAM_EOS)) {
+            guint camera = 0;
+            gst_nvevent_parse_stream_eos(event, &camera);
+            *left += (left->empty() ? "" : " ") + ("end-" + std::to_string(camera));
+          }
+          gst_event_unref(event);
+          return TRUE;
+        });
+    gst_pad_set_active(watched.collector, TRUE);
+    gst_pad_link(watched.out, watched.collector);
+    watched.context->pipeline.common_elements.hmplaycropper_bin.playcropper = watched.cropper;
+    SilentButForTheMux(why, [&] {
+      Expect(
+          create_multi_source_bin(
+              2, watched.context->config.multi_source_config, &watched.context->pipeline.multi_src_bin),
+          why + ": the sources are made");
+    });
+    return watched;
+  };
+  // The sources go; the stand-in stays until `gone`, so that a row can look at its pads behind the release.
+  const auto released = [&](Watched& watched, const std::string& why) {
+    Silent(why + ": the sources go", [&] {
+      release_uri_playlist_generation_state(&watched.context->pipeline.multi_src_bin);
+    });
+    watched.context->pipeline.common_elements.hmplaycropper_bin.playcropper = nullptr;
+    application.stage_contexts[0].clear();
+  };
+  const auto gone = [](Watched& watched) {
+    gst_pad_set_active(watched.collector, FALSE);
+    gst_object_unref(watched.cropper);
+    gst_object_unref(watched.collector);
+    watched.cropper = nullptr;
+    watched.in = watched.out = watched.collector = nullptr;
+  };
+  // The source's first event down its pad, as its own thread sends one: what is watched is watched from it.
+  const auto first_event = [](GstElement* source) {
+    GstPad* pad = gst_element_get_static_pad(source, "src");
+    if (!pad)
+      return false;
+    gst_pad_set_active(pad, TRUE);
+    gst_pad_push_event(pad, gst_event_new_stream_start("stand-in"));
+    gst_pad_set_active(pad, FALSE);
+    gst_object_unref(pad);
+    return true;
+  };
+  // What the stand-in does: takes a pair, hands a picture on, ends its own stream, takes a seek's flush.
+  const auto begin = [](const Watched& watched) {
+    gst_pad_send_event(watched.in, gst_event_new_stream_start("stand-in-pairs"));
+    GstSegment segment;
+    gst_segment_init(&segment, GST_FORMAT_TIME);
+    gst_pad_send_event(watched.in, gst_event_new_segment(&segment));
+    gst_pad_push_event(watched.out, gst_event_new_stream_start("stand-in-pictures"));
+    gst_pad_push_event(watched.out, gst_event_new_segment(&segment));
+  };
+  const auto take = [](const Watched& watched) { return gst_pad_chain(watched.in, gst_buffer_new()); };
+  const auto hand_on = [](const Watched& watched) { gst_pad_push(watched.out, gst_buffer_new()); };
+  const auto end_itself = [](const Watched& watched) { gst_pad_push_event(watched.out, gst_event_new_eos()); };
+  const auto flush = [&](const Watched& watched) {
+    gst_pad_send_event(watched.in, gst_event_new_flush_start());
+    gst_pad_send_event(watched.in, gst_event_new_flush_stop(TRUE));
+    gst_pad_push_event(watched.out, gst_event_new_flush_start());
+    gst_pad_push_event(watched.out, gst_event_new_flush_stop(TRUE));
+    begin(watched);
+  };
+  const auto pairs_out = [](const Watched& watched) -> uint64_t {
+    GstElement* source = hm::sources::Element(&watched.context->pipeline.multi_src_bin);
+    const auto* settings = source ? VaStereoSourceElement::Settings(source) : nullptr;
+    return settings && settings->pairs_out ? settings->pairs_out() : G_MAXUINT64;
+  };
+
+  // A LAUNCH WITHOUT THE CAMERA: a board at saved corners. Its cropper is given no probe, before the source's
+  // first event and behind it, and what that cropper consumes is not counted: the source's count is master's.
+  started(
+      "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n",
+      "Program of a game whose board is drawn at saved corners");
+  Expect(!hm::application::amd::StartUpKept().scoreboard_camera, "the start-up's record says no camera");
+  {
+    const std::string why = "a launch without the camera, its sources made with a cropper";
+    Watched watched = made(why);
+    GstElement* source = hm::sources::Element(&watched.context->pipeline.multi_src_bin);
+    Expect(watched.probes() == 0, why + ": no probe at the cropper before the source's first event");
+    Expect(source && first_event(source), why + ": the source's first event");
+    Expect(watched.probes() == 0, why + ": and none behind it");
+    begin(watched);
+    const uint64_t before = pairs_out(watched);
+    take(watched);
+    take(watched);
+    end_itself(watched);
+    take(watched);
+    Expect(
+        pairs_out(watched) == before,
+        why + ": pairs its cropper consumed are not counted: " + std::to_string(pairs_out(watched) - before));
+    Expect(*watched.left == "end", why + ": and its cropper's own end goes on alone, nothing sent: " + *watched.left);
+    released(watched, why);
+    gone(watched);
+  }
+
+  // A LAUNCH WHOSE SCOREBOARD IS THE CAMERA: a recorded camera with its crop over one of the test's recordings.
+  started(
+      "  scoreboard: {camera: {enabled: true, files: [\"" + chapters.right.string() +
+          "\"], source_dimensions: [256, 128], polygon: [[10, 10], [200, 10], [200, 100], [10, 100]]}}\n",
+      "Program of a game whose scoreboard is its own camera");
+  Expect(hm::application::amd::StartUpKept().scoreboard_camera, "the start-up's record says the camera");
+  // THE LINE'S OWN VALUES of a camera's launch reach the camera's question through the start-up's line of a
+  // scoreboard, which is filled by name: whether the launch writes an archive or shows a preview, where the
+  // line says it plays from, and whether it frames a saved alignment again. The camera's own line is filled
+  // from them by name.
+  {
+    const auto with = [&](std::vector<std::string> line, const std::vector<std::string>& more) {
+      line.insert(line.end(), more.begin(), more.end());
+      return line;
+    };
+    const auto asked = [&](const std::vector<std::string>& line, const std::string& why) {
+      std::optional<int> finished = 1;
+      const std::string said = Says(why, [&] { finished = Start(line); });
+      return std::pair<std::optional<int>, std::string>(finished, said);
+    };
+    const std::vector<std::string> archived{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"};
+    // The recording is sixteen pictures at fifty a second: a line that starts a second in starts past its end.
+    {
+      const std::string why = "a camera's launch from a second in, past the camera's recording";
+      const auto [finished, said] = asked(with(program, {"--start-time=1"}), why);
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(
+          said.find("a launch that would end at its first picture: the scoreboard camera's recording is ") !=
+                  std::string::npos &&
+              said.find(
+                  ", and the launch starts 1.000 s into it (No scoreboard frame covers the requested output "
+                  "time)") != std::string::npos,
+          why + ": " + said);
+    }
+    // A rink mask of another time is made in passes, which discard: no launch has played a camera behind a
+    // calibration, and it is refused by name, into the sink that discards in one sentence and under an archive
+    // in another; the same archive of the game as it is saved, which calibrates nothing, is opened.
+    const std::string timed = "--options=stitching.rink_mask_frame_time=-2";
+    {
+      const std::string why = "a camera behind a calibration, into the sink that discards";
+      const auto [finished, said] = asked(with(program, {timed}), why);
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(
+          said ==
+              Refusal(
+                  "hm::application::StartUp",
+                  "a scoreboard from its own camera behind a calibration (rink.scoreboard.camera.enabled): no launch "
+                  "of the one application has played a scoreboard's camera behind a calibration"),
+          why + ": " + said);
+    }
+    {
+      const std::string why = "a camera behind a calibration, into an archive";
+      const auto [finished, said] = asked(with(archived, {timed}), why);
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(
+          said ==
+              Refusal(
+                  "hm::application::StartUp",
+                  "a scoreboard from its own camera behind a calibration, with an archive or a preview on the launch "
+                  "(rink.scoreboard.camera.enabled)"),
+          why + ": " + said);
+    }
+    {
+      const std::string why = "a camera into an archive, of a game that calibrates nothing";
+      const auto [finished, said] = asked(archived, why);
+      Expect(!finished, why + ": the launch goes on: " + said);
+    }
+    // The panorama's line has no cropper and decodes no camera: a launch of it that calibrates a game whose
+    // settings hold a camera is not asked the camera's question, and goes on. By this row; no launch on a
+    // device.
+    {
+      const std::string why = "the panorama's line with its ice mask of another time, of a game with a camera";
+      const auto [finished, said] = asked(
+          {"p",
+           "-g",
+           "saved",
+           "--enable-sources=URI-MULTIPLE",
+           "--enable-sinks=FAKE",
+           "--stitching-calibration-only",
+           "--stitching-calibration-with-ice-mask",
+           timed},
+          why);
+      Expect(!finished, why + ": the launch goes on: " + said);
+    }
+    // THE BOARD'S PLAN, which the cropper makes at its first picture, is asked before the claim with the
+    // library's own function: a board so narrow that its aspect-adjusted height falls under two pixels is
+    // refused in the library's sentence. The launcher's resolver, which checks the two sizes alone, takes it.
+    {
+      const std::string why = "a camera's board four pixels wide";
+      const auto [finished, said] = asked(with(program, {"--options=rink.scoreboard.projected_width=4"}), why);
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(
+          said ==
+              Refusal(
+                  "hm::application::StartUp",
+                  "a launch that would end at its first picture: the scoreboard camera's board cannot be placed in "
+                  "Program's picture (Scoreboard aspect-adjusted height exceeds output)"),
+          why + ": " + said);
+    }
+    // WHAT ASKS THE CAMERA of a recording that has ended before the start. The camera's offset puts the game's
+    // beginning five seconds into a recording of a third of a second. A board that is drawn asks, and the run
+    // would end at its first picture. A hidden board with no layout asks nothing: its launch goes on. Under
+    // the variable of the layout's editor the editor asks for that board too, and the launch is refused in
+    // the editor's own sentence: the variable reaches the camera's question by name.
+    {
+      const std::string late = "--options=rink.scoreboard.camera.start_offset=00:00:05.0000";
+      const std::string hidden = "--options=pipeline.hmplaycropper.show-scoreboard=0";
+      {
+        const std::string why = "a camera's drawn board whose recording has ended";
+        const auto [finished, said] = asked(with(program, {late}), why);
+        Expect(finished && *finished == 78, why + ": refused with 78");
+        Expect(
+            said.find("a launch that would end at its first picture: the scoreboard camera's recording is ") !=
+                    std::string::npos &&
+                said.find(", and the launch starts 5.000 s into it (No scoreboard frame covers") != std::string::npos,
+            why + ": " + said);
+      }
+      {
+        const std::string why = "a camera's hidden board whose recording has ended, with no variable";
+        const auto [finished, said] = asked(with(program, {late, hidden}), why);
+        Expect(!finished, why + ": nothing asks the camera, and the launch goes on: " + said);
+      }
+      const fs::path frames = games.parent_path() / "camera-layout-frames";
+      fs::create_directories(frames);
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      {
+        const std::string why = "a camera's hidden board whose recording has ended, under the editor's variable";
+        const auto [finished, said] = asked(with(program, {late, hidden}), why);
+        Expect(finished && *finished == 78, why + ": refused with 78");
+        Expect(
+            said.find(
+                "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) "
+                "from a scoreboard camera whose recording has ended: the scoreboard camera's recording is ") !=
+                    std::string::npos &&
+                said.find(", and the launch starts 5.000 s into it; the board is neither drawn nor read") !=
+                    std::string::npos,
+            why + ": " + said);
+      }
+      {
+        const std::string why = "a camera's hidden board whose recording covers the start, under the editor's variable";
+        const auto [finished, said] = asked(with(program, {hidden}), why);
+        Expect(!finished, why + ": the launch goes on: " + said);
+      }
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+    }
+    // The launches above leave the start-up's record as the first one made it: the game is opened again.
+    std::optional<int> finished = 1;
+    const std::string said = Says("the camera's launch once more", [&] { finished = Start(program); });
+    Expect(!finished, "the camera's launch once more: the launch goes on: " + said);
+    Expect(hm::application::amd::StartUpKept().scoreboard_camera, "the start-up's record says the camera again");
+  }
+  {
+    const std::string why = "a camera's launch, its sources made with a cropper";
+    Watched watched = made(why);
+    NvDsSrcParentBin& bin = watched.context->pipeline.multi_src_bin;
+    GstElement* source = hm::sources::Element(&bin);
+    Expect(watched.probes() == 0, why + ": no probe at the cropper before the source's first event");
+    begin(watched);
+    const uint64_t before = pairs_out(watched);
+    // Before the source's first event nothing watches the cropper: what it takes is not counted.
+    take(watched);
+    end_itself(watched);
+    Expect(pairs_out(watched) == before, why + ": before the source's first event the cropper is not watched");
+    Expect(*watched.left == "end", why + ": and nothing is sent for its end: " + *watched.left);
+    flush(watched);
+    watched.left->clear();
+    Expect(source && first_event(source), why + ": the source's first event");
+    Expect(
+        watched.probes() == 2, why + ": one probe at each of the cropper's pads: " + std::to_string(watched.probes()));
+    Expect(source && first_event(source) && watched.probes() == 2, why + ": a second event adds none");
+    // The run plays: every pair the cropper takes it hands on, and the count adds nothing to the pictures.
+    for (int pair = 0; pair < 3; ++pair) {
+      take(watched);
+      hand_on(watched);
+    }
+    Expect(pairs_out(watched) == before, why + ": a cropper that hands on every pair adds nothing");
+    // A STOP WHILE THE CROPPER HOLDS PAIRS. Two pairs are inside when the camera is cancelled: the cropper
+    // takes the first for its stream's end, sends the end on and hands on neither; a third reaches it behind
+    // the end. The three count as out, each from the moment it will not come.
+    take(watched);
+    take(watched);
+    Expect(pairs_out(watched) == before, why + ": two pairs inside a cropper that has not ended are not out");
+    end_itself(watched);
+    Expect(
+        pairs_out(watched) == before + 2,
+        why +
+            ": behind its own end the two pairs it holds count as out: " + std::to_string(pairs_out(watched) - before));
+    // That end is a plain one, which the batch demux behind a cropper drops: each camera's end is sent to the
+    // cropper's peer ahead of it, behind the last picture, once a camera of the bin's.
+    Expect(
+        *watched.left == "picture picture picture end-0 end-1 end",
+        why + ": the three pictures, each camera's end, the plain end: " + *watched.left);
+    take(watched);
+    Expect(
+        pairs_out(watched) == before + 3,
+        why + ": and a pair it takes behind its end: " + std::to_string(pairs_out(watched) - before));
+    // The application's stop at the sources' seam is master's: the source is finished. This one never started.
+    Silent(why + ": the stop", [&] { stop_uri_playlist_sources_gracefully(&bin); });
+    Expect(pairs_out(watched) == before + 3, why + ": the stop's function changes no count");
+
+    // A SEEK replaces the source and keeps the pipeline, its cropper and the count; the flush begins the
+    // count anew, as the run's pictures begin anew with the seek's source.
+    if (source) {
+      GstElement* pipeline = gst_pipeline_new(nullptr);
+      Expect(gst_bin_add(GST_BIN(pipeline), source), why + ": a pipeline takes the element");
+      Silent(why + ": a seek's removal", [&] {
+        Expect(hm::sources::SeekRemove(&bin, pipeline), "the source is taken out");
+      });
+      Expect(watched.probes() == 2, why + ": the probes stay while a seek has taken the source out");
+      flush(watched);
+      SilentButForTheMux(why + ": a seek's creation", [&] {
+        Expect(
+            hm::sources::SeekCreate(&bin, pipeline, 2, watched.context->config.multi_source_config),
+            "a new source is made");
+      });
+      Expect(watched.probes() == 2, why + ": a seek's source finds the cropper watched, and adds no probe");
+      GstElement* sought = hm::sources::Element(&bin);
+      Expect(sought && first_event(sought) && watched.probes() == 2, why + ": nor does its first event");
+      const uint64_t behind = pairs_out(watched);
+      Expect(
+          behind == run::PicturesOut(),
+          why + ": behind the flush the count is the pictures alone: " + std::to_string(behind));
+      // A STOP BEFORE A FIRST PAIR of the seek's source: a finished source hands its first pair on, the
+      // cancelled cropper takes it for its end, and that one pair counts as out: the source's count closes
+      // and its end is queued, where an interrupted source would have none.
+      watched.left->clear();
+      take(watched);
+      end_itself(watched);
+      Expect(
+          *watched.left == "end-0 end-1 end",
+          why + ": behind the flush the cropper's own end has its cameras' ends again: " + *watched.left);
+      Expect(
+          pairs_out(watched) == behind + 1,
+          why + ": a first pair that met a cancelled camera counts as out: " +
+              std::to_string(pairs_out(watched) - behind));
+      if (sought)
+        gst_bin_remove(GST_BIN(pipeline), sought);
+      gst_object_unref(pipeline);
+    }
+    released(watched, why);
+    Expect(watched.probes() == 0, why + ": the release ends the count, and its probes go");
+    gone(watched);
+  }
+  {
+    // A graph of the same launch that has no cropper, a pass of a calibration: nothing to count.
+    const std::string why = "a camera's launch, its sources made without a cropper";
+    const auto context = Context(games, "counted", chapters);
+    application.stage_contexts[0] = {context};
+    context->config.hmplaycropper_config.enable = FALSE;
+    GstElement* cropper = gst_bin_new("stand-in-cropper");
+    gst_object_ref_sink(cropper);
+    GstPad* in = gst_pad_new("sink", GST_PAD_SINK);
+    GstPad* out = gst_pad_new("src", GST_PAD_SRC);
+    gst_element_add_pad(cropper, in);
+    gst_element_add_pad(cropper, out);
+    context->pipeline.common_elements.hmplaycropper_bin.playcropper = cropper;
+    SilentButForTheMux(why, [&] {
+      Expect(
+          create_multi_source_bin(2, context->config.multi_source_config, &context->pipeline.multi_src_bin),
+          why + ": the sources are made");
+    });
+    GstElement* source = hm::sources::Element(&context->pipeline.multi_src_bin);
+    Expect(source && first_event(source), why + ": the source's first event");
+    Expect(GST_PAD(in)->num_probes + GST_PAD(out)->num_probes == 0, why + ": no probe at an element it does not use");
+    Silent(why + ": the sources go", [&] { release_uri_playlist_generation_state(&context->pipeline.multi_src_bin); });
+    context->pipeline.common_elements.hmplaycropper_bin.playcropper = nullptr;
+    gst_object_unref(cropper);
+    application.stage_contexts[0].clear();
   }
   WriteMaskedGame(game);
 }
@@ -12225,12 +12700,12 @@ void TheExportedJob(const fs::path& games) {
   }
   opened(bare, "the job of the game that plays, once more");
   // A job's scoreboard. A board that is drawn at saved corners is played by a job as by every line into
-  // archives (unit 26), and so is one that is read with a layout, whose run keeps the readings' timeline. A
-  // job plays no scoreboard's camera, which is refused by the job's name (JobsScoreboardNotPlayed), ahead of
-  // the camera's own refusal of the line without the flag. Corners nobody has chosen are the line's own
-  // question (unit 31j; ScoreboardLaunch.h, unit 30d): the job is answered as the same line without the
-  // flag, by the environment it runs in. The panorama's line draws and reads no board, and the
-  // stitched-only job is asked for none.
+  // archives (unit 26), and so is one that is read with a layout, whose run keeps the readings' timeline. No
+  // launch has played a job with a scoreboard's camera, which is refused by the job's name
+  // (JobsScoreboardNotPlayed), ahead of the camera's own question (unit 31i) of the line without the flag.
+  // Corners nobody has chosen are the line's own question (unit 31j; ScoreboardLaunch.h, unit 30d): the job
+  // is answered as the same line without the flag, by the environment it runs in. The panorama's line draws
+  // and reads no board, and the stitched-only job is asked for none.
   {
     const auto with_board = [&](const std::string& scoreboard) {
       WriteGame(
@@ -12253,18 +12728,38 @@ void TheExportedJob(const fs::path& games) {
     opened(read, "a job of a game whose scoreboard is read with a layout");
     opened(without_the_flag(read), "and the same line without the flag, the managed run it is read as");
     opened(stitched_only, "the stitched-only job of a game whose scoreboard is drawn: the panorama draws none");
-    std::vector<std::string> filmed = bare;
-    filmed.push_back("--options=rink.scoreboard.camera.enabled=true");
+    // The camera's switch alone is no camera to the launcher's resolver, which draws from the camera's own
+    // crop: the use does not read, the job's question says nothing, and the line's own refuses it in the
+    // launcher's words, with the flag and without (unit 31i).
+    const std::string no_crop =
+        "a Program launch the AMD launcher refuses: AMD scoreboard requires a saved polygon; select it before "
+        "playback";
+    std::vector<std::string> switched = bare;
+    switched.push_back("--options=rink.scoreboard.camera.enabled=true");
+    refused_for(switched, no_crop, "a job with the scoreboard camera's switch alone");
+    refused_for(without_the_flag(switched), no_crop, "and the same line without the flag");
+    // A camera with its crop and its source's size is a camera in use. The one application plays it on
+    // Program's line (unit 31i), and no launch has played a job with one: refused by the job's name, ahead of
+    // the camera's own question, which the same line without the flag is asked: this game has no recording
+    // for the camera, and the launcher's reader of it refuses that.
+    with_board(
+        "  scoreboard: {camera: {enabled: true, polygon: [[10, 10], [200, 10], [200, 100], [10, 100]], "
+        "source_dimensions: [1920, 1080]}}\n");
     refused_for(
-        filmed,
-        "an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled): the "
-        "one application plays no scoreboard's camera yet",
+        bare,
+        "an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled): no "
+        "launch has played a job with a scoreboard's camera",
         "a job with the scoreboard's own camera");
-    refused_for(
-        without_the_flag(filmed),
-        "what the one application does not play yet: a scoreboard from its own camera "
-        "(rink.scoreboard.camera.enabled)",
-        "and the same line without the flag, in its line's own words");
+    {
+      std::optional<int> finished;
+      const std::string said =
+          Says("the same line without the flag", [&] { finished = Start(without_the_flag(bare)); });
+      const std::string begins =
+          "The AMD application does not yet support a Program launch the AMD launcher refuses: ";
+      Expect(
+          finished && *finished == 78 && said.rfind(begins, 0) == 0,
+          "and the same line without the flag is asked the camera's own question: " + said);
+    }
     // No corners saved: the baseline draws the board, and the cropper asks for them at its first picture,
     // or does what its environment says. The exported script sets neither of the two variables: a job runs
     // with its caller's, and each answer is the one of the same line without the flag.
@@ -13684,6 +14179,8 @@ int main(int argc, char** argv) {
   TheScoreboardsOtherDoors(games);
   // The selection's watch as the sources' side tells it (unit 30d), behind the start-up's rows.
   TheSelectionsWatchAtTheSources(games, chapters);
+  // The count at a camera's cropper as the sources' side makes it (unit 31i), on the same records.
+  TheCountAtACamerasCropper(games, chapters);
   // The line's remaining forms (unit 31h), in the same environment.
   TheLinesRemainingForms(games);
   // The exported job's line (unit 31g), behind the lines it is read as.

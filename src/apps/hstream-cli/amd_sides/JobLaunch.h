@@ -323,7 +323,7 @@ struct ProgramLaunch;
 // reading of a launch's scoreboard (ScoreboardLaunch.h, ReadScoreboardUse); nothing for any other launch:
 //
 //   "an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled):
-//   the one application plays no scoreboard's camera yet".
+//   no launch has played a job with a scoreboard's camera".
 //
 // Nothing where that reading refuses the launch's settings: that is the line's own question's to say, in
 // the launcher's words.
