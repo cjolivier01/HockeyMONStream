@@ -30,11 +30,11 @@ START = "60"
 LAUNCHES = dict(turned_stitched=2, whole_stop=2)
 PENDING = dict(restart=[True, True], turned_stitched=[True, False], whole_stop=[True, False])
 MANAGED = dict(whole_play=[True], whole_archive=[True], whole_stop=[True, True], view_board=[True],
-               whole_off=[True], whole_off_archive=[True])
+               whole_off=[True], whole_off_archive=[True], view_corners=[True])
 # What a pending launch's four variables say, where that is not a calibration from its input with the
 # baseline's two numbers: a saved view edit is pending from the stage that frames, with the saved
 # calibration's own numbers.
-VARIABLES = dict(view_board=["1", "canvas", "1", "1500"])
+VARIABLES = dict(view_board=["1", "canvas", "1", "1500"], view_corners=["1", "canvas", "1", "1500"])
 # A saved request to frame an alignment again, as far as the cases and the stand-in read one the desktop
 # staged: the settings, and the calibration's files. The desktop's Save writes the Playback start its control
 # holds, the baseline's, and the board's corners as nobody's.
@@ -345,7 +345,7 @@ def main():
                 # Restart Stage forces in Stitching Calibration mode alone.
                 expect(all("--stitching-calibration-only" in args for args, _ in lines[at:] if
                            "--force-reconfigure" in args), "%s: a forced line is the panorama's" % case)
-        expect(len(module.CASES) == 15, "fifteen cases")
+        expect(len(module.CASES) == 16, "sixteen cases")
         # What a case found is each program's own where the table says so: both play the line at eight bits
         # by the box, the application at eight bits and the launcher at ten.
         for role, said in (("launcher", 0), ("one", 1)):
@@ -407,12 +407,17 @@ def main():
         expect(one["turn_keeps"] != launcher["turn_keeps"] and one["timeline"] != launcher["timeline"]
                and one["binding"] != launcher["binding"], "the two programs' answers differ where the table says")
         for role in ("launcher", "one"):
-            got = found.get(("view_board", role)) or {}
-            expect(got.get("stages") == ["canvas", "projection", "rink-mask"] and got.get("page")
-                   and got.get("frames", 0) >= 30
-                   and bool((got.get("binding") or {}).get("scopes")) == module.ANSWERS[role]["binding"]
-                   and ((got.get("published") or {}).get("database") or {}).get("name") == "game_telemetry-1.db",
-                   "view_board in the %s's role: %s" % (role, got))
+            for case in ("view_board", "view_corners"):
+                got = found.get((case, role)) or {}
+                expect(got.get("stages") == ["canvas", "projection", "rink-mask"] and got.get("page")
+                       and got.get("frames", 0) >= 30
+                       and bool((got.get("binding") or {}).get("scopes")) == module.ANSWERS[role]["binding"]
+                       and ((got.get("published") or {}).get("database") or {}).get("name") == "game_telemetry-1.db",
+                       "%s in the %s's role: %s" % (case, role, got))
+            # The corners that stood beside the request were retired before the page.
+            got = found.get(("view_corners", role)) or {}
+            expect(got.get("held") == module.REPLACED_CORNERS and "at_page" in got and not got["at_page"],
+                   "view_corners in the %s's role, its corners: %s" % (role, got))
 
         for fault, case, application, named in (
                 # What every launch is held to.
@@ -584,7 +589,17 @@ def main():
                 ("no_page", "view_board", True, ("the pages announced",)),
                 ("page_before_restart", "view_board", False, ("the restart was not acknowledged",)),
                 ("page_unsaved", "view_board", True, ("the corners saved",)),
-                ("ready_before_page", "view_board", False, ("a first picture was shown before the page",))):
+                ("ready_before_page", "view_board", False, ("a first picture was shown before the page",)),
+                # FOUR REAL CORNERS BESIDE THE REQUEST: the pass that frames the view retires them, so the
+                # graph that plays asks; a program that keeps them asks nobody, and one that retires them only
+                # at the page's answer still holds them when the page is announced.
+                ("reframe_keeps_corners", "view_corners", True, ("the pages announced",)),
+                ("reframe_keeps_corners", "view_corners", False, ("the pages announced",)),
+                ("reframe_retires_late", "view_corners", True, ("the corners the game's file held at the page",)),
+                ("reframe_retires_late", "view_corners", False, ("the corners the game's file held at the page",)),
+                ("view_board_refused", "view_corners", True, ("the line was refused",)),
+                ("page_unsaved", "view_corners", False, ("the corners saved",)),
+                ("reframe_keeps_request", "view_corners", True, ("the saved state after the view was framed",))):
             refused(fault, case, application, *named)
         # The tables are the start-up's own. An application whose table lacks a key the window's line names
         # refuses the line for it before it takes the game, and every case that calibrates fails on that: the

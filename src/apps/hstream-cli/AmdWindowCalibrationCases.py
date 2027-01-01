@@ -126,6 +126,12 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     alignment kept; Program then asks for the board's corners at the page, behind the restart,
                     and the corners the case saves are the game's, on the output of the view framed again; the
                     run publishes the database alone
+    view_corners    `view_board` on a game whose file holds four real corners of its board beside the request,
+                    as the desktop's Save leaves them where the framing is Auto crop: the ones a page saved on
+                    the output the launch replaces, which the case writes into the staged game. The pass that
+                    frames the view retires them, so the graph that plays is handed none: the page comes, the
+                    game's file holds no corners when it is announced, no pair stands ahead of it, and the
+                    corners behind it are the ones chosen at the page, on the new output
 
 A launch has no limit of time, as the window's has none: a case stops it with the window's own `q` once its
 pairs have come. The window's variable of its own process names the launch's parent, as either program
@@ -212,7 +218,7 @@ def launches():
 
 CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", "sensors", "board_moved", "new_named",
          "turned_stitched", "whole_play", "whole_archive", "whole_stop", "view_board", "whole_off",
-         "whole_off_archive"]
+         "whole_off_archive", "view_corners"]
 # The variable that names the directory of the saved requests the desktop staged, each as PLAN/_hockeymon
 # (AmdViewEditCases.py has the account), and the plan `view_board` plays: the width limit brought down.
 STAGED, STAGED_PLAN = "HSTREAM_AMD_TEST_STAGED", "width"
@@ -301,6 +307,8 @@ READING_LAYOUT = "vallco"
 READS_A_BOARD = dict(rink=dict(scoreboard=dict(readings=dict(layout=READING_LAYOUT))))
 # The corners the page's operator chooses, on a canvas that is 2048 wide.
 CORNERS = [[100, 20], [300, 20], [300, 120], [100, 120]]
+# Corners a game's file holds of the stitched output a view edit replaces: other ones.
+REPLACED_CORNERS = [[400, 40], [600, 40], [600, 140], [400, 140]]
 # The line that announces the scoreboard selector's page, the record of the corners a selection saved, and the
 # record of a playback that started again behind its calibration.
 PAGE = harness.SCOREBOARD_SELECTOR.search
@@ -581,9 +589,12 @@ class Watch:
         return [(self.sees, self.acts)] * 20
 
 
-def answers_page(line, chosen):
-    """The page's operator: looks at the page's draft, and saves the corners `chosen`."""
+def answers_page(line, chosen, seen=None):
+    """The page's operator: looks at the page's draft, and saves the corners `chosen`. Where `seen` is given,
+    what the game's file holds for the board's corners when the page is announced is kept there first."""
     def act(_process, found):
+        if seen is not None:
+            seen["corners"] = harness.scoreboard_corners(line.case.config)
         code, body = ask(found, "/initial")
         assert code == 200, (line.name, "the page's draft", code, body[:200])
         code, body = ask(found, "/save", points=chosen)
@@ -1216,6 +1227,25 @@ def view_board(line):
     the selector's page, behind the record of its restart, and the case answers: the corners are the game's, on
     the stitched output of the view framed again. The run publishes the play tracker's database and nothing
     else."""
+    return view_played(line, "the window's Play behind a saved view edit, the board's corners nobody's")
+
+
+def view_corners(line):
+    """`view_board` on a game whose file holds FOUR REAL CORNERS of its board beside the request. The desktop's
+    Save of a changed view takes a game's corners out of its file, except where the alignment is kept and the
+    framing is Auto crop: there they stay beside the request until the view is framed
+    (StitchingCalibrationControls.cpp, PrepareStitchingCalibrationControlsLocked). The case gives the staged
+    request such corners, by that key's lines alone: the ones a page had saved on the output the launch
+    replaces. The view is framed in a pass of its own, which retires them with that output, so the graph that
+    plays is handed none: at the page the game's file holds no corners, no pair stands ahead of the page, and
+    the corners the game holds behind it are the ones chosen there, which are other ones, on the new output."""
+    return view_played(line, "the window's Play behind a saved view edit, four real corners beside the request",
+                       held=REPLACED_CORNERS)
+
+
+def view_played(line, what, held=None):
+    """The staged request played by the window's line, its page answered; `held` are corners the game's file
+    is given beside the request, or nothing where the board's corners are nobody's."""
     context, case = line.context, line.case
     staged = os.environ.get(STAGED)
     assert staged, (line.name, "this case plays a request the desktop staged: name the staged states' directory in "
@@ -1229,6 +1259,11 @@ def view_board(line):
         line.name, "the staged state holds no pending request", state.get("status"), state.get("stale_from"))
     owner = request["desired_owner"]
     assert not standing(case)["corners"], (line.name, "the staged game's board has corners", case.config)
+    if held is not None:
+        assert held != CORNERS, (line.name, "the corners given are the ones the page's operator chooses")
+        harness.write_scoreboard_corners(case.config, held)
+        assert harness.scoreboard_corners(case.config) == held and (case.state_saved() or {}).get("reframe"), (
+            line.name, "the corners beside the request", harness.scoreboard_corners(case.config))
     # The two numbers the window holds the calibration to are the saved calibration's own, and the line starts
     # at the Playback start the desktop's Save wrote into the game: the window's control is the saved one.
     line.points = int(state.get("control_points", line.points))
@@ -1241,8 +1276,9 @@ def view_board(line):
         line.name, "the state")
     assert "--options=rink.scoreboard.readings.record=false" in window.words(play, line.settings()), (
         line.name, "Keep timeline's word")
-    what = "the window's Play behind a saved view edit, the board's corners nobody's"
-    run, log, operator = launched(line, play, {}, answers_page(line, CORNERS), managed=True)
+    # What the game's file holds for the board's corners when the page is announced.
+    at_page = {}
+    run, log, operator = launched(line, play, {}, answers_page(line, CORNERS, at_page), managed=True)
     frames = played(line, play, run, log, what)
     stages = case.stages(run)
     assert set(stages) == REFRAME | {MASK_STAGE} and set(stages.values()) == {"complete"}, (
@@ -1257,6 +1293,12 @@ def view_board(line):
         line.name, what, "the view was not made again")
     found = dict(frames=frames, page=page_answered(line, CORNERS, what), stages=sorted(stages),
                  binding=bound(line, what))
+    if held is not None:
+        # The corners of the view the launch replaced were retired before the page: the graph that plays was
+        # handed none, and asked.
+        assert "corners" in at_page and not at_page["corners"], (
+            line.name, what, "the corners the game's file held at the page", at_page)
+        found.update(held=held, at_page=at_page["corners"])
     return dict(found, published=published(line, play, frames, what))
 
 

@@ -47,7 +47,8 @@ what the window's line adds to a line of those cases:
   - a game that holds a request to frame its saved alignment again, pending from the stage that frames: the
     view is framed in a pass of its own, which says the projection's and the canvas's stages and no solver's,
     makes the maps and the stitched output's name again and keeps the project, takes the request out of the
-    game's settings and retires the corners of its board; the mask is made next. The application asks for a
+    game's settings and retires the corners of its board, four real ones that stood beside the request among
+    them; the mask is made next. The application asks for a
     board's corners behind that as behind any calibration; with nobody to ask it refuses the launch before it
     takes the game;
   - the window's line with Render off has the render sink and the previews' windows and names no channel to
@@ -171,8 +172,9 @@ class Launch(prompts.Launch):
         # Whether the launch was interrupted at its scoreboard's page and ends as at its recording's end.
         self.stopped_at_page = False
         self.scopes, self.invocation = 0, uuid.uuid4().hex
-        # Whether the launch frames a saved view again before it makes its mask.
-        self.reframes = False
+        # Whether the launch frames a saved view again before it makes its mask, and whether a faulty one left
+        # the replaced view's corners in the game's file behind that.
+        self.reframes = self.retires_late = False
 
     def setting(self, saved, key):
         """A setting as the launch resolves it: by the line's own word, else as the game's settings name it,
@@ -211,7 +213,9 @@ class Launch(prompts.Launch):
         if self.setting(saved, BOARD + "display") == "none" and not self.reads_a_board(saved):
             return False
         corners = ((saved.get("rink") or {}).get("scoreboard") or {}).get("perspective_polygon")
-        if corners and corners != ZEROS:
+        # A faulty program that frames a view again leaves the corners of the view it replaced in the game's
+        # file until its page is answered, and asks all the same.
+        if corners and corners != ZEROS and not self.retires_late:
             return False
         return os.environ.get("HM_NO_SCOREBOARD") != "1" and os.environ.get("HSTREAM_PROGRAM_BATCH") != "1"
 
@@ -283,7 +287,9 @@ class Launch(prompts.Launch):
         if self.fault != "reframe_keeps_request":
             calibration.pop("reframe", None)
         board = (saved.get("rink") or {}).get("scoreboard")
-        if isinstance(board, dict) and "perspective_polygon" in board and self.fault != "reframe_keeps_corners":
+        self.retires_late = self.fault == "reframe_retires_late"
+        if isinstance(board, dict) and "perspective_polygon" in board and (
+                self.fault not in ("reframe_keeps_corners", "reframe_retires_late")):
             board["perspective_polygon"] = None
         (self.state / base.MASK).unlink(missing_ok=True)
 
