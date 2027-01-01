@@ -421,6 +421,23 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
            "the process is given its working directory once and is prepared for its guard once, behind its "
            "arguments and before it starts")
 
+    # Restart Stage forces a calibration for a run in Stitching Calibration mode alone (unit 30i): the member
+    # pipelineArguments writes its word under is given that one value and `false`, and the request it is made
+    # of comes from the button's function, for that mode.
+    restart = body(main_window, window.RESTART_FUNCTION)
+    for statement in window.RESTART_ASKS:
+        expect(restart.count(statement) == 1, "Restart Stage's function has the statement once: %s" % statement)
+    for statement in window.RESTART_TAKEN:
+        expect(launch.count(statement) == 1 and main_window.count(statement) == 1,
+               "startPipeline has the statement once, and nothing else has it: %s" % statement)
+    expect(body(main_window, window.RESTART_MODE_FUNCTION).count(window.RESTART_MODE) == 1,
+           "a run of Stitching Calibration mode is one whose mode's control says so")
+    for member, values in window.RESTART_VALUES.items():
+        given = set(re.findall(r"\b%s = ([^;]*);" % member, main_window))
+        expect(given == values, "%s is given the list's values and no other: %s" % (member, sorted(given ^ values)))
+    expect(arguments.count("active_force_reconfigure_") == 1,
+           "pipelineArguments reads the member once, for the word")
+
     # The open keys are lines of the start-up's tables, and the list calls every such key of the line open.
     tables = code(open(program_launch).read()) + code(open(calibration_launch).read())
     for word in window.WORDS:
