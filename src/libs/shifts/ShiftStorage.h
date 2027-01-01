@@ -86,6 +86,10 @@ class ShiftLock {
   // save writes its temporary there under this lock, so a file there is what a process that died left. A
   // directory there goes with its files as well (OpenWork); one that holds a directory is nothing a save or
   // an export made and stays, and where it has a temporary's name it fails that document's save.
+  // A save that fails has left the document as it was, but for one failure: the synchronization of the
+  // directory, which comes after the rename. The document then stands under its name, whole, and is not taken
+  // back; what did not succeed is the step that makes the name itself last through a power cut. The answer
+  // says so, and `SavedUnflushed` tells it from every other.
   absl::Status Save(const std::string& file_name, std::string_view bytes);
 
   // `work/` of the shift directory, where everything is written before it gets its name: made where it is
@@ -100,6 +104,12 @@ class ShiftLock {
   int directory_, lock_;
   std::string place_;
 };
+
+// Whether a save's answer is that of a document that is saved all the same: it has its name and holds every
+// byte, and the synchronization of its directory after that failed (`ShiftLock::Save`). `SaveCorrections`,
+// `SaveRoster` and `WriteDocument` hand that answer on. A command that gets it has written the document: it
+// does what follows a save, and fails.
+bool SavedUnflushed(const absl::Status& status);
 
 // A game's corrections: GAME/_hockeymon/shifts/corrections.json. `LoadCorrections` reads the file.
 std::filesystem::path CorrectionsPath(const std::filesystem::path& game);
@@ -130,7 +140,9 @@ absl::Status CheckGameIsFree(
     const std::function<bool()>& cancelled);
 
 // One document written into a game by a command that writes nothing else: the look for an owner, the lock,
-// the save, and the game's inventory refreshed with the producer `shifts`.
+// the save, and the game's inventory refreshed with the producer `shifts`. The inventory is refreshed for a
+// document that is saved and whose directory could not be synchronized as well: the answer is then that
+// save's (`SavedUnflushed`), with what the refresh said where it failed too.
 absl::Status WriteDocument(
     const std::filesystem::path& game,
     const std::string& file_name,

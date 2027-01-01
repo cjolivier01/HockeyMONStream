@@ -155,7 +155,42 @@ int Roster(const std::vector<std::string>& words) {
   waiting.told = [] { Say("waiting for another shift command that changes this game"); };
   if (const absl::Status free = shifts::CheckGameIsFree(game, *patience, waiting.cancelled); !free.ok())
     return Fail(free);
+  // What the command does to the tree of a roster as it was read. What it refuses is the command's answer.
+  const auto edit = [&](const shifts::LoadedRoster& loaded, shifts::json::Node* tree) {
+    if (own)
+      shifts::SetRosterOwn(tree, *own);
+    if (copy_from) {
+      // The other game's own players are this game's own players, whichever side they are on here.
+      const std::string side = own ? *own : loaded.roster.own;
+      if (side.empty())
+        return absl::FailedPreconditionError(
+            "this game's roster says no own side to copy the other game's own players to: say it with --own SIDE");
+      if (const absl::Status copied = shifts::CopyRosterOwnSide(tree, side, other); !copied.ok())
+        return absl::Status(copied.code(), *copy_from + ": " + std::string(copied.message()));
+    }
+    for (const auto& [side, players] : sides)
+      shifts::SetRosterSide(tree, side, players);
+    // A roster that only says its own side so far has its two sides to come.
+    if (!tree->Member("teams"))
+      tree->Set("teams", shifts::json::Node::Object());
+    return absl::OkStatus();
+  };
+  {
+    // The edit is tried before the lock, on the roster as it stands now and on a tree that is thrown away:
+    // taking the lock makes the game's private state and its shift directory, and a command that is refused
+    // leaves a game without them as it was.
+    const auto now = shifts::LoadRoster(file);
+    if (!now.ok())
+      return Fail(now.status());
+    shifts::json::Node tried = shifts::RosterTreeToEdit(*now);
+    absl::Status refused = edit(*now, &tried);
+    if (refused.ok())
+      refused = shifts::PrintRosterForSave(*now, tried).status();
+    if (!refused.ok())
+      return Fail(refused);
+  }
   shifts::Roster saved;
+  int status = kDone;
   {
     // The roster is read, changed and saved under the lock, so no other command's save lies between.
     auto lock = shifts::ShiftLock::Take(game, waiting);
@@ -167,22 +202,8 @@ int Roster(const std::vector<std::string>& words) {
     shifts::json::Node tree = shifts::RosterTreeToEdit(*loaded);
     // A new roster always changes: it gains its sides at least.
     const std::string before = shifts::json::Print(tree);
-    if (own)
-      shifts::SetRosterOwn(&tree, *own);
-    if (copy_from) {
-      // The other game's own players are this game's own players, whichever side they are on here.
-      const std::string side = own ? *own : loaded->roster.own;
-      if (side.empty())
-        return Fail(absl::FailedPreconditionError(
-            "this game's roster says no own side to copy the other game's own players to: say it with --own SIDE"));
-      if (const absl::Status copied = shifts::CopyRosterOwnSide(&tree, side, other); !copied.ok())
-        return Fail(absl::Status(copied.code(), *copy_from + ": " + std::string(copied.message())));
-    }
-    for (const auto& [side, players] : sides)
-      shifts::SetRosterSide(&tree, side, players);
-    // A roster that only says its own side so far has its two sides to come.
-    if (!tree.Member("teams"))
-      tree.Set("teams", shifts::json::Node::Object());
+    if (const absl::Status refused = edit(*loaded, &tree); !refused.ok())
+      return Fail(refused);
     if (shifts::json::Print(tree) == before) {
       std::cout << "the roster says that already: nothing is written\n" +
               (arguments.Flag("--show") ? Shown(loaded->roster) : "")
@@ -191,13 +212,18 @@ int Roster(const std::vector<std::string>& words) {
     }
     if (StopRequested())
       return Fail(absl::CancelledError(""));
-    if (const absl::Status written = shifts::SaveRoster(lock->get(), game, *loaded, tree); !written.ok())
-      return Fail(written);
+    if (const absl::Status written = shifts::SaveRoster(lock->get(), game, *loaded, tree); !written.ok()) {
+      // A roster that has its name is saved, whatever failed after that: the command says what failed, goes
+      // on as after a save, and fails.
+      if (!shifts::SavedUnflushed(written))
+        return Fail(written);
+      Say(std::string(written.message()));
+      status = kFailed;
+    }
     // What was saved, read from the tree that was written.
     saved = *shifts::ParseRoster(*shifts::PrintRosterForSave(*loaded, tree));
   }
   // Once, when the command has written, and outside the lock: a refresh rescans all of the game's state.
-  int status = kDone;
   if (const absl::Status refreshed = game_storage::RefreshManifest(game, "shifts"); !refreshed.ok()) {
     Say("the roster is saved, but the game's inventory could not be refreshed: " + std::string(refreshed.message()));
     status = kFailed;

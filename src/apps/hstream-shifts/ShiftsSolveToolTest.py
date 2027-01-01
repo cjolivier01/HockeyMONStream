@@ -280,7 +280,7 @@ def shifts_in(document):
 
 
 def solve_usage(made):
-    usage = f"Usage: hstream-shifts {SOLVE} [--no-wait] [--follow-stdin]\n"
+    usage = base.usage_of(SOLVE)
     takes = "solve takes a game directory, or --evidence FILE --roster FILE --out FILE"
     together = "--evidence FILE, --roster FILE and --out FILE go together: a solve without a game takes all three"
     one = ("a solve takes a game directory, with --run N where it has more than one run's evidence, or the three "
@@ -938,7 +938,7 @@ def a_side_nobody_typed(made):
                         "the other sweaters to suggest one: away has no player, and a number both sides wear cannot "
                         "be placed"), lines[3]
     # What `roster --suggest` takes and refuses.
-    usage = f"Usage: hstream-shifts {base.ROSTER} [--no-wait] [--follow-stdin]\n"
+    usage = base.usage_of(base.ROSTER)
     alone = "--suggest prints the numbers a scan read and writes nothing: it goes with --run N alone"
     for words, said in ((("--suggest", "--show"), alone), (("--suggest", "--set", "home=4"), alone),
                         (("--suggest", "--own", "home"), alone), (("--suggest", "--copy-from", game), alone),
