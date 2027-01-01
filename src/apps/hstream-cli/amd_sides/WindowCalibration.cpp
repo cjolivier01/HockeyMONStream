@@ -10,6 +10,7 @@
 #include <string_view>
 #include <vector>
 
+#include "hstream/src/apps/apps-common/deepstream_config_yaml.h"
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/common/ConfigLayers.h"
 #include "hstream/src/libs/common/ConfigPath.h"
@@ -17,12 +18,14 @@
 #include "hstream/src/libs/common/UserConfig.h"
 #include "hstream/src/libs/detection/TileInferenceConfig.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
+#include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/stitching/CameraSourceStart.h"
 #include "hstream/src/libs/stitching/ImuSynchronization.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
 #include "hstream/src/libs/stitching/VideoDiscovery.h"
 #include "hstream/src/libs/tracking/ProgramCameraMapping.h"
+#include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/WindowLine.h"
 
 namespace hm::application::amd {
@@ -35,29 +38,36 @@ constexpr int kLaunchRank = 3;
 constexpr char kLabel[] = "output.label";
 constexpr char kPace[] = "playback.realtime";
 constexpr char kTiling[] = "pipeline.primary-gie.tiled-inference.enable";
+constexpr char kBatchSize[] = "pipeline.primary-gie.batch-size";
 constexpr char kCameraFile[] = "pipeline.ds-playtracker.config-file";
 constexpr char kEngine[] = "pipeline.primary-gie.model-engine-file";
 constexpr char kProfile[] = "runtime.gpu_memory_profile";
-constexpr char kDatabase[] = "pipeline.ds-playtracker.private-properties.telemetry-db-dir";
 constexpr char kDatabaseGame[] = "pipeline.ds-playtracker.private-properties.telemetry-game-id";
 constexpr char kHomeIsDark[] = "game.home_is_dark";
 constexpr char kHomeIsDarkOfTheAnalytics[] = "pipeline.player-analytics.home-is-dark";
 constexpr char kRenderer[] = "stitching.canvas_renderer";
 
-// The switches of a drawing that the window names: each a YAML boolean, as the configurator's mapping reads
-// the four it maps (Configurator::map_common_config_keys).
-constexpr const char* kDrawingSwitches[] = {
-    "plot.plot_pose",
-    "pipeline.player-analytics.draw-pose",
-    "pipeline.player-analytics.pose.continuous-drawing",
-    "plot.plot_jersey_numbers",
-    "pipeline.player-analytics.draw-jerseys",
-    "plot.plot_actions",
-    "pipeline.player-analytics.draw-actions",
-    "plot.plot_teams",
-    "pipeline.player-analytics.draw-teams",
-    "plot.plot_individual_player_tracking",
-    "pipeline.hmplaycropper.plot-player-tracking",
+// The switches of a drawing that the window names. A canonical one and the cropper's own are a YAML boolean,
+// as the configurator's mapping reads the canonical ones (Configurator::map_common_config_keys: `as<bool>`).
+// The analytics' own five are left as written where a layer names them at the canonical key's rank or above,
+// and are then read by the analytics' reader, which takes 1 and 0 beside a YAML boolean
+// (player_analytics/Config.cpp, Flag; the AMD launcher's admission reads them the same way).
+struct DrawingSwitch {
+  const char* key;
+  bool of_the_analytics;
+};
+constexpr DrawingSwitch kDrawingSwitches[] = {
+    {"plot.plot_pose", false},
+    {"pipeline.player-analytics.draw-pose", true},
+    {"pipeline.player-analytics.pose.continuous-drawing", true},
+    {"plot.plot_jersey_numbers", false},
+    {"pipeline.player-analytics.draw-jerseys", true},
+    {"plot.plot_actions", false},
+    {"pipeline.player-analytics.draw-actions", true},
+    {"plot.plot_teams", false},
+    {"pipeline.player-analytics.draw-teams", true},
+    {"plot.plot_individual_player_tracking", false},
+    {"pipeline.hmplaycropper.plot-player-tracking", false},
 };
 
 // The camera's and the tracking's settings of the table: what the shared mapping reads of the window's line.
@@ -91,6 +101,14 @@ std::string Unread(const std::string& what) {
 bool Holds(const YAML::Node& document, const std::string& path) {
   const auto node = get_node(document, path);
   return node && node->IsDefined() && !node->IsNull();
+}
+
+// Whether a document holds a camera's offset, where the configurator takes the offsets from
+// (hm::stitching::ensure_game_frame_offsets_node): the game's own map, and the older key's map where the
+// game's own is none.
+bool HoldsOffset(const YAML::Node& document, const std::string& role) {
+  const auto own = get_node(document, "game.stitching.frame_offsets");
+  return Holds(document, (own && own->IsMap() ? "game.stitching.frame_offsets." : "stitching.frame_offsets.") + role);
 }
 
 std::string Lowered(std::string text) {
@@ -242,7 +260,67 @@ std::optional<std::string> ToneDoesNotRead(const ProgramLaunch& launch) {
   return std::nullopt;
 }
 
-std::optional<std::string> WindowSettingDoesNotRead(const ProgramLaunch& launch, bool program) {
+std::optional<std::string> ParsersRefuse(
+    const ProgramLaunch& launch,
+    bool program,
+    const std::filesystem::path& structural_directory) {
+  try {
+    const hm::config::ProgramConfiguration& resolved = launch.Restored();
+    // The other backend's compiled detector, whichever layer holds its path, where Program's graph is the
+    // launch's: the detector's parser (parse_gie_yaml) reads the key wherever the detector's section is on,
+    // as one value, and resolves the path with the function asked here, against the structural file's
+    // directory. A path that does not exist resolves; one whose resolution fails otherwise ends the parser.
+    if (program) {
+      const auto engine = get_node(resolved.values, kEngine);
+      if (engine && engine->IsDefined() && (engine->IsMap() || engine->IsSequence()))
+        return std::string(kEngine) + " is " + (engine->IsMap() ? "a map" : "a list") +
+            " where the application reads one value";
+      if (engine && engine->IsDefined()) {
+        const std::string path = engine->as<std::string>();
+        std::string resolved_path;
+        if (!getAbsoluteFilePathYaml(structural_directory.string(), path, resolved_path))
+          return std::string(kEngine) + " is a path the detector's parser does not resolve (" + path +
+              "): Could not parse model-engine-file in primary-gie";
+      }
+    }
+    // The game's name in the play tracker's database, whichever layer holds it. Where a recording is made the
+    // launcher's resolver has held the name to a plain text, or a managed run has its own; where none is
+    // made nothing reads or replaces the name before the parser of the play tracker's private properties
+    // (append_plugin_private_properties_from_yaml), which reads them whether the play tracker is in the
+    // graph or not and refuses a value that holds `=`, `;` or a NUL, in the words said here.
+    if (const auto name = get_node(resolved.values, kDatabaseGame); name && name->IsDefined()) {
+      bool recorded = false;
+      if (program) {
+        const auto recording = LaunchersRecording(launch, launch.game.filename().string());
+        recorded = !recording.ok() || !recording->directory.empty();
+      }
+      // The property's text as that parser makes it (yaml_scalar_to_string): a scalar's own, and anything
+      // else as YAML writes it.
+      std::string text;
+      if (name->IsScalar()) {
+        text = name->as<std::string>();
+      } else {
+        YAML::Emitter written;
+        written << *name;
+        text = written.c_str();
+      }
+      if (!recorded && text.find_first_of(std::string_view("=;\0", 3)) != std::string::npos)
+        return std::string(kDatabaseGame) + ": " +
+            (text.find_first_of("=;") == std::string::npos
+                 ? "Private plugin property 'telemetry-game-id' must not contain a NUL character"
+                 : "Private plugin property value for 'telemetry-game-id' must not contain '=' or ';'") +
+            " (the launch records nothing, so the play tracker's parser reads the name as it stands)";
+    }
+  } catch (const std::exception& error) {
+    return std::string(error.what());
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> WindowSettingDoesNotRead(
+    const ProgramLaunch& launch,
+    bool program,
+    const std::filesystem::path& structural_directory) {
   try {
     const hm::config::ProgramConfiguration& resolved = launch.Restored();
     // The outputs' label, as the configurator gives it to the publication: one value, read as text, that the
@@ -259,7 +337,8 @@ std::optional<std::string> WindowSettingDoesNotRead(const ProgramLaunch& launch,
       }
     }
     // The pace, as the application resolves the playback's settings before it configures anything.
-    if (const auto pace = get_node(resolved.values, kPace); pace && pace->IsDefined() && !pace->IsNull()) {
+    // A null is none to that reader (`playback["realtime"].as<bool>()`), as a word that is no boolean.
+    if (const auto pace = get_node(resolved.values, kPace); pace && pace->IsDefined()) {
       try {
         (void)pace->as<bool>();
       } catch (const YAML::Exception&) {
@@ -278,26 +357,28 @@ std::optional<std::string> WindowSettingDoesNotRead(const ProgramLaunch& launch,
       const auto read = hm::detection::ReadTileInferenceSettings(tiles ? *tiles : YAML::Node());
       if (!read.ok())
         return Unread(std::string(read.status().message()));
+      // The configurator's next statement: two tiles are one batch of two, and a batch size that a layer
+      // names at another value is refused there.
+      if (*read && RankOf(resolved, kBatchSize) >= 1) {
+        const auto batch = get_node(resolved.values, kBatchSize);
+        int size = 0;
+        try {
+          size = batch ? batch->as<int>() : 0;
+        } catch (const YAML::Exception& error) {
+          return Unread(std::string("Invalid ") + kBatchSize + ": " + error.what());
+        }
+        if (size != 2)
+          return Unread("Two-tile inference requires primary-gie.batch-size=2");
+      }
     }
-    if (TheLaunchNames(launch.configuration, kEngine)) {
-      const auto engine = get_node(resolved.values, kEngine);
-      if (engine && engine->IsDefined() && (engine->IsMap() || engine->IsSequence()))
-        return Unread(
-            std::string(kEngine) + " is " + (engine->IsMap() ? "a map" : "a list") +
-            " where the application reads one value");
-    }
-    // The play tracker's database and the game's name in it, where the launch names one: one value each. What
-    // the launch records is then read by the question every Program line is asked of its recording
-    // (RecordingLaunch.h).
-    for (const char* key : {kDatabase, kDatabaseGame}) {
-      if (!TheLaunchNames(launch.configuration, key))
-        continue;
-      const auto value = get_node(resolved.values, key);
-      if (value && value->IsDefined() && (value->IsMap() || value->IsSequence()))
-        return Unread(
-            std::string(key) + " is " + (value->IsMap() ? "a map" : "a list") +
-            " where the application reads one value");
-    }
+    // The other backend's compiled detector and the game's name in the play tracker's database, whichever
+    // layer holds them, as the application's own parsers read them (ParsersRefuse).
+    if (const auto refused = ParsersRefuse(launch, program, structural_directory))
+      return Unread(*refused);
+    // The play tracker's database is asked nothing here: what the launch records is read by the question
+    // every Program line is asked of its recording, before this one (RecordingLaunch.h), with the launcher's
+    // own resolver, and where that resolver reads no directory model preparation takes the directory's keys
+    // out of the play tracker's section before a parser reads them.
     // Which sweater is Home's, where the launch names it, under either of the two keys the window writes: as
     // the configurator's mapping reads it (Configurator::map_common_config_keys), in its words.
     for (const char* key : {kHomeIsDark, kHomeIsDarkOfTheAnalytics}) {
@@ -317,16 +398,18 @@ std::optional<std::string> WindowSettingDoesNotRead(const ProgramLaunch& launch,
         return Unread(std::string("Invalid ") + kHomeIsDark + ": " + error.what());
       }
     }
-    for (const char* drawing : kDrawingSwitches) {
-      if (!TheLaunchNames(launch.configuration, drawing))
+    for (const DrawingSwitch& drawing : kDrawingSwitches) {
+      if (!TheLaunchNames(launch.configuration, drawing.key))
         continue;
-      const auto value = get_node(resolved.values, drawing);
+      const auto value = get_node(resolved.values, drawing.key);
       if (!value || !value->IsDefined() || value->IsNull())
+        continue;
+      if (drawing.of_the_analytics && value->IsScalar() && (value->Scalar() == "1" || value->Scalar() == "0"))
         continue;
       try {
         (void)value->as<bool>();
       } catch (const YAML::Exception&) {
-        return Unread(std::string(drawing) + " is no boolean");
+        return Unread(std::string(drawing.key) + " is no boolean");
       }
     }
   } catch (const std::exception& error) {
@@ -379,9 +462,7 @@ std::optional<std::string> SynchronizationNotOpened(const ProgramLaunch& launch,
     std::string why;
     if (forced) {
       why = "--force-reconfigure";
-    } else if (
-        !Holds(resolved.values, "game.stitching.frame_offsets.left") ||
-        !Holds(resolved.values, "game.stitching.frame_offsets.right")) {
+    } else if (!HoldsOffset(resolved.values, "left") || !HoldsOffset(resolved.values, "right")) {
       why = "the game saves no offset of its cameras";
     } else {
       const auto wanted = hm::stitching::ReadCameraSourceStarts(
@@ -424,58 +505,41 @@ std::optional<std::string> SynchronizationNotOpened(const ProgramLaunch& launch,
   return std::nullopt;
 }
 
-std::optional<std::string> PrecisionNotOpened(const ProgramLaunch& launch) {
-  static constexpr char kEight[] = "calibrating at eight bits: ";
-  static constexpr char kLauncher[] = "; the AMD launcher calibrates at ten bits whatever the key says";
+std::optional<std::string> PrecisionNotOpened(const ProgramLaunch& launch, bool stitched_archive) {
+  if (!stitched_archive)
+    return std::nullopt;
   try {
     const hm::config::ProgramConfiguration& resolved = launch.Restored();
-    // The mode, by the configurator's rule, which WindowLine.h reads for a line that plays: of the stitcher's
-    // key and the controls', the one of the higher rank; `auto` where neither holds a value.
-    StitchPrecisionMode mode = StitchPrecisionMode::kAuto;
+    // The mode, by the configurator's rule (WindowLine.h). A mode that names none and a forced one are asked
+    // of every line before this (StitchPrecision.h, PrecisionNotPlayed): what is left is the automatic mode.
     const auto chosen = ChooseStitchPrecision(resolved.values, resolved.ranks);
     if (chosen) {
-      if (!chosen->value.IsScalar())
-        return Unread(chosen->key + " must be auto or a boolean");
-      const auto read = ReadStitchPrecisionMode(chosen->value);
-      if (!read)
-        return Unread(chosen->key + " must be auto, true, false, 1, or 0");
-      mode = *read;
-    }
-    if (mode == StitchPrecisionMode::kOn)
-      return std::nullopt;
-    if (mode == StitchPrecisionMode::kOff)
-      return std::string(kEight) + chosen->key +
-          " switches the stitch's ten bits off, and the application makes a calibration's stills and the frame "
-          "its rink mask keeps at the stitch's precision" +
-          kLauncher;
-    // The automatic mode: ten bits where every chapter of the cameras says ten or more. The saved cameras'
-    // chapters, else the ones the library finds in the game's directory.
-    std::vector<std::string> chapters;
-    for (const char* side : {"left", "right"}) {
-      const auto saved = get_node(resolved.values, std::string("game.videos.") + side);
-      if (saved && saved->IsSequence())
-        for (const auto& file : *saved)
-          if (file.IsScalar())
-            chapters.push_back(file.as<std::string>());
-    }
-    if (chapters.empty()) {
-      // A game whose cameras are not found ends where they are looked for.
-      const auto found = hm::stitching::get_available_videos(launch.game.string(), false, &resolved.values);
-      if (!found.ok())
+      const auto mode = ReadStitchPrecisionMode(chosen->value);
+      if (!mode || *mode != StitchPrecisionMode::kAuto)
         return std::nullopt;
-      for (const auto& camera : *found)
-        for (const auto& chapter : camera.second)
-          chapters.push_back(chapter.second);
     }
-    for (const std::string& chapter : chapters) {
-      const fs::path path = fs::path(chapter).is_absolute() ? fs::path(chapter) : launch.game / chapter;
-      const auto format = hm::stitching::ReadCameraTrackFormat(path.lexically_normal().string());
-      // A header that does not say is the configurator's to settle with a decoder, once the game is claimed.
-      if (format.ok() && format->bit_depth > 0 && format->bit_depth < 10)
-        return std::string(kEight) + "the stitch's precision is automatic and " + path.filename().string() + " has " +
-            std::to_string(format->bit_depth) + " bits a sample, so the application makes the calibration at eight" +
-            kLauncher;
-    }
+    // Cameras the game saves were read by that question too. Left: a game that saves none yet, whose
+    // chapters the stitching library finds in its directory, as the configurator will.
+    const auto saved = hm::program::HasSavedProgramCalibrationSources(launch.saved);
+    if (!saved.ok() || *saved)
+      return std::nullopt;
+    const auto found = hm::stitching::get_available_videos(launch.game.string(), false, &resolved.values);
+    // A game whose cameras are not found ends where they are looked for.
+    if (!found.ok())
+      return std::nullopt;
+    for (const auto& camera : *found)
+      for (const auto& chapter : camera.second) {
+        const fs::path path =
+            fs::path(chapter.second).is_absolute() ? fs::path(chapter.second) : launch.game / chapter.second;
+        const auto format = hm::stitching::ReadCameraTrackFormat(path.lexically_normal().string());
+        // A header that does not say is the configurator's to settle with a decoder, once the game is claimed.
+        if (format.ok() && format->bit_depth > 0 && format->bit_depth < 10)
+          return "a stitched archive from a panorama that is not the stitcher's ten-bit one (" +
+              (chosen ? chosen->key + "=" + chosen->value.Scalar() + " stitches at the cameras' eight bits"
+                      : std::string("no setting names the stitch precision, and the cameras are eight bits")) +
+              ": " + path.filename().string() + " has " + std::to_string(format->bit_depth) + " bits a sample, and " +
+              launch.game.filename().string() + " saves no cameras yet)";
+      }
   } catch (const std::exception& error) {
     return Unread(error.what());
   }
@@ -493,16 +557,21 @@ std::optional<std::string> RendererNotOpened(const ProgramLaunch& launch) {
       ", and no launch of the one application has rendered a calibration with it";
 }
 
-std::optional<std::string> WindowCalibrationNotOpened(const ProgramLaunch& launch, bool program, bool forced) {
+std::optional<std::string> WindowCalibrationNotOpened(
+    const ProgramLaunch& launch,
+    bool program,
+    bool forced,
+    bool stitched_archive,
+    const std::filesystem::path& structural_directory) {
   if (const auto constant = WindowConstantIsAnother(launch))
     return constant;
-  if (const auto unread = WindowSettingDoesNotRead(launch, program))
+  if (const auto unread = WindowSettingDoesNotRead(launch, program, structural_directory))
     return unread;
   if (const auto profile = MemoryProfileNotOpened(launch))
     return profile;
   if (const auto method = SynchronizationNotOpened(launch, forced))
     return method;
-  if (const auto precision = PrecisionNotOpened(launch))
+  if (const auto precision = PrecisionNotOpened(launch, stitched_archive))
     return precision;
   return RendererNotOpened(launch);
 }

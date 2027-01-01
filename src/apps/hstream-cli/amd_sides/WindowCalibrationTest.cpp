@@ -3,14 +3,18 @@
 // value the window writes; each playing setting as the application reads it; the statements of the
 // configurator that the tone's reader writes a second time; and where the closed table's questions ask it.
 //
-// The game is this test's own and holds nothing: no GPU is asked, no launch is made, and nothing asked
-// here writes below the test's root.
+// The game is this test's own and holds nothing but the chapters the test makes for the precision's question,
+// with ffmpeg: no GPU is asked, no launch is made, and nothing asked here writes below the test's root.
 // docs/gpu-backend-one-application-plan.md, unit 30i.
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
+#include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iterator>
 #include <optional>
@@ -21,6 +25,7 @@
 #include <gst/gst.h>
 
 #include "hstream/src/libs/common/BaselineConfig.h"
+#include "hstream/src/libs/media/TestMp4.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/WindowCalibration.h"
 
@@ -72,10 +77,36 @@ std::string Asked(const std::vector<std::string>& options, const Question& quest
   return Said(question(*launch));
 }
 
-std::string NotOpened(const std::vector<std::string>& options, bool program = true, bool forced = false) {
+// The directory of the structural file, as the start-up names it: the configuration's.
+fs::path Structural() {
+  const auto configs = hm::baseline_config::resolve_root();
+  return configs.ok() ? *configs : fs::path();
+}
+
+std::string NotOpened(
+    const std::vector<std::string>& options,
+    bool program = true,
+    bool forced = false,
+    bool stitched_archive = false) {
   return Asked(options, [&](const amd::ProgramLaunch& launch) {
-    return amd::WindowCalibrationNotOpened(launch, program, forced);
+    return amd::WindowCalibrationNotOpened(launch, program, forced, stitched_archive, Structural());
   });
+}
+
+// A chapter of a camera with a video track of eight or of ten bits, made with ffmpeg: H.264, whose header
+// states its depth, or another codec, whose header states none.
+void Chapter(const fs::path& file, bool ten_bits, const char* codec = "libx264") {
+  hm::media::test::Ffmpeg(
+      {"-f",
+       "lavfi",
+       "-i",
+       "color=c=gray:s=64x64:r=25:d=0.2",
+       "-c:v",
+       codec,
+       "-pix_fmt",
+       ten_bits ? "yuv420p10le" : "yuv420p",
+       "-y",
+       file.string()});
 }
 
 void Row(const std::string& got, const std::string& expected, const std::string& what) {
@@ -124,9 +155,13 @@ void TheTable() {
     return Asked(
         options, [&](const amd::ProgramLaunch& launch) { return amd::CalibrationNamesOutsideItsTable(launch, line); });
   };
-  const auto refused = [](const std::string& key) {
-    return "calibrating: the launch's options or overlay name " + key +
-        ", and a launch that calibrates game names only the settings its table opens (kOpenCalibrationSettings)";
+  // The refusal names the tables the line has: both on a line of the window's, the closed one alone on a
+  // line that only retains a frame plan's frames.
+  const auto refused = [](const std::string& key, bool two_tables = true) {
+    return "calibrating: the launch's options or overlay name " + key + ", and a launch that calibrates game " +
+        (two_tables ? "names only the settings its two tables open (kOpenCalibrationSettings, "
+                      "kWindowCalibrationSettings)"
+                    : "names only the settings its table opens (kOpenCalibrationSettings)");
   };
   Row(outside(named, program), "nothing", "Program's line that names every key of the window's table");
   Row(outside(of_both, panorama), "nothing", "the panorama's line that names every key of both lines");
@@ -134,7 +169,7 @@ void TheTable() {
       refused("rink.camera.zoom_in_aggressiveness"),
       "the panorama's line that names a setting of Program's stages");
   Row(outside({"video_out.tone.exposure=0.5"}, retains),
-      refused("video_out.tone.exposure"),
+      refused("video_out.tone.exposure", /*two_tables=*/false),
       "a line that only retains a frame plan's frames is none of the window's");
   Row(outside({"rink.camera.fixed_edge_rotation_angle=1"}, program),
       refused("rink.camera.fixed_edge_rotation_angle"),
@@ -240,6 +275,52 @@ void ThePaceAndTheTone(const fs::path& settings) {
   Row(NotOpened({exposure + "=0.5"}), "nothing", "which the line's own value stands above");
   std::ofstream(settings) << "playback: {realtime: sometimes}\n";
   Row(NotOpened({}), std::string(kUnread) + "playback.realtime is no boolean", "a pace in the game's settings");
+  // A null is none to the application's reader of the pace; on the panorama's line nothing else reads it
+  // before the claim.
+  std::ofstream(settings) << "playback: {realtime: ~}\n";
+  for (const bool program : {true, false})
+    Row(NotOpened({}, program),
+        std::string(kUnread) + "playback.realtime is no boolean",
+        "a pace the game's settings make null");
+
+  // The tone's other three places. The desktop's control is the canonical key by the time a launch is
+  // resolved: the controls' normalization writes it there, the exposure from its hundredths (so the reader's
+  // own place for the control, with its hundredths, is reached by no resolved launch). The stitcher's own
+  // property and the cropper's change places with the stitch's precision, so that a value either order
+  // takes is read.
+  fs::remove(settings);
+  const std::string control = "hstream_ui.camera_controls.", stitchers = "pipeline.hmstitcher.properties.",
+                    croppers = "pipeline.hmplaycropper.properties.";
+  Row(NotOpened({control + "Exposure_x100=130"}), "nothing", "the desktop's exposure at 130 hundredths");
+  Row(NotOpened({control + "Exposure_x100=131"}),
+      kUnread + exposure + " must be from 0 through 1.3",
+      "the desktop's exposure at 131 hundredths, under the canonical key's name");
+  Row(NotOpened({control + "Bring_Up_Shadows=101"}),
+      kUnread + lift + " must be from 0 through 100",
+      "the desktop's shadow lift, which is no hundredths, under the canonical key's name");
+  Row(NotOpened({control + "Bring_Up_Shadows=100"}), "nothing", "the desktop's shadow lift at its bound");
+  for (const char* word : {"true", "false", "yes"})
+    Row(NotOpened({control + "Lift_Shadow_Black_Point=" + word}),
+        "nothing",
+        std::string("the desktop's black point at ") + word + ", a YAML boolean");
+  Row(NotOpened({stitchers + "exposure=1.31"}),
+      kUnread + stitchers + "exposure must be from 0 through 1.3",
+      "the stitcher's own exposure past its bound");
+  Row(NotOpened({croppers + "exposure=1.31"}),
+      kUnread + croppers + "exposure must be from 0 through 1.3",
+      "the cropper's own exposure past its bound");
+  Row(NotOpened({stitchers + "exposure=0.5", croppers + "exposure=1.31"}),
+      kUnread + croppers + "exposure must be from 0 through 1.3",
+      "the cropper's own past its bound beside the stitcher's in bounds: the order of eight bits takes it");
+  Row(NotOpened({stitchers + "exposure=1.31", croppers + "exposure=0.5"}),
+      kUnread + stitchers + "exposure must be from 0 through 1.3",
+      "the stitcher's own past its bound beside the cropper's in bounds: the order of ten bits takes it");
+  Row(NotOpened({stitchers + "exposure=0.5", croppers + "exposure=0.4", control + "Exposure_x100=90"}),
+      "nothing",
+      "all three places in bounds");
+  Row(NotOpened({exposure + "=0.5", control + "Exposure_x100=999", croppers + "exposure=9"}),
+      "nothing",
+      "the canonical key stands above the other three places of one layer");
   std::error_code ignored;
   fs::remove(settings, ignored);
 }
@@ -299,11 +380,19 @@ void TheTiling() {
   Expect(
       Begins(NotOpened({tiling + "=maybe"}), std::string(kUnread) + "Invalid tiled-inference configuration: "),
       "a tiling that is no number: " + NotOpened({tiling + "=maybe"}));
+  // Two tiles are one batch of two: a batch size a layer names at another value is the configurator's next
+  // refusal.
+  const std::string batch = "pipeline.primary-gie.batch-size";
+  Row(NotOpened({tiling + "=1", batch + "=2"}), "nothing", "the tiling on with a batch of two named");
+  Row(NotOpened({tiling + "=1", batch + "=1"}),
+      std::string(kUnread) + "Two-tile inference requires primary-gie.batch-size=2",
+      "the tiling on with a batch of one named");
+  Row(NotOpened({tiling + "=0", batch + "=1"}), "nothing", "the tiling off with a batch of one named");
 }
 
 // The session's memory profile, where the launch names it: one of the three words, in the spellings the
 // configurator takes.
-void TheProfile() {
+void TheProfile(const fs::path& settings) {
   const std::string profile = "runtime.gpu_memory_profile";
   const auto asked = [](const std::vector<std::string>& options) {
     return Asked(options, [](const amd::ProgramLaunch& launch) { return amd::MemoryProfileNotOpened(launch); });
@@ -316,6 +405,13 @@ void TheProfile() {
   Row(asked({profile + "=tiny"}), tiny, "a profile that is none");
   Row(NotOpened({profile + "=tiny"}), tiny, "and through the table's one question");
   Row(NotOpened({profile + "=low"}), "nothing", "the low profile through the table's one question");
+  // The launch's own word alone is asked: the configurator takes the profile from the account's settings or
+  // from the launch, and a game's own settings are not its to give.
+  std::ofstream(settings) << "runtime: {gpu_memory_profile: tiny}\n";
+  Row(asked({}), "nothing", "a profile the game's own settings name is no launch's word");
+  Row(asked({profile + "=tiny"}), tiny, "and the launch's own word over it is asked");
+  std::error_code ignored;
+  fs::remove(settings, ignored);
 }
 
 // A camera framed by the rink map is no question of this table: the start-up asks it of every Program launch
@@ -371,40 +467,146 @@ void TheMethod(const fs::path& settings) {
   Row(asked({}), "nothing", "one camera's offset alone is none: the launch synchronizes, by the game's method");
   std::ofstream(settings) << "game: {stitching: {frame_offsets: {left: 1.25}}}\nstitching: {sync_method: auto}\n";
   Row(asked({}), "nothing", "and by the automatic method where the game's own is that");
+  // Whether the launch synchronizes, asked with another method on the line than the layers under it give
+  // (the baseline's is the sound): opened where the launch synchronizes its cameras, refused in the kept
+  // offsets' sentence where it keeps them.
+  const std::string kept =
+      "naming another synchronization method on a launch that keeps the cameras' offsets: the launch's options or "
+      "overlay name stitching.sync_method as imu and game resolves audio without it: the application takes a game's "
+      "generated camera roles for expired where the method is not the one they were made with";
+  std::ofstream(settings) << "game: {stitching: {frame_offsets: {left: 1.25}}}\n";
+  Row(asked({method + "=imu"}), "nothing", "one camera's offset alone: the launch synchronizes, by the line's method");
+  std::ofstream(settings) << "game: {stitching: {frame_offsets: {right: 0}}}\n";
+  Row(asked({method + "=imu"}), "nothing", "the other camera's offset alone: the launch synchronizes");
+  std::ofstream(settings) << "game: {stitching: {frame_offsets: {left: 1.25, right: 0}}}\n";
+  Row(asked({method + "=imu"}), kept, "both offsets: the launch keeps them, and another method is refused");
+  // The cameras' starts are not the ones the saved offsets were made for: the launch synchronizes.
+  std::ofstream(settings) << "game: {stitching: {frame_offsets: {left: 1.25, right: 0}, input_start_times: "
+                             "{left.mp4: 1.5}}}\nstitching: {input_start_times: {left.mp4: 2.5}}\n";
+  Row(asked({method + "=imu"}),
+      "nothing",
+      "other starts than the saved offsets were made for: the launch synchronizes");
+  std::ofstream(settings) << "game: {stitching: {frame_offsets: {left: 1.25, right: 0}, input_start_times: "
+                             "{left.mp4: 1.5}}}\nstitching: {input_start_times: {left.mp4: 1.5}}\n";
+  Row(asked({method + "=imu"}), kept, "the starts the saved offsets were made for: the launch keeps them");
+  std::ofstream(settings) << "game: {stitching: {frame_offsets: {left: 1.25, right: 0}}}\nstitching: "
+                             "{input_start_times: {left.mp4: 2.5}}\n";
+  Row(asked({method + "=imu"}), "nothing", "a start where the offsets were made for none: the launch synchronizes");
+  std::ofstream(settings) << "game: {stitching: {frame_offsets: {left: 1.25, right: 0}}}\nstitching: "
+                             "{input_start_times: {left.mp4: 0}}\n";
+  Row(asked({method + "=imu"}), kept, "a start of nought is no start: the launch keeps the offsets");
+  Expect(
+      Begins(
+          asked({"stitching.input_start_times=5"}),
+          std::string(kUnread) + "Camera start times must be a map of at most two source recordings"),
+      "starts that are no map do not read: " + asked({"stitching.input_start_times=5"}));
+  // A method a layer sets to null is none: the launch is refused as the library's reader would end it.
+  std::ofstream(settings) << "stitching: {sync_method: ~}\n";
+  Row(asked({}), std::string(kUnread) + "stitching.sync_method is not set", "a method the game's settings make null");
+  Row(asked({}, true), std::string(kUnread) + "stitching.sync_method is not set", "and on a forced line");
+  Row(asked({method + "=audio"}), "nothing", "which the line's own method stands above");
+  // The offsets under the older key, which the configurator copies where the game's own key holds no map:
+  // such a game keeps its offsets, and another method by the line is refused as over the game's own key.
+  std::ofstream(settings) << "stitching: {frame_offsets: {left: 1.25, right: 0}}\n";
+  Row(asked({method + "=audio"}), "nothing", "offsets under the older key, and the method the launch resolves");
+  Row(asked({method + "=imu"}),
+      "naming another synchronization method on a launch that keeps the cameras' offsets: the launch's options or "
+      "overlay name stitching.sync_method as imu and game resolves audio without it: the application takes a game's "
+      "generated camera roles for expired where the method is not the one they were made with",
+      "another method by the line over offsets under the older key");
+  // The game's own key is a map with one camera's offset: the older key is not looked at, and the launch
+  // synchronizes.
+  std::ofstream(settings)
+      << "game: {stitching: {frame_offsets: {left: 1.25}}}\nstitching: {frame_offsets: {left: 1.25, right: 0}}\n";
+  Row(asked({method + "=imu"}), "nothing", "one offset under the game's own key, both under the older one");
   std::error_code ignored;
   fs::remove(settings, ignored);
 }
 
-// The stitch's precision.
-void ThePrecision(const fs::path& settings) {
+// The stitch's precision. A calibration is made at the precision the mode gives, eight bits as ten, and the
+// question of every line has been asked before this one (StitchPrecision.h). Left to this table's question:
+// the stitched archive on a launch that calibrates a game that saves no cameras yet, under the automatic
+// mode, whose chapters are found in the game's directory and read by their headers.
+void ThePrecision(const fs::path& settings, const fs::path& game) {
   const std::string mode = "pipeline.hmstitcher.properties.high-bit-depth";
-  const auto asked = [](const std::vector<std::string>& options) {
-    return Asked(options, [](const amd::ProgramLaunch& launch) { return amd::PrecisionNotOpened(launch); });
+  const auto asked = [](const std::vector<std::string>& options, bool stitched_archive) {
+    return Asked(
+        options, [&](const amd::ProgramLaunch& launch) { return amd::PrecisionNotOpened(launch, stitched_archive); });
   };
-  const auto off = [](const std::string& path) {
-    return "calibrating at eight bits: " + path +
-        " switches the stitch's ten bits off, and the application makes a calibration's stills and the frame its "
-        "rink mask keeps at the stitch's precision; the AMD launcher calibrates at ten bits whatever the key says";
+  const auto eight = [&](const std::string& chapter) {
+    return "a stitched archive from a panorama that is not the stitcher's ten-bit one (" + mode +
+        "=auto stitches at the cameras' eight bits: " + chapter +
+        " has 8 bits a sample, and game saves no cameras yet)";
   };
-  Row(asked({}), "nothing", "the baseline's mode on a game whose cameras are not found");
-  for (const char* word : {"1", "true", "TRUE", "auto", "Auto"})
-    Row(asked({mode + "=" + word}), "nothing", std::string("the mode ") + word);
-  for (const char* word : {"0", "false", "False"})
-    Row(asked({mode + "=" + word}), off(mode), std::string("the mode ") + word);
-  Row(asked({mode + "=maybe"}), kUnread + mode + " must be auto, true, false, 1, or 0", "a mode that is none");
-  // The desktop's control in the game's settings stands above the baseline's key, and below the line's.
-  const std::string control = "hstream_ui.camera_controls.Use_10_Bit_Grading";
-  std::ofstream(settings) << "hstream_ui: {camera_controls: {Use_10_Bit_Grading: false}}\n";
-  Row(asked({}), off(control), "the desktop's control off in the game's settings");
-  Row(asked({mode + "=1"}), "nothing", "which the line's own mode stands above");
-  std::ofstream(settings) << "hstream_ui: {camera_controls: {Use_10_Bit_Grading: [1]}}\n";
-  Row(asked({}), kUnread + control + " must be auto or a boolean", "a control that is a list");
-  // The automatic mode, of chapters whose headers do not read: the configurator's to settle.
-  std::ofstream(settings) << "game: {videos: {left: [left.mp4], right: [right.mp4]}}\n";
-  Row(asked({}), "nothing", "the automatic mode over chapters whose headers say nothing");
+  // A game whose cameras are not found: nothing is known, with the archive or without.
+  for (const bool archive : {true, false})
+    Row(asked({}, archive), "nothing", "the baseline's mode on a game whose cameras are not found");
+  // Each mode without the stitched archive: a calibration at eight bits plays.
+  for (const char* word : {"1", "true", "TRUE", "auto", "Auto", "0", "false", "False"})
+    Row(asked({mode + "=" + word}, false), "nothing", std::string("the mode ") + word);
+  // Two cameras of eight bits in the game's directory, which its settings do not save.
+  const fs::path left = game / "GX010107.MP4", right = game / "GX010106.MP4";
+  Chapter(left, false);
+  Chapter(right, false);
+  Row(asked({}, false), "nothing", "eight-bit cameras without the stitched archive: the calibration is made at eight");
+  const std::string refused = asked({}, true);
+  Expect(
+      refused == eight(left.filename().string()) || refused == eight(right.filename().string()),
+      "eight-bit cameras with the stitched archive, by a chapter's name: " + refused);
+  Row(NotOpened({}, true, false, true), refused, "and through the table's one question");
+  Row(NotOpened({}, true, false, false), "nothing", "which says nothing of a line without the archive");
+  // Without the stitched archive no chapter is opened for the question, and none is looked for: with the
+  // game's chapters replaced by pipes nobody writes, at which a reader of a header would wait, the question
+  // answers.
+  {
+    std::error_code gone;
+    fs::remove(left, gone);
+    fs::remove(right, gone);
+    Expect(mkfifo(left.c_str(), 0600) == 0 && mkfifo(right.c_str(), 0600) == 0, "the chapters are made pipes");
+    for (const bool through_the_table : {false, true}) {
+      auto answer = std::async(
+          std::launch::async, [&] { return through_the_table ? NotOpened({}, true, false, false) : asked({}, false); });
+      const bool at_once = answer.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+      if (!at_once)
+        // A reader waits at a pipe: it is let go, so that the test ends.
+        for (const fs::path& pipe : {left, right}) {
+          const int writer = open(pipe.c_str(), O_WRONLY | O_NONBLOCK);
+          if (writer >= 0)
+            close(writer);
+        }
+      Expect(
+          at_once && answer.get() == "nothing",
+          std::string("a launch without the stitched archive opens no chapter") +
+              (through_the_table ? ", through the table's one question" : ""));
+    }
+    fs::remove(left, gone);
+    fs::remove(right, gone);
+    Chapter(left, false);
+    Chapter(right, false);
+  }
+  // A forced mode is the question's of every line: ten bits over those cameras is opened, and eight bits
+  // with the archive is refused there, not here.
+  for (const char* word : {"1", "true", "0", "false"})
+    Row(asked({mode + "=" + word}, true), "nothing", std::string("the forced mode ") + word + " with the archive");
+  // One camera of ten bits beside one of eight: refused by the eight-bit chapter's name.
+  Chapter(left, true);
+  Row(asked({}, true), eight(right.filename().string()), "one camera of eight bits beside one of ten");
+  // Both of ten bits: opened.
+  Chapter(right, true);
+  Row(asked({}, true), "nothing", "ten-bit cameras with the stitched archive");
+  // A chapter whose header states no depth is the configurator's to settle, once the game is claimed.
+  Chapter(right, false, "mpeg4");
+  Row(asked({}, true), "nothing", "a chapter whose header states no depth");
+  // Cameras the game saves were read by the question of every line: nothing is read for them here.
+  Chapter(left, false);
+  Chapter(right, false);
+  std::ofstream(settings)
+      << "game: {videos: {left: [GX010107.MP4], right: [GX010106.MP4]}, stitching: {frame_offsets: {left: 0, right: 0}}}\n";
+  Row(asked({}, true), "nothing", "eight-bit cameras the game saves are the other question's");
   std::error_code ignored;
   fs::remove(settings, ignored);
-  Row(NotOpened({mode + "=0"}), off(mode), "through the table's one question");
+  fs::remove(left, ignored);
+  fs::remove(right, ignored);
 }
 
 // The renderer of the maps.
@@ -422,11 +624,76 @@ void TheRenderer() {
 }
 
 // The play tracker's database and which sweater is Home's, as the window writes them on Program's line.
-void TheDatabaseAndTheSide() {
+void TheDatabaseAndTheSide(const fs::path& settings) {
   const std::string properties = "pipeline.ds-playtracker.private-properties.";
-  Row(NotOpened({properties + "telemetry-db-dir=/somewhere/output/game", properties + "telemetry-game-id=game"}),
+  const std::string directory = properties + "telemetry-db-dir", name = properties + "telemetry-game-id";
+  Row(NotOpened({directory + "=/somewhere/output/game", name + "=game"}),
       "nothing",
       "the database's directory and the game's name in it");
+  // The directory is the recording's question's, which the start-up asks first, and not this table's. The
+  // name is read as the parser makes a private property's text: a map's or a list's is what YAML writes of
+  // it, which the parser takes where it holds neither character.
+  Row(NotOpened({directory + ".below=1"}), "nothing", "a directory that an option makes a map is not asked here");
+  Row(NotOpened({name + ".below=1"}), "nothing", "a game's name that an option makes a map of plain words");
+  // On Program's line the launcher's resolver reads the name as one text and refuses a map, which is the
+  // recording's question's to say, before this one; the panorama's line asks no resolver, and the parser's
+  // text of the map holds the semicolon.
+  Row(NotOpened({name + ".below=a;b"}),
+      "nothing",
+      "a game's name that an option makes a map with a semicolon in it, on Program's line");
+  Row(NotOpened({name + ".below=a;b"}, false),
+      kUnread + name +
+          ": Private plugin property value for 'telemetry-game-id' must not contain '=' or ';' (the launch records "
+          "nothing, so the play tracker's parser reads the name as it stands)",
+      "the same map on the panorama's line");
+  // The game's name where the launch records nothing: the parser of the play tracker's private properties
+  // reads it as it stands, on every pipeline, and refuses `=` and `;` in a value.
+  const std::string parsers = kUnread + name +
+      ": Private plugin property value for 'telemetry-game-id' must not contain '=' or ';' (the launch records "
+      "nothing, so the play tracker's parser reads the name as it stands)";
+  Row(NotOpened({name + "=evening game"}), "nothing", "a plain name on a launch that records nothing");
+  Row(NotOpened({name + "=g;h"}), parsers, "a name with a semicolon on a launch that names no directory");
+  Row(NotOpened({name + "=g;h"}, false), parsers, "and on the panorama's line, whose pipelines the parser reads too");
+  // Where a recording is made the launcher's resolver has held the name before this question is asked, in
+  // its own words (the recording's question of every Program line): nothing is said here.
+  Row(NotOpened({directory + "=/somewhere/output/game", name + "=g;h"}),
+      "nothing",
+      "a name with a semicolon where a recording is made is the recording's question's");
+  // A desktop's launch whose own layer switches the recording off records nothing, whatever directory is
+  // named: the name reaches the parser.
+  setenv("HSTREAM_UI_PARENT_PID", "1", 1);
+  setenv("HSTREAM_UI_PREVIEW_OVERLAYS", "0", 1);
+  Row(NotOpened({"hstream_ui.job.capture_telemetry=false", directory + "=/somewhere/output/game", name + "=g;h"}),
+      parsers,
+      "a desktop's launch with its recording switched off and a name with a semicolon");
+  Row(NotOpened({"hstream_ui.job.capture_telemetry=false", directory + "=/somewhere/output/game", name + "=game"}),
+      "nothing",
+      "the same launch with a plain name");
+  unsetenv("HSTREAM_UI_PARENT_PID");
+  unsetenv("HSTREAM_UI_PREVIEW_OVERLAYS");
+  // A managed run with its recording off records nothing, and nothing puts the game's own name in the
+  // name's place: the name reaches the parser. With the recording on the run has the game's own name, which
+  // the launcher's resolver and the configurator put there.
+  const fs::path manifest = settings.parent_path().parent_path().parent_path() / "window-manifest.yaml";
+  std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+  setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+  Row(NotOpened({"hstream_ui.job.capture_telemetry=false", name + "=g;h"}),
+      parsers,
+      "a managed run with its recording off and a name with a semicolon");
+  Row(NotOpened({"hstream_ui.job.capture_telemetry=true", name + "=g;h"}),
+      "nothing",
+      "a managed run that records has the game's own name in that name's place");
+  unsetenv("HSTREAM_JOB_MANIFEST");
+  std::error_code gone;
+  fs::remove(manifest, gone);
+  // Whichever layer holds the name: an equals sign, which no option's value can hold, in the game's settings.
+  std::ofstream(settings) << "pipeline: {ds-playtracker: {private-properties: {telemetry-game-id: \"a=b\"}}}\n";
+  for (const bool program : {true, false})
+    Row(NotOpened({}, program), parsers, "a name with an equals sign in the game's own settings");
+  Row(NotOpened({name + "=game"}), "nothing", "which the line's own plain name stands above");
+  std::error_code ignored;
+  fs::remove(settings, ignored);
+
   const std::string side = "game.home_is_dark", second = "pipeline.player-analytics.home-is-dark";
   for (const char* word : {"true", "false", "1", "0", "null", "~"})
     Row(NotOpened({side + "=" + word, second + "=" + word}), "nothing", std::string("Home's sweater at ") + word);
@@ -439,28 +706,82 @@ void TheDatabaseAndTheSide() {
 }
 
 // The other backend's compiled detector, and a drawing's switch.
-void TheRest() {
+void TheRest(const fs::path& settings, const fs::path& root) {
   const std::string engine = "pipeline.primary-gie.model-engine-file";
   Row(NotOpened({engine + "=/somewhere/model.engine"}),
       "nothing",
-      "the other backend's compiled detector, by its path");
-  for (const char* drawing :
-       {"plot.plot_pose",
-        "pipeline.player-analytics.draw-pose",
-        "pipeline.player-analytics.pose.continuous-drawing",
-        "plot.plot_individual_player_tracking",
-        "pipeline.hmplaycropper.plot-player-tracking"}) {
+      "the other backend's compiled detector, by a path that is not there");
+  Row(NotOpened({engine + "=model.engine"}), "nothing", "a path beside the structural file that is not there");
+  // A path whose resolution fails otherwise than for a file that is not there ends the detector's parser.
+  const auto unresolved = [&](const std::string& path) {
+    return kUnread + engine + " is a path the detector's parser does not resolve (" + path +
+        "): Could not parse model-engine-file in primary-gie";
+  };
+  Row(NotOpened({engine + "=/dev/null/x.engine"}),
+      unresolved("/dev/null/x.engine"),
+      "a path through a component that is no directory");
+  const fs::path loop = root / "loop";
+  std::error_code ignored;
+  fs::remove(loop, ignored);
+  fs::create_symlink(loop, loop);
+  Row(NotOpened({engine + "=" + (loop / "x.engine").string()}),
+      unresolved((loop / "x.engine").string()),
+      "a path through a link that loops");
+  fs::remove(loop, ignored);
+  const fs::path there = root / "there.engine";
+  std::ofstream(there) << "an engine\n";
+  Row(NotOpened({engine + "=" + there.string()}), "nothing", "a path that is there");
+  Row(NotOpened({engine + "=/dev/null/x.engine"}, false),
+      "nothing",
+      "the panorama's line has no detector's section on");
+  Row(NotOpened({engine + ".below=1"}),
+      kUnread + engine + " is a map where the application reads one value",
+      "a path that an option makes a map");
+  // Whichever layer holds the path: the detector's parser reads the resolved one.
+  std::ofstream(settings) << "pipeline: {primary-gie: {model-engine-file: /dev/null/x.engine}}\n";
+  Row(NotOpened({}), unresolved("/dev/null/x.engine"), "a path in the game's own settings that does not resolve");
+  Row(NotOpened({}, false), "nothing", "which the panorama's line does not read");
+  Row(NotOpened({engine + "=" + there.string()}), "nothing", "and the line's own path stands above it");
+  std::ofstream(settings) << "pipeline: {primary-gie: {model-engine-file: [a, b]}}\n";
+  Row(NotOpened({}),
+      kUnread + engine + " is a list where the application reads one value",
+      "a list in the game's own settings");
+  fs::remove(settings, ignored);
+  fs::remove(there, ignored);
+
+  // The drawings' eleven switches: a YAML boolean each; the analytics' own five are read by the analytics'
+  // reader where the line names them, which takes 1 and 0 too.
+  struct Drawing {
+    const char* key;
+    bool of_the_analytics;
+  };
+  for (const Drawing& drawing :
+       {Drawing{"plot.plot_pose", false},
+        Drawing{"pipeline.player-analytics.draw-pose", true},
+        Drawing{"pipeline.player-analytics.pose.continuous-drawing", true},
+        Drawing{"plot.plot_jersey_numbers", false},
+        Drawing{"pipeline.player-analytics.draw-jerseys", true},
+        Drawing{"plot.plot_actions", false},
+        Drawing{"pipeline.player-analytics.draw-actions", true},
+        Drawing{"plot.plot_teams", false},
+        Drawing{"pipeline.player-analytics.draw-teams", true},
+        Drawing{"plot.plot_individual_player_tracking", false},
+        Drawing{"pipeline.hmplaycropper.plot-player-tracking", false}}) {
+    const std::string key = drawing.key;
     for (const char* word : {"true", "false"})
-      Row(NotOpened({std::string(drawing) + "=" + word}), "nothing", std::string(drawing) + " at " + word);
-    Row(NotOpened({std::string(drawing) + "=perhaps"}),
-        std::string(kUnread) + drawing + " is no boolean",
-        std::string(drawing) + " at a word that is no boolean");
+      Row(NotOpened({key + "=" + word}), "nothing", key + " at " + word);
+    Row(NotOpened({key + "=perhaps"}), kUnread + key + " is no boolean", key + " at a word that is no boolean");
+    for (const char* digit : {"1", "0"})
+      Row(NotOpened({key + "=" + digit}),
+          drawing.of_the_analytics ? std::string("nothing") : kUnread + key + " is no boolean",
+          key + " at " + digit +
+              (drawing.of_the_analytics ? ", which the analytics' reader takes" : ", which the mapping does not take"));
   }
 }
 
 // Where it is asked: by the closed table's questions of a launch the start-up sees calibrate, behind the
 // table's own values and before anything of the launch's pipelines.
-void WhereItIsAsked() {
+void WhereItIsAsked(const fs::path& settings) {
   const auto configs = hm::baseline_config::resolve_root();
   Expect(configs.ok(), "the configuration's directory is found");
   if (!configs.ok())
@@ -485,6 +806,30 @@ void WhereItIsAsked() {
       "the sound switched off, on a launch that calibrates");
   const std::string playing = opened({exposure + "=1.31"}, false);
   Expect(!mine(playing), "a line that plays is not asked, its game is not written: " + playing);
+  // A launch that only turns the saved output (unit 30c) is asked none of the window's readers: a tone of the
+  // game's own settings that does not read refuses a launch that calibrates, and not one that only turns.
+  std::ofstream(settings) << "video_out: {tone: {exposure: 2}}\n";
+  Row(opened({}, true),
+      kUnread + exposure + " must be from 0 through 1.3",
+      "a tone in the game's settings, calibrating");
+  const std::string turning = Asked({}, [&](const amd::ProgramLaunch& launch) {
+    return amd::CalibratingLaunchNotOpened(launch, program, *configs, /*calibrates=*/false, /*turns_alone=*/true);
+  });
+  Expect(!mine(turning), "a launch that only turns the saved output is not asked the window's readers: " + turning);
+  std::error_code ignored;
+  fs::remove(settings, ignored);
+  // The two values the application's parsers refuse behind the calibration's writes, through that question.
+  Row(opened({"pipeline.primary-gie.model-engine-file=/dev/null/x.engine"}, true),
+      std::string(kUnread) +
+          "pipeline.primary-gie.model-engine-file is a path the detector's parser does not resolve "
+          "(/dev/null/x.engine): Could not parse model-engine-file in primary-gie",
+      "an engine's path that does not resolve, on a launch that calibrates");
+  Row(opened({"pipeline.ds-playtracker.private-properties.telemetry-game-id=g;h"}, true),
+      std::string(kUnread) +
+          "pipeline.ds-playtracker.private-properties.telemetry-game-id: Private plugin property value for "
+          "'telemetry-game-id' must not contain '=' or ';' (the launch records nothing, so the play tracker's parser "
+          "reads the name as it stands)",
+      "a game's name the parser refuses, on a launch that calibrates");
 }
 
 } // namespace
@@ -526,14 +871,14 @@ int main(int argc, char** argv) {
   TheTonesStatements(argv[6]);
   TheCamera(settings);
   TheTiling();
-  TheProfile();
+  TheProfile(settings);
   TheFraming();
   TheMethod(settings);
-  ThePrecision(settings);
+  ThePrecision(settings, games / "game");
   TheRenderer();
-  TheDatabaseAndTheSide();
-  TheRest();
-  WhereItIsAsked();
+  TheDatabaseAndTheSide(settings);
+  TheRest(settings, root);
+  WhereItIsAsked(settings);
 
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

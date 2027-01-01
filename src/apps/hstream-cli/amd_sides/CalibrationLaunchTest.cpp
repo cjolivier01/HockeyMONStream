@@ -620,7 +620,8 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
       named({"stitching.stitch_rotate_degrees=1.5"}, false) ==
           std::string(
               "calibrating: the launch's options or overlay name stitching.stitch_rotate_degrees, and a launch that "
-              "calibrates game names only the settings its table opens (kOpenCalibrationSettings)"),
+              "calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
+              "kWindowCalibrationSettings)"),
       "another spelling of the rotation on a launch that calibrates: " +
           Said(named({"stitching.stitch_rotate_degrees=1.5"}, false)));
   const auto valued = [&](const std::vector<std::string>& options) {
@@ -1722,7 +1723,8 @@ void TheSides(const fs::path& configs, const fs::path& root) {
     };
     const auto outside = [](const std::string& key) {
       return "calibrating: the launch's options or overlay name " + key +
-          ", and a launch that calibrates game names only the settings its table opens (kOpenCalibrationSettings)";
+          ", and a launch that calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
+          "kWindowCalibrationSettings)";
     };
     for (const auto& line : {Program(), Panorama(), Panorama(true)})
       Expect(

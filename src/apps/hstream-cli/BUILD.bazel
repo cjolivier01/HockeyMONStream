@@ -4133,7 +4133,8 @@ cc_test(
 # What the start-up reads of the desktop's main window's settings on a launch it sees calibrate (unit 30i):
 # the second table of such a launch, its constant at the one value the window writes, each playing setting
 # as the application reads it, the configurator's statements the tone's reader writes a second time, and
-# where the closed table's questions ask it. A game that holds nothing; no launch and no GPU.
+# where the closed table's questions ask it. A game that holds nothing but the chapters the test makes for
+# the precision's question, with ffmpeg; no launch and no GPU.
 cc_test(
     name = "amd_window_calibration_test",
     size = "small",
@@ -4158,7 +4159,7 @@ cc_test(
     ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
-    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+    deps = [":amd_sides", ":player_frame_scan", "//src/libs/media:test_mp4"] + HSTREAM_CLI_ONE_DEPS,
 )
 
 # The passes of a calibration behind the stereo source element, on the device and without the application:

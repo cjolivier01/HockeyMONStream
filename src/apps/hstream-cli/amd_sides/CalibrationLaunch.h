@@ -29,16 +29,19 @@
 // then left pending, and the next launch calibrates it.
 //
 // What the start-up cannot do is mirror the application's configurator and parsers for whatever a line may
-// hold, and it does not try. For a launch it SEES calibrate, what the line may name is one closed table
-// (kOpenCalibrationSettings): nothing else reaches the parsers or a side from such a line. What the saved
+// hold, and it does not try. For a launch it SEES calibrate, what the line may name is a closed table
+// (kOpenCalibrationSettings), and on the desktop's main window's two lines that window's own table beside it
+// (WindowCalibration.h), each of whose settings is read before the claim as the application reads it:
+// nothing else reaches the parsers or a side from such a line. What the saved
 // game holds that the configurator decides by is read with the stitching library's own readers where it
 // publishes one, and said by name where it does not (the functions below say which). And the kinds of
 // calibration no launch of the one application has shown to finish are refused by name: a changed choice
 // on a line that does not make the calibration again by its own word, a saved frame plan without its
-// retained frames, a prompt on a calibration that has no owner (PromptLaunch.h), a solve that could not
-// replace the game's saved output. A solve from what a game saves for one (a frame plan with its retained
-// frames, manual control points) is opened where the stitcher's own preconditions hold, asked before the
-// claim (unit 30e, SavedSolveInputsRefused).
+// retained frames that records no clock of a scan that wrapped, a prompt on a calibration that has no owner
+// (PromptLaunch.h), a solve that could not replace the game's saved output. A solve from what a game saves
+// for one (a frame plan with its retained frames, or without them where it records the wrapped scan's clock,
+// and manual control points) is opened where the stitcher's own preconditions hold, asked before the
+// claim (units 30e and 30i, SavedSolveInputsRefused).
 //
 // One rule, asked twice. Where a side reads the pipeline's document, its rule is asked as it is, of the
 // pipeline as the application will have shaped it when the side is asked (PipelinesOf): model

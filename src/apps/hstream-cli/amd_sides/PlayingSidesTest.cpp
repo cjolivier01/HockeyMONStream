@@ -5710,8 +5710,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
       }
       // A launch the start-up sees calibrate names both by the window's table of such a line (unit 30i,
-      // WindowCalibration.h): the method where the launch synchronizes by one a launch has synchronized by,
-      // the precision where the calibration is made at ten bits.
+      // WindowCalibration.h): the method where the launch synchronizes its cameras, and the precision at each
+      // mode.
       for (const char* key : {"stitching.sync_method=audio", "pipeline.hmstitcher.properties.high-bit-depth=auto"})
         opened(
             with({"--force-reconfigure", std::string("--options=") + key}),
@@ -8392,7 +8392,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     const std::string pair_word = "--options=pipeline.hmstitcher.private-properties.emit-frame-pair-meta=1";
     const std::string closed =
         "calibrating: the launch's options or overlay name pipeline.hmstitcher.private-properties.emit-frame-pair-meta, "
-        "and a launch that calibrates saved names only the settings its table opens (kOpenCalibrationSettings)";
+        "and a launch that calibrates saved names only the settings its two tables open (kOpenCalibrationSettings, "
+        "kWindowCalibrationSettings)";
     const std::string key = "pipeline.hmstitcher.properties.high-bit-depth";
     // A player scan's line of the game: it makes no mask, and the configurator reads no kept frame for it.
     const std::vector<std::string> scan{
@@ -8438,6 +8439,22 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // TEN BITS AS IT WAS: ten-bit cameras under the baseline's `auto`, over a frame kept at ten bits.
     game_with(ten, "ten");
     plays("ten-bit cameras over a ten-bit frame");
+    // Program's line that plays is asked what the application's own parsers refuse of two settings (unit 30i,
+    // WindowCalibration.h, ParsersRefuse), as every line is: the parsers end the launch behind the claim.
+    refused_for(
+        and_word(program, "--options=pipeline.primary-gie.model-engine-file=/dev/null/x.engine"),
+        "a setting the application's parser refuses: pipeline.primary-gie.model-engine-file is a path the detector's "
+        "parser does not resolve (/dev/null/x.engine): Could not parse model-engine-file in primary-gie",
+        "Program that plays with an engine's path that does not resolve");
+    refused_for(
+        and_word(program, "--options=pipeline.ds-playtracker.private-properties.telemetry-game-id=g;h"),
+        "a setting the application's parser refuses: pipeline.ds-playtracker.private-properties.telemetry-game-id: "
+        "Private plugin property value for 'telemetry-game-id' must not contain '=' or ';' (the launch records "
+        "nothing, so the play tracker's parser reads the name as it stands)",
+        "Program that plays with a game's name the private properties' parser refuses");
+    opened(
+        and_word(program, "--options=pipeline.primary-gie.model-engine-file=/somewhere/model.engine"),
+        "Program that plays with an engine's path that is not there");
     opened(into("ENCODE_FILE,ENCODE_STITCHED_FILE"), "and Program into its archive and the stitched one at ten bits");
     // The line's own word that moves the mode is the window's rule's (WindowLine.h): held to the kept frame
     // and refused by name on Program's line, played on the panorama's, which makes no mask.
@@ -8468,13 +8485,13 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
          "--benchmark-stitching-only",
          "-t=1"},
         "the stitching benchmark of that game is not asked");
-    // The window's line names the precision at the game's own mode: the line without the key, seen alike, and
-    // a launch that calibrates names neither of the window's two keys.
-    refused_for(
+    // The window's line names the precision at the game's own mode: the line without the key, seen alike. A
+    // launch that calibrates names the window's two keys by the window's table of such a line (unit 30i): the
+    // method is the one the launch resolves without the word, the cameras' offsets being kept, and the
+    // precision is asked nothing on a launch that makes its mask alone.
+    opened(
         and_word(and_word(program, "--options=stitching.sync_method=audio"), "--options=" + key + "=auto"),
-        "calibrating: the launch's options or overlay name " + key +
-            ", and a launch that calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
-        "the window's two keys on a game whose kept frame is of another precision");
+        "the window's two keys on a game whose kept frame is of another precision: the mask is made and it goes on");
     // The stitched archive is the ten-bit panorama's: refused in the sinks' side's words, before the claim.
     refused_for(
         into("ENCODE_FILE,ENCODE_STITCHED_FILE"),
@@ -8736,6 +8753,50 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     game_with(ten, "ten", kBoxOn);
     fs::remove(game / "GX010106.MP4");
     opened(and_word(program, pair_word), "the box on over that camera asks no chapter");
+
+    // A GAME THAT SAVES NO CAMERAS YET, WITH THE STITCHED ARCHIVE (unit 30i, WindowCalibration.h). The question
+    // above reads the cameras a game saves. A new game saves none: its launch calibrates, and the sinks' side
+    // would refuse an eight-bit panorama behind the calibration. The window's table's question finds the
+    // chapters in the game's directory as the configurator will: an eight-bit one refuses the stitched archive
+    // before the claim, in the sinks' side's words with the chapter's name; the same launch without that
+    // archive goes on and calibrates at eight bits; ten-bit chapters go on with the archive; and a forced
+    // mode is the question's above.
+    {
+      const auto new_game_with = [&](const char* right) {
+        WriteGame(game, "");
+        for (const char* chapter : kChapters)
+          fs::copy_file(aside / (std::string(chapter) == "GX010106.MP4" ? right : "ten") / chapter, game / chapter);
+      };
+      const auto of_a_new_game = [&](const std::string& sinks, const std::string& more = {}) {
+        std::vector<std::string> line = into(sinks);
+        // A new game has no corners for the board the baseline draws: the launch switches its board off.
+        line.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+        line.push_back("--start-time=1");
+        if (!more.empty())
+          line.push_back(more);
+        return line;
+      };
+      new_game_with("eight");
+      refused_for(
+          of_a_new_game("ENCODE_FILE,ENCODE_STITCHED_FILE"),
+          stitched + key +
+              "=auto stitches at the cameras' eight bits: GX010106.MP4 has 8 bits a sample, and saved saves no "
+              "cameras yet)",
+          "a new game with an eight-bit camera, into the stitched archive");
+      opened(of_a_new_game("ENCODE_FILE"), "the same game into Program's archive alone: it calibrates at eight bits");
+      opened(of_a_new_game("FAKE"), "and into the sink that discards");
+      opened(
+          of_a_new_game("ENCODE_FILE,ENCODE_STITCHED_FILE", "--options=" + key + "=1"),
+          "the same game into the stitched archive with ten bits forced by the line");
+      refused_for(
+          of_a_new_game("ENCODE_FILE,ENCODE_STITCHED_FILE", "--options=" + key + "=0"),
+          stitched + key + "=0 stitches at eight bits)",
+          "and with eight bits forced by the line: the question of every line");
+      new_game_with("ten");
+      opened(
+          of_a_new_game("ENCODE_FILE,ENCODE_STITCHED_FILE"),
+          "a new game of ten-bit cameras, into the stitched archive");
+    }
   }
   // No solve is opened that a changed choice asks for (CalibrationLaunch.h). A calibration saved under a
   // claim of its owner, with the control points' two filters on: a line that names neither asks for the
@@ -8801,7 +8862,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     refused_for(
         with({"--force-reconfigure", "--options=stitching.control_point_resolution=1k"}),
         "calibrating: the launch's options or overlay name stitching.control_point_resolution, and a launch that "
-        "calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
+        "calibrates saved names only the settings its two tables open (kOpenCalibrationSettings, "
+        "kWindowCalibrationSettings)",
         "a forced line that names a setting outside its tables");
     refused_for(
         with({"--force-reconfigure", "--options=pipeline.hmaudio.enable=0"}),
@@ -8814,7 +8876,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     refused_for(
         with({"--force-reconfigure", "--options=plot.plot_pose=false"}),
         "calibrating: the launch's options or overlay name plot.plot_pose, and a launch that calibrates saved "
-        "names only the settings its table opens (kOpenCalibrationSettings)",
+        "names only the settings its two tables open (kOpenCalibrationSettings, kWindowCalibrationSettings)",
         "a forced line of the panorama's that names a setting of Program's line alone");
     opened(
         {"p",
@@ -8833,19 +8895,22 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
              "--options=stitching.post_stitch_rotate_degrees=1.5",
              "--options=stitching.control_point_resolution=1k"}),
         "calibrating: the launch's options or overlay name stitching.control_point_resolution, and a launch that "
-        "calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
+        "calibrates saved names only the settings its two tables open (kOpenCalibrationSettings, "
+        "kWindowCalibrationSettings)",
         "a forced line that turns and names a setting outside its tables");
     opened(with({"--options=pipeline.hmaudio.enable=0"}), "the same option on a line that plays");
-    // The window's settings that a calibration reads, at the values a launch was played with (unit 30i): the
-    // session's memory profile by each of its words, the cameras synchronized by each of the methods, and
-    // Hugin's own renderer. A word no reader takes is refused in the reader's sentence, and so is a stitch at
-    // eight bits, at which the AMD launcher makes no calibration.
+    // The window's settings that a calibration reads (unit 30i): the session's memory profile by each of its
+    // words, the cameras synchronized by each of the methods, Hugin's own renderer, and the stitch's precision
+    // at each mode: a calibration at eight bits plays. A word no reader takes is refused in the reader's
+    // sentence.
     for (const char* option :
          {"runtime.gpu_memory_profile=low",
           "runtime.gpu_memory_profile=standard",
           "stitching.sync_method=imu",
           "stitching.sync_method=auto",
-          "stitching.canvas_renderer=hugin"})
+          "stitching.canvas_renderer=hugin",
+          "pipeline.hmstitcher.properties.high-bit-depth=0",
+          "pipeline.hmstitcher.properties.high-bit-depth=1"})
       opened(
           with({"--force-reconfigure", std::string("--options=") + option}),
           std::string("a forced line that names ") + option);
@@ -8864,12 +8929,75 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         "calibrating with a setting that does not read: runtime.gpu_memory_profile must be auto, low, or standard "
         "(got 'tiny')",
         "a forced line under a memory profile that is none");
-    refused_for(
-        with({"--force-reconfigure", "--options=pipeline.hmstitcher.properties.high-bit-depth=0"}),
-        "calibrating at eight bits: pipeline.hmstitcher.properties.high-bit-depth switches the stitch's ten bits "
-        "off, and the application makes a calibration's stills and the frame its rink mask keeps at the stitch's "
-        "precision; the AMD launcher calibrates at ten bits whatever the key says",
-        "a forced line at eight bits");
+    // Two values the window's table opens that the application's own parsers refuse once the game is written
+    // (unit 30i): the other backend's compiled detector by a path the detector's parser does not resolve, and
+    // the game's name in the play tracker's database with a character the parser of the play tracker's private
+    // properties refuses, on a launch that records nothing. Each is refused before the claim, in the parser's
+    // words; where a recording is made the launcher's resolver refuses the name first, in its own.
+    {
+      const auto program_with_option = [](const std::string& option, bool forced) {
+        std::vector<std::string> line{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE"};
+        if (forced)
+          line.push_back("--force-reconfigure");
+        line.push_back("--options=" + option);
+        return line;
+      };
+      const std::string engine = "pipeline.primary-gie.model-engine-file";
+      const std::string name = "pipeline.ds-playtracker.private-properties.telemetry-game-id";
+      const std::string unread = "calibrating with a setting that does not read: ";
+      refused_for(
+          program_with_option(engine + "=/dev/null/x.engine", true),
+          unread + engine +
+              " is a path the detector's parser does not resolve (/dev/null/x.engine): Could not parse "
+              "model-engine-file in primary-gie",
+          "a forced line of Program's whose engine's path does not resolve");
+      opened(
+          program_with_option(engine + "=/somewhere/model.engine", true),
+          "a forced line of Program's whose engine's path is not there");
+      refused_for(
+          program_with_option(name + "=g;h", true),
+          unread + name +
+              ": Private plugin property value for 'telemetry-game-id' must not contain '=' or ';' (the launch "
+              "records nothing, so the play tracker's parser reads the name as it stands)",
+          "a forced line of Program's with a game's name the private properties' parser refuses");
+      opened(program_with_option(name + "=evening", true), "a forced line of Program's with a plain name");
+      {
+        std::vector<std::string> recorded = program_with_option(name + "=g;h", true);
+        recorded.push_back(
+            "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=" +
+            (games.parent_path() / "window-recordings").string());
+        refused_for(
+            recorded,
+            "a Program launch the AMD launcher refuses: The telemetry game name cannot contain ';', '=' or a NUL: g;h",
+            "the same name where the launch records: the launcher's resolver's own refusal, asked first");
+      }
+      // Program's line of this game without `--force-reconfigure` makes the rink mask the game has not: it
+      // calibrates all the same, and is refused as the forced one is.
+      refused_for(
+          program_with_option(engine + "=/dev/null/x.engine", false),
+          unread + engine +
+              " is a path the detector's parser does not resolve (/dev/null/x.engine): Could not parse "
+              "model-engine-file in primary-gie",
+          "the same path on Program's line that makes its mask");
+      refused_for(
+          program_with_option(name + "=g;h", false),
+          unread + name +
+              ": Private plugin property value for 'telemetry-game-id' must not contain '=' or ';' (the launch "
+              "records nothing, so the play tracker's parser reads the name as it stands)",
+          "the same name on Program's line that makes its mask");
+      // A line that plays is asked the same two: the parsers end it behind the claim all the same. Here the
+      // panorama's line; Program's line that plays is asked below, on a game that has its mask.
+      const std::string parsers = "a setting the application's parser refuses: ";
+      // The panorama's line has no detector's section on, and its play tracker's private properties are parsed
+      // all the same.
+      opened(with({"--options=" + engine + "=/dev/null/x.engine"}), "the stitched playback with that path");
+      refused_for(
+          with({"--options=" + name + "=g;h"}),
+          parsers + name +
+              ": Private plugin property value for 'telemetry-game-id' must not contain '=' or ';' (the launch "
+              "records nothing, so the play tracker's parser reads the name as it stands)",
+          "the stitched playback with that name");
+    }
     {
       // A solve whose matcher's model the stitching library neither has nor names an asset for: DeDoDe with
       // LightGlue, whose model is never fetched. The application would end such a launch behind the forced
@@ -8901,7 +9029,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       refused_for(
           with({"--force-reconfigure", "--options=pipeline.hmaudio.alsa-dest-device.x=1"}),
           "calibrating: the launch's options or overlay name pipeline.hmaudio.alsa-dest-device.x, and a launch that "
-          "calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
+          "calibrates saved names only the settings its two tables open (kOpenCalibrationSettings, "
+          "kWindowCalibrationSettings)",
           "the sound device made a map on a forced line");
       unread(
           with({"--stitch-frame-time=00:00:05", "--options=stitching.control_point_filtering.epipolar_ransac=1"}),
@@ -10058,6 +10187,44 @@ void TheViewFramedAgain(const fs::path& games) {
     const std::string listed = Listing(game);
     opened(with(program, {narrower, undrawn}), "a view edit by the line's width, Program's board switched off");
     opened(with(program, {narrower, "--stitching-calibration-only"}), "a view edit on the panorama's line");
+    // With the settings the desktop's main window writes on a line (unit 30i, WindowCalibration.h). A launch
+    // that frames a view again is one the start-up sees calibrate, so the window's table is asked of it as of
+    // any such launch: its keys are open on the window's two lines, its constant at the one value the window
+    // writes, and the cameras' offsets are kept, so the method the line names is the one the launch resolves
+    // without its word.
+    const std::vector<std::string> by_the_window{
+        "--output-label=",
+        "--options=playback.realtime=false",
+        "--options=stitching.sync_method=audio",
+        "--options=pipeline.hmstitcher.properties.high-bit-depth=auto",
+        "--options=stitching.canvas_renderer=native",
+        "--options=video_out.tone.exposure=0",
+        "--options=pipeline.hmaudio.enable=1"};
+    opened(
+        with(with(program, {narrower, undrawn}), by_the_window),
+        "a view edit by the line's width with the window's settings, Program's board switched off");
+    opened(
+        with(with(program, {narrower, "--stitching-calibration-only"}), by_the_window),
+        "a view edit with the window's settings on the panorama's line");
+    refused_for(
+        with(program, {narrower, undrawn, "--options=pipeline.hmaudio.enable=0"}),
+        "a constant of the desktop's lines at another value: the launch's options or overlay name "
+        "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
+        "a view edit with the sound switched off");
+    refused_for(
+        with(program, {narrower, undrawn, "--options=stitching.sync_method=imu"}),
+        "naming another synchronization method on a launch that keeps the cameras' offsets: the launch's options or "
+        "overlay name stitching.sync_method as imu and saved resolves audio without it: the application takes a "
+        "game's generated camera roles for expired where the method is not the one they were made with",
+        "a view edit with another method than the game's, its cameras' offsets being kept");
+    // A key of neither table is refused by its name, as on any line the start-up sees calibrate. The key is a
+    // setting of Program's stages on the panorama's line: a choice of the solve there would make the launch no
+    // view edit at all, which the view edit's own question answers first.
+    refused_for(
+        with(program, {narrower, "--stitching-calibration-only", "--options=plot.plot_pose=false"}),
+        "calibrating: the launch's options or overlay name plot.plot_pose, and a launch that calibrates saved "
+        "names only the settings its two tables open (kOpenCalibrationSettings, kWindowCalibrationSettings)",
+        "a view edit on the panorama's line that names a key of neither table");
     Expect(Listing(game) == listed, "a launch that frames again is opened with the game as it was");
   }
   // EACH REFUSAL OF A VIEW FRAMED AGAIN, by name.

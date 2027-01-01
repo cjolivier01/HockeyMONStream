@@ -244,8 +244,13 @@ std::optional<std::string> CalibrationNamesOutsideItsTable(
       return "turning the stitched output: the launch's options or overlay name " + path +
           ", and a launch that turns the saved output of " + launch.game.filename().string() +
           " names only the settings the calibration's table opens (kOpenCalibrationSettings)";
+    // A line of the window's has two tables, and the refusal names both; a line that only retains a frame
+    // plan's frames has the closed one alone.
     return "calibrating: the launch's options or overlay name " + path + ", and a launch that calibrates " +
-        launch.game.filename().string() + " names only the settings its table opens (kOpenCalibrationSettings)";
+        launch.game.filename().string() +
+        (windows ? " names only the settings its two tables open (kOpenCalibrationSettings, "
+                   "kWindowCalibrationSettings)"
+                 : " names only the settings its table opens (kOpenCalibrationSettings)");
   }
   return std::nullopt;
 }
@@ -2262,9 +2267,20 @@ std::optional<std::string> CalibratingLaunchNotOpened(
       return unread;
   // The main window's settings of a launch that calibrates that are no calibration's: its constants at
   // their one value, and each playing setting as the application reads it (WindowCalibration.h).
-  if (calibrates)
-    if (const auto window = WindowCalibrationNotOpened(launch, !line.calibration_only, line.forced))
+  if (calibrates) {
+    if (const auto window = WindowCalibrationNotOpened(
+            launch,
+            !line.calibration_only,
+            line.forced,
+            /*stitched_archive=*/line.sinks.count("ENCODE_STITCHED_FILE") != 0,
+            config_directory))
       return window;
+  } else if (!line.benchmark && !line.scan && !line.materializes) {
+    // Two of those settings are refused by the application's own parsers whatever the launch does, behind the
+    // claim: asked of a line that plays, and of one that only turns the saved output, too.
+    if (const auto parsers = ParsersRefuse(launch, !line.calibration_only, config_directory))
+      return "a setting the application's parser refuses: " + *parsers;
+  }
   // The desktop's constants at the one value its source writes: all six on a line that calibrates or turns
   // the saved output, which is given the closed table as a calibrating one is (unit 30c), the stitcher's own
   // preview on a line that plays.
