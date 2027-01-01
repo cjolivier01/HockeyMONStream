@@ -41600,8 +41600,9 @@ crop's variable, the leveling's where a calibration is pending, and the
 scoreboard layout's variable, which it sets on every native launch. The
 first part by itself opened no Play of the desktop on a kept graph: two of
 its questions refused the window's launch for the prompt and for the
-layout's variable. The second part opens the Play that shows a preview and
-is no managed run: Stitching Calibration mode under the embedded windows,
+layout's variable. The second part opens the Play that shows a preview, is
+no managed run and plays at the rotation its game has, a new game's at
+nought: Stitching Calibration mode under the embedded windows,
 Restart Stage there, a saved view edit played in that mode, and Program's
 line with a mask of the first frame where neither an export nor the DriveGPT
 database is on. Five Plays of the desktop on a kept graph stay refused by
@@ -41898,6 +41899,147 @@ request's first head were made at earlier trees, each named below.
 - What a kept graph's outputs do behind a seek was played under the monitor
   alone, and the process's pause and the keys likewise.
 
+**How the second part was checked.** Its code is `104414fef69d`, which holds
+master `3bc83483b56d`; what stands behind that commit changes texts alone.
+The launches on the card were made at `022cfe5d7752`, on master
+`923499d30237`. Behind them came, in order: the merge of master
+`e6e91de5a23a`, which brings the third change of
+[unit 30d](#unit-30d-the-scoreboards-selection) (the page into archives
+alone, its refusal in a managed run, and the layout's variable on a launch
+that turns, whose word left the variable's question); one row of
+`amd_playing_sides_test`, for a board in use behind a view framed again in
+a kept graph; the merge of master `3bc83483b56d`, which switches ONNX
+Runtime's telemetry off in a library every program links; and the two
+refusals of a turn in a kept graph under a preview, with their rows. None
+of the launches played here draws or reads a board, turns an output or is a
+managed run.
+
+- *Without a device*, at `104414fef69d`. On a host with no card, against the
+  shared SDK, which is another than the cards' hosts', by the build tool and
+  contained with no GPU in reach: 114 of the package's 131 device-free
+  rules, and all pass. On the RX 9060 XT's host, against its own SDK, by
+  hand in three sets and contained the same way: 57 of those rules, the
+  fourteen that hold this unit's sides and cases among them, and all pass;
+  the rest of the set was not run there. On the Radeon 780M's host, against
+  its own SDK, by hand and contained the same way:
+  `amd_playing_sides_test` 8578 checks, `amd_calibration_launch_test` 5354,
+  `amd_scoreboard_launch_test` 327, `amd_prepared_detector_test` 126 and
+  `one_application_launch_test` 966 launches. Seventeen rules, the case
+  twins of other units, which name no file this part changes, were not run.
+- *Single edits.* Twenty, each made in an export of the commit on the host
+  with no card, built under ROCm with no cache beside the export's own root
+  and run with the four tests that hold this part's rows, the unedited
+  sources before and after them: each is refused by a row. (The RX's host
+  ran the unedited sources and the first of the twenty the same way, in a
+  clone put at the commit; the rest was not run there.) Of the
+  start-up's statements and the two questions of a kept graph: every
+  preview counted as an archive; a managed run under a preview opened; the
+  manifest alone, which takes in a managed run into the sink that discards;
+  an archive opened; the variable asked by the page's member, in the
+  start-up and in the question; the prompt's question of every kept graph;
+  and the variable never refused on a kept graph. Of the turn's two words:
+  the variable's never asked; asked of every turn under an output, which is
+  the word unit 30d's third change took out; asked of every kept graph
+  under an output; said ahead of the kept graph's own sentence; the
+  prompt's never asked; asked of a turn with no output on its graph; said
+  ahead of the kept graph's own sentence; and the turn's reason said twice.
+  Of the side's keeper: the launch's maker without it; `std::cout` alone
+  kept; the flags not put back; the precision not put back. The twelve that
+  are no turn's were also run at `022cfe5d7752` and at `b8f2157d727a`, the
+  first merged tree, on the host with no card.
+- *The keeper's rows* (`amd_prepared_detector_test`). A stand-in maker
+  leaves the three streams in fixed notation with two decimals, as the SDK's
+  compile leaves `std::cout`: asked by itself it leaves them so, and asked
+  through the keeper it leaves nothing, with the streams in their first
+  state and in one set before (a precision of 17, scientific notation,
+  hexadecimal), where the maker fails and where it throws. The launch's own
+  maker is held through the one thing the launcher's detector calls back
+  before it reaches a device, the launch's question whether it was stopped:
+  a question that leaves the streams fixed leaves nothing behind the maker.
+- *Nine portable rules name a file this part changes.* Four twins play its
+  cases or its stand-ins: the calibration cases' (`amd_calibration_case_test`:
+  439 plays of the 49 cases), the prompts' (198 plays of 22), the view
+  edit's (254 of 33) and the window calibration's (142 of 9), each case
+  accepted of a stand-in that answers as its role does and refused of one
+  that does one thing wrong. Two words a stand-in can be told are no fault,
+  and the cases accept both: the host's other pace, at which the
+  application's solve comes to a prompt before the application has read a
+  pause's resume, and the other notation of an answer's numbers. Four name
+  the list of the window's line or read the start-up's sources as text (the
+  window line's twin, 143 plays; its statements' test, 955 checks; the
+  list's test, 778; the records', 8250), and the sessions' test reads every
+  Python file of the package. At `104414fef69d` the nine pass among the 114
+  above, by the build tool under the CUDA build on the x86-64 host (the
+  calibration cases' twin in 184 s, the sessions' test with 91 files read),
+  and by `python3` on the Jetson, contained, on an export of that commit
+  (that twin in 244 s; 90 files read).
+- *The kinds, and NVIDIA's build,* at `104414fef69d` against master
+  `3bc83483b56d`. On the x86-64 host: 52 manual rules at both; 10203
+  outputs at each, every one with the same bytes; 2106 compile command
+  lines, identical; under CUDA 1634 rules at both, 1326 built, 307 left out
+  as AMD-only and one by a constraint of its own, none wrong. The root the
+  two were built in held an earlier master; that master's snapshot ran 181
+  actions on top of it and the commit's ran none, with no cache beside the
+  root's own. One manual rule,
+  `configurator_scoreboard_uri_test`, links at neither commit, as on
+  master. On the Radeon 780M's host under ROCm: the AMD launcher's ten
+  files (its two programs and the objects of their own four sources), built
+  at both commits in one root, have the same bytes. On the RX 9060 XT's
+  host under ROCm, at the commit: 1634 rules, of which a ROCm build has 1273
+  and leaves out 361 as NVIDIA-only, none wrong.
+- *On the Radeon 780M*, under GStreamer 1.28.2, at `022cfe5d7752`: each of
+  the eight new cases once by each program, every preview into no window and
+  no sound device, each case on a game of its own that holds the two cameras
+  and nothing else. The window's three cases play the window's own lines,
+  which have no limit of time and the baseline's four calibration pairs; the
+  other five are the calibration's, the prompts' and the view edit's own
+  lines, with one calibration pair and a limit of a quarter of a second (15
+  pairs). The cases were started by a runner of this unit's, by hand of the
+  built programs, inside the card's container.
+  - The one application. `kept_stitched`: the first pause prepared at once,
+    ahead of the features' end, and its resume acknowledged before the
+    leveling was asked; both prompts answered; the graph kept (its restart's
+    record says `kept`, once); the monitor's first picture behind the crop,
+    at 6524x2042; the second pause twelve pairs into the playback; 49 pairs
+    from the fourth, the monitor drew 51; the pauses kept "Waiting for a
+    current scoreboard frame." and "Select the scoreboard corners for the
+    current stitched output.". `kept_restart`: 37 pairs; then the plan of a
+    Restart, the cleanup for its owner and the forced line: 38 pairs, the
+    leveling asked again and the crop not, the monitor drew 40.
+    `kept_program`: three prompts, the mask made, the graph kept, Program's
+    preview ready at 3840x2160, 49 pairs, drew 51; the pauses kept "Waiting
+    for a current scoreboard frame." and "Select the four scoreboard corners
+    first.". `kept_layout_picture`: the mask made in the kept graph, 18
+    pairs, the monitor at 1892x618 drew 20; the pause kept `frame.png` at
+    201x101, the corners' own size, with a description that names the
+    stitched source. The prompts' `monitor_kept_graph`: leveling, crop and
+    the ice mask's review asked in the kept graph, 19 pairs, the monitor at
+    1894x586 drew 20. The view edit's `view_width_monitor_kept`: the view
+    framed again in the kept graph to a canvas 1428 wide, 19 pairs, drew 21;
+    `view_width_kept_preview`: framed and the mask made in the kept graph
+    under Program's preview, 22 pairs, drew 23; `view_monitor_kept`: the
+    desktop's saved request framed to 1418x464, 20 pairs, drew 21.
+  - The keeper, by `kept_program` twice. With a model cache that held
+    nothing for the window's line the launch compiled its detector, and
+    behind the compile the graph's own line and the two records read as in
+    a launch that loads it (`max_fps_dur 8.33333e+06 min_fps_dur 2e+08`,
+    `pitch=0.5`); then once more on that cache, which held the model. The
+    same launch at `2e3f6898e3e5`, before the keeper, on a cache without the
+    model: `max_fps_dur 8333333.33 min_fps_dur 200000000.00` and
+    `pitch=0.50000000000000000`, with every other answer as above.
+  - The launcher. `kept_stitched`: it calibrates in passes, both prompts
+    answered; the pause that was sent at the features is prepared behind the
+    calibration, ahead of the restart's record; 52 pairs from the
+    recording's first; the pauses kept the same two sentences as the
+    application's. `kept_restart`: 36 pairs, then 36. `kept_program`: three
+    prompts, 45 pairs; both pauses kept "Select the scoreboard corners for
+    this recording.". `kept_layout_picture`: the mask made in a pass, 21
+    pairs, the picture at 201x101. `monitor_kept_graph`: 15 pairs.
+    `view_width_monitor_kept` and `view_width_kept_preview`: the width is a
+    solve, 15 pairs each; `view_monitor_kept`: 15 pairs, no mask made. The
+    window's three were also played at `2e3f6898e3e5` (53 pairs; 35, then
+    36; 43).
+
 **What no check holds of the second part.**
 
 - The desktop was not started. A case's launch is the built program's, by
@@ -41962,23 +42104,27 @@ request's first head were made at earlier trees, each named below.
   `022cfe5d7752`, and `kept_program` once more by the one application, with
   the model compiled; the window's three were played once before that, at
   `2e3f6898e3e5`. All of it was on the Radeon 780M under GStreamer 1.28.2:
-  nothing of the part ran on the RX 9060 XT, whose host was not to be had
-  while it was played.
-- No launch was made behind `022cfe5d7752`. The merge of master
-  `e6e91de5a23a` that followed changes what the start-up asks of a board, of
-  a turn and of a managed run, before the claim
-  (`amd_sides/ScoreboardLaunch.*`, `Startup.cpp`, a comment of
-  `JobLaunch.h`); rows hold the start-up's answers for this part's lines at
-  the merged tree, and no other side differs between the two commits.
+  nothing of the part was played on the RX 9060 XT, whose host was not to be
+  had while the cases were played and came back for work without a device.
+- No launch was made behind `022cfe5d7752`. What came behind it: the merge
+  of master `e6e91de5a23a` (what the start-up asks of a board, of a turn and
+  of a managed run), one row, the merge of master `3bc83483b56d` (ONNX
+  Runtime's telemetry switched off, in a library every program links), and
+  the turn's two refusals. Of the sides those change only what the start-up
+  asks before the claim (`amd_sides/ScoreboardLaunch.*`,
+  `CalibrationLaunch.*`, `Startup.cpp`, a comment of `JobLaunch.h`), and
+  rows hold the start-up's answers for this part's lines at the checked
+  code. The library's change was not played here.
 - The twins do not fail for every expectation of the cases. Not shown by a
   fault of the stand-in, in the window's paused cases: that the second pause
   lies in the playback and the first ahead of it, that the shown channel's
   first picture stands behind the last prompt, and that the launch takes
   every step. The cases hold those on a card.
-- The device-free set was run by the build tool on a host with no card,
-  against the shared SDK, which is not the SDK the cards' hosts build
-  against; on a card's host the tests named above were run, and no more of
-  the set.
+- The device-free set was run whole by the build tool on a host with no
+  card, against the shared SDK, which is not the SDK the cards' hosts build
+  against. On the cards' hosts the five tests named above were run on the
+  Radeon 780M's and 57 rules of the set on the RX's, and no more of it. The
+  single edits were run on the host with no card, but for one.
 - The cases were played by a runner of this unit's own, by hand of the built
   programs inside the card's container: the build tool started none of
   them, and the manual rules of the cases were not started.
