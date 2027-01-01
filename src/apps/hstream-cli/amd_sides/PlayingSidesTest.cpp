@@ -10762,11 +10762,17 @@ void TheExportedJob(const fs::path& games) {
       bare,
       calibrates + unreviewed + plays_saved,
       "a job under the variable of the mask's review, of a game whose mask is not marked reviewed");
+  // Without the flag the line is a managed run that is asked a prompt, which is played since unit 30g's second
+  // part: nothing refuses it for the prompt. The job's own line names a setting that a launch which calibrates
+  // may not (the closed table answers); the line with no option goes on.
   refused_for(
       flagless(bare),
-      "calibrating with a prompt in a managed run: saved would be calibrated before the run that is published (" +
-          unreviewed + ") and asked its operator's answer there",
-      "and the same line without the flag: a managed run that is asked a prompt");
+      "calibrating: the launch's options or overlay name pipeline.hmaudio.enable, and a launch that calibrates "
+      "saved names only the settings its table opens (kOpenCalibrationSettings)",
+      "and the same line without the flag: a managed run that is asked a prompt is refused for its setting alone");
+  opened(
+      {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
+      "and with no option: a managed run that is asked a prompt goes on");
   unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
   plays(false);
   refused_for(bare, calibrates + "no saved rink mask" + plays_saved, "a job of a game the start-up sees calibrate");
