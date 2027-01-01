@@ -35,7 +35,8 @@ MANAGED = dict(whole_play=[True], whole_archive=[True], whole_stop=[True, True])
 # calibration's own numbers.
 VARIABLES = dict(view_board=["1", "canvas", "1", "1500"])
 # A saved request to frame an alignment again, as far as the cases and the stand-in read one the desktop
-# staged: the settings, and the calibration's files.
+# staged: the settings, and the calibration's files. The desktop's Save writes the Playback start its control
+# holds, the baseline's, and the board's corners as nobody's.
 STAGED_VIEW = """game:
   videos:
     left: [a.mp4]
@@ -63,9 +64,11 @@ stitching:
 rink:
   mask_frame:
     selection: "-00:00:01"
+  scoreboard:
+    perspective_polygon: null
   stitched_output_generation: the output of the-solve
 playback:
-  start_seconds: 60
+  start_seconds: 0
 """
 
 
@@ -526,11 +529,11 @@ def main():
                 ("binds_other", "whole_archive", True, ("the records under the binding",)),
                 # A STOP AT THE OPEN PAGE of a managed run: the role's status, nothing published, no corners
                 # saved, and what the run leaves as the table says.
-                ("finalizer:interrupt_unsaid", "whole_stop", True, ("the stopped run's status",)),
+                ("finalizer:interrupt_unsaid", "whole_stop", True, ("what the stopped run leaves",)),
                 ("finalizer:publishes_failed", "whole_stop", False, ("a stopped run published",)),
                 ("finalizer:publishes_failed", "whole_stop", True, ("a stopped run published",)),
                 ("stop_saves_corners", "whole_stop", True, ("a stopped selection saved corners",)),
-                ("claim_left", "whole_stop", False, ("what the stopped run leaves",)),
+                ("claim_left", "whole_stop", False, ("the window's Play again", "the status")),
                 ("no_page", "whole_stop", True, ("the page was not reached",)),
                 ("play_takes_the_owner", "whole_stop", True, ("the calibration was touched",)),
                 # A LAUNCH THAT ONLY TURNS: nothing of a calibration is made, the alignment and the window's

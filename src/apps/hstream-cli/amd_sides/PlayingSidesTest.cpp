@@ -11363,6 +11363,33 @@ void TheViewFramedAgain(const fs::path& games) {
     opened(
         with(archive, {undrawn, views, first_frame, "--start-time=60"}),
         "from a minute in, the saved request under an archive goes on");
+    // THE WINDOW'S PLAY BEHIND A SAVED VIEW EDIT (unit 30n) is none of those launches: its rink mask is of a
+    // selected time, the baseline's, so the view is framed again in a pass of its own, which discards, the mask
+    // is made in the next, and the graph the line asks for is made behind them, whatever the start and the
+    // pace. From the recording's beginning and not paced, under the desktop's windows and the layout's
+    // variable, with a board whose corners Program asks for at a page behind the passes, the line goes on.
+    {
+      const fs::path frames = games.parent_path() / "view-board-layout-frames";
+      fs::create_directories(frames);
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      unprepared();
+      opened(
+          {"p",
+           "-g",
+           "saved",
+           "--enable-sources=URI-MULTIPLE",
+           "--enable-sinks=RENDER",
+           "--show",
+           views,
+           "--start-time=00:00:00",
+           "--options=playback.realtime=false",
+           "--ui-preview-windows=stitched:1001,program:1002,source0:1003,source1:1004",
+           "--ui-preview-active=program",
+           "--options=pipeline.hmaudio.enable=1"},
+          "the window's Play behind a saved view edit from the beginning, before a board: framed in passes");
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+      fs::remove_all(frames);
+    }
     // A saved request under its review: the leveling's and the crop's variables, with the two tools an answer
     // can call for.
     setenv("HSTREAM_RINK_LEVELING_FLOW", "1", 1);

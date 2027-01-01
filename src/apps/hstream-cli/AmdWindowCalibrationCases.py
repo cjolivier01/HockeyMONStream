@@ -108,10 +108,11 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     to frame the saved alignment again, which the desktop's own Save staged (the view edit's
                     cases have the account: AmdViewEditCases.py; HSTREAM_AMD_TEST_STAGED names the staged
                     states), played by the window's line of that Play, under the embedded windows with the
-                    DriveGPT database off and no prompt's variable. The view is framed again in a pass of its
-                    own, the mask made in the next, the alignment kept; Program then asks for the board's
-                    corners at the page, behind the restart, and the corners the case saves are the game's,
-                    on the output of the view framed again
+                    DriveGPT database off and no prompt's variable, from the Playback start the staged game
+                    saves (the recording's beginning, where the desktop's Save wrote the baseline's). The view
+                    is framed again in a pass of its own, the mask made in the next, the alignment kept;
+                    Program then asks for the board's corners at the page, behind the restart, and the corners
+                    the case saves are the game's, on the output of the view framed again
 
 A launch has no limit of time, as the window's has none: a case stops it with the window's own `q` once its
 pairs have come. The window's variable of its own process names the launch's parent, as either program
@@ -353,6 +354,9 @@ class Line:
         self.baseline = yaml.safe_load((self.structural.parent / "baseline.yaml").read_text())
         self.points = int(self.baseline["stitching"]["control_point_limit"])
         self.count = int(self.baseline["stitching"]["calibration_frame_count"])
+        # Where the line starts, in seconds: the window's Playback start, which a game a case stages saves as the
+        # cases' start. A case of a game the desktop itself saved takes that game's own.
+        self.start = context.start
         # The directory the layout's variable names: the window's is one of its own, and so is the case's.
         self.layout_frames = context.directory / ("%s-%s-layout-frames" % (name, context.role))
         # Whether a launch is given the layout's variable, which the window gives every launch; and the failure
@@ -383,7 +387,7 @@ class Line:
             first = {side: case.context.cameras[side][0] for side in ("left", "right")}
             kept = yaml.safe_load((RECORDS / (record + ".yaml")).read_text())
             saved = told(kept["settings"], {"{OWNER}": owner, "{LEFT 1}": first["left"], "{RIGHT 1}": first["right"]})
-            start = float(self.context.start)
+            start = float(self.start)
             saved.setdefault("playback", {})["start_seconds"] = int(start) if start == int(start) else start
         if board is None:
             saved = merged(saved, NO_BOARD)
@@ -443,7 +447,7 @@ class Line:
         switched.setdefault("leveling_dialog", bool(ui.get("show_leveling_dialog", True)))
         # Where the DriveGPT database is written: the output root's directory of the game.
         switched.setdefault("telemetry_directory", self.output / self.case.game.name)
-        return window.Play(self.case.game.name, str(self.structural), start=window_time(self.context.start),
+        return window.Play(self.case.game.name, str(self.structural), start=window_time(self.start),
                            pending=stage, owner=owner, control_points=self.points, frame_count=self.count,
                            **switched)
 
@@ -643,8 +647,8 @@ def paired(line, play, run, log, what):
     frames = [(int(pair["sequence"]), int(pair["time-ns"])) for pair in pairs]
     assert len(frames) >= STOPPED_AFTER and [sequence for sequence, _ in frames] == list(range(len(frames))), (
         name, what, "the pairs", frames[:5], len(frames), tail)
-    start_ns = int(float(context.start) * 10**9)
-    assert 0 <= frames[0][1] - start_ns < 10**9 // 20, (name, what, "the first pair", frames[0], context.start)
+    start_ns = int(float(line.start) * 10**9)
+    assert 0 <= frames[0][1] - start_ns < 10**9 // 20, (name, what, "the first pair", frames[0], line.start)
     channel = shown_channel(play)
     ready = re.findall(r"^HSTREAM_PREVIEW channel=(\S+) status=ready ", text, re.M)
     assert ready == ([channel] if channel else []), (name, what, "the preview's first picture", ready, channel)
@@ -1043,8 +1047,8 @@ def whole_played(line, owner, play, what):
     binding."""
     found = calibrated_under(line, play, owner, BOTH, what, page=answers_page(line, CORNERS), managed=True)
     found.update(page=page_answered(line, CORNERS, what))
-    found.update(published=published(line, play, found["frames"], what))
-    return dict(found, binding=bound(line, what))
+    found.update(binding=bound(line, what))
+    return dict(found, published=published(line, play, found["frames"], what))
 
 
 def whole_play(line):
@@ -1082,7 +1086,6 @@ def whole_stop(line):
     text = calibration.text_of(run)
     assert "does not yet support" not in text, (line.name, what, "the line was refused", text[-3000:])
     assert line.watch.pages == 1, (line.name, what, "the page was not reached", text[-3000:])
-    assert run.code == answer["code"], (line.name, what, "the stopped run's status", run.code, text[-3000:])
     assert not run.left, (line.name, what, "a process is left", run.left)
     assert "MIOpen Error" not in text, (line.name, what, "MIOpen could not keep its kernels")
     assert not any(entry.startswith("HSTREAM_AMD_FRAME ") for _, entry in log), (line.name, what, "a pair was played")
@@ -1099,10 +1102,12 @@ def whole_stop(line):
     receipt = (yaml.safe_load(record.read_text()) or {}).get("state") if record.is_file() else None
     working = (line.output / case.game.name / "runs" / line.managed_run).exists()
     claimed = (case.state / "game-operation.yaml").exists()
-    left = dict(receipt=receipt, working=working, claimed=claimed)
-    assert left == {part: answer[part] for part in left}, (line.name, what, "what the stopped run leaves", left)
     nothing_kept(line, what)
-    stopped = dict(code=run.code, **left)
+    # What the stopped run leaves, which is each program's own: held once the Play that follows has been
+    # played, so that a program that answers otherwise is still shown that Play.
+    stopped = dict(code=run.code, receipt=receipt, working=working, claimed=claimed)
+    said = text[-3000:]
+    print("=== %s: the stopped run leaves %s" % (line.name, json.dumps(stopped)), file=sys.stderr, flush=True)
     # The window's same Play again: the game is calibrated now.
     again = "the window's Play again, of the game the stopped run calibrated"
     reserved = line.reserved()
@@ -1119,8 +1124,11 @@ def whole_stop(line):
     frames = paired(line, play, run, log, again)
     assert case.maps() == maps and case.owner() == reserved, (line.name, again, "the calibration was touched")
     page = page_answered(line, CORNERS, again, restarted=False)
-    return dict(stopped=stopped, frames=frames, page=page, published=published(line, play, frames, again),
-                binding=bound(line, again))
+    found = dict(stopped=stopped, frames=frames, page=page, binding=bound(line, again),
+                 published=published(line, play, frames, again))
+    assert stopped == {part: answer[part] for part in stopped}, (
+        line.name, what, "what the stopped run leaves", stopped, said)
+    return found
 
 
 def view_board(line):
@@ -1128,10 +1136,12 @@ def view_board(line):
     to frame its saved alignment again, which the desktop's own Save staged, and the corners of its board are
     nobody's. The window's line of that Play: the completion it asks for from the stage that frames, the
     request's owner by its word and its variable, and no prompt's variable, since a view edit is reviewed only
-    where its review is asked; under the embedded windows, with the DriveGPT database off. The view is framed
-    again in a pass of its own and the rink mask made in the next, the alignment kept; Program then asks for
-    the board's corners at its first picture, at the selector's page, behind the record of its restart, and the
-    case answers: the corners are the game's, on the stitched output of the view framed again."""
+    where its review is asked; under the embedded windows, with the DriveGPT database off, from the Playback
+    start the game saves, which is the recording's beginning where the desktop's Save wrote the baseline's. The
+    view is framed again in a pass of its own and the rink mask made in the next, the alignment kept; Program
+    then asks for the board's corners at its first picture, at the selector's page, behind the record of its
+    restart, and the case answers: the corners are the game's, on the stitched output of the view framed
+    again."""
     context, case = line.context, line.case
     staged = os.environ.get(STAGED)
     assert staged, (line.name, "this case plays a request the desktop staged: name the staged states' directory in "
@@ -1145,9 +1155,11 @@ def view_board(line):
         line.name, "the staged state holds no pending request", state.get("status"), state.get("stale_from"))
     owner = request["desired_owner"]
     assert not standing(case)["corners"], (line.name, "the staged game's board has corners", case.config)
-    # The two numbers the window holds the calibration to are the saved calibration's own.
+    # The two numbers the window holds the calibration to are the saved calibration's own, and the line starts
+    # at the Playback start the desktop's Save wrote into the game: the window's control is the saved one.
     line.points = int(state.get("control_points", line.points))
     line.count = int(state.get("frame_count", line.count))
+    line.start = (case.saved().get("playback") or {}).get("start_seconds", 0)
     maps, output = case.maps(), (case.saved().get("rink") or {}).get("stitched_output_generation")
     play = line.play(owner, stage="canvas", drivegpt=False, crop_dialog=False, leveling_dialog=False)
     what = "the window's Play behind a saved view edit, the board's corners nobody's"
