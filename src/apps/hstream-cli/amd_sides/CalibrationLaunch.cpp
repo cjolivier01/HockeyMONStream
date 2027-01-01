@@ -1609,11 +1609,18 @@ std::optional<std::string> CalibrationOfALaterPart(
     // refuse, in its words, of the same launch without its corners.
     if (seen.reframes && !line.calibration_only) {
       const auto use = ReadScoreboardUseWithoutCorners(launch);
-      if (use.ok() && !use->camera && use->unselected)
+      if (use.ok() && !use->camera && use->unselected) {
+        // Corners the launch's own layer names (unit 30d, CornersTheLaunchNames) are not the game's, which
+        // the view edit's commit retires: the playing graph would be handed the line's, nobody would be
+        // asked, and the board would be drawn at corners of the view the launch leaves. Refused in that
+        // unit's one wording, for good.
+        if (const auto key = CornersTheLaunchNames(launch))
+          return DrawnAtCornersOfTheOutputLeft("a view edit", *key, "the view framed again", name, seen.why);
         return "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a "
                "scoreboard, and Program of " +
             name + " would find no corners for it at its first picture once its view is framed again (" + seen.why +
             "); no launch of the one application has played a scoreboard without corners behind a view edit";
+      }
     }
   } catch (const std::exception& error) {
     return "a launch the AMD launcher refuses: Program startup configuration: " + std::string(error.what());
