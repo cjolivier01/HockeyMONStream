@@ -3868,10 +3868,31 @@ rink has a layout (`rink.scoreboard.readings.layout: "@rink"`). A job plays
 both, as every line into archives does: the board is in the job's archives
 of Program's picture, and a job that reads a board publishes the readings'
 timeline with them, `GAME_scoreboard-N.jsonl`, which the launcher's managed
-run does not keep. A job has nobody to choose a board's corners: where the
-launch draws or reads a board and the game has saved none, the job is
-refused by name before the game is claimed, and so is a job whose
-scoreboard has its own camera.
+run does not keep. A job whose scoreboard has its own camera is refused by
+name before the game is claimed.
+
+Where the launch draws or reads a board and the game has saved no corners
+for it, the shared cropper answers at the job's first picture by the
+environment the job runs in, as on the same line without the flag
+([unit 31j](gpu-backend-one-application-plan.md#unit-31j-the-jobs-that-are-not-played-yet)).
+The exported script neither sets nor unsets the two variables it reads: a
+job runs with its caller's.
+
+| The job's environment | At its first picture |
+| --- | --- |
+| `HSTREAM_PROGRAM_BATCH=1`, a detached run, which the cluster's stage sets for the script it runs | Nobody is asked and nothing is saved: the job plays without a scoreboard |
+| `HM_NO_SCOREBOARD=1` | The four zeros that switch the scoreboard off are saved into the game, and the job plays without one |
+| Either, with a reading layout in use | The run would end there, so the launch is refused before the game is claimed, in the cropper's sentence |
+| Neither | The selector's page opens, and the job waits for its operator for as long as the page lives, thirty minutes. Under the finalizer the page's address is a line of the run's log, `pipeline.log`, whose path the finalizer prints. When the page expires the selector answers the cropper with an error (`Scoreboard selector capability expired`) and the run ends by it; by the code, not run: no launch waited thirty minutes |
+
+So an unattended job is run detached, as the cluster runs it:
+
+```sh
+HSTREAM_PROGRAM_BATCH=1 bash GAMES/GAME/hstream-job.sh < /dev/null
+```
+
+With neither variable a job waits for its operator for as long as the page
+lives, thirty minutes: the shared application's answer on both backends.
 
 A job is played of a game that plays. Without the flag a managed run of
 Program's line goes on where its game is calibrated first, and where the

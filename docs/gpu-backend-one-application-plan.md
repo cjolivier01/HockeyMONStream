@@ -733,7 +733,14 @@ hand.
 - **Unit 31i** ([the scoreboard's own
   camera](#unit-31i-the-scoreboards-own-camera)) is not built.
 - **Unit 31j** ([the jobs that are not played
-  yet](#unit-31j-the-jobs-that-are-not-played-yet)) is not built.
+  yet](#unit-31j-the-jobs-that-are-not-played-yet)) is built in its first
+  part. The exported job of a game whose scoreboard's corners nobody has
+  chosen is answered at its first picture as its line without the flag is,
+  by the environment the job runs in: the start-up (`ApplicationStartup.h`)
+  asks such a job the scoreboard's own question
+  (`amd_sides/ScoreboardLaunch.*`), where unit 31g refused it by the job's
+  name (`amd_sides/JobLaunch.*`). A job that turns the saved output and a job
+  of a game that would be calibrated first are not built.
 
 - **Unit 32** ([cutover](#unit-32-cutover)) is not built.
 
@@ -1877,9 +1884,9 @@ the row of December 28 gave unit 31d, is a unit of its own behind unit 30d,
 on that unit's files.
 
 Row 31j was added on December 31, 2026, with [unit
-31g](#unit-31g-the-exported-job): three jobs that unit refuses by name
-because no launch with the job's flag has played them, each to be opened
-behind a play by both roles.
+31g](#unit-31g-the-exported-job): three jobs that unit refused by name
+because no launch with the job's flag had played them, each to be opened
+behind a play by both roles. The first is opened.
 
 | Unit | What it changes | Measure that NVIDIA is unchanged | AMD gate | Unblocks |
 | --- | --- | --- | --- | --- |
@@ -1939,7 +1946,7 @@ behind a play by both roles.
 | 31d. Both lifecycle lists | The cases of the launcher's two lists that no file plays by a program's role: a stopped run, a termination, the input's end in a pause, the clips, the archives, the recording's end, the stitched archive; a managed run that an interrupt stops; each with what each program answers | The same | Those cases by role on a Radeon, the launcher's control first; their twin on a stand-in | 32 |
 | 31g. The exported job | `--encode-job` under the finalizer: the script `hstream-job` exports, of a game that plays | The same | The job's cases by role: what the finalizer publishes equal to a managed run's of the same line; `job_script_test` | 32 |
 | 31i. The scoreboard's own camera | A recorded scoreboard camera drawn and read by the one application: its files, its offset and crop, its clock, a seek, a pause | The same | The lists' `scoreboard_camera` and `scoreboard_readings` and the seek's case by role | 32 |
-| 31j. The jobs that are not played yet | The exported job of a game whose scoreboard's corners nobody has chosen (what an unattended job does at the selector's page), a job that turns the saved output, and a job that calibrates | The same | The job's cases by role for each | 32 |
+| 31j. The jobs that are not played yet | The exported job of a game whose scoreboard's corners nobody has chosen (what a job does at its first picture, by the environment it runs in), a job that turns the saved output, and a job that calibrates | The same | The job's cases by role for each: `corners_detached`, `corners_unasked` and `corners_page` for the first | 32 |
 | 32. Cutover | In a ROCm build `hstream-cli` is the one application | The same | Every row the launcher has. The desktop's cases. No slower than 5.284 fps on the reference run, within the card's memory | 33, 34 |
 | 33. The AMD package | The package, its layout, `run.sh` | The NVIDIA package's tree equal | Installed: `--version`, a short run, a managed run that publishes; the scan for tagged files | |
 | 34. Retire the AMD launcher | 14,320 lines, their tests and documents | The same | The ROCm set | Milestones 10 and 11 |
@@ -41657,12 +41664,12 @@ variables the shared cropper's selector asks (`HM_NO_SCOREBOARD`,
   that names the game and then the run's reading records, line for line. The
   launcher keeps no timeline and says so, so its control publishes none; the
   two programs' reading records are the same lines (the case `board_read`).
-- Corners nobody has chosen: the shared cropper opens the selector's page at
-  the first picture of a launch that draws or reads a board without corners,
-  and waits for its operator with no deadline. A job runs under a finalizer,
-  with nobody to choose them: such a job is refused by the job's name before
-  the game is claimed ("an encode job that would ask for its scoreboard's
-  corners ...: a job runs with nobody to choose them").
+- Corners nobody has chosen: a job is answered at its first picture as its
+  line without the flag is, by the environment it runs in
+  ([unit 31j](#unit-31j-the-jobs-that-are-not-played-yet)): a detached run
+  asks nobody, prompts disabled save the four zeros, and with neither the
+  selector's page opens under the finalizer and the job waits for its
+  operator for as long as the page lives, thirty minutes.
 - The board's own camera: refused by the job's name ("an encode job with a
   scoreboard from its own camera ..."), as every line of Program's refuses
   it in its own.
@@ -41813,7 +41820,7 @@ manual.
 | `LineHoldsTheJobsFlag` | Whether a word of the line is the flag, bare | `amd_job_launch_test` |
 | `WithoutTheJobsFlag` | The line the launcher's parser is handed | `amd_job_launch_test`, with that parser's reading of it |
 | `JobLineRefused` | What a job's line may not hold, each by name and in its order | `amd_job_launch_test`; `amd_playing_sides_test`; `one_application_launch_test` |
-| `JobsScoreboardNotPlayed` | A job's scoreboard that is not played: the board's own camera, and corners nobody has chosen, each by the job's name | `amd_playing_sides_test` (`TheExportedJob`: each refused, the same line without the flag in its line's own words, a board drawn at saved corners and one read with a layout opened); `one_application_launch_test`; the cases `board_drawn` and `board_read` |
+| `JobsScoreboardNotPlayed` | A job's scoreboard that is not played: the board's own camera, by the job's name | `amd_playing_sides_test` (`TheExportedJob`: refused, the same line without the flag in its line's own words, a board drawn at saved corners and one read with a layout opened); `one_application_launch_test`; the cases `board_drawn` and `board_read` |
 | `JobNotPlayedYet` | A job that would turn the saved output, and a job of a game that would be calibrated first, each by the job's name with what the start-up saw | `amd_job_launch_test`; `amd_playing_sides_test` (`TheExportedJob`: a game without its mask; a job whose mask would be made again in the graph it asks for, with the settings pacing playback and not; a forced job and a job that turns, on both of a job's lines; a job under a prompt's variable; and the same lines without the flag, which go on or are refused in their line's own words); `one_application_launch_test`; the case `prompts` |
 | `IsTheStitchedOnlyJob`, `WithoutTheJobsFlagAndTheStage` | Which line is the stitched-only job, and the line the launcher's parser is handed for it | `amd_job_launch_test`, with that parser's reading of the line with the stage's word and without |
 | `kJobConfiguratorStatements`, `kJobApplicationStatements` | The application's statements the refusals stand on | `amd_job_launch_test`: each stands once in its source |
@@ -42276,16 +42283,16 @@ of the merged tree: `rule-ripper-c7-OP-launch-archive-pairs-*` and
   exporter's, and `stitched_map` and `board_read` show it on the same tree by
   what their recipes' words change.
 
-**Not done here.** Three jobs are refused by the job's name until a launch
-by both roles has played each: they are
+**Not done here.** Two jobs are refused by the job's name until a launch by
+both roles has played each: they are
 [unit 31j](#unit-31j-the-jobs-that-are-not-played-yet)'s, and each is a row
-at unit 32's gate.
+at unit 32's gate. That unit's first part plays the third, the job of a game
+whose scoreboard's corners nobody has chosen.
 
 | The job | Refused, in these words | What the same line without the flag does | Its row at unit 32's gate |
 | --- | --- | --- | --- |
 | Of a game the application calibrates first | "an encode job of a game that would be calibrated first: GAME (...): a job plays a saved calibration" | A managed run that calibrates goes on ([unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)) | The exported script of a game that is new, pending or short of its mask publishes what the launcher's managed run of the same line publishes |
 | That turns the saved output | "an encode job that would turn the saved output: GAME (...): a job plays the saved output at its own rotation" | The launch turns ([unit 30c](#unit-30c-a-turned-output)) | The exported script with a rotation that is not the saved output's publishes the turned archives, and leaves the game as the launcher's managed run leaves it |
-| Of a game whose scoreboard's corners nobody has chosen | "an encode job that would ask for its scoreboard's corners (...): a job runs with nobody to choose them" | The selector's page opens at the first picture ([unit 30d](#unit-30d-the-scoreboards-selection)) | What an unattended job does at corners nobody chose is one answer on both backends, and the exported script ends by it |
 
 And:
 
@@ -42310,7 +42317,324 @@ Not built. Its row is in [the order](#the-order).
 
 ### Unit 31j: the jobs that are not played yet
 
-Not built. Its row is in [the order](#the-order).
+Built in its first part: the exported job of a game whose scoreboard's
+corners nobody has chosen. A job that turns the saved output and a job of a
+game that would be calibrated first are not built: each stays refused by the
+job's name ([unit 31g](#unit-31g-plays)) and is a row at unit 32's gate.
+
+[Unit 31g](#unit-31g-the-exported-job) refused three jobs by the job's name
+because no launch with the job's flag had played them. The line of the first
+without the flag is played since [unit
+30d](#unit-30d-the-scoreboards-selection), and a job of it is answered as
+that line is: by the environment the job runs in.
+
+**For NVIDIA nothing that is compiled changes.** The unit changes no line of
+a shared file, of a seam's header, of an NVIDIA-only source, of `hstream-job`
+or of `hstream-finalize`, and no rule of a build file. What a CUDA build has
+of it is Python: the job's cases, their stand-in and the cases' twin, the
+three sources of the portable test `amd_job_case_test`, which was there. That
+test was run by the build tool in a CUDA build and by `python3` on the Jetson
+([below](#unit-31j-measure)).
+
+The ROCm build's `hstream-cli` is still the AMD launcher, the same bytes as
+before the unit, and no package ships `hstream-cli-one`.
+
+<a id="unit-31j-corners"></a>
+**What the shared application does.** The baseline draws the scoreboard, so
+the job of a game that has saved no corners for it draws a board its cropper
+has no corners for. The cropper answers at the launch's first picture
+(`PlayCropperPriv::EnsureScoreboardPerspectiveConfigured`, then
+`ScoreboardSelector::Run`) by two variables of the run's environment, each at
+exactly `1`, in the same lines on both backends:
+
+| The run's environment | At the first picture |
+| --- | --- |
+| `HSTREAM_PROGRAM_BATCH=1`, a detached run | Nobody is asked and nothing is saved: the run plays without a scoreboard |
+| `HM_NO_SCOREBOARD=1`, prompts disabled | The selector saves the four zeros that switch the scoreboard off into the game, and the run plays without one |
+| Either, with a reading layout in use | The run ends there: "Scoreboard readings require saved scoreboard corners. Select the board before running with prompts disabled." |
+| Neither | The selector's page opens, and the run waits for its operator for as long as the page lives, thirty minutes (`kTokenLifetime`). When the page expires the selector answers the cropper with an error (`Scoreboard selector capability expired`) and the run ends by it; by the code, not run: no launch waited thirty minutes |
+
+**Who sets them.** The exported script neither sets nor unsets either
+variable: it unsets the prompts' and the calibration's variables and exports
+the managed runtime's and the games' root (`hstream-job/main.cpp`), and runs
+with its caller's environment for the rest. The cluster's stage that exports
+a script and runs it sets `HSTREAM_PROGRAM_BATCH=1` (`render_program` in
+`ExperimentTaskMain.cpp`): the product's own unattended job is detached. The
+desktop sets `HM_NO_SCOREBOARD` for the runs it starts itself, by its
+dialog's preference, and not for a script.
+
+So the script run by itself has neither: with neither variable a job waits
+for its operator for as long as the page lives, thirty minutes, under a
+finalizer that waits for its program with no deadline of its own and shows of
+the page one line of the run's log. That is the shared application's answer
+on both backends, and no AMD side changes it. An unattended job is run
+detached, and [what the ROCm build does](amd-gpu.md) gives that command.
+
+**What the start-up does.** Unit 31g's `JobsScoreboardNotPlayed` refused
+every job whose launch has no corners. It refuses the scoreboard's own camera
+alone. A job's corners are the line's own question, [unit
+30d](#unit-30d-the-scoreboards-selection)'s `ScoreboardLaunchNotOpened`,
+which a job's line reaches as its line without the flag does: a launch that
+would end at its first picture is refused before the claim in the cropper's
+or the selector's sentence, and every other is opened. The start-up's record
+says of a job, as of any launch, whether it asks at its first picture, which
+the sides' watch of a selection reads.
+
+**The fault model.** By the one application on AMD, the exported job of a
+game whose scoreboard's corners nobody has chosen does at its first picture
+what the AMD launcher's managed run of the same line without the flag does in
+the same environment, and publishes the same archive: without a scoreboard
+where nobody is asked, with the board at the corners its operator saved where
+the page opens. What the run leaves of the scoreboard's corners in the game's
+settings is the same: nothing of a detached run, the four zeros with prompts
+disabled, the saved corners behind a page. With a reading layout in use and
+nobody to ask, the launch is refused before the game is claimed.
+
+**The cases.** Three more cases of `AmdJobCases.py`, nineteen in all, on a
+private copy of the game whose corners' key is null. Both programs are run in
+the same environment, the control and the job each on a game without corners:
+between the two the case takes out what the control's run saved. The selector
+proposes corners from a model before it opens its page; the cases name a
+model that is not there, so that none is fetched or read and the page's draft
+is empty.
+
+| Case | The job |
+| --- | --- |
+| `corners_detached` | Run detached: no page is announced, the corners' key stays null, and the 4K copy is the launcher's control's |
+| `corners_unasked` | Run with prompts disabled: no page is announced, the four zeros are saved by each run, and the 4K copy is the launcher's control's |
+| `corners_page` | Run with neither variable, as the script runs by itself. The case stands beside each run as its operator: it follows the run's log, where the finalizer keeps what the program prints, reads the page's address there, looks at the draft and saves four corners over HTTP, as [unit 30d](#unit-30d-the-scoreboards-selection)'s cases answer a page. Each run announces one page, the corners are saved into the game, and the 4K copy is the launcher's control's |
+
+A run that reads a board with nobody to ask is no case: the launcher's run of
+it ends at its first picture and the application's is refused before the
+claim, which [unit 30d](#unit-30d-the-scoreboards-selection)'s
+`refused_first_picture` plays on the line without the flag and the rows below
+hold for a job.
+
+**The tests.** `amd_playing_sides_test` (`TheExportedJob`) holds the
+start-up: of a game without corners, the job opened with neither variable and
+the record saying that it asks at its first picture; opened with each
+variable and asking nobody; refused with a reading layout in use and each
+variable, and under a bind host the selector turns down, each in the sentence
+of the same line without the flag; the stitched-only job asked for none.
+`one_application_launch_test` holds the built program to three of them,
+refused in the line's own sentence and not by the job's name.
+`amd_job_case_test` plays the three cases against the stand-in, which answers
+a first picture by its environment and serves a page, and against the
+stand-in doing one thing wrong: a detached run that opens a page or saves,
+prompts disabled that save nothing or open a page, a draft that is not empty,
+other corners than the operator saved, a second page, a run that asks nobody,
+an archive without the board, each by either program.
+
+| Function | What it does or refuses | Its test |
+| --- | --- | --- |
+| `JobsScoreboardNotPlayed` (`JobLaunch.*`) | The scoreboard's own camera, by the job's name; nothing of a job's corners | `amd_playing_sides_test` (`TheExportedJob`); `one_application_launch_test` |
+| `ScoreboardLaunchNotOpened`, `AsksAtTheFirstPicture` (`ScoreboardLaunch.*`, unit 30d's, unchanged) | What a job's launch without corners does at its first picture, as of the line without the flag | `amd_playing_sides_test` (`TheExportedJob`); `one_application_launch_test`; the three cases |
+
+<a id="unit-31j-measure"></a>
+**Measure.** At `66619007d`, on master `7e48ddfb3`. The unit's commits:
+`6d5000ca1`, the start-up's question and its rows; `66619007d`, the three
+cases, their stand-in and the twin's rows; `52cfddc10`, after the measure,
+the stand-in asking a detached run first where both variables are set, and
+comments; and the documents.
+
+*Without a device*, under ROCm on `rocky`, each test by hand in a container
+that reaches no GPU. The package builds whole. Of its 111 test rules that are
+neither manual nor NVIDIA's, 57 name, through their own lists and the rules
+of the build file they depend on, a source the unit changes. Sixty were run,
+those 57 and three Python rules that take the sides' directory as an import
+path and name no file of it (`amd_archive_pairs_test`,
+`amd_camera_rectangles_test` and `amd_window_line_statements_test`), and
+every one passes. Among them `amd_playing_sides_test`, 6,252 checks;
+`amd_job_launch_test`, 185; `amd_sides_test`, 383, and
+`amd_sides_capture_test`, 384; `one_application_launch_test`, 917 launches of
+the built program and no failed expectation; and `amd_job_case_test`, 207
+cases: 57 plays, each of the nineteen cases by the launcher, by the one
+application and by the one application beside the launcher, and 150 faults,
+each refused by its case for the reason named. The six of the unit's own were
+run on `ripper` too, with the same counts. The other 51 rules were not run.
+
+*For NVIDIA.* No build file changes, so the target kinds are the ones [unit
+31g](#unit-31g-measure) counted. `amd_job_case_test` by the build tool in a
+CUDA build, on `monster`: passed, 207 cases. On the Jetson by `python3`,
+contained and without a display, on the same three files by hash: 207 cases,
+every expectation holds.
+
+*The launcher's ten files*, built under ROCm at master `7e48ddfb3` and at
+`66619007d` in one output root and copied after each build: ten files, the
+same bytes by SHA-256 at both. At the head the build tool had nothing of the
+two programs to make again.
+
+*The cases, on the Radeon RX 9060 XT* (`ripper`), each rule by the build tool
+as it is written, in holds of under ten minutes with the test inside the
+container that reaches the Radeon alone. The game is a private copy of the
+reference game for each case, and each run has an output root, a user
+configuration and homes of its own.
+
+| Rule | Cases | Launches | Holds |
+| --- | ---: | ---: | ---: |
+| `amd_job_one_test`: `corners_detached`, `corners_unasked` | 2 | 4 | 1 |
+| `amd_job_one_test`: `corners_page` | 1 | 2 | 1 |
+| `amd_job_lifecycle_test`: `corners_detached`, `corners_unasked`, `corners_page` | 3 | 6 | 1 |
+
+Every case passed, in three holds and 12 launches. By the one application,
+the launcher beside it, three comparisons of a job's 4K copy with the
+launcher's control's, each of 60 pictures. Each says `equal`, with every
+picture decoding to the same picture and the encoded pictures and the encoded
+sound the same bytes.
+
+| Case | Each of the two runs | What its log says of the scoreboard | The 4K copy |
+| --- | --- | --- | --- |
+| `corners_detached` | Announces no page and leaves the corners' key null | Nothing | 2,372,258 bytes |
+| `corners_unasked` | Announces no page and saves the four zeros | Once, that the overlay is disabled by the reload of the settings; one selection committed | 2,372,258 bytes |
+| `corners_page` | Announces one page, whose draft is empty; the case saves four corners there, and the run saves them into the game | Once, that it loaded the scoreboard's corners by the reload of the settings; one selection committed | 2,258,743 bytes |
+
+The sizes are the comparer's lines. The first is the size of a 4K copy of the
+game with its board switched off, and the second that of [unit
+31g](#unit-31g-measure)'s `board_drawn`, a job of the game with the same four
+corners saved before its launch, each as that unit's cases published them; no
+archive of one case was compared with another's. In `corners_page` the
+launcher's control took 30.7 s and the job 29.0 s from start to end, the
+operator's answer among them.
+
+By the launcher's role, in each of the three cases: its parser refuses the
+flag, and its control does at its first picture what the environment says and
+publishes. The nine launches that run a detector found the one compiled
+before. No launch printed a `MIOpen Error` line, no claim was left, and the
+game the rules copy from was the same 26 files by hash before and after every
+hold.
+
+*The merge.* The merge of master `a6564cb58`, which holds [unit
+30h](#unit-30h-the-desktops-line-that-plays)'s follow-up and [unit
+30k](#unit-30k-eight-bits), is `183a4da5b`, by hand in two files. In
+`amd_sides/Startup.cpp` the closing citation of the head comment names
+master's units and this one, and the long paragraph of `AGENTS.md` was joined
+by sentences: master's, with this unit's two. This document, `docs/amd-gpu.md`
+and `amd_playing_sides_test` git joined. The merged tree differs from master
+in the eleven paths in which the unit differed from its base.
+
+What the merge changes of a job's launch, by its diff: questions before the
+claim, and nothing behind it. Unit 30k's question of the stitch's precision
+stands right behind what the start-up sees of the calibration, on every line,
+a job's too. Of a launch that stitches at the precision of the frame its
+game's rink mask keeps, with that frame under the launch's limits of one, it
+answers nothing. Unit 30k's rows of `amd_playing_sides_test` hold that for a
+job: a job into the 4K copy and the stitched-only job are opened at ten bits
+over a frame kept at ten, and a job of a game that keeps its frame at another
+precision is refused by the job's name, as a job of a game that would be
+calibrated first. The three cases' game is of the first kind, by its files:
+its cameras are HEVC Main 10, its rink mask keeps a ten-bit frame
+(`half4-bits`) of 321,838,272 bytes as pixels and 105,483,218 as a file, under
+the baseline's limits of a kept frame (2,147,483,648 and 2,214,592,512), and
+the cases' lines name no precision. So no case was played on the merged tree:
+the three were played at `66619007d`, before that question stood in the
+start-up.
+
+On that merged tree, without a device, under ROCm on `ripper`, each test by
+hand in a container that reaches no GPU. The package builds whole. Of its 114
+test rules that are neither manual nor NVIDIA's, 60 name a source the unit
+changes: the 57, `amd_window_line_statements_test`, which reads
+`amd_sides/Startup.cpp` since unit 30h's follow-up, and unit 30k's two tests
+of the sides, `amd_kept_frame_format_test` and `amd_stitch_precision_test`.
+Every one passes. Among them `amd_playing_sides_test`, 6,497 checks;
+`amd_job_launch_test`, 185; `amd_sides_test`, 383, and
+`amd_sides_capture_test`, 384; `amd_window_line_statements_test`, 946;
+`one_application_launch_test`, 917 launches of the built program and no failed
+expectation; and `amd_job_case_test`, 207 cases. The other 54 rules were not
+run. The target kinds under ROCm there: 1,608 rules, 1,247 in a ROCm build and
+361 left out as NVIDIA-only, no problem. The launcher's ten files, built at
+master `a6564cb58` and on the merged tree in one output root and copied after
+each build: the same bytes by SHA-256 at both, and at neither had the build
+tool anything of the two programs to make again. On `monster`, by the build
+tool in a CUDA build at the merge commit: `amd_job_case_test` passed, 207
+cases, and `amd_window_line_statements_test` passed, 946 checks. On the Jetson
+by `python3`, contained and without a display: the statements' test on the
+merged tree's files, 946 checks and none failed, and `amd_job_case_test` on
+its three files as the merged tree has them, by hash: 207 cases, every
+expectation holds.
+
+*The logs.* The tests without a device: `tests-rocky-rk1a.log` and
+`tests-rocky-rk1b.log`, and `tests-ripper-k1.log`. The CUDA build:
+`test-monster-cuda-k1.log`. The Jetson: `twin-stubby-k2.log`. The launcher's
+files: `pair-rocky-k1.txt` with the two lists
+`shipped-rocky-rocm-k1-base.sha` and `shipped-rocky-rocm-k1-head.sha`. The
+cases: `cards-k1.txt` says each hold in a line, `rule-ripper-k1-N-PIECE.log`
+has each hold's account with the cases' own lines, and
+`rule-ripper-k1-N-PIECE-launch-*` what each launch printed and each
+comparison's lines. The merged tree: `lanes-t1.txt` says each job in a line;
+the tests are in `tests-ripper-t1-u.log`, `tests-ripper-t1-r1.log` and
+`tests-ripper-t1-r2.log`, the kinds in `kinds-ripper-rocm-t1.log`, the
+launcher's files in `kp-ripper-t1.txt` with `shipped-ripper-rocm-t1-base.sha`
+and `shipped-ripper-rocm-t1-head.sha`, the CUDA build in
+`test-monster-cuda-a1.log`, and the Jetson's two runs in
+`statements-stubby-a1.log` and `twin-stubby-a1.log`.
+
+**What no check holds.**
+
+- The cases ran on one Radeon, the RX 9060 XT. The Radeon 780M was not asked.
+- No launch waited for an operator who does not come. What a job does when
+  its page expires is by the code, and so is the finalizer's wait for its
+  program, which has no deadline. The cases' operator answers within seconds
+  of the page's line.
+- That a board is in a job's pictures is asked by no case. `corners_page`
+  holds the job's 4K copy to the launcher's control's, each run with its
+  operator's corners saved into its game, and the twin holds a program that
+  draws no board where the other draws one. That both drew it is read from
+  the kept logs alone: the archives' sizes above, and each run's line that it
+  loaded the scoreboard's corners. [Unit
+  30d](#unit-30d-the-scoreboards-selection)'s `select_first` reads a chosen
+  board from an archive's pictures, on the line without the flag.
+- A job into the four archives of a game without corners, with neither
+  variable, is opened, by a row, and was played by no case. With the stitched
+  archive on the line that archive opens at the first panorama, ahead of the
+  cropper, and takes panoramas while Program's first picture stands at the
+  page.
+- A stop at a job's page was not played. On a card, as master stands, the
+  application reads no command while a first picture's page is open into
+  archives alone, which [unit 30d](#unit-30d-the-scoreboards-selection)
+  lists; what ends such a job is a signal its finalizer hands on, and an
+  interrupt there can end the process with the game claimed, until the
+  archives' sinks wait for no picture.
+- Both variables at once are a detached run by the code, which the cropper
+  asks first: no row and no case.
+- A job that reads a board at corners its operator saves at the page is
+  opened, by a row, and was not played.
+- The cases' pages propose nothing: they name a model that is not there. What
+  a job's page proposes with the model at hand was not played; the draft is
+  the selector's, the same under a job.
+- The cluster's stage was not run: the experiment task keeps a ROCm node out
+  ([the open list](#what-it-changes-for-the-open-list), row 13). The cases
+  give a run the variable that stage sets.
+- The stitched-only job of a game without corners is opened and asks nobody,
+  by a row, and was not played: the panorama's line has no cropper.
+- No single edit of the unit's sources was made: the twin's rows, each a
+  stand-in doing one thing wrong, hold the cases, and the rows of the two
+  tests hold the start-up.
+- Sixteen of the nineteen cases were not played on the Radeon at this commit.
+  Their games have saved corners or the board off, so the start-up asks their
+  launches what it asked before; the twin plays all nineteen.
+- No case was played on the merged tree, where [unit
+  30k](#unit-30k-eight-bits)'s question of the precision stands in the
+  start-up. That it answers nothing of the three cases' launches is read from
+  the game's files and held by that unit's rows, not played (the merge,
+  above).
+- The other units' case sets and hardware tests were not run against this
+  start-up, and the rules of the package's set that name no source the unit
+  changes were not run: 51 at the unit's own head and 54 on the merged tree.
+
+**Not done here.** The unit's two other jobs, each refused by the job's name
+([unit 31g](#unit-31g-the-exported-job) has the words) until a launch by both
+roles has played it:
+
+- A job of a game that would be calibrated first. Its line without the flag
+  goes on as a managed run that calibrates ([unit
+  30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)); no launch with
+  the flag has played one.
+- A job that turns the saved output ([unit 30c](#unit-30c-a-turned-output)).
+  A turn retires the saved corners with the output they were chosen on, so
+  with neither variable Program's job that turns asks at a page behind the
+  mask's passes, under an archive, which the start-up refuses by name on the
+  line without the flag too ([unit
+  30d](#unit-30d-the-scoreboards-selection)).
 
 ### Unit 32: cutover
 
