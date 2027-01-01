@@ -147,7 +147,8 @@ absl::Status VaStereoRatesAre(const gpu::VaStereoVideo& reader, const VaStereoSo
 //
 // The element's pad `src` carries the lossless batch of two packed surfaces. A thread of the element owns
 // the reader while it is at work, as VaStereoVideo asks: it makes the reader, or takes the one the element
-// was given, positions it, and hands the chain one pair after another for as long as the chain has room.
+// was given, positions it, unless a given reader stands at the element's start already, unread
+// (VaStereoLentReader::placed), and hands the chain one pair after another for as long as the chain has room.
 // It starts when the element goes from READY to PAUSED, where the chain's own elements start, and is
 // interrupted and joined when the element goes back to READY. An element plays once: the chain's inputs
 // are fresh only once.
@@ -161,6 +162,11 @@ absl::Status VaStereoRatesAre(const gpu::VaStereoVideo& reader, const VaStereoSo
 // chain, destroys the reader before it ends: such a reader is retired or was never placed. A reader that
 // nobody takes ends with the element. One user at a time: the thread that left a reader has ended, and
 // the thread that is given one has not started.
+//
+// A reader that was given has one owner at a time too. The element holds it until its thread takes it, which
+// a thread that starts does once it has the device; until then whoever gave it can take it back
+// (TakeGivenReader), as for an element that is never started. The thread's taking and the taking back are
+// under the element's one lock: whoever takes first has the reader, and the other finds none.
 //
 // The stream ends in one of three ways. At the recording's end the source ends it. A source that was
 // given a number of pairs takes that many and then waits: it queues no end, and its owner finishes it.
@@ -261,7 +267,20 @@ class VaStereoSourceElement {
   // what it would have with no reader given. An element that is dropped before it starts destroys what it
   // was given. Returns what was not taken: `lent` itself for an element that has started and for one that
   // is no stereo source, nothing otherwise.
-  static std::optional<VaStereoLentReader> GiveReader(GstElement* element, VaStereoLentReader lent);
+  // `taken`, where one is given, is the giver's word for the moment the reader is the thread's: the element's
+  // thread says it once, where it takes the reader for its own, with no lock of the element held. It is
+  // never said where the reader is taken back (TakeGivenReader), where a later giving takes its place, and
+  // where it ends with the element; nor for a reader that came back from here.
+  static std::optional<VaStereoLentReader> GiveReader(
+      GstElement* element,
+      VaStereoLentReader lent,
+      std::function<void()> taken = {});
+  // What the element holds from GiveReader, back, once: for an element that has not started, and for one
+  // whose thread has ended without taking it. Nothing while the element's thread is at work: what the
+  // element was given is that thread's, taken or about to be. Nothing where nothing was given, where it was
+  // taken before, by the thread or by this, and for an element that is no stereo source. The word that came
+  // with the reader is then never said. Under the lock the thread's own taking is under. Any thread.
+  static std::optional<VaStereoLentReader> TakeGivenReader(GstElement* element);
   // What the reader that the element holds from GiveReader was made from. The element holds it until its
   // thread takes it, which a thread that starts does once it has the device, or until the element goes.
   // Nothing for an element that holds none, and for one that is no stereo source. It is how an owner's

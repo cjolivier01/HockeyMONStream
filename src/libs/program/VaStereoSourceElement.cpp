@@ -158,6 +158,8 @@ struct Source {
   // left when it ended in order or by an interruption, until it is taken. What is here when the element
   // goes ends with it.
   std::optional<VaStereoLentReader> given, left;
+  // The giver's word for the thread's taking of `given` (GiveReader): it stands and goes with `given`.
+  std::function<void()> given_taken;
   bool used_given = false, given_stood = false;
   std::atomic<bool> interrupted{false};
   std::thread thread;
@@ -215,11 +217,21 @@ absl::Status Play(Source& source, VaStereoLentReader* kept) {
   std::array<double, 2> offsets;
   std::optional<VaStereoLentReader> given;
   {
-    std::lock_guard lock(source.mutex);
-    offsets = source.offsets;
-    start = source.start;
-    given = std::move(source.given);
-    source.given.reset();
+    std::function<void()> word;
+    {
+      // The thread's own taking of what the element was given: under the lock the taking back is under
+      // (TakeGivenReader), so that one of the two has the reader and the other finds none.
+      std::lock_guard lock(source.mutex);
+      offsets = source.offsets;
+      start = source.start;
+      given = std::move(source.given);
+      source.given.reset();
+      word = std::move(source.given_taken);
+      source.given_taken = nullptr;
+    }
+    // The giver's word that the reader is this thread's, with no lock held.
+    if (given && word)
+      word();
   }
   const gpu::VaStereoVideoConfig config = VaStereoReaderConfig(settings, *render_node, offsets);
   // The reader `kept` holds, placed: each camera plays at the rate the source was made for, and the reader
@@ -655,20 +667,43 @@ std::optional<VaStereoLentReader> VaStereoSourceElement::TakeReader(GstElement* 
   return taken;
 }
 
-std::optional<VaStereoLentReader> VaStereoSourceElement::GiveReader(GstElement* element, VaStereoLentReader lent) {
+std::optional<VaStereoLentReader> VaStereoSourceElement::GiveReader(
+    GstElement* element,
+    VaStereoLentReader lent,
+    std::function<void()> taken) {
   auto* source = element ? Of(element) : nullptr;
   if (!source)
     return std::optional<VaStereoLentReader>(std::move(lent));
-  // What the element was given before, if anything, ends outside the lock.
+  // What the element was given before, if anything, ends outside the lock, and its word unsaid.
   std::optional<VaStereoLentReader> before;
+  std::function<void()> unsaid;
   {
     std::lock_guard lock(source->mutex);
     if (source->started)
       return std::optional<VaStereoLentReader>(std::move(lent));
     before = std::move(source->given);
     source->given = std::move(lent);
+    unsaid = std::move(source->given_taken);
+    source->given_taken = std::move(taken);
   }
   return std::nullopt;
+}
+
+std::optional<VaStereoLentReader> VaStereoSourceElement::TakeGivenReader(GstElement* element) {
+  auto* source = element ? Of(element) : nullptr;
+  if (!source)
+    return std::nullopt;
+  // The word that came with the reader goes outside the lock, unsaid.
+  std::function<void()> unsaid;
+  std::lock_guard lock(source->mutex);
+  // A thread at work has what the element was given, or is about to take it: under this lock.
+  if (source->at_work || !source->given)
+    return std::nullopt;
+  std::optional<VaStereoLentReader> back = std::move(source->given);
+  source->given.reset();
+  unsaid = std::move(source->given_taken);
+  source->given_taken = nullptr;
+  return back;
 }
 
 std::optional<gpu::VaStereoVideoConfig> VaStereoSourceElement::GivenReaderConfig(GstElement* element) {

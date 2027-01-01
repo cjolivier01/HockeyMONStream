@@ -14,6 +14,11 @@
 // place (unit 24c): a source whose start is that place takes it where it stands and places none, and plays
 // the pairs a source that made its own reader plays; one that stands elsewhere or nowhere is placed by the
 // source; and one that is not the source's own reader is not used though it stands at the source's start.
+// And what a source was given comes back to its giver where the source has not taken it (TakeGivenReader):
+// before the source starts, whole, its word unsaid, and the next source's where it stood; and beside a
+// source's start, at a distance that grows from none, one of the two has the reader each time and the other
+// finds none. The render node of a device that is not there, which only the GPU's runtime answers, is asked
+// here too.
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
 
@@ -1064,6 +1069,14 @@ void TestALentReader(const Files& files) {
 void TestAReaderMadeAhead(const Files& files) {
   const auto live = hm_dsbase_live_surfaces();
   Expect(OpenChapters(files) == 0, "no chapter is open before a reader is made ahead");
+  {
+    // A device HIP does not have names no node, in a source's own words. Asked here, where the GPU's runtime
+    // is at work already: the element's test without a device asks that runtime nothing.
+    const auto none = hm::program::VaStereoRenderNode(4096);
+    Expect(
+        !none.ok() && std::string(none.status().message()).rfind("Cannot select AMD GPU: ", 0) == 0,
+        "a device that is not there has no node: " + none.status().ToString());
+  }
   // The reader of a source of `settings` with `offsets`, made on this thread and put at the pair `place`,
   // or left unplaced.
   const auto made_ahead = [&](const VaStereoSourceSettings& settings,
@@ -1283,6 +1296,107 @@ void TestAReaderMadeAhead(const Files& files) {
         "and says the rate's error, as with none given");
     Expect(!VaStereoSourceElement::UsedGivenReader(graph.element), "it used no reader");
     graph.Stop();
+  }
+  {
+    // What a source was given comes back to whoever gave it, where the source has not taken it
+    // (TakeGivenReader). Before the source starts: whole, where it stood, its giver's word unsaid; the
+    // source then makes its own, and the reader that came back is the next source's, which takes it where
+    // it stands and says that giving's word, once, on its own thread.
+    struct Said {
+      std::mutex mutex;
+      int times = 0;
+      std::thread::id on;
+    } said;
+    const auto word = [&said] {
+      std::lock_guard lock(said.mutex);
+      ++said.times;
+      said.on = std::this_thread::get_id();
+    };
+    const auto times = [&said] {
+      std::lock_guard lock(said.mutex);
+      return said.times;
+    };
+    auto ahead = made_ahead(Settings(files), {0, 0}, 5);
+    Graph graph(Settings(files));
+    Expect(VaStereoSourceElement::Position(graph.element, 5 * kFrame, {0, 0}).ok(), "a start");
+    Expect(
+        ahead && !VaStereoSourceElement::GiveReader(graph.element, std::move(*ahead), word),
+        "a source is given a reader with its giver's word");
+    auto back = VaStereoSourceElement::TakeGivenReader(graph.element);
+    Expect(
+        back && back->reader && back->placed == std::optional<GstClockTime>(5 * kFrame) && times() == 0,
+        "taken back before the source starts, the reader is whole and stands where it stood, its word unsaid");
+    Expect(OpenChapters(files) > 0, "with its chapters open still");
+    Expect(
+        !VaStereoSourceElement::GivenReaderConfig(graph.element) && !VaStereoSourceElement::TakeGivenReader(graph.element),
+        "the source holds none from then on, and a second taking finds none");
+    Expect(graph.Play() && graph.Ends(), "the source plays all the same");
+    Expect(
+        !VaStereoSourceElement::UsedGivenReader(graph.element) && times() == 0 && PlayedFrom(graph, 5, kPairs - 5),
+        "from a reader of its own: the one that was taken back is not used, and no word is said");
+    Expect(!VaStereoSourceElement::TakeGivenReader(graph.element), "nothing comes back from a source that has played");
+    Graph next(Settings(files));
+    Expect(VaStereoSourceElement::Position(next.element, 5 * kFrame, {0, 0}).ok(), "the next source's start");
+    Expect(
+        back && !VaStereoSourceElement::GiveReader(next.element, std::move(*back), word) && next.Play() && next.Ends(),
+        "the reader that came back is given to the next source, which plays");
+    Expect(
+        VaStereoSourceElement::UsedGivenReaderWhereItStood(next.element) && PlayedFrom(next, 5, kPairs - 5),
+        "from that reader, where it stood");
+    {
+      std::lock_guard lock(said.mutex);
+      Expect(
+          said.times == 1 && said.on != std::thread::id() && said.on != std::this_thread::get_id(),
+          "and its thread said the giver's word once, where it took the reader");
+    }
+    Expect(!VaStereoSourceElement::TakeGivenReader(next.element), "a reader the thread took does not come back");
+  }
+  {
+    // One owner beside a source's start: the source is started by one thread while another takes back, at a
+    // distance behind the start's call that grows from none. Whichever comes first has the reader and the
+    // other finds none: the word is the thread's taking, so the taking back and the word are one between
+    // them; the source plays every pair, from the given reader where its thread took it and from one of its
+    // own where it was taken back; and what was taken back is whole and ends here.
+    int to_the_giver = 0, to_the_thread = 0;
+    for (const int behind_us : {0, 250, 500, 1000, 2000, 3000, 5000, 8000, 12000, 20000, 35000, 60000}) {
+      const std::string at = ", the taking back " + std::to_string(behind_us) + " us behind the start's call";
+      std::atomic<int> said{0};
+      auto ahead = made_ahead(Settings(files), {0, 0}, 4);
+      Graph graph(Settings(files));
+      Expect(VaStereoSourceElement::Position(graph.element, 4 * kFrame, {0, 0}).ok(), "a start" + at);
+      Expect(
+          ahead && !VaStereoSourceElement::GiveReader(graph.element, std::move(*ahead), [&said] { ++said; }),
+          "a source is given a reader" + at);
+      std::atomic<bool> go{false};
+      bool played = false;
+      std::thread starter([&] {
+        while (!go.load())
+          std::this_thread::yield();
+        played = graph.Play();
+      });
+      go.store(true);
+      if (behind_us)
+        std::this_thread::sleep_for(std::chrono::microseconds(behind_us));
+      auto back = VaStereoSourceElement::TakeGivenReader(graph.element);
+      starter.join();
+      Expect(played && graph.Ends(), "the source plays to the recording's end" + at);
+      const bool used = VaStereoSourceElement::UsedGivenReader(graph.element);
+      Expect(
+          (back ? 1 : 0) + said.load() == 1,
+          std::string("one of the two has the reader: the taking back ") + (back ? "has it" : "found none") +
+              " and the thread's word was said " + std::to_string(said.load()) + " times" + at);
+      Expect(
+          back ? (back->reader && back->placed == std::optional<GstClockTime>(4 * kFrame) && !used)
+               : (used && VaStereoSourceElement::UsedGivenReaderWhereItStood(graph.element)),
+          std::string(back ? "what came back is whole, and the source plays from a reader of its own"
+                           : "the source plays from the reader it was given, where it stood") +
+              at);
+      Expect(PlayedFrom(graph, 4, kPairs - 4), "every pair from its start" + at);
+      Expect(!VaStereoSourceElement::TakeGivenReader(graph.element), "and nothing comes back afterwards" + at);
+      back ? ++to_the_giver : ++to_the_thread;
+    }
+    std::cout << "a taking back beside a source's start: the reader came back " << to_the_giver
+              << " times, and was the source's thread's " << to_the_thread << " times" << std::endl;
   }
   Expect(hm_dsbase_live_surfaces() == live, "every surface of these graphs is back");
   Expect(OpenChapters(files) == 0, "and no chapter is left open");
