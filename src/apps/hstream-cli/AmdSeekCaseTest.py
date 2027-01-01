@@ -4,6 +4,11 @@ AmdSeekCases.py is what says, on real hardware, what a Program launch does with 
 and for the one application in its own role. This holds the cases themselves: to a program that plays and
 answers as each of the two does (AmdSeekStandIn.py), which every case of a role has to accept, and to the same
 program doing one thing wrong, which the case named beside each fault has to refuse, for the reason named.
+
+The stand-in's run is a tenth of a second where a device's is seconds, so a launch whose command has to find
+the run where a line left it is read in step (AmdSeekCases.py, play): the stand-in stands behind each line
+until its case has read it. Only a stand-in's launch is: the context this test makes says so, a program's
+does not, and rows below hold what each is sent.
 """
 
 import contextlib
@@ -22,6 +27,9 @@ RATE = Fraction(60000, 1001)
 RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pairs": 900, "pace": 0.002,
              "interval": 0.05}
 START = "3"
+# How late the operator of one row is with a launch's first command: several times what the stand-in's run of
+# half a second of video lasts (thirty pairs at RECORDING's pace, behind a tenth of a second).
+LATE = 0.5
 
 
 def cases():
@@ -63,6 +71,7 @@ def board(directory, start):
 
 def main():
     module = cases()
+    harness = module.lifecycle()
     failures = []
 
     def expect(condition, what):
@@ -92,15 +101,16 @@ def main():
         programs.mkdir()
         count = [0]
 
-        def play(case, application, fault=None, patience=30, launcher=False, **more):
+        def play(case, application, fault=None, patience=30, launcher=False, in_step=True, **more):
             count[0] += 1
             role = "one" if application else "launcher"
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), application, fault, **more)
             # A launcher beside the one application: the stand-in in the launcher's role, with no fault.
             beside = program(programs, "beside-%d" % count[0], False) if launcher else None
+            # The launches a case allows it for are read in step; `in_step` False is a program's context.
             context = module.Context(cli, application, "twin", START, scratch / f"run-{count[0]}", rate=RATE,
                                      patience=patience, reads=module.Reads(telemetry, archive, board),
-                                     launcher=beside)
+                                     launcher=beside, in_step=in_step)
             module.play_case(context, case)
 
         def accepted(case, application, what, fault=None, **more):
@@ -182,6 +192,13 @@ def main():
                 ("refused_moves", "seek_recording", False, ("the runs of pairs",)),
                 ("refused_moves", "seek_recording", True, ("the runs of pairs",)),
                 ("refused_moves", "seek_archive", False, ("the runs of pairs",)),
+                # A stand-in that takes no word of how far it is read, and plays on: its run, and the stretch
+                # a seek is sent in, is over before the seek is in.
+                ("out_of_step", "seek_recording", False, (stopped,)),
+                ("out_of_step", "seek_recording", True, (stopped,)),
+                ("out_of_step", "seek_archive", True, (stopped,)),
+                ("out_of_step", "seek_discard", False, (stopped,)),
+                ("out_of_step", "seek_discard", True, (stopped,)),
                 ("paused_seek_taken", "seek_paused", False, (stopped,)),
                 ("paused_seek_taken", "seek_paused", True, (stopped,)),
                 ("paused_no_reason", "seek_paused", True, ("why a seek is refused while the process is paused",)),
@@ -294,6 +311,54 @@ def main():
         refused("start_stands_still", "start_at_end", True, "no end", patience=3)
         refused("start_stands_still", "start_at_end", False, "no end", patience=3)
 
+        # Only a stand-in's launch is read in step, and only where its case allows it. What a launch found in
+        # its environment and in its input, kept by the stand-in: a launch made with a program's context is
+        # sent no word of how far it is read; a stand-in's is, and its seek finds the run at its second pair;
+        # and a stand-in's launch of a case that does not allow it is played as a program's. The case's
+        # verdict is not asked here: a run that is not read in step can be over before its seek is in. A
+        # stand-in that kept nothing is a failed expectation of the row that reads it.
+        def heard(case, in_step):
+            kept = scratch / ("heard-%d" % count[0])
+            with contextlib.suppress(AssertionError), contextlib.redirect_stderr(io.StringIO()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                play(case, True, in_step=in_step, input=str(kept))
+            return kept.read_text().splitlines() if kept.exists() else []
+
+        def marks(lines):
+            return [line for line in lines if line.startswith("#")]
+
+        plain = heard("seek_recording", False)
+        expect(plain[:1] == [module.IN_STEP + "="] and not marks(plain),
+               f"a launch made with a program's context is sent no word of how far it is read: {plain[:6]}")
+        # The launch's own account says which of its lines asked for the seek (the second pair's): the seek
+        # stands in the launch's input behind the word that the line before that one is read, and before the
+        # word that the line itself is. A play that says a line is read before it sends what the line asked
+        # for fails here: its stand-in is let go before the command is in.
+        with harness.late_operator(module) as launches:
+            marked = heard("seek_recording", True)
+        expect(marked[:1] == [module.IN_STEP + "=1"] and marks(marked) and all(
+            line.startswith("#read ") for line in marks(marked)),
+               f"a stand-in's launch that its case allows is read in step: {marked[:6]}")
+        seek = "@seek 50000000 1"
+        asked = next((launch.run.taken[launch.command][1] for launch in launches
+                      if launch.command is not None and len(launch.run.taken) > launch.command), 0)
+        at = marked.index(seek) if seek in marked else 0
+        expect(asked > 1 and at > 1 and marked[at - 1:at + 2] == ["#read %d" % (asked - 1), seek, "#read %d" % asked],
+               f"the seek, which the launch's line {asked} asked for, stands behind the word that line "
+               f"{asked - 1} is read and before the word that line {asked} is: {marked[:asked + 4]}")
+        other = heard("seek_stale", True)
+        expect(other[:1] == [module.IN_STEP + "="] and not marks(other),
+               f"a stand-in's launch of a case that does not allow it is not read in step: {other[:6]}")
+        # A stand-in stands. The seek is sent LATE seconds after the line that asked for it, which is longer
+        # than the stand-in's whole run lasts: the case accepts the run all the same, in both roles, because
+        # the run stood at its second pair until the seek was in. A stand-in that does not stand has played
+        # to its end by then, and its case refuses it.
+        with harness.late_operator(module, LATE):
+            for application in (False, True):
+                accepted("seek_recording", application,
+                         "a seek that comes later than the stand-in's run lasts finds the run at the line that "
+                         "asked for it")
+
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("seek_recording", False, "a clip's result, in a run with no clip", "no_clip_result")
         accepted("seek_paused", True, "a seek's phases, in a run whose seek is refused", "phases_missing")
@@ -309,6 +374,12 @@ def main():
                 expect(words in str(error), f"{none}: refused as {words}: {error}")
             else:
                 expect(False, f"{none}: refused as {words}")
+
+    # A test that is killed leaves no launch behind: a launch is a session of its own, and ends with the test
+    # that made it all the same (AmdProgramLifecycleTest.py, launched_apart).
+    left = module.lifecycle().left_by_a_killed_test(
+        Path(__file__).with_name("AmdSeekCases.py"), "cases.play(args, env, patience=120)")
+    expect(not left, f"a launch whose test is killed ends with it: left {left}")
 
     print(f"{count[0]} cases played, {len(failures)} failed expectations")
     return 1 if failures else 0

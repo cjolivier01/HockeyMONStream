@@ -343,6 +343,15 @@ void TestWhatIsRead() {
   Expect(!made.solves && made.masks, "what the start-up sees made is what is read: a mask alone");
   made = amd::ReadPromptedCalibration(Launch("{stitching: {mapping_backend: nona}}", "{}"), Seen(true, false));
   Expect(made.solves && !made.masks, "what the start-up sees made is what is read: a solve alone");
+  {
+    // A view framed again is read as one: the review of a view asks its two prompts by it.
+    amd::SeenCalibration framed = Seen(false, true);
+    framed.reframes = true;
+    made = amd::ReadPromptedCalibration(Launch("{stitching: {mapping_backend: nona}}", "{}"), framed);
+    Expect(
+        !made.solves && made.masks && made.reframes,
+        "what the start-up sees made is what is read: a view framed again");
+  }
   made = amd::ReadPromptedCalibration(Launch("{}", "{}"), Seen(true, false));
   Expect(made.nona, "a document that names no mapping: Hugin's, as the library reads none");
   for (const char* mapping : {"opencv-magsac", "opencv-affine-ransac", "MAGSAC++", "ransac"}) {

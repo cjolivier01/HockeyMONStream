@@ -18,8 +18,8 @@
 // and each has its question here, asked with the readers the configurator decides by: the method where it is
 // the launch's without the word; the precision where its mode is, or where no kept frame is of another
 // precision than the word gives. Eight bits by the launch's own word is opened as ten bits is: an eight-bit
-// stitch plays (unit 30k). A line the start-up sees calibrate names neither: the table of such a line is
-// closed (CalibrationLaunch.h, kOpenCalibrationSettings).
+// stitch plays (unit 30k). A line the start-up sees calibrate names both by the window's table of such a
+// line, each under a rule of its own there (unit 30i; WindowCalibration.h).
 //
 // What else the window's line holds is the merged units' to read, word by word: amd_sides/WindowLine.py has the
 // list, with the statement of the window's source that makes each word, key and variable, and
@@ -51,7 +51,8 @@ inline constexpr char kStitchPrecisionOfTheControls[] = "hstream_ui.camera_contr
 //     no one text, or none the library takes (hm::stitching::parse_synchronization_method, in its words): the
 //     configurator would end the launch for it once the game is claimed;
 //   - "synchronizing the cameras again: ..." where it is another method than the one under the launch's own
-//     word, with both: a line that calibrates is a later part's (30i).
+//     word, with both. A line that calibrates is asked by its own rule (WindowCalibration.h,
+//     SynchronizationNotOpened).
 std::optional<std::string> SynchronizationIsNotTheSavedGames(const ProgramLaunch& launch);
 
 // The precision a launch stitches at, as the configurator names its mode.
@@ -116,7 +117,7 @@ std::optional<StitchPrecisionMode> ResolveStitchPrecisionMode(
 //     mode;
 //   - "making the rink mask again at another precision: ..." where the kept frame is of another precision
 //     than the line gives, and where the kept frame does not read, a frame over the launch's limits among
-//     that;
+//     that. A line that calibrates is asked by its own rule (WindowCalibration.h, PrecisionNotOpened);
 //   - "stitching at a precision the launch's own word gives: ..." (or, where a kept frame or the stitched
 //     archive is compared, the sentence above) where `auto` meets a game that saves no cameras or a chapter
 //     whose header gives no depth: the configurator asks a decoder then, once the game is claimed;
@@ -166,10 +167,10 @@ inline constexpr const char* kStitchPrecisionStatements[] = {
 };
 
 // Why the main window's line is not played for a setting of the calibration it names, of the two questions
-// above; nothing where it is. For a launch the start-up sees play: one it sees calibrate is refused for either
-// key by the closed table before this is asked, and is not asked here. A launch it sees turn the saved output
-// with nothing calibrated (unit 30c) is given that table too, so it has named neither key when this is
-// asked of it, and the two questions find nothing.
+// above; nothing where it is. For a launch the start-up sees play: one it sees calibrate is asked for both
+// keys by the window's table of such a line before this (WindowCalibration.h), and is not asked here. A
+// launch it sees turn the saved output with nothing calibrated (unit 30c) is given the closed table alone,
+// so it has named neither key when this is asked of it, and the two questions find nothing.
 std::optional<std::string> WindowLineNotPlayed(
     const ProgramLaunch& launch,
     const CalibratingLine& line,

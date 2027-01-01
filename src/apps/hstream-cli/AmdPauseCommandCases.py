@@ -144,12 +144,16 @@ class More:
 
 Run = namedtuple("Run", "code log taken left")
 
+# What a launch that is read in step finds in its environment (play). Such a launch is a stand-in's: a twin
+# asks for it with its context, and a case allows it for a launch whose steps a late command would miss.
+IN_STEP = "STAND_IN_READ_IN_STEP"
+
 
 def text_of(run):
     return "".join(line for _, line in run.log)
 
 
-def play(args, env, steps=(), patience=300, first=None):
+def play(args, env, steps=(), patience=300, first=None, in_step=False):
     """One launch, read to its end.
 
     `steps` are (when, act) pairs, each taken once, in the order given. `when` is a number of frame records
@@ -159,13 +163,22 @@ def play(args, env, steps=(), patience=300, first=None):
     sent as a line, or a function of the process and of what `when` found, which may return such a text.
     `first` is written to the run's input before anything is read.
 
+    `in_step` is for a stand-in's launch alone: the launch is told in its environment that it is read in step
+    (IN_STEP), and behind each line the case has read, and behind what that line made it send, it is told how
+    many of its lines have been read (`#read N`). A stand-in stands behind each line it says until it is read,
+    so what a step's command finds of the run does not hang on how soon the case sends it. A program's launch
+    is never read in step: it has the environment and the input it had.
+
     Returns the exit code; every line with the time it was read at; for each step taken the time, the lines
     read by then and the frame records among them; and the processes the launch left behind: it is started
     in a session of its own, and whatever is still in that session when it has ended is one. A run that
-    outlives `patience` seconds is killed, and that fails.
+    outlives `patience` seconds is killed, and that fails. A launch ends with the test that made it
+    (AmdProgramLifecycleTest.py, launched_apart).
     """
-    process = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, bufsize=1, start_new_session=True)
+    if in_step:
+        env = dict(env, **{IN_STEP: "1"})
+    process = lifecycle().launched_apart(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, text=True, bufsize=1)
     lines = queue.Queue()
 
     def read():
@@ -227,6 +240,8 @@ def play(args, env, steps=(), patience=300, first=None):
                 last, since = time.monotonic(), frames
                 if told:
                     say(told + "\n")
+            if in_step and line:
+                say("#read %d\n" % len(log))
         code = process.wait(timeout=60)
     finally:
         if process.poll() is None:
@@ -247,10 +262,16 @@ def play(args, env, steps=(), patience=300, first=None):
 
 
 def stand_still(seconds):
-    """A step's act: the process is stopped, as its desktop stops it, stands for that long and goes on."""
+    """A step's act: the process is stopped, as its desktop stops it, stands for that long and goes on. A
+    launch that has ended when its case comes to stop it cannot stand: that is an expectation of the case,
+    not an error of its test."""
     def act(process, _):
         os.kill(process.pid, signal.SIGSTOP)
-        os.waitpid(process.pid, os.WUNTRACED)
+        _, status = os.waitpid(process.pid, os.WUNTRACED)
+        if not os.WIFSTOPPED(status):
+            # The launch had ended, and this wait took its status: the launch's own object is given it.
+            process.returncode = os.waitstatus_to_exitcode(status)
+            raise AssertionError(("the launch had ended when it was to stand still", process.returncode))
         time.sleep(seconds)
         os.kill(process.pid, signal.SIGCONT)
     return act
@@ -286,12 +307,13 @@ def late_level(archive, index):
 
 class Context:
     """What the cases are played with: the program and its role, the game, where to write, and how the
-    archives are read. A stand-in's test gives its own readers, rate and pace."""
+    archives are read. A stand-in's test gives its own readers, rate and pace, and says with `in_step` that
+    its launches may be read in step (play); a program's context never says so."""
 
     def __init__(self, cli, application, game, start, directory, rate=None, pace=PACE, archive=None, level=None,
-                 drawn=None):
+                 drawn=None, in_step=False):
         harness = lifecycle()
-        self.cli, self.application = cli, application
+        self.cli, self.application, self.in_step = cli, application, in_step
         self.role = "one" if application else "launcher"
         self.answers = ANSWERS[self.role]
         self.game, self.start, self.directory = game, start, Path(directory)
@@ -327,7 +349,7 @@ class Case:
         env = lifecycle().clean_environment()
         env["HM_GAME_DIR"] = str(self.root)
         # The launcher is asked for the shared graph, which is the graph the one application plays; the
-        # application refuses a launch under a runner's name.
+        # application has that graph alone and is asked nothing.
         env.pop("HSTREAM_AMD_PROGRAM_RUNNER", None)
         if not self.context.application:
             env["HSTREAM_AMD_PROGRAM_RUNNER"] = "streaming"
@@ -347,8 +369,11 @@ class Case:
         total = next(word[9:] for word in record.split() if word.startswith("total_ns="))
         return Decimal(context.start) + Decimal(int(total)) / 10**9
 
-    def launch(self, args, steps=(), first=None, env=None):
-        run = play(args, self.environment(env), steps, self.context.pace.patience, first)
+    def launch(self, args, steps=(), first=None, env=None, in_step=False):
+        """A launch of the case. With `in_step` the case allows a stand-in's launch to be read in step, which
+        it is where the context is a stand-in's test's; a program's launch is played as it was."""
+        run = play(args, self.environment(env), steps, self.context.pace.patience, first,
+                   in_step and self.context.in_step)
         self.keep(text_of(run))
         return run
 
