@@ -160,6 +160,8 @@ class Run:
         self.rate = Fraction(*told["rate"])
         self.pace = told.get("pace", 0.004)
         self.options, self.overlay, self.sinks, self.limit, self.start = {}, {}, set(), None, "0"
+        # The rotation the line names for the stitched output; none where it names none.
+        self.rotation = None
         self.panorama = "--stitching-calibration-only" in argv
         self.forced = "--force-reconfigure" in argv
         self.paced = "--render-realtime" in argv
@@ -173,6 +175,8 @@ class Run:
                 self.sinks = set(word.split("=", 1)[1].split(","))
             elif word.startswith("--start-time="):
                 self.start = word.split("=", 1)[1]
+            elif word.startswith("--stitch-rotate-degrees="):
+                self.rotation = Fraction(word.split("=", 1)[1])
             elif word.startswith("-t="):
                 self.limit = Fraction(word[3:])
             elif word.startswith("--options="):
@@ -288,15 +292,40 @@ class Run:
     def generation(self):
         return dig(self.saved, "rink.stitched_output_generation") or ""
 
+    def turns(self):
+        """Whether the launch turns the saved output: its line names another rotation than the saved output's,
+        which the output's name says (none said is nought)."""
+        if self.rotation is None or not self.config.exists():
+            return False
+        saved = re.search(r"rotation:(-?[0-9.]+)", self.generation())
+        return self.rotation != (Fraction(saved.group(1)) if saved else 0)
+
     def calibrates_first(self):
         """Whether the launch calibrates before it plays, as `calibrate` decides it."""
         time_asked = self.options.get("stitching.rink_mask_frame_time")
         mask_time = "auto" if time_asked == "auto" else whole_time(time_asked) if time_asked else None
-        return (not self.config.exists() or self.forced or
+        return (not self.config.exists() or self.forced or (self.turns() and not self.panorama) or
                 (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection")) or
                 (os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1" and self.fault != "completion_ignored"))
 
+    def turn(self):
+        """A turn of the saved output: another stitched output's name, and the corners of the one it replaces
+        retired."""
+        if self.fault != "turn_keeps_corners":
+            harness.write_scoreboard_corners(self.config, None)
+        output = "stand-in-output-v1\\nrotation:%s\\noutput-size:%dx%d\\n" % (float(self.rotation), *CANVAS)
+        self.config.write_text(re.sub(r'(?m)^(  stitched_output_generation: )".*"$',
+                                      lambda found: found.group(1) + '"%s"' % output, self.config.read_text()))
+        self.saved = yaml.safe_load(self.config.read_text())
+
     def calibrate(self):
+        turned = self.turns()
+        if turned and self.panorama:
+            # The panorama's line makes no mask and plays the turned panorama. The application's configurator
+            # retires the corners with the output they were chosen on; the launcher leaves the game as it was.
+            if self.application != (self.fault == "panorama_turn_other_way"):
+                self.turn()
+            return
         new = not self.config.exists()
         time_asked = self.options.get("stitching.rink_mask_frame_time")
         # A rink mask of the first frame is made in the graph the line asks for, and so is a completion the
@@ -305,7 +334,8 @@ class Run:
         first_frame = time_asked == "auto"
         mask_time = "auto" if first_frame else whole_time(time_asked) if time_asked else None
         solve = new or self.forced
-        mask = solve or (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection"))
+        # A turn on Program's line makes the turned output's mask again, in passes of its own.
+        mask = solve or turned or (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection"))
         completion = (not mask and os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1" and
                       self.fault != "completion_ignored")
         if not mask and not completion:
@@ -334,6 +364,8 @@ class Run:
                                               lambda found: found.group(1) + '"%s"' % output, self.config.read_text()))
             (self.state / "stitching_canvas_provenance").write_text("canvas-width=%d\ncanvas-height=%d\n" % CANVAS)
             self.snapshot.write_bytes(snapshot(*CANVAS))
+        if turned and not solve:
+            self.turn()
         if mask:
             say("HSTREAM_CALIBRATION stage=rink-mask status=started\n")
             say("HSTREAM_CALIBRATION stage=rink-mask status=complete\n")
@@ -739,6 +771,10 @@ class Run:
             if (not (no_prompts or detached) and self.environment.get("HSTREAM_JOB_MANIFEST") and
                     self.calibrates_first() and self.fault != "managed_page_played"):
                 self.refuse(MANAGED_PAGE % self.name)
+        # A faulty application refuses the layout's variable on a launch that turns the saved output.
+        if self.application and self.turns() and self.frames is not None and self.fault == "turn_refused":
+            self.refuse("the picture a paused run keeps for the scoreboard's layout "
+                        "(HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a launch that turns the saved output")
         # The launcher admits a launch as its default runner does, which has no stitched archive: Program's
         # line with that archive is refused as written unless the launch asks for the shared graph by name.
         if (not self.application and not self.panorama and "ENCODE_STITCHED_FILE" in self.sinks and

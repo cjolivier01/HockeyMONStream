@@ -178,8 +178,8 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in cases.CASES:
             accepted(case, True, "the one application's role")
-        expect(len(cases.CASES) == 41 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
-               "forty-one cases, and the camera's two")
+        expect(len(cases.CASES) == 42 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
+               "forty-two cases, and the camera's two")
         expect(cases.cases_of(True) == cases.CASES and cases.cases_of(False) == cases.CASES + cases.CAMERA_CASES,
                "the launcher plays the camera's two where no case is named, and the one application does not")
         # Beside the one application the launcher plays the same line, and the two are compared.
@@ -388,6 +388,15 @@ def main():
                 ("frame_short", "layout_calibration", True, ("the picture's pixels",)),
                 ("remade_other_way", "layout_calibration", True, ("the lines of a graph that is made again",)),
                 ("completion_other_way", "layout_calibration", False, ("the stages of a completion",)),
+                # The layout's variable on a launch that turns the saved output.
+                ("turn_keeps_corners", "layout_turned", False, ("what a pause behind a turn keeps",)),
+                ("turn_keeps_corners", "layout_turned", True, ("what a pause behind a turn keeps",)),
+                ("turn_refused", "layout_turned", True, ("the status",)),
+                ("panorama_turn_other_way", "layout_turned", False,
+                 ("the corners the panorama's line at a rotation left",)),
+                ("panorama_turn_other_way", "layout_turned", True,
+                 ("the corners the panorama's line at a rotation left",)),
+                ("pause_words_other", "layout_turned", True, ("what a pause behind a turn keeps",)),
                 # What every launch is held to.
                 ("claim_left", "forms_discard", True, ("claimed",)),
                 ("claim_left", "select_declined", False, ("claimed",)),

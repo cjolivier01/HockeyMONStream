@@ -1664,6 +1664,21 @@ def main():
     playback_refused(["--options=stitching.stitch_rotate_degrees=1.5"],
                      turned_names("stitching.stitch_rotate_degrees"),
                      "a stitched playback turned by another spelling of the rotation", complete)
+    # Under the layout's variable, which the desktop sets for every launch, a launch that turns is asked as
+    # without it (unit 30d): the variable is kept on a turn, on the panorama's line and on Program's, and the
+    # key still answers behind it. A value that is no directory is refused on a turn as on any line.
+    turn = "--options=stitching.post_stitch_rotate_degrees=1.5"
+    playback_refused([turn, stitcher], turned_names("stitching.use_cuda_pano_n"),
+                     "a stitched playback turned under the layout's variable", complete,
+                     HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR=kept_frames)
+    program_refused([turn, hidden, stitcher],
+                    "calibrating: the launch's options or overlay name stitching.use_cuda_pano_n, and a launch that "
+                    "calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
+                    "kWindowCalibrationSettings)",
+                    "Program turned under the layout's variable, its board hidden: it makes its mask, and the key "
+                    "answers as of a launch that calibrates", program, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR=kept_frames)
+    playback_refused([turn], frame, "a stitched playback turned under a layout's variable that names no directory",
+                     complete, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="frames")
     playback_refused(["--settings-overlay=../home/rotating.yaml"], turned_names("stitching.use_cuda_pano_n"),
                      "a stitched playback turned by an overlay", dict(complete, **built))
     playback_refused([stitcher], turned_names("stitching.use_cuda_pano_n"),

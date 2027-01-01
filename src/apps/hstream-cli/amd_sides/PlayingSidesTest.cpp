@@ -7111,19 +7111,25 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     turned.push_back("--options=stitching.post_stitch_rotate_degrees=1.5");
     opened(turned, "Program at a rotation with its board drawn");
     Expect(asks_at_first_picture(), "a turn retires the corners: the launch asks at its first picture");
-    // With the layout's variable every launch that turns is refused by name, this one, which makes its mask
-    // again, as the panorama's line, which makes none: no launch has played a turn with the variable. The
-    // same line without the turn, which only plays, keeps it.
+    // With the layout's variable a launch that turns is opened, this one, which makes its mask again, as
+    // the panorama's line, which makes none: the desktop's Play with its Rotation control moved. A value
+    // that is no directory is refused there as on any line.
     {
       const fs::path frames = games.parent_path() / "turned-layout-frames";
       fs::create_directories(frames);
       setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      opened(turned, "Program at a rotation, which makes its mask, under the layout's variable");
+      std::vector<std::string> hidden = turned;
+      hidden.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+      opened(hidden, "the same with its board hidden, under the layout's variable");
+      Expect(!asks_at_first_picture(), "a hidden board behind a turn asks nobody");
+      opened(program, "the same line without the turn, under the layout's variable");
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", "frames", 1);
       refused_for(
           turned,
-          "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
-          "launch that turns the saved output",
-          "Program at a rotation, which makes its mask, under the layout's variable");
-      opened(program, "the same line without the turn, under the layout's variable");
+          "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR): its "
+          "value is no absolute path of a directory",
+          "Program at a rotation under a layout's variable that names no directory");
       unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
     }
     {
@@ -8470,12 +8476,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     // changes nothing of a calibration.
     setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
     opened(with({"--force-reconfigure"}), "that variable on a forced launch of the panorama");
-    // A launch that turns the saved output (unit 30c) keeps the refusal, the panorama alone at another rotation
-    // than its game's saved output, which calibrates nothing, as Program's line at one, which makes its mask
-    // (its row stands with Program's lines): no launch has played a turn with the variable.
-    refused_for(
+    // A launch that turns the saved output (unit 30c) is opened with it too, the panorama alone at another
+    // rotation than its game's saved output, which calibrates nothing, as Program's line at one, which makes
+    // its mask (its row stands with Program's lines).
+    opened(
         with({"--options=stitching.post_stitch_rotate_degrees=1.5"}),
-        frame + " on a launch that turns the saved output",
         "that variable on the panorama's line at another rotation");
     unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
     opened(playback, "the same line without that variable");
@@ -12147,8 +12152,10 @@ void TheExportedJob(const fs::path& games) {
   // The stitched-only job plays the turned panorama. Program's job makes the turned output's mask in passes
   // of its own, and its corners are retired with the output they were chosen on: the board the baseline
   // draws is then asked for at the first picture, and the page there, behind the passes and under an
-  // archive, is refused in the scoreboard's own sentence, with the flag as without it; a detached run, a
-  // run with prompts disabled and a line that hides the board ask nobody and go on.
+  // archive, is refused in the scoreboard's own sentence, with the flag as without it. Run detached or with
+  // prompts disabled the job would come to its first picture without corners, which no launch with the job's
+  // flag has played behind a turn: refused by the job's name, where the same line without the flag goes on.
+  // A line that hides the board asks nobody and goes on.
   {
     const std::string page_behind =
         "selecting the scoreboard's corners behind a turn of the saved output, with an archive or a preview on the "
@@ -12160,7 +12167,16 @@ void TheExportedJob(const fs::path& games) {
     refused_for(flagless(turned), page_behind, "and the same line without the flag, in the same sentence");
     for (const char* unattended : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
       setenv(unattended, "1", 1);
-      opened(turned, std::string("a job that turns the saved output, with nobody to ask: ") + unattended);
+      refused_for(
+          turned,
+          std::string(
+              "an encode job whose scoreboard has no corners behind a calibration, with nobody to ask "
+              "(--encode-job with ") +
+              unattended +
+              "=1): the launch draws or reads a scoreboard, and Program of saved would come to its first picture "
+              "without corners once the game is calibrated; no launch has played a job there",
+          std::string("a job that turns the saved output, with nobody to ask: ") + unattended);
+      opened(flagless(turned), std::string("and the same line without the flag goes on: ") + unattended);
       unsetenv(unattended);
     }
     std::vector<std::string> hidden = turned;

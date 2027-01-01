@@ -57,9 +57,11 @@
 // line the start-up sees play and on one it sees calibrate (the desktop sets the variable for
 // every native launch, a new game's among them), a launch that frames a saved alignment again among the
 // latter (unit 30g's second part plays its cases with the variable, as the desktop sets it). A launch that
-// turns the saved output keeps the refusal, Program's line, which makes its mask again, as the panorama's,
-// which makes none: no launch has played a turn with the variable. So does any other value, though the
-// application takes one that does not begin with `/` for no request at all.
+// turns the saved output is opened with it too, Program's line, which makes its mask again, as the
+// panorama's, which makes none: the desktop's Play with its Rotation control moved is such a launch. A
+// turn retires the game's corners, so a pause behind it keeps a description that says the corners are to be
+// selected, and no picture, until they are chosen on the turned output. Any other value of the variable is
+// refused, though the application takes one that does not begin with `/` for no request at all.
 //
 // The directory the readings' timeline is written to is the configurator's to resolve once the game is
 // claimed, for a launch that reads a board and for one the editor may give a layout: it is asked here first,
@@ -230,11 +232,9 @@ std::optional<std::string> FirstPictureEndsTheLaunch(
 std::optional<std::string> ReadLayoutFrameVariable();
 
 // Why a launch with the layout's variable is not opened, as the words of a refusal; nothing where the
-// variable is not set, and nothing where its value is an absolute path of a directory. `turns`: the start-up
-// sees the launch turn the saved output (unit 30c), whether Program's line then makes the mask again for the
-// turned output or the panorama's line plays it without one: no launch has played a turn with the variable,
-// and it is refused. A launch that frames a saved alignment again (unit 30g) is asked nothing more.
-std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool turns);
+// variable is not set, and nothing where its value is an absolute path of a directory. A launch that frames
+// a saved alignment again (unit 30g) and one that turns the saved output (unit 30c) are asked nothing more.
+std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable);
 
 // Why the directory a launch's readings' timeline is written to does not resolve, as the words of a
 // refusal; nothing where it resolves and where the launch keeps none. The configurator resolves it once the

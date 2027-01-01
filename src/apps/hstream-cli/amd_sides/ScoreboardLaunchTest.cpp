@@ -434,8 +434,7 @@ void TheVariable() {
   const std::string what =
       "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR)";
   const std::string no_path = what + ": its value is no absolute path of a directory";
-  Expect(!amd::LayoutFrameNotKept(std::nullopt, false), "no variable");
-  Expect(!amd::LayoutFrameNotKept(std::nullopt, true), "no variable, on a launch that turns the saved output");
+  Expect(!amd::LayoutFrameNotKept(std::nullopt), "no variable");
   for (const std::string& value :
        {std::string(),
         std::string("frames"),
@@ -445,17 +444,9 @@ void TheVariable() {
         (tree.root / "none").string(),
         file.string(),
         std::string(" ") + directory.string()})
-    Expect(amd::LayoutFrameNotKept(value, false) == no_path, "a value that is no absolute directory: " + value);
-  Expect(!amd::LayoutFrameNotKept(directory.string(), false), "a directory");
-  Expect(!amd::LayoutFrameNotKept(link.string(), false), "a link to a directory");
-  // A launch that turns the saved output (unit 30c) keeps a refusal of its own, whether it makes the mask
-  // again or none: no launch has played a turn with the variable. A launch that calibrates and turns
-  // nothing is opened with it.
-  Expect(
-      amd::LayoutFrameNotKept(directory.string(), true) == what + " on a launch that turns the saved output",
-      "a directory, on a launch that turns the saved output: " +
-          Text(amd::LayoutFrameNotKept(directory.string(), true)));
-  Expect(amd::LayoutFrameNotKept("frames", true) == no_path, "the value is asked first");
+    Expect(amd::LayoutFrameNotKept(value) == no_path, "a value that is no absolute directory: " + value);
+  Expect(!amd::LayoutFrameNotKept(directory.string()), "a directory");
+  Expect(!amd::LayoutFrameNotKept(link.string()), "a link to a directory");
   // As the variable is set.
   ClearEnvironment();
   Expect(!amd::ReadLayoutFrameVariable(), "not set");
@@ -1001,18 +992,24 @@ void TheWholeQuestion() {
   // A launch that calibrates is opened with it too: a mask alone and a solve.
   Expect(!Whole({kShown}, calibrates), "on a launch that calibrates: " + Text(Whole({kShown}, calibrates)));
   Expect(!Whole({kShown}, solves), "on a launch that solves: " + Text(Whole({kShown}, solves)));
+  // A launch that turns the saved output (unit 30c) is opened with it too: the panorama's line, which
+  // makes no mask, and Program's, which makes the mask again for the turned output. The turn retires the
+  // corners: a board that is drawn asks for them at its first picture, and one that is hidden asks nobody.
   said = Whole({kShown}, turned_panorama);
-  Expect(
-      said == frame + " on a launch that turns the saved output",
-      "on the panorama alone at another rotation: " + Text(said));
-  // Program's line at another rotation makes the mask again for the turned output: the start-up sees it
-  // calibrate, and it turns all the same. Refused as the panorama's line is.
+  Expect(!said, "on the panorama alone at another rotation: " + Text(said));
   amd::ScoreboardLine turned_program = solves;
   turned_program.turns = true;
+  said = Whole({kHidden}, turned_program);
+  Expect(!said, "on Program's line at another rotation, which makes its mask, its board hidden: " + Text(said));
   said = Whole({kShown}, turned_program);
+  Expect(!said, "and with its board drawn, into the sink that discards: the page behind the turn: " + Text(said));
+  // A value that is no directory is refused on a launch that turns as on any.
+  Set(kVariable, "frames");
+  said = Whole({kHidden}, turned_program);
   Expect(
-      said == frame + " on a launch that turns the saved output",
-      "on Program's line at another rotation, which makes its mask: " + Text(said));
+      said == frame + ": its value is no absolute path of a directory",
+      "a value that is no directory, on a launch that turns: " + Text(said));
+  Set(kVariable, frames.c_str());
   // A launch that frames a saved alignment again (unit 30g) calibrates and retires the corners, and turns
   // nothing: it keeps the variable on either line, as a launch that solves does (unit 30g's second part plays
   // one with it). Its board is off here: with a board that would find no corners the view edit's own
