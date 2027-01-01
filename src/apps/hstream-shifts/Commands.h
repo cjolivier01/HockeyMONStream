@@ -151,11 +151,11 @@ int Solve(const std::vector<std::string>& arguments);
 // is there when the scan has ended.
 int Detect(const std::vector<std::string>& arguments);
 
-// What `roster GAME --suggest` prints, and `detect` for a game without a roster: the numbers the evidence of
-// the game's run shows again and again on each of two sweater colours, as a roster is typed, and with
-// `numbers_read` every number the scan read, which a scan that has just run has said itself. `command` is the
-// command that says it. The status the command ends with: done; something missing where the game holds no
-// evidence; a refusal where it holds more than one run's and no number says which.
+// What `roster GAME --suggest` prints, and `detect` for a game without a roster: the numbers the evidence of the game's
+// run shows again and again on each of two sweater colours, as a roster is typed, and with `numbers_read` every number
+// the scan read, which a scan that has just run has said itself. `command` is the command that says it. The status the
+// command ends with: done, or what kept it from that, such as a key of the baseline, evidence that is missing or of
+// more than one run with no number to say which, a file that cannot be read, a suggestion that cannot be printed whole.
 int PrintRosterSuggestion(
     const std::string& command,
     const std::filesystem::path& game,
