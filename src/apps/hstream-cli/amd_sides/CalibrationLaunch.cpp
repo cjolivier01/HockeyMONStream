@@ -1477,7 +1477,6 @@ std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
     const SeenCalibration& seen,
-    bool writes_or_shows,
     bool managed) {
   const std::string name = launch.game.filename().string();
   try {
@@ -1638,15 +1637,14 @@ std::optional<std::string> CalibrationOfALaterPart(
     // refused by name where it has none (PromptLaunch.h).
     if (auto refused = PromptedCalibrationNotOpened(launch, line, seen))
       return refused;
-    // A view framed again under outputs or under a manifest is not played yet (unit 30g's second part), in
-    // passes or in the launch's own graph.
-    if (seen.reframes && writes_or_shows)
-      return "framing a saved alignment again with an archive or a preview on the line: " + name +
-          " would be framed again (" + seen.why +
-          ") before the launch that writes or shows; no launch of the one application has framed a view under outputs";
-    if (seen.reframes && managed)
-      return "framing a saved alignment again in a managed run: " + name + " would be framed again (" + seen.why +
-          ") before the run that is published; no launch of the one application has framed a view under a manifest";
+    // A view framed again under outputs and under a manifest is played (unit 30g's second part), as a solve
+    // is (unit 30b). With a mask of a selected time the view is framed and the mask made in two passes into
+    // nothing, and the outputs are the third graph's alone. With the first frame's mask it is framed in the
+    // launch's own graph: where the application makes that graph again its outputs are closed and the second
+    // graph's are the launch's (CalibrationRecord.h, OutputsOf). Where it keeps that graph, an output stays
+    // refused for a view framed again and for a calibration that is asked a prompt, as for any calibration
+    // (OutputsOnAGraphTheCalibrationKeeps, which the start-up asks behind this question): no launch has
+    // played either in a graph that goes on playing under an output.
     // A view framed again on a launch that turns the saved output (unit 30c). The configurator asks its
     // rotation rule only of a launch that finds no request to frame again, and the request it stages itself
     // stands in its document by then: the turn is left to the request's passes, whose commit drops the
@@ -1663,20 +1661,10 @@ std::optional<std::string> CalibrationOfALaterPart(
     if (seen.reframes && !line.calibration_only)
       if (auto framed = RinkFramingOverAViewFramedAgain(launch, seen.why))
         return framed;
-    // A prompt beside what unit 30b opens (30g: a prompt under outputs comes with the view edit). A prompted
-    // calibration is played where no output stands on the graph that calibrates and under no manifest (unit
-    // 30f); a calibration in the line's own graph under an archive or a preview, and one in a managed run,
-    // where it is asked no prompt (unit 30b). No launch has played the two together: an operator's answer
-    // while a retired graph's outputs stand closed, or under a finalizer.
-    if (PromptsOf(PromptsTheEnvironmentAsksFor(), ReadPromptedCalibration(launch, seen)).Any()) {
-      if (seen.in_its_own_graph && writes_or_shows)
-        return "calibrating with a prompt in the graph that plays, with an archive or a preview on it: " + name +
-            " would be calibrated in the launch's own graph (" + seen.why + ") and asked its operator's answer there";
-      if (managed)
-        return "calibrating with a prompt in a managed run: " + name +
-            " would be calibrated before the run that is published (" + seen.why +
-            ") and asked its operator's answer there";
-    }
+    // A prompt beside what unit 30b opens is played too (unit 30g's second part): a calibration that is asked
+    // a prompt in the line's own graph under an archive or a preview, where the operator answers while the
+    // retired graph's outputs stand closed, and one in a managed run, where the operator answers under the
+    // run's finalizer.
     // A managed run of the panorama's line. Without the job's flag the line writes no archive and records
     // nothing, so a run of it has nothing to publish, and the start-up takes it under a manifest for no line
     // before it asks. With the flag it is the stitched-only job (unit 31g): the panorama's line makes no rink
@@ -1704,18 +1692,26 @@ std::optional<std::string> CalibrationOfALaterPart(
     }
     // A view framed again is a new stitched output: the commit of its passes retires the corners the game
     // has saved, and a Program that draws or reads a board then finds none at its first picture, whatever
-    // the game's file held. Unit 30d plays that behind a new alignment, into the sink that discards: the
-    // selector's page, the four zeros saved, and the run that asks nobody. Behind a view edit no launch of
-    // the one application has played it. Asked with that unit's reading of the launch without its corners
-    // (ScoreboardLaunch.h); the board's own camera, and settings a resolver refuses, are that unit's to
-    // refuse, in its words, of the same launch without its corners.
+    // the game's file held: the commit sets the game's corners to null, the four zeros that switch a board
+    // off among them (hm::stitching::reframe_stitching). Unit 30d plays a board without corners behind a new
+    // alignment, into the sink that discards: the selector's page, the four zeros saved, and the run that
+    // asks nobody. Behind a view edit no launch of the one application has played it. Asked with that unit's
+    // reading of the launch without its corners (ScoreboardLaunch.h); the board's own camera, and settings a
+    // resolver refuses, are that unit's to refuse, in its words, of the same launch without its corners.
+    //
+    // Such a board may have corners the edit does not retire: four points, not all nought, that the
+    // launch's own layer names, which stands over the game's file (unit 30d's CornersTheLaunchNames). The
+    // configurator hands them to the cropper in every graph it makes, and they are of the stitched output
+    // the launch leaves: nothing holds them to the one it makes. Refused in that unit's wording for a view
+    // edit, which says what is wrong with them: the calibration's closed table refuses the same line behind
+    // this question, by the key's name alone, the board drawn or not (CalibrationNamesOutsideItsTable: the
+    // corners' keys are no line of the table). Corners of the account's settings are under the game's file,
+    // where the commit writes none: such a board is asked for like the game's own. A board that the
+    // cropper's own switch turns off, with no reading layout in use, is drawn nowhere, and this question
+    // says nothing of it.
     if (seen.reframes && !line.calibration_only) {
       const auto use = ReadScoreboardUseWithoutCorners(launch);
       if (use.ok() && !use->camera && use->unselected) {
-        // Corners the launch's own layer names (unit 30d, CornersTheLaunchNames) are not the game's, which
-        // the view edit's commit retires: the playing graph would be handed the line's, nobody would be
-        // asked, and the board would be drawn at corners of the view the launch leaves. Refused in that
-        // unit's one wording, for good.
         if (const auto key = CornersTheLaunchNames(launch))
           return DrawnAtCornersOfTheOutputLeft("a view edit", *key, "the view framed again", name, seen.why);
         return "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a "

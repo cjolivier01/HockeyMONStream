@@ -41,6 +41,16 @@ def cases():
     return module
 
 
+def finalizer(directory, name, fault=None):
+    """A launcher for the finalizer's stand-in (AmdPromptStandIn.py --finalize), with one fault or none."""
+    path = directory / name
+    path.write_text("#!/bin/sh\nFINALIZER_FAULT={} exec {} -B {} --finalize \"$@\"\n".format(
+        shlex.quote(fault or ""), shlex.quote(sys.executable),
+        shlex.quote(str(Path(__file__).with_name("AmdPromptStandIn.py")))))
+    path.chmod(0o755)
+    return str(path)
+
+
 def program(directory, name, answers, views, application, fault=None):
     """A launcher for the stand-in in one role, with one fault or none."""
     told = dict(application=application, fault=fault, pace=0.01, answers=answers, views=views, restart_pause=0.3)
@@ -117,6 +127,13 @@ def main():
         staged = scratch / "staged"
         for plan, view in PLANS.items():
             staged_state(staged, plan, view)
+        # An `ffprobe` that reads how many pictures the stand-in's archive says it holds.
+        tools = scratch / "tools"
+        tools.mkdir()
+        ffprobe = tools / "ffprobe"
+        ffprobe.write_text('#!/bin/sh\nfor last; do :; done\nsed -n "s/ pictures$//p" "$last"\n')
+        ffprobe.chmod(0o755)
+        os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH", "")
         for name in ("HSTREAM_AMD_TEST_MODEL_CACHE", "HSTREAM_AMD_TEST_LOGS", "HSTREAM_AMD_TEST_KEEP",
                      "HM_PANO_MODIFY", "HM_PTO_GEN", "HM_AUTOOPTIMISER"):
             os.environ.pop(name, None)
@@ -134,6 +151,9 @@ def main():
         def play(case, application, fault=None, control=None):
             count[0] += 1
             role = "one" if application else "launcher"
+            # A fault named `finalizer:WHAT` is the finalizer's, and the program does nothing wrong.
+            unpublished = fault.split(":", 1)[1] if fault and fault.startswith("finalizer:") else None
+            fault = None if unpublished else fault
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers_of(role),
                           module.ANSWERS[role], application, fault)
             # The one application's cases are given the launcher: for a game that begins from a calibration
@@ -143,7 +163,8 @@ def main():
                                 False) if application else None)
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
                                      str(snapshot), patience=60, launcher=launcher, staged=str(staged),
-                                     control=control)
+                                     control=control,
+                                     finalizer=finalizer(programs, "finalizer-%d" % count[0], unpublished))
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
 
@@ -173,7 +194,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 17, "seventeen cases")
+        expect(len(module.CASES) == 30, "thirty cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
@@ -327,6 +348,65 @@ def main():
                 ("own_width_refused", "view_width_stop", (True,), ("the same line after the stop", "the status")),
                 ("recorded_width_other", "view_width_stop", (True,), ("the same line after the stop",
                                                                      "the width the maps are of")),
+                # Under outputs (the unit's second part): the archives and the preview's channel.
+                ("archive_missing", "view_saved_outputs", both, ("the archives written",)),
+                ("archive_missing", "view_saved_archive", both, ("the archives written",)),
+                ("archive_short", "view_saved_archive", both, ("the pictures of",)),
+                ("preview_archives", "view_saved_preview", both, ("the archives written",)),
+                ("monitor_archives", "view_monitor", both, ("the archives written",)),
+                ("retired_writes", "view_width_outputs", (True,), ("the archives written",)),
+                ("retired_shows", "view_width_outputs", (True,), ("the channels that said a first picture",)),
+                ("reframe_solves", "view_saved_outputs", both, ("the stages of a reframe",)),
+                ("archive_missing", "view_stop_outputs", both, ("the archives written",)),
+                ("stop_status", "view_stop_outputs", both, ("the status",)),
+                ("archive_missing", "view_tool_fails_outputs", both, ("the archives written",)),
+                ("tool_ignored", "view_tool_fails_outputs", both, ("the tool's failure is not said",)),
+                ("archive_short", "view_review_outputs", both, ("the pictures of",)),
+                ("review_unasked", "view_review_outputs", both, ("the prompts asked",)),
+                # In a managed run: the receipt, the working directory, what is published.
+                ("finalizer:receipt_open", "view_width_managed", both, ("the run's receipt",)),
+                ("finalizer:work_left", "view_width_managed", both, ("the run's working directory is left",)),
+                ("finalizer:publishes_nothing", "view_width_managed", both, ("the archives published",)),
+                ("finalizer:game_debris", "view_width_managed", both, ("what the game's directory gained",)),
+                ("archive_short", "view_width_managed", both, ("the pictures of the published",)),
+                ("width_other", "view_width_managed", both, ("the table says",)),
+                # And in the launch's own graph, in a managed run.
+                ("finalizer:receipt_open", "view_own_managed", both, ("the run's receipt",)),
+                ("finalizer:work_left", "view_own_managed", both, ("the run's working directory is left",)),
+                ("archive_short", "view_own_managed", both, ("the pictures of the published",)),
+                ("retired_shows", "view_own_managed", (True,), ("the channels that said a first picture",)),
+                # That run with the telemetry on beside its archives: one database, under the archives' number,
+                # holding the run that played and nothing of the graph the application retired.
+                ("finalizer:receipt_open", "view_own_managed_recording", both, ("the run's receipt",)),
+                ("archive_short", "view_own_managed_recording", both, ("the pictures of the published",)),
+                ("retired_shows", "view_own_managed_recording", (True,), ("the channels that said a first picture",)),
+                ("finalizer:telemetry_unpublished", "view_own_managed_recording", both,
+                 ("the databases the run published",)),
+                ("finalizer:telemetry_twice", "view_own_managed_recording", both,
+                 ("the databases the run published",)),
+                ("telemetry_retired_run", "view_own_managed_recording", both, ("the database holds one run",)),
+                ("telemetry_failed", "view_own_managed_recording", both, ("what the database says of its run",)),
+                ("telemetry_short", "view_own_managed_recording", both, ("what the database says of its run",)),
+                ("telemetry_late", "view_own_managed_recording", both,
+                 ("the database's samples against the pairs the run said",)),
+                # A saved request in a managed run.
+                ("finalizer:receipt_open", "view_saved_managed", both, ("the run's receipt",)),
+                ("archive_short", "view_saved_managed", both, ("the pictures of the published",)),
+                ("reframe_solves", "view_saved_managed", both, ("the stages of a reframe",)),
+                # What the cases under outputs hold and a program could do otherwise: a graph that frames again
+                # writes no archive, which a stop or a failing tool would leave; Program's channel says its first
+                # picture in a managed run beside a preview; a run's archives are published under one number.
+                ("reframe_writes", "view_stop_outputs", both, ("an archive was written",)),
+                ("reframe_writes", "view_tool_fails_outputs", both, ("an archive was written",)),
+                ("channel_silent", "view_width_managed", both, ("the channels that said a first picture",)),
+                ("finalizer:two_numbers", "view_width_managed", (True,), ("the archives published",)),
+                # The scoreboard layout's variable, which the application's launches carry as the desktop's do:
+                # a view edit is played with it, and its directory is left empty.
+                ("layout_refused", "view_saved_outputs", (True,), ("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR",)),
+                ("layout_frame_kept", "view_saved", (True,), ("the scoreboard layout's directory is left empty",)),
+                # And a managed run into archives alone.
+                ("finalizer:publishes_nothing", "view_width_managed_archives", both, ("the archives published",)),
+                ("archive_short", "view_width_managed_archives", both, ("the pictures of the published",)),
         ):
             for application in roles:
                 refused(fault, case, application, *named)
