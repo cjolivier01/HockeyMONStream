@@ -1034,8 +1034,8 @@ the output is gone, it says what the system said and ends with status 1.
 
 `cut` writes into no game and reads no baseline: it never returns 78, and its
 one 75 is its own, a source that changed after its index was read. `video`,
-`roster` and `correct` have their own tables below. `scan` returns each of the
-eight; `docs/shift-detection.md` says what each means for a scan.
+`roster`, `correct` and `solve` have their own tables below. `scan` returns
+each of the eight; `docs/shift-detection.md` says what each means for a scan.
 
 ### What was measured
 
