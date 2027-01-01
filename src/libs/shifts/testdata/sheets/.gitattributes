@@ -1,0 +1,3 @@
+# Sheets as a spreadsheet program wrote them are bytes to git, not text: no line end is converted when one
+# is checked out or committed, whatever core.autocrlf says.
+*.csv -text

@@ -110,5 +110,15 @@ void SetRosterOwn(json::Node* tree, const std::string& side);
 // the owner's team, whichever side they are on in the other game. FailedPrecondition where the other roster
 // says no own side.
 absl::Status CopyRosterOwnSide(json::Node* tree, const std::string& side, const LoadedRoster& other);
+// Says under which number another source lists a player: `scoresheet`, what a scoresheet lists, or `analyst`,
+// what an analyst's table uses. With the number he wears, or with no number, the source lists him as he is
+// worn, which is what a roster says of a player without the entry: the entry is taken away. InvalidArgument
+// for a source that is neither and for a number that is not one or two digits; NotFound where the side holds
+// no such player; FailedPrecondition where it knows another player by that number in that source.
+absl::Status SetRosterKnownAs(
+    json::Node* tree,
+    const std::string& source,
+    const PlayerKey& player,
+    const std::string& other);
 
 } // namespace hm::shifts
