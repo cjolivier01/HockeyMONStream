@@ -985,11 +985,11 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 // paced, with its start and its reference at the recording's beginning), the outputs are that graph's own
 // since unit 30m: a stitcher that made the alignment there says its caps a second time, with its canvas's
 // size, and the sides hand them on behind the batch demux, which makes nothing of them by itself
-// (LaterCaps.h). On such a graph an output STAYS REFUSED for a view framed again and for a calibration that
-// is asked a prompt: no launch has played either in a graph that goes on playing under an output, and into
-// the sink that discards both are played. That refusal is a question of its own, which the start-up asks
-// behind this one (ViewEditOrPromptOnAKeptGraph, below), and rows of amd_playing_sides_test hold it for the
-// two through the whole start-up. What a line's outputs ask of its settings is asked of every Program line,
+// (LaterCaps.h). On such a graph a view framed again and a calibration that is asked a prompt are played
+// into the sink that discards and under a preview alone (unit 30m's second part), and STAY REFUSED with an
+// archive on the line or in a managed run: no launch has played either there. That refusal is a question of
+// its own, which the start-up asks behind this one (ViewEditOrPromptOnAKeptGraph, below), and rows of
+// amd_playing_sides_test hold it for the two. What a line's outputs ask of its settings is asked of every Program line,
 // a calibrating one included, by the questions of the outputs themselves (Startup.cpp).
 // `managed` says that the launch is a managed run (HSTREAM_JOB_MANIFEST): refused of the panorama's line.
 // Without the job's flag that line writes no archive and records nothing, so that a run of it has nothing

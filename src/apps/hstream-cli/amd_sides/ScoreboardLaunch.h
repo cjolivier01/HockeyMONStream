@@ -32,8 +32,8 @@
 // turn of the saved output (unit 30c); and, where the launch writes an archive or shows a preview, the page
 // of a graph the application keeps (unit 30m), which is played into the sink that discards alone. A kept
 // graph's outputs are that graph's own since unit 30m, and until then unit 30b's question of such a graph
-// refused these launches ahead of this one. The layout's variable on a kept graph under an output is refused
-// by name with it (LayoutFrameNotKept).
+// refused these launches ahead of this one. The layout's variable on a kept graph is refused by name where
+// the launch writes an archive or is a managed run, and kept under a preview alone (LayoutFrameNotKept).
 //
 // One state the start-up does not read as the application does: a game under a saved owner whose settings
 // name a stitched output and corners and whose six mapping files are gone, launched with a rink mask of the

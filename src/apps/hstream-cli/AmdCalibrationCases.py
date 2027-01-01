@@ -2266,7 +2266,8 @@ def kept_layout_picture(case):
     drew = shown(case, run, what, "stitched")
     told = [entry for entry in run.log if entry.startswith("HSTREAM_PROCESS_PAUSE ")]
     assert told == [base.prepared(3), base.resumed(3)], (case.name, what, "the acknowledgments", told)
-    paused = [entry for _, entry in sent.log[sent.taken[2][1]:sent.taken[3][1]] if entry.startswith("HSTREAM_AMD_FRAME ")]
+    paused = [entry for _, entry in sent.log[sent.taken[2][1]:sent.taken[3][1]]
+              if entry.startswith("HSTREAM_AMD_FRAME ")]
     assert not paused, (case.name, what, "a pair was said while the process was paused", paused[:2])
     names, described, size = seen["kept"]
     assert names == ["frame.json", "frame.png"] and "error" not in described, (

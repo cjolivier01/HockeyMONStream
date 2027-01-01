@@ -484,10 +484,10 @@ void TheVariable() {
   // run (unit 30m), is refused it too, in a sentence of its own, which says why: no launch has played the
   // pause that keeps the picture on such a graph. Under a preview alone the start-up does not ask so (that
   // unit's second part). A turn is said first.
-  const std::string on_a_kept_graph =
-      what + " on a launch that calibrates in a graph the application keeps, with an archive on it or in a managed "
-             "run: under an archive alone the pipeline does not play before its first picture, so a pause of the "
-             "process there is not the pipeline's, and no launch has paused such a graph";
+  const std::string on_a_kept_graph = what +
+      " on a launch that calibrates in a graph the application keeps, with an archive on it or in a managed "
+      "run: under an archive alone the pipeline does not play before its first picture, so a pause of the "
+      "process there is not the pipeline's, and no launch has paused such a graph";
   Expect(
       amd::LayoutFrameNotKept(directory.string(), false, true) == on_a_kept_graph,
       "a directory, on a kept graph with an archive or in a managed run: " +
@@ -1076,9 +1076,11 @@ void TheWholeQuestion() {
   for (const amd::ScoreboardLine& line : {kept_program, kept_panorama}) {
     said = Whole({kShown}, line);
     Expect(
-        said == frame + " on a launch that calibrates in a graph the application keeps, with an archive on it or in "
-                        "a managed run: under an archive alone the pipeline does not play before its first picture, "
-                        "so a pause of the process there is not the pipeline's, and no launch has paused such a graph",
+        said ==
+            frame +
+                " on a launch that calibrates in a graph the application keeps, with an archive on it or in "
+                "a managed run: under an archive alone the pipeline does not play before its first picture, "
+                "so a pause of the process there is not the pipeline's, and no launch has paused such a graph",
         std::string("on a kept graph with an archive or in a managed run, ") +
             (line.calibration_only ? "the panorama's line: " : "Program's line: ") + Text(said));
   }
