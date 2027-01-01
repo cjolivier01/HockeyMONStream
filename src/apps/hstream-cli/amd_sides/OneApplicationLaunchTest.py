@@ -2275,11 +2275,11 @@ def main():
     job_refused(job, "a managed run whose manifest does not read (HSTREAM_JOB_MANIFEST): Unable to open run manifest: "
                 "No such file or directory", "a job whose manifest is not there", switched_off,
                 HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
-    # A job is played of a game that plays, and of one that is short of its rink mask alone where the mask is
-    # of a selected time, which is made in passes (unit 31j). One that makes its alignment, one that calibrates
-    # in the graph it asks for and one that turns the saved output is refused by the job's name before every
-    # other question of the calibration. Under a prompt's variable the mask would be made again in passes, and
-    # the job is refused as its line without the flag is: a managed run that is asked a prompt.
+    # A job is played of a game that plays, of one that is short of its rink mask alone where the mask is of
+    # a selected time, which is made in passes, and at a rotation that turns the saved output (unit 31j). One
+    # that makes its alignment and one that calibrates in the graph it asks for is refused by the job's name
+    # before every other question of the calibration. Under a prompt's variable the mask would be made again
+    # in passes, and the job is refused as its line without the flag is: a managed run that is asked a prompt.
     job_refused(job, JOB_UNDER_A_PROMPT,
                 "a job under the variable of the mask's review, of a mask not marked reviewed", running,
                 HSTREAM_RINK_MASK_PAINT_FLOW="1", **under)

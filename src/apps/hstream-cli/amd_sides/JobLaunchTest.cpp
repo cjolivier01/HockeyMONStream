@@ -544,9 +544,10 @@ void TestTheApplicationsStatements(const char* configurator, const char* applica
 }
 } // namespace
 
-// A job that is not played yet (JobNotPlayedYet): one that makes its alignment and one that calibrates in the
-// graph it asks for, each with the start-up's words for what it sees; nothing for a job that plays, for one
-// whose rink mask is made in passes, and for one that turns the saved output and makes neither.
+// A job that is not played yet (JobNotPlayedYet): one that makes its alignment, one that calibrates in the graph
+// it asks for and one whose rink mask is made again for a kept frame of another precision, each with the
+// start-up's words for what it sees; nothing for a job that plays, for one whose rink mask is made in passes, and
+// for one that turns the saved output and makes neither.
 void TestAJobNotPlayedYet() {
   Expect(!amd::JobNotPlayedYet("game", false, false, false, ""), "a job of a game that plays is asked nothing more");
   Expect(!amd::JobNotPlayedYet("game", false, false, false, "words that say nothing"), "whatever the words");

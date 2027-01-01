@@ -406,13 +406,14 @@
 //    is the job's own. A managed run that calibrates (item 12) and a launch that turns the saved output
 //    (item 16) go on without the flag, and a job at a rotation that turns the saved output is its line's
 //    launch that turns: the stitched-only job plays the turned panorama, and Program's job makes the turned
-//    output's mask in passes. With the flag no launch has played a job that makes its alignment or one
-//    that calibrates in the graph it asks for, and each is refused by the job's name, behind what the
-//    start-up sees of the calibration and before every other question of it (JobNotPlayedYet). The
-//    application never takes the settings' pace for a job, so a job whose
-//    mask is made in the graph it asks for, on a graph the application would keep, is refused first in
-//    item 12's own sentence with the pace read as the line's own word alone. A job under the variable of
-//    the layout's editor is no line.
+//    output's mask in passes. With the flag no launch has played a job that makes its alignment, one that
+//    calibrates in the graph it asks for, or one whose mask would be made again because the game keeps its
+//    frame at another precision than the launch stitches at (item 18): each is refused by the job's name,
+//    behind what the start-up sees of the calibration and asks of the precision, and before every other
+//    question of a job (JobNotPlayedYet). The application never takes the settings' pace for a job, so a
+//    job whose mask is made in the graph it asks for, on a graph the application would keep, is refused
+//    first in item 12's own sentence with the pace read as the line's own word alone. A job under the
+//    variable of the layout's editor is no line.
 //    A job's scoreboard is its line's (item 7): a board drawn at saved corners and a board read with a
 //    layout are played, and a job that reads a board keeps the readings' timeline, which its run publishes.
 //    Corners nobody has chosen are answered as on the line without the flag (unit 31j): a detached run
@@ -1257,16 +1258,16 @@ std::optional<std::string> Playback(
            "launch's: " +
         launch.game + " (" + seen->why + "): the one application does not measure such a game yet";
   }
-  // A job is played of a game that plays; of a game short of its rink mask alone where the mask is of a
-  // selected time, which the application makes in passes of their own that discard, with the flag as
-  // without it; and at a rotation that turns the saved output, as its line turns it (units 31g and 31j,
-  // JobLaunch.h). A managed run that calibrates (unit 30b) goes on without the job's flag. No launch with the
-  // flag has played a job that makes its alignment or one that calibrates in the graph it asks for: each is
-  // refused by the job's name, here, before every other question of the calibration. One of them is asked
-  // unit 30b's own question before that: a job whose rink mask is made in the graph it asks for, under its
-  // archives, on a graph the application would keep. The application never takes the settings' pace for a
-  // job, so that question reads a job's pace as the line's own word alone (CalibratingLine::job), and such
-  // a job is refused in its sentence whatever the settings pace.
+  // A job is played of a game that plays; of a game short of its rink mask alone where the mask is of a selected
+  // time, which the application makes in passes of their own that discard, with the flag as without it; and at a
+  // rotation that turns the saved output, as its line turns it (units 31g and 31j, JobLaunch.h). A managed run
+  // that calibrates (unit 30b) goes on without the job's flag. No launch with the flag has played a job that
+  // makes its alignment, one that calibrates in the graph it asks for, or one whose mask is made again only for
+  // the precision of the frame the game keeps (above): each is refused by the job's name, here, before every
+  // other question of the calibration. One of them is asked unit 30b's own question before that: a job whose rink
+  // mask is made in the graph it asks for, under its archives, on a graph the application would keep. The
+  // application never takes the settings' pace for a job, so that question reads a job's pace as the line's own
+  // word alone (CalibratingLine::job), and such a job is refused in its sentence whatever the settings pace.
   if (job) {
     if (!seen->solves && seen->in_its_own_graph)
       if (const auto kept =
