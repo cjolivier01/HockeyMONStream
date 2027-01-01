@@ -25,7 +25,8 @@ for an uncropped 8K pair, and is removed when the load releases it. One left
 by a killed process is removed by that user's next such load on the host that
 is offered the directory it lies under, wherever that load puts its own copy:
 an ordinary load is offered its runtime cache, `TMPDIR` and `/var/tmp`, a
-managed run its runtime directory alone. The empty directory stays. A home on
+managed run its runtime directory and any private scratch the worker supplies.
+The worker removes its scratch after retirement. A home on
 a shared filesystem never holds one: the copy then goes to `TMPDIR` or
 `/var/tmp`.
 

@@ -353,6 +353,43 @@ class WorkerTest(unittest.TestCase):
         result = json.loads((self.root / "result.json").read_text())
         self.assertTrue(result["stopped"])
 
+    def test_local_scratch_belongs_to_the_session_until_retirement(self):
+        self.request["local_scratch"] = True
+        self.start()
+        self.launch(
+            "import os,time,pathlib\n"
+            "root = pathlib.Path(os.environ['HSTREAM_WORKER_SCRATCH_DIR'])\n"
+            "(root / 'snapshot').mkdir()\n"
+            "(root / 'snapshot' / 'link').symlink_to(pathlib.Path.cwd() / 'worker')\n"
+            "pathlib.Path('scratch').write_text(str(root))\n"
+            "time.sleep(30)"
+        )
+        marker = self.workspace / "scratch"
+        self.until(lambda: marker.exists() and marker.stat().st_size)
+        root = Path(marker.read_text())
+        self.assertEqual(root.parent, Path("/var/tmp"))
+        self.assertEqual(root.stat().st_mode & 0o777, 0o700)
+        self.assertTrue((root / "snapshot").is_dir())
+        self.finish()
+        self.assertFalse(root.exists())
+        self.assertTrue((self.root / "result.json").exists())
+
+    def test_local_scratch_counts_toward_the_same_storage_limit(self):
+        self.request["local_scratch"] = True
+        self.request["limits"]["max_bytes"] = 1024 * 1024
+        self.batch(
+            "import os,time,pathlib\n"
+            "root = pathlib.Path(os.environ['HSTREAM_WORKER_SCRATCH_DIR'])\n"
+            "pathlib.Path('scratch').write_text(str(root))\n"
+            "for path in (root / 'snapshot', pathlib.Path('shared')):\n"
+            "    with path.open('wb') as f: f.truncate(600000)\n"
+            "time.sleep(8)"
+        )
+        self.start()
+        result = self.batch_result()
+        self.assertIn("storage allowance exceeded", result["error"])
+        self.assertFalse(Path((self.workspace / "scratch").read_text()).exists())
+
     def test_independent_stdin_and_preview_retirement(self):
         self.start()
         main = self.launch("import sys; print(sys.stdin.readline(), end='')")
@@ -855,6 +892,40 @@ while not os.path.exists('descendant'): time.sleep(.01)
                 expected={"sha256": value["result"]["sha256"]},
             )["ok"]
         )
+        self.finish()
+
+    def test_stat_checks_workspace_inputs_without_hashing(self):
+        self.start()
+        self.assertTrue(
+            json.loads((self.root / "state.json").read_text())["workspace_stat"]
+        )
+        path = self.workspace / "large"
+        with path.open("wb") as output:
+            output.truncate(1 << 36)
+        info = path.stat()
+        expected = {
+            "device": info.st_dev,
+            "inode": info.st_ino,
+            "size": info.st_size,
+            "mtime": info.st_mtime_ns // 10**9,
+            "mtime_ns": info.st_mtime_ns % 10**9,
+            "ctime": info.st_ctime_ns // 10**9,
+            "ctime_ns": info.st_ctime_ns % 10**9,
+        }
+
+        def check(name=path, maximum=info.st_size, fields=expected):
+            return self.call("stat", path=str(name), maximum=maximum, expected=fields)
+
+        self.assertEqual(check()["result"], dict(expected, path=str(path)))
+        for key in expected:
+            self.assertFalse(check(fields={key: expected[key] + 1})["ok"])
+        self.assertFalse(check(maximum=info.st_size - 1)["ok"])
+        self.assertFalse(check(fields={"sha256": "absent"})["ok"])
+        self.assertFalse(check(self.python, fields={})["ok"])
+        link = self.workspace / "link"
+        link.symlink_to(path)
+        self.assertFalse(check(link)["ok"])
+        self.assertFalse(check(self.workspace, fields={})["ok"])
         self.finish()
 
     def test_symlink_escape_is_rejected(self):

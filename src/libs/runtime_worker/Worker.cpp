@@ -181,6 +181,40 @@ Json Identity() {
     result.Set("node", Host());
   return result;
 }
+bool SameFile(const struct stat& a, const struct stat& b) {
+  return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size &&
+      a.st_mtim.tv_sec == b.st_mtim.tv_sec && a.st_mtim.tv_nsec == b.st_mtim.tv_nsec &&
+      a.st_ctim.tv_sec == b.st_ctim.tv_sec && a.st_ctim.tv_nsec == b.st_ctim.tv_nsec;
+}
+Json FileIdentity(const fs::path& path, const struct stat& info) {
+  Json result;
+  result.Set("path", path.string());
+  result.Set("device", static_cast<int64_t>(info.st_dev));
+  result.Set("inode", static_cast<int64_t>(info.st_ino));
+  result.Set("size", static_cast<int64_t>(info.st_size));
+  result.Set("mtime", static_cast<int64_t>(info.st_mtim.tv_sec));
+  result.Set("mtime_ns", static_cast<int64_t>(info.st_mtim.tv_nsec));
+  result.Set("ctime", static_cast<int64_t>(info.st_ctim.tv_sec));
+  result.Set("ctime_ns", static_cast<int64_t>(info.st_ctim.tv_nsec));
+  return result;
+}
+// A workspace input that stays on this computer. This receipt cannot
+// authenticate a read on another computer, or stand in for a digest.
+Json StatFile(const fs::path& path, int64_t maximum) {
+  Fd fd(::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK));
+  struct statx refreshed {};
+  struct stat pinned {};
+  struct stat named {};
+  Require(
+      ::statx(fd.value, "", AT_EMPTY_PATH | AT_STATX_FORCE_SYNC, STATX_BASIC_STATS, &refreshed) == 0 &&
+          ::fstat(fd.value, &pinned) == 0 && S_ISREG(pinned.st_mode) && pinned.st_size >= 0 &&
+          pinned.st_size <= maximum,
+      "File is not a bounded regular file: " + path.string());
+  Require(
+      ::lstat(path.c_str(), &named) == 0 && S_ISREG(named.st_mode) && SameFile(pinned, named),
+      "Workspace input changed during verification");
+  return FileIdentity(path, pinned);
+}
 Json File(
     const fs::path& path,
     int64_t maximum,
@@ -214,21 +248,10 @@ Json File(
         contents->append(reinterpret_cast<const char*>(buffer.data()), count);
     }
     Require(
-        ::fstat(fd.value, &after) == 0 && ::lstat(path.c_str(), &named) == 0 && before.st_dev == after.st_dev &&
-            before.st_ino == after.st_ino && before.st_size == after.st_size &&
-            before.st_mtim.tv_sec == after.st_mtim.tv_sec && before.st_mtim.tv_nsec == after.st_mtim.tv_nsec &&
-            before.st_ctim.tv_sec == after.st_ctim.tv_sec && before.st_ctim.tv_nsec == after.st_ctim.tv_nsec &&
+        ::fstat(fd.value, &after) == 0 && ::lstat(path.c_str(), &named) == 0 && SameFile(before, after) &&
             named.st_dev == before.st_dev && named.st_ino == before.st_ino && total == before.st_size,
         "File identity changed while hashing");
-    Json result;
-    result.Set("path", path.string());
-    result.Set("device", static_cast<int64_t>(before.st_dev));
-    result.Set("inode", static_cast<int64_t>(before.st_ino));
-    result.Set("size", static_cast<int64_t>(before.st_size));
-    result.Set("mtime", static_cast<int64_t>(before.st_mtim.tv_sec));
-    result.Set("mtime_ns", static_cast<int64_t>(before.st_mtim.tv_nsec));
-    result.Set("ctime", static_cast<int64_t>(before.st_ctim.tv_sec));
-    result.Set("ctime_ns", static_cast<int64_t>(before.st_ctim.tv_nsec));
+    auto result = FileIdentity(path, before);
     result.Set("sha256", g_checksum_get_string(checksum));
     g_checksum_free(checksum);
     if (retained)
@@ -401,6 +424,15 @@ class Worker {
       }
       if (request_.Has("tcp_port"))
         ReservePort(request_.Get("tcp_port"));
+      if (request_.Has("local_scratch") && request_.Boolean("local_scratch")) {
+        // Optional. A host without writable scratch can still run the task
+        // in its shared workspace. No controller supplies a local path.
+        char pattern[] = "/var/tmp/hstream-worker-XXXXXX";
+        if (::mkdtemp(pattern)) {
+          scratch_ = pattern;
+          scratch_fd_ = Fd(::open(pattern, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        }
+      }
       if (request_.Has("batch")) {
         CheckDeadline();
         Launch(request_.Get("batch"));
@@ -473,6 +505,15 @@ class Worker {
         stopped = Retire();
       } catch (const std::exception& cleanup) {
         error += "; cleanup: " + std::string(cleanup.what());
+      }
+    }
+    if (stopped && !scratch_.empty()) {
+      try {
+        walk_.clear();
+        CheckScratch();
+        fs::remove_all(scratch_);
+      } catch (const std::exception& failure) {
+        error += std::string(" Local scratch cleanup failed: ") + failure.what();
       }
     }
     Json artifacts;
@@ -645,6 +686,15 @@ class Worker {
     else
       throw std::runtime_error("Cannot verify workspace entry removal: " + std::string(std::strerror(error)));
   }
+  void CheckScratch() const {
+    struct stat pinned {};
+    struct stat named {};
+    Require(
+        ::fstat(scratch_fd_.value, &pinned) == 0 && ::lstat(scratch_.c_str(), &named) == 0 &&
+            pinned.st_dev == named.st_dev && pinned.st_ino == named.st_ino && pinned.st_uid == ::geteuid() &&
+            (pinned.st_mode & 0077) == 0,
+        "Private worker scratch directory changed");
+  }
   // One slice of a storage pass; true when the pass has ended. The pass reads
   // every directory of the workspace, and on shared storage each read can
   // wait on the file server, so it never runs to its end in one call. It
@@ -655,6 +705,7 @@ class Worker {
   bool Account() {
     if (walk_.empty()) {
       walk_bytes_ = 0;
+      scratch_pending_ = !scratch_.empty();
       EnterDirectory(Fd(::open(workspace_.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)), {});
     }
     const auto slice = Clock::now() + std::chrono::milliseconds(poll_ms_);
@@ -677,6 +728,12 @@ class Worker {
         if (error)
           throw std::runtime_error("Cannot enumerate workspace directory: " + std::string(std::strerror(error)));
         walk_.pop_back();
+        if (walk_.empty() && scratch_pending_) {
+          // A second root of this same pass, with the same byte allowance.
+          scratch_pending_ = false;
+          CheckScratch();
+          EnterDirectory(Fd(::openat(scratch_fd_.value, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)), {});
+        }
         continue;
       }
       const std::string name(entry->d_name);
@@ -748,6 +805,7 @@ class Worker {
     value.Set("tasks", tasks);
     value.Set("tools", tools_);
     value.Set("files", runtime_);
+    value.Set("workspace_stat", true);
     if (port_)
       value.Set("port", static_cast<int64_t>(port_));
     Atomic(root_ / "state.json", value);
@@ -1060,6 +1118,7 @@ class Worker {
         for (const auto& key : environment.Keys())
           Require(
               ::setenv(key.c_str(), environment.Text(key.c_str()).c_str(), 1) == 0, "Cannot set native environment");
+        Require(::setenv("HSTREAM_WORKER_SCRATCH_DIR", scratch_.c_str(), 1) == 0, "Cannot set worker scratch");
         ::setenv("HSTREAM_UI_PARENT_PID", std::to_string(parent).c_str(), 1);
         if (max_bytes_) {
           struct rlimit limit {
@@ -1206,20 +1265,21 @@ class Worker {
     const auto operation = command.Text("operation");
     if (operation == "launch")
       return Launch(command);
-    if (operation == "inspect" || operation == "read") {
+    if (operation == "stat" || operation == "inspect" || operation == "read") {
       const auto requested = command.Text("path");
-      const auto name = tools_.Has(requested.c_str()) ? tools_.Text(requested.c_str()) : requested;
-      const auto path =
-          runtime_.Has(name.c_str()) || std::find(read_files_.begin(), read_files_.end(), name) != read_files_.end()
-          ? fs::path(name)
-          : Confined(name);
+      const auto maximum = command.Integer("maximum", 0, operation == "read" ? 1024 * 1024 : INT64_MAX);
       std::string contents;
-      auto actual = File(
-          path,
-          command.Integer("maximum", 0, operation == "read" ? 1024 * 1024 : INT64_MAX),
-          [&] { CheckDeadline(); },
-          nullptr,
-          operation == "read" ? &contents : nullptr);
+      Json actual;
+      if (operation == "stat") {
+        actual = StatFile(Confined(requested), maximum);
+      } else {
+        const auto name = tools_.Has(requested.c_str()) ? tools_.Text(requested.c_str()) : requested;
+        const auto path =
+            runtime_.Has(name.c_str()) || std::find(read_files_.begin(), read_files_.end(), name) != read_files_.end()
+            ? fs::path(name)
+            : Confined(name);
+        actual = File(path, maximum, [&] { CheckDeadline(); }, nullptr, operation == "read" ? &contents : nullptr);
+      }
       if (command.Has("expected")) {
         const auto expected = command.Get("expected");
         for (const auto& key : expected.Keys())
@@ -1286,6 +1346,9 @@ class Worker {
     throw std::runtime_error("Unsupported runtime operation");
   }
   fs::path root_, workspace_;
+  fs::path scratch_;
+  Fd scratch_fd_;
+  bool scratch_pending_ = false;
   std::string request_bytes_;
   Json request_, runtime_, identity_, tools_;
   bool cancelled_ = false;
@@ -1324,6 +1387,7 @@ Json Capabilities() {
         "retire-task",
         "retire",
         "forget",
+        "stat",
         "inspect",
         "read",
         "http",

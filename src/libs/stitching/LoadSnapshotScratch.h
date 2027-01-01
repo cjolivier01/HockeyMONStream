@@ -38,10 +38,10 @@ inline constexpr char kLoadSnapshotInGameVariable[] = "HSTREAM_STITCH_LOAD_SNAPS
 //   2. $TMPDIR, the scratch the environment names, which a batch system points
 //      at storage on the node;
 //   3. /var/tmp.
-// A managed run (HSTREAM_JOB_MANAGED_RUNTIME=1) is offered the first alone.
-// Its supervisor owns that directory and removes it with the run, so a run
-// that is killed leaves nothing elsewhere on the host. Where that directory
-// is on shared storage it does not qualify, and the copy stays in the game.
+// A managed run (HSTREAM_JOB_MANAGED_RUNTIME=1) is offered its runtime cache
+// and then HSTREAM_WORKER_SCRATCH_DIR when the native worker has allocated
+// one. Both are supervisor-owned. Without a qualifying directory the copy
+// stays in the game.
 //
 // A candidate qualifies when it is an existing absolute directory on a local,
 // disk-backed filesystem that keeps timestamps to the nanosecond, its per-user
@@ -76,7 +76,7 @@ inline constexpr char kLoadSnapshotInGameVariable[] = "HSTREAM_STITCH_LOAD_SNAPS
 // directory of every candidate that has one, so that a copy left under
 // /var/tmp is not kept by later loads that all find room under TMPDIR. There
 // the per-user directory's lock is only tried, never waited for, and no
-// directory is created. A managed run looks at its runtime directory alone.
+// directory is created. A managed run looks only under its supervisors' roots.
 class LoadSnapshotScratch {
  public:
   static std::vector<std::filesystem::path> Candidates();
