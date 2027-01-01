@@ -561,7 +561,8 @@ Three things hold for every list:
 A list is derived: nobody edits the file. Importing again under the same name
 replaces it, and so does solving a run again. What a person corrects is kept
 apart, in the game's corrections,
-and applied whenever a list is read: by `list`, by `video` and by `correct`.
+and applied whenever a list is read: by `list`, by `video`, by `correct` and
+by `sheet`.
 
 ### Import a list
 
@@ -1114,8 +1115,8 @@ launch's arguments.
 ### What they cannot do
 
 - Find shifts: `scan` reads the numbers and `solve` finds the shifts ("Find a
-  run's shifts"). An import takes a table, a player's times or a detector's
-  document that something else made.
+  run's shifts"). An import takes a table, a player's times, a detector's
+  document that something else made or the league's shift rows.
 - Change a list's file. What a person corrects stands in the game's
   corrections ("Correct a list"), and a list is replaced by importing it again.
 - Tell which of two teams of a detector's document is at home.
@@ -1481,9 +1482,9 @@ player's video is turned back into game time.
 ### A game's corrections
 
 `GAME/_hockeymon/shifts/corrections.json` holds what a person said of the
-game's shifts. `correct` writes it ("Correct a list"), and `list`, `video` and
-`correct` read every list through it. It is one JSON object, schema
-`hstream-shift-corrections-v1`, 1 MiB and 4096 statements at most:
+game's shifts. `correct` writes it ("Correct a list"), and `list`, `video`,
+`correct` and `sheet` read every list through it. It is one JSON object,
+schema `hstream-shift-corrections-v1`, 1 MiB and 4096 statements at most:
 
 ```json
 {
@@ -2169,7 +2170,7 @@ notation.
 The second line names the columns. Each line after it is one shift that
 stands, the players in the list's order. A shift a person dropped has no row,
 and neither has one that lies wholly outside the archive; `sheet` says how
-many those are.
+many lie outside it.
 
 | Column | Holds | Read back |
 | --- | --- | --- |
@@ -2569,7 +2570,7 @@ holds the same rules on every host by where each range begins and ends.
 - `ShiftReview` says which shifts are for review and which candidates are
   open, orders both, sums up a player and checks a list. It is pure.
 - `EffectiveShifts` applies the statements to a list, and is a pure function.
-  `list`, `video` and `correct` read a list's shifts through it.
+  `list`, `video`, `correct` and `sheet` read a list's shifts through it.
 - `ShiftClips` plans a player's clips (`PlanClips`), also pure, and hashes a
   plan.
 - `ShiftVideos` names a video, opens what a command reads once (the list with

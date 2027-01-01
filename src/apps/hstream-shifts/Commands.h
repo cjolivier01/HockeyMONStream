@@ -152,7 +152,7 @@ int Solve(const std::vector<std::string>& arguments);
 // game has a roster. It ends with the scan's status where that is not kDone, and with kStopped where a stop
 // is there when the scan has ended.
 int Detect(const std::vector<std::string>& arguments);
-// sheet GAME [--shifts NAME | --run N] [--route KIND | --archive FILE] [--out FILE]
+// sheet GAME [--shifts NAME | --run N] [--route KIND | --archive FILE] [--out FILE] [--game-id ID]
 int Sheet(const std::vector<std::string>& arguments);
 
 // What `roster GAME --suggest` prints, and `detect` for a game without a roster: the numbers the evidence of the game's
