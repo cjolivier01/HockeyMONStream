@@ -4,8 +4,9 @@ AmdScoreboardCases.py is what says, on real hardware, what a launch does with a 
 launcher, and for the one application in its own role. This holds the cases themselves: to a program that
 plays and answers as each of the two does (AmdScoreboardStandIn.py), which every case of a role has to
 accept, and to the same program doing one thing wrong, which the case named beside each fault has to refuse,
-for the reason named. The board's own camera's two cases read a recording's colours, which no stand-in makes:
-they are written for a device, and held here to being the launcher's.
+for the reason named. The board's own camera's eight cases read what a recording shows, which no stand-in
+makes: they are written for a device, none of them is played here, and they are held here to being listed for
+both roles.
 """
 
 import contextlib
@@ -178,10 +179,13 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in cases.CASES:
             accepted(case, True, "the one application's role")
-        expect(len(cases.CASES) == 42 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
-               "forty-two cases, and the camera's two")
-        expect(cases.cases_of(True) == cases.CASES and cases.cases_of(False) == cases.CASES + cases.CAMERA_CASES,
-               "the launcher plays the camera's two where no case is named, and the one application does not")
+        expect(len(cases.CASES) == 42 and cases.CAMERA_CASES == [
+            "camera_drawn", "camera_read", "camera_stop", "camera_pause", "camera_seek", "camera_refused",
+            "camera_second", "camera_layout"], "forty-two cases, and the camera's eight")
+        expect(cases.cases_of(True) == cases.CASES + cases.CAMERA_CASES == cases.cases_of(False),
+               "either program plays the camera's eight where no case is named")
+        expect(cases.ANSWERS["launcher"]["camera_stop"] == "drains" and cases.ANSWERS["one"]["camera_stop"] == "unheld",
+               "what each program does with the pairs under way at a Stop of a camera's run")
         # Beside the one application the launcher plays the same line, and the two are compared.
         found = accepted("forms_discard", True, "the one application with a launcher beside it", launcher=True)
         expect(found.get("control") is True, "forms_discard with a launcher beside it compares the two")
@@ -465,10 +469,8 @@ def main():
                  "timeline_other_way")
         accepted("reselect_open", True, "a capture that comes late, in a run with none", "capture_late")
         accepted("layout_discard", False, "a restart said late, in a run that calibrates nothing", "restart_late")
-        # A case that is none, and the camera's two in the application's role.
-        for none, application, words in (("select_none", False, "no such case"), ("none", True, "no such case"),
-                                         ("camera_drawn", True, "the board's own camera"),
-                                         ("camera_read", True, "the board's own camera")):
+        # A case that is none.
+        for none, application, words in (("select_none", False, "no such case"), ("none", True, "no such case")):
             try:
                 play(none, application)
             except AssertionError as error:

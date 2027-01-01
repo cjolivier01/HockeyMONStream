@@ -31,10 +31,19 @@ its input once its pipeline plays, so no request can be put before that picture.
 The page is the selector's local page, which the desktop's dialog and a browser open. The run prints its
 address and the case answers it by HTTP as they do: no display and no browser.
 
-CAMERA_CASES are the board's own camera's two (`scoreboard_camera`, `scoreboard_readings`), by role, for the
-unit that plays that camera: the one application refuses the camera on every line until then, and its role
-is not asked for them. `camera_read` holds the readings of the four displays, and not the archive's
-pictures, which the lifecycle harness's case holds too.
+CAMERA_CASES are the board's own camera's (`scoreboard_camera`, `scoreboard_readings`, and a Stop), by role: the
+one application plays that camera from unit 31i on, and either role is asked for them. `camera_read` holds the
+readings of the four displays, and not the archive's pictures, which the lifecycle harness's case holds too.
+`camera_stop` stops a run twenty pairs in, into each of three sets of sinks; how many pairs come out behind the
+Stop is each program's own (ANSWERS, camera_stop). `camera_pause` stops the process for twice the camera's own
+deadline and holds the archive whole. `camera_seek` moves a run that reads the camera forward and back: each
+run of pairs a seek starts reads the camera at the new place, at the game's time of the program's own clock
+(ANSWERS, camera_clock). `camera_refused` launches six cameras a run cannot play: each program says why in
+its own place and with its own status (ANSWERS, camera_refused). `camera_second` is ten seconds with a camera
+of 1920 by 1080, a third decoder beside the two cameras': it holds that the run plays and reads, and says
+the run's rate and the card's memory. `camera_layout` plays the camera under the variable of the layout's
+editor, which the desktop sets for every launch: a pause of the process keeps the camera's picture of the
+board, and a run whose board is neither drawn nor read plays to its limit.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR that has its rink mask and its stitched snapshot, with two seconds and more of recording
@@ -56,6 +65,7 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -85,8 +95,13 @@ CASES = [
     # The picture a paused run keeps for the layout's editor.
     "layout_discard", "layout_preview", "layout_preview_discard", "layout_archive", "layout_preview_archive",
     "layout_panorama", "layout_panorama_preview", "layout_pause_page", "layout_calibration", "layout_turned"]
-# The board's own camera: the cases of the unit that plays it by the one application.
-CAMERA_CASES = ["camera_drawn", "camera_read"]
+# The board's own camera, which either program plays (unit 31i). No stand-in makes a recording's colours:
+# the cases are a device's, and the cases' own test plays none of them.
+CAMERA_CASES = ["camera_drawn", "camera_read", "camera_stop", "camera_pause", "camera_seek", "camera_refused",
+                "camera_second", "camera_layout"]
+# The stitched archive's file, and its scaling filter, which the launcher asks a launch to name.
+STITCHED_OUTPUT = "--options=pipeline.sink5.output-file="
+STITCHED_FILTER = "--options=pipeline.sink5.interpolation-method=default"
 
 # The desktop's channels of a Program launch and of a stitched playback, and a launch that plays no sound.
 WINDOWS = ["--ui-preview-windows=program:1001,stitched:1002,source0:1003", "--ui-preview-active=program"]
@@ -218,6 +233,25 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  its start-up refuses the launch before it claims the game (`refuses`, with its status and
 #                  its words). The launcher is given no such launch here: a managed run of the launcher's is
 #                  its finalizer's, which these cases do not start (None)
+#   camera_clock   the game's time a camera's picture is asked for, which is the time of a reading under the
+#                  camera. The launcher gives its cropper the first pair's own time, and a picture's time is
+#                  that and the time since (`pair`). The application's cropper counts frames on the game's
+#                  grid from the place the launch asked for: the first picture's time is the first frame of
+#                  that grid at or after the place (`grid`), by the shared configurator's lines. The two lie
+#                  under one frame of the game apart
+#   camera_stop    a Stop in a run whose scoreboard is the board's own camera, beside a stitched archive,
+#                  whose pictures are taken before the cropper. The launcher drains the pairs under way:
+#                  every pair it stitched comes out of Program too, and the two archives hold as many
+#                  pictures (`drains`), which the case holds. The application's stop cancels the camera
+#                  first, and its cropper hands on none of the pairs it has not handed on by then: the
+#                  stitched archive holds those pairs and Program's does not. How many they are is the run's,
+#                  none among them, and the case holds no number: it says the one it found (`unheld`)
+#   camera_refused a camera the run cannot play: the status, and the words for a live camera and for a
+#                  recording that has ended before the launch's start. The launcher ends with status 1, a
+#                  live camera in its own sentence and an ended recording at its first picture, in the
+#                  camera's; the application refuses each before it claims the game, with status 78, a live
+#                  camera by name and an ended recording as a launch that would end at its first picture.
+#                  What the camera's reader and the launcher's resolver refuse is said in their words by both
 ANSWERS = {
     "launcher": dict(
         first=1, seek="HSTREAM_SEEK status=failed generation=%d reason=scoreboard-selection\n", setting="refused",
@@ -229,7 +263,10 @@ ANSWERS = {
         remade=[], completion=[], kept=False,
         pause_solve=("behind", "Select the scoreboard corners for this recording."),
         commands=None, stitched_alone=("refuses", 1, "AMD Program has no stitched archive sink"),
-        managed_page=None, managed_new=None, panorama_turn="keeps", restart_pair="ahead"),
+        managed_page=None, managed_new=None, panorama_turn="keeps", restart_pair="ahead",
+        camera_clock="pair", camera_stop="drains",
+        camera_refused=dict(status=1, live="Recorded game sources require a recorded scoreboard camera",
+                            ended="No scoreboard frame covers the requested output time")),
     "one": dict(
         first=2, seek="HSTREAM_SEEK status=rejected generation=%d reason=nonlocal-output-active\n",
         setting="waits", stale_overlay=("plays",), zeros_overlay="game", hidden_scale=("ends", 3),
@@ -241,7 +278,11 @@ ANSWERS = {
         commands="Runtime commands:", stitched_alone=("plays",),
         managed_page=("refuses", 78, "selecting the scoreboard's corners behind a calibration in a managed run"),
         managed_new=("refuses", 78, "a managed run of a game that has no state directory"),
-        panorama_turn="retires", restart_pair="behind"),
+        panorama_turn="retires", restart_pair="behind",
+        camera_clock="grid", camera_stop="unheld",
+        camera_refused=dict(status=78, live="a live scoreboard camera (rink.scoreboard.camera.uri)",
+                            ended="a launch that would end at its first picture: the scoreboard camera's "
+                                  "recording is ")),
 }
 
 # How long the operator takes, in seconds: a long look, which is longer than the 30 s a run gives each wait
@@ -2365,8 +2406,332 @@ def camera_read_case(context, name):
         if logging:
             assert len(readings) == 1 and readings[0]["fields"] == {"home_score": 1}, (name, mode, readings)
             found[mode] = readings[0]["time_ns"]
+            # The reading's time is the game's time its picture was asked for, by the program's own clock.
+            first = pairs_of(run.log)[0]
+            grid = math.ceil(Fraction(context.start) * context.rate) * context.period
+            clock = first if context.answers["camera_clock"] == "pair" else grid
+            assert abs(found[mode] - clock) <= 1, (
+                name, mode, "the reading's time by the program's clock", found[mode], float(clock), first, float(grid))
+            assert abs(first - grid) < context.period, (name, mode, "the two clocks", first, float(grid))
         else:
             assert not readings, (name, mode, readings)
+    case.close()
+    return found
+
+
+def camera_stop_case(context, name):
+    """A Stop in a run whose scoreboard is the board's own camera, twenty pairs into two and a half seconds:
+    into the sink that discards, into an archive, and into Program's archive beside the stitched archive,
+    whose sink does not stand behind the cropper and has its end from the cameras' source alone. Each run
+    ends in order: status 0 and its last record, short of its limit's pairs, within the five seconds a
+    program gives a Stop. Program's archive holds a picture for every pair the run says, whole, and the
+    stitched archive is whole and holds no fewer. How many pairs the stitched archive holds that Program's
+    does not is each program's own (ANSWERS, camera_stop): none by the launcher, which drains the pairs
+    under way, and the case holds that; by the application the pairs its cropper had not handed on when the
+    Stop cancelled the camera, which can be none: the case holds no number of them and says the one it
+    found."""
+    case, reads = Case(context, name), context.reads
+    settings = harness.scoreboard_camera_settings(case.directory, context.start)
+    whole = -(-Fraction("2.5") * 10**9 // context.period)
+    found = {}
+    for tag, sinks in (("discard", "FAKE"), ("archive", "ENCODE_FILE"),
+                       ("beside", "ENCODE_FILE,ENCODE_STITCHED_FILE")):
+        program = case.directory / ("stopped-%s.mp4" % tag)
+        stitched = case.directory / ("stopped-%s-stitched.mp4" % tag)
+        words = ["--settings-overlay", str(settings)]
+        if "ENCODE_FILE" in sinks:
+            words.append(output(program))
+        if "ENCODE_STITCHED_FILE" in sinks:
+            words += [STITCHED_OUTPUT + str(stitched), STITCHED_FILTER]
+        run = case.launch(case.line(sinks, "2.5", *words), [(20, "q")])
+        played = len(case.held(run, 1))
+        sent, _, before = run.taken[0]
+        behind = round(run.log[-1][0] - sent, 2)
+        assert before <= played < whole, (name, tag, "a run that was stopped short of its limit", before, played, whole)
+        assert behind < 5.0, (name, tag, "the run's end behind its Stop", behind)
+        told = dict(frames=played, before=before, behind_the_stop=behind)
+        if "ENCODE_FILE" in sinks:
+            frames = reads.frames(program)
+            assert frames == played, (name, tag, "the archive's pictures and the run's pairs", frames, played)
+            reads.whole(program, frames)
+        if "ENCODE_STITCHED_FILE" in sinks:
+            assert stitched.exists(), (name, tag, "no stitched archive", text_of(run)[-2000:])
+            panoramas = reads.frames(stitched)
+            reads.whole(stitched, panoramas)
+            dropped = panoramas - played
+            if context.answers["camera_stop"] == "drains":
+                assert dropped == 0, (name, tag, "a program that drains left pairs out of Program", panoramas, played)
+            else:
+                # Not held: how many. Held: the stitched archive holds no fewer pictures than Program's.
+                assert dropped >= 0, (name, tag, "the stitched archive holds fewer pictures", panoramas, played)
+            told.update(stitched=panoramas, dropped=dropped)
+        found[tag] = told
+    case.close()
+    return found
+
+
+def stand_still(seconds, then):
+    """A step's act: the process is stopped, as its desktop stops it, stands for that long, goes on, and is
+    told `then`."""
+    def act(process, _):
+        os.kill(process.pid, signal.SIGSTOP)
+        os.waitpid(process.pid, os.WUNTRACED)
+        time.sleep(seconds)
+        os.kill(process.pid, signal.SIGCONT)
+        return then
+    return act
+
+
+def camera_pause_case(context, name):
+    """A pause of the process in a run whose scoreboard is the board's own camera, into an archive. The
+    camera's own deadline is lowered to two seconds and the process stands for four: the camera's clock
+    leaves an acknowledged pause out of its deadlines, so the run goes on at the resume, plays its limit's
+    pairs and ends in order. Its archive holds a picture for each pair, whole, with the camera's colour on
+    the board in every one, the pictures behind the pause among them."""
+    case, reads = Case(context, name), context.reads
+    settings = harness.scoreboard_camera_settings(case.directory, context.start)
+    options = json.loads(settings.read_text())
+    options["rink"]["scoreboard"]["camera"]["operation_timeout_ms"] = 2000
+    settings.write_text(json.dumps(options))
+    whole = math.ceil(Fraction("1.5") * context.rate)
+    steps = [(20, "@process-pause 1"), (prepared(1), stand_still(4.0, "@process-resume 1")), (resumed(1), None)]
+    path, run = case.archive("paused", "1.5", "--settings-overlay", str(settings), steps=steps)
+    played = len(pairs_of(run.log))
+    before = run.taken[1][2]
+    assert played == whole > before, (name, "a run that plays on behind its pause", played, whole, before)
+    stood = round(run.taken[2][0] - run.taken[1][0], 2)
+    assert stood >= 4.0, (name, "the process stood for less than it was stopped for", stood)
+    frames = reads.frames(path)
+    assert frames == played, (name, "the archive's pictures and the run's pairs", frames, played)
+    reads.whole(path, frames)
+    width, _ = reads.size(path)
+    board, tint = (width // 10, width // 20), (0x20, 0x10, 0xA0)
+    share = harness.colour_share(path, (board[0] - 16, board[1] - 16, 8, 8), tint, 24)[0]
+    assert share >= 0.99, (name, "the camera's colour on the board of every picture", share)
+    case.close()
+    return dict(frames=frames, before=before, stood=stood, share=share)
+
+
+def camera_seek_case(context, name):
+    """A seek in a run whose scoreboard is the board's own camera, read with a layout of one digit, ten
+    readings a second, each said. Two and a half seconds into the sink that discards; at its twelfth pair
+    the run is moved a second forward, and twelve pairs behind that seek's answer back to its start. The
+    cropper finds the camera again at each new place: the run of pairs a seek starts has a reading of the
+    digit whose time is the game's time of that run's first picture by the program's own clock (ANSWERS,
+    camera_clock): by the launcher the first pair's own time, by the application the first frame of the
+    game's grid at or after the place the seek's answer names. One last record counts the pairs of the
+    three runs, and the run ends in order."""
+    case = Case(context, name)
+    settings = harness.scoreboard_camera_settings(case.directory, context.start, digit=True)
+    options = json.loads(settings.read_text())
+    layout = case.directory / "reader.json"
+    layout.write_text(json.dumps(LAYOUT))
+    options["rink"]["scoreboard"].update({
+        "readings": {"layout": str(layout), "per_second": 10, "log": True}, "position": "upper-left",
+        "display": "real", "projected_width": "%10", "projected_height": "%20", "scoreboard_scale": 1,
+        "flip_horizontal": False, "flip_vertical": False})
+    settings.write_text(json.dumps(options))
+    moved = "HSTREAM_SEEK status=ok generation=%d position_ns="
+    steps = [(12, "@seek 1000000000 1"), (moved % 1, None), (More(12), "@seek 0 2"), (moved % 2, None),
+             (More(12), "q")]
+    run = case.launch(case.line("FAKE", "2.5", "--settings-overlay", str(settings), SHOWN), steps)
+    case.ended(run, 0, len(steps))
+    text = text_of(run)
+    assert "ERROR from" not in text and "Internal data stream error" not in text, (name, "an error", text[-3000:])
+    # The runs of pairs: each begins again at nought.
+    runs = []
+    for _, line in run.log:
+        if line.startswith("HSTREAM_AMD_FRAME "):
+            sequence = int(re.search(r" sequence=(\d+)", line).group(1))
+            moment = int(re.search(r" time-ns=(\d+)", line).group(1))
+            if sequence == 0:
+                runs.append([])
+            assert runs and sequence == len(runs[-1]), (name, "a run of pairs does not count from nought", line)
+            runs[-1].append(moment)
+    assert len(runs) == 3, (name, "the runs of pairs", [len(pairs) for pairs in runs])
+    complete = [line.strip() for _, line in run.log if line.startswith("HSTREAM_AMD_COMPLETE ")]
+    frames = sum(len(pairs) for pairs in runs)
+    assert len(complete) == 1 and complete[0].startswith("HSTREAM_AMD_COMPLETE frames=%d " % frames), (
+        name, "the last record", complete, frames)
+    places = []
+    for generation in (1, 2):
+        said = [line.strip() for _, line in run.log if line.startswith(moved % generation)]
+        assert len(said) == 1 and said[0][len(moved % generation):].isdigit(), (name, "the seek's answer", said)
+        places.append(int(said[0][len(moved % generation):]))
+    readings = [told for _, told in readings_of(run)]
+    assert readings and all(told["fields"] == {"home_score": 1} for told in readings), (name, readings[:3])
+    times = [told["time_ns"] for told in readings]
+    start = Fraction(context.start) * 10**9
+    found = dict(frames=frames, runs=[len(pairs) for pairs in runs], places=places, readings=len(readings))
+    for index, place in enumerate(places, start=1):
+        first = runs[index][0]
+        grid = math.ceil((start + place) / context.period) * context.period
+        clock = first if context.answers["camera_clock"] == "pair" else grid
+        near = min(times, key=lambda moment: abs(moment - clock))
+        assert abs(near - clock) <= 1, (
+            name, "no reading at the new place's time by the program's clock", index, place, float(clock), first,
+            float(grid), times)
+        found["seek%d" % index] = near
+    case.close()
+    return found
+
+
+def card_memory():
+    """The bytes of an AMD card's memory in use as the kernel says them, its own and the system's it shares:
+    the most of either over the AMD cards of the host, or nothing where the kernel says none."""
+    used = []
+    for device in Path("/sys/class/drm").glob("card[0-9]*/device"):
+        try:
+            if (device / "vendor").read_text().strip() != "0x1002":
+                continue
+            used.append(tuple(int((device / name).read_text()) for name in ("mem_info_vram_used", "mem_info_gtt_used")))
+        except (OSError, ValueError):
+            continue
+    return max(used) if used else None
+
+
+def camera_layout_case(context, name):
+    """A run whose scoreboard is the board's own camera under the layout's variable
+    (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR), which the desktop sets for every native launch: the cropper then
+    observes the camera's picture for the layout's editor on every frame. Two launches into the sink that
+    discards, each with the variable at a directory of the case's own.
+
+    The first draws the camera's board. A pause of the process twenty pairs in leaves `frame.json` and
+    `frame.png` in that directory: the camera's picture of the board, said as the camera's, with as many
+    pixels as its description says, dark all over as the recording is, where the wall under the board is far
+    brighter. The run says that the camera's picture is ready, is resumed, plays on, and a Stop ends it in
+    order.
+
+    The second has a board that is neither drawn nor read: the cropper selects the camera's frame for the
+    layout all the same, and the run plays to its limit.
+    """
+    case, reads = Case(context, name), context.reads
+    settings = harness.scoreboard_camera_settings(case.directory, context.start)
+    kept = case.directory / "frame"
+    # A run publishes its paused picture only into a directory that is its user's alone.
+    kept.mkdir(mode=0o700)
+    env = {"HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": str(kept)}
+    found = {}
+
+    def keep(process, _):
+        assert (kept / "frame.json").exists() and (kept / "frame.png").exists(), (
+            name, "no picture was kept", sorted(path.name for path in kept.iterdir()))
+        described, levels = reads.frame(kept)
+        assert "error" not in described and described.get("source") == "camera", (name, described)
+        assert len(levels) == int(described["width"]) * int(described["height"]) > 0, (
+            name, "the picture's pixels", len(levels), described)
+        dark = sum(level < 96 for level in levels) / len(levels)
+        assert dark >= 0.99, (name, "the kept picture is not the camera's", dark)
+        found.update(pixels=len(levels), dark=round(dark, 3))
+        return "@process-resume 1"
+
+    steps = [(20, "@process-pause 1"), (prepared(1), keep), (resumed(1), None), (More(5), "q")]
+    run = case.launch(case.line("FAKE", "20", "--settings-overlay", str(settings), SHOWN), steps, env=env)
+    times = case.held(run, steps=len(steps))
+    assert any(text.startswith(LAYOUT_READY + "camera") for _, text in run.log), (
+        name, "the run did not say that the camera's picture is ready")
+    found["frames"] = len(times)
+    # A board that is neither drawn nor read, under the variable: to the run's limit.
+    whole = math.ceil(Fraction("0.5") * context.rate)
+    run = case.launch(case.line("FAKE", "0.5", "--settings-overlay", str(settings), HIDDEN), env=env)
+    times = case.held(run)
+    assert len(times) == whole, (name, "a board neither drawn nor read, under the variable", len(times), whole)
+    found["hidden"] = len(times)
+    case.close()
+    return found
+
+
+def camera_second_case(context, name):
+    """A third decoder beside the two cameras': a recorded scoreboard camera of 1920 by 1080, thirty pictures a
+    second, read with a layout of one digit, one reading a second, each said. Ten seconds of Program into the
+    sink that discards. Held: the run plays its limit's pairs, ends in order, and says a reading of the
+    digit for nine of its ten seconds or more. Said and not held: the run's rate, from the times its frame
+    records were read at, and the card's memory in use before the run and at its most, from the kernel."""
+    case = Case(context, name)
+    recording = case.directory / "scoreboard-camera-1080.mp4"
+    # The digit's two upright right segments, in the cell the layout reads, at three times the small camera's.
+    subprocess.run(
+        ["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=0x2010A0:s=1920x1080:r=30:d=13",
+         "-vf", "drawbox=x=171:y=108:w=15:h=48:c=white:t=fill,drawbox=x=171:y=177:w=15:h=48:c=white:t=fill",
+         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(recording)], check=True, timeout=300)
+    offset = Fraction(context.start) - 1
+    assert offset >= 0, (name, "the camera needs a start of a second or more")
+    whole, fraction = divmod(offset, 1)
+    stamp = "-%02d:%02d:%02d.%04d" % (whole // 3600, whole % 3600 // 60, whole % 60, int(fraction * 10000))
+    layout = case.directory / "reader.json"
+    layout.write_text(json.dumps(LAYOUT))
+    settings = case.overlay("camera-1080", {"rink": {"scoreboard": {
+        "camera": {"enabled": True, "files": [str(recording)], "source_dimensions": [1920, 1080],
+                   "polygon": [[0, 0], [1914, 0], [1914, 957], [0, 957]], "start_offset": stamp},
+        "readings": {"layout": str(layout), "per_second": 1, "log": True}, "position": "upper-left",
+        "display": "real", "projected_width": "%10", "projected_height": "%20", "scoreboard_scale": 1,
+        "flip_horizontal": False, "flip_vertical": False}}})
+    before = card_memory()
+    most = [before]
+    watching = threading.Event()
+
+    def watch():
+        while not watching.wait(0.2):
+            now = card_memory()
+            if now:
+                most[0] = now if most[0] is None else tuple(max(pair) for pair in zip(most[0], now))
+
+    watcher = threading.Thread(target=watch, daemon=True)
+    watcher.start()
+    try:
+        run = case.launch(case.line("FAKE", "10", "--settings-overlay", str(settings), SHOWN))
+    finally:
+        watching.set()
+        watcher.join(timeout=2)
+    whole_run = math.ceil(Fraction("10") * context.rate)
+    times = case.held(run, pairs=whole_run)
+    readings = [told for _, told in readings_of(run)]
+    assert len(readings) >= 9 and all(told["fields"] == {"home_score": 1} for told in readings), (
+        name, "the readings of ten seconds", len(readings), readings[:3])
+    said = [moment for moment, line in run.log if line.startswith("HSTREAM_AMD_FRAME ")]
+    rate = round((len(said) - 1) / (said[-1] - said[0]), 2) if len(said) > 1 and said[-1] > said[0] else None
+    case.close()
+    return dict(frames=len(times), readings=len(readings), pairs_a_second=rate,
+                memory_before=before, memory_most=most[0])
+
+
+def camera_refused_case(context, name):
+    """A scoreboard camera a run cannot play, six of them: a recording that is not there, a file that is no
+    recording, a live camera, a sharpening, an offset that does not read, and a recording that has ended
+    before the launch's start. Each launch plays nothing, says why and leaves no claim on its game. The
+    camera's reader and the launcher's resolver say the same words under both programs; the status, a live
+    camera's words and an ended recording's are each program's own (ANSWERS, camera_refused): the launcher
+    ends behind its claim, and the application refuses before it claims the game."""
+    case, answers = Case(context, name), context.answers["camera_refused"]
+    good = json.loads(harness.scoreboard_camera_settings(case.directory, context.start).read_text())
+    notes = case.directory / "notes.mp4"
+    notes.write_text("no recording\n")
+
+    def camera(**changes):
+        settings = json.loads(json.dumps(good))
+        settings["rink"]["scoreboard"]["camera"].update(changes)
+        return settings
+
+    sharpened = camera()
+    sharpened["rink"]["scoreboard"]["sharpen_amount"] = 0.5
+    launches = [
+        ("missing", camera(files=[str(case.directory / "nowhere.mp4")]), ("Cannot resolve a scoreboard recording",)),
+        ("no-recording", camera(files=[str(notes)]), ("Cannot read MP4 metadata", "MP4 ")),
+        ("live", camera(files=[], uri="rtsp://127.0.0.1/scoreboard", codec="h264"), (answers["live"],)),
+        ("sharpened", sharpened, ("requires bilinear sampling without sharpening",)),
+        ("offset", camera(start_offset="5"), ("Scoreboard start offset requires signed HH:MM:SS.ssss",)),
+        # The recording's four seconds at the game's beginning: a launch a minute in is far behind them.
+        ("ended", camera(start_offset="00:00:00.0000"), (answers["ended"],)),
+    ]
+    found = {}
+    for tag, settings, words in launches:
+        overlay = case.overlay("refused-" + tag, settings)
+        run = case.launch(case.line("FAKE", "0.1", "--settings-overlay", str(overlay)))
+        text = text_of(run)
+        said = next((word for word in words if word in text), None)
+        assert said, (name, tag, "the words", words, text[-3000:])
+        case.refused(run, answers["status"], said, tag)
+        found[tag] = run.code
     case.close()
     return found
 
@@ -2374,9 +2739,6 @@ def camera_read_case(context, name):
 def play_case(context, name):
     """One case, on a game of its own. Returns what it found."""
     assert name in CASES + CAMERA_CASES, ("no such case", name)
-    assert not (context.application and name in CAMERA_CASES), (
-        name, "the board's own camera is refused by the one application on every line: the case is the unit's "
-              "that plays that camera")
     began = time.monotonic()
     function = (layout_case if name in LAYOUTS else under_outputs_case if name in UNDER
                 else globals()[name + "_case"])
@@ -2387,8 +2749,8 @@ def play_case(context, name):
 
 
 def cases_of(application):
-    """The cases a role plays where none is named: the launcher the camera's two as well."""
-    return list(CASES) if application else CASES + CAMERA_CASES
+    """The cases a role plays where none is named: every case and the camera's eight, by either program."""
+    return CASES + CAMERA_CASES
 
 
 def main(arguments):
