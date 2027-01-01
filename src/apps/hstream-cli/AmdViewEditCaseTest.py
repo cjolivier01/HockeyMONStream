@@ -163,9 +163,11 @@ def main():
             # the launcher's role, which does nothing wrong.
             launcher = (program(programs, "premise-%d" % count[0], answers_of("launcher"), module.ANSWERS["launcher"],
                                 False) if application else None)
+            # A stand-in's pause is short: how long the process stands stopped, and how long it is then watched.
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
                                      str(snapshot), patience=60, launcher=launcher, staged=str(staged),
                                      control=control, held=HELD,
+                                     pace=calibration.Pace(still=0.2, quiet=0.2, settle=0.2, key_quiet=0.3),
                                      finalizer=finalizer(programs, "finalizer-%d" % count[0], unpublished))
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
@@ -196,7 +198,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 34, "thirty-four cases")
+        expect(len(module.CASES) == 37, "thirty-seven cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
@@ -227,6 +229,22 @@ def main():
               ("view_width_kept", "launcher", "limit", 15), ("view_width_kept", "one", "limit", 15),
               ("view_width_kept", "launcher", "frames", 15), ("view_width_kept", "one", "frames", 22),
               ("view_width_kept", "launcher", "graph", "passes"), ("view_width_kept", "one", "graph", "kept"),
+              # The same under a preview: the stitched monitor on the panorama's line, by a saved request and
+              # by the line's width, and Program's preview.
+              ("view_monitor_kept", "launcher", "limit", 15), ("view_monitor_kept", "one", "limit", 15),
+              ("view_monitor_kept", "launcher", "frames", 15), ("view_monitor_kept", "one", "frames", 22),
+              ("view_width_monitor_kept", "launcher", "width", "solves"),
+              ("view_width_monitor_kept", "one", "width", "reframes"),
+              ("view_width_monitor_kept", "launcher", "frames", 15), ("view_width_monitor_kept", "one", "frames", 22),
+              ("view_width_kept_preview", "launcher", "width", "solves"),
+              ("view_width_kept_preview", "one", "width", "reframes"),
+              # The application's launch of it is two seconds long and is paused once under the scoreboard
+              # layout's variable: it says its limit's pairs and some more, and its pause keeps the cropper's
+              # sentence. The launcher's is a quarter of a second, with no pause.
+              ("view_width_kept_preview", "launcher", "limit", 15), ("view_width_kept_preview", "one", "limit", 120),
+              ("view_width_kept_preview", "launcher", "frames", 15), ("view_width_kept_preview", "one", "frames", 127),
+              ("view_width_kept_preview", "launcher", "kept", None),
+              ("view_width_kept_preview", "one", "kept", "Select the four scoreboard corners first."),
               # The width's line stopped inside what it makes, then the same line: the launcher calibrates
               # again, the application plays the request its configurator staged.
               ("view_width_stop", "launcher", "stopped", 130), ("view_width_stop", "one", "stopped", 1),
@@ -372,6 +390,39 @@ def main():
                 ("kept_at_limit", "view_width_kept", (True,), ("the pairs against the line's limit",)),
                 ("kept_past_limit", "view_width_kept", (False,), ("the pairs against the line's limit",)),
                 ("graph_rebuilt", "view_width_kept", (True,), ("the restart's own record of its graph",)),
+                # The same under a preview (unit 30m's second part): the channel shown, its picture's size, no
+                # file, the pairs by role, and the application's own record.
+                ("kept_at_limit", "view_monitor_kept", (True,), ("the pairs against the line's limit",)),
+                ("kept_past_limit", "view_monitor_kept", (False,), ("the pairs against the line's limit",)),
+                ("graph_rebuilt", "view_monitor_kept", (True,), ("the restart's own record of its graph",)),
+                ("monitor_archives", "view_monitor_kept", both, ("the archives written",)),
+                ("picture_unfitted", "view_monitor_kept", both, ("the size of the channel's first picture",)),
+                ("reframe_solves", "view_monitor_kept", both, ("the stages of a reframe",)),
+                ("request_left", "view_monitor_kept", both, ("the saved state after a reframe",)),
+                ("kept_at_limit", "view_width_monitor_kept", (True,), ("the pairs against the line's limit",)),
+                ("graph_rebuilt", "view_width_monitor_kept", (True,), ("the restart's own record of its graph",)),
+                ("width_other", "view_width_monitor_kept", both, ("the table says",)),
+                ("monitor_archives", "view_width_monitor_kept", both, ("the archives written",)),
+                ("picture_unfitted", "view_width_monitor_kept", both, ("the size of the channel's first picture",)),
+                ("kept_at_limit", "view_width_kept_preview", (True,), ("the pairs against the line's limit",)),
+                ("kept_past_limit", "view_width_kept_preview", (False,), ("the pairs against the line's limit",)),
+                ("graph_rebuilt", "view_width_kept_preview", (True,), ("the restart's own record of its graph",)),
+                ("preview_archives", "view_width_kept_preview", both, ("the archives written",)),
+                ("picture_unfitted", "view_width_kept_preview", both, ("the size of the channel's first picture",)),
+                ("recorded_width_other", "view_width_kept_preview", (True,), ("the width the maps are of",)),
+                # The application's pause of that launch under the scoreboard layout's variable, on a game
+                # without corners: it keeps the cropper's sentence and no picture. A program that keeps
+                # nothing, a picture all the same or another owner's sentence; a pause that fails, that says a
+                # pair, or whose resume is said twice.
+                ("layout_keeps_nothing", "view_width_kept_preview", (True,), ("what the pause kept of a game",)),
+                ("layout_keeps_picture", "view_width_kept_preview", (True,), ("what the pause kept of a game",)),
+                ("layout_other_sentence", "view_width_kept_preview", (True,), ("what the pause kept of a game",)),
+                ("layout_other_number", "view_width_kept_preview", (True,),
+                 ("the pause the kept description names",)),
+                ("pause_fails", "view_width_kept_preview", (True,), ("the pause failed",)),
+                ("pause_says_pairs", "view_width_kept_preview", (True,),
+                 ("a pair was said while the process was paused",)),
+                ("resume_twice", "view_width_kept_preview", (True,), ("the acknowledgments",)),
                 # The width's line stopped inside what it makes, and the same line again.
                 ("stop_status", "view_width_stop", both, ("stopped inside it", "the status")),
                 ("failed_on_stop", "view_width_stop", both, ("stopped inside it", "a failed record")),

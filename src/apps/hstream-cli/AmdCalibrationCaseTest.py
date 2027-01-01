@@ -193,7 +193,32 @@ def main():
         refused(None, "restart_edit", True, "not played by this program")
         for case in module.NOT_PLAYED["launcher"]:
             refused(None, case, False, "not played by this program")
-        expect(len(module.CASES) == 48, "forty-eight cases")
+        expect(len(module.CASES) == 49, "forty-nine cases")
+        # The scoreboard's corners as the case of a paused kept graph writes them into a game's settings: that
+        # key's value alone, in every shape a settings file holds the key in or lacks it.
+        shapes = {
+            "a value on the key's line": "rink:\n  scoreboard:\n    perspective_polygon: ~\n    flip: false\n  "
+                                         "stitched_output_generation: g\nother: 2\n",
+            "a value over the lines below": "rink:\n  scoreboard:\n    perspective_polygon:\n    - - 1\n      - 2\n"
+                                            "    - - 3\n      - 4\n    flip: false\n  stitched_output_generation: g\n",
+            "such a value, the last of its map": "rink:\n  scoreboard:\n    flip: false\n    perspective_polygon:\n"
+                                                 "    - - 1\n      - 2\n  stitched_output_generation: g\nother: 2\n",
+            "such a value, the last of the file": "rink:\n  stitched_output_generation: g\n  scoreboard:\n"
+                                                  "    perspective_polygon:\n      - [1, 2]\n      - [3, 4]\n",
+            "a board without the key": "rink:\n  scoreboard:\n    flip: false\n  stitched_output_generation: g\n",
+            "no board": "rink:\n  mask_frame:\n    sources: [left, right]\n  stitched_output_generation: g\n",
+            "an empty board": "rink:\n  scoreboard: {}\n  stitched_output_generation: g\n",
+        }
+        import yaml  # The cases' own dependency: a settings file is read as they read one.
+        for shape, text in shapes.items():
+            wanted = yaml.safe_load(text)
+            wanted["rink"]["scoreboard"] = dict(wanted["rink"].get("scoreboard") or {},
+                                                perspective_polygon=module.CORNERS)
+            try:
+                written = yaml.safe_load(module.with_corners(text, module.CORNERS))
+            except Exception as error:  # A text that no longer reads is the failure this holds.
+                written = "does not read: %s" % error
+            expect(written == wanted, "the corners written into settings with %s: %s" % (shape, written))
         # The case that solves from an edited match set needs the program that makes one, and says so.
         count[0] += 1
         bare = module.Context(program(programs, "one-bare", answers_of("one"), True), True, source, START,
@@ -637,7 +662,26 @@ def main():
                 ("kept_at_limit", "kept_panorama", True, ("the pairs against the line's limit",)),
                 ("kept_past_limit", "kept_panorama", False, ("the pairs against the line's limit",)),
                 ("tracks_in_panorama", "kept_panorama", True, ("the track observations",)),
-                ("archive_written", "kept_panorama", False, ("an archive was written",))):
+                ("archive_written", "kept_panorama", False, ("an archive was written",)),
+                # A kept graph under the monitor, paused with the scoreboard layout's variable: the pause keeps
+                # a description and a picture, whose size both name; the mask is made alone; the corners and
+                # the maps stay.
+                ("layout_keeps_nothing", "kept_layout_picture", True, ("what the pause kept",)),
+                ("layout_keeps_nothing", "kept_layout_picture", False, ("what the pause kept",)),
+                ("layout_no_picture", "kept_layout_picture", True, ("what the pause kept",)),
+                ("layout_no_picture", "kept_layout_picture", False, ("what the pause kept",)),
+                ("layout_other_size", "kept_layout_picture", True, ("the picture's size",)),
+                ("layout_other_source", "kept_layout_picture", False, ("the description of the picture",)),
+                ("pause_says_pairs", "kept_layout_picture", True, ("a pair was said while the process was paused",)),
+                ("pause_fails", "kept_layout_picture", True, ("the pause failed",)),
+                ("pause_fails", "kept_layout_picture", False, ("the pause failed",)),
+                ("resume_twice", "kept_layout_picture", False, ("the acknowledgments",)),
+                ("mask_solves", "kept_layout_picture", True, ("the stages of a mask alone",)),
+                ("mask_replaces_maps", "kept_layout_picture", False, ("the launch replaced the maps",)),
+                ("retime_ignored", "kept_layout_picture", True, ("-00:00:01",)),
+                ("monitor_archives", "kept_layout_picture", True, ("an archive was written",)),
+                ("picture_unfitted", "kept_layout_picture", False, ("the size of the channel's first picture",)),
+                ("no_draw", "kept_layout_picture", True, ("the pictures the channel drew",))):
             refused(fault, case, application, *named)
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.

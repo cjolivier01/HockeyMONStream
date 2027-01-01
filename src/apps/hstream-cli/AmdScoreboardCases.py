@@ -1918,8 +1918,9 @@ def alignment_over_corners_case(context, name):
     The application's configurator hands the cropper of the graph a line asks for the corners of the document
     it has loaded, and a new alignment retires the game's corners only when it publishes. So what the cropper
     is handed goes by what the configurator has taken out of its document before: the saved output, and the
-    corners with it, for a forced line, whose clean removes the calibration; for a calibration that is pending
-    under its owner with its files not yet removed, which it cleans; and for a game that lacks a file of its
+    corners with it, for a forced line that is typed with no owner, whose clean removes the calibration; for a
+    calibration that is pending under its owner with its files not yet removed, which it cleans; and for a
+    game that lacks a file of its
     alignment while a mapping file is left, for which its canvas check asks for a new generation. Each of
     those is launched here with a rink mask of the first frame, so that the line's own graph makes the
     alignment, and asks. A game without its six mapping files whose alignment is made in passes (a rink mask
@@ -2001,12 +2002,17 @@ def alignment_over_corners_case(context, name):
     (case.state / MAPPING_FILES[0]).unlink()
     asks(case, "one_map", "one mapping file gone of six, a mask of the first frame", case.calibrating(FIRST_FRAME),
          remade)
-    # A forced line: the clean removes the calibration.
+    # A forced line, typed with no owner: the configurator's clean removes the calibration. (The desktop's
+    # Restart Stage is another line: it names the owner the window has just published the game pending under,
+    # behind the window's own cleanup, which the configurator cleans nothing for, and it resolves no corners:
+    # the window's calibrating cases play it, kept_restart_corners.)
     case = copied(first_frame, "forced")
     asks(case, "forced", "a forced line, a mask of the first frame",
          case.calibrating(FIRST_FRAME, "--force-reconfigure"), remade)
-    # A calibration pending under its owner with its files not yet removed, launched as a desktop launches
-    # one: the owner on the line and in the environment, and a completion asked.
+    # A calibration pending under its owner with its files not yet removed, launched with the words and the
+    # variables a desktop gives a pending calibration: the owner on the line and in the environment, and a
+    # completion asked. A desktop cleans before it launches; this is the state of a supervisor that leaves the
+    # clean to the launch.
     case = copied(first_frame, "pending")
     owner = case.saved()["hstream_ui"]["stitching_calibration"]["invalidation_id"]
     text = case.config.read_text()
