@@ -117,8 +117,11 @@
 //    of the saved output (item 16) it is refused by name under an archive or a preview, and so is the page
 //    of a graph the application keeps under an archive or a preview (unit 30m: the outputs of a kept graph
 //    are that graph's own, and the launches that showed it draw no board): no launch has played any of the
-//    three pages. None of that is opened for a job (item 17): a job has no preview, and one of a game that
-//    would be calibrated or turned first is refused by the job's name ahead of this question. The picture
+//    three pages. A job (item 17) has no preview to ask under. One whose rink mask is made in passes,
+//    and one that turns the saved output (unit 31j), reaches this question as its line does, and a board it
+//    would ask for is refused here in these sentences: behind a calibration into archives alone, and behind
+//    a turn. A job that calibrates in the graph it asks for, kept or made again, is refused by the job's
+//    name ahead of this question, so no job is asked the kept graph's sentence. The picture
 //    a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) is kept on a line
 //    the start-up sees play or calibrate, Program's or the panorama's, where the variable's value is an
 //    absolute path of a directory; any other value, every launch that turns the saved output
@@ -425,12 +428,20 @@
 //    (JobLineRefused): a benchmark's flag, the frames' materialization and a player scan's words beside
 //    the job's; a sink that is no file encoder, or none; a Program archive on the panorama's line; no
 //    manifest; a browser's watch.
-//    A job is played of a game that plays. A managed run that calibrates (item 12) and a launch that turns
-//    the saved output (item 16) go on without the flag. With it the application shapes every stage's
-//    sinks by the flag, the passes of a calibration among them, and never takes the settings' pace, by
-//    which a graph that calibrates is kept or made again: no launch has played either, and each is refused
-//    by the job's name, behind what the start-up sees of the calibration and before every other question
-//    of it, the turn first (JobNotPlayedYet). A job under the variable of the layout's editor is no line.
+//    A job is played of a game that plays, and of a game short of its rink mask alone where the mask is
+//    of a selected time (unit 31j): the application makes that mask in passes of their own, which have
+//    the sink that discards alone and no audio branch with the flag as without it, and the graph that
+//    follows is the job's own. A managed run that calibrates (item 12) and a launch that turns the saved
+//    output (item 16) go on without the flag, and a job at a rotation that turns the saved output is its
+//    line's launch that turns: the stitched-only job plays the turned panorama, and Program's job makes
+//    the turned output's mask in passes. With the flag no launch has played a job that calibrates while a
+//    prompt's variable asks for its prompt, one that makes its alignment, one that frames a saved
+//    alignment again (a pending view edit, unit 30g), one that calibrates in the graph it asks for, which
+//    the application keeps or makes again, or one whose mask would be made again because the game keeps
+//    its frame at another precision than the launch stitches at (item 18): each is refused by the job's
+//    name, behind what the start-up sees of the calibration and asks of the precision, and before every
+//    other question of a job (JobNotPlayedYet), which leans on no other question to keep them refused. A
+//    job under the variable of the layout's editor is no line.
 //    A job's scoreboard is its line's (item 7): a board drawn at saved corners and a board read with a
 //    layout are played, and a job that reads a board keeps the readings' timeline, which its run publishes.
 //    Corners nobody has chosen are answered as on the line without the flag (unit 31j): a detached run
@@ -537,8 +548,12 @@
 //    fails ends the launch once the game is written.
 //    A launch that only turns the saved output (item 16) names the closed table's keys alone: no launch of
 //    the window's line has turned an output and calibrated nothing. An exported job that calibrates (item 17)
-//    is refused by the job's name before either table is asked: what this table opens is not opened for a
-//    job's line.
+//    is refused by the job's name before either table is asked, but for the two that unit 31j opens, a job
+//    whose rink mask is made in passes and Program's job that turns: a job that calibrates and is opened is
+//    asked the closed table alone. What this table opens by name is not opened for a job's line, and the
+//    sound's switch there is the closed table's, 0 or 1; what only refuses here (a playing setting that does
+//    not read, the memory profile, the three rules, the two settings the parsers refuse) is asked of a job's
+//    line as of any.
 // docs/gpu-backend-one-application-plan.md, units 22 to 28, 29b, 30a, 30b, 30c, 30d, 30e, 30g, 30h, 30i, 30k, 31a,
 // 31b, 31c, 31e, 31f, 31g, 31h and 31j.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
@@ -599,6 +614,7 @@
 #include "src/apps/hstream-cli/amd_sides/LaunchForms.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/PromptLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
@@ -1410,19 +1426,22 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // scoreboard that a calibration or a turn would leave without its corners is asked below, as a launch
   // without them (ScoreboardLaunch.h, unit 30d). And of the turn (unit 30c): whether the launch's rotation
   // is another than the one the game's saved output is of.
-  const hm::application::amd::CalibratingLine calibrating{
-      launch.calibration_only,
-      launch.calibration_with_mask,
-      launch.force_reconfigure,
-      launch.sinks,
-      launch.saved_stitch_time,
-      launch.start,
-      launch.expected_invalidation,
-      benchmark,
-      read->benchmark_detection,
-      scans,
-      materializes,
-      launch.realtime};
+  // The line is filled by name, a member a statement, as the scoreboard's line below: units add a member to
+  // it, and a value given by its position would compile in another member's place.
+  hm::application::amd::CalibratingLine calibrating;
+  calibrating.calibration_only = launch.calibration_only;
+  calibrating.with_mask = launch.calibration_with_mask;
+  calibrating.forced = launch.force_reconfigure;
+  calibrating.sinks = launch.sinks;
+  calibrating.reference = launch.saved_stitch_time;
+  calibrating.start_ns = launch.start;
+  calibrating.owner = launch.expected_invalidation;
+  calibrating.benchmark = benchmark;
+  calibrating.detection = read->benchmark_detection;
+  calibrating.scan = scans;
+  calibrating.materializes = materializes;
+  calibrating.paced = launch.realtime;
+  calibrating.job = job;
   auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
   if (!seen.ok())
     return std::string(line_is) + " whose settings do not resolve: " + std::string(seen.status().message());
@@ -1443,8 +1462,12 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // mask again for a frame it does not load, under the same limits. The one launch left to a later question is the
   // line whose own word gives the precision another mode than the launch has without it: the window's rule, below,
   // holds that word to the kept frame and refuses the launch by name.
+  const bool masked_by_its_state = seen->masks;
   if (const auto precision = hm::application::amd::PrecisionNotPlayed(*resolved, calibrating, &*seen))
     return *precision;
+  // The precision's question has made the launch one that makes its mask: the game keeps its mask's frame at
+  // another precision than the launch stitches at (StitchPrecision.h).
+  const bool masks_for_another_precision = seen->masks && !masked_by_its_state;
   // A benchmark plays a saved calibration and makes none. The application's configurator ends the stitching
   // benchmark for a game whose calibration is not complete, once the game is claimed and before it writes
   // (Configurator::prepare_stitching_benchmark); it asks that of the stitching benchmark alone, and a
@@ -1471,17 +1494,42 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
            "launch's: " +
         launch.game + " (" + seen->why + "): the one application does not measure such a game yet";
   }
-  // A job is played of a game that plays (unit 31g, JobLaunch.h). A managed run that calibrates (unit 30b)
-  // and a launch that turns the saved output (unit 30c) go on without the job's flag. With it the
-  // application's configurator shapes the sinks of every stage by the flag, the passes of a calibration
-  // among them, and the application never takes the settings' pace for a job, by which a graph that
-  // calibrates is kept or made again (TheCalibrationKeepsItsGraph, which the scoreboard's line is filled
-  // with below, reads the settings' pace for a line that is no job's). No launch has played a job that
-  // calibrates or turns: each is refused by the job's name, here, before every other question of the
-  // calibration, the turn first.
-  if (job)
-    if (const auto yet = hm::application::amd::JobNotPlayedYet(launch.game, seen->turns, seen->Calibrates(), seen->why))
+  // A job is played of a game that plays; of a game short of its rink mask alone where the mask is of a selected
+  // time, which the application makes in passes of their own that discard, with the flag as without it; and at a
+  // rotation that turns the saved output, as its line turns it (units 31g and 31j, JobLaunch.h). A managed run
+  // that calibrates (unit 30b) goes on without the job's flag. No launch with the flag has played a job that
+  // calibrates while a prompt's variable asks for its prompt, one that makes its alignment, one that frames a
+  // saved alignment again (a pending view edit, unit 30g), one that calibrates in the graph it asks for, kept or
+  // made again, or one whose mask is made again only for the precision of the frame the game keeps (above): each
+  // is refused by the job's name, here, before every other question of the calibration, the prompts' and the view
+  // edit's own among them, so that what another unit opens of those lines opens no job. Nor is Program's job
+  // opened for a mask the application would not make: where the stitcher's own switch of the mask is off in the
+  // launch's settings, the job the start-up sees make its mask would make none.
+  if (job) {
+    hm::application::amd::JobsCalibration of_the_job;
+    of_the_job.solves = seen->solves;
+    of_the_job.reframes = seen->reframes;
+    of_the_job.in_its_own_graph = seen->in_its_own_graph;
+    of_the_job.masks = seen->masks;
+    // The stitcher's own switch of the mask, as the configurator asks it of its pipeline
+    // (StitcherOnePassConfig.h): the start-up takes a mask to be made by the game's state and the mask's time,
+    // and with that switch off, by whichever layer, the application makes no pass and no mask. On the
+    // panorama's stage the application writes the switch itself, by the line's own word for the mask
+    // (StitchingCalibrationMode.h), and no layer's value decides.
+    of_the_job.stitcher_makes_no_mask =
+        !launch.calibration_only && !hm::StitcherCalibratesFieldMask(resolved->Restored().values["pipeline"]);
+    of_the_job.for_another_precision = masks_for_another_precision;
+    of_the_job.why = seen->why;
+    const auto asked = hm::application::amd::PromptsTheEnvironmentAsksFor();
+    for (const auto& [asks, variable] :
+         {std::pair<bool, const char*>{asked.leveling, hm::application::amd::kLevelingPromptVariable},
+          {asked.crop, hm::application::amd::kCropPromptVariable},
+          {asked.paint, hm::application::amd::kPaintPromptVariable}})
+      if (asks)
+        of_the_job.prompted += (of_the_job.prompted.empty() ? "" : ", ") + std::string(variable);
+    if (const auto yet = hm::application::amd::JobNotPlayedYet(launch.game, of_the_job))
       return *yet;
+  }
   // A scan reads a saved calibration too, and makes none (unit 31f): where the start-up sees the launch
   // calibrate, as Program's line of the same game would, or the saved maps are of another canvas, the scan
   // is refused here by the game's name and in the application's own sentence, which the application says
@@ -1604,8 +1652,8 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // The panorama's own window, scaled (unit 31h), on a kept graph. Unit 31h's launches of the window play a
   // game that needs nothing made, and unit 30m's launches of a kept graph's monitor name no ratio. On a
   // graph the application makes again the window is the second graph's, and the line goes on.
-  if (const auto scaled = hm::application::amd::ScaledWindowOnAKeptGraph(
-          *resolved, launch.show_scale && *launch.show_scale > 0, keeps))
+  if (const auto scaled =
+          hm::application::amd::ScaledWindowOnAKeptGraph(*resolved, launch.show_scale && *launch.show_scale > 0, keeps))
     return *scaled;
   // A scoreboard (unit 30d, ScoreboardLaunch.h), on both lines: a launch that would end at its first
   // picture behind the claim, the selector's page behind a calibration into archives alone, behind a

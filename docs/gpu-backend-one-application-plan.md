@@ -876,14 +876,23 @@ saved alignment again stay refused. A board at corners the launch's own
 - **Unit 31i** ([the scoreboard's own
   camera](#unit-31i-the-scoreboards-own-camera)) is not built.
 - **Unit 31j** ([the jobs that are not played
-  yet](#unit-31j-the-jobs-that-are-not-played-yet)) is built in its first
-  part. The exported job of a game whose scoreboard's corners nobody has
-  chosen is answered at its first picture as its line without the flag is,
-  by the environment the job runs in: the start-up (`ApplicationStartup.h`)
-  asks such a job the scoreboard's own question
-  (`amd_sides/ScoreboardLaunch.*`), where unit 31g refused it by the job's
-  name (`amd_sides/JobLaunch.*`). A job that turns the saved output and a job
-  of a game that would be calibrated first are not built.
+  yet](#unit-31j-the-jobs-that-are-not-played-yet)) is built. The exported
+  job of a game whose scoreboard's corners nobody has chosen is answered at
+  its first picture as its line without the flag is, by the environment the
+  job runs in: the start-up (`ApplicationStartup.h`) asks such a job the
+  scoreboard's own question (`amd_sides/ScoreboardLaunch.*`), where unit 31g
+  refused it by the job's name (`amd_sides/JobLaunch.*`). A job of a game
+  that is short of its rink mask alone goes on, the mask made in passes of
+  their own, and a job at a rotation that is not the saved output's turns it
+  as its line does; the calibration's closed table
+  (`amd_sides/CalibrationLaunch.*`) opens three settings a job's line names
+  and reads each one's value. A job that calibrates while a prompt's variable
+  asks for its prompt, one that makes its alignment, one that frames a saved
+  alignment again, one whose rink mask is made in the graph it asks for, and
+  one whose mask would be made again for a kept frame of another precision
+  stay refused by the job's name, and so does Program's job whose mask the
+  stitcher's own switch would not make. A case keeps a run's log under a
+  second name, to the run's end.
 
 - **Unit T1** ([the tests' mend](#unit-t1-the-tests-mend)) is built. It
   changes no program. The portable tests of the package pass on the Jetson,
@@ -2068,7 +2077,8 @@ them weaker than they read.
 Row 31j was added on December 31, 2026, with [unit
 31g](#unit-31g-the-exported-job): three jobs that unit refused by name
 because no launch with the job's flag had played them, each to be opened
-behind a play by both roles. The first is opened.
+behind a play by both roles. The first and the second are opened, and of the
+third a rink mask made in passes of its own.
 
 | Unit | What it changes | Measure that NVIDIA is unchanged | AMD gate | Unblocks |
 | --- | --- | --- | --- | --- |
@@ -2133,7 +2143,7 @@ behind a play by both roles. The first is opened.
 | 31g. The exported job | `--encode-job` under the finalizer: the script `hstream-job` exports, of a game that plays | The same | The job's cases by role: what the finalizer publishes equal to a managed run's of the same line; `job_script_test` | 32 |
 | 31h. The line's remaining forms | Every form of a launch's line that no unit opens refused by its name before the claim, with what to write instead; `-f`; `--show-scaled` above nought on the panorama's line; the launcher's runner variable ignored; the cropper's own maps and the rink map's settings of another line asked before the claim | The same | Each form once by role, the launcher's control for the forms it plays | 32 |
 | 31i. The scoreboard's own camera | A recorded scoreboard camera drawn and read by the one application: its files, its offset and crop, its clock, a seek, a pause | The same | The lists' `scoreboard_camera` and `scoreboard_readings` and the seek's case by role | 32 |
-| 31j. The jobs that are not played yet | The exported job of a game whose scoreboard's corners nobody has chosen (what a job does at its first picture, by the environment it runs in), a job that turns the saved output, and a job that calibrates | The same | The job's cases by role for each: `corners_detached`, `corners_unasked` and `corners_page` for the first | 32 |
+| 31j. The jobs that are not played yet | The exported job of a game whose scoreboard's corners nobody has chosen (what a job does at its first picture, by the environment it runs in), a job that turns the saved output, and a job that calibrates: its rink mask in passes of its own | The same | The job's cases by role for each: `corners_detached`, `corners_unasked` and `corners_page`; `turned_program` and `turned_stitched`; `mask_passes` | 32 |
 | T1. The tests' mend | The portable tests of the one application's package hold on every host of the owner's and by their expectations alone; the preview's capture compares levels and colours; a single window's draws are held to its pairs | The same | Every portable Python test once on the Jetson; each twin's time alone and beside other work against its rule's timeout; the capture's rules on both Radeons | 32 |
 | 32. Cutover | In a ROCm build `hstream-cli` is the one application | The same | Every row the launcher has. The desktop's cases. No slower than 5.284 fps on the reference run, within the card's memory | 33, 34 |
 | 33. The AMD package | The package, its layout, `run.sh` | The NVIDIA package's tree equal | Installed: `--version`, a short run, a managed run that publishes; the scan for tagged files | |
@@ -34049,12 +34059,14 @@ archive, a preview or the monitor. The managed run is Program's line under a
 manifest, as the clip test launches it. An exported job's own word,
 `--encode-job`, is a word of that line since
 [unit 31g](#unit-31g-the-exported-job), for a game that plays: a job the
-start-up sees calibrate is refused by the job's name ahead of every question
-of a kept graph. Paced, from a later start or with another reference the
-application makes the graph again, and the line goes on. The three facts are
-read as the application reads them. In this unit's refusal one that did not
-read opened nothing; in unit 30m's question, which refuses nothing, one that
-does not read takes no graph out of the kept kind. The AMD launcher
+start-up sees calibrate in the graph it asks for is refused by the job's
+name ahead of every question of a kept graph ([unit
+31j](#unit-31j-the-jobs-that-are-not-played-yet)). Paced, from a later start
+or with another reference the application makes the graph again, and the
+line goes on. The three facts are read as the application reads them. In
+this unit's refusal one that did not read opened nothing; in unit 30m's
+question, which refuses nothing, one that does not read takes no graph out
+of the kept kind. The AMD launcher
 calibrates such a line in passes of its own and plays it.
 
 **What the start-up opens, and what it refuses.** Each line is Program's or
@@ -35075,14 +35087,17 @@ the launch wrote an archive or showed a preview.
 None of this is opened for an exported job ([unit
 31g](#unit-31g-the-exported-job)). A job's sinks are file encoders alone, so
 it has no preview to ask under, and a job under the layout's variable is no
-line. And a job of a game that would be calibrated or turned first is refused
-by the job's name ahead of the scoreboard's question (`JobNotPlayedYet`):
-those jobs are [unit 31j](#unit-31j-the-jobs-that-are-not-played-yet)'s. A
-job whose board has no corners, of a game that plays, is the line's own
-question since that unit's first part. Rows of
-`amd_playing_sides_test` hold a job's line of the game whose page is opened
-here to the job's refusal, beside the same line without the flag, which is
-refused for its page into archives alone.
+line. When this change was made a job of a game that would be calibrated or
+turned first was refused by the job's name ahead of the scoreboard's question
+(`JobNotPlayedYet`). Since [unit
+31j](#unit-31j-the-jobs-that-are-not-played-yet)'s second part a job whose
+rink mask is made in passes, and a job that turns the saved output, reach the
+scoreboard's question as their lines do: a board that would be asked for
+behind either is refused here, into archives alone or behind a turn. A job
+whose board has no corners, of a game that plays, is the line's own question
+since that unit's first part. Rows of `amd_playing_sides_test` hold a job's
+line of the game whose page is opened here to the refusal of its page into
+archives alone, which is the sentence of the same line without the flag.
 
 **The page behind a turn.** A launch at another rotation of the stitched
 output than the game's saved output is of ([unit
@@ -38436,8 +38451,12 @@ second table, `kWindowCalibrationSettings` (`amd_sides/WindowCalibration.h`),
 for the two lines the window writes: Program's and the panorama's (Stitching
 Calibration mode). Each line of the table has its kind.
 
-- *A constant* is written by the window's source at one value and is open
-  at that value alone: the sound's switch, `pipeline.hmaudio.enable=1`.
+- *A constant* is written by the window's source at one value and is open at
+  that value alone: the sound's switch, `pipeline.hmaudio.enable=1`. The
+  closed table holds that key too, as 0 or 1 of the line's own word ([unit
+  31j](#unit-31j-the-jobs-that-are-not-played-yet)): on a line without the
+  job's flag both are asked, so the line's own word is held to `1`, and on an
+  exported job's line the closed table's rule is the one asked.
 - *A playing setting* is read by the graph that plays, once the calibration
   is made: by no pass of a calibration, by no choice the configurator saves
   and by nothing the calibration leaves in the game. It is open at every
@@ -38677,12 +38696,18 @@ window's (`... names only the settings its two tables open
 (kOpenCalibrationSettings, kWindowCalibrationSettings)`), the closed one
 alone on a line that only retains a frame plan's frames.
 
-An exported job's line is not opened by it. A job the start-up sees
-calibrate is refused by the job's name before every other question of the
-calibration ([unit 31g](#unit-31g-the-exported-job), `JobNotPlayedYet`), so
-neither table is asked: a row holds the window's settings on a job's line
-of a game the start-up sees calibrate to the job's sentence, and the same
-line without the flag, a managed run that calibrates, to going on.
+An exported job's line is not opened by it. A job that calibrates is refused
+by the job's name before either table is asked ([unit
+31g](#unit-31g-the-exported-job), `JobNotPlayedYet`), but for the two that
+[unit 31j](#unit-31j-the-jobs-that-are-not-played-yet) opens, a job whose
+rink mask is made in passes and Program's job that turns: such a job is asked
+the closed table alone for what its line names. Of this table it is asked
+what only refuses (a playing setting that does not read, the memory profile,
+the three rules, the two settings the parsers refuse), as every line is; the
+constant is not asked of it, because the sound's switch on a job's line is
+the closed table's, 0 or 1. A row holds the window's settings on a job's line
+of a game without its rink mask to the refusal of the first such key, and the
+same line without the flag, a managed run that calibrates, to going on.
 
 **What such a launch reads of the recording before the claim.** Two of the
 start-up's questions open a recording's chapters on a line of the window's
@@ -39993,10 +40018,13 @@ sentence, of a game of eight-bit cameras and of one saved with the box off.
 A job into Program's archives plays at eight bits where the frame the game's
 rink mask keeps is of eight bits. Where the game keeps a ten-bit frame, as
 every game of eight-bit cameras the launcher calibrated does, the job is one
-that calibrates, and unit 31g refuses such a job by the job's name, with why
-(`an encode job of a game that would be calibrated first: GAME (the saved
-rink mask keeps its frame at ten bits (half4-bits) and the launch stitches
-at eight bits (...)): a job plays a saved calibration`); the same launch
+that calibrates, and it is refused by the job's name, with why (`an encode
+job of a game that would be calibrated first: GAME (the saved rink mask
+keeps its frame at ten bits (half4-bits) and the launch stitches at eight
+bits (...)): a job makes no rink mask again for a frame the game keeps at
+another precision than the launch stitches at`, the job's sentence for it
+since [unit 31j](#unit-31j-the-jobs-that-are-not-played-yet)); the same
+launch
 without the flag makes the mask and plays, and the game it leaves plays as a
 job. The switch's other names and a mode that names no mode refuse a job's
 line as they refuse every line. Rows hold each; no job was played at eight
@@ -40886,9 +40914,11 @@ made at earlier trees, each named below.
 
 **Not done here.** The desktop's own Play of a game it has still to calibrate,
 which other refusals still meet first (above). A calibration that is asked a
-prompt under an output, a job that calibrates and a recording's replay over
-a game that is still to be calibrated stay refused by name, each by its own
-question. Three things stay refused on a kept graph and are a later unit's
+prompt under an output, a job that calibrates in the graph it asks for,
+whether the application would keep that graph or make it again
+([unit 31j](#unit-31j-the-jobs-that-are-not-played-yet)), and a recording's
+replay over a game that is still to be calibrated stay refused by name, each
+by its own question. Three things stay refused on a kept graph and are a later unit's
 to open, each with a play: the scoreboard's page behind a calibration under
 an output, the scoreboard layout's variable under an output, and the
 panorama's scaled window.
@@ -45800,10 +45830,10 @@ flag the application's configurator shapes the sinks of every stage by it,
 the passes of a calibration among them (`configure_encode_job` switches off
 every sink that is no file encoder), and the application never takes the
 settings' pace for a job, by which a graph that calibrates is kept or made
-again. No launch has played a job that calibrates or turns, so `Playback`
-refuses each by the job's name, behind what the start-up sees of the
-calibration and before every other question of it (`JobNotPlayedYet`), on
-either of a job's lines:
+again. As the unit was built no launch had played a job that calibrates or
+turns, and `Playback` refused each by the job's name, behind what the
+start-up sees of the calibration and before every other question of it
+(`JobNotPlayedYet`), on either of a job's lines:
 
 - "an encode job that would turn the saved output: GAME (...): a job plays
   the saved output at its own rotation", asked first: a launch that turns
@@ -45813,13 +45843,15 @@ either of a job's lines:
   of another time, a forced calibration, and a calibration under a prompt's
   variable, which a job exported with `--calibration-prompts` can meet.
 
-The second refusal stands ahead of every question of a graph the calibration
-keeps. Which graph is kept is read with the settings' pace for a line that
-is no job's (`TheCalibrationKeepsItsGraph`; until
-[unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps) the refusal of
-an output on such a graph read it): a job whose mask would be made again in
-the graph it asks for is refused whether the game's or the account's
-settings pace playback or not.
+[Unit 31j](#unit-31j-the-jobs-that-are-not-played-yet) plays a turn, and the
+mask of a game that is short of it, made in passes of their own. Since then
+the first refusal is gone, and the second, in sentences of its own, is of a
+job that calibrates while a prompt's variable asks for its prompt, that makes
+its alignment, that frames it again, that calibrates in the graph it asks
+for, whose mask would be made again for a kept frame of another precision,
+or whose mask the stitcher's own switch would not make. It asks nothing of
+the pace: a job that calibrates in its own graph is
+refused whether the application would keep that graph or make it again.
 
 A job under the variable of the layout's editor
 (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`), which the exported script does not
@@ -46069,7 +46101,10 @@ What a run changes in the game's saved state is what a managed run changes:
 the two journals, the generation's identity, the game's inventory
 (`manifest.json`), the run's receipt and the publication's lock, and by the
 one application the game's `config.yaml`; no artifact of the calibration
-changes.
+changes, but for a job that makes a rink mask or turns the saved output
+([unit 31j](#unit-31j-the-jobs-that-are-not-played-yet)): the mask's two
+files, the stitched still and the frames kept for a mask are that run's to
+replace or remove.
 
 **The tests.** `amd_job_launch_test` holds `JobLaunch.*` by words and an
 environment of its own: which lines hold the flag, the line the launcher's
@@ -46083,7 +46118,9 @@ the flag, the stitched-only job opened, with the rink map on too, and its
 line without the flag refused, each refusal by its words, the rink map's
 settings that do not resolve among them, and each refusal of the line the job
 is read as; a job that would be calibrated first or would turn the saved
-output, each refused by the job's name; a job under the layout's variable,
+output, each refused by the job's name as the unit was built ([unit
+31j](#unit-31j-the-jobs-that-are-not-played-yet) has the rows since); a job
+under the layout's variable,
 which is no line; a job with the desktop's two settings, opened; and it holds
 the configurator's two assignments of the game's
 directory and its two calls, once each in its source and from one directory,
@@ -46115,7 +46152,7 @@ manual.
 | `WithoutTheJobsFlag` | The line the launcher's parser is handed | `amd_job_launch_test`, with that parser's reading of it |
 | `JobLineRefused` | What a job's line may not hold, each by name and in its order | `amd_job_launch_test`; `amd_playing_sides_test`; `one_application_launch_test` |
 | `JobsScoreboardNotPlayed` | A job's scoreboard that is not played: the board's own camera, by the job's name | `amd_playing_sides_test` (`TheExportedJob`: refused, the same line without the flag in its line's own words, a board drawn at saved corners and one read with a layout opened); `one_application_launch_test`; the cases `board_drawn` and `board_read` |
-| `JobNotPlayedYet` | A job that would turn the saved output, and a job of a game that would be calibrated first, each by the job's name with what the start-up saw | `amd_job_launch_test`; `amd_playing_sides_test` (`TheExportedJob`: a game without its mask; a job whose mask would be made again in the graph it asks for, with the settings pacing playback and not; a forced job and a job that turns, on both of a job's lines; a job under a prompt's variable; and the same lines without the flag, which go on or are refused in their line's own words); `one_application_launch_test`; the case `prompts` |
+| `JobNotPlayedYet` | A job that would turn the saved output, and a job of a game that would be calibrated first, each by the job's name with what the start-up saw ([unit 31j](#unit-31j-the-jobs-that-are-not-played-yet) opens the turn and a rink mask made in passes) | `amd_job_launch_test`; `amd_playing_sides_test` (`TheExportedJob`: a game without its mask; a job whose mask would be made again in the graph it asks for, with the settings pacing playback and not; a forced job and a job that turns, on both of a job's lines; a job under a prompt's variable; and the same lines without the flag, which go on or are refused in their line's own words); `one_application_launch_test`; the case `prompts` |
 | `IsTheStitchedOnlyJob`, `WithoutTheJobsFlagAndTheStage` | Which line is the stitched-only job, and the line the launcher's parser is handed for it | `amd_job_launch_test`, with that parser's reading of the line with the stage's word and without |
 | `kJobConfiguratorStatements`, `kJobApplicationStatements` | The application's statements the refusals stand on | `amd_job_launch_test`: each stands once in its source |
 | `IsAPlaybackLine`, `StartUp`, `Playback` (`Startup.cpp`) | The flag as a word of a playback's line; the launcher's reading of the line without it; the job's question; the job's scoreboard; the stitched-only job's four | `amd_playing_sides_test` (`TheExportedJob`); `amd_sides_test`; `one_application_launch_test`; the cases |
@@ -46577,11 +46614,14 @@ of the merged tree: `rule-ripper-c7-OP-launch-archive-pairs-*` and
   exporter's, and `stitched_map` and `board_read` show it on the same tree by
   what their recipes' words change.
 
-**Not done here.** Two jobs are refused by the job's name until a launch by
-both roles has played each: they are
-[unit 31j](#unit-31j-the-jobs-that-are-not-played-yet)'s, and each is a row
-at unit 32's gate. That unit's first part plays the third, the job of a game
-whose scoreboard's corners nobody has chosen.
+**Not done here.** The unit refused three jobs by the job's name until a launch
+by both roles had played each. [Unit
+31j](#unit-31j-the-jobs-that-are-not-played-yet) plays the job of a game
+whose scoreboard's corners nobody has chosen, the job of a game that is short
+of its rink mask alone, and a job that turns the saved output; what stays
+refused of a job that would be calibrated first is in [that unit's
+section](#unit-31j-not-done), in another sentence than the one below. The two
+rows as the unit had them:
 
 | The job | Refused, in these words | What the same line without the flag does | Its row at unit 32's gate |
 | --- | --- | --- | --- |
@@ -47435,23 +47475,37 @@ Not built. Its row is in [the order](#the-order).
 
 ### Unit 31j: the jobs that are not played yet
 
-Built in its first part: the exported job of a game whose scoreboard's
-corners nobody has chosen. A job that turns the saved output and a job of a
-game that would be calibrated first are not built: each stays refused by the
-job's name ([unit 31g](#unit-31g-plays)) and is a row at unit 32's gate.
+Built: the exported job of a game whose scoreboard's corners nobody has
+chosen, of a game that is short of its rink mask alone, and at a rotation
+that turns the saved output. Five jobs of a game that would be calibrated
+first are not built and stay refused: one that calibrates while a prompt's
+variable asks for its prompt, one that makes its alignment, one that frames a
+saved alignment again, one whose rink mask is made in the graph it asks for,
+and one whose rink mask would be made again for a kept frame of another
+precision. Each is a row at unit 32's gate ([below](#unit-31j-not-done)). A
+sixth is refused because the application would not make the mask the start-up
+sees made: Program's job of a launch whose settings switch the stitcher's own
+rink mask off.
 
 [Unit 31g](#unit-31g-the-exported-job) refused three jobs by the job's name
 because no launch with the job's flag had played them. The line of the first
 without the flag is played since [unit
 30d](#unit-30d-the-scoreboards-selection), and a job of it is answered as
-that line is: by the environment the job runs in.
+that line is: by the environment the job runs in. The lines of the other two
+are played since units
+[30b](#unit-30b-outputs-on-a-graph-a-calibration-retires) and
+[30c](#unit-30c-a-turned-output), and a job of each is opened for what a
+launch by both roles has played: a rink mask made in passes of its own
+([below](#unit-31j-mask)), and a turn ([below](#unit-31j-turn)).
 
 **For NVIDIA nothing that is compiled changes.** The unit changes no line of
 a shared file, of a seam's header, of an NVIDIA-only source, of `hstream-job`
 or of `hstream-finalize`, and no rule of a build file. What a CUDA build has
-of it is Python: the job's cases, their stand-in and the cases' twin, the
-three sources of the portable test `amd_job_case_test`, which was there. That
-test was run by the build tool in a CUDA build and by `python3` on the Jetson
+of it: the job's cases, their stand-in and the cases' twin, the three Python
+sources of the portable test `amd_job_case_test`, which was there; and two
+files that the portable test `amd_window_line_statements_test` reads as text,
+`amd_sides/Startup.cpp` and `amd_sides/CalibrationLaunch.h`. Both tests were
+run by the build tool in a CUDA build and by `python3` on the Jetson
 ([below](#unit-31j-measure)).
 
 The ROCm build's `hstream-cli` is still the AMD launcher, the same bytes as
@@ -47498,6 +47552,188 @@ or the selector's sentence, and every other is opened. The start-up's record
 says of a job, as of any launch, whether it asks at its first picture, which
 the sides' watch of a selection reads.
 
+<a id="unit-31j-mask"></a>
+**A rink mask in passes.** A game that is short of its rink mask alone, where
+the mask is of a selected time (the baseline's is the recording's last
+second), has the mask made in passes of their own before the graph the line
+asks for (`PipelineApp.cpp`, `rink_mask_preparation_`). With the job's flag
+the application's configurator still shapes every stage's sinks by it:
+`configure_encode_job` switches off every sink that is no file encoder, and
+it is handed the line's own stage, never "this stage is a pass", so of a pass
+of Program's job it asks what it asks of Program's line. The pass's pipeline
+is then shaped by the application itself, after everything of the launch
+(`configure_rink_mask_preparation_pipeline`, down to `use_only_fake_sink` in
+`StitchingCalibrationMode.h`): every `sink*` and every `hmaudio*` section
+off, and one sink that discards. So a pass of a job has the sink that
+discards alone and no audio branch, as a pass of the line without the flag
+has; no pace keeps a pass or makes it again; and the graph that follows is
+the job's own, of a game that plays. The start-up shapes a pass with the same
+function (`PipelinesOf`), and `amd_job_launch_test` holds the application's
+three statements this stands on to standing once in `PipelineApp.cpp`, in
+their order (`kJobPassStatements`).
+
+Such a job is opened: `JobNotPlayedYet` says nothing of a launch that makes
+its rink mask in passes of their own and nothing else of a calibration, with
+no prompt asked and the stitcher's own switch of the mask on. Where the
+game's board would be asked for, its corners chosen by nobody and neither
+variable set, the page would open behind the mask's passes, into archives
+alone: the scoreboard's own question refuses that launch ([unit
+30d](#unit-30d-the-scoreboards-selection)), with the flag as without it, and
+run detached or with prompts disabled the job goes on.
+
+**What stays refused of a job that calibrates.** By the job's name, each in a
+sentence of its own behind "an encode job of a game that would be calibrated
+first: GAME (WHY):", and leaning on no other question of the start-up: what
+another unit opens of the same line without the flag opens no job. A job that
+makes its alignment (a game that is new, pending from its input or short of a
+file of its alignment, and a forced line) "plays a saved alignment, and makes
+a rink mask only where it is of a selected time, in passes of its own". So
+does a job whose mask is made in the graph it asks for, a mask of the first
+frame: the application keeps that graph where the launch plays from the
+recording's beginning and is not paced, and makes it again otherwise, and it
+never takes the settings' pace for a job (`PipelineApp.cpp` asks the paced
+default of `playback.realtime` with `!encode_job_`). No launch with the flag
+has played either, and the job is refused whichever the application would do,
+from the beginning as from later and whatever the settings pace; the same
+line without the flag goes on where its graph is made again, and since
+[unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps) where it is
+kept, with its outputs on that graph.
+
+**A prompt.** A job that calibrates, in whatever way, while a prompt's
+variable asks for its prompt "has no operator to answer a calibration's
+prompt (VARIABLES)": the leveling's, the crop's and the ice mask's review's
+variable, each at exactly `1`, which a job exported with
+`--calibration-prompts` keeps. It is asked first of a job that calibrates. It
+is refused whether that calibration would come to the prompt or not: a launch
+that only makes its mask is asked no leveling and no crop, and its job is
+refused under their variables all the same. The stitching library waits for a
+prompt's answer with no deadline, and under a finalizer nobody answers; the
+same line without the flag is a managed run that is asked a prompt, which
+[unit 30f](#unit-30f-the-prompts) refuses in its own sentence. A job of a
+game that plays calibrates nothing and is asked nothing, whatever the
+variables say.
+
+**A view framed again.** Since [unit 30g](#unit-30g-the-view-edit) the
+start-up sees a game with a pending view edit calibrate: the launch frames
+the saved alignment again, by a request the game saves or one the line
+stages. That unit opens such a launch into the sink that discards. With the
+job's flag no launch has played one, and the job "frames no saved alignment
+again", whichever graph would frame it: asked behind a job that makes its
+alignment and before a job that calibrates in its own graph.
+
+**A kept frame of another precision.** Since [unit 30k](#unit-30k-eight-bits)
+the start-up asks every line the stitch's precision, a job's too, right
+behind what it sees of the calibration: where the game's rink mask is of a
+selected time and keeps its frame at another precision than the launch
+stitches at, the configurator makes the mask again, in passes of their own,
+and the start-up sees a launch that makes its mask from there on. A job of
+such a game is a game that plays by its saved state, and its mask would be
+made in passes, as the mask of a game that is short of it is. No launch with
+the job's flag has played one, so it stays refused by the job's name, in a
+sentence of its own ("... (WHY): a job makes no rink mask again for a frame
+the game keeps at another precision than the launch stitches at"): the
+start-up keeps what it saw of the game's state before the precision's
+question, and tells the two by it. A game that is short of its mask is opened
+whatever frame it keeps, because its pass replaces the frame.
+
+**The stitcher's own switch.** The start-up takes a rink mask to be made by
+the game's state and the mask's time. The application also asks the
+stitcher's own switch of the mask,
+`pipeline.hmstitcher.private-properties.calibrate-field-mask`, of whichever
+layer names it: the configurator reads it where it decides whether a mask is
+owed (`StitcherCalibratesFieldMask` in `StitcherOnePassConfig.h`), and with
+it off the application makes no pass and no mask, so Program's graph would
+play a game that is short of one. The job's question reads the switch with
+that function, of the launch's resolved pipeline, and refuses a job the
+start-up sees make its mask while the switch is off, by the job's name: "...
+(WHY): the launch's settings switch the stitcher's own rink mask off
+(pipeline.hmstitcher.private-properties.calibrate-field-mask), so the
+application would make none and the job would play without one". That is
+Program's job of a game short of its mask, and Program's job that turns. It
+is asked behind the other refusals, and of Program's line alone: on the
+panorama's stage the application writes the switch itself, by the line's own
+word for the mask (`StitchingCalibrationMode.h`), so no layer decides there,
+and the stitched-only job makes no mask either way. The reader takes a whole
+number, a YAML boolean, and a text, which is on as `1`, `true` or `TRUE` and
+off as any other; no value and a value that is no scalar are the default, on.
+The key's other spelling, `calibrate_field_mask`, is not the configurator's
+switch, and the application shapes a pass without it. By the line's own word
+the key is outside the closed table, with the flag as without it. The same
+line without the flag is as it was: the start-up sees passes there and the
+application makes none, which is told with [unit
+30b](#unit-30b-outputs-on-a-graph-a-calibration-retires).
+
+**The closed table.** A launch the start-up sees calibrate or turn names only
+the keys of `kOpenCalibrationSettings`. Three lines are added, each a setting
+the exported job's line names. `pipeline.hmaudio.enable` is the switch of the
+recorded sound, which the exporter writes itself for a game that saves no
+recipe and a saved recipe names; its value is read as 0 or 1 where the
+launch's own options or overlay name it, the two numbers the application's
+parser of the audio's section and the launcher's resolver read alike. A lower
+layer's value of that key is asked nothing: the application's parser says and
+passes over what is no whole number there and ends no launch for it, so a
+launch that calibrates over a game's or an account's boolean goes on, as it
+did before the key was a line of the table. The key stands in the window's
+table too ([unit 30i](#unit-30i-the-desktops-line-that-calibrates)), as that
+table's one constant, `1`: on a line without the job's flag both tables are
+asked, and the line's own word is held to `1`, which is what every launch
+without the flag has played; on a job's line the constant is not asked, and a
+job that makes its mask with the sound switched off goes on.
+`pipeline.sink5.interpolation-method` and `pipeline.sink5.bitrate` are the
+stitched archive's filter and bitrate, which a job's recipe names for the
+launcher's sake. The application's parser reads no key of a sink that is
+switched off, and reads these two of the stitched archive's once the game is
+written: it ends for a filter that is no filter's name and for a bitrate that
+is no int, and the sinks' side refuses a bitrate a layer names that is not
+above nought. So where the stitched archive is among the line's sinks each
+value is read before the claim as the application reads it, whichever layer
+names it (`CalibrationValueDoesNotRead`): the filter's name by the
+application's own function for it, and the bitrate as a whole number above
+nought that an int holds. Where that archive is not among them neither key is
+read by anybody, and neither is asked. In a pass the first of the three is
+nothing, since a pass has no audio branch, and the other two are of a sink
+that is switched off.
+
+**The window's table and a job.** Since [unit
+30i](#unit-30i-the-desktops-line-that-calibrates) a launch the start-up sees
+calibrate has a second table, the settings the desktop's main window writes
+on every line that are no calibration's. Of a job that calibrates and is
+opened the names' question asks the closed table alone
+(`CalibrationNamesOutsideItsTable`, by `CalibratingLine::job`): the window's
+table opens no key for a job's line, because no launch with the job's flag
+has calibrated with one of them named, and the refusal names the one table.
+Of that table's other questions a job's line is asked every one but the
+constant (`WindowCalibrationNotOpened`): a playing setting that does not
+read, the memory profile, the three rules of the synchronization, the
+precision and the renderer, and the two settings the application's parsers
+refuse; each only refuses, some for a value a lower layer holds, and keeps a
+job from ending behind the claim with its game written. So the desktop's own
+exported job of a game short of its rink mask, or at a turn, is not opened:
+every recipe the main window saves names settings of the window's table, the
+synchronization method and the stitch's precision among them, and such a job
+is refused by the first of those keys ([below](#unit-31j-not-done)). A job of
+a game that plays names them as its line does (`desktop_recipe`).
+
+<a id="unit-31j-turn"></a>
+**A job that turns.** A job at a rotation that is not the one the game's
+saved output is of is its line's launch that turns ([unit
+30c](#unit-30c-a-turned-output)): the application's configurator drops the
+game's saved rink mask, stitched still and scoreboard corners once the game
+is claimed. `JobNotPlayedYet` refuses no turn. The stitched-only job plays
+the turned panorama into its archive and makes no mask: it leaves the game
+without the three, as the panorama's line does. Program's job makes the
+turned output's mask, in passes where it is of a selected time, and plays;
+where that mask is of the first frame it would be made in the graph the job
+asks for, and the job is refused as a job whose mask is made in that graph
+is. Its corners are retired with the output they were chosen on, the four
+zeros that switch a board off among them, so a board the settings draw is
+asked for at Program's first picture, by the environment the job runs in
+([above](#unit-31j-corners)); where a page would open there, behind the
+mask's passes and under an archive, the launch is refused in the scoreboard's
+own sentence ([unit 30d](#unit-30d-the-scoreboards-selection)), with the flag
+as without it. So a job that turns is run detached, with prompts disabled, or
+with its board hidden by its recipe.
+
 **The fault model.** By the one application on AMD, the exported job of a
 game whose scoreboard's corners nobody has chosen does at its first picture
 what the AMD launcher's managed run of the same line without the flag does in
@@ -47508,19 +47744,60 @@ settings is the same: nothing of a detached run, the four zeros with prompts
 disabled, the saved corners behind a page. With a reading layout in use and
 nobody to ask, the launch is refused before the game is claimed.
 
-**The cases.** Three more cases of `AmdJobCases.py`, nineteen in all, on a
-private copy of the game whose corners' key is null. Both programs are run in
-the same environment, the control and the job each on a game without corners:
-between the two the case takes out what the control's run saved. The selector
-proposes corners from a model before it opens its page; the cases name a
-model that is not there, so that none is fetched or read and the page's draft
-is empty.
+A job of a game that is short of its rink mask alone makes the mask first, in
+passes of their own: the mask the AMD launcher's managed run of the same line
+makes, to the byte where the launch stitches at ten bits as the launcher
+does, under the owner the calibration had and with the maps as they were; and
+it publishes the same archive. A job that turns leaves the game's saved
+output as its line leaves it, Program's job with the turned output's name,
+the one the launcher's run gives it, its mask and no corners, and the
+stitched-only job without the rink mask, the stitched still and the corners,
+and publishes the archive of the launcher's managed run at the same rotation.
+A job that would calibrate under a prompt's variable, make its alignment,
+frame it again, calibrate in the graph it asks for, make its mask again for a
+kept frame of another precision, or owe a mask the stitcher's own switch
+would not make is refused before the game is claimed.
+
+**The cases.** Six more cases of `AmdJobCases.py`, twenty-two in all. The
+three `corners_` cases play a private copy of the game whose corners' key is
+null. Both programs are run in the same environment, the control and the job
+each on a game without corners: between the two the case takes out what the
+control's run saved. The selector proposes corners from a model before it
+opens its page; the cases name a model that is not there, so that none is
+fetched or read and the page's draft is empty. Each run's cropper says what
+it read back of the corners, and the cases hold its line: once that it loaded
+them, behind a page; once that the overlay is disabled, with prompts
+disabled; nothing, detached. The other three play a game whose saved state
+the case changes first, or a recipe that turns; between the control and the
+job the case puts the game back as the control found it.
 
 | Case | The job |
 | --- | --- |
-| `corners_detached` | Run detached: no page is announced, the corners' key stays null, and the 4K copy is the launcher's control's |
-| `corners_unasked` | Run with prompts disabled: no page is announced, the four zeros are saved by each run, and the 4K copy is the launcher's control's |
-| `corners_page` | Run with neither variable, as the script runs by itself. The case stands beside each run as its operator: it follows the run's log, where the finalizer keeps what the program prints, reads the page's address there, looks at the draft and saves four corners over HTTP, as [unit 30d](#unit-30d-the-scoreboards-selection)'s cases answer a page. Each run announces one page, the corners are saved into the game, and the 4K copy is the launcher's control's |
+| `corners_detached` | Run detached: no page is announced, the corners' key stays null, the cropper says nothing of the corners, and the 4K copy is the launcher's control's |
+| `corners_unasked` | Run with prompts disabled: no page is announced, the four zeros are saved by each run, whose cropper says once that the overlay is disabled by the reload of the settings, and the 4K copy is the launcher's control's |
+| `corners_page` | Run with neither variable, as the script runs by itself. The case stands beside each run as its operator: it follows the run's log, where the finalizer keeps what the program prints, reads the page's address there, looks at the draft and saves four corners over HTTP, as [unit 30d](#unit-30d-the-scoreboards-selection)'s cases answer a page. Each run announces one page, the corners are saved into the game, the cropper says once that it loaded them by the reload of the settings, and the 4K copy is the launcher's control's |
+| `mask_passes` | A game short of its rink mask alone, as a desktop that marked it leaves it: the saved calibration pending from the mask's stage with its files marked as removed, and the mask's file gone. Each run says the mask's stage and no other, complete once; the game then has its mask and a complete calibration under the owner it had, and its maps are as they were. Between the control and the job the case takes the mask out again. The 4K copy is the launcher's control's |
+| `turned_program` | Program's job at a rotation of 1.5 degrees, its board hidden by the recipe. Each run says the mask's stage and no other, complete once; the game's settings then name another stitched output, the same by both programs, and hold no corners, and its maps are as they were. Between the control and the job the case puts the game's saved output back. The 4K copy is the launcher's control's |
+| `turned_stitched` | The stitched-only job at that rotation. It says no stage of a calibration and leaves the game without its rink mask, its stitched still and its corners. Its archive is the stitched archive of the launcher's managed run of Program's line at the same rotation, on the game as it was |
+
+**A run's log to its end.** `hstream-finalize` removes a run's working
+directory, with the log of what its program printed, when it has published. A
+case reads that log while the run plays and once more at its end, and a
+reading by the log's name finds nothing there by then: what the program
+printed behind the case's last reading would be lost, and a case that reads a
+log's end, as `board_read` reads the reading records and the launcher's words
+for the timeline, would refuse a sound run where its own turns come late, on
+a host beside other work. So a case gives the log a second name in its own
+directory from the moment the finalizer names it, and reads it by that name
+to the run's end (`run` in `AmdJobCases.py`). A descriptor kept open would
+hold a removed log too, on a local disk; on a network file system a file that
+is removed while it is open keeps a name in its directory, and the finalizer
+could not retire its cleanup there, so it is a name and no descriptor. Where
+the file system gives no second name the log is read by its own, and the old
+limit stands. The stand-in's finalizer has a mode for it, `log_ends_late`: it
+gives the log what its program printed from its last pair's record on only
+when the working directory is gone, the order a run's end can take under any
+finalizer, made certain.
 
 A run that reads a board with nobody to ask is no case: the launcher's run of
 it ends at its first picture and the application's is refused before the
@@ -47543,17 +47820,93 @@ prompts disabled that save nothing or open a page, a draft that is not empty,
 other corners than the operator saved, a second page, a run that asks nobody,
 an archive without the board, each by either program.
 
+For a job that calibrates or turns, `TheExportedJob` holds: a job of the game
+without its rink mask opened, by the exporter's own line, by the line with no
+option, into the four archives and with the recorded sound switched off,
+where the same line without the flag is refused by the window's constant; a
+job whose line names the tone, or the window's settings as the desktop writes
+them, refused by the key with the one table's name, and the same lines
+without the flag opened; a job over an engine's path that does not resolve in
+its game's settings refused in the parser's words, as its line is; the same
+job of a game whose board's corners nobody has chosen refused for its page
+behind the mask's passes, into archives alone, in the sentence of the same
+line without the flag, and opened where it runs detached; the sound's switch
+at a value that is neither 0 nor 1, and another key of the sound's section,
+refused as the closed table refuses them; a job under each of the three
+prompts' variables refused by the job's name, where its mask would be made in
+passes and where its line forces a calibration, and under the three together,
+with the same job of a game that plays opened and a variable at another value
+than 1 asking nothing; a job whose mask is of the first frame refused by the
+job's name from the recording's beginning, where the application would keep
+the graph, as from later, and whether the game's settings pace playback or
+not; a job that makes its alignment, and a job over a kept frame of another
+precision, each refused by the job's name in its sentence; a job of the game
+without its rink mask whose own settings, or the account's, switch the
+stitcher's mask off refused by the job's name, under each form the
+configurator's reader takes for off, into the four archives, into the
+stitched archive alone on Program's line and at a turn, with the same job
+opened under each form of on and under the key's other spelling, the job of a
+game that plays opened with the switch off, the stitched-only job opened
+either way, the line's own word for the key refused, and the same line
+without the flag opened as before; a job of a game whose view would be framed
+again, by a request its line stages, on both of a job's lines, and by a saved
+one, refused by the job's name among unit 30g's rows (`TheViewFramedAgain`);
+a job that turns opened, Program's with nobody to ask or with its board
+hidden, and the stitched-only job, with its archive's filter and bitrate
+named too; a filter that is none and a bitrate that is a text, nought,
+negative or past an int on the stitched-only job that turns, each refused
+with the game as it was, and a bitrate at nought on a line without the
+stitched archive opened; Program's job that turns with a board to ask for
+refused in the scoreboard's sentence of a page behind a turn, as the same
+line without the flag is; a job that turns with a mask of the first frame
+refused by the job's name; and a job that turns and names another key of its
+archive's sink refused in the turn's own sentence.
+`amd_calibration_launch_test` holds the table's three lines, each key with
+its rows; the switch, the filter and the bitrate with the values that do not
+read, by the line's own word; an account's sound switch as a boolean, a text,
+a number, a map and a list, each asked nothing, and an account's filter and
+bitrate read where the stitched archive is among the line's sinks and not
+where it is not; and the pass of a line into archives with the recorded sound
+on, whose every sink but the one that discards and every section of the sound
+is off. `amd_job_launch_test` holds the sentences of `JobNotPlayedYet` and
+their order, and the application's statements a pass stands on.
+`one_application_launch_test` holds the built program to the refusals: a job
+under each prompt's variable, a job that calibrates and names a key outside
+the table, a job whose mask would be made in the graph it asks for, a job
+whose settings switch the stitcher's mask off, a forced job on either line, a
+job that turns to a page, and a job that turns with a key outside the table,
+with a bitrate at nought or with a filter that is none. `amd_job_case_test`
+plays the three cases against the stand-in, which makes a mask in a pass and
+turns a saved output, and against the stand-in doing one thing wrong: a job
+that makes no mask, that solves as well, that says the mask's stage complete
+twice or started again behind its completion, that says the stage and writes
+no mask, that leaves the calibration pending, that saves another owner, that
+replaces the maps or, with the mask, the seam, that has a pass's pictures in
+its archive, and a program that refuses the job of a game without its mask; a
+job that does not turn, a turn that keeps the mask, the corners or the
+output's name, on either of a job's lines, a stitched-only job that turns and
+says a stage of a calibration or replaces the seam, an archive that is not
+turned, and a program that names another output than the other at one
+rotation; a mask that is not the control's; and a cropper that says nothing
+of the corners it read back. It plays `board_read` under a finalizer that
+gives the log its end late, by the three roles, and each is accepted.
+
 | Function | What it does or refuses | Its test |
 | --- | --- | --- |
 | `JobsScoreboardNotPlayed` (`JobLaunch.*`) | The scoreboard's own camera, by the job's name; nothing of a job's corners | `amd_playing_sides_test` (`TheExportedJob`); `one_application_launch_test` |
 | `ScoreboardLaunchNotOpened`, `AsksAtTheFirstPicture` (`ScoreboardLaunch.*`, unit 30d's, unchanged) | What a job's launch without corners does at its first picture, as of the line without the flag | `amd_playing_sides_test` (`TheExportedJob`); `one_application_launch_test`; the three cases |
+| `JobNotPlayedYet` with `JobsCalibration` (`JobLaunch.*`) | By the job's name, each in its sentence and leaning on no other question of the start-up: a job that calibrates while a prompt's variable asks for its prompt; one that makes its alignment; one that frames a saved alignment again; one that calibrates in the graph it asks for, kept or made again; one whose mask would be made again for a kept frame of another precision; and Program's job whose mask the stitcher's own switch would not make, read with the configurator's own function of the launch's resolved pipeline. Nothing of the mask of a game that is short of it, made in passes with no prompt asked and the switch on, and nothing of a turn | `amd_job_launch_test`; `amd_playing_sides_test` (`TheExportedJob`, and the job's rows among unit 30d's, unit 30g's and unit 30k's); `one_application_launch_test`; the cases `mask_passes`, `turned_program`, `turned_stitched` and `prompts` |
+| `kOpenCalibrationSettings`, `CalibrationValueDoesNotRead` (`CalibrationLaunch.*`) | Three lines of the closed table, each value read before the claim: the switch of the recorded sound as 0 or 1, and, where the stitched archive is among the line's sinks, its filter as a name the application's own function knows and its bitrate as a whole number above nought that an int holds | `amd_calibration_launch_test` (the table's twenty-eight keys, each key's rows, the values that do not read); `amd_playing_sides_test`; `one_application_launch_test` |
+| `kJobPassStatements` (`JobLaunch.h`) | The application's three statements a job's mask in passes stands on | `amd_job_launch_test`: each stands once in `PipelineApp.cpp`, and the three in their order |
+| `run` (`AmdJobCases.py`) | A run's log under a second name in the case's own directory, from the moment the finalizer names it, read by that name to the run's end | `amd_job_case_test`: `board_read` under a finalizer that gives the log its end late, by the three roles |
 
 <a id="unit-31j-measure"></a>
-**Measure.** At `66619007d`, on master `7e48ddfb3`. The unit's commits:
-`6d5000ca1`, the start-up's question and its rows; `66619007d`, the three
-cases, their stand-in and the twin's rows; `52cfddc10`, after the measure,
-the stand-in asking a detached run first where both variables are set, and
-comments; and the documents.
+**Measure.** The first part, at `66619007d`, on master `7e48ddfb3`; the
+second part's measure follows it ([below](#unit-31j-second-measure)). The
+first part's commits: `6d5000ca1`, the start-up's question and its rows;
+`66619007d`, the three cases, their stand-in and the twin's rows;
+`52cfddc10`, after the measure, the stand-in asking a detached run first
+where both variables are set, and comments; and the documents.
 
 *Without a device*, under ROCm on `rocky`, each test by hand in a container
 that reaches no GPU. The package builds whole. Of its 111 test rules that are
@@ -47645,7 +47998,8 @@ its cameras are HEVC Main 10, its rink mask keeps a ten-bit frame
 the baseline's limits of a kept frame (2,147,483,648 and 2,214,592,512), and
 the cases' lines name no precision. So no case was played on the merged tree:
 the three were played at `66619007d`, before that question stood in the
-start-up.
+start-up, and again with it in the second part
+([below](#unit-31j-second-measure)).
 
 On that merged tree, without a device, under ROCm on `ripper`, each test by
 hand in a container that reaches no GPU. The package builds whole. Of its 114
@@ -47670,6 +48024,261 @@ merged tree's files, 946 checks and none failed, and `amd_job_case_test` on
 its three files as the merged tree has them, by hash: 207 cases, every
 expectation holds.
 
+<a id="unit-31j-second-measure"></a>
+*The second part.* What needs no device was run at `5c389e752`. The cases
+were played at `36d6746b5`, on the first part as master `2c2be916c` holds it,
+and by the one application again at `5c389e752`. Between the two commits:
+`2f3028212`, the merge of master `2c2be916c`, which changes no file;
+`8ba7c2090`, comments alone, in the start-up and in two tests; `ed012cbd6`,
+the merge of master `55f791c14` with [unit
+29d](#unit-29d-the-reader-lent-across-a-seek-and-a-restart), where git joined
+`amd_playing_sides_test`; and `5c389e752`, the merge of master `a3d616012`
+with [unit 26d](#unit-26d-the-archives-sinks-wait-for-no-picture). No file
+met by hand in either. Its commits: `3f673a6bb`, a job's rink mask in passes,
+with the closed table's first line, the job's pace, their rows and the case
+`mask_passes`; `95a671bcb`, the stand-in's mask and the twin's rows, without
+which the twin does not pass at the commit before it; `3aa91e4b7`, a job that
+turns, with the closed table's two other lines and the two turned cases; five
+commits that mend rows and cases after them; `b5495fdfe`, the merge of master
+`a6564cb58`, where the job over a kept frame of another precision has its
+sentence; and `36d6746b5`, the merge of the first part's head, by hand in the
+cases' texts.
+
+*Without a device*, under ROCm on `rocky`, as above, at `5c389e752`. The
+package builds whole. Of its 115 test rules that are neither manual nor
+NVIDIA's, 61 name a source the part changes, the 60 and unit 29d's
+`amd_lent_reader_test`, and every one passes. Among them
+`amd_playing_sides_test`, 6,787 checks; `amd_calibration_launch_test`, 4,645;
+`amd_job_launch_test`, 197; `amd_sides_test`, 384, and
+`amd_sides_capture_test`, 385; `amd_window_line_statements_test`, 946;
+`one_application_launch_test`, 920 launches of the built program and no
+failed expectation; and `amd_job_case_test`, 261 cases: 66 plays, each of the
+twenty-two cases by the three roles, and 195 faults, each refused by its case
+for the reason named. The other 54 rules were not run. The set passed before
+each of the two merges too: 60 rules at `8ba7c2090`, 61 at `ed012cbd6`.
+
+*For NVIDIA.* No build file changes. The two portable tests that read a file
+of the part's, by the build tool in a CUDA build on `monster` at `5c389e752`:
+`amd_job_case_test` passed, 261 cases, and `amd_window_line_statements_test`
+passed, 946 checks. On the Jetson, each by `python3`, contained and without a
+display, on the files as that commit has them, by hash: 261 cases, every
+expectation holds, and 946 checks, none failed.
+
+*The launcher's ten files*, built under ROCm on `rocky` at master `a3d616012`
+and at `5c389e752` in one output root and copied after each build: ten files,
+the same bytes by SHA-256 at both, and at neither had the build tool anything
+of the two programs to make again. They are the same ten at the two masters
+before it and at the part's commits there.
+
+*The cases, on the Radeon RX 9060 XT* (`ripper`), as above, at `36d6746b5`:
+
+| Rule | Cases | Launches | Holds |
+| --- | ---: | ---: | ---: |
+| `amd_job_one_test`: `mask_passes` | 1 | 2 | 1 |
+| `amd_job_one_test`: `turned_program` | 1 | 2 | 1 |
+| `amd_job_one_test`: `turned_stitched` | 1 | 2 | 1 |
+| `amd_job_lifecycle_test`: `mask_passes`, `turned_program`, `turned_stitched` | 3 | 6 | 1 |
+| `amd_job_one_test`: `corners_detached`, `corners_unasked` | 2 | 4 | 1 |
+| `amd_job_one_test`: `corners_page` | 1 | 2 | 1 |
+| `amd_job_lifecycle_test`: `corners_detached`, `corners_unasked`, `corners_page` | 3 | 6 | 1 |
+
+Every case passed, in seven holds and 24 launches. By the one application,
+the launcher beside it, six comparisons of a job's archive with the
+launcher's, each of 60 pictures. Each says `equal`, with every picture
+decoding to the same picture and the encoded pictures and the encoded sound
+the same bytes.
+
+| Case | Each of the two runs | The archive |
+| --- | --- | --- |
+| `mask_passes` | Says the mask's stage and no other, complete once, and leaves the game with its mask and a complete calibration under the owner it had, its maps as they were. The mask the job made is the launcher's control's, the same bytes | The 4K copy, 2,369,779 bytes |
+| `turned_program` | Says the mask's stage and no other, complete once; the game's settings then name the turned output, the same after each run, and no corners; its maps are as they were | The 4K copy, 2,109,707 bytes |
+| `turned_stitched` | The job says no stage of a calibration and leaves the game without its rink mask, its stitched still and its corners | The stitched archive, 4,226,939 bytes, against the stitched archive of the launcher's managed run of Program's line |
+| `corners_detached` | Announces no page, leaves the corners' key null, and its cropper says nothing of the corners | The 4K copy, 2,372,258 bytes |
+| `corners_unasked` | Announces no page and saves the four zeros; its cropper says once that the overlay is disabled by the reload of the settings | The 4K copy, 2,372,258 bytes |
+| `corners_page` | Announces one page, whose draft is empty; the case saves four corners there, the run saves them into the game, and its cropper says once that it loaded them by the reload of the settings | The 4K copy, 2,258,743 bytes |
+
+The sizes are the comparer's lines, and those of the three `corners_` cases
+are the ones the first part read. In `mask_passes` the launcher's control
+took 47.6 s and the job 56.0 s from start to end, the mask's passes among
+them; in `turned_program` 60.2 s and 45.8 s; the stitched-only job that turns
+took 14.0 s.
+
+By the launcher's role, in each of the six cases: its parser refuses the
+flag, and its control does what the line without the flag does and publishes.
+For the stitched-only job that turns its control is refused too, since its
+parser takes no archive on the panorama's line ([unit
+31g](#unit-31g-stitched-only)). The 16 launches that run a detector found the
+one compiled before. No launch printed a `MIOpen Error` line, no claim was
+left, and the game the rules copy from was the same 26 files by hash before
+and after every hold.
+
+*The cases again, behind units 29d and 26d.* The two units change what a
+job's launch runs behind the claim. Unit 29d lends a source's reader across a
+seek and across the restart inside one pass; none crosses from one pass to
+the next, because the release of what model preparation kept ends a reader
+that stands lent when a pass ends: a job's graph behind its mask's passes
+makes its own reader, as before, and a pass's reader ends in that release.
+Unit 26d makes an archive's own sink wait for no picture in any bin, which
+reaches every job: a job's pipeline plays before its first picture, and the
+application's main loop runs while a first picture's page is open. So the one
+application's five pieces were played once more, at `5c389e752`:
+
+| Rule | Cases | Launches | Holds |
+| --- | ---: | ---: | ---: |
+| `amd_job_one_test`: `mask_passes` | 1 | 2 | 1 |
+| `amd_job_one_test`: `turned_program` | 1 | 2 | 1 |
+| `amd_job_one_test`: `turned_stitched` | 1 | 2 | 1 |
+| `amd_job_one_test`: `corners_detached`, `corners_unasked` | 2 | 4 | 1 |
+| `amd_job_one_test`: `corners_page` | 1 | 2 | 1 |
+
+Every case passed, in five holds and 12 launches, and each answers as at
+`36d6746b5`. The six comparisons say `equal`, with the encoded pictures and
+the encoded sound the same bytes, and each archive has the size it had there:
+2,369,779, 2,109,707, 4,226,939, 2,372,258, 2,372,258 and 2,258,743 bytes.
+The mask the job made in `mask_passes` is the launcher's control's, and the
+same bytes as the mask made there. In `corners_page` each run announces one
+page, and its cropper says once that it loaded the corners. In `mask_passes`
+the launcher's control took 67.7 s and the job 56.4 s; in `turned_program`
+67.2 s and 58.1 s; the stitched-only job that turns took 19.9 s; in
+`corners_page` the control took 44.9 s and the job 33.6 s, the operator's
+answer among them. The 11 launches that run a detector found the one compiled
+before. No launch printed a `MIOpen Error` line, no claim was left, and the
+game the rules copy from was the same 26 files by hash before and after every
+hold.
+
+The launcher's role was not played again: its ten files are the same bytes at
+every master the part held.
+
+*Behind that measure.* The part's head above is `4959778e0`. Behind it stand
+the merges of six masters, each by hand in `AGENTS.md`'s long paragraph and
+the last two also in `OneApplicationLaunchTest.py`: `67dcb40e9` with
+`b242fe90c` ([unit 30g](#unit-30g-the-view-edit)), `1061b0ba9` with
+`5f26ebbc2` ([unit T1](#unit-t1-the-tests-mend)), `4da72e9d9` with
+`1233d29a2` ([unit 30d](#unit-30d-the-scoreboards-selection)'s second
+change), `348fb483e` with `16f130d11` ([unit
+30j](#unit-30j-the-recordings-length-as-far-as-it-decides)) `47378562c` with
+`1cc4aa0e0` ([unit 31h](#unit-31h-the-lines-remaining-forms)) and `e335dc8ff`
+with `96958cf93` ([unit 30i](#unit-30i-the-desktops-line-that-calibrates)),
+which is measured apart ([below](#unit-31j-merge-30i)); and the part's own
+commits between them: `dbea3e617` and `29dc61e9d`, the job's own refusals of
+a view framed again, of a prompt and of a calibration in the job's own graph;
+`a200fa365` and `6a3817d0f`, the readers of the stitched archive's filter and
+bitrate and how far each of the three keys is read, with the row of a pass's
+sinks and sound; `266453e49`, the stitcher's own switch; `052617a68`, a run's
+log under a second name, the turned case's two checks and the twin's rows for
+what the three cases hold; `b729df7cb`, one line of `mask_passes`; and
+`634a01ea7` and `b008e0a55`, rows. What each master changes of a job: unit
+30g makes a game with a pending view edit one the start-up sees calibrate;
+unit T1 starts a job's run through the launch that ends with its test; unit
+30d's second change words the page behind a turn, and refuses the page behind
+a mask's passes into archives alone, which a job's line is; unit 30j reads a
+recording's chapters as far as the frames' place needs them and asks nothing
+new of a job; unit 31h refuses a line's remaining forms by name ahead of the
+job's line, and its rows of a forced job say the job's sentence as this part
+has it.
+
+*Without a device*, under ROCm on `rocky`, as above, at `6a3817d0f`. The
+package builds whole. Of its 124 test rules that are neither manual nor
+NVIDIA's, 67 name a source the part changes, and every one passes. Among them
+`amd_playing_sides_test`, 7,940 checks; `amd_calibration_launch_test`, 5,175;
+`amd_job_launch_test`, 220; `amd_sides_test`, 385, and
+`amd_sides_capture_test`, 386; `amd_window_line_statements_test`, 946;
+`one_application_launch_test`, 954 launches of the built program and no
+failed expectation; `amd_launch_sessions_test`; and `amd_job_case_test`, 285
+cases: 66 plays, each of the twenty-two cases by the three roles, 216 faults,
+each refused by its case for the reason named, and three plays of
+`board_read` under a finalizer that gives the log its end late. The other 57
+rules were not run. The set passed at the merge of unit 31h's master too,
+`47378562c`, but for four rows of that unit's, which say the job's sentence
+for a forced job and were corrected in the commit after it.
+
+*For NVIDIA.* No build file changes. The three portable tests that read a
+file of the part's, by the build tool in a CUDA build on `monster` at
+`6a3817d0f`: `amd_job_case_test` passed, 285 cases in 119 seconds;
+`amd_window_line_statements_test` passed, 946 checks; and
+`amd_launch_sessions_test` passed. On the Jetson, each by `python3`,
+contained and without a display, on the files as that commit has them, by
+hash: 285 cases in 201 seconds, every expectation holds; 946 checks, none
+failed; and the sessions' test, 82 files read and no failed expectation.
+
+*The launcher's ten files*, built under ROCm on `rocky` at master `1cc4aa0e0`
+and at `6a3817d0f` in one output root and copied after each build: ten files,
+the same bytes by SHA-256 at both, and at neither had the build tool anything
+of the two programs to make again.
+
+*On the Radeon RX 9060 XT* (`ripper`), as above, at `6a3817d0f`, two rules by
+the one application's role with the launcher beside it, one case each:
+`prompts` passed, in one launch: the application refuses the job with status
+78 before the game is claimed, in the sentence of a job with no operator to
+answer a calibration's prompt, which names the review's variable.
+`turned_program` passed, in two launches: each run says the mask's stage and
+no other, complete once, and leaves the game without corners; the launcher's
+control and the job name the same turned output; the comparison says `equal`,
+with 60 pictures that decode to the same picture, 2,109,707 bytes in each
+archive and the encoded pictures and the encoded sound the same bytes, as at
+the two commits before; the control took 63.9 s and the job 43.7 s. Each
+run's log was read by its second name under `hstream-finalize`, to the run's
+last record, and the finalizer removed the run's working files with that name
+standing. The two launches that run a detector found the one compiled before.
+No launch printed a `MIOpen Error` line, no claim was left, and the game the
+rules copy from was the same 26 files by hash before and after each hold.
+
+*Single edits of the cases.* Eleven, each one check of `AmdJobCases.py` taken
+out, and the twin run on each by `python3` on `monster`, contained, with the
+files of `b729df7cb`; the same files unedited give 285 cases and every
+expectation. Each makes the twin fail by the rows that name the fault, and by
+no other: `mask_passes` without the check of the mask's file, two rows, and
+without the second half of "complete once, at its end", two; `turned_program`
+without the check of the mask's file, two; without the check that its
+settings name another output, two; without that second half, two; without the
+check of the corners, two; without the check that its runs name one output,
+two; `turned_stitched` without the check that it says no stage, one, and
+without the check of the output's name, one; a close that allows a case that
+made a mask or turned every change of the game, five; and a case that reads a
+run's log by its own name alone, the three plays under the late end.
+
+<a id="unit-31j-merge-30i"></a>
+*The merge of unit 30i's master*, `e335dc8ff`, with master `96958cf93`. That
+unit gives a launch the start-up sees calibrate a second table, the settings
+the desktop's main window writes on every line, and holds the sound's switch
+in it as a constant. What the merge makes of a job is
+[above](#unit-31j-mask): the names' question asks the closed table alone of a
+job's line, the constant is not asked of it, and what only refuses is. By
+hand: `AGENTS.md`'s long paragraph, the paragraph of the twins' times,
+`OneApplicationLaunchTest.py` and `amd_playing_sides_test`, where the two
+units' rows stand beside each other; and two lines of code in that unit's
+`WindowCalibration.*`, with the job's flag on the calibrating line. The two
+commits behind the merge, `bdab6a3f1` and `b27a09a01`, change two tests of
+unit 30i's, of the window's list and of the window's table: each held that no
+key is a line of both tables, and names the sound's switch as the one that
+is. At the merge itself those two tests failed, by two checks and by one, and
+the other 69 rules of the set passed. What follows was run at `b27a09a01`.
+Without a device, under ROCm on `ripper`, each test by hand in a container
+that reaches no GPU: the package builds whole. Of its 128 test rules that are
+neither manual nor NVIDIA's, 71 name a source the part changes, and every one
+passes. Among them `amd_playing_sides_test`, 8,100 checks;
+`amd_calibration_launch_test`, 5,245; `amd_job_launch_test`, 220;
+`amd_window_calibration_test`, 823; `amd_sides_test`, 385, and
+`amd_sides_capture_test`, 386; `amd_window_line_statements_test`, 955;
+`one_application_launch_test`, 960 launches of the built program and no
+failed expectation; and `amd_job_case_test`, 285 cases. The other 57 rules
+were not run. The target kinds, asked of the build tool there: 1,629 rules,
+of which a ROCm build has 1,268 and leaves out 361 as NVIDIA-only and none by
+a constraint of its own, and no problem. The six portable tests that read a
+file of the part's, by the build tool in a CUDA build on `monster`: the job's
+twin, 285 cases in 119 seconds; the statements' test, 955 checks; the
+sessions' test; and unit 30i's three, which read the two tables as text: the
+list's test, the records' test and its twin. Each passed. On the Jetson, each
+by `python3`, contained and without a display, on the files as that commit
+has them, by hash: the job's twin, 285 cases in 205 seconds, every
+expectation; 955 checks, none failed; the sessions' test, 90 files read; and
+unit 30i's three, each with status 0. The launcher's ten files, built under
+ROCm on `ripper` at master `96958cf93` and at `b27a09a01` in one output root:
+ten files, the same bytes by SHA-256 at both, and at neither had the build
+tool anything of the two programs to make again. No case was played on the
+Radeon behind the merge: what it changes of a job's launch is asked before
+the claim, and rows hold it.
+
 *The logs.* The tests without a device: `tests-rocky-rk1a.log` and
 `tests-rocky-rk1b.log`, and `tests-ripper-k1.log`. The CUDA build:
 `test-monster-cuda-k1.log`. The Jetson: `twin-stubby-k2.log`. The launcher's
@@ -47684,7 +48293,31 @@ the tests are in `tests-ripper-t1-u.log`, `tests-ripper-t1-r1.log` and
 launcher's files in `kp-ripper-t1.txt` with `shipped-ripper-rocm-t1-base.sha`
 and `shipped-ripper-rocm-t1-head.sha`, the CUDA build in
 `test-monster-cuda-a1.log`, and the Jetson's two runs in
-`statements-stubby-a1.log` and `twin-stubby-a1.log`.
+`statements-stubby-a1.log` and `twin-stubby-a1.log`. The second part:
+`rocky-set-rm7.txt` says each slice of the tests without a device in a line,
+and the tests are in `tests-rocky-rm7-u.log` and `tests-rocky-rm7-r.log`
+(`rocky-set-rm5.txt` and `rocky-set-rm6.txt`, with their logs, are the sets
+before each of the two merges); the CUDA build is in
+`test-monster-cuda-m12.log`, the Jetson's two runs in `twin-stubby-m8.log`
+and `statements-stubby-m10.log`, the launcher's files in `pair-rocky-m12.txt`
+with `shipped-rocky-rocm-m12-base.sha` and `shipped-rocky-rocm-m12-head.sha`,
+and the cases in `cards-m9.txt` and `rule-ripper-m9-N-PIECE.*` and, played
+again, in `cards-m12.txt` and `rule-ripper-m12-N-PIECE.*`, named as the first
+part's are. Behind that measure: `rocky-set-rm15.txt` with
+`tests-rocky-rm15-u.log` and `tests-rocky-rm15-r.log` (`rocky-set-rm14.txt`
+is the set at the merge of unit 31h's master); `test-monster-cuda-m16.log`;
+the Jetson's `twin-stubby-m16.log`, `statements-stubby-m16.log` and
+`sessions-stubby-m16.log`; `pair-rocky-m16.txt` with its two lists;
+`cards-m16.txt` and `rule-ripper-m16-N-PIECE.*`; and the single edits in
+`twin-edits-e2.txt`, a line each, with `twin-monster-e2-NAME.log`. The merge
+of unit 30i's master: `lanes-m19.txt` says each job in a line; the tests are
+in `tests-ripper-m19-u.log`, `tests-ripper-m19-r1.log` and
+`tests-ripper-m19-r2.log`, the kinds and the launcher's files in
+`kp-ripper-m19.txt` with its two lists, the CUDA build in
+`test-monster-cuda-m19.log`, and the Jetson's runs in `twin-stubby-m19.log`,
+`statements-stubby-m19.log`, `sessions-stubby-m19.log` and
+`window-stubby-m19.log`; `rocky-set-rm16.txt`, with its two logs, is the set
+at the merge itself.
 
 **What no check holds.**
 
@@ -47697,21 +48330,20 @@ and `shipped-ripper-rocm-t1-head.sha`, the CUDA build in
   holds the job's 4K copy to the launcher's control's, each run with its
   operator's corners saved into its game, and the twin holds a program that
   draws no board where the other draws one. That both drew it is read from
-  the kept logs alone: the archives' sizes above, and each run's line that it
-  loaded the scoreboard's corners. [Unit
-  30d](#unit-30d-the-scoreboards-selection)'s `select_first` reads a chosen
-  board from an archive's pictures, on the line without the flag.
+  the kept logs: the archives' sizes above. Each run's line that it loaded
+  the scoreboard's corners is the case's own check since the second part.
+  [Unit 30d](#unit-30d-the-scoreboards-selection)'s `select_first` reads a
+  chosen board from an archive's pictures, on the line without the flag.
 - A job into the four archives of a game without corners, with neither
   variable, is opened, by a row, and was played by no case. With the stitched
   archive on the line that archive opens at the first panorama, ahead of the
   cropper, and takes panoramas while Program's first picture stands at the
   page.
 - A stop at a job's page was not played. When this unit was checked, on a
-  card, the application read no command while a first picture's page was
-  open into archives alone, which [unit
-  30d](#unit-30d-the-scoreboards-selection) listed; what ended such a job
-  was a signal its finalizer hands on, and an interrupt there could end the
-  process with the game claimed. Since [unit
+  card, the application read no command while a first picture's page was open
+  into archives alone, which [unit 30d](#unit-30d-the-scoreboards-selection)
+  listed; what ended such a job was a signal its finalizer hands on, and an
+  interrupt there could end the process with the game claimed. Since [unit
   26d](#unit-26d-the-archives-sinks-wait-for-no-picture) the archives' sinks
   wait for no picture and the application's main loop runs at such a page:
   that unit's case `stop_first_archive` plays a Stop there, on a launch that
@@ -47731,32 +48363,118 @@ and `shipped-ripper-rocm-t1-head.sha`, the CUDA build in
 - No single edit of the unit's sources was made: the twin's rows, each a
   stand-in doing one thing wrong, hold the cases, and the rows of the two
   tests hold the start-up.
-- Sixteen of the nineteen cases were not played on the Radeon at this commit.
-  Their games have saved corners or the board off, so the start-up asks their
-  launches what it asked before; the twin plays all nineteen.
-- No case was played on the merged tree, where [unit
-  30k](#unit-30k-eight-bits)'s question of the precision stands in the
-  start-up. That it answers nothing of the three cases' launches is read from
-  the game's files and held by that unit's rows, not played (the merge,
-  above).
+- Sixteen of the first part's nineteen cases were not played on the Radeon at
+  `66619007d`. Their games have saved corners or the board off, so the
+  start-up asked their launches what it asked before; the twin played all
+  nineteen.
+- No case was played on the first part's merged tree, where [unit
+  30k](#unit-30k-eight-bits)'s question of the precision came into the
+  start-up: that it answers nothing of the three cases' launches was read
+  from the game's files and held by that unit's rows (the merge, above). The
+  second part played the three cases with that question in the start-up.
 - The other units' case sets and hardware tests were not run against this
   start-up, and the rules of the package's set that name no source the unit
   changes were not run: 51 at the unit's own head and 54 on the merged tree.
+- Of the twenty-two cases the second part played six on the Radeon: its own
+  three, and the three `corners_` cases, whose checks it extends. The other
+  sixteen are unit 31g's and were played at that unit's commits; one of them,
+  `prompts`, expects the job's own sentence for a prompt since this part and
+  was played again, by the one application's role. The twin plays all
+  twenty-two.
+- The launcher's role was played before units 29d and 26d, and not again: its
+  ten files are the same bytes at every master the part held. With unit 26d a
+  job's page was played with its operator answering within seconds of the
+  page's line; a Stop at a job's page was not played by a job (above). Behind
+  the commits that follow `5c389e752` two pieces were played, `prompts` and
+  `turned_program`. `mask_passes`, `turned_stitched` and the three `corners_`
+  cases were not played again: what those commits change of their launches is
+  asked before the claim, which rows hold, and the cases' reading of a run's
+  log, which the two pieces played under `hstream-finalize`.
+- No job that stays refused was played: one that calibrates under a prompt's
+  variable, one that makes its alignment, one that frames a saved alignment
+  again, one whose rink mask is made in the graph it asks for, one of a game
+  whose rink mask keeps its frame at another precision, and one whose mask
+  the stitcher's own switch would not make. The rows hold the refusals.
+- `mask_passes` plays a game marked as a desktop leaves it when only the mask
+  is owed, under the owner its calibration had. A game whose mask's file is
+  gone with nothing marked, and a game that never had a mask, were not played
+  by a job. Its game's cameras are of ten bits. A job of a game short of its
+  mask whose launch resolves to eight bits is opened too, and there the
+  application stitches at eight bits and the launcher at ten ([unit
+  30k](#unit-30k-eight-bits)): the two masks and archives are not each
+  other's, and no job's case plays it.
+- The turn was played at one angle, 1.5 degrees, of a game that is saved
+  unturned. A job that turns a game back, a second job at the angle its game
+  was turned to, and an angle that six digits do not hold, which the turn's
+  own question refuses, were not played by a job.
+- Program's job that turns was played with its board hidden by the recipe.
+  Run detached and with prompts disabled it is opened, by rows, and was not
+  played: the corners' cases play those two environments on a game that is
+  not turned.
+- That nothing of a pass is in a job's archive is held by the archive's
+  pictures being the launcher's control's, and by the count of pictures; no
+  check reads a pass's own sinks on the card. `amd_calibration_launch_test`
+  holds the pass's pipeline as the application's own function shapes it: of a
+  line into archives with the recorded sound on, every sink but the one that
+  discards is off, and every section of the sound.
+- The stitched archive's filter and bitrate are open in the closed table by
+  their keys of the structural file's fifth sink. A stitched archive under
+  another section's number, and a bitrate or a filter of another archive on a
+  line that calibrates or turns, stay outside the table.
+- What a job that turns leaves of the game for the next launch (a game
+  without its mask, its still and its corners after the stitched-only job; a
+  turned output's mask after Program's) was read from the game's files at the
+  case's end; no second launch of the turned game was played.
+- The second part's cases ran on the same one Radeon, and the other units'
+  case sets were not run against its start-up, as for the first part. Of its
+  sources the cases were edited, eleven times ([the
+  measure](#unit-31j-second-measure)); no single edit of the start-up's
+  sources was made, and the rows of the tests hold it.
+- A job of a game that only the configurator finds stale, by its files' times
+  or by a setting of the view that a lower layer names and the game does not
+  ([unit 25](#unit-25-detector-mask-tracker) has both causes), is a job of a
+  game that plays to the start-up, which asks it nothing of a calibration.
+  The configurator marks the game once it is claimed, removes its rink masks
+  and its stitched still, and calibrates it in the job's own launch, as it
+  does under the line without the flag. That is so since [unit
+  31g](#unit-31g-the-exported-job); no row sees it and no case plays it.
+- The stitcher's switch is read for a job, and for a job that the start-up
+  sees make its mask. The line without the flag is as it was: the start-up
+  sees passes there and the application makes none. A switch a layer sets
+  under a name the stitcher's own parser takes and the configurator's reader
+  does not is not read: the application makes the mask there, in passes
+  shaped without it.
+- A run's log has its second name where the file system gives one, and the
+  stand-in's finalizer makes the log's end late; `hstream-finalize` was not
+  made to. Where no second name can be made a case reads the log by its own
+  name and can lose its end, and no row plays that. A test that is killed
+  while a run plays leaves the second name in the case's directory, which
+  goes with the test's scratch.
 
-**Not done here.** The unit's two other jobs, each refused by the job's name
-([unit 31g](#unit-31g-the-exported-job) has the words) until a launch by both
-roles has played it:
+<a id="unit-31j-not-done"></a>
+**Not done here.** Five jobs of a game that would be calibrated first stay
+refused by the job's name until a launch by both roles has played each, and a
+sixth, the desktop's own exported job of such a game, by a key of its recipe.
+Each is a row at unit 32's gate:
 
-- A job of a game that would be calibrated first. Its line without the flag
-  goes on as a managed run that calibrates ([unit
-  30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)); no launch with
-  the flag has played one.
-- A job that turns the saved output ([unit 30c](#unit-30c-a-turned-output)).
-  A turn retires the saved corners with the output they were chosen on, so
-  with neither variable Program's job that turns asks at a page behind the
-  mask's passes, under an archive, which the start-up refuses by name on the
-  line without the flag too ([unit
-  30d](#unit-30d-the-scoreboards-selection)).
+| The job | What the same line without the flag does | Its row at unit 32's gate |
+| --- | --- | --- |
+| That calibrates, in whatever way, while a prompt's variable asks for its prompt | A managed run that is asked a prompt is refused by name ([unit 30f](#unit-30f-the-prompts)) | The exported script of a game whose calibration asks a prompt, exported with its prompts kept, publishes once its operator has answered, as the launcher's managed run of the same line does |
+| That makes its alignment: a game that is new, pending from its input or short of a file of its alignment, and a forced line | A managed run that calibrates goes on ([unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)) | The exported script of a game that is new or pending publishes what the launcher's managed run of the same line publishes |
+| That frames a saved alignment again: a game with a pending view edit, saved or staged by the job's line | Into the sink that discards the launch frames again and plays ([unit 30g](#unit-30g-the-view-edit)) | The exported script of a game with a pending view edit publishes what the launcher's managed run of the same line publishes |
+| Whose rink mask is made in the graph it asks for: a mask of the first frame, of the saved output or of one the job turns | The launch calibrates in the line's graph, which the application makes again or keeps, with its outputs on either ([unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps); until that unit an output on a kept graph was refused by name) | The exported script of a game whose mask is of the first frame publishes what the launcher's managed run of the same line publishes |
+| Whose rink mask would be made again because the game keeps its frame at another precision than the launch stitches at | The launch makes the mask again, in passes of their own, and plays ([unit 30k](#unit-30k-eight-bits)) | The exported script of a game whose kept frame is of another precision than its job stitches at publishes what the launcher's managed run of the same line publishes |
+| Whose recipe names a setting of the window's table, as every recipe the desktop's main window saves does (the synchronization method and the stitch's precision among them), of a game short of its rink mask or at a turn: refused by the first such key, with the closed table's name, and not by the job's | Where the line calibrates it goes on: the window's table is opened for it ([unit 30i](#unit-30i-the-desktops-line-that-calibrates)); a line that only turns the saved output names the closed table's keys alone, as the job does | With the later unit that holds the window's lines whole by both programs: the desktop's own exported job of a game short of its rink mask publishes what the launcher's managed run of the same line publishes, one play by each role |
+
+One more job stays refused and is no row of its own: Program's job whose rink
+mask the stitcher's own switch would not make ([above](#unit-31j-mask)). It
+is the job of a launch the start-up does not see for what it is, and it stays
+refused for as long as the start-up reads that switch for a job alone.
+
+And Program's job that turns with a board in use and neither variable: it
+asks at a page behind the mask's passes, under an archive, which the start-up
+refuses by name on the line without the flag too ([unit
+30d](#unit-30d-the-scoreboards-selection)); it is opened with that line.
 
 ### Unit T1: the tests' mend
 
@@ -47936,15 +48654,15 @@ there):
 By the table's rule the exported job's twin has `timeout = "long"` now, in a
 commit of its own behind the merge (`95d9a6db4`): with the cases of [unit
 31j](#unit-31j-the-jobs-that-are-not-played-yet)'s first part it takes 140
-seconds alone on the Jetson, where it took 98. It is the sixth rule that
-gets that time here. The window line's, the eight bits' and the scoreboard's
-twins had it from their own units, and the view edit's twin, at 63 seconds
-on the Jetson, keeps its rule's 300.
-The row of `amd_line_form_case_test` is [unit
+seconds alone on the Jetson, where it took 98. With the second part's three
+cases and its rows, 285 cases in all, it takes 205 seconds there and 119 on
+the CUDA host. It is the sixth rule that gets that time here. The window
+line's, the eight bits' and the scoreboard's twins had it from their own
+units, and the view edit's twin, at 63 seconds on the Jetson, keeps its
+rule's 300. The row of `amd_line_form_case_test` is [unit
 31h](#unit-31h-the-lines-remaining-forms)'s twin, read at `8e72fcb1c`, that
-unit's merge of master: at 22 seconds alone on the Jetson it keeps its
-rule's 300.
-The last three rows are the portable tests of [unit
+unit's merge of master: at 22 seconds alone on the Jetson it keeps its rule's
+300. The last three rows are the portable tests of [unit
 30i](#unit-30i-the-desktops-line-that-calibrates), read the same way at
 `bdb4a59a4`, the commit that unit's tests ran at behind its last merge of
 master: its twin has `timeout = "long"` from its own unit, and the list's
