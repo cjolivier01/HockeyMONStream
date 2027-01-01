@@ -2022,8 +2022,8 @@ void TheCases() {
   }
   {
     // A 13 leaves 23 s into the third stretch and A 21 comes on 2 s later, on the fly. Decoder P knows
-    // changes at stoppages better than changes in play: it keeps 13 on to the whistle and does not show 21
-    // in that stretch.
+    // changes at stoppages better than changes in play: it keeps 13 on for 26 of the 27 s that are left of
+    // the stretch, and shows 21 in the last of them alone.
     const Looked game("change_on_the_fly");
     const auto truth_13 = game.Truth('A', 13), truth_21 = game.Truth('A', 21);
     Expect(Looked::In(game.Shown('A', 13), truth_13) == Looked::Count(truth_13), "A 13 is shown while he is on");
