@@ -1080,9 +1080,14 @@ py_test(
     main = "testdata/solver_presence_cases.py",
 )
 
+# Decoder P held to its description, to the table of the program it was ported from and to that program's own
+# test. It takes 2 s optimised on x86-64 and 4 s on the Jetson, 20 s on x86-64 in the debug configuration and
+# 35 to 37 s on the Jetson without optimisation, which is what `make jetson` builds. That is more than half of
+# a small test's 60 s, so its limit is the next one, 300 s.
 cc_test(
     name = "solver_presence_test",
     size = "small",
+    timeout = "moderate",
     srcs = ["SolverPresenceTest.cpp"],
     args = ["$(location //configs:baseline.yaml)"],
     copts = SOLVER_COPTS,
