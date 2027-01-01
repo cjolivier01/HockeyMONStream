@@ -1688,6 +1688,14 @@ bool TheCalibrationKeepsItsGraph(
       .empty();
 }
 
+std::optional<std::string> ScaledWindowOnAKeptGraph(const ProgramLaunch& launch, bool scaled, bool kept) {
+  if (!scaled || !kept)
+    return std::nullopt;
+  return "the panorama's own window, scaled (--show-scaled), on a launch that calibrates in a graph the "
+         "application keeps: " +
+      launch.game.filename().string() + " would be calibrated in the launch's own graph, with the scaled window on it";
+}
+
 std::optional<std::string> CalibrationFrameOutsideRecording(
     const ProgramLaunch& launch,
     const CalibratingLine& line,

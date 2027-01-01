@@ -3429,6 +3429,24 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       row(keeps({undrawn}, paced(monitor)), "not kept", "the same at the source's pace");
       row(keeps({undrawn}, from(monitor, 1000000000)), "not kept", "the same from a second in");
     }
+    // The panorama's own window, scaled (unit 31h), is refused by name on a kept graph and on no other: the
+    // question takes the two answers and names the game.
+    {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", {undrawn}));
+      Expect(launch.ok(), "the launch of the scaled window's rows resolves");
+      if (launch.ok()) {
+        const auto scaled = [&](bool asks, bool kept) {
+          return amd::ScaledWindowOnAKeptGraph(*launch, asks, kept).value_or("nothing");
+        };
+        row(scaled(true, true),
+            "the panorama's own window, scaled (--show-scaled), on a launch that calibrates in a graph the "
+            "application keeps: game would be calibrated in the launch's own graph, with the scaled window on it",
+            "a scaled window on a kept graph");
+        row(scaled(true, false), "nothing", "a scaled window on a graph that is not kept");
+        row(scaled(false, true), "nothing", "a kept graph without the scaled window");
+        row(scaled(false, false), "nothing", "neither");
+      }
+    }
   }
   // A view edit (unit 30g). A saved request that does not read is refused by name, and a forced line plays
   // no request: the configurator cancels it, and the launch is a forced solve's. A calibration pending from

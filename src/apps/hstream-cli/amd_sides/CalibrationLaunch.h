@@ -263,7 +263,7 @@ struct CalibratingLine {
   // function of its own (configure_selected_frame_materialization_pipeline). It solves nothing. For this
   // line alone a game that saves a frame plan without its retained frames is opened where the start-up sees
   // the launch solve: retaining them is what the line is for, and the stitcher's own preconditions are asked
-  // before, with the plan's clock: the plan is a wrapped scan's (scan::MaterializationNotRun).
+  // before, with what the plan's clock asks of the launch (scan::MaterializationNotRun).
   bool materializes = false;
   // The line asks for the source's pace (`--render-realtime`).
   bool paced = false;
@@ -1039,10 +1039,11 @@ absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch);
 // reference and its pace). Any other graph that calibrates is made again once its calibration is complete.
 //
 // The outputs of a kept graph are that graph's own since unit 30m, and nothing is refused for them here: the
-// question unit 30b asked of them (OutputsOnAGraphTheCalibrationKeeps) is gone. Two things of a kept graph
+// question unit 30b asked of them (OutputsOnAGraphTheCalibrationKeeps) is gone. Three things of a kept graph
 // under an output are still refused by name, each by the question that owns it, because no launch has
 // played them: the scoreboard's page at such a graph's first picture, and the layout's variable on it
-// (ScoreboardLaunch.h, ScoreboardLine::kept_under_outputs). This says which graph they are asked of.
+// (ScoreboardLaunch.h, ScoreboardLine::kept_under_outputs), and the panorama's own window, scaled
+// (ScaledWindowOnAKeptGraph, below). This says which graph they are asked of.
 //
 // The three facts are read as the application reads them (PipelineApp.cpp):
 //   - the pace: the line's `--render-realtime`, or `playback.realtime` of the launch's settings where it
@@ -1064,6 +1065,17 @@ bool TheCalibrationKeepsItsGraph(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
     const SeenCalibration& seen);
+
+// The panorama's own window, scaled (`--show-scaled` with a ratio above nought on the panorama's line with
+// the render sink: unit 31h, LaunchForms.h), on a launch that calibrates in a graph the application keeps:
+// refused by name, in words of its own; nothing for any other launch. The window has the size the
+// configurator writes the render sink for the ratio, which the stitched monitor takes in place of the size a
+// preview is fitted to (ArchiveLaunch.h). Unit 31h's launches of it play a game that needs nothing made,
+// and unit 30m's launches of a kept graph's monitor name no ratio: no launch has shown the scaled window on
+// a graph that calibrates and goes on playing. On a graph the application makes again the window is the
+// second graph's, and the line goes on as unit 31h left it. `scaled` is whether the line asks for the
+// window; `kept` is what TheCalibrationKeepsItsGraph answers for the launch.
+std::optional<std::string> ScaledWindowOnAKeptGraph(const ProgramLaunch& launch, bool scaled, bool kept);
 
 // Why a launch the start-up sees calibrate is not opened for a frame its calibration is made from, as the
 // words of a refusal; nothing where the frames are in the recording, and nothing where that cannot be known

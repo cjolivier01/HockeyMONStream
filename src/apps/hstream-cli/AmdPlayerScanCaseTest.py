@@ -53,6 +53,11 @@ FAULTS = [
     ("another_mask_setting_by_the_application", "plain", (True,), "the two programs' reports differ"),
     ("another_mask_setting_by_the_application", "wrapped", (True,), "the two programs' reports differ"),
     ("freezes_the_optics", "plain", (True,), "a scan changed the game it read"),
+    # A turned output (unit 31h): the one application scans it, says the angle as the launch's settings
+    # resolve it, and refuses a scan that would turn the saved output.
+    ("refuses_a_turned_output", "turned", (True,), "the scan ends with status 0"),
+    ("says_the_stitchers_float", "turned", (True,), "the report says the rotation the launch's settings resolve"),
+    ("scans_another_rotation", "turned", (True,), "the status of a refused scan"),
 ]
 
 # A program that answers as the other role's does: the case that tells the two apart, and by what. The first
@@ -148,8 +153,8 @@ def main():
             for case in module.CASES:
                 accepted(case, application)
         # Every case of the list is played, and no other name is a case.
-        expect(sorted(module.CASES) == sorted(set(module.CASES)) and len(module.CASES) == 10,
-               "ten cases, each once: %s" % module.CASES)
+        expect(sorted(module.CASES) == sorted(set(module.CASES)) and len(module.CASES) == 11,
+               "eleven cases, each once: %s" % module.CASES)
         refused("a name that is no case's", "no_such_case", False, "no such case")
         # The one application's cases scan a baseline the launcher calibrated.
         refused("no launcher beside it", "plain", True, "give --launcher=LAUNCHER", launcher=False)
@@ -157,7 +162,7 @@ def main():
         for fault, case, roles, named in FAULTS:
             for application in roles:
                 refused("the fault " + fault, case, application, named, fault=fault)
-        expect(len({fault for fault, _, _, _ in FAULTS}) == 24, "twenty-four faults: %d" % len(
+        expect(len({fault for fault, _, _, _ in FAULTS}) == 27, "twenty-seven faults: %d" % len(
             {fault for fault, _, _, _ in FAULTS}))
         # The other role's answers.
         for held_to, plays_as, case, named in OTHER_ROLE:
