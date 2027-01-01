@@ -117,8 +117,7 @@
 //    the archives' sinks wait for no picture at a change of state, and behind a turn of the
 //    saved output (item 16) it is refused by name under an archive or a preview: no launch has played
 //    that page. None of that is opened for a job (item 17): a job has no preview, and one of a game that
-//    would be calibrated or turned first, or whose board has no corners, is refused by the job's name
-//    ahead of this question. The picture
+//    would be calibrated or turned first is refused by the job's name ahead of this question. The picture
 //    a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) is kept on a line
 //    the start-up sees play or calibrate, Program's or the panorama's, where the variable's value is an
 //    absolute path of a directory; any other value, and every launch that turns the saved output
