@@ -139,6 +139,22 @@ int main() {
   }
   matches.push_back({{0.0f, 0.0f}, {200.0f, 200.0f}, 0.1f});
 
+  const auto consensus = hm::stitching::PinholeFitInliers(matches, left.size(), right.size());
+  ok &= expect(
+      consensus.size() + 1 == matches.size() && consensus.front().left == matches.front().left &&
+          consensus.back().right == matches[matches.size() - 2].right,
+      "pinhole recovery must retain the original coordinates and order of a broad consensus");
+  ok &= expect(
+      hm::stitching::PinholeFitInliers(matches, {2000, 1000}, right.size()).empty() &&
+          hm::stitching::PinholeFitInliers(matches, left.size(), {2000, 1000}).empty(),
+      "a tiny patch on either camera cannot constrain pinhole recovery");
+  auto divided = matches;
+  for (size_t i = 0; i < divided.size() / 3; ++i)
+    divided[i].right.x += 30;
+  ok &= expect(
+      hm::stitching::PinholeFitInliers(divided, left.size(), right.size()).empty(),
+      "two competing sets of matches must not establish a pinhole calibration");
+
   auto magsac =
       hm::stitching::CreateOpenCvMappingFiles(root, left, right, matches, hm::stitching::MappingBackend::kOpenCvMagsac);
   ok &= expect(magsac.ok(), "MAGSAC mapping should generate artifacts");

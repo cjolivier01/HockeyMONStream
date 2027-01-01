@@ -122,8 +122,8 @@ absl::Status validate_magsac_consensus(
     const std::vector<FeatureMatch>& matches,
     const cv::Mat& inliers,
     size_t inlier_count,
-    const cv::Mat& left_image,
-    const cv::Mat& right_image,
+    cv::Size left_size,
+    cv::Size right_size,
     double minimum_inlier_ratio = kMinimumMagsacInlierRatio,
     size_t minimum_inlier_count = kMinimumRobustMagsacInliers,
     double minimum_span_ratio = kMinimumMagsacSourceSpanRatio,
@@ -156,7 +156,7 @@ absl::Status validate_magsac_consensus(
   }
 
   const auto validate_coverage = [minimum_span_ratio, minimum_area_ratio](
-                                     const std::vector<cv::Point2f>& points, const cv::Mat& image, const char* label) {
+                                     const std::vector<cv::Point2f>& points, cv::Size image, const char* label) {
     float minimum_x = points.front().x;
     float maximum_x = minimum_x;
     float minimum_y = points.front().y;
@@ -170,9 +170,9 @@ absl::Status validate_magsac_consensus(
     std::vector<cv::Point2f> hull;
     cv::convexHull(points, hull);
     const double covered_area = std::abs(cv::contourArea(hull));
-    const double image_area = static_cast<double>(image.cols) * image.rows;
-    const double x_span_ratio = (maximum_x - minimum_x) / image.cols;
-    const double y_span_ratio = (maximum_y - minimum_y) / image.rows;
+    const double image_area = static_cast<double>(image.width) * image.height;
+    const double x_span_ratio = (maximum_x - minimum_x) / image.width;
+    const double y_span_ratio = (maximum_y - minimum_y) / image.height;
     const double area_ratio = covered_area / image_area;
     if (x_span_ratio < minimum_span_ratio || y_span_ratio < minimum_span_ratio || area_ratio < minimum_area_ratio) {
       return absl::FailedPreconditionError(
@@ -182,10 +182,10 @@ absl::Status validate_magsac_consensus(
     }
     return absl::OkStatus();
   };
-  absl::Status coverage = validate_coverage(right_inliers, right_image, "right/source");
+  absl::Status coverage = validate_coverage(right_inliers, right_size, "right/source");
   if (!coverage.ok())
     return coverage;
-  coverage = validate_coverage(left_inliers, left_image, "left/destination");
+  coverage = validate_coverage(left_inliers, left_size, "left/destination");
   if (!coverage.ok())
     return coverage;
   return absl::OkStatus();
@@ -502,6 +502,40 @@ absl::Status write_validity_seam(
 
 } // namespace
 
+std::vector<FeatureMatch> PinholeFitInliers(
+    const std::vector<FeatureMatch>& matches,
+    cv::Size left_size,
+    cv::Size right_size) {
+  constexpr size_t kMinimumPinholeInliers = 16;
+  if (matches.size() < kMinimumPinholeInliers || left_size.empty() || right_size.empty())
+    return {};
+  std::vector<cv::Point2f> left, right;
+  for (const auto& match : matches) {
+    left.push_back(match.left);
+    right.push_back(match.right);
+  }
+  try {
+    // Use the matcher's dominant-plane criterion (8 pixels at a 2048-pixel
+    // long edge, 80% support). These are full-size source coordinates.
+    const double threshold = std::max(right_size.width, right_size.height) / 256.0;
+    cv::Mat mask;
+    const auto h =
+        cv::findHomography(left, right, cv::USAC_MAGSAC, threshold, mask, kRansacMaxIterations, kRansacConfidence);
+    if (h.empty() || !cv::checkRange(h) || mask.total() != matches.size())
+      return {};
+    const size_t count = cv::countNonZero(mask);
+    if (!validate_magsac_consensus(matches, mask, count, left_size, right_size, 0.8, kMinimumPinholeInliers).ok())
+      return {};
+    std::vector<FeatureMatch> inliers;
+    for (size_t i = 0; i < matches.size(); ++i)
+      if (mask.ptr<unsigned char>()[i])
+        inliers.push_back(matches[i]);
+    return inliers;
+  } catch (const cv::Exception&) {
+    return {};
+  }
+}
+
 absl::StatusOr<HomographyMapResult> CreateOpenCvMappingFiles(
     const fs::path& directory,
     const cv::Mat& left_bgr,
@@ -597,8 +631,8 @@ absl::StatusOr<HomographyMapResult> CreateOpenCvMappingFiles(
             matches,
             full_inliers,
             candidate_inlier_count,
-            left_bgr,
-            right_bgr,
+            left_bgr.size(),
+            right_bgr.size(),
             kMinimumCalibratedAkazeMagsacInlierRatio,
             kMinimumCalibratedAkazeMagsacInliers,
             kMinimumCalibratedAkazeSourceSpanRatio,
@@ -676,8 +710,8 @@ absl::StatusOr<HomographyMapResult> CreateOpenCvMappingFiles(
         matches,
         inliers,
         inlier_count,
-        left_bgr,
-        right_bgr,
+        left_bgr.size(),
+        right_bgr.size(),
         calibrated_akaze ? kMinimumCalibratedAkazeMagsacInlierRatio : kMinimumMagsacInlierRatio,
         calibrated_akaze ? kMinimumCalibratedAkazeMagsacInliers : kMinimumRobustMagsacInliers,
         calibrated_akaze ? kMinimumCalibratedAkazeSourceSpanRatio : kMinimumMagsacSourceSpanRatio,

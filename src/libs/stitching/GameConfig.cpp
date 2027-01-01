@@ -1271,7 +1271,13 @@ absl::StatusOr<std::array<StitchCameraOptics, 2>> resolve_stitch_input_camera_or
       if (found == camera.input_cameras.end() || !used.insert(found->first).second)
         return absl::FailedPreconditionError(
             "Camera optics snapshot does not match the selected sources; refresh automatic optics");
-      result[index++] = found->second;
+      // Frozen and older snapshots can inherit either policy. Resolve them
+      // for the solver without changing the saved source-bound prescription.
+      const auto selected = camera.for_source(found->first);
+      auto& ordered = result[index++];
+      ordered = found->second;
+      ordered.auto_fov = selected.automatic_fov();
+      ordered.auto_lens = selected.automatic_lens();
     }
     return result;
   } catch (const YAML::Exception& error) {
