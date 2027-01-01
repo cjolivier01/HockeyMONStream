@@ -22,8 +22,12 @@
 //   HSTREAM_DIRECTORY_FSYNC_ERROR=E   fsync of DIRECTORY itself fails with errno E and does nothing
 //                                     else: the step of a commit that comes after the output has
 //                                     its name
+//   HSTREAM_SLOW_ACCESS_OF=FILE       the look whether this very path is there (access) waits
+//   HSTREAM_SLOW_ACCESS_MS=N          N milliseconds first, or until a signal arrives. The tool looks
+//                                     for the scan's program between setting its answer to a stop and
+//                                     starting the program: a test sends a stop into that wait
 //
-// No signal ends a wait: a share's client waits like that inside these calls.
+// No signal ends a wait but that last one: a share's client waits like that inside these calls.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -164,4 +168,21 @@ int sync_file_range(int fd, off64_t offset, off64_t count, unsigned int flags) {
     return -1;
   }
   return real(fd, offset, count, flags);
+}
+
+int access(const char* path, int mode) {
+  static int (*real)(const char*, int);
+  if (!real)
+    real = (int (*)(const char*, int))dlsym(RTLD_NEXT, "access");
+  const char* of = getenv("HSTREAM_SLOW_ACCESS_OF");
+  const char* value = getenv("HSTREAM_SLOW_ACCESS_MS");
+  const long milliseconds = value ? strtol(value, NULL, 10) : 0;
+  if (of && *of && path && strcmp(path, of) == 0 && milliseconds > 0) {
+    const int saved = errno;
+    // One wait: a signal whose handler returns ends it, and the look goes on.
+    const struct timespec wait = {milliseconds / 1000, (milliseconds % 1000) * 1000000L};
+    nanosleep(&wait, NULL);
+    errno = saved;
+  }
+  return real(path, mode);
 }

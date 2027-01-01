@@ -22,14 +22,16 @@ up; SOMEBODY stands where a sheet holds a person's name.
 
 `video` on games with an archive written by hand and an imported list: a video a player and its sidecar under
 the game's `shifts/`, which the inventory does not list; the game's root gains that directory and no file; a
-second run writes nothing, and neither does `--dry-run`; which shifts a video holds, which archive it is cut
+second run writes nothing, and neither does `--dry-run`, whose plan is its result as the text of `list` is and
+which refuses what the cut refuses before it stages a video; which shifts a video holds, which archive it is cut
 from, what a person's statements take out of it, and each exit status the command can give.
 
 What `import`, `roster` and `correct` say and leave where the flush of the shift directory fails, which comes
 after a document has its name and which the shim fails; and that a `roster` or a `correct` that is refused
 leaves a game without private state as it was.
 
-`roster`, `correct` and the views of `list` on the same made-up games: a roster typed, shown and copied; one
+`roster`, `correct` and the views of `list` on the same made-up games: a roster typed, shown and copied, the
+roster that is shown being a result as the text of `list` is; one
 correction of each verb through the list and through a video's sidecar, what `list` then shows, and every word
 undone until `list` prints its first bytes again; the shifts and candidates to review, a review file with its
 candidates, and the videos of the roster's own side; each exit status the commands can give.
@@ -38,7 +40,8 @@ candidates, and the videos of the roster's own side; each exit status the comman
 ffmpeg encodes from pictures drawn here, in which one standing player's sweater shows three stripes, and a
 graph of three nodes that stands in for the reader's model and reads those stripes as a number
 (//src/libs/shifts:number_reader_stand_ins). What `scan` takes and refuses, its evidence file table by table,
-a scan stopped in its middle and gone on with, and what keeps a finished scan out of the game. The scans that
+a scan stopped in its middle and gone on with, and what keeps a finished scan out of the game; a run whose
+names no shift list can state is refused where the scan starts. The scans that
 read pictures say SKIPPED on a host whose ffmpeg encodes no H.264, and on a build that decodes none in
 software, where `scan` refuses every archive by name; what a scan refuses before it reads a picture is held
 on every host.
@@ -47,7 +50,8 @@ The scan is a program of its own, hstream-shifts-scan, which the tool starts fro
 scan here is started through the tool. Held beside that: the libraries the built tool names as needed, read
 from its file, hold neither the decoder nor the number reader's runtime; the program by itself is the
 command; the tool without the program refuses `scan` by the program's name; a stop sent to the tool alone
-reaches the program and the tool ends with the program's status; a tool that is killed takes its scan with
+reaches the program and the tool ends with the program's status, and one that reaches the tool before it
+starts the program starts none; a tool that is killed takes its scan with
 it.
 And what `scan` says and leaves where the flush of the shift directory fails after its evidence has its name.
 
@@ -373,6 +377,7 @@ def main(tool, maker, baseline, schema, table, part):
             video_states(games, maker)
             correction_corners(games, maker)
             roster_corners(games)
+            roster_output(games)
             list_corners(games, maker)
             list_views(games, maker)
             list_checks(games)
@@ -416,6 +421,8 @@ def main(tool, maker, baseline, schema, table, part):
         video_reports(games, maker)
         video_usage(games, maker)
         video_refusals(games, maker)
+        video_dry_run_refusals(games, maker)
+        video_dry_run_output(games, maker)
         video_stops(games, maker)
         video_waits(games, maker)
         video_after_the_name(games, maker)
@@ -3284,6 +3291,174 @@ def video_refusals(games, maker):
     assert not (game / "shifts").exists()
 
 
+def video_dry_run_refusals(games, maker):
+    """A dry run refuses what the cut refuses before it stages a video, in the cut's words and with its status.
+
+    A `shifts` that is no directory of the game, and an archive whose name is not UTF-8, which a video's sidecar
+    cannot name. The plan of such a video is not printed, and nothing is written.
+    """
+    game = video_game(games, maker)
+    before = tree(game)
+    # GAME/shifts has to be a directory of the game itself: a link elsewhere, or a file.
+    no_directory = (f"hstream-shifts video: {game / 'shifts'} is a symbolic link or no directory: players' videos "
+                    "are written into a directory of the game itself\n")
+    elsewhere = games.root / "dry-videos-elsewhere"
+    elsewhere.mkdir()
+    os.symlink(elsewhere, game / "shifts")
+    result = games.run("video", game, "--player", "home:17")
+    assert (result.returncode, result.stderr) == (REFUSED, no_directory), result
+    result = games.run("video", game, "--player", "home:17", "--dry-run")
+    assert (result.returncode, result.stdout, result.stderr) == (REFUSED, INTRODUCED, no_directory), result
+    (game / "shifts").unlink()
+    (game / "shifts").write_text("a file")
+    result = games.run("video", game, "--player", "home:17", "--dry-run")
+    assert (result.returncode, result.stdout, result.stderr) == (REFUSED, INTRODUCED, no_directory), result
+    (game / "shifts").unlink()
+    assert os.listdir(elsewhere) == [], "nothing is written through the link"
+    # An archive whose name is not UTF-8. A video's sidecar names its archive, and a sidecar is text: the cut
+    # refuses when it makes the sidecar, before anything is staged, and so does the dry run.
+    archive = os.fsencode(game) + b"/game-\xe9-program.mp4"
+    with open(archive, "wb") as copy:
+        copy.write((game / ARCHIVE).read_bytes())
+    with open(archive + b".hstream-archive.json", "w") as sidecar:
+        sidecar.write('{"schema": 1, "start_time_ms": 300000}\n')
+    named = [os.fsencode(games.tool), b"video", os.fsencode(game), b"--player", b"home:17", b"--archive",
+             b"game-\xe9-program.mp4"]
+    statuses = []
+    for words in ((), (b"--dry-run",)):
+        result = subprocess.run([*named, *words], env=games.environment(None), capture_output=True, timeout=60,
+                                stdin=subprocess.DEVNULL)
+        statuses.append((result.returncode, result.stderr.splitlines()[-1:]))
+        assert b"would write" not in result.stdout and b"home:17: wrote" not in result.stdout, (words, result)
+    assert statuses == [(REFUSED, [b"hstream-shifts video: archive.name must be UTF-8"])] * 2, statuses
+    os.unlink(archive)
+    os.unlink(archive + b".hstream-archive.json")
+    assert not (game / "shifts").exists()
+    # The cuts that were refused asked who owns the game, which leaves that look's lock; no dry run did.
+    assert tree(game) == sorted(before + ["_hockeymon/.game-operation.lock"]), tree(game)
+    # A video that is current is no plan to refuse: the cut writes nothing for it, whatever stands in its way.
+    assert games.run("video", game, "--player", "home:17").returncode == DONE
+    written = tree(game)
+    result = games.run("video", game, "--player", "home:17", "--dry-run")
+    assert result.returncode == DONE and ": current: " in result.stdout and tree(game) == written, result
+
+
+def video_dry_run_output(games, maker):
+    """What a dry run prints is its result: it ends well when all of it is written, and it is stopped as `list` is.
+
+    A write that fails is the command's failure, at whichever piece of the plan. A stop is a signal, and under
+    --follow-stdin a line `q` or the end of the input: it is looked for before anything is printed and while
+    the output takes nothing. A cut prints its lines for whoever reads them and goes on where nobody does. And
+    a synopsis that was asked for is a result as a plan is.
+    """
+    game = video_game(games, maker)
+    before = tree(game)
+    command = [str(games.tool), "video", str(game), "--player", "home:17", "--dry-run"]
+    stopped = "hstream-shifts video: stopped before the plan was printed to its end\n"
+
+    def not_written(code):
+        return f"hstream-shifts video: cannot write the plan to the standard output: {os.strerror(code)}\n"
+
+    def run(*words, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.run([*command, *words], env=games.environment(None), stderr=subprocess.PIPE, timeout=60,
+                              **options)
+
+    def plan(text):
+        """A plan without the free space its last line names, which any process of the host changes."""
+        return re.sub(rb"; \d+ bytes are free\n", b"; some bytes are free\n", text)
+
+    whole = run(stdout=subprocess.PIPE)
+    assert whole.returncode == DONE and whole.stderr == b"", whole
+    assert whole.stdout.decode().startswith(INTRODUCED) and b"home:17: would write " in whole.stdout, whole.stdout
+    assert plan(whole.stdout).endswith(b"; some bytes are free\n"), whole.stdout
+
+    # An output that takes nothing, as a full disk: the plan is not printed, which is said, and the command fails.
+    with open("/dev/full", "wb") as full:
+        result = run(stdout=full)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.ENOSPC)), result
+    # An output that takes the plan's first line and no more, as a disk that fills while the plan is printed:
+    # the command fails at the piece that is not taken. The file the plan goes into may be as long as that line.
+
+    def as_long_as_the_first_line():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (len(INTRODUCED), len(INTRODUCED)))
+
+    into = games.root / "dry-run-plan.txt"
+    with open(into, "wb") as file:
+        result = run(stdout=file, preexec_fn=as_long_as_the_first_line)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.EFBIG)), result
+    assert into.read_text() == INTRODUCED, into.read_text()
+    # A reader that is gone: the tool takes no signal for it, and says what the write said.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    result = run(stdout=write_end)
+    os.close(write_end)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.EPIPE)), result
+    # A player with nothing to cut is a line of the plan like any other.
+    with open("/dev/full", "wb") as full:
+        result = subprocess.run([str(games.tool), "video", str(game), "--player", "home:22", "--dry-run"], stdout=full,
+                                env=games.environment(None), stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                timeout=60)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.ENOSPC)), result
+
+    # The end of a followed input is a stop, and so is a line `q` on it: both are seen before anything is
+    # printed. A line that is no command, with the input still open, stops nothing.
+    result = run("--follow-stdin", stdout=subprocess.PIPE)
+    assert (result.returncode, result.stdout, result.stderr.decode()) == (STOPPED, b"", stopped), result
+    for line, status, printed, said in ((b"q\n", STOPPED, b"", stopped), (b"quit\r\n", STOPPED, b"", stopped),
+                                        (b"x\nqq\n", DONE, plan(whole.stdout), "")):
+        read_end, write_end = os.pipe()
+        os.write(write_end, line)
+        result = run("--follow-stdin", stdin=read_end, stdout=subprocess.PIPE)
+        os.close(read_end)
+        os.close(write_end)
+        assert (result.returncode, plan(result.stdout), result.stderr.decode()) == (status, printed, said), (line, result)
+    # A line `q` while the output waits, where no signal wakes the tool: it looks for a stop while it waits,
+    # and the pipe has none of its text.
+    read_end, write_end = full_pipe()
+    input_read, input_write = os.pipe()
+    process = subprocess.Popen([*command, "--follow-stdin"], env=games.environment(None), stdin=input_read,
+                               stdout=write_end, stderr=subprocess.PIPE)
+    os.close(write_end)
+    os.close(input_read)
+    wait_until(lambda: handles(process.pid, signal.SIGTERM) and sleeps(process.pid),
+               "the dry run to wait for its output")
+    os.write(input_write, b"q\n")
+    try:
+        status = process.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise AssertionError("a dry run that was asked to stop did not end") from None
+    assert (status, process.stderr.read().decode()) == (STOPPED, stopped)
+    process.stderr.close()
+    os.close(input_write)
+    held = b""
+    while piece := os.read(read_end, 1 << 16):
+        held += piece
+    os.close(read_end)
+    assert held.strip(b"x") == b"", held[-400:]
+    assert tree(game) == before, "none of these dry runs wrote anything"
+
+    # The cut itself goes on where nobody takes its lines: its result is the video.
+    with open("/dev/full", "wb") as full:
+        result = subprocess.run([str(games.tool), "video", str(game), "--player", "home:4"], stdout=full,
+                                env=games.environment(None), stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                timeout=60)
+    assert (result.returncode, result.stderr) == (DONE, b"") and (game / "shifts" / video_name(4)).is_file(), result
+
+    # A synopsis that was asked for is what the command is for: it fails where it cannot be written.
+    for words, what in ((("--help",), "hstream-shifts"), (("-h",), "hstream-shifts"),
+                        (("video", "--help"), "hstream-shifts video"),
+                        (("list", str(game), "-h"), "hstream-shifts list"), (("cut", "--help"), "hstream-shifts cut")):
+        with open("/dev/full", "wb") as full:
+            result = subprocess.run([str(games.tool), *words], stdout=full, env=games.environment(None),
+                                    stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60)
+        said = f"{what}: cannot write the usage to the standard output: {os.strerror(errno.ENOSPC)}\n"
+        assert (result.returncode, result.stderr.decode()) == (FAILED, said), (words, result)
+
+
 def video_stops(games, maker):
     """What makes `video` wait and what stops it: another shift command, an owner, a signal, a line on its input."""
     game = video_game(games, maker)
@@ -3325,8 +3500,8 @@ def video_stops(games, maker):
     out, errors = waiting.communicate(timeout=60)
     assert waiting.returncode == DONE and (game / "shifts" / video_name(17)).is_file(), (waiting.returncode, errors)
     assert errors.splitlines(keepends=True) and set(errors.splitlines(keepends=True)) == {waiting_line}, errors
-    # A stop is looked for before each player's plan, in a dry run too, which waits for nothing: here the
-    # command cannot say its first line before the stop is on its way, and no plan follows that line.
+    # A dry run, which waits for nothing, is stopped where it prints: here the command cannot say its first line
+    # before the stop is on its way, so it says none, and what it says it was stopped before is its plan.
     read_end, write_end = full_pipe()
     stopping = subprocess.Popen([str(games.tool), "video", str(game), "--player", "home:4", "--dry-run"],
                                 env=games.environment(None), text=True, stdin=subprocess.DEVNULL, stdout=write_end,
@@ -3339,8 +3514,9 @@ def video_stops(games, maker):
         said += piece
     os.close(read_end)
     errors = stopping.stderr.read()
-    assert stopping.wait(timeout=60) == STOPPED and errors == stopped_line, (stopping.returncode, errors)
-    assert said.lstrip(b"x").decode() == INTRODUCED, said[-400:]
+    assert stopping.wait(timeout=60) == STOPPED, (stopping.returncode, errors)
+    assert errors == "hstream-shifts video: stopped before the plan was printed to its end\n", errors
+    assert said.strip(b"x") == b"", said[-400:]
     # The archive changes between the command's reading of it and a player's plan: the plan is refused, and
     # that ends the command with the refusal's own status, not as a player who is missing. Held the same way:
     # once the command has said what it found of the game's corrections it has read the archive, and it cannot
@@ -5174,6 +5350,25 @@ def own_team(games, maker):
     assert games.run("roster", game, "--set", "home=4,17", "--set", "away=").returncode == DONE
     checks = games.run("list", game).stdout
     assert ("  home:22 has a shift and is not on the roster\n" in checks) and "away:9" not in checks, checks
+    # A dry run's plan is its result (`video_dry_run_output`), and a roster's skater without a shift is a line of
+    # it like any other: two of them, into an output that takes the plan's first line alone.
+    assert games.run("roster", game, "--set", "home=44,45").returncode == DONE
+    result = games.run("video", game, "--own", "--dry-run")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        DONE, INTRODUCED + "home:44 has no shift\nhome:45 has no shift\n", ""), result
+
+    def as_long_as_the_first_line():
+        signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (len(INTRODUCED), len(INTRODUCED)))
+
+    into = games.root / "own-plan.txt"
+    with open(into, "wb") as file:
+        result = subprocess.run([str(games.tool), "video", str(game), "--own", "--dry-run"], stdout=file,
+                                stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, env=games.environment(None),
+                                timeout=60, preexec_fn=as_long_as_the_first_line, text=True)
+    assert (result.returncode, result.stderr) == (
+        FAILED, "hstream-shifts video: cannot write the plan to the standard output: File too large\n"), result
+    assert into.read_text() == INTRODUCED, into.read_text()
     # A roster whose own side has no dressed skater, and one that does not read.
     assert games.run("roster", game, "--set", "home=g31,x9").returncode == DONE
     result = games.run("video", game, "--own")
@@ -5646,6 +5841,84 @@ def roster_corners(games):
     result = games.run("roster", unsynced, "--set", "home=4,g31", "--own", "home")
     assert (result.returncode, result.stderr) == (DONE, ""), result
     assert result.stdout == "the roster says that already: nothing is written\n", result.stdout
+
+
+def roster_output(games):
+    """What `roster GAME` shows is its result: it ends well when all of it is written, and it is stopped as `list`
+    is. A command that changes the roster says its lines for whoever reads them, and goes on where nobody does."""
+    game = games.new()
+    path = game / "_hockeymon" / "shifts" / "roster.json"
+    assert games.run("roster", game, "--set", "home=4,17,g31", "--own", "home").returncode == DONE
+    shown = b"roster revision 1, own side home\nhome: 4,17,g31\naway:\n"
+    stopped = "hstream-shifts roster: stopped before the roster was printed to its end\n"
+
+    def not_written(code):
+        return f"hstream-shifts roster: cannot write the roster to the standard output: {os.strerror(code)}\n"
+
+    def run(*words, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.run([str(games.tool), "roster", str(game), *words], env=games.environment(None),
+                              stderr=subprocess.PIPE, timeout=60, **options)
+
+    for words in ((), ("--show",)):
+        whole = run(*words, stdout=subprocess.PIPE)
+        assert (whole.returncode, whole.stdout, whole.stderr) == (DONE, shown, b""), (words, whole)
+        # An output that takes nothing, as a full disk: the roster is not shown, which is said, and the
+        # command fails.
+        with open("/dev/full", "wb") as full:
+            result = run(*words, stdout=full)
+        assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.ENOSPC)), (words, result)
+    # A reader that is gone: the tool takes no signal for it, and says what the write said.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    result = run(stdout=write_end)
+    os.close(write_end)
+    assert (result.returncode, result.stderr.decode()) == (FAILED, not_written(errno.EPIPE)), result
+    # The end of a followed input is a stop, and so is a line `q` on it: both are seen before anything is
+    # printed. A line that is no command, with the input still open, stops nothing.
+    result = run("--follow-stdin", stdout=subprocess.PIPE)
+    assert (result.returncode, result.stdout, result.stderr.decode()) == (STOPPED, b"", stopped), result
+    for line, status, printed, said in ((b"q\n", STOPPED, b"", stopped), (b"quit\r\n", STOPPED, b"", stopped),
+                                        (b"x\nqq\n", DONE, shown, "")):
+        read_end, write_end = os.pipe()
+        os.write(write_end, line)
+        result = run("--follow-stdin", stdin=read_end, stdout=subprocess.PIPE)
+        os.close(read_end)
+        os.close(write_end)
+        assert (result.returncode, result.stdout, result.stderr.decode()) == (status, printed, said), (line, result)
+    # A line `q` while the output waits, where no signal wakes the tool: it looks for a stop while it waits,
+    # and the pipe has none of its text.
+    read_end, write_end = full_pipe()
+    input_read, input_write = os.pipe()
+    process = subprocess.Popen([str(games.tool), "roster", str(game), "--follow-stdin"], env=games.environment(None),
+                               stdin=input_read, stdout=write_end, stderr=subprocess.PIPE)
+    os.close(write_end)
+    os.close(input_read)
+    wait_until(lambda: handles(process.pid, signal.SIGTERM) and sleeps(process.pid), "roster to wait for its output")
+    os.write(input_write, b"q\n")
+    try:
+        status = process.wait(timeout=30)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+        raise AssertionError("a roster that was asked to stop did not end") from None
+    assert (status, process.stderr.read().decode()) == (STOPPED, stopped)
+    process.stderr.close()
+    os.close(input_write)
+    held = b""
+    while piece := os.read(read_end, 1 << 16):
+        held += piece
+    os.close(read_end)
+    assert held.strip(b"x") == b"", held[-400:]
+    # A command that changes the roster goes on where nobody takes its lines: the roster is saved, with the
+    # side that was typed, and the command ends well. So does one that finds nothing to change.
+    for expected in (2, 2):
+        with open("/dev/full", "wb") as full:
+            result = run("--set", "away=9", "--show", stdout=full)
+        assert (result.returncode, result.stderr) == (DONE, b""), result
+        document = json.loads(path.read_text())
+        assert document["revision"] == expected and [player["number"] for player in
+                                                     document["teams"]["away"]["players"]] == ["9"], document
 
 
 def list_corners(games, maker):
@@ -6629,6 +6902,48 @@ def scan_sources(made):
     assert result.returncode == REFUSED and result.stdout == "" and "--game-start" in result.stderr, result
     assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
 
+    # A run whose list could not be written. A solve copies the game's id and the names of the run's two files
+    # into the list, and a list's texts are UTF-8: the scan refuses where it starts, by the list's own rule,
+    # before a model is opened or a picture read, and leaves nothing.
+    game = games.new()
+    written(made.maker, "h264", game / SCAN_ARCHIVE)
+    shutil.copyfile(run, game / SCAN_DATABASE)
+    place = os.fsencode(game)
+
+    def scan_of(*words):
+        result = subprocess.run([os.fsencode(games.tool), b"scan", place, *words, b"--work-dir",
+                                 os.fsencode(made.work_of(game))], env=made.environment(None, None),
+                                capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+        return result.returncode, result.stdout, result.stderr
+
+    def no_list(rule):
+        return REFUSED, b"", b"hstream-shifts scan: a shift list cannot state this run: " + rule + b"\n"
+
+    # A database a person names, in another encoding than UTF-8.
+    database = place + b"/game-\xe9_telemetry-3.db"
+    shutil.copyfile(run, database)
+    assert scan_of(b"--database", database, b"--archive", os.fsencode(game / SCAN_ARCHIVE),
+                   b"--pairing-asserted") == no_list(b"source.database must be UTF-8")
+    os.unlink(database)
+    # A game whose directory is named in that encoding, and whose run recorded the name as its id: the
+    # archive and the database are named for the game, so all three are no text, and the id is said first.
+    # (An archive is taken only where it is named for its game, and what a name holds beside the game's id
+    # is ASCII by the name's grammar: //src/libs/shifts:shift_evidence_test holds the archive's rule alone.)
+    latin = os.fsencode(games.new().parent) + b"/game-\xe9"
+    os.mkdir(latin)
+    with open(latin + b"/game-\xe9-program_4k_output-with-audio-3.mp4", "wb") as copy:
+        copy.write((game / SCAN_ARCHIVE).read_bytes())
+    shutil.copyfile(run, latin + b"/game-\xe9_telemetry-3.db")
+    recorded = sqlite3.connect(os.fsdecode(latin + b"/game-\xe9_telemetry-3.db"))
+    recorded.execute("UPDATE runs SET game_id = CAST(? AS TEXT)", (b"game-\xe9",))
+    recorded.commit()
+    recorded.close()
+    place = latin
+    assert scan_of() == no_list(b"game_id must be UTF-8")
+    assert sorted(os.listdir(latin)) == [b"game-\xe9-program_4k_output-with-audio-3.mp4",
+                                         b"game-\xe9_telemetry-3.db"], os.listdir(latin)
+    assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
+
 
 def scan_no_pictures(made):
     """A scan of an archive whose bytes are no pictures. Says whether this build decodes pictures at all."""
@@ -7253,6 +7568,14 @@ def scan_program(made):
     for arguments in (("--help",), (game, "-h")):
         result = made.run(*arguments, tool=program)
         assert (result.returncode, result.stdout, result.stderr) == (DONE, usage + SCAN_SUMMARY, ""), result
+    # Its synopsis is a result, as the tool's is: it fails where it cannot be written.
+    for started in ((program, "--help"), (tool, "scan", "--help")):
+        with open("/dev/full", "wb") as full:
+            result = subprocess.run([str(word) for word in started], stdout=full, stderr=subprocess.PIPE, text=True,
+                                    stdin=subprocess.DEVNULL, env=made.environment(None, None), timeout=60)
+        assert (result.returncode, result.stderr) == (
+            FAILED, "hstream-shifts scan: cannot write the usage to the standard output: "
+            f"{os.strerror(errno.ENOSPC)}\n"), (started, result)
     for arguments, text in (((), "scan takes a game directory"), ((game, "--fast"), "unknown option --fast"),
                             (("scan", game), "scan takes a game directory")):
         result = made.run(*arguments, tool=program)
@@ -7360,6 +7683,29 @@ def scan_program(made):
     assert (result.returncode, result.stdout) == (FAILED, ""), result
     assert result.stderr == "hstream-shifts scan: hstream-shifts-scan was ended by signal 9 (Killed)\n", result.stderr
 
+    # A stop that reaches the tool after it has set its answer to one and before it starts the program is the
+    # command's all the same: no program is started after it. The tool looks whether the program is there
+    # between the two; the shim makes that look wait, and the stop is sent into the wait.
+    stands_in("echo started\nexit 7\n")
+    assert SHIM.is_file(), f"{SHIM} is not built: the test's data names it"
+    slowed = {"LD_PRELOAD": str(SHIM), "HSTREAM_SLOW_ACCESS_OF": str(alone / program.name)}
+    for number in (signal.SIGTERM, signal.SIGINT):
+        process = subprocess.Popen([str(alone / tool.name), "scan", "a"], text=True, stdin=subprocess.DEVNULL,
+                                   env={**made.environment(None, None), **slowed, "HSTREAM_SLOW_ACCESS_MS": "60000"},
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            wait_until(lambda: handles(process.pid, number) and sleeps(process.pid), "the tool to look for the program")
+            process.send_signal(number)
+            output, errors = process.communicate(timeout=30)
+        finally:
+            if process.poll() is None:
+                process.kill()
+        assert (process.returncode, output, errors) == (
+            STOPPED, "", "hstream-shifts scan: stopped; nothing was written\n"), (number, process.returncode, errors)
+    # Without a stop the look ends and the program is started.
+    result = made.run("scan", "a", tool=alone / tool.name, more={**slowed, "HSTREAM_SLOW_ACCESS_MS": "200"})
+    assert (result.returncode, result.stdout, result.stderr) == (7, "started\n", ""), result
+
 
 def scan_stops_through_the_tool(made):
     """A stop that is sent to the tool alone is the scan's: the tool passes it on to the program it started and
@@ -7408,9 +7754,10 @@ def scan_stops_through_the_tool(made):
 
 
 def scan_after_the_name(made, whole):
-    """A scan whose evidence has its name, where the step after that fails: the flush of the shift directory,
-    which is what makes the name last through a power cut. The evidence is published and the command says so,
-    lists it in the game's inventory, keeps its work and fails; the next scan publishes once more."""
+    """A scan whose evidence has its name, where a step after that fails: the flush of the shift directory,
+    which is what makes the name last through a power cut, or the refresh of the game's inventory, or both. The
+    evidence is published and the command says so, lists it in the game's inventory where it can, keeps its work
+    and fails; the next scan publishes once more."""
     def unflushed(game):
         shim = slow(types.SimpleNamespace(directory=game / "_hockeymon" / "shifts"), directory_error=errno.EIO)
         return made.scan(game, more={name: shim[name] for name in ("LD_PRELOAD", "HSTREAM_SLOW_FILES_IN",
@@ -7456,6 +7803,29 @@ def scan_after_the_name(made, whole):
     assert len(said(result.stderr)) == 2, result.stderr
     kept_too(game, said(result.stderr)[1], r"\. And the game's inventory could not be refreshed: [^()]+")
     assert tables(evidence) == whole, evidence
+
+    # Where the inventory alone cannot be refreshed, the evidence is published as well, and the command says
+    # that, and not that it is still to be published: its summary, its work kept, the status of a failure.
+    game = made.game()
+    shifts = game / "_hockeymon" / "shifts"
+    evidence = shifts / "shifts-3.evidence"
+    (game / "_hockeymon" / ".manifest.lock").mkdir(parents=True)
+    result = made.scan(game)
+    finished(result, evidence, 60, 360, 60, status=FAILED)
+    assert len(said(result.stderr)) == 2 and re.fullmatch(scanning(), said(result.stderr)[0]), result.stderr
+    unlisted = re.fullmatch(r"hstream-shifts scan: shifts-3\.evidence is published, but the game's inventory could not "
+                            r"be refreshed: [^()]+ \(the scan's work is kept too, in (%s/%s-[0-9a-f]{16}"
+                            r"\.evidence-work): scan again to publish it once more\)" % (
+                                re.escape(str(made.per_user(game))), SCAN_RUN), said(result.stderr)[1])
+    assert unlisted, result.stderr
+    assert tables(evidence) == whole and made.kept(game) == [Path(unlisted.group(1)).name, f"{SCAN_RUN}.scanning"], (
+        made.kept(game))
+    # With the inventory's lock a lock again, the next scan publishes once more, lists the evidence and takes
+    # the work away.
+    (game / "_hockeymon" / ".manifest.lock").rmdir()
+    result = made.scan(game)
+    finished(result, evidence, 60, 360, 0)
+    assert inventory(game) == list(SCANNED) and made.kept(game) == [], (inventory(game), made.kept(game))
 
 
 def scan_readers(made):

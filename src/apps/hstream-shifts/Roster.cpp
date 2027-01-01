@@ -120,7 +120,12 @@ int Roster(const std::vector<std::string>& words) {
     if (loaded->sha256.empty())
       return Fail(absl::NotFoundError(
           "the game has no roster: `hstream-shifts roster GAME --set SIDE=LIST` types a side of one"));
-    std::cout << Shown(loaded->roster) << std::flush;
+    // The roster that was asked for is the command's result: it ends well only when all of it is written. A
+    // command that changes the roster says its lines below for whoever reads them: its result is the document.
+    if (const absl::Status printed = PrintCommandResult(Shown(loaded->roster), "the roster"); !printed.ok()) {
+      Say(std::string(printed.message()));
+      return ExitStatusOf(printed);
+    }
     return kDone;
   }
 

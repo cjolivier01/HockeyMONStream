@@ -2,6 +2,7 @@
 // a list, takes a person's corrections, and finds a run's shifts: a scan of its Program archive, then a solve.
 // docs/shift-videos.md describes what a person does with it.
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -78,8 +79,13 @@ int main(int argc, char** argv) {
     return kUsage;
   }
   if (words[0] == "--help" || words[0] == "-h") {
-    PrintUsage(std::cout);
-    return kDone;
+    // The usage that was asked for is what this run is for: it ends well only when all of it is written.
+    std::ostringstream usage;
+    PrintUsage(usage);
+    const absl::Status printed = PrintCommandResult(usage.str(), "the usage");
+    if (!printed.ok())
+      std::cerr << "hstream-shifts: " + std::string(printed.message()) + "\n";
+    return printed.ok() ? kDone : ExitStatusOf(printed);
   }
   const Command* command = nullptr;
   for (const Command& known : kCommands)
