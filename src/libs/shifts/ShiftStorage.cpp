@@ -14,6 +14,7 @@
 #include <set>
 #include <thread>
 
+#include "absl/strings/cord.h"
 #include "hstream/src/libs/common/GameOperationOwner.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/common/RewrittenTime.h"
@@ -36,9 +37,18 @@ constexpr char kTelemetry[] = "_telemetry";
 constexpr size_t kMaximumReceiptBytes = size_t{4} << 20;
 constexpr auto kLockPoll = std::chrono::milliseconds(50);
 constexpr auto kAdmissionPoll = std::chrono::milliseconds(20);
+// What marks the answer of a save whose document has its name: see SavedUnflushed.
+constexpr char kSavedUnflushed[] = "hstream-shifts/saved-unflushed";
 
 absl::Status Failure(const std::string& what) {
   return absl::UnknownError(what + ": " + std::strerror(errno));
+}
+
+// The answer of a save whose document has its name: see SavedUnflushed.
+absl::Status Unflushed(const std::string& said) {
+  absl::Status status = absl::UnknownError(said);
+  status.SetPayload(kSavedUnflushed, absl::Cord("1"));
+  return status;
 }
 
 struct Closing {
@@ -586,9 +596,20 @@ absl::Status ShiftLock::Save(const std::string& file_name, std::string_view byte
     ::unlinkat(work.fd, temporary.c_str(), 0);
     return status;
   }
-  if (::fsync(directory_) != 0)
-    return Failure("cannot synchronize " + place_);
+  if (::fsync(directory_) != 0) {
+    // The document has its name and every byte of it was synchronized before that: it is not this save's to
+    // take back. The flush of the directory is what makes the name itself last through a power cut.
+    const std::string why = std::strerror(errno);
+    return Unflushed(
+        place_ + "/" + file_name +
+        " holds the whole document and has its name, but a step after that failed: cannot synchronize " + place_ +
+        ": " + why + ". The file is left as it is");
+  }
   return absl::OkStatus();
+}
+
+bool SavedUnflushed(const absl::Status& status) {
+  return status.GetPayload(kSavedUnflushed).has_value();
 }
 
 std::filesystem::path CorrectionsPath(const std::filesystem::path& game) {
@@ -676,20 +697,26 @@ absl::Status WriteDocument(
     const Waiting& waiting) {
   if (const absl::Status free = CheckGameIsFree(game, patience, waiting.cancelled); !free.ok())
     return free;
+  absl::Status saved;
   {
     auto lock = ShiftLock::Take(game, waiting);
     if (!lock.ok())
       return lock.status();
     if (waiting.cancelled && waiting.cancelled())
       return absl::CancelledError("stopped before anything was written");
-    if (const absl::Status saved = (*lock)->Save(file_name, bytes); !saved.ok())
+    saved = (*lock)->Save(file_name, bytes);
+    // A document that has its name is written, whatever failed after that: the inventory is to list it.
+    if (!saved.ok() && !SavedUnflushed(saved))
       return saved;
   }
   // Once, when the command has written, and outside the lock: a refresh rescans all of the game's state.
-  if (const absl::Status refreshed = game_storage::RefreshManifest(game, kShifts); !refreshed.ok())
-    return absl::UnknownError(
-        file_name + " is saved, but the game's inventory could not be refreshed: " + std::string(refreshed.message()));
-  return absl::OkStatus();
+  if (const absl::Status refreshed = game_storage::RefreshManifest(game, kShifts); !refreshed.ok()) {
+    const std::string unlisted = "the game's inventory could not be refreshed: " + std::string(refreshed.message());
+    if (saved.ok())
+      return absl::UnknownError(file_name + " is saved, but " + unlisted);
+    return Unflushed(std::string(saved.message()) + ". And " + unlisted);
+  }
+  return saved;
 }
 
 absl::StatusOr<Origin> FindRunOrigin(const RunOriginRequest& request) {
