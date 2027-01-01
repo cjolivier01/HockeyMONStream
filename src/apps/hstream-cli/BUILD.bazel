@@ -5739,7 +5739,10 @@ cc_test(
 # stitched monitor and in a managed run; another width by the line with outputs and in a managed run (with a
 # preview, into archives alone, in the launch's own graph, and there with the telemetry on); the stop and
 # the failing tool with outputs; and a view under its review with outputs. A managed case runs its line
-# through the finalizer, which the two rules name (`--finalizer=PATH`). A case can be named alone.
+# through the finalizer, which the two rules name (`--finalizer=PATH`). Since unit 30n also a view framed in
+# the launch's own graph before a board that is drawn: with no four real corners in the game's file the
+# selector's page, left open and answered, in the graph the application keeps and in the one it makes again;
+# with four, each program's own answer. A case can be named alone.
 HSTREAM_AMD_VIEW_EDIT_SRCS = [
     "AmdViewEditCases.py",
     "AmdPromptCases.py",
@@ -5799,7 +5802,8 @@ py_test(
 )
 
 # Those cases themselves, played against a stand-in program that frames as each of the two programs does, and
-# against the same program doing one thing wrong: no GPU, no recording, no desktop and no backend.
+# against the same program doing one thing wrong: no GPU, no recording, no desktop and no backend. The
+# stand-in's page of a board that is drawn is the scoreboard's stand-in's (AmdScoreboardStandIn.py).
 py_test(
     name = "amd_view_edit_case_test",
     timeout = "long",
@@ -5810,6 +5814,7 @@ py_test(
         "AmdProgramLifecycleTest.py",
         "AmdPromptCases.py",
         "AmdPromptStandIn.py",
+        "AmdScoreboardStandIn.py",
         "AmdViewEditCaseTest.py",
         "AmdViewEditCases.py",
         "AmdViewEditStandIn.py",
