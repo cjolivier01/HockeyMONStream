@@ -29,7 +29,7 @@ START = "60"
 # a calibration still to make, where that is not its one launch; and which are managed runs, where any is.
 LAUNCHES = dict(turned_stitched=2, whole_stop=2)
 PENDING = dict(restart=[True, True], turned_stitched=[True, False], whole_stop=[True, False])
-MANAGED = dict(whole_play=[True], whole_archive=[True], whole_stop=[True, True])
+MANAGED = dict(whole_play=[True], whole_archive=[True], whole_stop=[True, True], view_board=[True])
 # What a pending launch's four variables say, where that is not a calibration from its input with the
 # baseline's two numbers: a saved view edit is pending from the stage that frames, with the saved
 # calibration's own numbers.
@@ -406,7 +406,10 @@ def main():
         for role in ("launcher", "one"):
             got = found.get(("view_board", role)) or {}
             expect(got.get("stages") == ["canvas", "projection", "rink-mask"] and got.get("page")
-                   and got.get("frames", 0) >= 30, "view_board in the %s's role: %s" % (role, got))
+                   and got.get("frames", 0) >= 30
+                   and bool((got.get("binding") or {}).get("scopes")) == module.ANSWERS[role]["binding"]
+                   and ((got.get("published") or {}).get("database") or {}).get("name") == "game_telemetry-1.db",
+                   "view_board in the %s's role: %s" % (role, got))
 
         for fault, case, application, named in (
                 # What every launch is held to.
@@ -529,10 +532,14 @@ def main():
                 ("binds_other", "whole_archive", True, ("the records under the binding",)),
                 # A STOP AT THE OPEN PAGE of a managed run: the role's status, nothing published, no corners
                 # saved, and what the run leaves as the table says.
-                ("finalizer:interrupt_unsaid", "whole_stop", True, ("what the stopped run leaves",)),
+                # A finalizer that forgets it was interrupted: the application's run ended well behind the stop,
+                # so that finalizer publishes it. (The launcher's launch ends where it stands, with the
+                # interrupt's own status, which such a finalizer hands on: nothing tells the two apart there.)
+                ("finalizer:interrupt_unsaid", "whole_stop", True, ("a stopped run published",)),
                 ("finalizer:publishes_failed", "whole_stop", False, ("a stopped run published",)),
                 ("finalizer:publishes_failed", "whole_stop", True, ("a stopped run published",)),
                 ("stop_saves_corners", "whole_stop", True, ("a stopped selection saved corners",)),
+                ("stop_ignored", "whole_stop", True, ("the stop at the page was not taken",)),
                 ("claim_left", "whole_stop", False, ("the window's Play again", "the status")),
                 ("no_page", "whole_stop", True, ("the page was not reached",)),
                 ("play_takes_the_owner", "whole_stop", True, ("the calibration was touched",)),

@@ -50,6 +50,10 @@ what the window's line adds to a line of those cases:
     game's settings and retires the corners of its board; the mask is made next. The application asks for a
     board's corners behind that as behind any calibration; with nobody to ask it refuses the launch before it
     takes the game;
+  - an interrupt at the open page of the scoreboard's selector: nothing is saved. The application ends such
+    a launch as it ends one at its recording's end: the pairs that were under way are played with no board,
+    its channel shows its first picture, and its last record counts them; the launcher's launch ends where it
+    stands;
   - the window's variable of its own process names the launch's parent: a launch whose parent is another
     process ends at once.
 
@@ -162,6 +166,8 @@ class Launch(prompts.Launch):
         root = os.environ.get("HM_CONFIG_ROOT")
         self.baseline = yaml.safe_load((Path(root) / "baseline.yaml").read_text()) if root else {}
         self.turns = self.selected = False
+        # Whether the launch was interrupted at its scoreboard's page and ends as at its recording's end.
+        self.stopped_at_page = False
         self.scopes, self.invocation = 0, uuid.uuid4().hex
         # Whether the launch frames a saved view again before it makes its mask.
         self.reframes = False
@@ -218,7 +224,15 @@ class Launch(prompts.Launch):
             # A selection that a stop ends saves nothing; a faulty program saves corners all the same.
             if self.fault == "stop_saves_corners":
                 Selector(self).take([[1, 1], [9, 1], [9, 5], [1, 5]])
-            raise
+            # The application ends a run that is interrupted at its page as it ends one at its recording's
+            # end: the page closes, the pairs that were under way are played with no board, and the launch
+            # ends well. A faulty one plays on as if nobody had stopped it. The launcher's launch ends where
+            # it stands.
+            if not self.application:
+                raise
+            self.interrupted = False
+            self.stopped_at_page = self.fault != "stop_ignored"
+            return
         finally:
             page.close()
         said("Loaded scoreboard perspective polygon from config reload")
@@ -586,7 +600,7 @@ class Launch(prompts.Launch):
             if text.startswith("HSTREAM_AMD_COMPLETE "):
                 if self.fault == "ends_by_itself":
                     return said(text)
-                while not told_to_stop():
+                while not self.stopped_at_page and not told_to_stop():
                     pair(pairs[0])
                     pairs[0] += 1
                     self.wait()

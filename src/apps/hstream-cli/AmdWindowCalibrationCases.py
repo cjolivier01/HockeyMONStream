@@ -100,19 +100,22 @@ calibration has, and a case is no desktop: it asks the program under test's own 
     whole_stop      the operator's Stop at the open page of `whole_archive`'s run, as the window stops a run
                     that has shown no picture yet: by an interrupt. Nothing is published and no corners are
                     saved; the calibration, complete by then, stays the window's owner's. The run's status,
-                    what its receipt says, whether its working directory stands and whether the game stays
-                    claimed are each program's own. Then the window's same Play again, which is its Play of
-                    a calibrated game: an owner reserved anew, nothing of a calibration asked, the page
-                    again, answered, and the run publishes
+                    what its receipt says, whether its working directory stands, whether the game stays
+                    claimed and whether the program plays the pairs that were under way behind the stop are
+                    each program's own. Then the window's same Play again, which is its Play of a calibrated
+                    game: an owner reserved anew, nothing of a calibration asked, the page again, answered,
+                    and the run publishes
     view_board      the window's Play behind a saved view edit, of a game with the baseline's board: a request
                     to frame the saved alignment again, which the desktop's own Save staged (the view edit's
                     cases have the account: AmdViewEditCases.py; HSTREAM_AMD_TEST_STAGED names the staged
-                    states), played by the window's line of that Play, under the embedded windows with the
-                    DriveGPT database off and no prompt's variable, from the Playback start the staged game
-                    saves (the recording's beginning, where the desktop's Save wrote the baseline's). The view
-                    is framed again in a pass of its own, the mask made in the next, the alignment kept;
-                    Program then asks for the board's corners at the page, behind the restart, and the corners
-                    the case saves are the game's, on the output of the view framed again
+                    states), played by the window's line of that Play as the baseline's window writes it:
+                    under the embedded windows with the DriveGPT database on, a managed run for the telemetry
+                    alone, with no prompt's variable, the layout's variable and the binding, from the Playback
+                    start the staged game saves (the recording's beginning, where the desktop's Save wrote the
+                    baseline's). The view is framed again in a pass of its own, the mask made in the next, the
+                    alignment kept; Program then asks for the board's corners at the page, behind the restart,
+                    and the corners the case saves are the game's, on the output of the view framed again; the
+                    run publishes the database alone
 
 A launch has no limit of time, as the window's has none: a case stops it with the window's own `q` once its
 pairs have come. The window's variable of its own process names the launch's parent, as either program
@@ -123,7 +126,7 @@ What a case's line leaves out of the window's: the desktop's claim of the game, 
 and, on the launch of `turned_stitched` that turns, the scoreboard layout's variable, under which no launch
 has turned an output. The directory that variable names, which the window gives every launch, is one of the
 case's own, and every launch has to leave it empty: a paused run alone keeps a picture there, and no case
-pauses its launch. The failure analysis' binding is given by the cases of the whole line.
+pauses its launch. The failure analysis' binding is given by the cases that play the window's line whole.
 
 A MANAGED RUN OF A CASE STANDS UNDER THE FINALIZER, AND A DESKTOP'S DOES NOT. The window makes the run itself:
 it creates the run and its manifest below its output root (hm::publication::CreateRun and BeginRun, with
@@ -244,16 +247,22 @@ TEN_BITS, EIGHT_BITS = "half4-bits", "rgba8"
 #   page_stop   the operator's Stop at the open page of a managed run, by an interrupt, as the window stops a
 #               run that has shown no picture: the status the run ends with, which is the finalizer's for a run
 #               it was interrupted in, whatever its program ended with; what the run's receipt says; whether
-#               its working directory stands; and whether the game stays claimed
+#               its working directory stands; whether the game stays claimed; and whether the program plays
+#               pairs behind the stop (`plays`). The application ends a run that is interrupted at its page as
+#               it ends one at its recording's end: the page closes with nothing saved, the pairs that were
+#               under way are played with no board, its channel shows its first picture, and its last record
+#               counts them
 ANSWERS = {
     "launcher": dict(precision=None, kept=TEN_BITS, sensors_status=1, sensors_record=True,
                      named=("refuses", 1, "AMD Program does not yet support diagnostic drawing: "
                                           "pipeline.hmplaycropper.plot-player-tracking"),
                      turn_keeps=True, timeline=False, binding=False,
-                     page_stop=dict(code=128 + signal.SIGINT, receipt="failed", working=True, claimed=False)),
+                     page_stop=dict(code=128 + signal.SIGINT, receipt="failed", working=True, claimed=False,
+                                    plays=False)),
     "one": dict(precision=FORCED_OFF, kept=EIGHT_BITS, sensors_status=9, sensors_record=False,
                 named=("plays",), turn_keeps=False, timeline=True, binding=True,
-                page_stop=dict(code=128 + signal.SIGINT, receipt="failed", working=True, claimed=False)),
+                page_stop=dict(code=128 + signal.SIGINT, receipt="failed", working=True, claimed=False,
+                               plays=True)),
 }
 # The stitching library's sentence for two recordings whose sensors give no offset (ImuSynchronization.cpp).
 NO_OFFSET = "IMU correlation is weak or constant; use audio or record shared rig movement"
@@ -635,10 +644,10 @@ def played(line, play, run, log, what):
     return frames
 
 
-def paired(line, play, run, log, what):
-    """The pairs of a launch of the window's line that was told to stop, by either program: counted from the
-    first with none left out, the first at the start, as many as the last record counts; and the channel the
-    launch shows said its first picture once, and none failed. Returns the pairs."""
+def paired(line, play, run, log, what, least=STOPPED_AFTER):
+    """The pairs of a launch of the window's line that was told to stop, by either program: at least `least`,
+    counted from the first with none left out, the first at the start, as many as the last record counts; and
+    the channel the launch shows said its first picture once, and none failed. Returns the pairs."""
     context, name = line.context, line.name
     text = calibration.text_of(run)
     tail = text[-3000:]
@@ -646,7 +655,7 @@ def paired(line, play, run, log, what):
     pairs = [dict(word.split("=", 1) for word in entry.split()[1:]) for entry in lines
              if entry.startswith("HSTREAM_AMD_FRAME ")]
     frames = [(int(pair["sequence"]), int(pair["time-ns"])) for pair in pairs]
-    assert len(frames) >= STOPPED_AFTER and [sequence for sequence, _ in frames] == list(range(len(frames))), (
+    assert len(frames) >= least and [sequence for sequence, _ in frames] == list(range(len(frames))), (
         name, what, "the pairs", frames[:5], len(frames), tail)
     start_ns = int(float(line.start) * 10**9)
     assert 0 <= frames[0][1] - start_ns < 10**9 // 20, (name, what, "the first pair", frames[0], line.start)
@@ -1076,7 +1085,8 @@ def whole_stop(line):
     picture yet by an interrupt. The calibration is complete by then, under the window's owner. Nothing is
     published: no archive, no database and no timeline stands in the game's directory, and no corners are
     saved. What the stopped run leaves is each program's own: its status, whether the game stays claimed, what
-    its receipt says, and whether its working directory stands. Then the window's same Play again, which is
+    its receipt says, whether its working directory stands, and whether it plays the pairs that were under way
+    behind the stop. Then the window's same Play again, which is
     its Play of a calibrated game: under an owner the window reserves anew, with nothing of a calibration
     asked; the page again, answered, and the run publishes."""
     context, case = line.context, line.case
@@ -1089,7 +1099,17 @@ def whole_stop(line):
     assert line.watch.pages == 1, (line.name, what, "the page was not reached", text[-3000:])
     assert not run.left, (line.name, what, "a process is left", run.left)
     assert "MIOpen Error" not in text, (line.name, what, "MIOpen could not keep its kernels")
-    assert not any(entry.startswith("HSTREAM_AMD_FRAME ") for _, entry in log), (line.name, what, "a pair was played")
+    # A program that plays pairs behind the stop plays the ones that were under way and no more: fewer than a
+    # Play that was not stopped is told to stop at, every one behind the page, counted from the first, with the
+    # channel's first picture and a last record that counts them.
+    lines = [entry for _, entry in log]
+    at_page = next(index for index, entry in enumerate(lines) if PAGE(entry))
+    assert not any(entry.startswith("HSTREAM_AMD_FRAME ") for entry in lines[:at_page]), (
+        line.name, what, "a pair was played before the page")
+    behind = sum(1 for entry in lines if entry.startswith("HSTREAM_AMD_FRAME "))
+    assert behind < STOPPED_AFTER, (line.name, what, "the stop at the page was not taken", behind)
+    if behind:
+        paired(line, play, run, log, what, least=1)
     # The calibration was complete before the page: it stays the window's owner's, and no corners are saved.
     case.solved_under(run, what, leveling=True, mask=True)
     state = case.state_saved()
@@ -1106,7 +1126,7 @@ def whole_stop(line):
     nothing_kept(line, what)
     # What the stopped run leaves, which is each program's own: held once the Play that follows has been
     # played, so that a program that answers otherwise is still shown that Play.
-    stopped = dict(code=run.code, receipt=receipt, working=working, claimed=claimed)
+    stopped = dict(code=run.code, receipt=receipt, working=working, claimed=claimed, plays=bool(behind))
     said = text[-3000:]
     print("=== %s: the stopped run leaves %s" % (line.name, json.dumps(stopped)), file=sys.stderr, flush=True)
     # The window's same Play again: the game is calibrated now.
@@ -1137,12 +1157,14 @@ def view_board(line):
     to frame its saved alignment again, which the desktop's own Save staged, and the corners of its board are
     nobody's. The window's line of that Play: the completion it asks for from the stage that frames, the
     request's owner by its word and its variable, and no prompt's variable, since a view edit is reviewed only
-    where its review is asked; under the embedded windows, with the DriveGPT database off, from the Playback
-    start the game saves, which is the recording's beginning where the desktop's Save wrote the baseline's. The
-    view is framed again in a pass of its own and the rink mask made in the next, the alignment kept; Program
-    then asks for the board's corners at its first picture, at the selector's page, behind the record of its
-    restart, and the case answers: the corners are the game's, on the stitched output of the view framed
-    again."""
+    where its review is asked; as the baseline's window writes it, under the embedded windows with the DriveGPT
+    database on, which makes it a managed run for the telemetry alone, with the layout's variable and the
+    failure analysis' binding, from the Playback start the game saves, which is the recording's beginning where
+    the desktop's Save wrote the baseline's. The view is framed again in a pass of its own and the rink mask
+    made in the next, the alignment kept; Program then asks for the board's corners at its first picture, at
+    the selector's page, behind the record of its restart, and the case answers: the corners are the game's, on
+    the stitched output of the view framed again. The run publishes the play tracker's database and nothing
+    else."""
     context, case = line.context, line.case
     staged = os.environ.get(STAGED)
     assert staged, (line.name, "this case plays a request the desktop staged: name the staged states' directory in "
@@ -1162,9 +1184,14 @@ def view_board(line):
     line.count = int(state.get("frame_count", line.count))
     line.start = (case.saved().get("playback") or {}).get("start_seconds", 0)
     maps, output = case.maps(), (case.saved().get("rink") or {}).get("stitched_output_generation")
-    play = line.play(owner, stage="canvas", drivegpt=False, crop_dialog=False, leveling_dialog=False)
+    line.binding = uuid.uuid4().hex + uuid.uuid4().hex
+    play = line.play(owner, stage="canvas", crop_dialog=False, leveling_dialog=False)
+    assert play.managed() and play.capture_telemetry() and play.render and play.embedded and not play.archives, (
+        line.name, "the state")
+    assert "--options=rink.scoreboard.readings.record=false" in window.words(play, line.settings()), (
+        line.name, "Keep timeline's word")
     what = "the window's Play behind a saved view edit, the board's corners nobody's"
-    run, log, operator = launched(line, play, {}, answers_page(line, CORNERS))
+    run, log, operator = launched(line, play, {}, answers_page(line, CORNERS), managed=True)
     frames = played(line, play, run, log, what)
     stages = case.stages(run)
     assert set(stages) == REFRAME | {MASK_STAGE} and set(stages.values()) == {"complete"}, (
@@ -1177,7 +1204,9 @@ def view_board(line):
             key: after.get(key) for key in ("status", "stale_from", "invalidation_id")}, bool(after.get("reframe")))
     assert case.maps() != maps and case.saved()["rink"]["stitched_output_generation"] != output, (
         line.name, what, "the view was not made again")
-    return dict(frames=frames, page=page_answered(line, CORNERS, what), stages=sorted(stages))
+    found = dict(frames=frames, page=page_answered(line, CORNERS, what), stages=sorted(stages),
+                 binding=bound(line, what))
+    return dict(found, published=published(line, play, frames, what))
 
 
 def play_case(context, name):

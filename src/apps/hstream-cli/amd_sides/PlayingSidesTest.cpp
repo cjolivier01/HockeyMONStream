@@ -11366,12 +11366,15 @@ void TheViewFramedAgain(const fs::path& games) {
     // THE WINDOW'S PLAY BEHIND A SAVED VIEW EDIT (unit 30n) is none of those launches: its rink mask is of a
     // selected time, the baseline's, so the view is framed again in a pass of its own, which discards, the mask
     // is made in the next, and the graph the line asks for is made behind them, whatever the start and the
-    // pace. From the recording's beginning and not paced, under the desktop's windows and the layout's
-    // variable, with a board whose corners Program asks for at a page behind the passes, the line goes on.
+    // pace. From the recording's beginning and not paced, under the desktop's windows, the layout's variable
+    // and a manifest, as a run for the telemetry alone with Keep timeline's word, and with a board whose
+    // corners Program asks for at a page behind the passes, the line goes on.
     {
       const fs::path frames = games.parent_path() / "view-board-layout-frames";
       fs::create_directories(frames);
       setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
       unprepared();
       opened(
           {"p",
@@ -11385,9 +11388,13 @@ void TheViewFramedAgain(const fs::path& games) {
            "--options=playback.realtime=false",
            "--ui-preview-windows=stitched:1001,program:1002,source0:1003,source1:1004",
            "--ui-preview-active=program",
-           "--options=pipeline.hmaudio.enable=1"},
+           "--options=hstream_ui.job.capture_telemetry=true",
+           "--options=pipeline.hmaudio.enable=1",
+           "--options=rink.scoreboard.readings.record=false"},
           "the window's Play behind a saved view edit from the beginning, before a board: framed in passes");
+      unsetenv("HSTREAM_JOB_MANIFEST");
       unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+      fs::remove(manifest);
       fs::remove_all(frames);
     }
     // A saved request under its review: the leveling's and the crop's variables, with the two tools an answer
