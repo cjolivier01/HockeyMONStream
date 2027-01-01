@@ -102,7 +102,7 @@ CASES = ["view_saved", "class_in_process", "class_tools", "class_crop", "class_l
          "view_saved_outputs", "view_saved_archive", "view_saved_preview", "view_monitor", "view_width_outputs",
          "view_stop_outputs", "view_tool_fails_outputs", "view_review_outputs",
          # A view edit in a managed run, which is what a desktop's Play with an export on is.
-         "view_width_managed", "view_own_managed",
+         "view_width_managed", "view_own_managed", "view_saved_managed",
          # And into archives alone, the desktop's Play with an export on and no preview.
          "view_width_managed_archives"]
 
@@ -388,11 +388,13 @@ def under(case, run, what, frames, sinks, panorama=False):
     return names, calibration.shown(case, run, what, "stitched" if panorama else "program") if shows else None
 
 
-def play_saved(case, plan, what, panorama=False, extra_env=None, sinks=None):
+def play_saved(case, plan, what, panorama=False, extra_env=None, sinks=None, managed=False):
     """One staged request played by the desktop's line, by the program under test: Program's line, which makes
     the rink mask, or the panorama's alone, which makes none; into the sink that discards, or with `sinks`
-    in its place. Returns what was found: the pairs, the canvas made, what the saved state says of the mask,
-    what the launch published, and with `sinks` its archives and the pictures its preview drew."""
+    in its place; `managed`, as a managed run, which is what the desktop's Play with an export on is. Returns
+    what was found: the pairs, the canvas made, what the saved state says of the mask, what the launch
+    published, and with `sinks` its archives (a managed run's as it published them) and the pictures its
+    preview drew."""
     request = case.stage(plan)
     owner = request["desired_owner"]
     before, kept = case.published(), alignment(case.state / OPTIMIZED)
@@ -401,9 +403,17 @@ def play_saved(case, plan, what, panorama=False, extra_env=None, sinks=None):
     line = case.view_line("--clean-expected-invalidation-id=" + owner, panorama=panorama)
     if sinks:
         line, env = with_outputs(case, line, sinks, panorama, env)
+    run_name = None
+    if managed:
+        line, run_name = case.managed(line)
     run = case.launch(line, env=env)
     frames = case.reframed(run, what, before, kept, owner, mask=not panorama)
-    names, drew = under(case, run, what, frames, sinks, panorama) if sinks else (None, None)
+    if managed:
+        names = case.published_run(run_name, what, frames, sinks)
+        shows = "RENDER" in sinks.split(",")
+        drew = calibration.shown(case, run, what, "stitched" if panorama else "program") if shows else None
+    else:
+        names, drew = under(case, run, what, frames, sinks, panorama) if sinks else (None, None)
     assert not called.exists(), (case.name, what, "pto_gen or autooptimiser was called")
     made = case.provenance()
     asked = request.get("desired_view") or {}
@@ -940,6 +950,18 @@ def view_saved_outputs(case):
     plays nothing."""
     return saved_under(case, "a saved view edit played into archives and under a preview",
                        case.context.answers["archives"] + ",RENDER")
+
+
+def view_saved_managed(case):
+    """The desktop's Play of a saved view edit with an export on, which is a managed run: the staged request
+    of the width played by the desktop's line under a manifest, with the role's archives and the desktop's
+    preview on it. The view is framed again and the mask made in two passes into nothing; the launch's own
+    graph writes and shows, and the run publishes one file for each archive under one number."""
+    began = time.monotonic()
+    what = "a saved view edit played in a managed run"
+    found = play_saved(case, "width", what, sinks=case.context.answers["archives"] + ",RENDER", managed=True)
+    return dict(frames=found["frames"], canvas=found["canvas"], mask=found["mask"], published=found["archives"],
+                drawn=found["drawn"], seconds=round(time.monotonic() - began, 1))
 
 
 def view_saved_archive(case):

@@ -62,6 +62,9 @@ def number(value):
 class Launch(base.Launch):
     def __init__(self, arguments, told):
         super().__init__(arguments, told)
+        if self.fault == "channel_silent":
+            # A faulty program's channel never says its first picture.
+            self.first_picture = lambda: None
         # A variable asks where its value is exactly 1.
         self.asks = {prompt: os.environ.get(variable) == "1" for prompt, variable in VARIABLES.items()}
         if self.fault == "interrupt_status":
@@ -452,14 +455,21 @@ def finalize(words):
         if path.suffix.lower() in (".mp4", ".mkv") and path.is_file() and fault != "publishes_nothing":
             kind = "stitched" if path.name.startswith("stitched") else "program"
             # A publication makes each archive an MP4, whatever its program wrote it as.
-            destination = game / ("%s-%s_output-with-audio-1.mp4" % (
-                game.name, "stitched" if kind == "stitched" else "program_8k"))
+            # One number for every archive of a run. A faulty finalizer gives the stitched one another.
+            destination = game / ("%s-%s_output-with-audio-%d.mp4" % (
+                game.name, "stitched" if kind == "stitched" else "program_8k",
+                2 if fault == "two_numbers" and kind == "stitched" else 1))
             say("Preparing " + destination.name)
             shutil.move(str(path), str(destination))
             sidecar = Path(str(destination) + ".hstream-archive.json")
             sidecar.write_text("{}\n")
             artifacts += [dict(kind=kind, destination=str(destination)),
                           dict(kind="sidecar", video_kind=kind, destination=str(sidecar))]
+    # A run for the telemetry alone publishes the play tracker's database and nothing else.
+    if "--telemetry-only" in words[:words.index("--")] and fault != "telemetry_unpublished":
+        database = game / ("%s_telemetry-1.db" % game.name)
+        database.write_text("a database\n")
+        artifacts.append(dict(kind="telemetry", destination=str(database)))
     if fault == "game_debris":
         (game / ".hstream-publication-staging").write_text("")
     (state / ".hm-output-publication.lock").write_text("")
@@ -470,11 +480,35 @@ def finalize(words):
     return 0
 
 
+def said_drawn(launch):
+    """What the application's preview says at a run's end where the line has a render sink and none of the
+    desktop's channels: the pictures Program's preview, or the stitched monitor, drew into no window. (Under
+    the desktop's channels the calibration's stand-in says it.) A faulty program says none."""
+    if (launch.application and "RENDER" in launch.sinks() and not launch.shown_first()
+            and os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") == "1" and launch.fault != "preview_undrawn"):
+        channel = "stitched" if "stitching-calibration-only" in launch.flags else "program"
+        say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=0" % (channel, base.PAIRS))
+
+
+def kept_frame(launch):
+    """The scoreboard layout's directory, which the desktop names on every launch of the native runner
+    (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR): a launch keeps a frame there only at a pause of the process, which
+    no case of these asks for. A faulty program keeps one."""
+    frames = os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR")
+    if frames and launch.fault == "layout_frame_kept":
+        Path(frames, "frame.png").write_bytes(b"a frame")
+
+
 def main():
     if sys.argv[1:2] == ["--finalize"]:
         return finalize(sys.argv[2:])
     told = json.loads(os.environ["PROMPT_STAND_IN"])
-    return Launch(sys.argv[1:], told).run()
+    launch = Launch(sys.argv[1:], told)
+    status = launch.run()
+    if status == 0:
+        said_drawn(launch)
+    kept_frame(launch)
+    return status
 
 
 if __name__ == "__main__":

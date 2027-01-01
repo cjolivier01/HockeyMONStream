@@ -195,7 +195,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}) or (case in HOLDING and not leases):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 18, "eighteen cases")
+        expect(len(module.CASES) == 20, "twenty cases")
         expect(module.NOT_PLAYED == {"launcher": module.NOT_PLAYED["launcher"]} and
                list(module.NOT_PLAYED["launcher"]) == ["restart_edit"], "one case is not played by one role")
         refused(None, "restart_edit", False, "not played by this program")
@@ -303,6 +303,27 @@ def main():
                 ("archive_missing", "desk_managed", True, ("the archives published",)),
                 ("archive_short", "desk_managed", False, ("the pictures of the published",)),
                 ("paint_unasked", "desk_managed", True, ("the prompts' records",)),
+                # What the managed cases hold and a program could do otherwise: the mask a managed run made is
+                # marked reviewed, and the operator's angles and crop are what the game holds.
+                ("unmarked", "desk_managed", True, ("the mask is not marked reviewed",)),
+                ("answer_ignored", "one_pass_managed", True, ("the leveling's angles in the game",)),
+                ("crop_ignored", "one_pass_managed", False, ("the crop in the game",)),
+                # A preview with none of the desktop's channels draws its pictures (the application says so).
+                ("preview_undrawn", "desk_managed", True, ("the pictures the preview drew",)),
+                ("preview_undrawn", "outputs_one_pass", True, ("the pictures the preview drew",)),
+                # The panorama's calibration in the line's own graph under the stitched monitor.
+                ("leveling_unasked", "monitor_own_graph", True, ("the stages",)),
+                ("paint_unasked", "monitor_own_graph", False, ("the prompts' records",)),
+                ("channel_silent", "monitor_own_graph", True, ("the channels that said a first picture",)),
+                ("channel_silent", "monitor_own_graph", False, ("the channels that said a first picture",)),
+                ("preview_archives", "monitor_own_graph", True, ("an archive was written",)),
+                # A managed run for the telemetry alone under the prompts.
+                ("finalizer:receipt_open", "desk_telemetry_managed", True, ("the run's receipt",)),
+                ("finalizer:telemetry_unpublished", "desk_telemetry_managed", False, ("the telemetry published",)),
+                ("finalizer:work_left", "desk_telemetry_managed", True, ("the run's working directory is left",)),
+                ("paint_unasked", "desk_telemetry_managed", False, ("the prompts' records",)),
+                # The scoreboard layout's variable, which the application's launches carry: left empty.
+                ("layout_frame_kept", "desk_calibration", True, ("the scoreboard layout's directory is left empty",)),
                 # And that managed run into an archive alone.
                 ("finalizer:receipt_open", "desk_managed_archives", True, ("the run's receipt",)),
                 ("archive_missing", "desk_managed_archives", False, ("the archives published",)),

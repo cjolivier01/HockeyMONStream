@@ -194,7 +194,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 28, "twenty-eight cases")
+        expect(len(module.CASES) == 29, "twenty-nine cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
@@ -375,6 +375,21 @@ def main():
                 ("finalizer:work_left", "view_own_managed", both, ("the run's working directory is left",)),
                 ("archive_short", "view_own_managed", both, ("the pictures of the published",)),
                 ("retired_shows", "view_own_managed", (True,), ("the channels that said a first picture",)),
+                # A saved request in a managed run.
+                ("finalizer:receipt_open", "view_saved_managed", both, ("the run's receipt",)),
+                ("archive_short", "view_saved_managed", both, ("the pictures of the published",)),
+                ("reframe_solves", "view_saved_managed", both, ("the stages of a reframe",)),
+                # What the cases under outputs hold and a program could do otherwise: a graph that frames again
+                # writes no archive, which a stop or a failing tool would leave; Program's channel says its first
+                # picture in a managed run beside a preview; a run's archives are published under one number.
+                ("reframe_writes", "view_stop_outputs", both, ("an archive was written",)),
+                ("reframe_writes", "view_tool_fails_outputs", both, ("an archive was written",)),
+                ("channel_silent", "view_width_managed", both, ("the channels that said a first picture",)),
+                ("finalizer:two_numbers", "view_width_managed", (True,), ("the archives published",)),
+                # The scoreboard layout's variable, which the application's launches carry as the desktop's do:
+                # a view edit is played with it, and its directory is left empty.
+                ("layout_refused", "view_saved_outputs", (True,), ("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR",)),
+                ("layout_frame_kept", "view_saved", (True,), ("the scoreboard layout's directory is left empty",)),
                 # And a managed run into archives alone.
                 ("finalizer:publishes_nothing", "view_width_managed_archives", both, ("the archives published",)),
                 ("archive_short", "view_width_managed_archives", both, ("the pictures of the published",)),

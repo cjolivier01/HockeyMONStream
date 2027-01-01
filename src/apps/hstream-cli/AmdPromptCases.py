@@ -49,8 +49,12 @@ import AmdCalibrationCases as calibration
 from AmdCalibrationCases import MASK, SOLVE, pictures, play, text_of, unplayed, with_sinks
 from AmdOnePassCalibrationTest import set_saved_scalar
 
+# The directory the desktop names for the scoreboard layout's frames on every launch of the native runner.
+LAYOUT_FRAMES = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"
+
 CASES = ["desk_calibration", "desk_outputs", "desk_one_pass", "desk_kept", "desk_panorama", "outputs_one_pass",
-         "monitor_panorama", "desk_managed", "desk_managed_archives", "one_pass_managed", "prompt_stop",
+         "monitor_panorama", "monitor_own_graph", "desk_managed", "desk_managed_archives", "desk_telemetry_managed",
+         "one_pass_managed", "prompt_stop",
          "prompt_terminate", "prompt_no_owner", "review", "prompt_held", "other_reference", "stale_prompted",
          "restart_edit"]
 
@@ -407,10 +411,31 @@ class Case(calibration.Case):
         env.update(more or {})
         return env
 
+    def layout_frames(self):
+        """The directory the desktop names for the scoreboard layout's frames on every launch of the native
+        runner (LAYOUT_FRAMES): one of the case's own. A launch keeps a frame there only at a pause of the
+        process, which no case of these asks for, so every launch has to leave it empty."""
+        directory = self.root / "layout-frames"
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return directory
+
     def launch(self, args, steps=(), env=None):
         """A launch as the calibration's cases make one, with the time each of its lines was read: kept beside
         the launch's output where the cases keep one (HSTREAM_AMD_TEST_LOGS), each line behind its time in
-        seconds, which is a form scripts/calibration_timeline.py reads."""
+        seconds, which is a form scripts/calibration_timeline.py reads. The one application's launches carry
+        the scoreboard layout's variable as the desktop's do, at a directory they have to leave empty; the
+        launcher's control is played without it."""
+        carries = self.context.application and bool(args) and args[0] != self.context.launcher
+        if carries:
+            env = dict(env or {})
+            env.setdefault(LAYOUT_FRAMES, str(self.layout_frames()))
+        run = self.timed(args, steps, env)
+        if carries:
+            kept = sorted(path.name for path in self.layout_frames().iterdir())
+            assert not kept, (self.name, "the scoreboard layout's directory is left empty", kept)
+        return run
+
+    def timed(self, args, steps, env):
         self.times = []
 
         def stamped(when):
@@ -430,12 +455,13 @@ class Case(calibration.Case):
             Path(logs, "%02d-%s-%s.timed.log" % (self.context.kept, self.name, self.context.role)).write_text(
                 "".join(self.times))
 
-    def managed(self, line):
+    def managed(self, line, telemetry=False):
         """`line` as a managed run's command, which is what a desktop's Play with an export on is: the
         finalizer makes a run below the output root the launch is given, as the window does, runs the line
         under the run's manifest, keeps what the line prints in the run's log and publishes what it wrote into
         the game. The command is one process to its launcher, which says the finalizer's lines and its
-        program's (MANAGED). Returns the command and the run's name."""
+        program's (MANAGED). With `telemetry` the run is one for the telemetry alone, which the window makes
+        where it records and no export is on. Returns the command and the run's name."""
         finalizer = self.context.finalizer
         assert finalizer, (self.name, "this case is a managed run: name the finalizer with --finalizer=PATH")
         run = "case-" + uuid.uuid4().hex
@@ -447,7 +473,8 @@ class Case(calibration.Case):
         self.game_held = set(self.game.iterdir())
         return [sys.executable, "-B", str(wrapper), str(self.root / ("managed-" + run + ".log")),
                 str(root / self.game.name / "runs" / run / "pipeline.log"),
-                finalizer, "--game-dir", str(self.game), "--work-root", str(root), "--run-id", run, "--", *line], run
+                finalizer, "--game-dir", str(self.game), "--work-root", str(root), "--run-id", run,
+                *(["--telemetry-only"] if telemetry else []), "--", *line], run
 
     def published_run(self, run, what, frames, sinks):
         """What a managed run published: its receipt says complete, its working directory is gone, the game's
@@ -482,6 +509,35 @@ class Case(calibration.Case):
                 self.name, what, "the pictures of the published " + kind, held_pictures, frames)
         return {kind: dict(name=path.name, pictures=frames, streams=streams(path))
                 for kind, path in sorted(videos.items())}
+
+    def published_telemetry(self, run, what):
+        """What a managed run for the telemetry alone published: its receipt says complete, its working
+        directory is gone, and the game's directory gained the play tracker's database and nothing else.
+        Returns the database's name."""
+        record = self.state / ("hstream-job-" + run + ".yaml")
+        receipt = yaml.safe_load(record.read_text()) if record.is_file() else None
+        assert receipt and receipt.get("state") == "complete", (
+            self.name, what, "the run's receipt", receipt.get("state") if receipt else "none")
+        left = self.root / "output" / self.game.name / "runs" / run
+        assert not left.exists(), (self.name, what, "the run's working directory is left", str(left))
+        named = {item["kind"]: Path(item["destination"]) for item in receipt.get("artifacts") or []}
+        assert set(named) == {"telemetry"} and len(receipt.get("artifacts") or []) == 1, (
+            self.name, what, "the telemetry published", sorted(named))
+        gained = set(self.game.iterdir()) - self.game_held
+        assert {path.resolve() for path in gained} == {named["telemetry"].resolve()}, (
+            self.name, what, "what the game's directory gained", sorted(path.name for path in gained))
+        return named["telemetry"].name
+
+    def previewed(self, run, what, channel="program"):
+        """A preview with none of the desktop's channels on the line drew its pictures: where the role's program
+        says such a count at the run's end (the application's preview, into no window), it is more than none.
+        Returns the count, or nothing where the program says none."""
+        if not self.context.answers["drawn"]:
+            return None
+        drawn = dict((name, int(count)) for name, count in
+                     re.findall(r"^HSTREAM_AMD_PREVIEW_DRAWN channel=(\S+) pictures=(\d+) ", text_of(run), re.M))
+        assert drawn.get(channel, 0) > 0, (self.name, what, "the pictures the preview drew", drawn)
+        return drawn[channel]
 
     def prompted(self, args, script, env=None):
         """One launch under an operator who answers by `script`. Returns the run and the operator."""
@@ -707,6 +763,29 @@ def desk_managed_under(case, what, sinks):
     case.reviewed(what)
     published = case.published_run(managed, what, frames, sinks)
     assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
+    drew = case.previewed(run, what) if "RENDER" in sinks.split(",") else None
+    return dict(frames=frames, published=published, drawn=drew)
+
+
+def desk_telemetry_managed(case):
+    """The desktop's default Play of a game it has still to calibrate, with its database on and its dialogs on:
+    the window makes a managed run for the telemetry alone where it records and no export is on. The
+    calibration is made under its prompts in the passes of that run, into the sink that discards, and the run
+    publishes the play tracker's database and nothing else."""
+    owner, maps = case.desk_game()
+    what = "the desktop's calibration under its prompts in a managed run for the telemetry alone"
+    command, managed = case.managed(
+        case.line("--clean-expected-invalidation-id=" + owner, "--options=telemetry.enabled=1",
+                  "--options=hstream_ui.job.capture_telemetry=true"), telemetry=True)
+    run, operator = case.prompted(command, dict(leveling=[SKIP], crop=[WHOLE], paint=[KEEP]), case.desk(owner))
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved_under(run, what)
+    case.answered(run, operator, [("leveling", SKIP), ("paint", KEEP)], what)
+    case.nothing_left(operator, what)
+    case.reviewed(what)
+    published = case.published_telemetry(managed, what)
+    assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
     return dict(frames=frames, published=published)
 
 
@@ -815,9 +894,10 @@ def one_pass_under(case, what, managed):
     case.leveled(what)
     case.reviewed(what, strokes=True)
     assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
+    drew = case.previewed(run, what)
     if managed:
         return dict(frames=frames, published=case.published_run(run_name, what, frames, sinks),
-                    prompts=operator.prompts())
+                    prompts=operator.prompts(), drawn=drew)
     written = case.archives()
     assert len(written) == 1, (case.name, what, "the archives written", [str(path) for path in written])
     held_pictures = pictures(written[0])
@@ -845,10 +925,11 @@ def one_pass_managed(case):
 
 
 def monitor_panorama(case):
-    """The desktop's Play of the stitched panorama under its window, with its rink mask, of a game it has still
-    to calibrate: the calibration is made under the stitched monitor, every prompt asked there, and the
-    panorama is then played into the monitor, which draws into no window here. No stage of Program runs and
-    no archive is written."""
+    """The desktop's Play of the stitched panorama under its window, with its rink mask of a selected time, of
+    a game it has still to calibrate: the calibration is made in passes of its own, which show nothing, every
+    prompt asked there, and the panorama is then played into the monitor, which draws into no window here. No
+    stage of Program runs and no archive is written. (The line's own graph under the monitor is
+    monitor_own_graph.)"""
     owner, maps = case.desk_game()
     what = "the panorama's calibration under its prompts, under the stitched monitor"
     replies = [("leveling", LEVEL), ("crop", CROP), ("paint", KEEP)]
@@ -866,6 +947,42 @@ def monitor_panorama(case):
     assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
     assert not case.archives(), (case.name, what, "an archive was written", case.archives())
     return dict(frames=frames, prompts=operator.prompts())
+
+
+def monitor_own_graph(case):
+    """The desktop's Play of the stitched panorama under its window, with a rink mask of the first frame, of a
+    game it has still to calibrate, on a launch that begins after the recording's start: the application
+    calibrates in the graph the line asks for, under the desktop's channels, with every prompt asked there,
+    retires that graph with its output closed and makes it again for the playback; the launcher calibrates in
+    passes of its own. The stitched channel says its first picture once, behind the last prompt. No archive is
+    written."""
+    owner, maps = case.desk_game()
+    what = "the panorama's calibration under its prompts in the line's own graph, under the stitched monitor"
+    replies = [("leveling", LEVEL), ("crop", CROP), ("paint", STROKE)]
+    line = with_sinks(case.line("--stitching-calibration-only", "--stitching-calibration-with-ice-mask",
+                                "--clean-expected-invalidation-id=" + owner,
+                                "--options=stitching.rink_mask_frame_time=auto", calibration.SOUND,
+                                *calibration.MONITORS), "RENDER")
+    run, operator = case.prompted(line, dict(leveling=[LEVEL], crop=[CROP], paint=[STROKE]),
+                                  calibration.unseen(case, case.desk(owner)))
+    case.ended_well(run, what)
+    frames = case.played(run, what, tracks=False)
+    case.solved_under(run, what)
+    case.answered(run, operator, replies, what)
+    case.nothing_left(operator, what)
+    case.leveled(what)
+    case.reviewed(what, strokes=True)
+    assert case.frame().get("selection") == "auto", (case.name, "the mask's frame", case.frame())
+    drew = calibration.shown(case, run, what, "stitched")
+    text = text_of(run)
+    asked = [found.start() for found in
+             re.finditer(r"^HSTREAM_(?:RINK_LEVELING|PROJECTION_CROP|RINK_MASK_PAINT) status=ready ", text, re.M)]
+    first = text.index("HSTREAM_PREVIEW channel=stitched status=ready ")
+    assert asked and first > asked[-1], (case.name, what, "the monitor's first picture stands behind the prompts",
+                                         first, asked)
+    assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
+    assert not case.archives(), (case.name, what, "an archive was written", case.archives())
+    return dict(frames=frames, prompts=operator.prompts(), drawn=drew)
 
 
 def stopped_in(case, by, script, args, env, prompt, what, published, later=None):
