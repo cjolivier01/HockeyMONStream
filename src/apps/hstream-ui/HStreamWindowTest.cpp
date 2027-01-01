@@ -10,6 +10,7 @@
 #include "hstream/src/libs/common/GpuMemoryProfile.h"
 #include "hstream/src/libs/publication/Publication.h"
 #include "hstream/src/libs/recording/Database.h"
+#include "hstream/src/libs/shifts/ShiftStorage.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -33,12 +34,14 @@
 #include <QtTest/qtest_widgets.h>
 #include <QtTest/qtestmouse.h>
 #include <QtCore/QDir>
+#include <QtCore/QDirIterator>
 #include <QtCore/QElapsedTimer>
 #include <QtCore/QFile>
 #include <QtCore/QFileInfo>
 #include <QtCore/QJsonArray>
 #include <QtCore/QJsonDocument>
 #include <QtCore/QJsonObject>
+#include <QtCore/QMap>
 #include <QtCore/QPointer>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QScopeGuard>
@@ -4526,6 +4529,164 @@ bool test_game_selection_history() {
       return false;
   }
   return true;
+}
+
+// A game whose private state holds only what `hstream-shifts` makes of it, the shift directory and the
+// inventory, has no settings. The window selects it and shows what it shows of a game without any state,
+// launches nothing, writes no settings into it and leaves its shift documents as they were.
+bool test_game_with_shift_state_alone() {
+  QTemporaryDir fixtures;
+  QTemporaryDir preferences;
+  if (!fixtures.isValid() || !preferences.isValid())
+    return false;
+  const QByteArray previous_root = qgetenv("HM_GAME_DIR");
+  const QByteArray previous_config = qgetenv("XDG_CONFIG_HOME");
+  absl::Cleanup restore = [&] {
+    qputenv("HM_GAME_DIR", previous_root);
+    qputenv("XDG_CONFIG_HOME", previous_config);
+  };
+  qputenv("XDG_CONFIG_HOME", preferences.path().toLocal8Bit());
+  const QString root = fixtures.filePath("games");
+  const QString plain = root + "/plain";
+  const QString shifted = root + "/shifted";
+  if (!QDir().mkpath(plain) || !QDir().mkpath(shifted))
+    return false;
+  // The game's first shift document, written as the tool writes one: the lock, the work directory, the list,
+  // and the inventory refreshed with the producer `shifts`.
+  const std::string list = "{\"schema\": \"hstream-shifts-v1\", \"players\": []}\n";
+  const auto written = hm::shifts::WriteDocument(
+      shifted.toStdString(), "imported-a.json", list, std::chrono::milliseconds(1000), hm::shifts::Waiting{});
+  if (!expect(written.ok(), "The shift document of the fixture must be written: " + std::string(written.message())))
+    return false;
+  // Every path below the game's private state; a file with its bytes.
+  const auto state = [&] {
+    QMap<QString, QByteArray> files;
+    QDirIterator entries(
+        shifted + "/_hockeymon", QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (entries.hasNext()) {
+      const QString path = entries.next();
+      QFile file(path);
+      const bool regular = QFileInfo(path).isFile() && file.open(QIODevice::ReadOnly);
+      files.insert(
+          QDir(shifted + "/_hockeymon").relativeFilePath(path), regular ? file.readAll() : QByteArray("directory"));
+    }
+    return files;
+  };
+  // The inventory's rows for the shift directory: path, role and producer.
+  const auto rows = [](const QByteArray& manifest) {
+    QStringList lines;
+    for (const auto& entry : QJsonDocument::fromJson(manifest).object().value("files").toArray()) {
+      const QJsonObject row = entry.toObject();
+      if (row.value("path").toString().startsWith("_hockeymon/shifts"))
+        lines << row.value("path").toString() + " " + row.value("role").toString() + " " +
+                row.value("producer").toString();
+    }
+    return lines;
+  };
+  const QMap<QString, QByteArray> before = state();
+  const QStringList fixture{
+      ".manifest.lock", "manifest.json", "shifts", "shifts/.lock", "shifts/imported-a.json", "shifts/work"};
+  const QStringList inventoried{
+      "_hockeymon/shifts saved-state shifts",
+      "_hockeymon/shifts/.lock recovery shifts",
+      "_hockeymon/shifts/imported-a.json saved-state shifts",
+      "_hockeymon/shifts/work temporary shifts"};
+  if (!expect(
+          before.keys() == fixture && rows(before.value("manifest.json")) == inventoried,
+          "The fixture must hold the shift directory and the inventory and nothing else: " +
+              QStringList(before.keys()).join(' ').toStdString()))
+    return false;
+
+  qputenv("HM_GAME_DIR", root.toLocal8Bit());
+  HStreamWindow window;
+  window.show();
+  auto* selector = require_child<QComboBox>(&window, "gameSelector");
+  if (!selector ||
+      !expect(selector->findText("plain") > 0 && selector->findText("shifted") > 0, "Both games must be listed"))
+    return false;
+  // What the window shows of the selected game: the value of every named control and the text of every named
+  // label, with the game's own directory and id taken out.
+  const auto read = [&](const QString& directory, const QString& id) {
+    QStringList values;
+    const auto add = [&](const QObject* object, QString value) {
+      if (object->objectName().isEmpty() || object == selector || object->objectName() == "gameIdEdit")
+        return;
+      value.replace(QFileInfo(directory).canonicalFilePath(), "GAME").replace(directory, "GAME");
+      if (value == id)
+        value = "ID";
+      values << object->objectName() + "=" + value;
+    };
+    for (const auto* box : window.findChildren<QSpinBox*>())
+      add(box, QString::number(box->value()));
+    for (const auto* box : window.findChildren<QDoubleSpinBox*>())
+      add(box, QString::number(box->value()));
+    for (const auto* combo : window.findChildren<QComboBox*>())
+      add(combo, combo->currentText());
+    for (const auto* check : window.findChildren<QAbstractButton*>())
+      add(check,
+          QString("%1%2").arg(check->isChecked() ? "checked " : "").arg(check->isEnabled() ? "enabled" : "disabled"));
+    for (const auto* edit : window.findChildren<QLineEdit*>())
+      add(edit, edit->text());
+    for (const auto* label : window.findChildren<QLabel*>())
+      add(label, label->text());
+    values.sort();
+    return values;
+  };
+  // The window looks at a selected game's saved rink map and scoreboard layout on other threads and says
+  // "Checking" until it has: what it shows is read once nothing is being checked and nothing changes any more.
+  const auto shown = [&](const QString& directory, const QString& id) {
+    QStringList values, earlier;
+    QElapsedTimer waited;
+    waited.start();
+    do {
+      earlier = values;
+      QTest::qWait(250);
+      values = read(directory, id);
+    } while ((values != earlier || !values.filter("Checking").isEmpty()) && waited.elapsed() < 60000);
+    return values;
+  };
+  const auto selected = [&](const QString& directory, const QString& id) {
+    window.openGame(id, false, false);
+    return expect(
+        window.gameIdText() == id && selector->currentText() == id &&
+            QFileInfo(window.gameDirectoryText()).canonicalFilePath() == QFileInfo(directory).canonicalFilePath() &&
+            HStreamWindowTestAccess::savedControlConfigLoaded(&window) &&
+            HStreamWindowTestAccess::pipelineRetired(&window) &&
+            !HStreamWindowTestAccess::pipelineStartPending(&window) &&
+            HStreamWindowTestAccess::pipelineRunGeneration(&window) == 0 &&
+            HStreamWindowTestAccess::launchedArguments(&window).isEmpty(),
+        "The game " + id.toStdString() + " must be selected, its settings read without a fault and nothing launched");
+  };
+  if (!selected(plain, "plain"))
+    return false;
+  const QStringList without_state = shown(plain, "plain");
+  if (!expect(
+          without_state.size() > 100, "The window's controls must be read: " + std::to_string(without_state.size())))
+    return false;
+  if (!selected(shifted, "shifted"))
+    return false;
+  const QStringList with_shifts = shown(shifted, "shifted");
+  if (with_shifts != without_state) {
+    for (int index = 0; index < std::min(with_shifts.size(), without_state.size()); ++index)
+      if (with_shifts[index] != without_state[index])
+        std::cerr << "  with shift state: " << with_shifts[index].toStdString()
+                  << "\n  without any state: " << without_state[index].toStdString() << '\n';
+    return expect(false, "A game with shift state alone must be shown as a game without settings");
+  }
+  // Selecting it wrote no settings, and left the shift documents and their rows of the inventory as they were.
+  const QMap<QString, QByteArray> after = state();
+  QStringList added;
+  for (const QString& path : after.keys())
+    if (!before.contains(path))
+      added << path;
+  return expect(
+      !after.contains("config.yaml") && !QFileInfo::exists(shifted + "/config.yaml") &&
+          after.value("shifts/imported-a.json") == QByteArray::fromStdString(list) &&
+          after.value("shifts/.lock") == before.value("shifts/.lock") && after.value("shifts/work") == "directory" &&
+          rows(after.value("manifest.json")) == inventoried && !added.contains("shifts/imported-a.json.tmp") &&
+          added.filter("shifts/").isEmpty(),
+      "Selecting the game must write no settings and leave its shift documents alone; added: " +
+          added.join(' ').toStdString());
 }
 
 bool test_game_setup(HStreamWindow* window, const QString& source_dir) {
@@ -29009,6 +29170,8 @@ int main(int argc, char** argv) {
     return 0;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_GAME_HISTORY_ONLY"))
     return test_game_selection_history() ? 0 : 1;
+  if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_SHIFT_STATE_ONLY"))
+    return test_game_with_shift_state_alone() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_FRESH_EXPERIMENTS_ONLY"))
     return test_fresh_stitching_experiments() && test_first_use_after_imports() ? 0 : 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_SAVED_INPUTS_ONLY"))
@@ -29106,7 +29269,7 @@ int main(int argc, char** argv) {
     QGuiApplication::sync();
     return test_preview_remap_geometry(&window) ? 0 : 1;
   }
-  if (!test_path_preferences() || !test_game_selection_history())
+  if (!test_path_preferences() || !test_game_selection_history() || !test_game_with_shift_state_alone())
     return 1;
   if (qEnvironmentVariableIsSet("HSTREAM_UI_TEST_PATHS_ONLY"))
     return 0;
