@@ -72,6 +72,14 @@ int RunScanProgram(const std::vector<std::string>& arguments) {
     sigaction(SIGCHLD, &children_before, nullptr);
     sigprocmask(SIG_SETMASK, &before, nullptr);
   };
+  // A stop that came before the signals were blocked went to the tool's own answer to one, which tells no
+  // program: no program is started after it. One that comes from here on waits until it is taken below and
+  // sent on. The standard input is not looked at: it is the program's.
+  if (StopSignalled()) {
+    restore();
+    Say("stopped; nothing was written");
+    return kStopped;
+  }
 
   // What this command has said so far is out before the program says its first line into the same output.
   std::cout << std::flush;

@@ -52,6 +52,9 @@ and standing beside it, and the tool's `scan` starts it (`ScanProgram.cpp`):
 - A stop that reaches the tool, SIGINT or SIGTERM, is sent on to the program: the scan says what it kept
   and ends, and the tool ends with the program's status, as it does however the program ends. A terminal's
   Ctrl-C reaches both by itself.
+- A stop that reaches the tool before the program is started starts no program: the tool says `stopped;
+  nothing was written` and ends with status 130. The standard input is not asked there: it is the
+  program's to read.
 - A tool that is killed can send nothing on: the system then stops the program, which ends as a scan that
   is stopped ends, with what it had scanned kept.
 - A program that a signal ended fails the command with status 1 and a line that names the signal, and so
@@ -190,6 +193,11 @@ Refused by name, with status 65, before a picture is read:
   cannot be read;
 - a run none of whose instants has a Program camera and a rotation;
 - a run whose play cannot be estimated: no tracked box keeps its id for half a second, or nobody moves;
+- a run whose list could not be written: a solve copies the game's id as the run recorded it, the file
+  names of the database and of the archive and the names of the cameras' chapters into the run's shift list,
+  and a list holds text in UTF-8 and file names without a path. The scan asks the list's own rules of those
+  names where it starts, before it opens a model, and says `a shift list cannot state this run: ` with the
+  rule, as `game_id must be UTF-8`. A game whose directory is named in another encoding is such a run;
 - work of the same run that was begun under other conditions (below).
 
 With status 69, as something that is missing: what the game does not hold, which is a telemetry database
@@ -255,12 +263,14 @@ shift directory and refreshes the game's inventory, where the evidence stands as
 lock under `--no-wait`, the scan ends with status 75 and keeps its finished work; the next `scan` publishes
 it without reading a picture.
 
-One step of that comes after the evidence has its name: the sync of the shift directory, which is what
-makes the name itself last through a power cut. Where it fails, the evidence stands in the game, whole, and
-is not taken back. The scan then says so (`... holds the whole evidence and has its name, but a step after
-that failed: ...`), refreshes the inventory all the same, prints what a scan that published prints, keeps its
-work beside it and ends with status 1. The next `scan` finds that work, publishes once more without reading
-a picture, and takes the work away.
+Two steps of that come after the evidence has its name: the sync of the shift directory, which is what
+makes the name itself last through a power cut, and the refresh of the inventory. Where the sync fails, the
+evidence stands in the game, whole, and is not taken back. The scan then says so (`... holds the whole
+evidence and has its name, but a step after that failed: ...`), refreshes the inventory all the same, prints
+what a scan that published prints, keeps its work beside it and ends with status 1. Where the inventory
+cannot be refreshed, it says `... is published, but the game's inventory could not be refreshed: ...` and
+does the same. Either way the line ends with where the work is kept, and the next `scan` finds that work,
+publishes once more without reading a picture, lists the evidence and takes the work away.
 
 ### What a scan says
 

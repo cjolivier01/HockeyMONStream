@@ -2313,6 +2313,13 @@ void Games(const fs::path& root) {
                 "shifts-3.evidence is published, but the game's inventory could not be refreshed: ", 0) == 0 &&
             fs::exists(ShiftDirectory(unlisted) / "shifts-3.evidence"),
         "evidence whose game's inventory cannot be refreshed: " + std::string(published.message()));
+    // That answer is of evidence that is in the game, as the answer of a directory that could not be synced is;
+    // no other is, and it is not told by its words.
+    Check(
+        GameEvidenceIsPublished(published) && !PublishedUnflushed(published) &&
+            !GameEvidenceIsPublished(absl::OkStatus()) &&
+            !GameEvidenceIsPublished(absl::UnknownError(std::string(published.message()))),
+        "the answer of evidence that is published and not listed is told from every other");
   }
   // A stop before the lock is asked for writes nothing.
   Waiting stopping;
