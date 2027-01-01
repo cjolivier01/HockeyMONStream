@@ -82,16 +82,27 @@
 // from, without reading the launch's document and the chapters' headers again. The reader does not cross
 // from one pass to the next: the release of what model preparation kept lets it go (Models.cpp).
 //
+// A launch's first source finds its cameras opened and placed (unit 24c, ReaderAhead.h): for a launch that
+// has a detector to make, a step of model preparation begins the reader on a thread of the process's own,
+// from the pipeline's document, which the application has not parsed then, and the making of sources
+// waits for that thread and gives its element what the thread made. What the step begins from is read
+// here, at the end of this file, by the functions a making of sources reads the same values with; the
+// document's own four values are read only in the form the configurator writes them, and whatever else a
+// document says begins no reader. The element uses a given reader only where it is the reader it would
+// make, value for value, so a reading that went wrong costs that reader and nothing else.
+//
 // A single playlist's start, sources that are added while the graph runs and the two test hooks are refused
 // by name where they are asked for.
-// docs/gpu-backend-one-application-plan.md, units 22 to 24, 27, 29, 29d, 30a, 30c and 31f.
+// docs/gpu-backend-one-application-plan.md, units 22 to 24, 24c, 27, 29, 29d, 30a, 30c and 31f.
 #include "src/apps/apps-common/ApplicationSources.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -111,6 +122,7 @@
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
+#include "src/apps/hstream-cli/StitchFrameTimePlan.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationPairs.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
@@ -121,6 +133,7 @@
 #include "src/apps/hstream-cli/amd_sides/LaterCaps.h"
 #include "src/apps/hstream-cli/amd_sides/LentReader.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewRinkMasks.h"
+#include "src/apps/hstream-cli/amd_sides/ReaderAhead.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
@@ -570,13 +583,15 @@ std::vector<std::filesystem::path> Chapters(const NvDsSourceConfig& config) {
   return chapters;
 }
 
-// Whether the stitcher of this configuration stitches at ten bits: its typed property, which is what the
+// Whether a stitcher with these properties stitches at ten bits: its typed property, which is what the
 // stitcher's bin reads to say which packed format the stitcher takes. The value is read as the plugin
 // properties' parser reads a switch for that bin (gst_plugin_properties.cpp, parse_strict_bool): without
-// the blanks at its two ends, in any case. A value that is no switch is an error.
-absl::StatusOr<bool> TenBitStitch(const HmStitcherConfig& stitcher) {
+// the blanks at its two ends, in any case. A value that is no switch is an error. The properties are the
+// parsed configuration's for a making, and the document's own, by the parser's function, for a reader that
+// is begun ahead of the parse (ReaderAhead.h).
+absl::StatusOr<bool> TenBitStitch(const hm::gst::PluginProperties& properties) {
   bool ten_bit = false;
-  for (const auto& property : stitcher.plugin_properties) {
+  for (const auto& property : properties) {
     std::string name = property.name;
     std::replace(name.begin(), name.end(), '_', '-');
     if (name != "high-bit-depth")
@@ -597,6 +612,74 @@ absl::StatusOr<bool> TenBitStitch(const HmStitcherConfig& stitcher) {
   return ten_bit;
 }
 
+absl::StatusOr<bool> TenBitStitch(const HmStitcherConfig& stitcher) {
+  return TenBitStitch(stitcher.plugin_properties);
+}
+
+// What a reader needs of the process before its cameras are opened: the process imports VA surfaces one
+// way, said before the first import, and the plugins a reader's cameras need are the selected private
+// runtime's. A making of sources asks this, and so does a reader that is begun ahead of one.
+absl::Status PrepareToRead(const hm::program::AmdProgramSettings& amd) {
+  if (const auto mode = hm::gpu::SetVaImportMode(amd.va_import); !mode.ok())
+    return mode;
+  if (const auto va = hm::gpu::RequireAmdGstPlugin("va", hm::application::amd::StartUpKept().va_plugin); !va.ok())
+    return va;
+  for (const char* plugin : {"coreelements", "app", "isomp4", "videoparsersbad"})
+    if (const auto found = hm::gpu::RequireAmdGstPlugin(plugin); !found.ok())
+      return found;
+  return absl::OkStatus();
+}
+
+// One camera of what a source, and so its reader, is made from, by its first chapter, which `made` names
+// already: the chapter's file as it is before its header is read, in `header`; the camera's own rate, in
+// `rate` and in `made`; and its codec and the size it is displayed at. The camera's correction is a
+// making's own to add.
+absl::Status ReadCamera(
+    const hm::program::AmdProgramSettings& amd,
+    size_t camera,
+    hm::program::VaStereoSourceSettings::Camera* made,
+    Rate* rate,
+    hm::program::VaStereoChapterIdentities* headers) {
+  // The first chapter's file as it is before its header is read: a seek's source is made from this
+  // reading again only while the file is still this one (StillFrom). A file that changes between this
+  // look and the two reads below is then one that has changed.
+  {
+    std::array<std::vector<std::filesystem::path>, 2> header;
+    header[camera] = {made->chapters.front()};
+    if (auto seen = hm::program::ReadVaStereoChapters(header))
+      (*headers)[camera] = std::move((*seen)[camera]);
+  }
+  // The camera's own rate as the configurator read it, which is the rate its offset was cut at.
+  const auto format = hm::stitching::ReadCameraTrackFormat(made->chapters.front().string());
+  if (!format.ok())
+    return format.status();
+  *rate = {format->fps_n, format->fps_d};
+  made->fps_n = format->fps_n;
+  made->fps_d = format->fps_d;
+  // Its codec and the size it is displayed at, from the same chapter's header, as the launcher takes
+  // them.
+  const auto track = hm::media::ReadMp4VideoTrack(made->chapters.front(), amd.operation_timeout_ns, {});
+  if (!track.ok())
+    return track.status();
+  made->codec =
+      track->codec == hm::media::VideoCodec::kHevc ? hm::gpu::VaVideoCodec::kHevc : hm::gpu::VaVideoCodec::kH264;
+  made->display_width = track->displayWidth();
+  made->display_height = track->displayHeight();
+  return absl::OkStatus();
+}
+
+// The device, the decoded format and the decoders' numbers of a source's settings, from `runtime.amd` and
+// the stitch's depth.
+void SetDecoders(const hm::program::AmdProgramSettings& amd, bool ten_bit, hm::program::VaStereoSourceSettings* settings) {
+  settings->gpu_id = static_cast<unsigned>(amd.gpu_id);
+  settings->decoded_format = ten_bit ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12;
+  settings->queued_pairs = amd.reader_queue_frames;
+  settings->reader_pool_frames = amd.graph_reader_pool_frames;
+  settings->read_ahead = amd.compressed_queues.input;
+  settings->operation_timeout = amd.operation_timeout_ns;
+  settings->cancellation_poll = amd.cancellation_poll_ns;
+}
+
 // What a pipeline's source is made from, read: `runtime.amd` of the launch's resolved document, the plugins
 // the cameras need, each camera's first chapter's header, and whether the stitch is of ten bits. The two
 // questions the element asks of its bin are not part of it.
@@ -608,13 +691,8 @@ absl::StatusOr<MadeFrom> ReadSource(HmApp* context, NvDsSourceConfig* configs) {
     return amd.status();
   // The process imports VA surfaces one way, said before the first import. The plugins the cameras need
   // are the selected private runtime's and this build's own.
-  if (const auto mode = hm::gpu::SetVaImportMode(amd->va_import); !mode.ok())
-    return mode;
-  if (const auto va = hm::gpu::RequireAmdGstPlugin("va", hm::application::amd::StartUpKept().va_plugin); !va.ok())
-    return va;
-  for (const char* plugin : {"coreelements", "app", "isomp4", "videoparsersbad"})
-    if (const auto found = hm::gpu::RequireAmdGstPlugin(plugin); !found.ok())
-      return found;
+  if (const auto prepared = PrepareToRead(*amd); !prepared.ok())
+    return prepared;
   if (const auto own = hm::program::LoadAmdGraphPlugins(); !own.ok())
     return own;
 
@@ -627,31 +705,8 @@ absl::StatusOr<MadeFrom> ReadSource(HmApp* context, NvDsSourceConfig* configs) {
     made.chapters = Chapters(config);
     if (made.chapters.empty())
       return Unsupported(kFunction, "a source that is no playlist of recorded chapters");
-    // The first chapter's file as it is before its header is read: a seek's source is made from this
-    // reading again only while the file is still this one (StillFrom). A file that changes between this
-    // look and the two reads below is then one that has changed.
-    {
-      std::array<std::vector<std::filesystem::path>, 2> header;
-      header[camera] = {made.chapters.front()};
-      if (auto seen = hm::program::ReadVaStereoChapters(header))
-        read.headers[camera] = std::move((*seen)[camera]);
-    }
-    // The camera's own rate as the configurator read it, which is the rate its offset was cut at.
-    const auto format = hm::stitching::ReadCameraTrackFormat(made.chapters.front().string());
-    if (!format.ok())
-      return format.status();
-    rates[camera] = {format->fps_n, format->fps_d};
-    made.fps_n = format->fps_n;
-    made.fps_d = format->fps_d;
-    // Its codec and the size it is displayed at, from the same chapter's header, as the launcher takes
-    // them.
-    const auto track = hm::media::ReadMp4VideoTrack(made.chapters.front(), amd->operation_timeout_ns, {});
-    if (!track.ok())
-      return track.status();
-    made.codec =
-        track->codec == hm::media::VideoCodec::kHevc ? hm::gpu::VaVideoCodec::kHevc : hm::gpu::VaVideoCodec::kH264;
-    made.display_width = track->displayWidth();
-    made.display_height = track->displayHeight();
+    if (const auto seen = ReadCamera(*amd, camera, &made, &rates[camera], &read.headers); !seen.ok())
+      return seen;
     made.correction = {
         config.camera_input_flip == 2 || config.camera_input_flip == 4,
         config.camera_input_flip == 2 || config.camera_input_flip == 6};
@@ -672,13 +727,7 @@ absl::StatusOr<MadeFrom> ReadSource(HmApp* context, NvDsSourceConfig* configs) {
   const auto ten_bit = TenBitStitch(context->config.hmsticher_config);
   if (!ten_bit.ok())
     return ten_bit.status();
-  settings.gpu_id = static_cast<unsigned>(amd->gpu_id);
-  settings.decoded_format = *ten_bit ? GST_VIDEO_FORMAT_P010_10LE : GST_VIDEO_FORMAT_NV12;
-  settings.queued_pairs = amd->reader_queue_frames;
-  settings.reader_pool_frames = amd->graph_reader_pool_frames;
-  settings.read_ahead = amd->compressed_queues.input;
-  settings.operation_timeout = amd->operation_timeout_ns;
-  settings.cancellation_poll = amd->cancellation_poll_ns;
+  SetDecoders(*amd, *ten_bit, &settings);
   return read;
 }
 
@@ -797,7 +846,9 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   // it opened are this source's, at a seek and where the application makes a pipeline again inside one
   // pass, and the new element's thread then only places it. A reader of other cameras or other settings,
   // and one of whose chapters is no longer the file it was, is destroyed by that thread before it makes its
-  // own.
+  // own. For a launch's first source it is the reader a step of model preparation began ahead
+  // (ReaderAhead.h, unit 24c): the giving waits for that making, and a reader that stands at this source's
+  // start is not placed again.
   hm::application::amd::GiveLentReaderTo(made);
   auto first_pair = [made]() -> std::optional<hm::application::amd::run::FirstPair> {
     const auto first = VaStereoSourceElement::FirstPair(made);
@@ -1411,3 +1462,289 @@ gboolean queue_uri_playlist_switch_callback_for_test(NvDsSrcParentBin*, guint, g
   SayUnsupported("queue_uri_playlist_switch_callback_for_test", "a test's switch of a playlist");
   return FALSE;
 }
+
+// The recording's reader, begun ahead of the source that takes it (ReaderAhead.h, unit 24c): what it is
+// begun from. Each part that a making of sources reads too is read by that making's own function above
+// (PrepareToRead, ReadCamera, SetDecoders, TenBitStitch, ChapterFile), so that the reader a step of model
+// preparation begins is the reader the launch's first source would make.
+namespace hm::application::amd::ahead {
+
+bool operator==(const Asked& a, const Asked& b) {
+  return a.chapters == b.chapters && a.ten_bit == b.ten_bit && a.offsets_ns == b.offsets_ns;
+}
+
+namespace {
+// A section's switch as the application's configurator writes one: the number 1, or 0, and off where the
+// section has none. Nothing for any other value.
+std::optional<bool> Switch(const YAML::Node& section) {
+  const YAML::Node flag = section["enable"];
+  if (!flag.IsDefined())
+    return false;
+  if (!flag.IsScalar())
+    return std::nullopt;
+  if (flag.Scalar() == "1")
+    return true;
+  if (flag.Scalar() == "0")
+    return false;
+  return std::nullopt;
+}
+
+// One offset of the stitcher's section: nought where the section has none, the number where it is a whole
+// one, and nothing for anything else.
+std::optional<uint64_t> Offset(const YAML::Node& stitcher, const char* key) {
+  const YAML::Node value = stitcher[key];
+  if (!value.IsDefined())
+    return 0;
+  if (!value.IsScalar())
+    return std::nullopt;
+  const std::string& text = value.Scalar();
+  if (text.empty() || text.size() > 19 || text.find_first_not_of("0123456789") != std::string::npos)
+    return std::nullopt;
+  return std::stoull(text);
+}
+} // namespace
+
+std::optional<Asked> AskedOfDocument(const YAML::Node& pipeline) {
+  if (!pipeline.IsDefined() || !pipeline.IsMap())
+    return std::nullopt;
+  // The sources the application's parser will take, in the document's order: every section whose name
+  // begins `source`, each that is enabled a source of the pipeline (parse_config_yaml). The configurator's
+  // are `source0` and `source1`, and a reader is begun for those two alone.
+  std::vector<std::pair<std::string, YAML::Node>> sources;
+  for (const auto& entry : pipeline) {
+    if (!entry.first.IsScalar())
+      return std::nullopt;
+    const std::string name = entry.first.Scalar();
+    if (name.rfind("source", 0) != 0)
+      continue;
+    if (!entry.second.IsMap())
+      return std::nullopt;
+    const auto on = Switch(entry.second);
+    if (!on)
+      return std::nullopt;
+    if (*on)
+      sources.emplace_back(name, entry.second);
+  }
+  if (sources.size() != 2 || sources[0].first != "source0" || sources[1].first != "source1")
+    return std::nullopt;
+  Asked asked;
+  for (size_t camera = 0; camera < 2; ++camera) {
+    const YAML::Node& source = sources[camera].second;
+    // The configurator's list: a sequence of `file://` and an absolute path each, which the parser joins
+    // as they stand and a making splits again (Chapters). The list's other spelling, a list in one text,
+    // a path the parser would complete and an entry a making would cut in two are another document's.
+    const YAML::Node list = source["uri-list"];
+    if (source["uri_list"].IsDefined() || !list.IsDefined() || !list.IsSequence() || list.size() == 0)
+      return std::nullopt;
+    for (const auto& item : list) {
+      if (!item.IsScalar())
+        return std::nullopt;
+      const std::string& chapter = item.Scalar();
+      if (chapter.rfind("file:///", 0) != 0 || chapter.find(';') != std::string::npos)
+        return std::nullopt;
+      asked.chapters[camera].push_back(ChapterFile(chapter));
+    }
+  }
+  const YAML::Node stitcher = pipeline["hmstitcher"];
+  if (!stitcher.IsDefined() || !stitcher.IsMap())
+    return std::nullopt;
+  if (const auto on = Switch(stitcher); !on || !*on)
+    return std::nullopt;
+  // The depth: the stitcher's properties as the application's parser keeps them, by the parser's own
+  // function. It is asked of a map of plain values alone: of anything else the parser has words to say, and
+  // nothing is said here.
+  hm::gst::PluginProperties properties;
+  if (const YAML::Node group = stitcher["properties"]; group.IsDefined()) {
+    if (!group.IsMap())
+      return std::nullopt;
+    for (const auto& property : group)
+      if (!property.first.IsScalar() || !property.second.IsScalar())
+        return std::nullopt;
+    if (!hm::gst::append_plugin_properties_from_yaml(stitcher, "properties", &properties))
+      return std::nullopt;
+  }
+  const auto ten_bit = TenBitStitch(properties);
+  if (!ten_bit.ok())
+    return std::nullopt;
+  asked.ten_bit = *ten_bit;
+  // The two offsets, under the names the configurator writes them by. The parser also takes each with
+  // underscores: a section that spells one so is another document's.
+  for (const auto& entry : stitcher) {
+    if (!entry.first.IsScalar())
+      return std::nullopt;
+    std::string name = entry.first.Scalar();
+    const std::string written = name;
+    std::replace(name.begin(), name.end(), '_', '-');
+    if ((name == "left-frame-offset-ns" || name == "right-frame-offset-ns") && written != name)
+      return std::nullopt;
+  }
+  const auto left = Offset(stitcher, "left-frame-offset-ns");
+  const auto right = Offset(stitcher, "right-frame-offset-ns");
+  if (!left || !right)
+    return std::nullopt;
+  asked.offsets_ns = {*left, *right};
+  return asked;
+}
+
+absl::StatusOr<Asked> AskedOfConfiguration(const NvDsSourceConfig* sources, const HmStitcherConfig& stitcher) {
+  Asked asked;
+  for (size_t camera = 0; camera < 2; ++camera)
+    asked.chapters[camera] = Chapters(sources[camera]);
+  const auto ten_bit = TenBitStitch(stitcher);
+  if (!ten_bit.ok())
+    return ten_bit.status();
+  asked.ten_bit = *ten_bit;
+  asked.offsets_ns = {stitcher.left_frame_offset_ns, stitcher.right_frame_offset_ns};
+  return asked;
+}
+
+std::optional<uint64_t> PlaceAsked(
+    const YAML::Node& resolved,
+    const YAML::Node& pipeline,
+    const std::optional<Plays>& plays) {
+  // The start-up keeps a start for Program's playback line and a job's, and for no other line.
+  if (!plays || !resolved.IsDefined() || !pipeline.IsDefined() || !pipeline.IsMap())
+    return std::nullopt;
+  try {
+    // A pass of a mask's preparation begins at the mask's own time or at the alignment's, and a graph that
+    // only retains a plan's frames plays nothing: neither is begun for.
+    const auto pass = calibration::PreparationPass(resolved);
+    const auto retains = calibration::RetainsFrames(resolved);
+    if (!pass.ok() || !retains.ok() || *pass || *retains)
+      return std::nullopt;
+    // The start: the line's, or the document's `playback.start_seconds`, by the application's arithmetic
+    // (PipelineApp.cpp: the playback's defaults).
+    uint64_t start = 0;
+    if (plays->start_ns) {
+      start = *plays->start_ns;
+    } else {
+      const YAML::Node playback = resolved["playback"];
+      if (!playback.IsDefined() || !playback.IsMap())
+        return std::nullopt;
+      const double seconds = playback["start_seconds"].as<double>();
+      if (!std::isfinite(seconds) || seconds < 0 ||
+          static_cast<long double>(seconds) * GST_SECOND > std::numeric_limits<int64_t>::max())
+        return std::nullopt;
+      start = static_cast<uint64_t>(static_cast<long double>(seconds) * GST_SECOND);
+    }
+    const auto reference = calibration::ReferenceTime(resolved);
+    if (!reference.ok())
+      return std::nullopt;
+    // The graph calibrates where the application has issued it a calibration run's generation.
+    bool calibrates = false;
+    if (const YAML::Node stitcher = pipeline["hmstitcher"]; stitcher.IsDefined() && stitcher.IsMap()) {
+      if (const YAML::Node settings = stitcher["private-properties"]; settings.IsDefined() && settings.IsMap()) {
+        const YAML::Node generation = settings["calibration-run-generation"];
+        if (generation.IsDefined() && !generation.IsNull()) {
+          if (!generation.IsScalar())
+            return std::nullopt;
+          calibrates = !generation.Scalar().empty();
+        }
+      }
+    }
+    // A reference counted from the recording's end is resolved from the chapters' lengths, where the
+    // application makes its pipelines: not foretold.
+    if (calibrates && *reference < 0)
+      return std::nullopt;
+    return hm::pipeline_internal::stitch_frame_initial_position(start, *reference, calibrates, /*rewind_complete=*/false);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+std::optional<Plan> PlanReader(const YAML::Node& resolved, const YAML::Node& pipeline) {
+  const auto asked = AskedOfDocument(pipeline);
+  if (!asked)
+    return std::nullopt;
+  const auto place = PlaceAsked(resolved, pipeline, KeptPlays());
+  if (!place)
+    return std::nullopt;
+  const auto amd = hm::program::ResolveAmdProgramSettings(resolved);
+  if (!amd.ok() || !PrepareToRead(*amd).ok())
+    return std::nullopt;
+  Plan plan;
+  plan.place = *place;
+  for (size_t camera = 0; camera < 2; ++camera) {
+    auto& made = plan.settings.cameras[camera];
+    made.chapters = asked->chapters[camera];
+    Rate rate;
+    hm::program::VaStereoChapterIdentities headers;
+    if (!ReadCamera(*amd, camera, &made, &rate, &headers).ok())
+      return std::nullopt;
+    // The camera's offset in frames, as a start is told it (configure_uri_playlist_initial_offsets): the
+    // frames it was cut from, at the camera's own rate. Where the application tells its sources no start,
+    // which is where the start and both offsets are nought, the source's offsets are nought too, and so
+    // are these.
+    const auto frames = hm::media::FramesOfCutOffset(asked->offsets_ns[camera], rate.numerator, rate.denominator);
+    if (!frames)
+      return std::nullopt;
+    plan.frame_offsets[camera] = frames->frames;
+  }
+  SetDecoders(*amd, asked->ten_bit, &plan.settings);
+  return plan;
+}
+
+Ahead<hm::program::VaStereoLentReader>::Work OpenCameras(const Plan& plan) {
+  // The device's render node is asked here, by whoever begins the making: it is what the opening asks of
+  // the GPU's runtime, and the making's thread then asks that runtime nothing. No work where the device
+  // has none: the source that follows says so in its own words.
+  const auto node = hm::program::VaStereoRenderNode(plan.settings.gpu_id);
+  if (!node.ok())
+    return nullptr;
+  return OpenedThenPlaced<hm::program::VaStereoLentReader>(
+      [plan, node = *node]() -> std::optional<hm::program::VaStereoLentReader> {
+        // As a source's thread opens its cameras (program/VaStereoSourceElement.cpp, Play): the reader's
+        // configuration, every chapter's identity, the reader. But for the stop: a source's opening is cut
+        // where its element is interrupted, and this one is not cut. A read of a chapter's header that is
+        // cut makes FFmpeg say that the file has no header, and a making says nothing; a stop waits for
+        // the opening under way instead (ReaderAhead.h).
+        const auto config = hm::program::VaStereoReaderConfig(plan.settings, node, plan.frame_offsets);
+        auto opened = hm::program::OpenVaStereoReader(config, [] { return false; });
+        if (!opened.ok())
+          return std::nullopt;
+        // A camera that plays at another rate than its chapter's header gave is the source's to refuse,
+        // in its own words: nothing is lent.
+        if (!hm::program::VaStereoRatesAre(*opened->reader, plan.settings).ok())
+          return std::nullopt;
+        return std::move(*opened);
+      },
+      // A making that is stopped ends what it had opened, on its own thread, as a source's does: at the
+      // process's end too, where a reader left as it is would still be decoding while the process's
+      // libraries go (ReaderAhead.cpp).
+      [place = plan.place](hm::program::VaStereoLentReader& opened, AheadStop& stop) {
+        hm::gpu::VaStereoVideo* const reader = opened.reader.get();
+        const absl::Status placed = stop.During([reader] { reader->Cancel(); }, [&] { return reader->Seek(place); });
+        if (stop.Asked())
+          return false;
+        if (placed.ok()) {
+          opened.placed = place;
+          return true;
+        }
+        // A place past the recording is refused before a camera is touched: the reader is whole and
+        // stands nowhere, and the source that takes it finds that place itself. Any other failure has
+        // retired it.
+        return absl::IsOutOfRange(placed);
+      });
+}
+
+bool Begin(const YAML::Node& resolved, const YAML::Node& pipeline, const Opener& opener) {
+#ifdef HSTREAM_CONFIGURATOR_GUARD
+  // The capture of the configurator's document makes no graph and no decoder.
+  (void)resolved;
+  (void)pipeline;
+  (void)opener;
+  return false;
+#else
+  if (!opener)
+    return false;
+  const auto plan = PlanReader(resolved, pipeline);
+  if (!plan)
+    return false;
+  auto work = opener(*plan);
+  if (!work)
+    return false;
+  return BeginWork(std::move(work), plan->settings.operation_timeout);
+#endif
+}
+
+} // namespace hm::application::amd::ahead

@@ -1,5 +1,6 @@
 // What the AMD start-up reads of a launch's scoreboard before the game is claimed (ScoreboardLaunch.h): the
-// use a launch makes of a board, by the launcher's resolvers, with its corners and without them; who answers
+// use a launch makes of a board, by the launcher's resolvers, with its corners and without them; whether a
+// launch resolves four real corners whatever its board's use, held to the launcher's resolver; who answers
 // the selector, as the environment says it; what a run does at the first picture of a launch without corners,
 // row by row against the cropper's and the selector's own rule, and each statement of the selector's rule and
 // of the configurator's standing once in its source; the refusal of a launch that would end there; the
@@ -17,6 +18,9 @@
 #include <vector>
 
 #include "hstream/src/libs/common/ConfigPath.h"
+#include "hstream/src/libs/program/ProgramOutputConfig.h"
+#include "hstream/src/libs/program/ProgramScoreboardConfig.h"
+#include "hstream/src/libs/scoreboard/Reading.h"
 #include "src/apps/hstream-cli/amd_sides/LaunchTestGame.h"
 #include "src/apps/hstream-cli/amd_sides/ScoreboardCameraLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
@@ -95,11 +99,19 @@ std::string Use(const std::vector<std::string>& options, bool without = false, c
   return use.ok() ? Said(*use) : "refused: " + std::string(use.status().message());
 }
 
+// Whether the launch hands its cropper four real corners at its start (ScoreboardUse::handed): the launch as it
+// resolves, its corners among it.
+bool Handed(const std::vector<std::string>& options, const fs::path& overlay = {}) {
+  const auto use = amd::ReadScoreboardUse(Resolved(options, overlay));
+  return use.ok() && use->handed;
+}
+
 void TheUse() {
   const std::string camera = "rink.scoreboard.camera.enabled=true";
   // Four zeros and no layout, as the fixture is saved: no scoreboard at all.
   SaveCorners(kZeros);
   Expect(Use({kShown}) == "", "the four zeros switch the board off: " + Use({kShown}));
+  Expect(!Handed({kShown}), "and the cropper is handed none for the four zeros");
   Expect(
       Use({kShown, layout_option}) == "read ",
       "a layout read with the board switched off: " + Use({kShown, layout_option}));
@@ -107,6 +119,11 @@ void TheUse() {
   SaveCorners(kCorners);
   Expect(Use({kShown}) == "", "the board drawn at saved corners: " + Use({kShown}));
   Expect(Use({kShown, layout_option}) == "read ", "drawn and read: " + Use({kShown, layout_option}));
+  // Four real points are handed to the cropper at the launch, drawn or read; a board that is neither has
+  // no cropper's corners to hand.
+  Expect(Handed({kShown}), "four real corners are handed to the cropper at the launch");
+  Expect(Handed({kHidden, layout_option}), "and where the board is read there");
+  Expect(!Handed({kHidden}), "a board that is neither drawn nor read is handed none");
   Expect(Use({kHidden}) == "", "the board hidden, with no layout: " + Use({kHidden}));
   Expect(Use({kHidden, layout_option}) == "read ", "the board hidden and read: " + Use({kHidden, layout_option}));
   // No corners: the cropper asks where the board is drawn or read, and not where it is neither.
@@ -179,7 +196,9 @@ void TheUse() {
   const fs::path native = tree.root / "native-corners.yaml";
   Write(native, YAML::Load("pipeline: {hmplaycropper: {scoreboard-perspective-polygon: '1,1,9,1,9,5,1,5'}}"));
   SaveCorners("~");
+  Expect(!Handed({kShown}), "no corners in the game's file: none are handed");
   Expect(Use({kShown}, false, native) == "", "corners by the cropper's own key: " + Use({kShown}, false, native));
+  Expect(Handed({kShown}, native), "corners by the cropper's own key are handed too");
   Expect(Use({kShown}, true, native) == "unselected", "and without them: " + Use({kShown}, true, native));
   // The launch's own document is left as it was.
   SaveCorners(kCorners);
@@ -191,6 +210,174 @@ void TheUse() {
       !hm::get_node(bare.values, "rink.scoreboard.perspective_polygon") &&
           hm::get_node(launch.configuration.values, "rink.scoreboard.perspective_polygon"),
       "the copy has none");
+}
+
+// The one reader of "the launch resolves four real points" (ResolvesRealCorners): whatever the board's use,
+// and whatever else of the board resolves. Held to the launcher's resolver, asked as for the layout's capture
+// (so that it reads the corners of a board that is neither drawn nor read), on every document that resolver
+// resolves; and to the corners alone on the documents it refuses behind its reading of them.
+void TheRealCorners() {
+  ClearEnvironment();
+  // What the launcher's resolver says of a launch's corners: `saved`, `unselected`, `switched off`, or its
+  // refusal.
+  const auto resolver = [](const amd::ProgramLaunch& launch) -> std::string {
+    const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
+    const auto size = hm::program::ResolveProgramOutputConfig(launch.configuration);
+    if (!readings.ok() || !size.ok())
+      return "refused: the readings or the size";
+    const auto board = hm::program::ResolveProgramScoreboardConfig(
+        launch.configuration,
+        size->width,
+        size->height,
+        hm::program::ScoreboardSizes::kSharedCropper,
+        &*readings,
+        /*layout_capture=*/true);
+    if (!board.ok())
+      return "refused: " + std::string(board.status().message());
+    if (!*board)
+      return "no board";
+    switch ((*board)->corners) {
+      case hm::program::ScoreboardCorners::kSaved:
+        return "saved";
+      case hm::program::ScoreboardCorners::kUnselected:
+        return "unselected";
+      case hm::program::ScoreboardCorners::kSwitchedOff:
+        return "switched off";
+    }
+    return "?";
+  };
+  const auto overlay = [](const char* name, const char* text) {
+    const fs::path path = tree.root / name;
+    Write(path, YAML::Load(text));
+    return path;
+  };
+  const fs::path none;
+  const fs::path typed =
+      overlay("real-typed.yaml", "pipeline: {hmplaycropper: {scoreboard-perspective-polygon: '1,1,9,1,9,5,1,5'}}");
+  const fs::path typed_underscored = overlay(
+      "real-typed-underscored.yaml", "pipeline: {hmplaycropper: {scoreboard_perspective_polygon: '1,1,9,1,9,5,1,5'}}");
+  const fs::path in_properties = overlay(
+      "real-properties.yaml",
+      "pipeline: {hmplaycropper: {properties: {scoreboard-perspective-polygon: '1,1,9,1,9,5,1,5'}}}");
+  const fs::path in_private = overlay(
+      "real-private.yaml",
+      "pipeline: {hmplaycropper: {private-properties: {scoreboard_perspective_polygon: '1,1,9,1,9,5,1,5'}}}");
+  const fs::path typed_zeros =
+      overlay("zeros-typed.yaml", "pipeline: {hmplaycropper: {scoreboard-perspective-polygon: '0,0,0,0,0,0,0,0'}}");
+  const fs::path canonical =
+      overlay("real-canonical.yaml", "rink: {scoreboard: {perspective_polygon: [[1, 1], [9, 1], [9, 5], [1, 5]]}}");
+  const fs::path canonical_null = overlay("null-canonical.yaml", "rink: {scoreboard: {perspective_polygon: ~}}");
+  const fs::path canonical_zeros =
+      overlay("zeros-canonical.yaml", "rink: {scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}}");
+  // One layer that names both: the cropper's own key is the last of the resolver's order, and stands.
+  const fs::path both_typed_zeros = overlay(
+      "both-typed-zeros.yaml",
+      "{rink: {scoreboard: {perspective_polygon: [[1, 1], [9, 1], [9, 5], [1, 5]]}}, "
+      "pipeline: {hmplaycropper: {scoreboard-perspective-polygon: '0,0,0,0,0,0,0,0'}}}");
+  const fs::path both_typed_real = overlay(
+      "both-typed-real.yaml",
+      "{rink: {scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}}, "
+      "pipeline: {hmplaycropper: {scoreboard-perspective-polygon: '1,1,9,1,9,5,1,5'}}}");
+  struct Row {
+    const char* what;
+    // The game's own corners, and whether its settings name the output they were chosen on.
+    const char* corners;
+    bool named;
+    std::vector<std::string> options;
+    fs::path overlay;
+    // What the reader has to say where the resolver refuses the launch: on every other row it is held to
+    // the resolver.
+    bool real;
+  };
+  const std::string scale = "rink.scoreboard.scoreboard_scale=0";
+  const std::string filter = "rink.scoreboard.resize_filter=lanczos";
+  const std::string position = "rink.scoreboard.position=lower-left";
+  const std::vector<Row> rows = {
+      {"the game's four points, the board off", kCorners, true, {kHidden}, none, true},
+      {"the game's four points, the board drawn", kCorners, true, {kShown}, none, true},
+      {"the game's four points, the board read", kCorners, true, {kHidden, layout_option}, none, true},
+      {"the four zeros, the board off", kZeros, true, {kHidden}, none, false},
+      {"the four zeros, the board drawn", kZeros, true, {kShown}, none, false},
+      {"no corners, the board off", "~", true, {kHidden}, none, false},
+      {"no corners, the board read", "~", true, {kHidden, layout_option}, none, false},
+      {"the cropper's own key by the launch's layer, over no corners", "~", true, {kHidden}, typed, true},
+      {"the same under the other spelling", "~", true, {kHidden}, typed_underscored, true},
+      {"the cropper's own key among its properties", "~", true, {kHidden}, in_properties, true},
+      {"the cropper's own key among its private properties", "~", true, {kHidden}, in_private, true},
+      {"the cropper's zeros by the launch's layer, over the game's four points",
+       kCorners,
+       true,
+       {kHidden},
+       typed_zeros,
+       false},
+      {"the canonical key by the launch's layer, over no corners", "~", true, {kHidden}, canonical, true},
+      {"a null by the launch's layer, over the game's four points", kCorners, true, {kHidden}, canonical_null, false},
+      {"the zeros by the launch's layer, over the game's four points",
+       kCorners,
+       true,
+       {kHidden},
+       canonical_zeros,
+       false},
+      {"one layer with the canonical points and the cropper's zeros", "~", true, {kHidden}, both_typed_zeros, false},
+      {"one layer with the canonical zeros and the cropper's points", "~", true, {kHidden}, both_typed_real, true},
+      // What the resolver refuses behind its reading of the corners: the corners alone decide.
+      {"four points of a game that names no saved output, the board off", kCorners, false, {kHidden}, none, true},
+      {"the same, the board drawn", kCorners, false, {kShown}, none, true},
+      {"four points beside a scale the resolver refuses", kCorners, true, {kHidden, scale}, none, true},
+      {"four points beside a filter the resolver refuses", kCorners, true, {kHidden, filter}, none, true},
+      {"four points beside a position the resolver refuses", kCorners, true, {kHidden, position}, none, true},
+      {"no corners beside a scale the resolver refuses", "~", true, {kHidden, scale}, none, false},
+      {"the four zeros beside a filter the resolver refuses", kZeros, true, {kHidden, filter}, none, false},
+      // Neither form: the resolver refuses them, and the configurator ends the launch for them.
+      {"three points", "[[1, 1], [9, 1], [9, 5]]", true, {kHidden}, none, false},
+      {"a point of three numbers", "[[1, 1, 1], [9, 1], [9, 5], [1, 5]]", true, {kHidden}, none, false},
+      {"a text of seven numbers", "'1,1,9,1,9,5,1'", true, {kHidden}, none, false},
+  };
+  int resolved = 0, refused = 0;
+  for (const Row& row : rows) {
+    SaveCorners(row.corners, row.named);
+    const auto launch = Resolved(row.options, row.overlay);
+    const std::string said = resolver(launch);
+    const bool real = amd::ResolvesRealCorners(launch);
+    if (said.rfind("refused: ", 0) == 0) {
+      ++refused;
+      Expect(real == row.real, std::string(row.what) + " (the resolver: " + said + "): real " + (real ? "yes" : "no"));
+    } else {
+      ++resolved;
+      Expect(
+          real == (said == "saved") && real == row.real,
+          std::string(row.what) + ": the resolver says " + said + ", the reader " + (real ? "real" : "none"));
+    }
+  }
+  // The rows are of both kinds: a list that lost one would hold nothing of it.
+  Expect(
+      resolved == 17 && refused == 10,
+      "rows the resolver resolves and rows it refuses: " + std::to_string(resolved) + " and " +
+          std::to_string(refused));
+  // The board's own camera supplies the picture: no corners of the panorama, whatever the game's file holds.
+  // The resolver answers `saved` there of the camera's own crop, which is no corner of the stitched output.
+  const fs::path filmed = tree.root / "filmed-real.yaml";
+  Write(filmed, YAML::Load(kFilmed));
+  SaveCorners(kCorners);
+  Expect(
+      resolver(Resolved({kShown}, filmed)) == "saved",
+      "the resolver of a camera's crop: " + resolver(Resolved({kShown}, filmed)));
+  Expect(!amd::ResolvesRealCorners(Resolved({kShown}, filmed)), "the board's own camera: no corners of the panorama");
+  Expect(!amd::ResolvesRealCorners(Resolved({kHidden}, filmed)), "nor with the board off");
+  // A reading layout in use, whatever else resolves; none where the reading settings do not.
+  Expect(amd::ReadsWithALayout(Resolved({kHidden, layout_option})), "a layout in use, the board hidden");
+  Expect(
+      amd::ReadsWithALayout(Resolved({kShown, layout_option, scale})), "a layout in use beside a scale that is none");
+  Expect(!amd::ReadsWithALayout(Resolved({kShown})), "no layout");
+  Expect(
+      !amd::ReadsWithALayout(Resolved({kShown, layout_option, "rink.scoreboard.readings.per_second=0"})),
+      "reading settings that do not resolve");
+  // The launch's own document is as it was: the reader copies no node it changes.
+  SaveCorners(kCorners);
+  const auto launch = Resolved({kHidden}, typed_zeros);
+  const std::string before = YAML::Dump(launch.configuration.values);
+  (void)amd::ResolvesRealCorners(launch);
+  Expect(YAML::Dump(launch.configuration.values) == before, "the reader leaves the launch's document as it was");
 }
 
 void TheEnvironment() {
@@ -471,16 +658,54 @@ void TheVariable() {
     Expect(amd::LayoutFrameNotKept(value) == no_path, "a value that is no absolute directory: " + value);
   Expect(!amd::LayoutFrameNotKept(directory.string()), "a directory");
   Expect(!amd::LayoutFrameNotKept(link.string()), "a link to a directory");
-  // A launch that calibrates in a graph the application keeps, with an archive or a preview on it (unit 30m),
-  // is refused it, in a sentence of its own: no launch has played the pause that keeps the picture on a
-  // graph that calibrated and has the launch's outputs on it.
-  const std::string on_a_kept_graph =
-      what + " on a launch that calibrates in a graph the application keeps, with an archive or a preview on it";
+  // A launch that calibrates in a graph the application keeps, with an archive on the line or in a managed
+  // run (unit 30m), is refused it, in a sentence of its own: no launch has played the pause that keeps the
+  // picture on such a graph. Under a preview alone the start-up does not ask so (that unit's second part).
+  const std::string on_a_kept_graph = what +
+      " on a launch that calibrates in a graph the application keeps, with an archive on it or in a managed "
+      "run: no launch has paused such a graph";
   Expect(
       amd::LayoutFrameNotKept(directory.string(), true) == on_a_kept_graph,
-      "a directory, on a kept graph under an output: " + Text(amd::LayoutFrameNotKept(directory.string(), true)));
-  Expect(!amd::LayoutFrameNotKept(std::nullopt, true), "no variable, on a kept graph under an output");
+      "a directory, on a kept graph with an archive or in a managed run: " +
+          Text(amd::LayoutFrameNotKept(directory.string(), true)));
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, true), "no variable, on a kept graph with an archive");
   Expect(amd::LayoutFrameNotKept("frames", true) == no_path, "the value is asked first there too");
+  // A launch that turns the saved output in a graph the application keeps, under an output: the launches
+  // that play the variable on a turn turn where the mask is made in passes or none is made, and the launches
+  // that pause a kept graph solve or make a mask alone. Refused in a sentence of its own, which is reached
+  // under a preview alone: with an archive on the line or in a managed run the kept graph's is said first.
+  const std::string on_a_kept_turn = what +
+      " on a launch that turns the saved output in a graph the application keeps, under a preview: no launch "
+      "has paused such a graph";
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), false, true) == on_a_kept_turn,
+      "a directory, on a turn in a kept graph under a preview: " +
+          Text(amd::LayoutFrameNotKept(directory.string(), false, true)));
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), true, true) == on_a_kept_graph,
+      "a turn in a kept graph with an archive or in a managed run: the kept graph's sentence first");
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, false, true), "no variable, on a turn in a kept graph");
+  Expect(amd::LayoutFrameNotKept("frames", false, true) == no_path, "the value is asked first there as well");
+  // A launch that makes its alignment in a kept graph under a preview, where its settings resolve four real
+  // corners of its scoreboard: the launches that pause a kept graph behind a new alignment are of games that
+  // hold none. A sentence of its own, said behind the other two.
+  const std::string over_corners = what +
+      " on a launch that makes its alignment in a graph the application keeps, under a preview, where the "
+      "launch's settings hold four real corners of its scoreboard: the cropper and the stitcher of that graph "
+      "may be handed corners of the output the launch replaces; which new alignments retire them first is not "
+      "asked here, and no launch has played one";
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), false, false, true) == over_corners,
+      "a directory, on a new alignment over four real corners in a kept graph under a preview: " +
+          Text(amd::LayoutFrameNotKept(directory.string(), false, false, true)));
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), true, false, true) == on_a_kept_graph,
+      "the same with an archive or in a managed run: the kept graph's sentence first");
+  Expect(
+      amd::LayoutFrameNotKept(directory.string(), false, true, true) == on_a_kept_turn,
+      "the same on a turn: the turn's sentence first");
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, false, false, true), "no variable, on such an alignment");
+  Expect(amd::LayoutFrameNotKept("frames", false, false, true) == no_path, "the value is asked first there too");
   // As the variable is set.
   ClearEnvironment();
   Expect(!amd::ReadLayoutFrameVariable(), "not set");
@@ -848,18 +1073,44 @@ void TheWholeQuestion() {
   Expect(!Whole({kShown}, plays), "no corners, on a line that plays: the page at the first picture");
   Expect(!Whole({kShown}, calibrates), "no corners, behind a mask alone: the page behind the mask");
   SaveCorners(kCorners);
-  // In a managed run no launch has played the page behind a calibration: refused by name, whatever the sinks.
-  // A managed run that plays asks at its first picture as any launch, and one that asks nobody owes no page.
+  // In a managed run the page behind a calibration is played under a preview behind a calibration made in
+  // passes (unit 30n), and refused by name on every other managed run. A managed run that plays asks at its
+  // first picture as any launch, and one that asks nobody owes no page.
   amd::ScoreboardLine managed = plays, managed_mask = calibrates, managed_solve = solves;
   managed.managed = managed_mask.managed = managed_solve.managed = true;
-  const std::string under_manifest =
+  const std::string page_in_a_run =
       "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
       "scoreboard, and Program of game would ask for its corners at its first picture once the game is "
-      "calibrated; no launch of the one application has played that page under a manifest";
+      "calibrated; ";
+  // The sentence says which launch it refuses: one with no preview, or one that calibrates in its own graph.
+  const std::string under_manifest = page_in_a_run +
+      "the launch has no preview, and no launch of the one application has played that page under a manifest "
+      "without one";
+  const std::string in_its_own_graph = page_in_a_run +
+      "the launch calibrates in the graph it asks for, and no launch of the one application has played that page "
+      "under a manifest behind such a calibration";
   Expect(
       Whole({kShown}, managed_solve) == under_manifest,
       "a solve in a managed run retires the corners: " + Text(Whole({kShown}, managed_solve)));
   Expect(Whole({kHidden, layout_option}, managed_solve) == under_manifest, "the same for a board that is read");
+  // The two members together open the page under a manifest, and neither alone: the render sink over a
+  // calibration made in the graph the launch asks for, and passes with no render sink (archives alone, the
+  // sink that discards alone), stay refused.
+  amd::ScoreboardLine managed_shown = managed_solve, managed_passes = managed_solve, managed_played = managed_solve;
+  managed_shown.preview = true;
+  managed_passes.in_passes = true;
+  managed_played.preview = managed_played.in_passes = true;
+  Expect(
+      Whole({kShown}, managed_shown) == in_its_own_graph,
+      "a managed run under a preview whose calibration is made in the graph the launch asks for: " +
+          Text(Whole({kShown}, managed_shown)));
+  Expect(
+      Whole({kShown}, managed_passes) == under_manifest,
+      "a managed run with no preview whose calibration is made in passes");
+  Expect(
+      !Whole({kShown}, managed_played),
+      "a managed run under a preview behind a calibration made in passes: " + Text(Whole({kShown}, managed_played)));
+  Expect(!Whole({kHidden, layout_option}, managed_played), "the same for a board that is read");
   Expect(!Whole({kHidden}, managed_solve), "a solve in a managed run, of a launch without a board");
   Expect(!Whole({kShown, layout_option}, managed_mask), "a mask alone in a managed run keeps the saved corners");
   Expect(!Whole({kShown}, managed), "a managed run that plays, with saved corners");
@@ -872,6 +1123,11 @@ void TheWholeQuestion() {
   SaveCorners("~");
   Expect(!Whole({kShown}, managed), "no corners, in a managed run that plays: the page at the first picture");
   Expect(Whole({kShown}, managed_mask) == under_manifest, "no corners, behind a mask alone, in a managed run");
+  amd::ScoreboardLine managed_mask_played = managed_mask;
+  managed_mask_played.preview = managed_mask_played.in_passes = true;
+  Expect(
+      !Whole({kShown}, managed_mask_played),
+      "no corners, behind a mask alone made in passes, in a managed run under a preview: the page is played");
   // An exported job is a managed run with the job's flag. Its page behind a calibration is the managed run's
   // refusal. With nobody to ask it would come to its first picture without corners, which a job of a game
   // that plays has played (unit 31j) and no job behind a calibration: refused by the job's name, detached and
@@ -927,7 +1183,8 @@ void TheWholeQuestion() {
       Whole({kShown}, managed_turn) ==
           "selecting the scoreboard's corners behind a turn of the saved output in a managed run: the launch draws "
           "or reads a scoreboard, and Program of game would ask for its corners at its first picture once the "
-          "turned output's rink mask is made; no launch of the one application has played that page under a manifest",
+          "turned output's rink mask is made; the launch has no preview, and no launch of the one application has "
+          "played that page under a manifest without one",
       "a managed run that turns into no output: " + Text(Whole({kShown}, managed_turn)));
   // Behind a turn of the saved output (unit 30c) no launch has played the page: where the launch writes an
   // archive or shows a preview it is refused by name, in the turn's own sentence, whichever the sinks. Into
@@ -1109,21 +1366,131 @@ void TheWholeQuestion() {
   Expect(
       !Whole({kShown}, reframed_panorama),
       "on the panorama's line that frames a view again: " + Text(Whole({kShown}, reframed_panorama)));
-  // A launch that calibrates in a graph the application keeps, with an archive or a preview on it (unit 30m):
-  // refused by name on either line, in a sentence of its own. The graph into the sink that discards, and the
-  // graph that is made again, keep the variable: those are the lines `calibrates` and `solves`.
+  // A launch that calibrates in a graph the application keeps, with an archive on the line or in a managed
+  // run (unit 30m): refused by name on either line, in a sentence of its own. The graph into the sink that
+  // discards, and the graph that is made again, keep the variable: those are the lines `calibrates` and
+  // `solves`. So does a kept graph under a preview alone (that unit's second part), which the line says by
+  // the page's member alone: the stitched monitor on the panorama's line, Program's preview on Program's,
+  // whose board is off here, since a board in use without corners is the page's question.
   amd::ScoreboardLine kept_program = calibrates, kept_panorama = panorama;
-  kept_program.kept_under_outputs = true;
-  kept_panorama.calibrates = kept_panorama.kept_under_outputs = true;
+  kept_program.kept_under_outputs = kept_program.kept_archived_or_managed = true;
+  kept_panorama.calibrates = kept_panorama.kept_under_outputs = kept_panorama.kept_archived_or_managed = true;
   for (const amd::ScoreboardLine& line : {kept_program, kept_panorama}) {
     said = Whole({kShown}, line);
     Expect(
-        said == frame + " on a launch that calibrates in a graph the application keeps, with an archive or a "
-                        "preview on it",
-        std::string("on a kept graph under an output, ") +
+        said ==
+            frame +
+                " on a launch that calibrates in a graph the application keeps, with an archive on it or in "
+                "a managed run: no launch has paused such a graph",
+        std::string("on a kept graph with an archive or in a managed run, ") +
             (line.calibration_only ? "the panorama's line: " : "Program's line: ") + Text(said));
   }
+  amd::ScoreboardLine shown_program = calibrates, shown_panorama = panorama;
+  shown_program.kept_under_outputs = true;
+  shown_panorama.calibrates = shown_panorama.kept_under_outputs = true;
+  Expect(
+      !Whole({kShown}, shown_panorama),
+      "on a kept graph under the stitched monitor the variable is kept: " + Text(Whole({kShown}, shown_panorama)));
+  Expect(
+      !Whole({kHidden}, shown_program),
+      "on a kept graph under Program's preview, the board off, the variable is kept: " +
+          Text(Whole({kHidden}, shown_program)));
   Expect(!Whole({kShown}, calibrates), "a line that calibrates and is no kept graph under an output keeps it");
+  // A launch that turns the saved output in a kept graph, under an output: the line says it by the page's
+  // member and the turn's together. Under a preview alone the variable is refused in the turn's sentence,
+  // on either line; with an archive or in a managed run in the kept graph's. A turn under an output on a
+  // graph that is not kept, and a turn into the sink that discards, keep the variable, as unit 30d's third
+  // change leaves them. The board is off, or the line the panorama's: a board that would ask is the page's.
+  amd::ScoreboardLine kept_turn = calibrates, kept_turn_panorama = panorama;
+  kept_turn.kept_under_outputs = kept_turn.turns_under_outputs = kept_turn.turns = kept_turn.retires_corners = true;
+  kept_turn_panorama.calibrates = kept_turn_panorama.kept_under_outputs = kept_turn_panorama.turns_under_outputs =
+      kept_turn_panorama.turns = kept_turn_panorama.retires_corners = true;
+  const std::string on_a_kept_turn = frame +
+      " on a launch that turns the saved output in a graph the application keeps, under a preview: no launch has "
+      "paused such a graph";
+  said = Whole({kHidden}, kept_turn);
+  Expect(said == on_a_kept_turn, "on a turn in a kept graph under Program's preview, the board off: " + Text(said));
+  said = Whole({kShown}, kept_turn_panorama);
+  Expect(said == on_a_kept_turn, "on a turn in a kept graph under the stitched monitor: " + Text(said));
+  amd::ScoreboardLine kept_turn_archived = kept_turn;
+  kept_turn_archived.kept_archived_or_managed = true;
+  said = Whole({kHidden}, kept_turn_archived);
+  Expect(
+      said ==
+          frame +
+              " on a launch that calibrates in a graph the application keeps, with an archive on it or in a "
+              "managed run: no launch has paused such a graph",
+      "on a turn in a kept graph with an archive, the kept graph's sentence: " + Text(said));
+  amd::ScoreboardLine turn_made_again = calibrates, turn_discarded = calibrates;
+  turn_made_again.turns_under_outputs = turn_made_again.turns = turn_made_again.retires_corners = true;
+  turn_discarded.turns = turn_discarded.retires_corners = true;
+  Expect(
+      !Whole({kHidden}, turn_made_again),
+      "a turn under an output on a graph that is not kept keeps the variable: " +
+          Text(Whole({kHidden}, turn_made_again)));
+  Expect(
+      !Whole({kHidden}, turn_discarded),
+      "a turn into the sink that discards keeps the variable: " + Text(Whole({kHidden}, turn_discarded)));
+  // A launch that makes its alignment in a kept graph under a preview, where its settings resolve four real
+  // corners of its scoreboard (ResolvesRealCorners), the board off: refused in a sentence of its own, on
+  // either line, whatever else of the board resolves. The line says it by three members: the page's, the
+  // one of an archive or a managed run, and whether the launch makes its alignment. With no real corners
+  // (none, the four zeros) the variable is kept there, which is what unit 30m's second part plays; a mask
+  // alone keeps its output and its corners and is kept; into the sink that discards, and on a graph that is
+  // made again, the variable is kept as before; with an archive or in a managed run the kept graph's
+  // sentence answers.
+  amd::ScoreboardLine aligned = solves, aligned_panorama = panorama;
+  aligned.solves = aligned.kept_under_outputs = true;
+  aligned_panorama.calibrates = aligned_panorama.retires_corners = aligned_panorama.solves =
+      aligned_panorama.kept_under_outputs = true;
+  const std::string over_corners = frame +
+      " on a launch that makes its alignment in a graph the application keeps, under a preview, where the "
+      "launch's settings hold four real corners of its scoreboard: the cropper and the stitcher of that graph "
+      "may be handed corners of the output the launch replaces; which new alignments retire them first is not "
+      "asked here, and no launch has played one";
+  SaveCorners(kCorners);
+  said = Whole({kHidden}, aligned);
+  Expect(said == over_corners, "a new alignment over four real corners, kept under Program's preview: " + Text(said));
+  said = Whole({kShown}, aligned_panorama);
+  Expect(
+      said == over_corners, "a new alignment over four real corners, kept under the stitched monitor: " + Text(said));
+  // The two states the launcher's resolver refuses behind its reading of the corners: they are real all the
+  // same, and the board is off, so nothing else refuses the launch.
+  SaveCorners(kCorners, /*named=*/false);
+  said = Whole({kHidden}, aligned);
+  Expect(said == over_corners, "four real corners of a game that names no saved output: " + Text(said));
+  SaveCorners(kCorners);
+  said = Whole({kHidden, "rink.scoreboard.resize_filter=lanczos"}, aligned);
+  Expect(said == over_corners, "four real corners beside a filter the launcher's resolver refuses: " + Text(said));
+  for (const char* corners : {"~", kZeros}) {
+    SaveCorners(corners);
+    Expect(
+        !Whole({kHidden}, aligned) && !Whole({kShown}, aligned_panorama),
+        std::string("a new alignment in a kept graph under a preview keeps the variable over ") + corners + ": " +
+            Text(Whole({kHidden}, aligned)) + Text(Whole({kShown}, aligned_panorama)));
+  }
+  SaveCorners(kCorners);
+  amd::ScoreboardLine aligned_mask = aligned, aligned_discarded = aligned, aligned_archived = aligned;
+  aligned_mask.solves = false;
+  aligned_discarded.kept_under_outputs = false;
+  aligned_archived.kept_archived_or_managed = true;
+  Expect(
+      !Whole({kHidden}, aligned_mask),
+      "a mask alone over four real corners keeps it: " + Text(Whole({kHidden}, aligned_mask)));
+  Expect(
+      !Whole({kHidden}, aligned_discarded),
+      "a new alignment over four real corners into the sink that discards, or on a graph made again, keeps it: " +
+          Text(Whole({kHidden}, aligned_discarded)));
+  said = Whole({kHidden}, aligned_archived);
+  Expect(
+      said ==
+          frame +
+              " on a launch that calibrates in a graph the application keeps, with an archive on it or in a "
+              "managed run: no launch has paused such a graph",
+      "a new alignment over four real corners with an archive: the kept graph's sentence: " + Text(said));
+  ClearEnvironment();
+  Expect(!Whole({kHidden}, aligned), "a new alignment over four real corners in a kept graph, without the variable");
+  Expect(!Whole({kHidden}, kept_turn), "a turn in a kept graph under a preview, without the variable");
   Set(kVariable, "frames");
   for (const amd::ScoreboardLine& line : {plays, panorama, calibrates}) {
     said = Whole({kShown}, line);
@@ -1178,6 +1545,7 @@ int main(int argc, char* argv[]) {
   Expect(fs::remove(tree.games / "bare"), "the test's own bare game");
   Expect(Listing(tree.games) != before, "the test saved the game's settings itself");
   TheUse();
+  TheRealCorners();
   SaveCorners(kCorners);
   const std::string after = Listing(tree.games);
   // A listing has each file's time: the test's own saves are told from a reading's by the names alone.
