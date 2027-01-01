@@ -31313,10 +31313,11 @@ The package's build file changes in three places:
 one line more in the list of the sides' headers, which those rules alone
 read, a comment over the rule of `amd_seek_steps_graph_test`, and one rule
 more, the unit's test, of the kind `amd-only`. A build file is a file a CUDA
-build loads, so the kinds of the CUDA configuration were checked once, on
-the x86-64 host, at the commit of the sides, behind which the branch has
-documents alone: of 1,602 rules a CUDA build has 1,316 and leaves out 285 as
-AMD-only and one by a constraint of its own, no problem. The unit adds no
+build loads, so the kinds of the CUDA configuration were checked on the
+x86-64 host, at the commit of the sides and again with the merged tree's
+build file, which is master's with the unit's three changes on it: of 1,609
+rules a CUDA build has 1,317 and leaves out 291 as AMD-only and one by a
+constraint of its own, no problem. The unit adds no
 portable test and changes none. So a CUDA build of `//...` compiles and
 links what it did, on x86-64 and on the Jetson, and no pair by hash was made
 for either.
@@ -31328,11 +31329,12 @@ any depth are `hstream-cli-one` and the capture program
 `configurator_guard_one`, and neither of the launcher's two; the launcher's
 own source, `VaStereoGraphSource`, is as it was.
 Under ROCm, master and then the unit's code on it in one clone and one
-output root, three times: the change as it first stood at master
-`a08db6071` and at `1ec18294e`, and the head's code against the branch's
-base: the launcher's two programs, the eight objects of their own sources
-and the three shared objects built beside them are the same bytes, thirteen
-files of thirteen, each time. What changes is the one application,
+output root, four times: the change as it first stood at master
+`a08db6071` and at `1ec18294e`, the head's code against the branch's base,
+and the merged tree against the master it merges: the launcher's two
+programs, the eight objects of their own sources and the three shared
+objects built beside them are the same bytes, thirteen files of thirteen,
+each time. What changes is the one application,
 `hstream-cli-one`, which no package ships.
 
 **What was so.** The stereo source element
@@ -31682,11 +31684,33 @@ comments of `Sources.cpp`, `SeekSteps.h` and `Models.cpp`; no line of the
 element or of the sources' side's code. The unit's change is the same lines
 on both masters.
 
+The branch merges master `2c2be916c`, three merges past its base: the
+window line's cases (https://github.com/cjolivier01/HockeyMONStream/pull/849),
+[unit 30k](#unit-30k-eight-bits)
+(https://github.com/cjolivier01/HockeyMONStream/pull/848) and the first part
+of [unit 31j](#unit-31j-the-jobs-that-are-not-played-yet)
+(https://github.com/cjolivier01/HockeyMONStream/pull/855). What they change
+of the program is the start-up's questions before the claim
+(`amd_sides/Startup.cpp`, `StitchPrecision.*`, `KeptFrameFormat.*`,
+`WindowLine.*`, `JobLaunch.*`) and no source of the element, of the stereo
+reader, of the sources' side, of the steps or of the application's shared
+files. They meet this unit in `AGENTS.md`'s paragraph, in the package's
+build file, where unit 30k's rules and this unit's stand one behind the
+other, and in `PlayingSidesTest.cpp`, where each has rows of its own. Two
+of them put questions before the claim that were not there when this
+unit's cases were played: unit 30k's start-up asks every line for the
+precision it stitches at and for the frame its rink mask keeps, and unit
+31j's first part leaves a job whose board has no corners to the line's own
+question. The seek's and the calibration's cases by role were played before
+those questions stood there, and were not played again. At the merged tree
+the device-free tests were run again, the launcher's bytes compared again
+and the kinds read again (the check, below).
+
 What the head adds to that change, the two asks of the files, the
 element's word of what it was given and rows, was checked at the head's
 code (the check, below): the device-free set, the two graph tests on the
 Radeon 780M, the seek's cases by the application, the launcher's bytes and
-twelve single edits. No timed reading was made again: every timed reading
+thirteen single edits. No timed reading was made again: every timed reading
 above is of the change before the chapters' files were asked. And the
 calibration's cases were not played again: a restart's source is given its
 reader by the same call of the sources' side, and its thread asks the
@@ -31735,10 +31759,17 @@ and 3.4 to 4.6 ms under the same trace.
   at the change as it first stood. No `MIOpen Error` line was printed, no
   claim was left, and the account's model stores were the same before and
   after.
-- *The kinds*, with the branch's build files: `scripts/check_target_kinds.py`
-  finds no problem under either configuration: of 1,602 rules a ROCm build
-  has 1,241 and leaves out 361 as NVIDIA's, and a CUDA build has 1,316 and
-  leaves out 285 as AMD's and one by a constraint of its own.
+- *At the merged tree, without a device*, under ROCm: the same set with the
+  two tests of the sides that unit 30k adds, 68 in all, and the element's
+  test: every one passes. `amd_playing_sides_test` has 6,742 checks there,
+  `amd_sides_test` 384, `amd_lent_reader_test` 29,
+  `va_stereo_source_element_test` 124, and `one_application_launch_test`
+  917 launches.
+- *The kinds*, with the merged tree's build files:
+  `scripts/check_target_kinds.py` finds no problem under either
+  configuration: of 1,609 rules a ROCm build has 1,248 and leaves out 361
+  as NVIDIA's, and a CUDA build has 1,317 and leaves out 291 as AMD's and
+  one by a constraint of its own.
 - *The launcher's bytes*: above.
 
 **Single edits.** Thirty-two, by hand, each one change of one place,
