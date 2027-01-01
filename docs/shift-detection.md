@@ -405,6 +405,16 @@ Made-up data alone: no recording, no model's file.
   sums and quantiles, the gate's ten numbers and its score, the colour of pictures a formula makes, and a
   hash of both colour conversions over every colour. `testdata/shift_scan_cases.py` writes the table; it
   needs numpy 2 and OpenCV and is run by hand, as the play detector's tables are.
+  Seventeen of the table's rows were looked for by that script and hold the libraries' `-ffp-contract=off`:
+  six boxes whose share inside the picture, six lists of scores whose quantile and five boxes of a turned
+  picture whose place come out as another double where a product is fused into the sum after it. The shares
+  and the quantiles are the measured scanner's answers. A turned box has no answer in the table: the test
+  turns it with the mapping Highlights uses, a product and a sum each, and is compiled with the option
+  itself. Built without the option and with `-mfma`, GCC 13.3 for x86-64 fuses twelve products of `looks`
+  and two of `gate`, and the two tests fail on fourteen of the seventeen rows; the other three are turned
+  boxes that tell products GCC fuses for ARM64, where it fuses seventeen of `looks`, and not for x86-64.
+  Seven of the twelve on x86-64 and seven of the seventeen on ARM64 cannot move a result: each adds half a
+  width or half a height to an edge, and a half is exact.
 - `shift_overlays_test`: the brand mark's rectangle holds everything the product's own drawing code emits
   for it, and the scoreboard's bound everything the generated scoreboard emits, over sizes, scales, names
   and positions; and what a launch configuration is read as.

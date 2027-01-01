@@ -1,6 +1,8 @@
 // Where a tracked box lies in the Program picture, how much of it the picture shows and how fast it moves,
 // held to what the scanner that was measured computed for made-up boxes (testdata/shift_scan_cases.inc), and
 // to the mapping Highlights uses.
+// The share cases (Shares) and the turned cases (Turned) hold the library's -ffp-contract=off: on each of them
+// a product fused into the sum after it gives another share or another place.
 #include "hstream/src/libs/shifts/ShiftLooks.h"
 
 #include <cmath>
@@ -28,6 +30,16 @@ CanvasBox Box(const double values[4]) {
 }
 
 constexpr BandFractions kBand{0.20, 0.80, 0.17, 0.42};
+
+// Whether a turned box is the shared mapping's centre less half the box's size, each operation by itself.
+bool TurnedAsTheSharedMapping(
+    const PictureBox& mapped,
+    const hm::recording::Fraction& centre,
+    int picture_width,
+    int picture_height) {
+  return mapped.left == centre.x * picture_width - mapped.width / 2 &&
+      mapped.top == centre.y * picture_height - mapped.height / 2;
+}
 
 void Mapping() {
   size_t turned = 0, straight = 0;
@@ -80,6 +92,10 @@ void Mapping() {
         std::fabs(centre.x * c.picture_width - (mapped.left + mapped.width / 2)) < 1e-8 &&
             std::fabs(centre.y * c.picture_height - (mapped.top + mapped.height / 2)) < 1e-8,
         row + ": the centre is the shared mapping's");
+    // And a turned box is that centre less half the box's size, to the bit: each product and each sum by
+    // itself. This test is compiled without fused multiply-adds, so the numbers here are the plain ones.
+    if (angle != 0.0)
+      Check(TurnedAsTheSharedMapping(mapped, centre, c.picture_width, c.picture_height), row + ": to the bit");
   }
   Check(straight >= 8 && turned >= 4, "the table has pictures that are turned and pictures that are not");
 
@@ -99,6 +115,51 @@ void Mapping() {
   Check(InsideShare({10, 10, 100, 40}, 200, 100, {0.5, 0.5, 0, 1}) == 0.0, "nor has a part without one");
   Check(InsideShare({-50, 0, 100, 100}, 200, 100, {0.5, 1.0, 0, 1}) == 1.0, "a part that is inside");
   Check(InsideShare({10, 10, 0.5, 1}, 200, 100, kWholeBox) == 1.0, "a box of half a square pixel has its share");
+}
+
+// The turned boxes the script looked for: each is the shared mapping's to the bit, which a fused product in
+// the library's turning does not give.
+void Turned() {
+  for (size_t i = 0; i < std::size(kTurnedCases); ++i) {
+    const TurnedCase& c = kTurnedCases[i];
+    const std::string row = "turned case " + std::to_string(i);
+    const CanvasBox box = Box(c.box), camera = Box(c.camera);
+    const double angle = ProgramAngleDeg(camera, c.canvas_width, c.edge_left, c.edge_right);
+    Check(angle != 0.0, row + ": the picture is turned");
+    const PictureBox mapped = MapToPicture(
+        box, camera, c.picture_width, c.picture_height, angle, c.canvas_width, 4503.0, c.edge_left, c.edge_right);
+    hm::recording::ProgramView view;
+    view.canvas_width = c.canvas_width;
+    view.canvas_height = 4503.0;
+    view.left = camera.left;
+    view.top = camera.top;
+    view.width = camera.width;
+    view.height = camera.height;
+    view.edge_left = c.edge_left;
+    view.edge_right = c.edge_right;
+    const hm::recording::Fraction centre = hm::recording::ProgramFraction(
+        view, hm::recording::ProgramRoute::kProgram, box.left + box.width / 2, box.top + box.height / 2);
+    Check(
+        TurnedAsTheSharedMapping(mapped, centre, c.picture_width, c.picture_height),
+        row + ": the shared mapping's centre less half the box's size, to the bit");
+  }
+  Check(std::size(kTurnedCases) >= 4, "the table has turned boxes that were looked for");
+}
+
+// The shares the script looked for: the measured scanner's doubles, which a fused product does not give.
+void Shares() {
+  size_t torso = 0, band = 0;
+  for (size_t i = 0; i < std::size(kShareCases); ++i) {
+    const ShareCase& c = kShareCases[i];
+    const PictureBox box{c.box[0], c.box[1], c.box[2], c.box[3]};
+    const BandFractions part{c.part[0], c.part[1], c.part[2], c.part[3]};
+    const double share = InsideShare(box, c.picture_width, c.picture_height, part);
+    Check(BitsOf(share) == c.share, "share case " + std::to_string(i) + ": the share to the bit");
+    Check(share > 0.0 && share < 1.0, "share case " + std::to_string(i) + ": the box lies over an edge");
+    torso += part.x0 == kTorso.x0 && part.x1 == kTorso.x1 && part.y0 == kTorso.y0 && part.y1 == kTorso.y1;
+    band += part.x0 == kBand.x0 && part.x1 == kBand.x1 && part.y0 == kBand.y0 && part.y1 == kBand.y1;
+  }
+  Check(torso >= 3 && band >= 3 && torso + band == std::size(kShareCases), "the table has shares of both parts");
 }
 
 void Velocity() {
@@ -128,6 +189,8 @@ void Velocity() {
 
 int main() {
   Mapping();
+  Turned();
+  Shares();
   Velocity();
   if (failures != 0) {
     std::cerr << failures << " checks failed\n";
