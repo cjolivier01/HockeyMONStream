@@ -134,6 +134,17 @@ bool Named(std::initializer_list<const char*> names, const std::string& word) {
       return true;
   return false;
 }
+
+// A command's synopsis with the two switches every command takes: after each of its forms, since a command
+// of two forms takes them in both.
+std::string WithSwitches(const std::string& synopsis) {
+  const std::string switches = " [--no-wait] [--follow-stdin]", next_form = "\n  hstream-shifts ";
+  std::string text;
+  size_t from = 0;
+  for (size_t at; (at = synopsis.find(next_form, from)) != std::string::npos; from = at + next_form.size())
+    text += synopsis.substr(from, at - from) + switches + next_form;
+  return text + synopsis.substr(from) + switches;
+}
 } // namespace
 
 Arguments::Arguments(
@@ -295,8 +306,7 @@ int main(int argc, char** argv) {
     PrintUsage(std::cerr);
     return kUsage;
   }
-  const std::string synopsis =
-      std::string("Usage: hstream-shifts ") + command->synopsis + " [--no-wait] [--follow-stdin]\n";
+  const std::string synopsis = "Usage: hstream-shifts " + WithSwitches(command->synopsis) + "\n";
   const auto complain = [&](const std::string& text) {
     std::cerr << std::string("hstream-shifts ") + command->name + ": " + text + "\n";
   };
