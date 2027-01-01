@@ -6347,6 +6347,15 @@ asked for, and the list counts from the run's first pair, up to one frame
 later. An NVIDIA run records the start that was asked for alone. See
 `docs/shift-videos.md`.
 
+The number reader of shift detection (`shifts/NumberReader.*`), which no
+command runs yet, has no GPU in it either. A ROCm build compiles the same
+sources and runs the recogniser on ONNX Runtime's CPU provider, as an NVIDIA
+build does. On the Radeon 780M host its tests pass with the released model,
+and the first 4,096 stored bands of the reader's comparison came out as on
+the NVIDIA host: at four threads the same texts, and every confidence and
+kept value the same to the bit. How fast it reads there could not be told:
+other work shared the host while it was timed. See `docs/shift-detection.md`.
+
 ### Scoreboard selection on AMD
 
 The scoreboard's corners are chosen on AMD by the code that chooses them on
