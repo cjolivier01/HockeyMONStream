@@ -1119,7 +1119,7 @@ cc_library(
     deps = [":va_stereo_source_bin", "//src/libs/gpu:runtime", "//src/libs/gpu/vaapi:va_stereo_video"],
 )
 
-# What the element is made from and answers before it starts: no device.
+# What the element is made from and answers before it starts: no device, which its last row holds.
 cc_test(
     name = "va_stereo_source_element_test",
     size = "small",

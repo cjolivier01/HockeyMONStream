@@ -653,6 +653,7 @@
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/PromptLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ReaderAhead.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
@@ -1963,6 +1964,7 @@ const char* hm::application::BackendName() {
 
 std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
   record = {};
+  amd::ahead::KeepPlays(std::nullopt);
   // The decode benchmark reads its own command line, as in the launcher.
   const bool decode_benchmark = argc >= 2 && std::strcmp(argv[1], "--benchmark-decode") == 0;
   auto options = decode_benchmark
@@ -2018,11 +2020,24 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
       // A playback of a saved game into a sink that discards, the stitched panorama's or Program's: it goes
       // on, or is refused by name for what the application would have to do first or does not do yet.
       if (playback->GoesOn()) {
+        // The graph's plugins say which buffer API a launch has by a variable of the process's environment,
+        // which their classes write where model preparation loads them; and a launch's reader may be being
+        // made on a thread of its own by then, which reads the environment where it opens a decoder (unit
+        // 24c, ReaderAhead.h). Written here, ahead of every thread of the launch, the variable stands with
+        // that value when the classes write it, and their writing changes nothing of the environment.
+        g_setenv("DS_NEW_BUFAPI", "1", TRUE);
         // The application asks for its converter by the saved name: from here the build's one converter
         // serves both names.
         hm::deepstream::UseOneVideoConverter();
         if (options->sinks.count("RENDER"))
           PrepareThePreview(*options);
+        // Where Program's line plays from, for the reader that model preparation begins ahead of the
+        // launch's first source (unit 24c, ReaderAhead.h): the start the line names, or that it names none.
+        // Kept for Program's playback line and a job's alone: a stitched playback, a benchmark, a player
+        // scan and a materialization begin none.
+        if (!options->calibration_only && !options->benchmark_detection && !options->benchmark_stitching &&
+            !options->player_scan_output && !options->materialize_selected_frames)
+          amd::ahead::KeepPlays(amd::ahead::Plays{options->start});
         // The launcher's runner variable chooses between the launcher's two Program graphs. This program has
         // one: the launch is played, and the record keeps the line that says so (unit 31h, LaunchForms.h).
         record.runner = amd::forms::RunnerVariableSaid(std::getenv(hm::program::kProgramRunnerVariable));

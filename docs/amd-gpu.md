@@ -1781,6 +1781,28 @@ each axis by itself. That holds on a line that names nothing in the
 cropper's own property maps, which the application's builder reads and
 the launcher does not read for a size.
 
+From [unit 24c](gpu-backend-one-application-plan.md#unit-24c-the-reader-made-beside-the-models)
+the launch's cameras are opened beside the detector's preparation. For a
+launch that has a detector to make, model preparation begins the
+recording's reader on a thread of the process's own, placed where the first
+source will begin, and that source is given it when it is made
+(`amd_sides/ReaderAhead.h`); before, the first source opened and placed its
+cameras once its pipeline was started, behind the models, where the
+launcher makes its reader ahead of them. Nothing a launch says changes, and
+the model cache is asked with what it was asked with. On the Radeon 780M
+the first pair of Program from second 60 comes 2.1 s behind the start of
+the stage that plays where it came 3.5 s behind it, and 8.3 s from the
+launch where it came 9.4 s (the launcher's 7.3 s); the models' step is
+later, by 424 ms from second 60 and 36 ms from the recording's beginning,
+the cameras being opened beside the detector's load. On the Radeon RX 9060
+XT it comes 0.44 s behind that start where it came 1.66 s, and 10.2 s from
+the launch where it came 11.4 s (the launcher's 9.6 s); the models' step is
+later by 10 ms and 22 ms. A stitched playback, a
+replay of a recording's tracks and a pass of a mask's preparation open
+their cameras as they did, and gain nothing. `amd_reader_ahead_graph_test`
+holds the step on a Radeon, with two synthetic cameras and a small model,
+and is in `make test-amd-video`.
+
 The start-up decides what it opens before the game is claimed, from a
 reading of the launch that writes nothing. A game the application has to
 calibrate first [is calibrated](#a-calibration-in-the-one-application).

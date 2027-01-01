@@ -1,9 +1,14 @@
 // The slot of a lent reader (LentReader.h), with things in the place of readers: what is put stays until
 // it is taken, replaced or let go; what leaves without being handed on ends on the thread that made it
 // leave, with the slot's lock free, so that an end may ask the slot; four threads at once, with every
-// thing told by its name; and the process's slot is one, which the end of a pass empties. No device, no
-// reader and no GStreamer.
-// docs/gpu-backend-one-application-plan.md, unit 29d.
+// thing told by its name; and the process's slot is one, which the end of a pass empties. And the note of
+// a giving (GivenNote, unit 24c), with holders of the test's own in the place of elements: what was given
+// comes back through the note once, from a holder that still is and has not taken it; the note is dropped
+// where its holder says it took the thing, where the thing is asked back, and where another giving is
+// noted; a holder that is gone is found gone by the asking and never touched; a holder that is not named
+// is never asked; and a holder's own taking beside a taking back, on two threads, leaves the thing with
+// one of them. No device, no reader and no GStreamer.
+// docs/gpu-backend-one-application-plan.md, units 29d and 24c.
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
@@ -20,6 +25,7 @@
 #include "src/apps/hstream-cli/amd_sides/LentReader.h"
 
 namespace {
+using hm::application::amd::GivenNote;
 using hm::application::amd::LentSlot;
 
 int failures = 0;
@@ -245,12 +251,174 @@ void TestTheProcesssSlot() {
   }
   Expect(!hm::application::amd::EndLentReader(), "and a second end has nothing to end");
 }
+
+// A holder in an element's place: it holds what it was given until it takes it for its own, as an element's
+// thread does where it starts, or gives it back; both under its one lock, so that one of the two has the
+// thing. It counts how often it was asked for the thing back.
+struct Holder {
+  std::mutex mutex;
+  std::optional<Thing> given, own;
+  int asked = 0;
+
+  void Give(Thing thing) {
+    std::lock_guard<std::mutex> lock(mutex);
+    given.emplace(std::move(thing));
+  }
+  // Its own taking. True where it took the thing.
+  bool TakeForItsOwn() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!given)
+      return false;
+    own.emplace(std::move(*given));
+    given.reset();
+    return true;
+  }
+  // The thing back, where it has not taken it.
+  std::optional<Thing> Back() {
+    std::lock_guard<std::mutex> lock(mutex);
+    ++asked;
+    std::optional<Thing> back = std::move(given);
+    given.reset();
+    return back;
+  }
+  int Asked() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return asked;
+  }
+};
+
+// What a giver lets the note ask of a holder: over a weak reference, as the sources' side asks an element.
+GivenNote<Thing>::Back BackOf(const std::shared_ptr<Holder>& holder) {
+  const std::weak_ptr<Holder> weak = holder;
+  return [weak]() -> std::optional<Thing> {
+    const auto held = weak.lock();
+    return held ? held->Back() : std::nullopt;
+  };
+}
+
+void TestTheNote() {
+  Ends ends;
+  GivenNote<Thing> note;
+  const auto here = std::this_thread::get_id();
+  int other = 0;
+  Expect(!note.Noted() && !note.TakeBack() && !note.Drop(&other), "an empty note names nobody, gives nothing back and drops nothing");
+
+  // A giving that is noted: the thing comes back through the note, once, and has not ended.
+  auto first = std::make_shared<Holder>();
+  first->Give(Thing("first", &ends, nullptr));
+  note.Note(first.get(), BackOf(first));
+  Expect(note.Noted(), "a giving that is noted names its holder");
+  {
+    auto back = note.TakeBack();
+    Expect(back && back->name() == "first" && ends.count == 0, "what was given comes back through the note, and has not ended");
+    Expect(!note.Noted() && first->Asked() == 1, "the note is dropped with it, and the holder was asked once");
+    Expect(!note.TakeBack() && first->Asked() == 1, "a second taking back finds no note, and asks nobody");
+  }
+  Expect(ends.count == 1 && ends.all[0].name == "first" && ends.all[0].thread == here, "it ends with whoever took it back");
+
+  // The holder's own taking, and its word: the note is dropped, and the holder is not asked again.
+  auto second = std::make_shared<Holder>();
+  second->Give(Thing("second", &ends, nullptr));
+  note.Note(second.get(), BackOf(second));
+  Expect(!note.Drop(&other) && note.Noted(), "the word of one the note does not name drops nothing");
+  Expect(second->TakeForItsOwn() && note.Drop(second.get()), "a holder takes the thing for its own and says so");
+  Expect(!note.Noted(), "the note is dropped where its holder says it took the thing");
+  Expect(!note.TakeBack() && second->Asked() == 0, "nothing comes back, and a holder that took its thing is never asked");
+  Expect(!note.Drop(second.get()), "and its word a second time drops nothing");
+  Expect(ends.count == 1, "what a holder took is the holder's: it has not ended");
+
+  // A holder that took the thing and whose word has not come yet: it still is, so the note names it, and it
+  // answers under its own lock that it has nothing to give back.
+  auto third = std::make_shared<Holder>();
+  third->Give(Thing("third", &ends, nullptr));
+  note.Note(third.get(), BackOf(third));
+  Expect(third->TakeForItsOwn() && note.Noted(), "a holder that took its thing and has not said so is still named");
+  Expect(!note.TakeBack() && third->Asked() == 1 && ends.count == 1, "asked for the thing back it gives none: the holder's lock decides");
+  Expect(!note.Noted() && !note.Drop(third.get()), "and the note is dropped: its word, when it comes, finds none");
+
+  // A holder that is gone. What it held ended with it. The note stands until it is asked, and says nothing
+  // of its holder; asked, it finds nobody, touches nothing and is dropped.
+  auto fourth = std::make_shared<Holder>();
+  fourth->Give(Thing("fourth", &ends, nullptr));
+  note.Note(fourth.get(), BackOf(fourth));
+  fourth.reset();
+  Expect(ends.count == 2 && ends.all[1].name == "fourth", "a holder that goes ends what it was given");
+  Expect(note.Noted(), "a note whose holder is gone stands until it is asked");
+  Expect(!note.TakeBack() && !note.Noted(), "asked, nothing comes back from a holder that is gone, and the note is dropped");
+
+  // A second giving is noted in the first's place: the first holder keeps its thing and is not asked.
+  auto fifth = std::make_shared<Holder>(), sixth = std::make_shared<Holder>();
+  fifth->Give(Thing("fifth", &ends, nullptr));
+  sixth->Give(Thing("sixth", &ends, nullptr));
+  note.Note(fifth.get(), BackOf(fifth));
+  note.Note(sixth.get(), BackOf(sixth));
+  Expect(!note.Drop(fifth.get()) && note.Noted(), "a later giving takes the note: the earlier holder's word drops nothing");
+  {
+    auto back = note.TakeBack();
+    Expect(back && back->name() == "sixth" && fifth->Asked() == 0 && sixth->Asked() == 1, "what comes back is the later holder's, and the earlier one is not asked");
+  }
+  Expect(ends.count == 3 && ends.all[2].name == "sixth", "and it ends with whoever took it back");
+  fifth.reset();
+  Expect(ends.count == 4 && ends.all[3].name == "fifth", "the earlier holder's thing ends with that holder");
+}
+
+void TestTheNoteOnTwoThreads() {
+  // A holder's own taking, with its word behind it, beside a taking back through the note: two threads from
+  // one start, five thousand times. Each time one of the two has the thing and the other finds none: the
+  // holder took it and nothing came back, or it came back and the holder took nothing; and each thing ends
+  // once, with the one that has it.
+  Ends ends;
+  constexpr int kRounds = 5000;
+  int to_the_holder = 0, to_the_giver = 0, both = 0, neither = 0;
+  for (int round = 0; round < kRounds; ++round) {
+    GivenNote<Thing> note;
+    auto holder = std::make_shared<Holder>();
+    holder->Give(Thing(std::to_string(round), &ends, nullptr));
+    note.Note(holder.get(), BackOf(holder));
+    std::atomic<bool> go{false};
+    bool took = false;
+    std::optional<Thing> back;
+    std::thread starts([&] {
+      while (!go.load())
+        std::this_thread::yield();
+      took = holder->TakeForItsOwn();
+      if (took)
+        note.Drop(holder.get());
+    });
+    std::thread takes_back([&] {
+      while (!go.load())
+        std::this_thread::yield();
+      back = note.TakeBack();
+    });
+    go.store(true);
+    starts.join();
+    takes_back.join();
+    to_the_holder += took && !back;
+    to_the_giver += !took && back && back->name() == std::to_string(round);
+    both += took && back;
+    neither += !took && !back;
+  }
+  Expect(
+      both == 0 && neither == 0 && to_the_holder + to_the_giver == kRounds,
+      "a holder's own taking beside a taking back: one of the two has the thing each time: " +
+          std::to_string(to_the_holder) + " times the holder, " + std::to_string(to_the_giver) + " times the giver, " +
+          std::to_string(both) + " both, " + std::to_string(neither) + " neither");
+  std::map<std::string, int> ended;
+  for (const auto& end : ends.all)
+    ++ended[end.name];
+  bool each_once = static_cast<int>(ended.size()) == kRounds;
+  for (const auto& [name, times] : ended)
+    each_once = each_once && times == 1;
+  Expect(ends.count == kRounds && each_once, "and every thing ended once: " + std::to_string(ends.count.load()) + " ends");
+}
 } // namespace
 
 int main() {
   TestOneThread();
   TestTwoThreads();
   TestTheProcesssSlot();
+  TestTheNote();
+  TestTheNoteOnTwoThreads();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }
