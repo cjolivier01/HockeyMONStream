@@ -47201,10 +47201,13 @@ claimed and writing nothing, in this order:
 | A recording that has ended before the launch's start, by its headers and its offset, wherever something asks the camera for a frame | Where the board is drawn or read, its picture asks the camera and the run would end there. Refused: "a launch that would end at its first picture: the scoreboard camera's recording is N s long, and the launch starts M s into it (No scoreboard frame covers the requested output time)". Under the variable of the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) the cropper asks the camera of a board that is neither drawn nor read too: by its code a camera that gives no frame there is marked failed and the run plays on without it, and no launch has played that. Refused in a sentence of its own, which says so. Where nothing asks the camera, a board neither drawn nor read and no variable, the recording's end is not asked |
 
 The launch's start is the line's own (`--start-time`) where it names one,
-else the settings'. The camera's line (`CameraLine`: whether the launch
-calibrates, writes an archive or shows a preview, frames a view again, where
-it starts, and whether the editor's variable is set) is filled by name, member
-by member. Not asked: what only the decoder finds (a recording whose picture
+else the settings'. The start-up's line of a scoreboard and the camera's line
+(`CameraLine`: whether the launch calibrates, writes an archive or shows a
+preview, frames a view again, where it starts, and whether the editor's
+variable is set) are filled by name, member by member. Three members of the
+scoreboard's line are the camera's: whether the launch writes an archive or
+shows a preview, where the line says it plays from, and whether the launch
+frames a saved alignment again. Not asked: what only the decoder finds (a recording whose picture
 is HDR or interlaced, or whose profile the device does not decode), which ends
 the run at the camera's first picture in the decoder's words, as it ends the
 launcher's; a start inside the recording's last frame, which is opened: the
@@ -47349,10 +47352,10 @@ none for an end in order or for no camera, and anew behind a flush.
 `amd_playing_sides_test` holds the watch as the sources' side makes it (in a
 camera's launch alone, from the source's first event, across a seek, a Stop
 while the cropper holds pairs and before a first pair, and a launch without
-the camera, which has neither probe nor send), the four of the nine values of
-the start-up's line of a scoreboard that go to the camera's question, a camera
-behind a view edit, and the job's sentence. `amd_playing_sides_test` also
-holds the plan's refusal and the editor's sentence through the start-up.
+the camera, which has neither probe nor send), the members of the start-up's
+line of a scoreboard that go to the camera's question, a camera behind a view
+edit, and the job's sentence. `amd_playing_sides_test` also holds the plan's
+refusal and the editor's sentence through the start-up.
 `amd_scoreboard_launch_test` holds the configurator's four statements.
 `one_application_launch_test` holds the built program to the camera the cases
 play, refused for its recording's end behind the plan's question, and to the
@@ -47366,68 +47369,85 @@ plays none of them: they are written for a device.
 <a id="unit-31i-measure"></a>
 **Measure.** The branch is written on [unit
 30d](#unit-30d-the-scoreboards-selection)'s second change and holds master
-`1233d29a2`, which holds that change, by merges made by hand. What follows
-was made once at `8c809205d`, the unit's last commit that touches a source or
-a test; behind it documents alone change.
+`28ed399a1` by merges made by hand. The device-free tests, the launcher's
+pair and the target kinds were made once at `14e9d3ccd`, the unit's last
+commit that touches a source or a test; behind it documents alone change. The
+portable tests ran there too, but for the two twins under CUDA, which the
+build tool ran one merge earlier and found unchanged. The cases on a card
+were played at earlier commits of the branch, each named below: behind them
+the unit changed what the start-up asks before the claim, and nothing a
+launch that is opened runs.
 
 For NVIDIA, on x86-64: the portable tests whose scripts the unit changes,
 with the two that read the package's sources, each run by the build tool
-under CUDA: `amd_scoreboard_case_test` passed in 377 s, 291 plays;
-`amd_seek_case_test` in 100 s, 174 cases; `amd_window_line_statements_test`,
-which reads the start-up's source as text, and `amd_launch_sessions_test`,
-which reads every Python file of the package, passed. The build tool ran the
-two twins and the sessions' test at `572bfe1e6` and the statements' test at
-`8c809205d`; no Python file of the package differs between the two commits.
-The target kinds under CUDA: of 1,617 rules a CUDA build has 1,320 and leaves
-out 296 as AMD-only and 1 by a constraint of its own; no problem. No pair by
-hash was made: the unit has no file that a rule of a CUDA build compiles or
-runs but those scripts. On the Jetson, by `python3`, with no build, no
-display and no GPU in reach, the twins and the sessions' test from the files
-of `572bfe1e6` and the statements' test from `Startup.cpp` as `8c809205d` has
-it: 291 plays in 576 s, 174 cases in 115 s, 946 checks of the statements and
-the sessions' 78 files, none failed.
-Both twins' rules have `timeout = "long"`, 900 seconds.
+under CUDA. `amd_scoreboard_case_test` passed in 374 s, 291 plays, and
+`amd_seek_case_test` in 100 s, 174 cases, each run by the build tool at
+`a3b5aa3ac`; at `14e9d3ccd` their inputs are the same and the build tool did
+not run them again. It ran `amd_launch_sessions_test`, which reads every
+Python file of the package, and `amd_window_line_statements_test`, which
+reads the start-up's source as text, at `14e9d3ccd`: both pass. The target
+kinds under CUDA: of 1,631 rules a CUDA build has 1,324 and leaves out 306 as
+AMD-only and 1 by a constraint of its own; no problem. No pair by hash was
+made: the unit has no file that a rule of a CUDA build compiles or runs but
+those scripts. On the Jetson, by `python3`, with no build, no display and no
+GPU in reach. From the files of `14e9d3ccd`: 291 plays of the scoreboard's
+twin, 174 cases of the seek's in 115 s, 955 checks of the statements and the
+sessions' 90 files; none failed. The scoreboard's twin took 568 s in the run
+before it, from the same files at `a3b5aa3ac`. Both twins' rules have
+`timeout = "long"`, 900 seconds.
 
 The launcher's two programs and the eight objects of their own sources, built
-under ROCm at master `1233d29a2` and at `8c809205d`: the same bytes, ten of
-ten. The target kinds under ROCm: of 1,617 rules a ROCm build has 1,256 and
+under ROCm at master `28ed399a1` and at `14e9d3ccd`: the same bytes, ten of
+ten. The target kinds under ROCm: of 1,631 rules a ROCm build has 1,270 and
 leaves out 361 as NVIDIA-only; no problem.
 
-The device-free tests at `8c809205d`, on the Radeon RX 9060 XT's host, each
+The device-free tests at `14e9d3ccd`, on the Radeon RX 9060 XT's host, each
 run as the build tool runs it but by hand, with no GPU's device file in
 reach: every test rule of the package that is not manual and takes the sides
 or the one application's two programs, with the three tests that read sources
-as text, the sessions' test and the two twins, 67 of them, all pass. Among
-them `amd_scoreboard_camera_launch_test` 64 checks, `amd_cropper_pairs_test`
-57, `amd_playing_sides_test` 6,963, `amd_scoreboard_launch_test` 287,
-`amd_program_launch_test` 945, `amd_job_launch_test` 185 and
-`one_application_launch_test` 916 launches with no failed expectation.
+as text, the sessions' test and the two twins, 72 of them, all pass. Among
+them `amd_scoreboard_camera_launch_test` 100 checks, `amd_cropper_pairs_test`
+57, `amd_playing_sides_test` 8,275, `amd_scoreboard_launch_test` 288,
+`amd_program_launch_test` 945, `amd_job_launch_test` 220 and
+`one_application_launch_test` 963 launches with no failed expectation.
 
-On the Radeon RX 9060 XT, at `8c809205d`, each rule by the build tool, in
-pieces, each a job of its own, every launch inside a container
-that has that Radeon's device files and no display. By the application, with
-the launcher beside it where a case compares the two: the camera's seven
-cases and the seek's `seek_discard`, all pass. `camera_stop`: its three
-launches end with status 0 and their last record; into an archive the archive
-holds the 22 pictures of the run up to the Stop; beside the stitched archive
-Program's archive holds 21 pictures and the stitched archive 28: the cropper
-dropped 7 pairs. `camera_read`: the reading's time is 60009950000.
-`camera_pause`: 90 pairs, the process stood 4.06 s, the camera's colour on
-the board of every picture. `camera_seek`: 10 readings across two seeks, each
-run's first at its place by the application's clock. `camera_refused`: status
-78 in each of the six, and no claim left. `camera_second`: 600 pairs and 10
-readings; the launch printed 37.47 pairs a second and at most 6,348,136,448
-bytes of the card's memory. The launcher's control was played at earlier
-commits of this branch and not again: `camera_read` (the reading's time
-60008904171), `camera_seek` and `camera_refused` (status 1 in each of the
-six) at `2d7ed8742`; `camera_stop` at `b86ad539b`, by the case's own function
-called in the rule's place (28 pictures in Program's archive and 28 in the
-stitched one); `camera_pause` at `3d434808a`; `camera_drawn`, on the Radeon
-780M, at `63df6a638`, a commit of unit 30d's second change, where the case is
-as that unit wrote it; and `camera_second` at `8c809205d`: 600 pairs and 10
-readings, 34.66 pairs a second and at most 6,746,320,896 bytes printed. Each
-of the two rates is one launch's, printed and not held, and no timed reading
-was made.
+On the Radeon RX 9060 XT, each rule by the build tool, in pieces, each a job
+of its own, every launch inside a container that has that Radeon's device
+files and no display. By the application at `8c809205d`, with the launcher
+beside it where a case compares the two: the camera's first seven cases and
+the seek's `seek_discard`, all pass. `camera_stop`: its three launches end
+with status 0 and their last record; into an archive the archive holds the 22
+pictures of the run up to the Stop; beside the stitched archive Program's
+archive holds 21 pictures and the stitched archive 28: the cropper dropped 7
+pairs. `camera_read`: the reading's time is 60009950000. `camera_pause`: 90
+pairs, the process stood 4.06 s, the camera's colour on the board of every
+picture. `camera_seek`: 10 readings across two seeks, each run's first at its
+place by the application's clock. `camera_refused`: status 78 in each of the
+six, and no claim left. `camera_second`: 600 pairs and 10 readings, at 37.47
+pairs a second, the card's memory at most 6,348,136,448 bytes.
+`camera_layout`, by both programs at `9cb88265d`: under the variable of the
+layout's editor a pause of the process keeps the camera's frame, 204,480
+pixels, each dark as the camera's board is, with a description that names the
+camera as its source; the run then plays to its Stop, 37 pairs by the
+launcher and 27 by the application, and the board that is neither drawn nor
+read plays its 30 pairs by each. The launcher's control of the seven was
+played at earlier commits of this branch and not again: `camera_read` (the
+reading's time 60008904171), `camera_seek` and `camera_refused` (status 1 in
+each of the six) at `2d7ed8742`; `camera_stop` at `b86ad539b`, by the case's
+own function called in the rule's place (28 pictures in Program's archive and
+28 in the stitched one); `camera_pause` at `3d434808a`; `camera_drawn`, on
+the Radeon 780M, at `63df6a638`, a commit of unit 30d's second change, where
+the case is as that unit wrote it; and `camera_second` at `8c809205d`: 600
+pairs and 10 readings, at 34.66 pairs a second, the card's memory at most
+6,746,320,896 bytes. Each of the two rates is one launch's, printed and not
+held, and no timed reading was made.
+
+No case was played again behind `9cb88265d`. What changed there is asked
+before the claim and only refuses: the plan of a drawn board, what asks the
+camera of a recording that has ended, the statements held and the camera's
+line filled by name. Rows hold it: the camera settings of each of the eight
+cases go through the plan's question and are opened, and the built program is
+held to the camera the cases play.
 
 **What no check holds.**
 
@@ -47475,7 +47495,7 @@ was made.
   launcher's role of `seek_discard` was not played for this unit: its launch
   drew the board before, and did not change.
 - How many pairs a Stop's cropper drops is the run's, none among them: the
-  launch at the unit's code showed 7 and one at `2d7ed8742` 8, and the case
+  launch at `8c809205d` showed 7 and one at `2d7ed8742` 8, and the case
   holds no number.
 - NVIDIA's application was not run: what the unit says of the shared cropper
   and of the batch demux is read from their sources and shown by the AMD
