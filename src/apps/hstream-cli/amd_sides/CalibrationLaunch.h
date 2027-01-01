@@ -1056,7 +1056,8 @@ std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
 //     application remembers it (hm::application::RecordedChapterLength), and for the mask
 //     hm::stitching::ResolveRinkMaskFrameTime: a launch whose reference is from the beginning opens no
 //     container that the application's own ask of the chapters' lengths would not open, and that ask then
-//     finds them remembered. The chapters are read only as far as the place needs them (RecordingLength.h,
+//     finds them remembered where it names a chapter by the path it is asked by here (RecordingLength.h has
+//     the condition). The chapters are read only as far as the place needs them (RecordingLength.h,
 //     unit 30j): a place is inside once the chapters read so far, from each camera's first on, pass it by a
 //     second, and every chapter is read only where they do not, for the test and the words as they were.
 //     The reference counted from the end keeps its window's reader, whose number is not the frames' sum.

@@ -22,7 +22,10 @@
 // its offset, are no more than all of its chapters less its offset, and the least of the cameras' bounds is
 // no more than the common length. So a need is answered from the first chapters on, one chapter at a
 // time, and the rest are left to whoever needs them next: the application's own ask of every chapter's
-// length, which finds what was read here remembered (ChapterLengths.h).
+// length, which finds what was read here remembered where it names the chapter by the path it was asked by
+// here (ChapterLengths.h remembers a length under that path and the file's identity; ChapterLengthsAhead.h
+// has the application's spelling). Under another spelling the application reads the chapter again, and no
+// answer changes.
 //
 // The bound decides only where it passes the need by a second (kDecidesBy), and only "inside". Where it does
 // not, every chapter is read and the question is answered from the whole length as it was before, with the
@@ -38,7 +41,9 @@
 namespace hm::application::amd {
 
 // One camera of a saved recording: its chapters in the order they play, and what its offset cuts from its
-// beginning.
+// beginning. (Two other types have this name in namespaces of their own: hm::sources::RecordedCamera of the
+// sources' seam, apps-common/ApplicationSources.h, and hm::program::RecordedCamera,
+// program/RecordedSeekCamera.h. A source that takes two of them names each by its namespace.)
 struct RecordedCamera {
   std::vector<std::string> files;
   uint64_t offset_ns = 0;

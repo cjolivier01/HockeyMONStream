@@ -5554,9 +5554,11 @@ void TheFramesAsFarAsNeeded(const fs::path& settings, const fs::path& game, cons
                        const amd::SeenCalibration& seen,
                        const std::string& expected,
                        size_t reads,
-                       const std::string& what) {
+                       const std::string& what,
+                       const std::optional<uint64_t>& start_ns = std::nullopt) {
     amd::CalibratingLine line = Program();
     line.reference = reference;
+    line.start_ns = start_ns;
     const size_t before = hm::application::RecordedChapterReads();
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
     const std::string got = launch.ok() ? Said(asking::CalibrationFrameOutsideRecording(*launch, line, seen))
@@ -5609,6 +5611,36 @@ void TheFramesAsFarAsNeeded(const fs::path& settings, const fs::path& game, cons
       "nothing",
       0,
       "a mask at the very beginning, counted from the end");
+  // Three more refusals that the first chapters could have decided wrongly, each in the words it had: a
+  // mask's time counted from the beginning that is past the end; a start past the end with the reference at
+  // the recording's beginning, where the place is the launch's start; and a mask before the beginning behind
+  // a reference the first chapters decide, so that both of one launch's questions are asked.
+  row({"stitching.rink_mask_frame_time=7"},
+      std::nullopt,
+      masks,
+      "a calibration whose rink mask's frame is outside the recording: Rink mask frame time is outside the "
+      "synchronized recording (stitching.rink_mask_frame_time 00:00:07, in the 6.000 s that the saved cameras of "
+      "game have behind their saved offsets)",
+      0,
+      "a mask past the end, counted from the beginning");
+  row({first_frame},
+      "00:00:00",
+      solves,
+      "a calibration whose reference frame is outside the recording: First calibration frame is outside the "
+      "synchronized recording (the launch's start, --start-time at 7.000 s, where a calibration whose reference is "
+      "the recording's beginning takes its first pair, at or past the end of the 6.000 s that the saved cameras of "
+      "game have behind their saved offsets)",
+      0,
+      "a start past the end, with the reference at the recording's beginning",
+      7'000'000'000);
+  row({"stitching.rink_mask_frame_time=-6.5"},
+      "00:00:00.100",
+      solves,
+      "a calibration whose rink mask's frame is outside the recording: Rink mask frame time is outside the "
+      "synchronized recording (stitching.rink_mask_frame_time -00:00:06.500, in the 6.000 s that the saved cameras of "
+      "game have behind their saved offsets)",
+      0,
+      "a mask before the beginning, behind a reference the first chapters decide");
   // A later chapter that does not read is not met where the first chapters decide; where it has to be read
   // the question says nothing, as before, and the reader is asked for it each time.
   std::ofstream(game / "long-broken.mp4", std::ios::trunc) << "no recording";

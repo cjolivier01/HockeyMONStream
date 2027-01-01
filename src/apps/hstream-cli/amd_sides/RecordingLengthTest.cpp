@@ -4,10 +4,12 @@
 // chapter that does not read, a need or a sum that does not fit, a recording with no camera); the whole
 // length as the application's own sum gives it, with the reads it takes and where it ends; that no chapter
 // is asked twice; a thousand recordings made from a fixed seed, each held to the application's sum; and the
-// application's own reading of a chapter that is no video. It needs no recording and no device.
+// application's own reading of a chapter that is no video. It needs no recording and no device, and it keeps
+// the application's reader to its first backend, so that it starts no plugin scanner and looks for no camera.
 // docs/gpu-backend-one-application-plan.md, unit 30j.
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -316,6 +318,12 @@ void AThousandRecordings() {
 }
 
 void TheApplicationsReading() {
+  // The reader is kept to its first backend, as unit 24b's test keeps it. Behind FFmpeg, which turns a path
+  // that is not there away, OpenCV would go on to its others: GStreamer, with the caller's registry and its
+  // plugin scanner, and the camera backends, which look at the USB bus. The switches are OpenCV's own, read
+  // at a process's first open, and this is this process's first.
+  for (const char* backend : {"GSTREAMER", "GPHOTO2", "FIREWIRE", "V4L2", "CV_IMAGES", "CV_MJPEG"})
+    setenv((std::string("OPENCV_VIDEOIO_PRIORITY_") + backend).c_str(), "0", 1);
   // A path that is no video has no length by the application's own reader, and a recording of it has none.
   Expect(
       !hm::application::amd::RecordedChapterNanoseconds("/nonexistent/recording-length-test/chapter.mp4"),
