@@ -1916,11 +1916,13 @@ The pipeline has arrived in PAUSED in the call that asks, whatever stands in
 the graph before a sink: at the start, where on a device that is no APU's
 graphics the application starts its main loop only then; at the key `p`; and
 at a pause of the process where the scoreboard's layout is asked for, which
-pauses the pipeline first. So the application reads its commands before its
-first picture on either Radeon and into every set of sinks. On the Radeon RX
-9060 XT a pause that stood in the input at the launch of a run into an
+pauses the pipeline first. So the application's pipeline plays, and its
+commands are read, before a first picture has to come, on either Radeon and
+into every set of sinks: in the unit's launches into an archive on the Radeon
+RX 9060 XT the first picture came 1.2 to 2.0 s later. Nothing makes that
+order. There a pause that stood in the input at the launch of a run into an
 archive was prepared before the run's first pair, where without that unit
-the run's first two pairs came first.
+the run's first three pairs came first.
 
 The commands are `@set-property` and `@set-properties` for the properties
 of `RuntimePropertyAllowlist.h`, the typed tone transaction
@@ -3589,7 +3591,7 @@ first, is taken and meets the page.
 **Where the two programs answer differently.** Each is a change of AMD
 behaviour at the cutover. Both programs' launches show the seek while a
 selection is pending, the setting while the page is open, the restart's
-record, the pause with the layout's variable, the overlay that names another
+record, the overlay that names another
 output, the launch that would end at its first picture, the Stop with the page
 open into an archive, an overlay's zeros over a game with corners and the
 mapping's refusal of a scale; the other rows hold the application's answer by

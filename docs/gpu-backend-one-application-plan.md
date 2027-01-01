@@ -25749,9 +25749,10 @@ that a branch says again apart:
   round.
 
 `amd_sides/ArchiveSinks.h` says the three, and which sinks of the bin wait
-for a picture at a change of state: an archive's own element where the bin
-has no render sink; a sink that drops Program's pictures and every sink of
-the stitched archive's element never, in any bin.
+for a picture at a change of state: with this unit an archive's own element
+where the bin had no render sink, and a sink that drops Program's pictures
+and every sink of the stitched archive's element never, in any bin; since
+[unit 26d](#unit-26d-the-archives-sinks-wait-for-no-picture) none, in any bin.
 
 **A preview's channel drops no end.** `PreviewChannel.cpp` notes its
 handoff's end in one flag and gives every end-of-stream message to
@@ -26070,31 +26071,37 @@ order](#the-order) is of that day. It mends [unit
 that a pipeline of archives alone has arrived in PAUSED in the call that asks.
 It is no cut and has no seam. Files, all of `src/apps/hstream-cli`: one
 statement of `amd_sides/ArchiveSinks.cpp` and a paragraph of
-`amd_sides/ArchiveSinks.h`; rows of `amd_sides/ArchiveSinksTest.cpp`; and the
+`amd_sides/ArchiveSinks.h`; rows of `amd_sides/ArchiveSinksTest.cpp`; the
 scoreboard's cases with their stand-in and twin (`AmdScoreboardCases.py`,
-`AmdScoreboardStandIn.py`, `AmdScoreboardCaseTest.py`).
+`AmdScoreboardStandIn.py`, `AmdScoreboardCaseTest.py`); and one sentence of a
+docstring in `AmdPreviewCases.py`.
 
 **For NVIDIA nothing changes.** The unit changes no line of a shared file, of
 a seam's header or of a source that an NVIDIA build compiles. An NVIDIA build
-has one target that takes a file the unit changes, `amd_scoreboard_case_test`,
-the Python test of the scoreboard's cases against their stand-in, which runs
-on either backend: a Python test's source is in no output a build hashes.
-x86-64 and the Jetson count by that sentence. The unit changes nine files
-against the master it holds: six of the package, and `AGENTS.md`,
-`docs/amd-gpu.md` and this document, which no rule names. Of the six a CUDA
-rule names the three Python sources; the other three are named by rules of the
-kind `amd-only` alone. The twin was run once by the build tool under a CUDA
-build on x86-64 and once by `python3` on the Jetson, 217 plays and no failed
-expectation each (`logs/twin-monster-cuda-a1.log`,
-`logs/twin-stubby-sb2.log`). No build file changes, and the check of the
-target kinds passes at the unit's commit under both configurations: of 1,597
-rules a ROCm build has 1,236 and leaves out 361 as NVIDIA-only, and a CUDA
-build has 1,315 and leaves out 281 as AMD-only and 1 by a constraint of its
-own (`logs/kinds-ripper-rocm-l1.log`, `logs/kinds-monster-cuda-a1.log`).
+has targets that take a Python file the unit changes:
+`amd_scoreboard_case_test`, the Python test of the scoreboard's cases against
+their stand-in, and the five device-free tests that take `AmdPreviewCases.py`.
+They run on either backend, and a Python test's source is in no output a
+build hashes. x86-64 and the Jetson count by that sentence. The unit changes
+ten files against the master it holds: seven of the package, and `AGENTS.md`,
+`docs/amd-gpu.md` and this document, which no rule names. Of the seven a CUDA
+rule names the four Python sources; the other three are named by rules of the
+kind `amd-only` alone. The scoreboard's twin was run once by the build tool
+under a CUDA build on x86-64 and once by `python3` on the Jetson, 218 plays
+and no failed expectation each (`logs/twin-monster-cuda-a2.log`, `logs/twin-stubby-sb3.log`).
+Of `AmdPreviewCases.py` one sentence of a docstring changes: the module
+compiled without its docstrings is the same bytes with the unit and without,
+so the tests that take it were not run again for it. No build file changes,
+and the check of the target kinds passes at the unit's code under both
+configurations: of 1,597 rules a ROCm build has 1,236 and leaves out 361 as
+NVIDIA-only, and a CUDA build has 1,315 and leaves out 281 as AMD-only and 1
+by a constraint of its own (`logs/kinds-ripper-rocm-l1.log`,
+`logs/kinds-monster-cuda-a1.log`).
 
 **The launcher keeps its bytes.** The launcher links none of the sides. Its
 two programs and the eight objects of its own sources are the same bytes with
-the unit and without (`logs/pair-ripper-l1.txt`).
+the unit and without (`logs/pair-ripper-l1.txt` at the unit's code,
+`logs/pair-ripper-ans1.txt` with its rows for one archive alone).
 
 **What was so.** [Unit 26](#unit-26-sinks-and-audio) made the element a
 Program archive's output reads (`sink_sub_bin_sink<N>`) with `async` on where
@@ -26155,16 +26162,18 @@ a launch where one is named:
   runtime commands stands 1.96 s before the first pair's record, where the
   application without the statement said it 15 ms before it. The start's two
   timing records split the start another way: `startup/video` ends when the
-  pipeline is paused and no longer holds the first picture's way, which
-  `startup/first-batch` now holds (1,221 ms in that launch, 36 ms without the
-  statement; `logs/turns-ripper-after-h.txt`).
+  pipeline is paused and no longer holds the first picture's way.
+  `startup/first-batch`, which ends where the first batch leaves the sources,
+  now holds that way as far as there (1,221 ms in that launch, 36 ms without
+  the statement; `logs/turns-ripper-after-h.txt`); the rest of it, to an
+  archive's sink, is in no record of the start.
 - *A command in the input at the launch.* The application reads its input once
   its pipeline plays, which is now before the first picture into an archive
   too: in the pause's case `pause_before_first` on the Radeon RX 9060 XT the
   pause that stood in the input was prepared before the first pair, where the
-  application without the statement said its first two pairs and then prepared
-  the pause (`logs/batch-ripper.txt`, the jobs `p3a` and `pbb`). The case's
-  answer by role stays as it is: nothing makes the order.
+  application without the statement said its first three pairs and then
+  prepared the pause (`logs/batch-ripper.txt`, the jobs `p3a` and `pbb`). The
+  case's answer by role stays as it is: nothing makes the order.
 - *The key `p`.* The application's pause of its pipeline has arrived when the
   call returns, with no picture on its way and with pictures standing in the
   bin.
@@ -26174,14 +26183,19 @@ a launch where one is named:
   30d](#unit-30d-the-scoreboards-selection) refuses it by name), so no launch
   shows it yet.
 - *The layout's frame.* A pause that is taken before the first picture is
-  prepared with no picture to keep, and says `HSTREAM_SCOREBOARD_LAYOUT_READY
-  source=none`. Not played.
+  prepared with no picture to keep: `frame.json` holds the reason, and the
+  launch's `HSTREAM_SCOREBOARD_LAYOUT_READY source=none`, said when its
+  pipeline played, stands. Not played.
 - *An archive's `sync`.* The element keeps the clock where its sink's section
-  says so, as before. The structural file gives every archive's sink `sync:
-  0`, and neither the desktop nor a case names another.
+  says so, as before. With `async` off the pipeline's clock runs from the
+  request to play, ahead of the first picture, so an element with `sync` on
+  would find every picture late until the run had caught the start up, as at
+  NVIDIA's file sink. The structural file gives every archive's sink `sync:
+  0`, and neither the desktop nor a case names another: no launch meets it.
 
-**The rows.** `amd_archive_sinks_test` (1,458 checks) holds that an archive's
-element is made with `async` off in a bin without a render sink; that a
+**The rows.** `amd_archive_sinks_test` (1,482 checks) holds that an archive's
+element is made with `async` off in a bin without a render sink, of several
+archives and of one Program archive alone, which is a job's launch; that a
 pipeline which is first taken to PAUSED has arrived in the call, with no
 picture and no output opened, and that pictures which come while it stands
 there open the outputs and are taken once it plays
@@ -26189,12 +26203,16 @@ there open the outputs and are taken once it plays
 which is asked to wait has arrived in the call, with no picture on its way and
 with three pictures standing in the bin, plays again in the call, and that
 each archive then took every picture once and in order
-(`TestAWaitingPipelineOfArchives`); that the graph of a Program archive and
+(`TestAWaitingPipelineOfArchives`); that a pipeline of one Program archive
+alone has arrived in PAUSED in the call with no picture, keeps the stream's
+end that comes while it stands there and says it once when it plays, and in
+mid-run waits and plays again in the call (`TestOneProgramArchiveAlone`);
+that the graph of a Program archive and
 the stitched archive plays before a picture comes; and that an output which
 cannot be opened is an error on the bus behind a state that answers at once.
 The rows pass under GStreamer 1.24 and under 1.28
-(`logs/tests-ripper-pr2.log`, `logs/tests-rocky-r5.log`), with the nine other
-device-free tests that link the sinks' side under 1.28.
+(`logs/tests-ripper-ans1.log`, `logs/tests-rocky-r8.log`), with nine other device-free tests
+under 1.28, those that build a sinks' bin, its outputs or its settings.
 
 **The cases.** `AmdScoreboardCases.py` has thirty-three cases. Two are new,
 and one has one answer where it had two:
@@ -26202,7 +26220,7 @@ and one has one answer where it had two:
 | Case | What it plays and holds |
 | --- | --- |
 | `layout_pause_page` | A pause with the layout's variable into an archive alone while a page on request is open, in a run of one second. Either program says the pause prepared, is resumed, and behind the declined page plays the second's 60 pairs into an archive that holds them all. The entry `pause_page` of `ANSWERS`, which had the application's failed pause, is gone |
-| `stop_first_archive` | A Stop at a first picture's page in a run of one pair that writes an archive and nothing else. Either program reads it: the run ends in order, the page goes with it, nothing is saved, the archive holds the pair the run says or is not there where it says none. The application's line of its runtime commands stands before the page (`commands` in `ANSWERS`; the launcher says no such line) |
+| `stop_first_archive` | A Stop at a first picture's page in a run of one pair that writes an archive and nothing else. Either program reads it: the run ends in order, the page goes with it, nothing is saved, the archive holds the pair the run says or is not there where it says none. The application's line of its runtime commands stands before the page (`commands` in `ANSWERS`; the launcher says no such line). Nothing makes that order: the line is said where the pipeline is asked to play, and the page opens at the first picture, about a second later in the unit's launches |
 | `save_refused_archive` | A Save the selector refuses at a first picture's page into an archive. The run ends with the selector's sentence, said of the cropper as each program says it, within the time a run takes to end behind such a refusal (`Pace.ends`, thirty seconds on a device); it says no pair, saves nothing and leaves no archive |
 
 The stand-in says the application's line of its commands where its pipeline
@@ -26210,8 +26228,10 @@ plays, writes no archive for a run that hands on no picture, and answers the
 pause at a page as either program does. The twin plays every case by both
 roles and four faults more: a program that ignores the Stop at the page, one
 that says its commands' line behind the page, one that ends late behind the
-refusal, and one that stands paused behind its page or says its pause failed;
-217 plays.
+refusal, and one that stands paused behind its page or says its pause failed.
+It also plays, in the application's role, a run that drops the pair which
+waited at the Stop: `stop_first_archive` takes it, where that run leaves no
+archive. 218 plays.
 
 On the Radeon RX 9060 XT, each case a launch of its own on a private copy of
 the reference game (`logs/batch-ripper.txt`, `logs/step-ripper-p2.txt`):
@@ -26234,9 +26254,14 @@ recording's tracks into the 4K copy: the archive it publishes is the
 launcher's by `amd_sides/ArchivePairs.py`, pictures and sound.
 
 **The cases against the application without the statement,** each given 150
-seconds on the same card (`logs/play-ripper-pfb.out.txt`). `layout_pause_page`
-did not end in them: no pause was said prepared. `stop_first_archive` did not
-end in them: the Stop was not read. `save_refused_archive` failed after 44 s
+seconds on the same card (`logs/play-ripper-pfb.log`,
+`logs/play-ripper-pfb.out.txt`). A case that is ended at its limit keeps no
+log of its launch, so the first two are read from the program's own
+diagnostics of those launches (`logs/diag-ripper-pfb-*.log`).
+`layout_pause_page` did not end in them: its pause was not prepared (`runtime
+process pause failed: paced pipeline did not quiesce`). `stop_first_archive`
+did not end in them: the application had not entered its main loop, and the
+Stop was not read. `save_refused_archive` failed after 44 s
 on the sentence alone: the launch had ended, with the application's status and
 no line of its runtime commands, by `Failed to set pipeline to PAUSED`,
 `Pipeline EOS finalization timed out; encoded output may be incomplete` and
@@ -26259,8 +26284,8 @@ before the first picture, and its end with the archive whole.
 **The measure.** The mend is of an order, not of a pace, and is held to being
 no slower. It was read together with a second change, a layout of the bin that
 this unit does not keep (the next paragraph): in each of four readings on the
-Radeon RX 9060 XT four programs played in turn, the order turned from one
-reading to the next: the launcher, the application of master `b2259fc90`, that
+Radeon RX 9060 XT four programs played in turn, the order turned between a
+line's two readings: the launcher, the application of master `b2259fc90`, that
 application with the layout, and that application with the layout and this
 unit's statement. Two readings were of the stitched monitor under Stitched's
 window with the fit by area, and two of Program into the 4K copy alone: the
@@ -26275,14 +26300,17 @@ recording a run, not paced; the steady rate is the pairs a second from pair
 | 3 | The stitched monitor, the fit by area | 56.043 55.926 55.561 | 53.923 54.809 55.359 | 55.077 54.362 | 54.603 54.866 55.184 | 0.9795, 0.9799, 0.9828 | 1 |
 | 4 | Program into the 4K copy alone | 33.507 33.464 | 33.438 | 33.445 33.440 | 33.478 33.406 | 0.9986, 0.9987, 0.9987 | 1 |
 
-By the means of the runs counted the four programs read 55.937, 54.779, 54.825
-and 54.893 pairs a second on the stitched monitor and 33.490, 33.449, 33.450
-and 33.425 into the 4K copy. The program with the statement is at 1.0012 of
-the one without it on the monitor and at 0.9993 into the 4K copy (0.9986 in
-the one reading, 1.0000 in the other), where two runs of one program in one
-reading differ by up to 0.003 of their rate into the 4K copy and by up to
-0.026 on the monitor: no reading shows the statement slower. The statement was
-read in the layout's program and not by itself.
+By the means of the runs counted the four programs read 55.937, 54.779, 54.846
+and 54.893 pairs a second on the stitched monitor and 33.490, 33.453, 33.450
+and 33.425 into the 4K copy. The statement reaches the second line alone: on
+the monitor's line the bin has a render sink, and its sinks were made with
+`async` off before, so the two programs with the layout make that bin alike
+(1.0009 by those means). Into the 4K copy the program with the statement is at
+0.9993 of the one without it (0.9986 in the one reading, 1.0000 in the other),
+where two runs of one program in one reading differ by up to 0.003 of their
+rate there and by up to 0.026 on the monitor: the readings do not tell the
+statement from the program without it. The statement was read in the layout's
+program and not by itself.
 
 **A layout that was measured and is not kept.** The second change was a sinks'
 bin of one output laid out without the bin's queue, its tee and the branch's
@@ -26295,13 +26323,14 @@ with it, and [unit 26c](#unit-26c-the-sinks-bins-end-after-a-pause) had left
 them to a unit of their own. The layout was built with rows for every place
 the bringing thread then stands in the bin, played once by the cases of a
 single output by the application's role on the Radeon RX 9060 XT, and read in
-the four readings above. It changed no rate: 1.0008 of the application's on
-the stitched monitor, the line it was for, and 1.0000 into the 4K copy. It is
+the four readings above. It changed no rate: 1.0012 of the application's on
+the stitched monitor, the line it was for, and 0.9999 into the 4K copy, each
+inside what two runs of one program differ by. It is
 not kept, and nothing of it is in this unit's files.
 
 **What the readings show of the application.** On the stitched monitor each of
 the application's three programs, master's among them, read 0.979 to 0.983 of
-the launcher; into the 4K copy 0.998 to 0.999. The two queues of the sinks'
+the launcher; into the 4K copy 0.997 to 0.999. The two queues of the sinks'
 bin are not where the monitor's two percent are. GStreamer's scheduling log
 and its buffer pools' log of one launch of each of the three programs on that
 line (`GST_DEBUG=GST_SCHEDULING:6,bufferpool:6`; under the log no rate is the
@@ -26369,6 +26398,27 @@ sink, two by its row of the preview's element and an archive's beside it.
   files are the same bytes.
 - *The other device-free tests that link the sides' library.* Ten were run,
   those that build a sinks' bin, its outputs or its settings.
+- *A Stop that is read before the first pair, into archives alone on a card.*
+  It is now read at once, where it was read once the first picture stood at
+  the archive's sink: the source hands its first pair on and ends, and that
+  pair's way and the archive's finishing have the application's five seconds
+  from the Stop, as on an APU's graphics before the unit ([unit
+  26](#unit-26-sinks-and-audio)'s listed limit). By the unit's readings on
+  the Radeon RX 9060 XT (the commands' line 1.96 s before the first pair's
+  record; the last record 0.31 s behind a Stop whose pair stood in the
+  cropper) the five seconds hold there with more than two to spare. The
+  lists' case `clip_queued_quit` by the application's role would hold it and
+  was not played.
+- *Two limits whose reach the unit moves.* A setting of the cropper while a
+  page is open makes the application's main thread wait for the operator
+  ([unit 30d](#unit-30d-the-scoreboards-selection)'s open item): the
+  application now reads its commands at a first picture's page into archives
+  alone on a card, so that item reaches this launch too. And behind a sink's
+  `async-done` on the way to PLAYING the pipeline answers, for the one pass
+  of its continuation, that a change of its state is pending, and the
+  application's pause and resume of its pipeline refuse a pipeline that
+  answers so ([unit 28](#unit-28-preview)'s account): a bin of archives alone
+  now has the sinks that account is about.
 
 **Not done here.** The application's stitched monitor at 0.979 of the
 launcher's on a card stays a listed difference
@@ -26587,7 +26637,7 @@ says so.
 | --- | --- | --- |
 | A pause is acknowledged | Once every pair read has come out | At once; the pairs under way stay in the graph |
 | A pause that cannot be made | The run ends, no acknowledgment (by its lines; not run) | `prepared`, then an error of the element and a failed run (the sides' tests, no launch) |
-| A pause in the input at the launch | Taken before the first pair | Taken once the graph plays; on a device that is not integrated pairs have come by then |
+| A pause in the input at the launch | Taken before the first pair | Taken once the graph plays. With this unit, into archives alone on a device that is not integrated, pairs had come by then; since [unit 26d](#unit-26d-the-archives-sinks-wait-for-no-picture) the graph plays before its first picture there too |
 | A pause sent with a bounded run's last pair | Never acknowledged | `prepared` where the handler still reads the command; in the runs on both Radeons the run had ended first. It ends well either way |
 | The input ends while the run is paused | The run is cancelled, status 1, nothing published (the lifecycle list's `paused_eof`; no run of this unit) | Nothing: by the lines, not run in this unit; [unit 31d](#unit-31d-both-lifecycle-lists)'s `paused_eof` plays it |
 | A timed run paused for a minute (a reading on both Radeons, no case) | Plays on | Stopped by the watchdog, status 0, with the pairs so far |
@@ -26726,13 +26776,16 @@ the frame its preview presents.
 by rule:
 
 - *A pause in the input at the launch.* The application reads its input
-  once its stage's loop runs, which on a device that is not integrated is
-  after the graph has prerolled. On the RX 9060 XT two pairs were reported
-  before the acknowledgment; on the 780M none, and there the pause held the
-  first picture at the bin's entry: nothing of the archive was written
-  until the resume. `pause_before_first` holds "before the first pair" for
-  the launcher, and for the application that no output wrote where no pair
-  came first.
+  once its stage's loop runs, which with this unit, on a device that is not
+  integrated, was after the graph had prerolled. On the RX 9060 XT two pairs
+  were reported before the acknowledgment; on the 780M none, and there the
+  pause held the first picture at the bin's entry: nothing of the archive
+  was written until the resume. `pause_before_first` holds "before the first
+  pair" for the launcher, and for the application that no output wrote where
+  no pair came first. Since [unit
+  26d](#unit-26d-the-archives-sinks-wait-for-no-picture) a graph of archives
+  plays before its first picture on a card too, and the two Radeons no
+  longer differ in it.
 - *The pairs under way after an acknowledgment*, where Program's picture
   has no output: two on the 780M, none on the RX 9060 XT.
 - *The progress screen's rows.* Half a second of the recording outlasts the
@@ -27252,7 +27305,7 @@ attached behind the element the tracked panorama leaves
 tee the second camera's shares (`AttachCameraPreview`). A failed attachment
 leaves the graph as it was.
 
-**One setting differs in a bin with a render sink.** There, no branch's sink
+**One setting differed in a bin with a render sink.** There, no branch's sink
 waits for a picture when the pipeline changes its state (`async` off), and
 neither does a channel's. A pipeline that is asked for PAUSED has arrived
 when every sink that waits for a picture has one. Program's preview keeps
@@ -28134,7 +28187,11 @@ the RX `head-ripper-x3.txt` with `hw-ripper-x3-TEST.log`, and
   takes longer can. The side's test forces it, and the outputs' hardware
   test takes its pipeline down right after the end.
 - *A sink's `async-done` on its way to the pipeline.* In a bin with a render
-  sink no branch's sink waits for a picture, and such a sink says
+  sink (and, since [unit
+  26d](#unit-26d-the-archives-sinks-wait-for-no-picture), in a bin of
+  archives alone, which needs no more for it than this bin has: the sinks'
+  bin's own change of state acts at READY to PAUSED, NULL to READY and PAUSED
+  to READY alone) no branch's sink waits for a picture, and such a sink says
   `async-done` all the same where a picture reaches it in the moment of its
   change of state (a channel's own state, above). [Unit
   26](#unit-26-sinks-and-audio)'s sinks' bin and the plain bins around it
@@ -28161,9 +28218,12 @@ the RX `head-ripper-x3.txt` with `hw-ripper-x3-TEST.log`, and
   that answers so, on NVIDIA as here: a key `p` or `r` read within that one
   pass would do nothing. No case sends a key then, and no launch forces the
   message: the side's test says it to a channel alone. Of what the one
-  application plays so far, only the keys change the pipeline's state while
-  a run plays; the process's pause changes none on AMD, because no pacer
-  stands on the application's pipeline. Were a pipeline left short of
+  application played with this unit, only the keys change the pipeline's
+  state while a run plays; the process's pause changes none on AMD, because
+  no pacer stands on the application's pipeline (since [unit
+  30d](#unit-30d-the-scoreboards-selection) it pauses the pipeline first
+  where the scoreboard's layout is asked for, and since unit 26d that pause
+  arrives into archives). Were a pipeline left short of
   PLAYING, a run would stand still after `r`: `key_pause_paced`, in whose
   launch no sink waits for a picture, would show it, and it passes on both
   Radeons, at the fifth merge and at `1e639a0ab`; `key_pause` of [unit
@@ -34122,17 +34182,23 @@ stitching benchmark's and the detection benchmark's, a player scan's and a
 materialization's are no line: none has been played with a pipeline that
 pauses at a pause of the process.
 
-**Listed differences.** Each is a change of AMD behaviour at the cutover.
-Both programs' launches show: the seek while a selection is pending; the
-setting of the cropper while the page is open; the restart's record behind a
-calibration; the pause with the layout's variable; the overlay that names
-another stitched output; the launch that would end at its first picture; the
-Stop with the page open into an archive; an overlay's zeros over a game with
-corners; and the mapping's refusal of a scale. The application's answer is
-the code's, shown by no launch, for: the request's window; an output epoch
-while a page is open and a request while an output is turned; the first
-picture's page into archives alone on a card, but for the one log named
-below; the zeros over a game without corners, which the start-up's rows hold;
+**Listed differences.** Each is a change of AMD behaviour at the cutover, but
+for two rows that [unit
+26d](#unit-26d-the-archives-sinks-wait-for-no-picture) closed and that stay
+with what they were: the pause with the layout's variable, and the first
+picture's page into archives alone on a card, where the two programs now
+answer alike but for the status and the words of a refused Save. Both
+programs' launches
+show: the seek while a selection is pending; the setting of the cropper while
+the page is open; the restart's record behind a calibration; the pause with
+the layout's variable; the first picture's page into archives alone on a
+card (unit 26d's cases); the overlay that names another stitched output; the
+launch that would end at its first picture; the Stop with the page open into
+an archive; an overlay's zeros over a game with corners; and the mapping's
+refusal of a scale. The application's answer is the code's, shown by no
+launch, for: the request's window; an output epoch while a page is open and
+a request while an output is turned; the zeros over a game without corners,
+which the start-up's rows hold;
 and eight of the mapping's nine sentences, which a test of the configurator's
 contexts holds. Of the footer's two commands the launcher's half is its
 default runner's, which no launch of this check played: the control's Program
@@ -34220,8 +34286,9 @@ pressed while the scoreboard's dialog was open, on a Play with Render off,
 ended the Play ten seconds later. The desktop reads no failure line; after
 five seconds it finds its pause unacknowledged and sends a resume, which the
 application answers as stale; at ten it stops the playback. Only a page on
-request met this: at a first picture's page the pipeline does not play yet,
-and a pause that is read there is prepared. NVIDIA's file sink does not wait
+request met this: at a first picture's page the pipeline did not play yet,
+and a pause that was read there was prepared with no pause of the pipeline.
+NVIDIA's file sink does not wait
 for a picture, so its pause arrives with the page open. The AMD launcher
 pauses no pipeline, says the pause prepared and plays the run's pairs behind
 the page.
@@ -34287,7 +34354,7 @@ with a home of its own fetches none.
 | `reselect_open`, `reselect_capture`, `reselect_setting` | While the page is open: a seek is refused in each program's word, the position is taken, a pause is prepared and resumed, a Stop ends the run; a capture of the preview is answered with the picture the window shows; and a setting of the cropper is each program's own answer |
 | `after_calibration` | The page behind a calibration, into the sink that discards, on a game of the two cameras alone: behind a new game's alignment and mask, behind a mask alone, and behind a forced calibration, which retires the corners the game had saved. The restart's records are each program's own |
 | `layout_discard`, `layout_preview`, `layout_preview_discard`, `layout_archive`, `layout_preview_archive`, `layout_panorama`, `layout_panorama_preview` | The layout's frame on each set of sinks, Program's line and the panorama's: a pause leaves `frame.json` and `frame.png`, the stitched picture inside the corners; Program's line takes a first layout the editor saves while the run is paused and says readings from the resume on; on the panorama's line, with no layout in use, the kept board has under the largest exposure the exposure's gain in both programs: the stitcher is given no corners to leave untoned |
-| `layout_pause_page` | A pause with the layout's variable into an archive alone while a page on request is open, in a run of one second: each program's own answer, and the pairs behind it: the launcher's whole second, the application's short run that the watch of its position ends (one answer for both since [unit 26d](#unit-26d-the-archives-sinks-wait-for-no-picture)) |
+| `layout_pause_page` | A pause with the layout's variable into an archive alone while a page on request is open, in a run of one second. With this unit: each program's own answer, and the pairs behind it: the launcher's whole second, the application's short run that the watch of its position ended. Since [unit 26d](#unit-26d-the-archives-sinks-wait-for-no-picture): one answer for both, the whole second |
 | `stop_page_archive` | A Stop with a page on request open, into an archive: the selection ends, the pair that waited for the operator is finished, the last record names the pairs the archive holds, the archive is whole and the corners stay as saved |
 
 The board's own camera has two cases more, `camera_drawn` and `camera_read`:
