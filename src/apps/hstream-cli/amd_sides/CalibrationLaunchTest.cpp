@@ -47,6 +47,7 @@
 #include "hstream/src/libs/stitching/CalibrationBackendConfig.h"
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/CalibrationModels.h"
+#include "hstream/src/libs/stitching/CalibrationReferenceFrames.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/ConfigureStitchingCore.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -58,6 +59,7 @@
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
 #include "hstream/src/libs/stitching/StitchingReframe.h"
 #include "hstream/src/libs/tracking/LookAheadCamera.h"
+#include "src/apps/hstream-cli/ChapterLengths.h"
 #include "src/apps/hstream-cli/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/StitchFrameTimePlan.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
@@ -597,7 +599,7 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
   // read as the configurator's own reader reads it.
   const auto named = [&](const std::vector<std::string>& options, bool turns_alone) {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
-    return launch.ok() ? amd::CalibrationNamesOutsideItsTable(*launch, turns_alone)
+    return launch.ok() ? amd::CalibrationNamesOutsideItsTable(*launch, Panorama(), turns_alone)
                        : std::optional<std::string>("unresolved: " + launch.status().ToString());
   };
   Expect(!named({turn}, true), "a turn names the rotation by the option's first setting");
@@ -617,7 +619,8 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
       named({"stitching.stitch_rotate_degrees=1.5"}, false) ==
           std::string(
               "calibrating: the launch's options or overlay name stitching.stitch_rotate_degrees, and a launch that "
-              "calibrates game names only the settings its table opens (kOpenCalibrationSettings)"),
+              "calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
+              "kWindowCalibrationSettings)"),
       "another spelling of the rotation on a launch that calibrates: " +
           Said(named({"stitching.stitch_rotate_degrees=1.5"}, false)));
   const auto valued = [&](const std::vector<std::string>& options) {
@@ -1391,6 +1394,73 @@ void TheSides(const fs::path& configs, const fs::path& root) {
   for (const auto& line : {Program(), Panorama(), Panorama(true), Program({"ENCODE_FILE"})})
     Expect(!asked(test_line, line), "the AMD launcher's test line is opened: " + Said(asked(test_line, line)));
   Expect(!asked({}, Program()), "and a line that names nothing: " + Said(asked({}, Program())));
+  // THE LINES THE VIEW EDIT'S AND THE PROMPTS' CASES PLAY ON A CARD (unit 30g's second part), each with the
+  // options its case writes, in the line's order, and with its sinks, asked as of a launch the start-up
+  // sees calibrate: a launch that frames a saved view again is one, and so is a calibration under its
+  // prompts. The closed table and the desktop's window's table (unit 30i) hold every key at a value both
+  // take, and no parser of the application's refuses one: none of these lines is a refused launch for what
+  // it names.
+  {
+    const auto calibrating = [&](const std::vector<std::string>& options, const amd::CalibratingLine& line) {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      return launch.ok()
+          ? Said(
+                asking::OfALaunch(
+                    *launch,
+                    "CalibratingLaunchNotOpened",
+                    [&] { return amd::CalibratingLaunchNotOpened(*launch, line, configs, /*calibrates=*/true); }))
+          : "unresolved: " + launch.status().ToString();
+    };
+    const auto with = [](std::vector<std::string> options, const std::vector<std::string>& more) {
+      options.insert(options.end(), more.begin(), more.end());
+      return options;
+    };
+    const auto row = [&](const std::string& said, const std::string& expected, const std::string& what) {
+      Expect(said == expected, what + ": " + said);
+    };
+    const std::string detector = "pipeline.primary-gie.config-file=config_infer_yolov8_hockey.yaml";
+    const std::string sound = "pipeline.hmaudio.alsa-dest-device=hstream_null";
+    const std::vector<std::string> records{"telemetry.enabled=1", "hstream_ui.job.capture_telemetry=true"};
+    // The line a staged request is played by (AmdViewEditCases.py, view_line), under outputs.
+    const std::vector<std::string> view_line{
+        "telemetry.enabled=0", "pipeline.hmplaycropper.show-scoreboard=0", detector, sound};
+    // The base's line at another width with a mask of the first frame (base_line), under outputs.
+    const std::vector<std::string> base_line{
+        "stitching.control_point_matcher=akaze-hamming",
+        "pipeline.hmstitcher.calibration-frame-count=1",
+        "stitching.max_output_width=1536",
+        "stitching.rink_mask_frame_time=auto",
+        "telemetry.enabled=0",
+        "pipeline.hmplaycropper.show-scoreboard=0",
+        detector,
+        "stitching.calibration_frame_count=1"};
+    // The launcher's test line as the prompts' cases write it (Case.line).
+    const std::vector<std::string> desk_line = with(test_line, {"stitching.calibration_frame_count=1"});
+    const amd::CalibratingLine outputs = Program({"ENCODE_FILE", "ENCODE_STITCHED_FILE", "RENDER"});
+    amd::CalibratingLine monitor = Panorama(true);
+    monitor.sinks = {"RENDER"};
+    const struct {
+      const char* cases;
+      std::vector<std::string> options;
+      amd::CalibratingLine line;
+    } played[] = {
+        {"view_saved_outputs and view_saved_managed", view_line, outputs},
+        {"view_own_managed_recording", with(with(base_line, records), {sound}), outputs},
+        {"monitor_own_graph", with(desk_line, {"stitching.rink_mask_frame_time=auto", sound}), monitor},
+        {"desk_telemetry_managed", with(desk_line, records), Program()},
+        {"desk_managed", with(desk_line, {sound}), Program({"RENDER", "ENCODE_FILE"})},
+        {"desk_managed_recording", with(with(desk_line, {sound}), records), Program({"RENDER", "ENCODE_FILE"})},
+    };
+    for (const auto& line : played)
+      row(calibrating(line.options, line.line),
+          "nothing",
+          std::string("the line of ") + line.cases + " names what both tables open and no parser refuses");
+    // The same question refuses such a line for one key more, so the rows above are no empty ones.
+    row(calibrating(with(view_line, {"pipeline.hmaudio.enable=0"}), outputs),
+        "a constant of the desktop's lines at another value: the launch's options or overlay name "
+        "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
+        "and with the sound switched off beside them the window's constant answers");
+  }
   {
     auto with_reference = test_line;
     with_reference.push_back("stitching.stitch_frame_time=00:00:30");
@@ -1719,7 +1789,8 @@ void TheSides(const fs::path& configs, const fs::path& root) {
     };
     const auto outside = [](const std::string& key) {
       return "calibrating: the launch's options or overlay name " + key +
-          ", and a launch that calibrates game names only the settings its table opens (kOpenCalibrationSettings)";
+          ", and a launch that calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
+          "kWindowCalibrationSettings)";
     };
     for (const auto& line : {Program(), Panorama(), Panorama(true)})
       Expect(
@@ -1775,14 +1846,51 @@ void TheSides(const fs::path& configs, const fs::path& root) {
           {"pipeline.ds-fieldmask.properties.foo=1", "pipeline.ds-fieldmask.properties.foo"},
           {"pipeline.application.use-nvmultiurisrcbin=1", "pipeline.application.use-nvmultiurisrcbin"},
           {"pipeline.source.csv-file-path=/tmp/cameras.csv", "pipeline.source.csv-file-path"},
-          {"telemetry.reuse.mode=bogus", "telemetry.reuse.mode"},
           {"video_out.output_width=7", "video_out.output_width"},
           {"playback.start_seconds=5", "playback.start_seconds"},
-          {"stitching.canvas_renderer=hugin", "stitching.canvas_renderer"},
           {"hstream_ui.job.arguments=x", "hstream_ui.job.arguments"},
-          {"stitching.sync_method=audio", "stitching.sync_method"}}) {
+          {"stitching.control_point_resolution=1k", "stitching.control_point_resolution"}}) {
       const auto said = calibrating({option}, Program());
       Expect(Said(said) == outside(key), std::string("a launch that calibrates and ") + option + ": " + Said(said));
+    }
+    {
+      // Three keys the closed table leaves outside and the window's table opens (unit 30i,
+      // WindowCalibration.h): a recording's replay is the playing line's and CalibrationOfALaterPart's to
+      // answer, whatever its mode says; the synchronization and the renderer are opened at the values a
+      // launch has calibrated with, and a value that does not read is refused in the reader's words. This
+      // game keeps its cameras' offsets, so the method a line names is the one it resolves without the word.
+      const auto replay = calibrating({"telemetry.reuse.mode=bogus"}, Program());
+      Expect(!replay, "a launch that calibrates and a replay's mode: " + Said(replay));
+      const auto by_sound = calibrating({"stitching.sync_method=audio"}, Program());
+      Expect(!by_sound, "a launch that calibrates and the synchronization by sound: " + Said(by_sound));
+      for (const char* method : {"imu", "auto"}) {
+        const auto said = calibrating({std::string("stitching.sync_method=") + method}, Program());
+        Expect(
+            Said(said) ==
+                std::string(
+                    "naming another synchronization method on a launch that keeps the cameras' offsets: the "
+                    "launch's options or overlay name stitching.sync_method as ") +
+                    method +
+                    " and game resolves audio without it: the application takes a game's generated camera roles "
+                    "for expired where the method is not the one they were made with",
+            std::string("a launch that keeps its offsets and the synchronization by ") + method + ": " + Said(said));
+      }
+      const auto radio = calibrating({"stitching.sync_method=radio"}, Program());
+      Expect(
+          Said(radio) ==
+              "calibrating with a setting that does not read: stitching.sync_method must be audio, imu, or auto; "
+              "got: radio",
+          "a launch that calibrates and a method that is none: " + Said(radio));
+      for (const char* renderer : {"native", "hugin"}) {
+        const auto said = calibrating({std::string("stitching.canvas_renderer=") + renderer}, Program());
+        Expect(!said, std::string("a launch that calibrates and the renderer ") + renderer + ": " + Said(said));
+      }
+      const auto cairo = calibrating({"stitching.canvas_renderer=cairo"}, Program());
+      Expect(
+          Said(cairo) ==
+              "calibrating with a setting that does not read: stitching.canvas_renderer must be \"native\" or "
+              "\"hugin\", not \"cairo\"",
+          "a launch that calibrates and a renderer that is none: " + Said(cairo));
     }
     {
       // Beside the table's own keys the first key outside it is said, in the ranks' order.
@@ -1801,8 +1909,9 @@ void TheSides(const fs::path& configs, const fs::path& root) {
       }());
       if (launch.ok()) {
         Expect(
-            Said(amd::CalibrationNamesOutsideItsTable(*launch)) == outside("pipeline.source1.enable"),
-            "a key outside the table by the launch's overlay: " + Said(amd::CalibrationNamesOutsideItsTable(*launch)));
+            Said(amd::CalibrationNamesOutsideItsTable(*launch, Program())) == outside("pipeline.source1.enable"),
+            "a key outside the table by the launch's overlay: " +
+                Said(amd::CalibrationNamesOutsideItsTable(*launch, Program())));
         Expect(
             !asking::CalibratingLineNamesMore(*launch),
             "which a line that plays may name: " + Said(asking::CalibratingLineNamesMore(*launch)));
@@ -6179,6 +6288,201 @@ void TheFrames(const fs::path& settings, const fs::path& game, const YAML::Node&
   write(saved);
 }
 
+// The chapters are read as far as a place needs them (RecordingLength.h, unit 30j): the rows above are of a
+// recording of a fifth of a second, where no place is passed by a second and every chapter is read, as
+// before. Here the left camera has three chapters of three seconds and the right two; with the left's saved
+// offset the cameras have 8.95 s and 6 s behind their offsets, so the synchronized recording is six
+// seconds. What is counted is how often the application's reader was asked for a chapter around each
+// question (hm::application::RecordedChapterReads): a chapter it has read is remembered for the process.
+void TheFramesAsFarAsNeeded(const fs::path& settings, const fs::path& game, const YAML::Node& saved) {
+  const auto chapter = [&](const char* name, const char* color) {
+    hm::media::test::Ffmpeg(
+        {"-f",
+         "lavfi",
+         "-i",
+         std::string("color=c=") + color + ":s=384x192:r=25:d=3",
+         "-f",
+         "lavfi",
+         "-i",
+         "anullsrc=r=48000:cl=stereo:d=3",
+         "-map",
+         "0:v",
+         "-map",
+         "1:a",
+         "-c:v",
+         "libx264",
+         "-bf",
+         "2",
+         "-pix_fmt",
+         "yuv420p",
+         "-c:a",
+         "aac",
+         (game / name).string()});
+  };
+  chapter("long-left-1.mp4", "red");
+  chapter("long-left-2.mp4", "green");
+  chapter("long-left-3.mp4", "white");
+  chapter("long-right-1.mp4", "blue");
+  chapter("long-right-2.mp4", "yellow");
+  const auto write = [&](const YAML::Node& document) { std::ofstream(settings) << document << '\n'; };
+  const auto cameras_of = [&](const std::vector<std::string>& left, const std::vector<std::string>& right) {
+    YAML::Node cameras = YAML::Clone(saved);
+    cameras["game"]["videos"]["left"] = left;
+    cameras["game"]["videos"]["right"] = right;
+    return cameras;
+  };
+  write(
+      cameras_of({"long-left-1.mp4", "long-left-2.mp4", "long-left-3.mp4"}, {"long-right-1.mp4", "long-right-2.mp4"}));
+  amd::SeenCalibration solves, masks;
+  solves.solves = solves.masks = true;
+  masks.masks = true;
+  const std::string first_frame = "stitching.rink_mask_frame_time=auto";
+  // One question: what it says, and how many chapters the application's reader was asked for meanwhile.
+  const auto row = [&](const std::vector<std::string>& options,
+                       const std::optional<std::string>& reference,
+                       const amd::SeenCalibration& seen,
+                       const std::string& expected,
+                       size_t reads,
+                       const std::string& what,
+                       const std::optional<uint64_t>& start_ns = std::nullopt) {
+    amd::CalibratingLine line = Program();
+    line.reference = reference;
+    line.start_ns = start_ns;
+    const size_t before = hm::application::RecordedChapterReads();
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+    const std::string got = launch.ok() ? Said(asking::CalibrationFrameOutsideRecording(*launch, line, seen))
+                                        : "unresolved: " + launch.status().ToString();
+    const size_t read = hm::application::RecordedChapterReads() - before;
+    Expect(got == expected, what + ": " + got);
+    Expect(read == reads, what + ": " + std::to_string(read) + " chapters were read, not " + std::to_string(reads));
+  };
+  // A reference a tenth of a second in: the first chapter of each camera passes it by a second.
+  row({first_frame}, "00:00:00.100", solves, "nothing", 2, "a reference a tenth of a second in");
+  row({first_frame}, "00:00:00.100", solves, "nothing", 0, "asked again, from what is remembered");
+  // The baseline's mask, a second before the end: a recording of two seconds and more holds it.
+  row({}, std::nullopt, masks, "nothing", 0, "the baseline's mask, a second before the end, by the same two chapters");
+  row({"stitching.rink_mask_frame_time=1.5"}, std::nullopt, masks, "nothing", 0, "a mask a second and a half in");
+  // A place behind the first chapters: each camera's second chapter, and not the left's third.
+  row({first_frame}, "00:00:04", solves, "nothing", 2, "a reference four seconds in reads the second chapters");
+  row({"stitching.rink_mask_frame_time=-4.5"},
+      std::nullopt,
+      masks,
+      "nothing",
+      0,
+      "a mask four and a half seconds before the end");
+  // Within a second of the end, and past it: the last chapter is read, and the whole length answers, in the
+  // words it had.
+  row({first_frame},
+      "00:00:05.500",
+      solves,
+      "nothing",
+      1,
+      "a reference half a second before the end reads the last chapter");
+  row({first_frame},
+      "00:00:07",
+      solves,
+      "a calibration whose reference frame is outside the recording: First calibration frame is outside the "
+      "synchronized recording (--stitch-frame-time 00:00:07, at or past the end of the 6.000 s that the saved "
+      "cameras of game have behind their saved offsets)",
+      0,
+      "a reference past the end, in the whole length's words");
+  row({"stitching.rink_mask_frame_time=-6.5"},
+      std::nullopt,
+      masks,
+      "a calibration whose rink mask's frame is outside the recording: Rink mask frame time is outside the "
+      "synchronized recording (stitching.rink_mask_frame_time -00:00:06.500, in the 6.000 s that the saved cameras of "
+      "game have behind their saved offsets)",
+      0,
+      "a mask before the beginning");
+  row({"stitching.rink_mask_frame_time=-6"},
+      std::nullopt,
+      masks,
+      "nothing",
+      0,
+      "a mask at the very beginning, counted from the end");
+  // Three more refusals that the first chapters could have decided wrongly, each in the words it had: a
+  // mask's time counted from the beginning that is past the end; a start past the end with the reference at
+  // the recording's beginning, where the place is the launch's start; and a mask before the beginning behind
+  // a reference the first chapters decide, so that both of one launch's questions are asked.
+  row({"stitching.rink_mask_frame_time=7"},
+      std::nullopt,
+      masks,
+      "a calibration whose rink mask's frame is outside the recording: Rink mask frame time is outside the "
+      "synchronized recording (stitching.rink_mask_frame_time 00:00:07, in the 6.000 s that the saved cameras of "
+      "game have behind their saved offsets)",
+      0,
+      "a mask past the end, counted from the beginning");
+  row({first_frame},
+      "00:00:00",
+      solves,
+      "a calibration whose reference frame is outside the recording: First calibration frame is outside the "
+      "synchronized recording (the launch's start, --start-time at 7.000 s, where a calibration whose reference is "
+      "the recording's beginning takes its first pair, at or past the end of the 6.000 s that the saved cameras of "
+      "game have behind their saved offsets)",
+      0,
+      "a start past the end, with the reference at the recording's beginning",
+      7'000'000'000);
+  row({"stitching.rink_mask_frame_time=-6.5"},
+      "00:00:00.100",
+      solves,
+      "a calibration whose rink mask's frame is outside the recording: Rink mask frame time is outside the "
+      "synchronized recording (stitching.rink_mask_frame_time -00:00:06.500, in the 6.000 s that the saved cameras of "
+      "game have behind their saved offsets)",
+      0,
+      "a mask before the beginning, behind a reference the first chapters decide");
+  // A launch that frames a saved view again (unit 30g) reaches the question too, and is asked what its line
+  // makes: the place of a graph that calibrates where it is played, and the frame of a mask of a selected
+  // time. On the same chapters under other names, which the process has not read: a view framed again that
+  // makes neither is asked nothing; one whose line makes the baseline's mask reads the first chapter of each
+  // camera; one in its own graph, with its reference four seconds in, the two second chapters.
+  const std::vector<std::string> again = {"left-1", "left-2", "left-3", "right-1", "right-2"};
+  for (const std::string& name : again)
+    fs::copy_file(game / ("long-" + name + ".mp4"), game / ("again-" + name + ".mp4"));
+  write(cameras_of(
+      {"again-left-1.mp4", "again-left-2.mp4", "again-left-3.mp4"}, {"again-right-1.mp4", "again-right-2.mp4"}));
+  amd::SeenCalibration framed, framed_with_mask, framed_where_played;
+  framed.reframes = true;
+  framed_with_mask.reframes = framed_with_mask.masks = true;
+  framed_where_played.reframes = framed_where_played.in_its_own_graph = true;
+  row({first_frame}, "00:00:04", framed, "nothing", 0, "a view framed again that makes neither is asked nothing");
+  row({}, std::nullopt, framed_with_mask, "nothing", 2, "a view framed again, with the baseline's mask");
+  row({first_frame},
+      "00:00:04",
+      framed_where_played,
+      "nothing",
+      2,
+      "a view framed again in its own graph, a reference four seconds in");
+  for (const std::string& name : again)
+    fs::remove(game / ("again-" + name + ".mp4"));
+  // A later chapter that does not read is not met where the first chapters decide; where it has to be read
+  // the question says nothing, as before, and the reader is asked for it each time.
+  std::ofstream(game / "long-broken.mp4", std::ios::trunc) << "no recording";
+  write(cameras_of({"long-left-1.mp4", "long-broken.mp4"}, {"long-right-1.mp4"}));
+  row({first_frame},
+      "00:00:00.100",
+      solves,
+      "nothing",
+      0,
+      "a later chapter that is no recording is not read for a place the first decide");
+  row({}, std::nullopt, masks, "nothing", 0, "nor for the baseline's mask");
+  row({first_frame}, "00:00:02.500", solves, "nothing", 1, "where it has to be read, nothing is said");
+  row({first_frame},
+      "00:00:09",
+      solves,
+      "nothing",
+      1,
+      "nor of a place past everything, which only the whole length could refuse");
+  for (const char* name :
+       {"long-left-1.mp4",
+        "long-left-2.mp4",
+        "long-left-3.mp4",
+        "long-right-1.mp4",
+        "long-right-2.mp4",
+        "long-broken.mp4"})
+    fs::remove(game / name);
+  write(saved);
+}
+
 // What a game saves for a solve (SavedSolveInputsRefused): a frame plan with its retained frames, the
 // fingerprint of those, and manual control points with theirs, each made here with the stitching library's
 // own writers on the fixture's game, so that the question's readers read what a desktop leaves.
@@ -6343,6 +6647,124 @@ void TheSavedSolveInputs(const fs::path& settings, const fs::path& game, const Y
         "no launch of the one application has shown",
         "a plan without its retained frames");
     fs::rename(aside, bundle);
+  }
+  // THE PLAN OF A SCAN THAT WRAPPED, without its retained frames (unit 30i). Such a plan records the scan's
+  // clock: the stitcher plans its stills as inputs it reads from the recordings where the solve wants them,
+  // and that planning is asked first, with the library's own function. `ffmpeg` here is a file of the
+  // test's own, on a PATH of the test's own.
+  {
+    const fs::path tools = game.parent_path().parent_path() / "lazy-tools";
+    const fs::path no_tools = game.parent_path().parent_path() / "lazy-no-tools";
+    fs::create_directories(tools);
+    fs::create_directories(no_tools);
+    {
+      std::ofstream(tools / "ffmpeg") << "#!/bin/sh\nexit 0\n";
+    }
+    fs::permissions(tools / "ffmpeg", fs::perms::owner_all);
+    const char* const path = std::getenv("PATH");
+    const std::string kept_path = path ? path : "";
+    setenv("PATH", tools.c_str(), 1);
+    const auto of_a_scan = [&](const char* clock) {
+      hm::stitching::PlayerFrameSelectionPlan scanned = plan;
+      scanned.context["scan_clock"] = clock;
+      scanned.context["scan_reference_ns"] = std::to_string(anchor);
+      scanned.context["scan_recording_duration_ns"] = "600000000000";
+      scanned.context["scan_playback_start_ns"] = "0";
+      scanned.fingerprint = hm::stitching::PlayerFrameSelectionFingerprint(scanned).value();
+      return scanned;
+    };
+    const hm::stitching::PlayerFrameSelectionPlan wrapped = of_a_scan("wrapped-elapsed-v1");
+    Expect(
+        hm::stitching::ValidatePlayerFrameSelectionPlan(wrapped).ok(),
+        "the wrapped scan's plan is one the library takes");
+    const auto scanned = [&](const hm::stitching::PlayerFrameSelectionPlan& of, int count = 2) {
+      YAML::Node document = YAML::Clone(saved);
+      document["hstream_ui"]["stitching_calibration"]["frame_count"] = count;
+      document["stitching"]["calibration_frame_selection"] = hm::stitching::PlayerFrameSelectionPlanYaml(of);
+      return document;
+    };
+    write(scanned(wrapped));
+    const std::string as_it_was = Listing(game);
+    row(asked({}, solves), "nothing", "the plan of a scan that wrapped, without its retained frames");
+    Expect(Listing(game) == as_it_was, "and the planning left the game as it was");
+    for (const auto* seen : {&plays, &masks})
+      row(asked({}, *seen), "nothing", "a launch that makes no alignment is not asked for its planning");
+    write(scanned(of_a_scan("another-clock")));
+    row(asked({}, solves),
+        refused(kPlan, "Unsupported selected-frame scan clock"),
+        "a plan whose clock the stitcher does not know");
+    // ffmpeg, which reads the stills, is not on PATH.
+    write(scanned(wrapped));
+    setenv("PATH", no_tools.c_str(), 1);
+    row(asked({}, solves),
+        refused(kPlan, "End-relative calibration requires ffmpeg"),
+        "the wrapped scan's plan where ffmpeg is not on PATH");
+    setenv("PATH", tools.c_str(), 1);
+    // The stills' PNG compression level, which the planning reads from the game's own settings.
+    {
+      YAML::Node level = scanned(wrapped);
+      level["stitching"]["calibration_png_compression_level"] = 10;
+      write(level);
+      row(asked({}, solves),
+          refused(kPlan, "stitching.calibration_png_compression_level must be between 0 and 9"),
+          "a PNG compression level of ten");
+    }
+    // A count that is not the plan's: the stitcher's own test, which comes before its planning there too.
+    write(scanned(wrapped, 3));
+    row(asked({}, solves),
+        refused(kPlan, "Selected-frame plan count differs from requested calibration-frame-count"),
+        "the wrapped scan's plan of two pairs and a saved count of three");
+    // The cameras' flips. The planning gives each still its camera's flip, by the prescription that fits the
+    // camera's recording. A plan binds the flips and the chapters in its source context, so each plan here
+    // is one of the game as it is flipped.
+    {
+      const auto planned_for = [&](YAML::Node document) {
+        const auto of_it = hm::stitching::player_frame_source_context(document, anchor);
+        Expect(of_it.ok(), "the flipped game's source context reads: " + Said(of_it.status()));
+        hm::stitching::PlayerFrameSelectionPlan its = wrapped;
+        if (of_it.ok())
+          its.context["source_context"] = *of_it;
+        its.fingerprint = hm::stitching::PlayerFrameSelectionFingerprint(its).value();
+        document["stitching"]["calibration_frame_selection"] = hm::stitching::PlayerFrameSelectionPlanYaml(its);
+        return document;
+      };
+      hm::stitching::StitchInputCameras cameras;
+      for (const char* source : {"left.mp4", "right.mp4"}) {
+        cameras[source].horizontal_fov = 120;
+        cameras[source].vertical_fov = 70;
+      }
+      cameras["left.mp4"].flip.horizontal = true;
+      YAML::Node flipped = scanned(wrapped);
+      flipped["stitching"]["input_cameras"] = hm::stitching::WriteStitchInputCameras(cameras, false);
+      write(planned_for(flipped));
+      row(asked({}, solves), "nothing", "the wrapped scan's plan of a game that flips a camera");
+      // Two prescriptions that fit one camera's recording, each with a flip: the planning's own refusal, which
+      // the library's function says of the game's file, and which the launch is refused in before the claim
+      // (by this question, or where the launch is resolved).
+      hm::stitching::StitchInputCameras one_playlist;
+      one_playlist["left.mp4"] = cameras["left.mp4"];
+      one_playlist["left-2.mp4"] = cameras["left.mp4"];
+      one_playlist["left-2.mp4"].flip.vertical = true;
+      std::ofstream(game / "left-2.mp4") << "a second chapter's bytes";
+      YAML::Node twice = scanned(wrapped);
+      twice["game"]["videos"]["left"].push_back("left-2.mp4");
+      twice["stitching"]["input_cameras"] = hm::stitching::WriteStitchInputCameras(one_playlist, false);
+      const YAML::Node ambiguous = planned_for(twice);
+      static constexpr char kTwoFit[] = "Multiple camera prescriptions match one recording";
+      const auto planned = hm::stitching::EndRelativeCalibrationInputs(game, ambiguous, 2, [] { return false; });
+      Expect(
+          !planned.ok() && planned.status().message() == kTwoFit,
+          "the library's planning of two flipped prescriptions that fit one camera's recording: " +
+              Said(planned.status()));
+      write(ambiguous);
+      const std::string said = asked({}, solves);
+      Expect(
+          said == refused(kPlan, kTwoFit) ||
+              (said.rfind("unresolved: ", 0) == 0 && said.find(kTwoFit) != std::string::npos),
+          "two flipped prescriptions that fit one camera's recording, on a launch that solves: " + said);
+      fs::remove(game / "left-2.mp4");
+    }
+    setenv("PATH", kept_path.c_str(), 1);
   }
   // A VIEW FRAMED AGAIN asks the plan's retained frames too (ViewEditInputsNotRetained): by the plan the
   // maps' record names, in the library's words for each test of its staging.
@@ -7364,6 +7786,28 @@ void TheMaterializationsLine(const fs::path& configs) {
           "the panorama's line that calibrates names it by the table: " + asked(Panorama()));
     }
   }
+  // The main window's settings that are no calibration's stand in a table of their own, for the lines that
+  // window writes (unit 30i). A materialization's line is none of them: the tone by its word is a key outside
+  // its table, and the panorama's line that calibrates may name it.
+  {
+    const auto toned = amd::ResolveProgramLaunch(Launch("game", {"video_out.tone.exposure=0.5"}));
+    Expect(toned.ok(), "the game resolves with the tone named: " + toned.status().ToString());
+    if (toned.ok()) {
+      const auto asked = [&](const amd::CalibratingLine& line) {
+        return Said(asking::OfALaunch(*toned, "CalibratingLaunchNotOpened", [&] {
+          return amd::CalibratingLaunchNotOpened(*toned, line, configs, /*calibrates=*/true);
+        }));
+      };
+      Expect(
+          asked(materializes) ==
+              "calibrating: the launch's options or overlay name video_out.tone.exposure, and a launch that "
+              "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
+          "a materialization's line that names a setting of the window's table: " + asked(materializes));
+      Expect(
+          asked(Panorama()).find("video_out.tone.exposure") == std::string::npos,
+          "the panorama's line that calibrates names it by the window's table: " + asked(Panorama()));
+    }
+  }
 
   // A SAVED FRAME PLAN on a launch the start-up sees solve: a line that solves is asked the stitcher's own
   // preconditions for it (unit 30e), and a materialization's line, which retains the plan's frames and solves
@@ -7671,6 +8115,7 @@ int main(int argc, char** argv) {
   TheCounts(settings, saved);
   TheBindings(settings, games / "game", saved);
   TheFrames(settings, games / "game", saved);
+  TheFramesAsFarAsNeeded(settings, games / "game", saved);
   TheApplicationsStatements(argv[6]);
   TheOtherStatements(argv[7], argv[8], argv[9]);
   TheTools(root);

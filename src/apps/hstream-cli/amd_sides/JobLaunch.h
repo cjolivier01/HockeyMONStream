@@ -71,11 +71,11 @@
 // (ArchiveRinkMap.h); what the outputs do not write of the archive's sink (a container, a profile); and the
 // manifest's kind.
 //
-// What is not seen here stays behind the claim, where the application ends the launch in its own sentence
-// before it writes anything of the game: settings that switch `pipeline.application.complete-configuration`
-// off ("An encoding job requires a game and complete configuration"), and a structural file that is the
-// bundled one under a name that ends in neither `.yaml` nor `.yml`, which the application's parser refuses
-// of a job before anything is claimed.
+// Two things the application would end a job for in its own sentence are refused before the claim as forms
+// of a line, of a job's line as of any other (unit 31h, LaunchForms.h): settings that switch
+// `pipeline.application.complete-configuration` off ("An encoding job requires a game and complete
+// configuration"), and a structural file that is the bundled one under a name that ends in neither `.yaml`
+// nor `.yml`, which the application's parser refuses of a job.
 // docs/gpu-backend-one-application-plan.md, units 31g and 31j.
 namespace hm::application::amd {
 

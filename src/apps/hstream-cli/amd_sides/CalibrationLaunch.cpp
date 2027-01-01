@@ -3,10 +3,11 @@
 // application shapes them, the sides' rules asked of those, and the AMD launcher's checks before its drop.
 // Nothing here writes anything. One question opens a recording, to read its chapters' headers: where a
 // calibration's frames are (CalibrationFrameOutsideRecording). It reads a chapter's length with the
-// application's own reader, which is OpenCV's capture with no backend named: no plugin is loaded while
-// OpenCV's FFmpeg opens every chapter, and for one it does not open OpenCV tries its other backends, of
-// which the system's build has GStreamer's, in this process and before the claim.
-// docs/gpu-backend-one-application-plan.md, units 30a and 30c.
+// application's own reader (RecordingLength.h, unit 30j: as many chapters as its places need, from each
+// camera's first on), which is OpenCV's capture with no backend named: no plugin is loaded while OpenCV's
+// FFmpeg opens a chapter, and for one it does not open OpenCV tries its other backends, of which the
+// system's build has GStreamer's, in this process and before the claim.
+// docs/gpu-backend-one-application-plan.md, units 30a, 30c and 30j.
 #include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
 
 #include <algorithm>
@@ -39,6 +40,7 @@
 #include "hstream/src/libs/stitching/CalibrationMatches.h"
 #include "hstream/src/libs/stitching/CalibrationModels.h"
 #include "hstream/src/libs/stitching/CalibrationPlaylists.h"
+#include "hstream/src/libs/stitching/CalibrationReferenceFrames.h"
 #include "hstream/src/libs/stitching/CameraSourceStart.h"
 #include "hstream/src/libs/stitching/CanvasConstraintCheck.h"
 #include "hstream/src/libs/stitching/GameConfig.h"
@@ -53,17 +55,19 @@
 #include "hstream/src/libs/stitching/StitchingReframe.h"
 #include "hstream/src/libs/stitching/Synchronization.h"
 #include "hstream/src/libs/tracking/LookAheadCamera.h"
-#include "src/apps/hstream-cli/ChapterLengths.h"
 #include "src/apps/hstream-cli/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/StitchFrameTimePlan.h"
 #include "src/apps/hstream-cli/StitchingCalibrationMode.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PromptLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/RecordingLength.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ViewEditLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/WindowCalibration.h"
 
 namespace hm::application::amd {
 namespace {
@@ -225,16 +229,29 @@ bool CalibrationMayName(const std::string& path) {
       });
 }
 
-std::optional<std::string> CalibrationNamesOutsideItsTable(const ProgramLaunch& launch, bool turns_alone) {
+std::optional<std::string> CalibrationNamesOutsideItsTable(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    bool turns_alone) {
+  // The desktop's main window's settings that are no calibration's stand in a table of their own
+  // (WindowCalibration.h), for the lines that window writes where they calibrate: Program's and the
+  // panorama's. A launch that only turns the saved output names the closed table's keys alone.
+  const bool windows = !line.materializes && !turns_alone;
   for (const auto& [path, rank] : launch.configuration.ranks) {
-    if (rank < kLaunchRank || CalibrationMayName(path))
+    if (rank < kLaunchRank || CalibrationMayName(path) ||
+        (windows && WindowCalibrationMayName(path, !line.calibration_only)))
       continue;
     if (turns_alone)
       return "turning the stitched output: the launch's options or overlay name " + path +
           ", and a launch that turns the saved output of " + launch.game.filename().string() +
           " names only the settings the calibration's table opens (kOpenCalibrationSettings)";
+    // A line of the window's has two tables, and the refusal names both; a line that only retains a frame
+    // plan's frames has the closed one alone.
     return "calibrating: the launch's options or overlay name " + path + ", and a launch that calibrates " +
-        launch.game.filename().string() + " names only the settings its table opens (kOpenCalibrationSettings)";
+        launch.game.filename().string() +
+        (windows ? " names only the settings its two tables open (kOpenCalibrationSettings, "
+                   "kWindowCalibrationSettings)"
+                 : " names only the settings its table opens (kOpenCalibrationSettings)");
   }
   return std::nullopt;
 }
@@ -1329,8 +1346,27 @@ std::optional<std::string> SavedSolveInputsRefused(const ProgramLaunch& launch, 
         return refused(kPlan, absl::FailedPreconditionError("Selected-frame input cache has an incomplete pair set"));
       return std::nullopt;
     }
-    // A plan without its retained frames: the stitcher takes the plan's pairs from the stream, by each
-    // camera frame's decoded identity or by the wrapped scan's clock.
+    // A plan without its retained frames. One that records the scan's clock is the plan of a scan whose
+    // pairs are places in the recordings (unit 30i): the stitcher captures one pair, and where it solves it
+    // plans the plan's stills as inputs that are read when the solve wants them, each from its recording at
+    // the pair's own source time, by ffmpeg (StitcherPriv::solve_calibration, which asks
+    // hm::stitching::EndRelativeCalibrationInputs). A clock the stitcher does not know ends the launch in its
+    // words. That planning is asked here first, by the library's own function, of the game's file as the
+    // stitcher finds it and with the stitcher's count: it decodes nothing and writes nothing. What it
+    // refuses would end the launch once the game is claimed and written: ffmpeg that is not on PATH, a PNG
+    // compression level outside 0 to 9, and cameras' flips that do not read or fit two recordings. (A count
+    // that is not the plan's is the stitcher's own test above, which comes first there too.) A still's
+    // decode itself cannot be asked: it ends the launch behind the claim.
+    if (const auto clock = plan->context.find("scan_clock"); clock != plan->context.end()) {
+      if (clock->second != scan::kWrappedScanClock)
+        return refused(kPlan, absl::FailedPreconditionError("Unsupported selected-frame scan clock"));
+      const auto planned = hm::stitching::EndRelativeCalibrationInputs(launch.game, game, *count, [] { return false; });
+      if (!planned.ok())
+        return refused(kPlan, planned.status());
+      return std::nullopt;
+    }
+    // A plan without the scan's clock: the stitcher takes the plan's pairs from the stream, by each camera
+    // frame's decoded identity.
     return "calibrating a game that saves a frame plan without its retained frames: " + name +
         " saves the frame pairs its calibration is solved from (stitching.calibration_frame_selection) and no "
         "bundle of them, and the launch makes the alignment (" +
@@ -1799,24 +1835,14 @@ std::optional<std::string> CalibrationFrameOutsideRecording(
       }
     }
     // The cameras' common length behind their offsets, as the chapters' frames give it and the application
-    // remembers them: nothing where a chapter does not read.
-    const auto length = [&]() -> std::optional<uint64_t> {
-      uint64_t duration = GST_CLOCK_TIME_NONE;
-      for (const Camera& camera : cameras) {
-        uint64_t total_ns = 0;
-        for (const std::string& file : camera.files) {
-          const hm::application::ChapterLength info = hm::application::RecordedChapterLength(file);
-          if (info.fps <= 0.0 || info.frame_count == 0)
-            return std::nullopt;
-          const double seconds = static_cast<double>(info.frame_count) / info.fps;
-          if (!std::isfinite(seconds) || seconds <= 0.0)
-            return std::nullopt;
-          total_ns += static_cast<uint64_t>(seconds * static_cast<double>(GST_SECOND));
-        }
-        duration = std::min(duration, total_ns > camera.offset_ns ? total_ns - camera.offset_ns : 0);
-      }
-      return duration;
-    };
+    // remembers them, read as far as a place below needs it (RecordingLength.h): a place is inside once the
+    // chapters read so far pass it by a second, from each camera's first chapter on, and the whole length,
+    // which is nothing where a chapter does not read, is read only where they do not, for the test and the
+    // words as they were.
+    std::vector<RecordedCamera> recorded;
+    for (const Camera& camera : cameras)
+      recorded.push_back({camera.files, camera.offset_ns});
+    RecordingLength recording(std::move(recorded));
     // Where a pipeline that calibrates is put for a reference that is not counted from the end: at the
     // reference, or where the launch plays from if the reference is the recording's beginning. Certain to
     // have no pair at or past the chapters' length (the header has why).
@@ -1833,30 +1859,36 @@ std::optional<std::string> CalibrationFrameOutsideRecording(
         start_text = "playback.start_seconds";
       }
       const uint64_t place = hm::pipeline_internal::stitch_frame_initial_position(start_ns, reference_ns, true, false);
-      const auto duration = length();
-      if (!duration)
-        return std::nullopt;
-      if (place >= *duration)
-        return "a calibration whose reference frame is outside the recording: First calibration frame is "
-               "outside the synchronized recording (" +
-            (reference_ns != 0 ? reference_text
-                               : "the launch's start, " + start_text + " at " +
-                                     seconds_of(double(start_ns) / GST_SECOND) +
-                                     ", where a calibration whose reference is the recording's beginning takes "
-                                     "its first pair") +
-            ", at or past the end of the " + seconds_of(double(*duration) / GST_SECOND) + of_the_game;
+      if (!recording.CertainlyPasses(place)) {
+        const auto duration = recording.Whole();
+        if (!duration)
+          return std::nullopt;
+        if (place >= *duration)
+          return "a calibration whose reference frame is outside the recording: First calibration frame is "
+                 "outside the synchronized recording (" +
+              (reference_ns != 0
+                   ? reference_text
+                   : "the launch's start, " + start_text + " at " + seconds_of(double(start_ns) / GST_SECOND) +
+                       ", where a calibration whose reference is the recording's beginning takes "
+                       "its first pair") +
+              ", at or past the end of the " + seconds_of(double(*duration) / GST_SECOND) + of_the_game;
+      }
     }
-    // The frame of a mask of a selected time (the same function, for the mask's pass).
+    // The frame of a mask of a selected time (the same function, for the mask's pass). A time is inside a
+    // recording that passes its size, counted from either end (hm::stitching::ResolveRinkMaskFrameTime).
     if (mask_ns) {
-      const auto chapters = length();
-      if (!chapters)
-        return std::nullopt;
-      const uint64_t duration = *chapters;
-      const auto place = hm::stitching::ResolveRinkMaskFrameTime(*mask_ns, duration);
-      if (!place.ok())
-        return "a calibration whose rink mask's frame is outside the recording: " +
-            std::string(place.status().message()) + " (stitching.rink_mask_frame_time " + mask_text + ", in the " +
-            seconds_of(double(duration) / GST_SECOND) + of_the_game;
+      const uint64_t size = *mask_ns < 0 ? uint64_t(-(*mask_ns + 1)) + 1 : uint64_t(*mask_ns);
+      if (!recording.CertainlyPasses(size)) {
+        const auto chapters = recording.Whole();
+        if (!chapters)
+          return std::nullopt;
+        const uint64_t duration = *chapters;
+        const auto place = hm::stitching::ResolveRinkMaskFrameTime(*mask_ns, duration);
+        if (!place.ok())
+          return "a calibration whose rink mask's frame is outside the recording: " +
+              std::string(place.status().message()) + " (stitching.rink_mask_frame_time " + mask_text + ", in the " +
+              seconds_of(double(duration) / GST_SECOND) + of_the_game;
+      }
     }
   } catch (const std::exception&) {
     // Settings that do not read are another question's to refuse.
@@ -2216,7 +2248,7 @@ std::optional<std::string> CalibratingLaunchNotOpened(
   const bool writes = calibrates || turns_alone;
   if (!line.scan)
     if (const auto named =
-            writes ? CalibrationNamesOutsideItsTable(launch, turns_alone) : CalibratingLineNamesMore(launch))
+            writes ? CalibrationNamesOutsideItsTable(launch, line, turns_alone) : CalibratingLineNamesMore(launch))
       return named;
   // A materialization's line (unit 31f) retains a plan's frames and solves nothing. The control points'
   // selection is a key of the closed table for a line that solves (unit 30e); no launch has retained a plan's
@@ -2233,6 +2265,22 @@ std::optional<std::string> CalibratingLaunchNotOpened(
   if (writes)
     if (const auto unread = CalibrationValueDoesNotRead(launch, line))
       return unread;
+  // The main window's settings of a launch that calibrates that are no calibration's: its constants at
+  // their one value, and each playing setting as the application reads it (WindowCalibration.h).
+  if (calibrates) {
+    if (const auto window = WindowCalibrationNotOpened(
+            launch,
+            !line.calibration_only,
+            line.forced,
+            /*stitched_archive=*/line.sinks.count("ENCODE_STITCHED_FILE") != 0,
+            config_directory))
+      return window;
+  } else if (!line.benchmark && !line.scan && !line.materializes) {
+    // Two of those settings are refused by the application's own parsers whatever the launch does, behind the
+    // claim: asked of a line that plays, and of one that only turns the saved output, too.
+    if (const auto parsers = ParsersRefuse(launch, !line.calibration_only, config_directory))
+      return "a setting the application's parser refuses: " + *parsers;
+  }
   // The desktop's constants at the one value its source writes: all six on a line that calibrates or turns
   // the saved output, which is given the closed table as a calibrating one is (unit 30c), the stitcher's own
   // preview on a line that plays.

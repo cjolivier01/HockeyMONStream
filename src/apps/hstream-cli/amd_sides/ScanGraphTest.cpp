@@ -24,6 +24,7 @@
 
 #include <opencv2/imgcodecs.hpp>
 
+#include "hstream/src/apps/apps-common/HmStitcherRotation.h"
 #include "hstream/src/gst-plugins/gst-fieldmask/fieldmask_payload.h"
 #include "hstream/src/libs/common/StitchingFramePairMeta.h"
 #include "hstream/src/libs/program/SavedStitcherTestGame.h"
@@ -533,6 +534,39 @@ void TestTheAnswers(const Game& game, const fs::path& root) {
         "the model identity with two-tile inference and no labels: " + model.status().ToString());
     Expect(graph->RotationDegrees() == 1.5, "a rotation the stitcher's section names");
     files.WriteInference("property:\n  onnx-file: model.onnx\n  labelfile-path: labels.txt\n  gie-unique-id: 1\n");
+  }
+  {
+    // A turned output (unit 31h): the scan says the angle the stitcher is given, the section's float written
+    // at six significant digits and read back as the number it names, which is the number the launch's
+    // settings resolve and the AMD launcher's scan reports; the float alone would print another text.
+    struct Angle {
+      float section;
+      double said;
+      const char* reported;
+    };
+    for (const Angle& angle :
+         {Angle{17.3f, 17.3, "17.300000"},
+          Angle{-17.3f, -17.3, "-17.300000"},
+          Angle{0.1f, 0.1, "0.100000"},
+          Angle{2.5f, 2.5, "2.500000"},
+          Angle{-0.75f, -0.75, "-0.750000"},
+          Angle{12.3457f, 12.3457, "12.345700"},
+          Angle{179.999f, 179.999, "179.999000"},
+          Angle{1e-5f, 1e-5, "0.000010"}}) {
+      Stage stage(game, files);
+      stage.app->config.hmsticher_config.post_stitch_rotate_degrees = angle.section;
+      const auto graph = stage.Graph();
+      Expect(
+          graph && graph->RotationDegrees() == angle.said && std::to_string(graph->RotationDegrees()) == angle.reported,
+          std::string("the stitcher's angle ") + angle.reported + " is said as the number its text names: " +
+              (graph ? std::to_string(graph->RotationDegrees()) : std::string("no graph")));
+      Expect(
+          graph && graph->RotationDegrees() == hm::gst::HmStitcherRotationGiven(angle.said),
+          std::string("which is the angle the stitcher is given for a rotation of ") + angle.reported);
+    }
+    Expect(
+        std::to_string(static_cast<double>(17.3f)) == "17.299999",
+        "the float alone prints another text for 17.3, which the scan no longer says");
   }
   {
     // A nought written -0.0: the stitcher's section keeps the sign its parser read, the launcher's resolver

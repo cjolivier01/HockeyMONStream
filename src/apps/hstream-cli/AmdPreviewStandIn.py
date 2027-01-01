@@ -163,9 +163,10 @@ def main():
     if not application and os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER") != "streaming":
         complain("the launcher was not asked for the shared graph")
         return 78
-    if application and "HSTREAM_AMD_PROGRAM_RUNNER" in os.environ:
-        complain("the application refuses a launch under a runner's name")
-        return 78
+    if application and os.environ.get("HSTREAM_AMD_PROGRAM_RUNNER"):
+        # The application has one Program graph: it plays under the launcher's runner variable and says so.
+        complain("AMD session: HSTREAM_AMD_PROGRAM_RUNNER=%s is ignored: this program has one Program graph."
+                 % os.environ["HSTREAM_AMD_PROGRAM_RUNNER"])
     if "RENDER" in kinds and os.environ.get("HSTREAM_AMD_PREVIEW_OFFSCREEN") != "1":
         complain("the stand-in has no window to draw into")
         return 78

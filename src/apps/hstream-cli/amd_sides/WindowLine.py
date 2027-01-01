@@ -6,9 +6,18 @@ HStreamWindow::startPipeline writes behind them, and the environment startPipeli
 they call for it write: for each word, each key of `--options` and each variable, the text of the window's
 source that makes it, when the window sends it, and what the one application for AMD does with it ON A LINE
 THE START-UP SEES PLAY (a calibrated game): `PLAYED` as the AMD launcher plays it, by the unit that plays
-it; `OPEN`, a setting of the calibration's that a table's line opens; `REFUSED` by the start-up, with whose
-it is to open; `NEVER` on a line that plays, because the window sends it only where it calibrates or runs
-another backend.
+it; `OPEN`, a setting of the calibration's that a table's line opens, and the calibration's owner, which the
+window names on every Play and the start-up takes by a rule of its own (the entry's note says how far that
+was shown: `PLAYED` is said only of what a launch on a device has shown); `REFUSED` by the start-up, with
+whose it is to open; `NEVER` on a line that plays, because the window sends it only where it calibrates or
+runs another backend.
+
+What the one application does with each of them ON A LINE THE START-UP SEES CALIBRATE (a game the window has
+still to calibrate, Stitching Calibration mode of such a game, Restart Stage) is the list's second column,
+CALIBRATING and CALIBRATING_VARIABLES, of unit 30i: `PLAYED` as on a line that plays; `OPEN`, a setting the
+line may name, with the table that holds it; `REFUSED` by the start-up, by name, with whose it is to open;
+`NEVER` where the window sends it to another backend alone. amd_window_calibration_list_test holds that column
+to the start-up's two tables of such a line.
 
 amd_window_line_statements_test holds the list to the source, in the places it reads, which its head names:
 every word those places write has its entry here and every entry stands there, as often as it says, and
@@ -39,9 +48,13 @@ WORDS = [
     Word("-g", 1, "always", PLAYED, "unit 24"),
     Word("--enable-sources=URI-MULTIPLE", 1, "always", PLAYED, "unit 24"),
     Word("--render-realtime", 1, "Play at normal speed with Render on", PLAYED, "unit 28"),
-    Word("--force-reconfigure", 1, "Restart Stage", NEVER, "a line that calibrates: unit 30i"),
-    Word("--clean-expected-invalidation-id=%1", 1, "the window holds a calibration's owner", NEVER,
+    Word("--force-reconfigure", 1, "Restart Stage of a run in Stitching Calibration mode", NEVER,
          "a line that calibrates: unit 30i"),
+    Word("--clean-expected-invalidation-id=%1", 1, "the window holds a calibration's owner", OPEN,
+         "every Play: the window makes an owner and, where no calibration is required, reserves it in the game's "
+         "settings before it launches. The start-up takes the word where the line's owner is the saved "
+         "calibration's (unit 30a) and opens the line: two launches with no device. No launch on a device has "
+         "played a line that plays with it, and no case's line has it"),
     Word("--stitching-calibration-only", 1, "Stitching Calibration mode", PLAYED, "units 24, 29b"),
     Word("--stitching-calibration-with-ice-mask", 1, "that mode with the ice mask's review switched on", PLAYED,
          "unit 30a, where the game has its mask; under the stitched monitor since unit 30b; no case sets it"),
@@ -50,8 +63,8 @@ WORDS = [
     Word("--enable-sinks=%1", 2, "always", PLAYED, "units 24, 26, 28, 29b, 31e"),
     Word("--show", 2, "Render on, or a window the desktop embeds", PLAYED,
          "unit 30e, with the render sink among the line's sinks"),
-    Word("--show-scaled=%1", 1, "Stitching Calibration mode with Render on and no embedded window", REFUSED,
-         "unit 31h"),
+    Word("--show-scaled=%1", 1, "Stitching Calibration mode with Render on and no embedded window", PLAYED,
+         "unit 31h: the panorama's own window, of the size the configurator writes for the ratio"),
     Word("--options=%1", 1, "Stitching Calibration mode or a pending calibration: the constant group", PLAYED,
          "the mux's five: named, outside the calibration's settings; pipeline.hmstitcher.show: open at the "
          "desktop's value by kOpenCalibrationSettings (unit 30e)"),
@@ -97,7 +110,9 @@ WORDS = [
     Word("--options=pipeline.primary-gie.config-file=%1", 1, "Program, a changed detector", PLAYED,
          "named: the detector's file, unit 25", "pipeline.primary-gie.config-file"),
     Word("--options=pipeline.primary-gie.model-engine-file=%1", 1, "Program, a changed detector", PLAYED,
-         "named; NVIDIA's engine, which no AMD program reads: listed", "pipeline.primary-gie.model-engine-file"),
+         "named; NVIDIA's compiled detector: the application's parser of the detector's section resolves the "
+         "path, which the start-up asks of every line before the claim (unit 30i); no AMD side uses it: listed",
+         "pipeline.primary-gie.model-engine-file"),
     Word("--options=pipeline.primary-gie.tiled-inference.enable=%1", 1, "Program, always", PLAYED, "unit 25",
          "pipeline.primary-gie.tiled-inference.enable"),
     Word("--options=rink.tracking.cam_ignore_referees=%1", 1, "Program, always", PLAYED, "named: the camera",
@@ -404,8 +419,10 @@ VARIABLES = [
              "a line that calibrates: unit 30i"),
     Variable("HSTREAM_CALIBRATION_START_STAGE", 1, 0, "a pending calibration", NEVER,
              "a line that calibrates: unit 30i"),
-    Variable("HSTREAM_CALIBRATION_INVALIDATION_ID", 1, 0, "the window holds a calibration's owner", NEVER,
-             "a line that calibrates: unit 30i"),
+    Variable("HSTREAM_CALIBRATION_INVALIDATION_ID", 1, 0, "the window holds a calibration's owner", OPEN,
+             "every Play, with the line's word: the start-up takes it where it is the line's owner (unit 30a) and "
+             "opens the line: two launches with no device. No launch on a device has played a line that plays "
+             "with it, and no case sets it"),
     Variable("HSTREAM_RENDER_AUDIO_MUTED", 1, 0, "always", PLAYED, "unit 28"),
     Variable("HSTREAM_UI_PREVIEW_OVERLAYS", 1, 0, "always", PLAYED, "unit 28"),
     Variable("HSTREAM_UI_PREVIEW_RINK_MAP", 1, 0, "always", PLAYED, "unit 28; not drawn on the stitched line"),
@@ -472,6 +489,183 @@ RUNTIME_SETS = ['env.insert("HSTREAM_RUNTIME_CACHE_DIR", cache_root);']
 RUNTIME_PREPENDS = ["GST_PLUGIN_PATH", "LD_LIBRARY_PATH", "LD_LIBRARY_PATH"]
 RUNTIME_CACHE = "HSTREAM_RUNTIME_CACHE_DIR"
 
+# RESTART STAGE (unit 30i). pipelineArguments writes `--force-reconfigure` under a member, not under a
+# statement of its own function, and that member is true for one thing: Restart Stage of a run in Stitching
+# Calibration mode. The button's function asks for a calibration's restart where the mode is that one, and
+# startPipeline takes the request for a run of that mode; in Program's mode Restart Stage is a Play again, and
+# its line is a Play's. The statements, each once in its function, and every value each of the two members is
+# given anywhere in the window's source.
+RESTART_FUNCTION = "void HStreamWindow::restartStage("
+RESTART_ASKS = ["const bool restart_calibration = isCalibrationRun();",
+                "calibration_restart_requested_ = restart_calibration;"]
+RESTART_TAKEN = ["active_run_is_calibration_ = isCalibrationRun();",
+                 "active_force_reconfigure_ = active_run_is_calibration_ && calibration_restart_requested_;"]
+RESTART_MODE_FUNCTION = "bool HStreamWindow::isCalibrationRun("
+RESTART_MODE = 'return run_mode_selector_ && run_mode_selector_->currentData().toString() == "stitch-calibration";'
+RESTART_VALUES = {
+    "active_force_reconfigure_": {"active_run_is_calibration_ && calibration_restart_requested_", "false"},
+    "calibration_restart_requested_": {"restart_calibration", "active_force_reconfigure_", "false"},
+}
+
+# THE SECOND COLUMN (unit 30i): what the one application does with each word, key and variable ON A LINE THE
+# START-UP SEES CALIBRATE. A setting such a line may name stands in one of two tables, and the list says which:
+# the closed table of a launch that calibrates (CalibrationLaunch.h, kOpenCalibrationSettings: the calibration's
+# own settings and the desktop's constants) or the window's table of such a line (WindowCalibration.h,
+# kWindowCalibrationSettings: the window's settings that are no calibration's, and three a calibration is made
+# from, each under a rule of its own). A word of the first list, by its literal; the controls' words by the key
+# each names.
+CLOSED_TABLE, WINDOWS_TABLE = "kOpenCalibrationSettings", "kWindowCalibrationSettings"
+SCOREBOARDS = (REFUSED, "a line of no table: the window names the scoreboard's settings where the game's board is "
+                        "in use, and on a line that calibrates the start-up refuses the line for the first of them; "
+                        "the page behind a calibration is played on lines that name none (unit 30d)")
+CALIBRATING = {
+    "--output-label=": (OPEN, WINDOWS_TABLE + ": the parser makes the key output.label of the word, also where it "
+                                              "has no text (TYPED_KEYS)"),
+    "-g": (PLAYED, "as on a line that plays"),
+    "--enable-sources=URI-MULTIPLE": (PLAYED, "as on a line that plays"),
+    "--render-realtime": (PLAYED, "unit 30b: a paced launch makes the graph again behind its calibration"),
+    "--force-reconfigure": (PLAYED, "unit 30a: a forced calibration"),
+    "--clean-expected-invalidation-id=%1": (PLAYED, "unit 30a: the owner of the calibration the launch may clean"),
+    "--stitching-calibration-only": (PLAYED, "unit 30a"),
+    "--stitching-calibration-with-ice-mask": (PLAYED, "unit 30a; the mask's review under its variable: unit 30f"),
+    "-c": (PLAYED, "as on a line that plays"),
+    "--enable-sinks=%1": (PLAYED, "unit 30a into the sink that discards; an archive, a preview and a managed run "
+                                  "where the graph is made again behind the calibration: unit 30b"),
+    "--show": (PLAYED, "unit 30e, with the render sink among the line's sinks"),
+    "--show-scaled=%1": (OPEN, "unit 31h: the panorama's own window, scaled, on the panorama's line with the "
+                               "render sink; a line that calibrates is asked with it what a calibration under a "
+                               "window is asked (units 30b and 30f), and no launch on a device has calibrated "
+                               "under it"),
+    "--options=%1": (OPEN, CLOSED_TABLE + ": the group's six at the desktop's values (unit 30e)"),
+    "--options=pipeline.hmstitcher.calibration-frame-count=%1": (OPEN, CLOSED_TABLE),
+    "--start-time=%1": (PLAYED, "unit 30a"),
+    "--options=playback.realtime=%1": (OPEN, WINDOWS_TABLE),
+    "--options=stitching.sync_method=%1": (OPEN, WINDOWS_TABLE),
+    "--stitch-frame-time=%1": (PLAYED, "unit 30a: the reference of the solve"),
+    "--ui-preview-windows=%1": (PLAYED, "unit 30b: a calibration under the desktop's windows"),
+    "--ui-preview-active=%1": (PLAYED, "unit 30b: a calibration under the desktop's windows"),
+    "--options=pipeline.hmstitcher.properties.high-bit-depth=%1": (OPEN, WINDOWS_TABLE),
+    "--options=stitching.post_stitch_rotate_degrees=%1": (
+        OPEN, CLOSED_TABLE + ": the rotation the launch makes its rink mask for (unit 30c)"),
+    "--options=stitching.canvas_renderer=%1": (OPEN, WINDOWS_TABLE),
+    "--options=stitching.blend_mode=%1": (OPEN, CLOSED_TABLE),
+    "--options=stitching.blend_feather_fraction=%1": (OPEN, CLOSED_TABLE),
+    "--options=runtime.gpu_memory_profile=%1": (OPEN, WINDOWS_TABLE),
+    "--options=video_out.tone.shadow_lift_percent=%1": (OPEN, WINDOWS_TABLE),
+    "--options=video_out.tone.lift_shadow_black_point=%1": (OPEN, WINDOWS_TABLE),
+    "--options=video_out.tone.exposure=%1": (OPEN, WINDOWS_TABLE),
+    "--options=hstream_ui.hockeymon.detector.model=": (NEVER, "another backend's"),
+    "--options=hstream_ui.hockeymon.detector.precision=": (NEVER, "another backend's"),
+    "--options=hstream_ui.hockeymon.detector.engine=": (NEVER, "another backend's"),
+    "--options=pipeline.primary-gie.config-file=%1": (OPEN, CLOSED_TABLE),
+    "--options=pipeline.primary-gie.model-engine-file=%1": (OPEN, WINDOWS_TABLE),
+    "--options=pipeline.primary-gie.tiled-inference.enable=%1": (OPEN, WINDOWS_TABLE),
+    "--options=rink.tracking.cam_ignore_referees=%1": (OPEN, WINDOWS_TABLE),
+    "--options=rink.tracking.cam_ignore_goalies=%1": (OPEN, WINDOWS_TABLE),
+    "--options=rink.tracking.cam_ignore_largest=%1": (OPEN, WINDOWS_TABLE),
+    "--options=rink.tracking.cam_ignore_largest_count=%1": (OPEN, WINDOWS_TABLE),
+    "--options=rink.tracking.cam_ignore_oversized=%1": (OPEN, WINDOWS_TABLE),
+    "--options=rink.tracking.cam_oversized_percent=%1": (OPEN, WINDOWS_TABLE),
+    "--options=rink.camera.follower_box_scale_width=%1": (OPEN, WINDOWS_TABLE),
+    "--options=rink.camera.follower_box_scale_height=%1": (OPEN, WINDOWS_TABLE),
+    "--options=rink.camera.zoom_in_aggressiveness=%1": (OPEN, WINDOWS_TABLE),
+    "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=%1": (OPEN, WINDOWS_TABLE),
+    "--options=pipeline.ds-playtracker.private-properties.telemetry-game-id=%1": (OPEN, WINDOWS_TABLE),
+    "--options=hstream_ui.job.capture_telemetry=%1": (OPEN, CLOSED_TABLE),
+    "--options=rink.scoreboard.scoreboard_scale=%1": SCOREBOARDS,
+    "--options=rink.scoreboard.%1=%2": SCOREBOARDS,
+    "--options=rink.scoreboard.position=": SCOREBOARDS,
+    "--options=rink.scoreboard.display=": SCOREBOARDS,
+    "--options=rink.scoreboard.readings.layout=": SCOREBOARDS,
+    "--options=rink.scoreboard.readings.per_second=%1": SCOREBOARDS,
+    "--options=rink.scoreboard.readings.record=%1": SCOREBOARDS,
+    "--options=rink.scoreboard.teams.%1.": SCOREBOARDS,
+    "--options=pipeline.hmaudio.enable=1": (OPEN, WINDOWS_TABLE + ": at 1 alone"),
+}
+# The controls' words on such a line, by the key each names: the rink framing's four, the player analytics'
+# switches with their second keys and the side's two, and the replay's. A switch of the player analytics that
+# is on is refused by the AMD launcher's admission, as on a line that plays, and the words it brings with it
+# (a model, a bundle, a rate, a mode, the tracker's file) are lines of no table. A recording's replay on a
+# launch that calibrates is refused for good (unit 30b), whatever its words.
+CALIBRATING_CONTROLS = dict(
+    [("pipeline.ds-playtracker.private-properties." + key, (OPEN, WINDOWS_TABLE)) for key in RINK_FRAMING_KEYS]
+    + [(key, (OPEN, WINDOWS_TABLE)) for pair in ANALYTICS_SWITCHES + [ANALYTICS_SIDE] for key in pair if key]
+    + [(key, (OPEN, WINDOWS_TABLE)) for key in ("rink.camera.look_ahead.enabled", "telemetry.reuse.mode",
+                                                "telemetry.reuse.database", "telemetry.reuse.run_id")]
+    + [("--require-telemetry-replay", (REFUSED, "final: a recording's replay on a launch that calibrates (unit 30b)"))]
+    + [(key, (REFUSED, "final: a switch of the player analytics that is on (the AMD launcher's admission)"))
+       for key, _, _ in ANALYTICS_FIELDS if key not in ANALYTICS_SIDE])
+# The words the parser the start-up reads a line with turns into options of its own, each with the key or keys
+# it makes (AmdPipelineOptions.cpp, the statements that add to `result.options`; the window's line has the first
+# alone, which TYPED_KEYS, below, names as the window writes it). On a line the start-up sees calibrate such a
+# key is a key like any other the line names: one of the two tables holds it, or the line is refused for it.
+# amd_window_calibration_list_test holds this to the parser's statements.
+PARSERS_KEYS = {
+    "--output-label": ("output.label",),
+    "--label": ("output.label",),
+    "--stitch-rotate-degrees": ("stitching.post_stitch_rotate_degrees",
+                                "pipeline.hmstitcher.post-stitch-rotate-degrees"),
+}
+
+
+def launch_keys(args):
+    """The settings a line names by its own words, in the line's order: the keys of its `--options` groups, and
+    the keys the parser makes of its typed words."""
+    keys = []
+    for word in args:
+        name, _, value = word.partition("=")
+        if name == "--options":
+            keys += [item.split("=", 1)[0] for item in value.split(",") if item]
+        else:
+            keys += PARSERS_KEYS.get(name, ())
+    return keys
+
+
+PROMPTED = (PLAYED, "unit 30f: asked of a calibration that has an owner, where no output stands on the graph that "
+                    "calibrates and under no manifest")
+MANAGED = (PLAYED, "unit 30b: a managed run whose calibration is made in passes before the run that is published; "
+                   "with a prompt asked, refused (unit 30f)")
+PREVIEWED = (PLAYED, "unit 30b: a calibration under a preview, where the graph is made again behind it")
+CALIBRATING_VARIABLES = {
+    "hm::stitching::failure::kBindingEnvironment": (
+        OPEN, "the shared configurator's context record, as on a line that plays; no launch on a device has "
+              "calibrated with it, and no case sets it"),
+    "HM_GAME_DIR": (PLAYED, "as on a line that plays"),
+    "HM_CONFIG_ROOT": (PLAYED, "as on a line that plays"),
+    "HM_OUTPUT_WORK_DIR": MANAGED,
+    "HSTREAM_ARCHIVE_RUN_ID": MANAGED,
+    "HSTREAM_JOB_MANIFEST": MANAGED,
+    "HSTREAM_RUNTIME_CACHE_DIR": MANAGED,
+    "HSTREAM_RINK_LEVELING_FLOW": PROMPTED,
+    "HSTREAM_RINK_MASK_PAINT_FLOW": PROMPTED,
+    "HSTREAM_PROJECTION_CROP_FLOW": PROMPTED,
+    "HM_MAX_CONTROL_POINTS": (PLAYED, "unit 30a: the number the launch's settings give"),
+    "HM_STITCH_CALIBRATION_FRAME_COUNT": (PLAYED, "unit 30a: the number the launch's settings give"),
+    "HSTREAM_CALIBRATION_PENDING": (PLAYED, "unit 30a: the completion the desktop asks for"),
+    "HSTREAM_CALIBRATION_START_STAGE": (PLAYED, "unit 30a: the stage the calibration starts from"),
+    "HSTREAM_CALIBRATION_INVALIDATION_ID": (PLAYED, "unit 30a: the owner, which is the line's"),
+    "HSTREAM_RENDER_AUDIO_MUTED": PREVIEWED,
+    "HSTREAM_UI_PREVIEW_OVERLAYS": PREVIEWED,
+    "HSTREAM_UI_PREVIEW_RINK_MAP": PREVIEWED,
+    "HSTREAM_UI_PREVIEW_RINK_MAP_SIZE": PREVIEWED,
+    "HSTREAM_UI_PREVIEW_RINK_MAP_POSITION": PREVIEWED,
+    "HSTREAM_UI_PREVIEW_RINK_MAP_RUN": PREVIEWED,
+    "HSTREAM_UI_PARENT_PID": (PLAYED, "as on a line that plays"),
+    "HSTREAM_GAME_OPERATION_GAME": (
+        OPEN, "the desktop's own claim, as on a line that plays; no launch on a device has calibrated under it: "
+              "no case is a desktop, and none sets it"),
+    "HSTREAM_GAME_OPERATION_TOKEN": (
+        OPEN, "the desktop's own claim, as on a line that plays; no launch on a device has calibrated under it: "
+              "no case is a desktop, and none sets it"),
+    "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": (
+        PLAYED, "unit 30d: kept on a launch that calibrates, where its value is an absolute path of a directory, "
+                "as the window's is; refused on a launch that turns the saved output and on one that frames a "
+                "saved view again"),
+    "HM_NO_SCOREBOARD": (PLAYED, "the shared selector's and the cropper's own; a board in use: unit 30d"),
+    "HSTREAM_UI_BACKEND_SESSION": (NEVER, "another backend's"),
+    "HM_UI_INITIAL_LAUNCH": (NEVER, "another backend's"),
+}
+
 # The variable the window names its own directory for the scoreboard layout's picture by.
 LAYOUT_FRAMES = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"
 
@@ -490,7 +684,7 @@ TYPED_STATEMENTS = {
 # recording's two of amd_sides/RecordingLaunch.h): the options that take a value, the flags that stand bare,
 # and the two letters the window writes, each with the option it is. A typed word the list calls played or
 # open on a line that plays is a word of these, and one it calls refused is a word of none.
-STARTUP_VALUES = ["kPlaybackValues", "kPreviewValues", "kCalibrationValues", "kRecordingValues"]
+STARTUP_VALUES = ["kPlaybackValues", "kPreviewValues", "kCalibrationValues", "kRecordingValues", "kScaledWindow"]
 STARTUP_FLAGS = ["kPlaybackStage", "kPreviewPace", "kPreviewShow", "kCalibrationFlags", "kRecordingFlags"]
 STARTUP_LETTERS = {"-g": "game-id", "-c": "cfg-file"}
 
@@ -526,6 +720,20 @@ class Play:
         self.rink_map = True
         # Keep timeline: as the window loaded it from the launch's settings, unless the operator set it.
         self.keep_timeline = None
+        # The session's memory profile, where the operator chose one.
+        self.memory_profile = None
+        # A CALIBRATION THE WINDOW HAS STILL TO MAKE (unit 30i). The window plans it before it launches: it
+        # makes the calibration's owner, publishes the game pending under it from the plan's stage and cleans
+        # for that owner in its own process; the line then names the owner by a word and a variable. `pending`
+        # is the plan's start stage, or nothing for a game that only plays; `owner` the owner the window
+        # holds; `forced` Restart Stage, which forces in Stitching Calibration mode alone (RESTART_TAKEN);
+        # `control_points` the number the window holds the calibration to, with
+        # `frame_count`; `leveling_dialog` the leveling's switch, as the baseline has it.
+        self.pending = None
+        self.owner = None
+        self.forced = False
+        self.control_points = None
+        self.leveling_dialog = True
         for name, value in switched.items():
             assert hasattr(self, name), name
             setattr(self, name, value)
@@ -593,14 +801,21 @@ def words(play, baseline):
     args = ["--output-label=" + play.label, "-g", play.game, "--enable-sources=URI-MULTIPLE"]
     if play.render and play.realtime:
         args.append("--render-realtime")
+    if play.forced:
+        assert play.calibration_mode, "Restart Stage forces a calibration in Stitching Calibration mode alone"
+        args.append("--force-reconfigure")
+    if play.owner:
+        args.append("--clean-expected-invalidation-id=" + play.owner)
     if play.calibration_mode:
         args.append("--stitching-calibration-only")
+        if play.paint:
+            args.append("--stitching-calibration-with-ice-mask")
     args += ["-c", play.structural, "--enable-sinks=" + ",".join(sinks(play))]
     if play.render or play.embedded:
         args.append("--show")
     if play.calibration_mode and play.render and not play.embedded:
         args.append("--show-scaled=" + CONSTANTS["kExternalStitchedPreviewRenderScale"])
-    if play.calibration_mode:
+    if play.calibration_mode or play.pending:
         args.append("--options=" + CONSTANT_GROUP)
         args.append("--options=pipeline.hmstitcher.calibration-frame-count=%d" % play.frame_count)
     args.append("--start-time=" + play.start)
@@ -616,6 +831,8 @@ def words(play, baseline):
     args.append("--options=pipeline.hmstitcher.properties.high-bit-depth=" + precision)
     for key in ("stitching.canvas_renderer", "stitching.blend_mode"):
         args.append("--options=%s=%s" % (key, text(setting(baseline, key))))
+    if play.memory_profile:
+        args.append("--options=runtime.gpu_memory_profile=" + play.memory_profile)
     for key in ("shadow_lift_percent", "lift_shadow_black_point", "exposure"):
         args.append("--options=video_out.tone.%s=%s" % (key, text(setting(baseline, "video_out.tone." + key))))
     if not play.calibration_mode:
@@ -677,9 +894,10 @@ def environment(play, games, configuration, parent, run=1, runtime_cache=None, l
     launch that is no managed run, a runtime cache (`runtime_cache`, a directory). Of a managed run's four
     variables its supervisor gives three, the manifest, the run's number and the runtime cache: a case's
     supervisor is the finalizer, which does not give the output root's (HM_OUTPUT_WORK_DIR), and neither does
-    this. Nor does this give the failure analysis' binding, which the window sets for every launch, or the
+    this. Nor does this give the failure analysis' binding, which the window sets for every launch. The
     calibration's owner, which the window reserves in the game's settings before every Play and names in a
-    variable and by a word; and the desktop's claim of the game is no case's."""
+    variable and by a word, is given where the state holds one (`play.owner`), which the cases' states do
+    with a pending calibration alone; and the desktop's claim of the game is no case's."""
     env = {
         "HM_GAME_DIR": str(games),
         "HM_CONFIG_ROOT": str(configuration),
@@ -696,6 +914,16 @@ def environment(play, games, configuration, parent, run=1, runtime_cache=None, l
         env["HSTREAM_RINK_MASK_PAINT_FLOW"] = "1"
     if play.crop_dialog:
         env["HSTREAM_PROJECTION_CROP_FLOW"] = "1"
+    if play.pending:
+        assert play.control_points is not None, "a pending calibration has the number of its control points"
+        env["HM_MAX_CONTROL_POINTS"] = str(play.control_points)
+        env["HM_STITCH_CALIBRATION_FRAME_COUNT"] = str(play.frame_count)
+        env["HSTREAM_CALIBRATION_PENDING"] = "1"
+        env["HSTREAM_CALIBRATION_START_STAGE"] = play.pending
+        if play.leveling_dialog:
+            env["HSTREAM_RINK_LEVELING_FLOW"] = "1"
+    if play.owner:
+        env["HSTREAM_CALIBRATION_INVALIDATION_ID"] = play.owner
     if runtime_cache is not None and not play.managed():
         env[RUNTIME_CACHE] = str(runtime_cache)
     if layout_frames is not None:

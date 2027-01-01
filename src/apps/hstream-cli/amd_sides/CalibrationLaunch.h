@@ -29,16 +29,19 @@
 // then left pending, and the next launch calibrates it.
 //
 // What the start-up cannot do is mirror the application's configurator and parsers for whatever a line may
-// hold, and it does not try. For a launch it SEES calibrate, what the line may name is one closed table
-// (kOpenCalibrationSettings): nothing else reaches the parsers or a side from such a line. What the saved
+// hold, and it does not try. For a launch it SEES calibrate, what the line may name is a closed table
+// (kOpenCalibrationSettings), and on the desktop's main window's two lines that window's own table beside it
+// (WindowCalibration.h), each of whose settings is read before the claim as the application reads it:
+// nothing else reaches the parsers or a side from such a line. What the saved
 // game holds that the configurator decides by is read with the stitching library's own readers where it
 // publishes one, and said by name where it does not (the functions below say which). And the kinds of
 // calibration no launch of the one application has shown to finish are refused by name: a changed choice
 // on a line that does not make the calibration again by its own word, a saved frame plan without its
-// retained frames, a prompt on a calibration that has no owner (PromptLaunch.h), a solve that could not
-// replace the game's saved output. A solve from what a game saves for one (a frame plan with its retained
-// frames, manual control points) is opened where the stitcher's own preconditions hold, asked before the
-// claim (unit 30e, SavedSolveInputsRefused).
+// retained frames that records no clock of a scan that wrapped, a prompt on a calibration that has no owner
+// (PromptLaunch.h), a solve that could not replace the game's saved output. A solve from what a game saves
+// for one (a frame plan with its retained frames, or without them where it records the wrapped scan's clock,
+// and manual control points) is opened where the stitcher's own preconditions hold, asked before the
+// claim (units 30e and 30i, SavedSolveInputsRefused).
 //
 // One rule, asked twice. Where a side reads the pipeline's document, its rule is asked as it is, of the
 // pipeline as the application will have shaped it when the side is asked (PipelinesOf): model
@@ -66,7 +69,8 @@ namespace hm::application::amd {
 //
 // THE TABLE IS CLOSED for a launch the start-up sees calibrate (SeeCalibration), a forced one included, and
 // for one it sees turn the saved output, which writes its game as a calibration does (unit 30c):
-// every leaf of the launch's own rank, its options and its overlay, is one of these keys, or the launch is
+// every leaf of the launch's own rank, its options and its overlay, is one of these keys or, on a line of
+// the desktop's main window that calibrates, one of that window's table (WindowCalibration.h), or the launch is
 // refused by name before its game is claimed (CalibrationNamesOutsideItsTable). A launch that calibrates
 // writes its game before the application's parsers and the first AMD side read what its line named, and
 // what they make of a key cannot be mirrored here for whatever a line may hold: a section's switch or type
@@ -222,9 +226,17 @@ bool CalibrationMayName(const std::string& path);
 
 // Why a resolved launch the start-up sees calibrate is not opened for a setting its options or its overlay
 // name; nothing where every leaf of the launch's own rank is in the table. "calibrating: the launch's
-// options or overlay name KEY, ..." with the first key that is not. `turns_alone` says that the launch
-// calibrates nothing and turns the saved output (unit 30c): "turning the stitched output: ..." then.
-std::optional<std::string> CalibrationNamesOutsideItsTable(const ProgramLaunch& launch, bool turns_alone = false);
+// options or overlay name KEY, ..." with the first key that is not. A line the desktop's main window writes,
+// Program's or the panorama's, may name the window's settings that are no calibration's as well, which stand
+// in a table of their own with the line each is written on (unit 30i; WindowCalibration.h,
+// kWindowCalibrationSettings). A line that only retains a frame plan's frames is none of the window's.
+// `turns_alone` says that the launch calibrates nothing and turns the saved output (unit 30c): "turning the
+// stitched output: ..." then, and the closed table alone: no launch of the window's line has only turned.
+struct CalibratingLine;
+std::optional<std::string> CalibrationNamesOutsideItsTable(
+    const ProgramLaunch& launch,
+    const CalibratingLine& line,
+    bool turns_alone = false);
 
 // What a line that may calibrate asks for, of what the AMD launcher's parser read of it.
 struct CalibratingLine {
@@ -263,7 +275,7 @@ struct CalibratingLine {
   // function of its own (configure_selected_frame_materialization_pipeline). It solves nothing. For this
   // line alone a game that saves a frame plan without its retained frames is opened where the start-up sees
   // the launch solve: retaining them is what the line is for, and the stitcher's own preconditions are asked
-  // before, with the plan's clock: the plan is a wrapped scan's (scan::MaterializationNotRun).
+  // before, with what the plan's clock asks of the launch (scan::MaterializationNotRun).
   bool materializes = false;
   // The line asks for the source's pace (`--render-realtime`).
   bool paced = false;
@@ -996,9 +1008,20 @@ inline constexpr char kPlanFixesTheReference[] =
 // claim. A game whose own file spells its reference in a way the stitcher's strict reader does not take ends
 // there too ("Invalid first calibration frame"), with a plan as without one.
 //
-// A PLAN WITHOUT ITS RETAINED FRAMES is another solve and stays refused by name: the stitcher then takes
-// the plan's pairs from the stream, by each camera frame's decoded identity or, for a wrapped scan's plan,
-// by the scan's clock. No launch of the one application has shown that.
+// A PLAN WITHOUT ITS RETAINED FRAMES is another solve, by the clock the plan records (unit 30i). The plan of
+// a scan that wrapped names its clock (scan::kWrappedScanClock), which is what every scan of the present
+// desktop leaves: the stitcher captures one pair and plans the plan's stills as inputs it reads from the
+// recordings where the solve wants them, each by ffmpeg at the pair's own source time; the solve then retains
+// the frames, so the next solve of the same selection is the solve from retained frames above. That is the
+// Stitching Experiments dialog's own first solve of a Players candidate, and it is opened: the stitcher's
+// planning is asked before the claim with the library's own function
+// (hm::stitching::EndRelativeCalibrationInputs, which decodes nothing), of the game's file as the stitcher
+// finds it and with its count, and what it refuses is said in its words: ffmpeg that is not on PATH, a PNG
+// compression level outside 0 to 9, cameras' flips that do not read. A clock the stitcher does not know is
+// refused in the stitcher's sentence. What cannot be asked is a still's decode: one that fails ends the
+// launch behind the claim, with the game written. A plan that names NO clock stays refused by name: the
+// stitcher then takes the plan's pairs from the stream, by each camera frame's decoded identity, which no
+// launch of the one application has shown.
 std::optional<std::string> SavedSolveInputsRefused(const ProgramLaunch& launch, const SeenCalibration& seen);
 
 // A VIEW FRAMED AGAIN asks a plan's retained frames too (unit 30g). The stitching library frames an
@@ -1108,13 +1131,18 @@ std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
 //     application remembers it (hm::application::RecordedChapterLength), and for the mask
 //     hm::stitching::ResolveRinkMaskFrameTime: a launch whose reference is from the beginning opens no
 //     container that the application's own ask of the chapters' lengths would not open, and that ask then
-//     finds them remembered.
+//     finds them remembered where it names a chapter by the path it is asked by here (RecordingLength.h has
+//     the condition). The chapters are read only as far as the place needs them (RecordingLength.h,
+//     unit 30j): a place is inside once the chapters read so far, from each camera's first on, pass it by a
+//     second, and every chapter is read only where they do not, for the test and the words as they were.
+//     The reference counted from the end keeps its window's reader, whose number is not the frames' sum.
 // A chapter that does not read says nothing here, at its header or at its length: the application says it,
-// and no other reader is given such a file.
-// The two tests over those readings are the application's own statements, written here a second time:
-// kCalibrationFrameStatements names them, and amd_calibration_launch_test holds each to standing once in
-// PipelineApp.cpp, so that a change of a listed statement, here or there, is seen. A statement the
-// application adds beside one is not: the list holds what it names.
+// and no other reader is given such a file. Where the first chapters decide, a later chapter is not read,
+// and one that would not read is not met: the place is inside, where the question said nothing before.
+// The two tests over those readings are the application's own statements, written a second time, here and
+// in RecordingLength.cpp: kCalibrationFrameStatements names them, and amd_calibration_launch_test holds
+// each to standing once in PipelineApp.cpp, so that a change of a listed statement, here or there, is seen.
+// A statement the application adds beside one is not: the list holds what it names.
 //
 // Not asked: the frames of a new game, of a forced calibration and of other source starts, whose cameras are
 // found or synchronized only once the game is claimed (a place past the shorter camera's whole length is
