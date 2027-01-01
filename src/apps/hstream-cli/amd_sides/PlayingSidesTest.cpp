@@ -11711,7 +11711,8 @@ void TheExportedJob(const fs::path& games) {
   // the application keeps that graph where the launch is not paced, and never takes the settings' pace for a
   // job. The job is refused by its own name, whether the game's settings pace playback or not. The same line
   // without the flag goes on: of the game whose settings pace it its graph is made again, and a graph that
-  // is kept has its outputs on it since unit 30m, which took the question of such a graph out.
+  // is kept has its outputs on it since unit 30m. Which graph is kept is read with the settings' pace for a
+  // line that is no job's (TheCalibrationKeepsItsGraph), and nothing is refused for an output on it.
   {
     std::vector<std::string> first_frame = bare;
     first_frame.push_back("--options=stitching.rink_mask_frame_time=auto");
