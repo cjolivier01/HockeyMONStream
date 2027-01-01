@@ -64,7 +64,8 @@ Ort::Env& environment() {
 Ort::SessionOptions session_options(
     bool use_cpu_memory_arena = true,
     ExecutionProvider provider = ExecutionProvider::kCpu,
-    const std::string& profile_prefix = {}) {
+    const std::string& profile_prefix = {},
+    int cpu_threads = 0) {
   Ort::SessionOptions options;
   // Request deterministic GPU kernels where supported; this does not guarantee
   // bitwise parity across providers, precision modes, or hardware.
@@ -73,8 +74,11 @@ Ort::SessionOptions session_options(
   if (!use_cpu_memory_arena)
     options.DisableCpuMemArena();
   // CUDA only needs bounded CPU support work. CPU inference, including an OOM
-  // fallback, parallelizes kernels with nproc - 1 threads (at least one).
-  const int threads = provider == ExecutionProvider::kCpu ? cpu_inference_thread_count() : 1;
+  // fallback, parallelizes kernels with the threads its caller named, or with
+  // nproc - 1 threads (at least one) where the caller named none.
+  int threads = 1;
+  if (provider == ExecutionProvider::kCpu)
+    threads = cpu_threads > 0 ? cpu_threads : cpu_inference_thread_count();
   options.SetIntraOpNumThreads(threads);
   if (provider == ExecutionProvider::kCpu)
     std::clog << "ONNX CPU inference threads=" << threads << '\n';
@@ -225,20 +229,24 @@ absl::StatusOr<std::unique_ptr<Session>> Session::Create(
     bool use_cpu_memory_arena,
     ExecutionProvider provider,
     const std::string& profile_prefix,
-    const CpuFallbackOptions& cpu_fallback) {
+    const CpuFallbackOptions& cpu_fallback,
+    int cpu_threads) {
+  if (cpu_threads < 0)
+    return absl::InvalidArgumentError("ONNX CPU thread count must not be negative: " + std::to_string(cpu_threads));
   // Use the CPU graph when the build has no provider for the requested GPU.
   // This happens before any session allocation or memory fallback callback.
   if (InitialExecutionProvider(provider) != provider) {
     const std::string& model = cpu_fallback.model_path.empty() ? model_path : cpu_fallback.model_path;
     std::clog << "HSTREAM_ONNX_FALLBACK provider=cpu reason=no-amd-provider model=" << model << '\n';
-    return Create(model, std::move(inputs), std::move(outputs), false, ExecutionProvider::kCpu, profile_prefix);
+    return Create(
+        model, std::move(inputs), std::move(outputs), false, ExecutionProvider::kCpu, profile_prefix, {}, cpu_threads);
   }
   try {
     // CUDA provider registration uses ORT's default logger. Construct the
     // process environment before configuring providers, including the first
     // session in calibration (which need not have loaded a CPU model first).
     auto& env = environment();
-    auto options = session_options(use_cpu_memory_arena, provider, profile_prefix);
+    auto options = session_options(use_cpu_memory_arena, provider, profile_prefix, cpu_threads);
     auto session = std::make_unique<Ort::Session>(env, model_path.c_str(), options);
     auto result = std::unique_ptr<Session>(new Session(std::move(session), std::move(inputs), std::move(outputs)));
     auto status = result->ValidateModelContract();
@@ -246,6 +254,7 @@ absl::StatusOr<std::unique_ptr<Session>> Session::Create(
       return status;
     result->provider_ = provider;
     result->use_cpu_memory_arena_ = use_cpu_memory_arena;
+    result->cpu_threads_ = cpu_threads;
     if (provider == ExecutionProvider::kCuda)
       result->cpu_fallback_ = cpu_fallback;
     return result;
@@ -256,7 +265,7 @@ absl::StatusOr<std::unique_ptr<Session>> Session::Create(
                 << '\n';
       if (cpu_fallback.on_fallback)
         cpu_fallback.on_fallback();
-      return Create(cpu_fallback.model_path, inputs, outputs, false, ExecutionProvider::kCpu);
+      return Create(cpu_fallback.model_path, inputs, outputs, false, ExecutionProvider::kCpu, {}, {}, cpu_threads);
     }
     return ort_error(
         "Failed to load ONNX model " + model_path + " with " + ExecutionProviderName(provider) +
@@ -275,7 +284,7 @@ absl::Status Session::FallBackToCpu() {
   std::clog << "HSTREAM_ONNX_FALLBACK provider=cpu reason=cuda-out-of-memory model=" << fallback.model_path << '\n';
   if (fallback.on_fallback)
     fallback.on_fallback();
-  auto cpu = Create(fallback.model_path, inputs_, outputs_, false, ExecutionProvider::kCpu);
+  auto cpu = Create(fallback.model_path, inputs_, outputs_, false, ExecutionProvider::kCpu, {}, {}, cpu_threads_);
   if (!cpu.ok()) {
     fallback_failure_ = cpu.status();
     return fallback_failure_;
