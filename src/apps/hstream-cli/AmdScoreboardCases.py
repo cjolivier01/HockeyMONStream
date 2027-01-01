@@ -35,7 +35,8 @@ CAMERA_CASES are the board's own camera's (`scoreboard_camera`, `scoreboard_read
 one application plays that camera from unit 31i on, and either role is asked for them. `camera_read` holds the
 readings of the four displays, and not the archive's pictures, which the lifecycle harness's case holds too.
 `camera_stop` stops a run twenty pairs in, into each of three sets of sinks; how many pairs come out behind the
-Stop is each program's own (ANSWERS, camera_stop).
+Stop is each program's own (ANSWERS, camera_stop). `camera_pause` stops the process for twice the camera's own
+deadline and holds the archive whole.
 
 It needs HSTREAM_AMD_TEST_GAME_ID and HSTREAM_AMD_TEST_START_SECONDS for a saved, unrotated, calibrated game
 under HM_GAME_DIR that has its rink mask and its stitched snapshot, with two seconds and more of recording
@@ -57,6 +58,7 @@ from pathlib import Path
 import queue
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -86,7 +88,7 @@ CASES = [
     "layout_panorama", "layout_panorama_preview", "layout_pause_page", "layout_calibration"]
 # The board's own camera, which either program plays (unit 31i). No stand-in makes a recording's colours:
 # the cases are a device's, and the cases' own test plays none of them.
-CAMERA_CASES = ["camera_drawn", "camera_read", "camera_stop"]
+CAMERA_CASES = ["camera_drawn", "camera_read", "camera_stop", "camera_pause"]
 # The stitched archive's file, and its scaling filter, which the launcher asks a launch to name.
 STITCHED_OUTPUT = "--options=pipeline.sink5.output-file="
 STITCHED_FILTER = "--options=pipeline.sink5.interpolation-method=default"
@@ -2150,6 +2152,48 @@ def camera_stop_case(context, name):
         found[tag] = told
     case.close()
     return found
+
+
+def stand_still(seconds, then):
+    """A step's act: the process is stopped, as its desktop stops it, stands for that long, goes on, and is
+    told `then`."""
+    def act(process, _):
+        os.kill(process.pid, signal.SIGSTOP)
+        os.waitpid(process.pid, os.WUNTRACED)
+        time.sleep(seconds)
+        os.kill(process.pid, signal.SIGCONT)
+        return then
+    return act
+
+
+def camera_pause_case(context, name):
+    """A pause of the process in a run whose scoreboard is the board's own camera, into an archive. The
+    camera's own deadline is lowered to two seconds and the process stands for four: the camera's clock
+    leaves an acknowledged pause out of its deadlines, so the run goes on at the resume, plays its limit's
+    pairs and ends in order. Its archive holds a picture for each pair, whole, with the camera's colour on
+    the board in every one, the pictures behind the pause among them."""
+    case, reads = Case(context, name), context.reads
+    settings = harness.scoreboard_camera_settings(case.directory, context.start)
+    options = json.loads(settings.read_text())
+    options["rink"]["scoreboard"]["camera"]["operation_timeout_ms"] = 2000
+    settings.write_text(json.dumps(options))
+    whole = math.ceil(Fraction("1.5") * context.rate)
+    steps = [(20, "@process-pause 1"), (prepared(1), stand_still(4.0, "@process-resume 1")), (resumed(1), None)]
+    path, run = case.archive("paused", "1.5", "--settings-overlay", str(settings), steps=steps)
+    played = len(pairs_of(run.log))
+    before = run.taken[1][2]
+    assert played == whole > before, (name, "a run that plays on behind its pause", played, whole, before)
+    stood = round(run.taken[2][0] - run.taken[1][0], 2)
+    assert stood >= 4.0, (name, "the process stood for less than it was stopped for", stood)
+    frames = reads.frames(path)
+    assert frames == played, (name, "the archive's pictures and the run's pairs", frames, played)
+    reads.whole(path, frames)
+    width, _ = reads.size(path)
+    board, tint = (width // 10, width // 20), (0x20, 0x10, 0xA0)
+    share = harness.colour_share(path, (board[0] - 16, board[1] - 16, 8, 8), tint, 24)[0]
+    assert share >= 0.99, (name, "the camera's colour on the board of every picture", share)
+    case.close()
+    return dict(frames=frames, before=before, stood=stood, share=share)
 
 
 def play_case(context, name):

@@ -100,7 +100,8 @@ DETECTOR = "--options=pipeline.primary-gie.config-file=config_infer_yolov8_hocke
 #   before        why a recording that began after the place is passed over for the camera
 #   phases        whether a seek that is carried out says its phases, its publication and its time
 #   board         whether the three seeks' launch draws a recorded scoreboard camera, which the cropper has
-#                 to find again at each new place
+#                 to find again at each new place: either program's does, the application's since it plays
+#                 that camera (the scoreboard's cases, CAMERA_CASES)
 #   no_pair       what a launch says of a start at the recording's end or behind its last pair, where no
 #                 pair is, and its status: the launcher's own line; the application's is its source's error
 #   past_end      the same for a start past the recording's end
@@ -150,7 +151,7 @@ ANSWERS = {
         archive=REFUSED % ("rejected", "nonlocal-output-active"),
         paused=REFUSED % ("rejected", "nonlocal-output-active"),
         paused_why="A seek is not taken while the process is paused: the cameras are held until it goes on\n",
-        pause_behind=False, stale=None, before="seek precedes recording", phases=True, board=False,
+        pause_behind=False, stale=None, before="seek precedes recording", phases=True, board=True,
         no_pair=("ERROR from multi_src_bin: The requested start has no complete stereo frame\n", 13),
         past_end=("ERROR from multi_src_bin: Seek exceeds the synchronized video duration\n", 13),
         stopped_first=(1, "App run successful\n"), stopped_program=("App run successful\n", 0),
