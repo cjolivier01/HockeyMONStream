@@ -455,11 +455,11 @@ int Scan(const std::vector<std::string>& words) {
   waiting.told = [] { Say("waiting for another shift command that changes this game"); };
   const absl::Status published =
       shifts::PublishGameEvidence(request.game, work_file, sources->evidence_name, *patience, waiting);
-  // One failure comes after the evidence has its name: the sync of its directory, which makes the name last
-  // through a power cut. The evidence is then published and is said to be, the work is kept beside it so
-  // that a scan again can publish it once more, and the command fails.
-  const bool unflushed = shifts::PublishedUnflushed(published);
-  if (unflushed) {
+  // Two failures come after the evidence has its name: the sync of its directory, which makes the name last
+  // through a power cut, and the refresh of the game's inventory. The evidence is then published and is said
+  // to be, the work is kept beside it so that a scan again can publish it once more, and the command fails.
+  const bool in_the_game = shifts::GameEvidenceIsPublished(published);
+  if (in_the_game) {
     Say(std::string(published.message()) + " (the scan's work is kept too, in " + work_file.string() +
         ": scan again to publish it once more)");
   } else if (!published.ok()) {
@@ -501,6 +501,6 @@ int Scan(const std::vector<std::string>& words) {
         std::string(evidence.status().message()));
   }
   std::cout << said << std::flush;
-  return unflushed ? kFailed : kDone;
+  return in_the_game ? kFailed : kDone;
 }
 } // namespace hm::shifts_tool

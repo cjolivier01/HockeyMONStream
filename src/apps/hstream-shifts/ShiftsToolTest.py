@@ -6884,7 +6884,6 @@ def scan_sources(made):
     assert result.returncode == REFUSED and result.stdout == "" and "--game-start" in result.stderr, result
     assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
 
-
     # A run whose list could not be written. A solve copies the game's id and the names of the run's two files
     # into the list, and a list's texts are UTF-8: the scan refuses where it starts, by the list's own rule,
     # before a model is opened or a picture read, and leaves nothing.
@@ -6926,6 +6925,7 @@ def scan_sources(made):
     assert sorted(os.listdir(latin)) == [b"game-\xe9-program_4k_output-with-audio-3.mp4",
                                          b"game-\xe9_telemetry-3.db"], os.listdir(latin)
     assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
+
 
 def scan_no_pictures(made):
     """A scan of an archive whose bytes are no pictures. Says whether this build decodes pictures at all."""
@@ -7736,9 +7736,10 @@ def scan_stops_through_the_tool(made):
 
 
 def scan_after_the_name(made, whole):
-    """A scan whose evidence has its name, where the step after that fails: the flush of the shift directory,
-    which is what makes the name last through a power cut. The evidence is published and the command says so,
-    lists it in the game's inventory, keeps its work and fails; the next scan publishes once more."""
+    """A scan whose evidence has its name, where a step after that fails: the flush of the shift directory,
+    which is what makes the name last through a power cut, or the refresh of the game's inventory, or both. The
+    evidence is published and the command says so, lists it in the game's inventory where it can, keeps its work
+    and fails; the next scan publishes once more."""
     def unflushed(game):
         shim = slow(types.SimpleNamespace(directory=game / "_hockeymon" / "shifts"), directory_error=errno.EIO)
         return made.scan(game, more={name: shim[name] for name in ("LD_PRELOAD", "HSTREAM_SLOW_FILES_IN",
@@ -7784,6 +7785,29 @@ def scan_after_the_name(made, whole):
     assert len(said(result.stderr)) == 2, result.stderr
     kept_too(game, said(result.stderr)[1], r"\. And the game's inventory could not be refreshed: [^()]+")
     assert tables(evidence) == whole, evidence
+
+    # Where the inventory alone cannot be refreshed, the evidence is published as well, and the command says
+    # that, and not that it is still to be published: its summary, its work kept, the status of a failure.
+    game = made.game()
+    shifts = game / "_hockeymon" / "shifts"
+    evidence = shifts / "shifts-3.evidence"
+    (game / "_hockeymon" / ".manifest.lock").mkdir(parents=True)
+    result = made.scan(game)
+    finished(result, evidence, 60, 360, 60, status=FAILED)
+    assert len(said(result.stderr)) == 2 and re.fullmatch(scanning(), said(result.stderr)[0]), result.stderr
+    unlisted = re.fullmatch(r"hstream-shifts scan: shifts-3\.evidence is published, but the game's inventory could not "
+                            r"be refreshed: [^()]+ \(the scan's work is kept too, in (%s/%s-[0-9a-f]{16}"
+                            r"\.evidence-work): scan again to publish it once more\)" % (
+                                re.escape(str(made.per_user(game))), SCAN_RUN), said(result.stderr)[1])
+    assert unlisted, result.stderr
+    assert tables(evidence) == whole and made.kept(game) == [Path(unlisted.group(1)).name, f"{SCAN_RUN}.scanning"], (
+        made.kept(game))
+    # With the inventory's lock a lock again, the next scan publishes once more, lists the evidence and takes
+    # the work away.
+    (game / "_hockeymon" / ".manifest.lock").rmdir()
+    result = made.scan(game)
+    finished(result, evidence, 60, 360, 0)
+    assert inventory(game) == list(SCANNED) and made.kept(game) == [], (inventory(game), made.kept(game))
 
 
 def scan_readers(made):

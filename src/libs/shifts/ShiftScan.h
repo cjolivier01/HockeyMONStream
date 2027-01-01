@@ -230,12 +230,19 @@ absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& reque
 // a copy into `_hockeymon/shifts/work/`, synced and renamed to `evidence_name`, the directory synced, and
 // the game's inventory refreshed. The work file stays; the caller removes it. The inventory is refreshed for
 // evidence that has its name and whose directory could not be synced as well: the answer is then that
-// publication's (`PublishedUnflushed`), with what the refresh said where it failed too.
+// publication's (`PublishedUnflushed`), with what the refresh said where it failed too. Where the refresh
+// alone fails, the answer says that the evidence is published and what the refresh said.
+// `GameEvidenceIsPublished` tells those three answers from every other: the evidence is in the game, and a
+// step after it had its name failed.
 absl::Status PublishGameEvidence(
     const std::filesystem::path& game,
     const std::filesystem::path& work_file,
     const std::string& evidence_name,
     std::chrono::milliseconds patience,
     const Waiting& waiting);
+// Whether an answer of `PublishGameEvidence` is of evidence that is in the game all the same: its directory
+// could not be synced after it had its name, the game's inventory could not be refreshed, or both. A caller
+// that gets it has published: it does what follows a publication, and fails.
+bool GameEvidenceIsPublished(const absl::Status& status);
 
 } // namespace hm::shifts

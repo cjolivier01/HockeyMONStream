@@ -997,6 +997,10 @@ absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& reque
   return found;
 }
 
+// What marks the answer of a publication whose evidence is in the game and not in the game's inventory: see
+// GameEvidenceIsPublished.
+constexpr char kPublishedUnlisted[] = "hstream-shifts/published-unlisted";
+
 absl::Status PublishGameEvidence(
     const fs::path& game,
     const fs::path& work_file,
@@ -1023,8 +1027,11 @@ absl::Status PublishGameEvidence(
   // Once, when the command has written, and outside the lock: a refresh rescans all of the game's state.
   if (const absl::Status refreshed = game_storage::RefreshManifest(game, "shifts"); !refreshed.ok()) {
     const std::string unlisted = "the game's inventory could not be refreshed: " + std::string(refreshed.message());
-    if (published.ok())
-      return absl::UnknownError(evidence_name + " is published, but " + unlisted);
+    if (published.ok()) {
+      absl::Status listed_nowhere = absl::UnknownError(evidence_name + " is published, but " + unlisted);
+      listed_nowhere.SetPayload(kPublishedUnlisted, absl::Cord("1"));
+      return listed_nowhere;
+    }
     // Both failed after the file had its name: the answer stays that of a published file, and says both.
     absl::Status both(published.code(), std::string(published.message()) + ". And " + unlisted);
     published.ForEachPayload(
@@ -1032,6 +1039,10 @@ absl::Status PublishGameEvidence(
     return both;
   }
   return published;
+}
+
+bool GameEvidenceIsPublished(const absl::Status& status) {
+  return PublishedUnflushed(status) || status.GetPayload(kPublishedUnlisted).has_value();
 }
 
 } // namespace hm::shifts
