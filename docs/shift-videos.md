@@ -1013,6 +1013,23 @@ home:17: 2 of 4 shifts: 2 left out as uncertain
 home:17: would write /home/me/Videos/game-a/shifts/game-a-shifts-home-17-program_4k-3-v1.mp4: 00:01:43.749 of video in 2 ranges, 382644318 bytes; its ranges begin 1.874 s early on average and 2.286 s at most; 1200000000000 bytes are free
 ```
 
+A dry run refuses what the cut refuses before it stages a video, in the cut's
+words and with its status, and prints no plan for such a video: a sidecar
+that would not keep a sidecar's rules, as an archive whose name is not UTF-8
+gives one; a `GAME/shifts` that is a symbolic link or no directory of the
+game, or that lies on another filesystem than the game's private state; a
+video larger than the free space. It does not ask who owns the game and takes
+no lock, since both are about writing: a dry run of a game that an operation
+owns prints its plan.
+
+What a dry run prints is its result, as what `list` prints is. It ends with
+status 0 only when all of it is written; where a write fails, on a full disk
+or because whoever read the output is gone, it says what the system said and
+ends with status 1. A cut prints the same lines for whoever reads them and
+goes on where nobody does: its result is the video. The synopsis that
+`--help` prints, of the tool or of one command, is a result in the same
+sense: it ends with status 1 where it cannot be written.
+
 ### Which shifts a video holds
 
 `video` never reads a list as it stands: the game's corrections are applied
@@ -1445,7 +1462,10 @@ so far to the share before the file was removed.
 ### Stopping it and what it returns
 
 `video` stops as `cut` and `import` do, and looks for a stop before each
-player's plan as well, in a dry run too. A cut that is stopped has published
+player's plan as well. A dry run is stopped where it prints, as `list` is:
+before every piece of its plan, and within a tenth of a second while its
+output is not ready for more; it then says that it was stopped before the plan
+was printed to its end. A cut that is stopped has published
 nothing; players cut before it keep their videos. Within a video a stop is
 taken between two pieces of the copy, 4 MiB each, and after the video's
 synchronization where it arrives during that. What was staged is then closed
@@ -1457,9 +1477,9 @@ closed: no file of the game gets such a descriptor's number.
 | Exit status | Meaning |
 | --- | --- |
 | 0 | every video asked for is written or was current; with `--dry-run`, every plan is printed |
-| 1 | it failed: a file could not be read or written, a document of the game is not JSON, or the game's inventory could not be refreshed after the videos were written. The video it failed at is not in `GAME/shifts`, unless the command's line says that it is published: a step that failed after the video had its name ("Where a video is written and what it is called") |
+| 1 | it failed: a file could not be read or written, a document of the game is not JSON, a dry run could not write its plan to the standard output, or the game's inventory could not be refreshed after the videos were written. The video it failed at is not in `GAME/shifts`, unless the command's line says that it is published: a step that failed after the video had its name ("Where a video is written and what it is called") |
 | 64 | the command line is not one the tool takes |
-| 65 | refused by name: an archive that is not the file the list knew, or whose start is recorded nowhere; two archives of the kind asked for; corrections of a kind this build does not know, or made on another clock; a `GAME/shifts` that is no directory of the game; a video larger than the free space; a player who was named and has no shift to cut |
+| 65 | refused by name: an archive that is not the file the list knew, or whose start is recorded nowhere; two archives of the kind asked for; corrections of a kind this build does not know, or made on another clock; a `GAME/shifts` that is no directory of the game; a video larger than the free space; an archive whose name is not UTF-8, which a video's sidecar cannot name; a player who was named and has no shift to cut |
 | 69 | not there: the game directory, the list, an archive to cut from, a player the list does not hold, a side without a shift; with `--own` the game's roster, its own side, or a dressed skater of that side |
 | 75 | try again later: an operation owns the game, its admission stayed busy, `--no-wait` met another shift command, the game's shift documents kept changing while a video was planned, or the archive changed after the command had read its index |
 | 78 | a key of `shifts.video`, `shifts.correct` or `shifts.review` in the baseline is missing or malformed, said by its name; or `workflow.poll_interval_ms` is |
@@ -1539,6 +1559,13 @@ away:
   typed last.
 - `--show` prints the roster after a change; `roster GAME` alone prints it.
 
+What `roster GAME` alone prints is its result, as what `list` prints is: it
+ends with status 0 only when all of it is written, says what the system said
+and ends with status 1 where a write fails, and is stopped where it prints. A
+command that changes the roster says its lines, the roster `--show` asks for
+among them, for whoever reads them and goes on where nobody does: its result
+is the document.
+
 What the roster says already is not written again, and the revision stays. A
 side that is typed for the first time is written, also where it is typed
 without players: the document gains the side and its next revision, and
@@ -1603,7 +1630,7 @@ as it is.
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the roster is saved, or shown, or says that already |
-| 1 | it failed: a file could not be read or written, a roster is not JSON, or a step failed after the save, where the line says that the roster is saved: its directory could not be flushed, or the inventory could not be refreshed |
+| 1 | it failed: a file could not be read or written, a roster is not JSON, the roster that was asked for could not be written to the standard output, or a step failed after the save, where the line says that the roster is saved: its directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes: a side that is not written as one among it |
 | 65 | refused by name: a roster of another schema or one that breaks a rule, a copy from a roster that says no own side, a copy into a game that says none |
 | 69 | not there: the game directory, the game's roster where it is to be shown, the other game or its roster |

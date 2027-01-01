@@ -2,14 +2,8 @@
 // how many shifts, how long on the ice and how much of that in play, what a video of his holds and what is
 // left to look at; one player's shifts a line each; the shifts and candidates to review first; a player's
 // clips as times a clipper takes; a video's chapters as a host's description takes them.
-#include <limits.h>
-#include <poll.h>
-#include <unistd.h>
-
 #include <algorithm>
-#include <cerrno>
 #include <cstdio>
-#include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -37,10 +31,6 @@ namespace {
 namespace fs = std::filesystem;
 using shifts::json::Node;
 
-// How long a `list` whose output is not ready for more waits before it looks for a stop again. A signal ends
-// the wait at once; this is how soon a line `q`, or the end of an input that is followed, is seen.
-constexpr int kStopLookMs = 100;
-
 void Say(const std::string& text) {
   std::cerr << "hstream-shifts list: " + text + "\n";
 }
@@ -50,28 +40,10 @@ int Fail(const absl::Status& status) {
   return ExitStatusOf(status);
 }
 
-// Writes what `list` prints. That text is the command's result, so the command ends well only when all of it is
-// written: a write that fails is the command's failure, said with the system's word. A stop is looked for
-// before every piece, and every tenth of a second while the output is not ready for one, as the pipe to a pager
-// is that nobody scrolls. A piece is at most PIPE_BUF bytes, which a pipe that is ready takes whole and at once:
-// behind a pipe the command waits where it sees a stop, not inside a write.
+// Writes what `list` prints. That text is the command's result: it goes through the tool's writer of one
+// (Commands.h), which fails where a write fails and stops where the command is asked to.
 absl::Status PrintResult(std::string_view text) {
-  while (!text.empty()) {
-    if (StopRequested())
-      return absl::CancelledError("");
-    struct pollfd output {};
-    output.fd = STDOUT_FILENO;
-    output.events = POLLOUT;
-    const int ready = ::poll(&output, 1, kStopLookMs);
-    if (ready == 0 || (ready < 0 && errno == EINTR))
-      continue;
-    const ssize_t count = ::write(STDOUT_FILENO, text.data(), std::min<size_t>(text.size(), PIPE_BUF));
-    if (count >= 0)
-      text.remove_prefix(static_cast<size_t>(count));
-    else if (errno != EINTR)
-      return absl::UnknownError(std::string("cannot write the list to the standard output: ") + std::strerror(errno));
-  }
-  return absl::OkStatus();
+  return PrintCommandResult(text, "the list");
 }
 
 // What `list` says of the time nobody was named for: a side's, or that of numbers both sides wear.
