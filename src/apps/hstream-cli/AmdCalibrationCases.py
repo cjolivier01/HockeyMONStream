@@ -36,6 +36,7 @@ amd_calibration_case_test plays every case against a stand-in program (AmdCalibr
 from collections import Counter, namedtuple
 from fractions import Fraction
 import hashlib
+import importlib.util
 import json
 import math
 import os
@@ -63,7 +64,14 @@ CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "s
          "reference_choice", "candidate", "edited",
          # A calibration in the graph the launch asks for, with outputs on that graph (unit 30b).
          "restart_outputs", "kept_outputs", "completed_outputs", "monitor", "monitor_kept", "replay_refused",
-         "framed_refused"]
+         "framed_refused",
+         # Outputs on a graph the application keeps (unit 30m): where the alignment stands, and where the
+         # launch makes it.
+         "kept_completed", "kept_owed", "kept_monitor", "monitor_kept_plain", "kept_stitched", "kept_program",
+         "kept_preview", "kept_channels", "kept_camera", "kept_commands",
+         # Three more launches of a kept graph: a forced line of a calibrated game with every output, a stop
+         # inside the calibration with outputs on the line, and the panorama into the sink that discards.
+         "kept_forced", "kept_stopped", "kept_panorama"]
 
 # The stages of a solve and of a rink mask, by the names the stitcher's records give them.
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
@@ -93,6 +101,12 @@ CLAIM_LEAVES = (".game-operation.lock", ".hstream-config.lock", ".hstream-rink-j
 #                  second alone, as NVIDIA's does
 #   interrupted    the status of a launch whose calibration an interrupt stopped: the signal's for the
 #                  launcher, the application's own for the application
+#   interrupted_own  that status where the calibration is made in the graph the launch asks for (a mask of
+#                  the first frame): the launcher makes that calibration in passes too, and ends with the
+#                  signal's status; the application ends with status 0 and says `App run successful`. Its one
+#                  stage ends as a run that was stopped, and no pass of a mask follows it, whose
+#                  cancellation is the application's 1 of `interrupted`
+#                  (PipelineApp.cpp: `Rink mask preparation stopped before completion`)
 #   mask_only      a game marked as pending from the mask's stage whose mask's file is still there: the
 #                  launcher goes by the saved state and makes the mask again (`masks`); the application goes by
 #                  the files, as on NVIDIA, plays the mask it finds and leaves the saved state as it was
@@ -178,18 +192,24 @@ CLAIM_LEAVES = (".game-operation.lock", ".hstream-config.lock", ".hstream-rink-j
 #   framed         the status and the words of a forced launch of a game whose own settings frame the camera
 #                  by the rink map: the application's start-up's, before it claims the game. The launcher's
 #                  own runner takes no framed camera, and its case is not played
-#   kept           the status and the words of a launch with an output on its line that calibrates in its own
-#                  graph, is not paced, plays from the recording's beginning and has its reference there: the
-#                  application would keep the graph that calibrated and go on playing in it, and its start-up
-#                  refuses an output on such a graph before it claims the game. Nothing for the launcher,
-#                  which calibrates in passes of its own from any start and plays
+#   key            what the key `p` gets: the application's pipeline waits until `r` and says nothing (nothing
+#                  here); the launcher has no keys but `q` and says so, in these words
+#   budget         the budget of one preview, which a shown channel's first picture is fitted to (`fitted`):
+#                  the application says it where it builds a preview under the desktop's channels (`said`:
+#                  HSTREAM_PREVIEW_MEMORY per-route-budget-bytes); the launcher says none (`unsaid`), and its
+#                  monitor of the panorama is fitted to one of the two the settings hold, the ordinary one
+#                  or the low memory profile's, whichever its card gives it
+#   program_shown  the size Program's channel says its first picture at: `fitted` to that budget for the
+#                  application, as every channel of its preview is; Program's `own` size for the launcher,
+#                  whose own runner shows the picture its Program output has
 ANSWERS = {
     "launcher": dict(state="always",
                      stale=("refuses", 1, "Program requires compatible saved stitching artifacts"),
                      pending_owner="kept",
                      restart=[("calibration", "complete"), ("playback-restart", "started"),
                               ("playback-restart", "complete")],
-                     interrupted=128 + signal.SIGINT, mask_only="masks", forced_owner="new",
+                     interrupted=128 + signal.SIGINT, interrupted_own=128 + signal.SIGINT,
+                     mask_only="masks", forced_owner="new",
                      completed={}, restart_edit=check_db_restart_edit,
                      reference_edit=("refuses", 1, REFERENCE_FIXED), past_end=(1, REFERENCE_FIXED),
                      choice_edit=("plays",), reference_count=(1, REFERENCE_FIXED), maps_gone=("solves",),
@@ -198,11 +218,12 @@ ANSWERS = {
                      archives="ENCODE_FILE", layers=None, drawn=False,
                      replay=(1, "Historical telemetry requires its original completed calibration", CLAIM_LEAVES),
                      framed=None,
-                     kept=None,
+                     key="runtime command failed: unsupported or malformed AMD Program command\n",
+                     budget="unsaid", program_shown="own",
                      kept_from="first", kept_count="the limit"),
     "one": dict(state="owned", stale=("calibrates",), pending_owner="kept",
                 restart=[("calibration", "complete"), ("playback-restart", "complete")],
-                interrupted=1, mask_only="plays", forced_owner="none",
+                interrupted=1, interrupted_own=0, mask_only="plays", forced_owner="none",
                 completed={MASK: "complete"}, restart_edit=None,
                 reference_edit=("solves",),
                 past_end=(78, "First calibration frame is outside the synchronized recording"),
@@ -220,8 +241,8 @@ ANSWERS = {
                 replay=(78, "a launch the application refuses once the game is claimed: Historical telemetry "
                             "requires completed, unchanged stitching calibration", ()),
                 framed=(78, "a camera framed by the rink map on a launch that makes its alignment"),
-                kept=(78, "an archive, a preview or the stitched monitor on a graph that calibrates and goes on "
-                          "playing"),
+                key=None,
+                budget="said", program_shown="fitted",
                 kept_from="last taken", kept_count="more"),
 }
 
@@ -232,7 +253,10 @@ NOT_PLAYED = {
                              "the mask's two edits are the prompts' cases' (AmdPromptCases.py, restart_edit)"),
     "launcher": dict(framed_refused="the launcher's own runner takes no camera framed by the rink map; on the "
                                     "graph of its that frames it calibrates such a game and then ends at the "
-                                    "map's load, which this case does not play"),
+                                    "map's load, which this case does not play",
+                     kept_stitched="the launcher's own runner writes no stitched archive",
+                     kept_channels="the launcher's own runner shows no channel of Stitched's on Program's line",
+                     kept_camera="the launcher's own runner shows no channel of a camera's on Program's line"),
 }
 
 # The maps a launch that makes the alignment writes: two of them tell a new solve by their times.
@@ -243,6 +267,25 @@ MAPS = ["mapping_0000.tif", "mapping_0001.tif"]
 SUPERSEDED = "Stitching invalidation was superseded"
 
 Run = namedtuple("Run", "code log left")
+
+# How long the case that sends a run commands waits where it waits (kept_commands): how long the process
+# stands stopped inside its pause; how long a paused run is then watched for a pair it must not say; how long
+# a pipeline that a key pauses is given to stand; and how long it is then watched. A stand-in's test gives
+# its own.
+Pace = namedtuple("Pace", "still quiet settle key_quiet")
+PACE = Pace(still=1.0, quiet=0.5, settle=3.0, key_quiet=2.0)
+
+
+def commands():
+    """The pause and command cases' file, whose runner the one case here that sends a run commands shares
+    (AmdPauseCommandCases.py, beside this file): a launch with its input open, and steps that wait for a
+    line, for pairs or for a time."""
+    if not hasattr(commands, "module"):
+        spec = importlib.util.spec_from_file_location(
+            "pause_command_cases", Path(__file__).with_name("AmdPauseCommandCases.py"))
+        commands.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(commands.module)
+    return commands.module
 
 
 def text_of(run):
@@ -330,9 +373,9 @@ class Context:
     second a launch starts at, where to write, and the user configuration every launch is given."""
 
     def __init__(self, cli, application, source, start, directory, snapshot, patience=900, launcher=None,
-                 capture=None, editor=None):
+                 capture=None, editor=None, pace=PACE):
         self.cli, self.application, self.launcher, self.capture = cli, application, launcher, capture
-        self.editor = editor
+        self.editor, self.pace = editor, pace
         self.role = "one" if application else "launcher"
         self.answers = ANSWERS[self.role]
         self.source, self.start, self.directory = Path(source), start, Path(directory)
@@ -864,6 +907,27 @@ def kept(case):
     return dict(frames=frames)
 
 
+def against_the_limit(case, what, line, run, frames):
+    """The pairs a launch said against its line's limit, which is a time (`-t=`): the pairs whose time from the
+    first is less than it. How many a launch says is each program's own where the application keeps the graph
+    that calibrated (`kept_count`): the limit's pairs, or more. The records count from nought, each a period
+    behind the one before. Returns the records, the period and the limit's pairs."""
+    records = [(int(sequence), int(at)) for sequence, at in
+               re.findall(r"^HSTREAM_AMD_FRAME sequence=(\d+) time-ns=(\d+)", text_of(run), re.M)]
+    assert [sequence for sequence, _ in records] == list(range(frames)), (
+        case.name, what, "the sequences", records[:8])
+    steps = sorted({later - earlier for (_, earlier), (_, later) in zip(records, records[1:])})
+    assert steps and steps[0] > 0 and steps[-1] - steps[0] <= 1, (
+        case.name, what, "a period between two records", steps)
+    seconds = [word[3:] for word in line if word.startswith("-t=")]
+    assert len(seconds) == 1, (case.name, what, "the line names its limit once", line)
+    limit = math.ceil(Fraction(seconds[0]) * 10**9 / steps[0])
+    counted = {"the limit": frames == limit, "more": frames > limit}[case.context.answers["kept_count"]]
+    assert counted, (case.name, what, "the pairs against the line's limit", frames, limit,
+                     case.context.answers["kept_count"])
+    return records, steps[0], limit
+
+
 def kept_four(case):
     """`kept` with the baseline's four calibration pairs, where every other case's line names one. With four
     the stitcher takes batches that it does not hand on while it calibrates, and the application's source,
@@ -887,25 +951,12 @@ def kept_four(case):
     assert re.search(r"^hmstitcher: captured stitching calibration frame pair 4/4$", text, re.M), (
         case.name, what, "the stitcher's line of the fourth calibration pair",
         re.findall(r"^hmstitcher: captured stitching calibration frame pair .*$", text, re.M))
-    records = [(int(sequence), int(at)) for sequence, at in
-               re.findall(r"^HSTREAM_AMD_FRAME sequence=(\d+) time-ns=(\d+)", text, re.M)]
-    assert [sequence for sequence, _ in records] == list(range(frames)), (
-        case.name, what, "the sequences", records[:8])
-    steps = sorted({later - earlier for (_, earlier), (_, later) in zip(records, records[1:])})
-    assert steps and steps[0] > 0 and steps[-1] - steps[0] <= 1, (
-        case.name, what, "a period between two records", steps)
+    records, period, limit = against_the_limit(case, what, four, run, frames)
     # The launch begins at the recording's start, so a pair's place in the recording is its time in periods.
-    begins = records[0][1] // steps[0]
+    begins = records[0][1] // period
     wanted = {"first": 0, "last taken": 3}[case.context.answers["kept_from"]]
     assert begins == wanted, (case.name, what, "the pair the records begin with", begins, wanted, records[0])
-    # The line's limit is a time (`-t=`): the pairs whose time from the first is less than it.
-    seconds = [word[3:] for word in four if word.startswith("-t=")]
-    assert len(seconds) == 1, (case.name, what, "the line names its limit once", four)
-    limit = math.ceil(Fraction(seconds[0]) * 10**9 / steps[0])
-    counted = {"the limit": frames == limit, "more": frames > limit}[case.context.answers["kept_count"]]
-    assert counted, (case.name, what, "the pairs against the line's limit", frames, limit,
-                     case.context.answers["kept_count"])
-    return dict(frames=frames, first_ns=records[0][1], period_ns=steps[0], begins=begins, limit=limit)
+    return dict(frames=frames, first_ns=records[0][1], period_ns=period, begins=begins, limit=limit)
 
 
 def restart_edit(case):
@@ -1510,16 +1561,125 @@ def unseen(case, more=None):
     return env
 
 
-def shown(case, run, what, channel):
+# What a preview's picture is fitted by and what Program's size is, where a line names none of it, as a line
+# that calibrates may not (its settings are a closed table for the application): the bounds of a side, the two
+# budgets of one preview (the ordinary one, and the low memory profile's, which is never above it), the
+# surfaces a preview's pool holds, and Program's size.
+Limits = namedtuple("Limits", "side budgets pool program")
+
+
+def limits(context):
+    """Those limits as a launch of the cases resolves them: the baseline's, under the user configuration every
+    launch is given. The baseline is the one beside the structural file, where the programs find it."""
+    layers = [(yaml.safe_load(Path(context.snapshot).read_text()) or {}).get("values") or {},
+              yaml.safe_load(structural_file(context.cli).with_name("baseline.yaml").read_text())]
+
+    def named(*keys):
+        for layer in layers:
+            value = layer
+            for key in keys:
+                value = value.get(key) if isinstance(value, dict) else None
+            if value is not None:
+                return int(value)
+        raise AssertionError(("no layer names", ".".join(keys)))
+
+    ordinary = named("desktop_preview", "max_gpu_bytes")
+    return Limits(side=(named("desktop_preview", "max_width"), named("desktop_preview", "max_height")),
+                  budgets=(ordinary, min(ordinary, named("desktop_preview", "low_memory_max_gpu_bytes"))),
+                  pool=named("runtime", "amd", "output_pool_frames"),
+                  program=(named("runtime", "amd", "output", "width"), named("runtime", "amd", "output", "height")))
+
+
+def fitted(picture, budget, bounds):
+    """A picture as a preview shows it (hm::preview::NativePreviewSize; the lifecycle harness's
+    native_preview_size is the same arithmetic for limits its cases name on their lines): in its own shape, as
+    large as the budget of one preview allows. The budget counts the pool's surfaces and two more for the
+    texture, each of four bytes a pixel in rows of a multiple of 256 bytes. A picture that fits is shown at
+    its own size, each side rounded down to an even number, and is never enlarged; one that does not is
+    scaled down, both sides alike."""
+    width, height = picture
+
+    def size(scale):
+        return max(2, int(width * scale) & ~1), max(2, int(height * scale) & ~1)
+
+    def stored(sized):
+        return ((sized[0] * 4 + 255) & ~255) * sized[1] * (bounds.pool + 2)
+
+    scale = min(1.0, bounds.side[0] / width, bounds.side[1] / height)
+    while stored(size(scale)) > budget:
+        scale *= min(0.999, math.sqrt(budget / stored(size(scale))))
+    return size(scale)
+
+
+def canvas_of(case, run, what):
+    """The size of the launch's stitched canvas, as its stitcher says it once it has one: one size in a
+    launch, however often the line is said (once by a graph that made its alignment and is kept, in each pass
+    by the launcher)."""
+    said = sorted(set(re.findall(r"Stitched canvas size: (\d+) x (\d+)$", text_of(run), re.M)))
+    assert len(said) == 1, (case.name, what, "the stitcher's line of its canvas's size", said)
+    return int(said[0][0]), int(said[0][1])
+
+
+def camera_picture(case):
+    """The size the first camera's picture is displayed at: its first chapter's, turned as its display matrix
+    says (the lifecycle harness's camera_picture, asked of this case's own recording)."""
+    chapter = case.context.source / case.context.cameras["left"][0]
+    read = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                           "stream=width,height:stream_side_data=rotation", "-of", "json", str(chapter)],
+                          stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    assert read.returncode == 0 and read.stdout.strip(), ("ffprobe", str(chapter), read.stderr[-500:])
+    stream = json.loads(read.stdout)["streams"][0]
+    turned = any(abs(int(data.get("rotation", 0))) % 180 == 90 for data in stream.get("side_data_list", []))
+    return (stream["height"], stream["width"]) if turned else (stream["width"], stream["height"])
+
+
+def sized(case, run, what, channel):
+    """A shown channel says its first picture at the size a preview shows its picture at. The picture is
+    Program's for Program's channel, the launch's own canvas for Stitched's channel and for the stitched
+    monitor, and the first camera's for a camera's channel; it is fitted to the budget of one preview
+    (`fitted`), which the application says and the launcher does not (ANSWERS, `budget`), but for Program's
+    channel by the launcher's own runner, which shows Program's picture at its own size (`program_shown`).
+    A channel behind a stitcher that sizes its canvas late is held to the canvas so: the cameras' size, which
+    that stitcher says first and a play tracker's caps keep, is another."""
+    answers, bounds = case.context.answers, limits(case.context)
+    text = text_of(run)
+    if channel == "program":
+        picture = bounds.program
+    elif channel == "stitched":
+        picture = canvas_of(case, run, what)
+    else:
+        assert channel == "source0", (case.name, what, "no picture is known for the channel", channel)
+        picture = camera_picture(case)
+    if channel == "program" and answers["program_shown"] == "own":
+        expected = {picture}
+    else:
+        budgets = sorted(set(int(budget) for budget in
+                             re.findall(r"^HSTREAM_PREVIEW_MEMORY per-route-budget-bytes=(\d+) ", text, re.M)))
+        if answers["budget"] == "said":
+            assert len(budgets) == 1, (case.name, what, "the budget of one preview, as the run says it", budgets)
+        expected = {fitted(picture, budget, bounds) for budget in budgets or bounds.budgets}
+    # Every first picture the channel says names its size, and all of them the one size.
+    said = re.findall(r"^HSTREAM_PREVIEW channel=%s status=ready (.*)$" % re.escape(channel), text, re.M)
+    sizes = [re.search(r"(?:^| )resolution=(\d+)x(\d+)$", record) for record in said]
+    sizes = list(dict.fromkeys((int(size[1]), int(size[2])) if size else None for size in sizes))
+    assert len(sizes) == 1 and sizes[0] in expected, (
+        case.name, what, "the size of the channel's first picture", sizes, sorted(expected), picture)
+    return sizes[0]
+
+
+def shown(case, run, what, channel, times=1):
     """A launch under the desktop's channels showed `channel` and no other: that channel said once that its
-    first picture was presented, no channel failed, and, where the role's program says such a count, the
-    channel says at the run's end how many pictures it drew, more than none. A graph that is retired for its
-    calibration shows none: a second first picture would be its. Returns the count, or nothing."""
+    first picture was presented, at the size a preview shows that channel's picture at (`sized`), no channel
+    failed, and, where the role's program says such a count, the channel says at the run's end how many
+    pictures it drew, more than none. A graph that is retired for its calibration shows none: a second first
+    picture would be its. `times` is how often the channel says its first picture where that is not once: a
+    seek that is taken has it said again. Returns the count, or nothing."""
     text = text_of(run)
     ready = re.findall(r"^HSTREAM_PREVIEW channel=(\S+) status=ready ", text, re.M)
-    assert ready == [channel], (case.name, what, "the channels that said a first picture", ready)
+    assert ready == [channel] * times, (case.name, what, "the channels that said a first picture", ready)
     assert not re.search(r"^HSTREAM_PREVIEW channel=\S+ status=failed ", text, re.M), (
         case.name, what, "a channel failed", text[-3000:])
+    sized(case, run, what, channel)
     if not case.context.answers["drawn"]:
         return None
     drawn = dict((name, int(count)) for name, count in
@@ -1528,15 +1688,46 @@ def shown(case, run, what, channel):
     return drawn[channel]
 
 
-def written(case, what, frames, sinks):
+def archive_sizes(case, run, what):
+    """The size a launch says each of its archives is encoded at, by the archive's kind: the archive's record
+    of the sink that the output's record names. A launch that makes its graph more than once says an
+    output's record for each: every sink has one kind and one size all the same, and every archive one sink."""
+    text = text_of(run)
+    kinds = set(re.findall(r"^HSTREAM_OUTPUT type=archive sink=(\d+) kind=(\S+) ", text, re.M))
+    records = set(re.findall(r"^HSTREAM_AMD_ARCHIVE sink=(\d+) width=(\d+) height=(\d+) ", text, re.M))
+    by_sink = dict(kinds)
+    assert (len(by_sink) == len(kinds) == len(set(by_sink.values())) == len(records) and
+            {sink for sink, _, _ in records} == set(by_sink)), (
+        case.name, what, "the archives' records", sorted(kinds), sorted(records))
+    return {by_sink[sink]: (int(width), int(height)) for sink, width, height in records}
+
+
+def written(case, what, frames, sinks, run=None):
     """The archives a launch wrote: one for each archive its line names, each with a picture for each pair the
-    run said. A graph that is retired for its calibration opens none: a file too many would be its."""
+    run said. A graph that is retired for its calibration opens no archive: a file too many would be its.
+    Given the launch (`run`), each archive is also held to the size the launch says it is encoded at.
+    Program's archive has Program's size. The stitched archive has the size of the launch's own canvas as an
+    archive is fitted (hm::fit_encoder_dimensions): each side rounded down to an even number, for a canvas
+    inside what the encoder takes, as every canvas of these lines is, whose width the line bounds at 2048. A
+    stitched archive behind a stitcher that sizes its canvas late is held to the canvas so, and not to the
+    cameras' size that stitcher says first. The cases of this file give the launch; a caller that gives none
+    holds the files and their pictures alone, as before the sizes were read."""
     named = [sink for sink in sinks.split(",") if sink.startswith("ENCODE_")]
     files = case.archives()
     assert len(files) == len(named), (case.name, what, "the archives written", [str(path) for path in files], named)
     for path in files:
         held = pictures(path)
         assert held == frames, (case.name, what, "the pictures of " + path.name, held, frames)
+    if run is None:
+        return sorted(path.name for path in files)
+    expected = {}
+    if "ENCODE_FILE" in named:
+        expected["program"] = limits(case.context).program
+    if "ENCODE_STITCHED_FILE" in named:
+        width, height = canvas_of(case, run, what)
+        expected["stitched"] = (width & ~1, height & ~1)
+    sizes = archive_sizes(case, run, what)
+    assert sizes == expected, (case.name, what, "the sizes of the archives", sizes, expected)
     return sorted(path.name for path in files)
 
 
@@ -1552,9 +1743,10 @@ def outputs_line(case, *extra, start=None, env=None):
     return with_sinks(case.line(SOUND, *CHANNELS, *extra, start=start), sinks), environment, sinks
 
 
-def outputs(case, what, *extra, start=None, env=None, calibrated=False):
+def outputs(case, what, *extra, start=None, env=None, calibrated=False, kept=False):
     """That line launched and played to its end. Returns the run, its pairs, its archives and the pictures its
-    preview drew."""
+    preview drew. `kept` says that the application keeps the graph the launch calibrates in: its pairs are then
+    held against the line's limit as each program counts them (`kept_count`)."""
     answers = case.context.answers
     line, environment, sinks = outputs_line(case, *extra, start=start, env=env)
     run = case.launch(line, env=environment)
@@ -1562,13 +1754,31 @@ def outputs(case, what, *extra, start=None, env=None, calibrated=False):
     frames = case.played(run, what)
     if not calibrated:
         case.solved(run, what)
-    names = written(case, what, frames, sinks)
+    if kept:
+        against_the_limit(case, what, line, run, frames)
+    names = written(case, what, frames, sinks, run=run)
     drew = shown(case, run, what, "program")
-    if answers["layers"]:
-        # The Rink layer says the mask it loaded: the game's own, which this launch made.
-        mask = "HSTREAM_PREVIEW_OVERLAY channel=program rink-mask=%s status=loaded" % (case.state / "rink_mask_0.png")
-        assert text_of(run).count(mask + "\n") == 1, (case.name, what, "the Rink layer's mask", text_of(run)[-3000:])
+    layered(case, run, what, "program")
     return run, frames, names, drew
+
+
+def layered(case, run, what, channel):
+    """A preview that is launched with the Rink layer says once the mask the layer of the channel it shows
+    loaded, the game's own as the launch leaves it, and says of no mask that it could not be read: a graph
+    the application keeps is built before its calibration, and its layer asks for no mask until a frame of
+    that graph names its output. A camera's channel has no such layer: its picture is the camera's, and no
+    mask is said for it."""
+    if not case.context.answers["layers"]:
+        return
+    text = text_of(run)
+    mask = "HSTREAM_PREVIEW_OVERLAY channel=%s rink-mask=%s status=loaded" % (channel, case.state / "rink_mask_0.png")
+    if channel.startswith("source"):
+        own = re.findall(r"^HSTREAM_PREVIEW_OVERLAY channel=%s .*$" % re.escape(channel), text, re.M)
+        assert not own, (case.name, what, "a mask is said for a camera's channel", own)
+    else:
+        assert text.count(mask + "\n") == 1, (case.name, what, "the Rink layer's mask", text[-3000:])
+    unread = re.findall(r"^HSTREAM_PREVIEW_OVERLAY .* status=(?:validation-failed|texture-upload-failed).*$", text, re.M)
+    assert not unread, (case.name, what, "the Rink layer says a mask it could not read", unread)
 
 
 def restart_outputs(case):
@@ -1583,28 +1793,178 @@ def restart_outputs(case):
     return dict(frames=frames, archives=names, drawn=drew)
 
 
-def kept_outputs(case):
-    """That launch from the recording's start, not paced, its reference the start. The launcher calibrates in
-    passes from any start, and plays. The application would keep the graph that calibrated and go on playing
-    in it, with the outputs on it: its start-up refuses the launch before it claims the game, the game listed
-    before and after and the same, and no archive written."""
-    what = "a first-frame mask at the start with outputs on its graph"
-    mask = "--options=stitching.rink_mask_frame_time=auto"
-    answer = case.context.answers["kept"]
-    if not answer:
-        _, frames, names, drew = outputs(case, what, mask, start="0")
-        return dict(frames=frames, archives=names, drawn=drew)
-    line, environment, _ = outputs_line(case, mask, start="0")
-    before = case.listing()
+def kept_with(case, what, sinks, active="program"):
+    """A new game's Program line with a rink mask of the first frame, from the recording's start and not paced,
+    its reference the start, into `sinks`. The launcher calibrates in passes from any start, and plays. The
+    application makes the alignment and the mask in the graph the line asks for, keeps that graph and goes on
+    playing in it, with the outputs on it (unit 30m): its stitcher says its caps a second time once its canvas
+    is sized, and the outputs behind a batch demux are handed them. Held: the calibration, made once; the
+    pairs against the line's limit, as each program counts them; an archive for each one the line names, with
+    a picture for each pair; and, with the render sink, the channel `active` shown once under the desktop's
+    channels, with the Rink layer's mask where the role's preview is launched with its layers and the
+    channel has that layer."""
+    answers = case.context.answers
+    preview = "RENDER" in sinks.split(",")
+    more, environment = [], None
+    if preview:
+        more = [SOUND, CHANNELS[0], "--ui-preview-active=" + active]
+        environment = unseen(case)
+        if answers["layers"]:
+            environment["HSTREAM_UI_PREVIEW_OVERLAYS"] = answers["layers"]
+    line = with_sinks(case.line(*more, "--options=stitching.rink_mask_frame_time=auto", start="0"), sinks)
     run = case.launch(line, env=environment)
-    unplayed(case, run, answer[0], answer[1], before, what)
+    case.ended_well(run, what)
+    frames = case.played(run, what)
+    case.solved(run, what)
+    against_the_limit(case, what, line, run, frames)
+    names = written(case, what, frames, sinks, run=run)
+    drew = None
+    if preview:
+        drew = shown(case, run, what, active)
+        layered(case, run, what, active)
+    saved = case.saved()
+    assert saved["rink"]["mask_frame"]["selection"] == "auto", (case.name, saved["rink"]["mask_frame"])
+    return dict(frames=frames, archives=names, drawn=drew)
+
+
+def kept_outputs(case):
+    """A new game with a first-frame mask at the recording's start, not paced, into the role's archives and
+    under a preview (kept_with): Program's archive, the stitched one where the role's program writes it, and
+    Program's channel."""
+    return kept_with(case, "a first-frame mask at the start with outputs on its graph",
+                     case.context.answers["archives"] + ",RENDER")
+
+
+def kept_stitched(case):
+    """That launch into the stitched archive alone: the panorama's copy is the one output, and Program's
+    pictures are counted and dropped."""
+    assert case.name not in NOT_PLAYED.get(case.context.role, {}), (
+        case.name, "not played by this program: " + NOT_PLAYED[case.context.role][case.name])
+    return kept_with(case, "a first-frame mask at the start into the stitched archive alone", "ENCODE_STITCHED_FILE")
+
+
+def kept_program(case):
+    """That launch into Program's archive alone: the output behind the cropper, whose caps are Program's from
+    the graph's start."""
+    return kept_with(case, "a first-frame mask at the start into Program's archive alone", "ENCODE_FILE")
+
+
+def kept_preview(case):
+    """That launch under a preview alone, Program's channel shown."""
+    return kept_with(case, "a first-frame mask at the start under a preview alone", "RENDER")
+
+
+def kept_channels(case):
+    """That launch under a preview alone, with Stitched's channel shown: the channel behind the tracked
+    panorama, which has a batch demux of its own. The caps that come to it are the play tracker's, which
+    keep the cameras' size when the stitcher sizes its canvas: the channel takes the size of its pictures
+    from the stitcher's own caps."""
+    assert case.name not in NOT_PLAYED.get(case.context.role, {}), (
+        case.name, "not played by this program: " + NOT_PLAYED[case.context.role][case.name])
+    return kept_with(case, "a first-frame mask at the start under a preview, Stitched shown", "RENDER",
+                     active="stitched")
+
+
+def kept_camera(case):
+    """That launch under a preview alone, with a camera's channel shown: the channel behind the sources,
+    before the stitcher, whose caps are the camera's own and are said once."""
+    assert case.name not in NOT_PLAYED.get(case.context.role, {}), (
+        case.name, "not played by this program: " + NOT_PLAYED[case.context.role][case.name])
+    return kept_with(case, "a first-frame mask at the start under a preview, a camera shown", "RENDER",
+                     active="source0")
+
+
+def kept_forced(case):
+    """A calibrated game's Program line with `--force-reconfigure` and a rink mask of the first frame, from
+    the recording's start and not paced, into the role's archives and under a preview. The forced line makes
+    the calibration again whatever the game holds: the launcher in passes; the application removes the saved
+    calibration and makes the alignment and the mask in the graph the line asks for, which it keeps and goes
+    on playing in, with the outputs on it. Held: what a new game's launch with those outputs is held to
+    (kept_outputs), the maps made again, and the owner as a forced line leaves it (`forced_owner`)."""
+    case.calibrated()
+    owner, maps = case.owner(), case.maps()
+    what = "a forced line of a calibrated game at the start with outputs on its graph"
+    _, frames, names, drew = outputs(case, what, "--force-reconfigure", "--options=stitching.rink_mask_frame_time=auto",
+                                     start="0", kept=True)
+    if case.context.answers["forced_owner"] == "new":
+        assert case.owner() and case.owner() != owner, (case.name, "the owner was kept", owner)
+    else:
+        assert owner is None and case.owner() is None, (case.name, "an owner", owner, case.owner())
+    assert case.maps() != maps, (case.name, "the maps were not made again")
+    saved = case.saved()
+    assert saved["rink"]["mask_frame"]["selection"] == "auto", (case.name, saved["rink"]["mask_frame"])
+    return dict(frames=frames, archives=names, drawn=drew)
+
+
+def kept_stopped(case):
+    """A new game's Program line with a rink mask of the first frame, from the recording's start and not paced,
+    into the role's archives and under a preview, interrupted at its calibration's first record: the desktop's
+    Stop calibration. The application's kept graph has the line's outputs on it, and none has opened: they
+    open at the graph's first picture, behind its calibration. Held: the status, each program's own for an
+    interrupt inside a calibration that is made in the launch's own graph (`interrupted_own`); what a stopped
+    calibration is held to besides (no failed record, the stop said, no pair and no last record, no claim and
+    no process left); no channel's first picture; no archive's file; and the same line launched again, which
+    finds a game that is still to be calibrated, calibrates it and plays with its outputs as a new game's
+    launch does. Returns, with the second launch's pairs, the status of the stopped one and what it left
+    below its output directory."""
+    what = "a calibration with outputs on its graph, stopped at its first record"
+    line, environment, _ = outputs_line(case, "--options=stitching.rink_mask_frame_time=auto", start="0")
+    run = case.launch(line, [("HSTREAM_CALIBRATION stage=", lambda process: process.send_signal(signal.SIGINT))],
+                      env=environment)
+    text = text_of(run)
+    assert "HSTREAM_CALIBRATION stage=" in text, (case.name, "the launch ended before a record", text[-4000:])
+    case.ended(run, case.context.answers["interrupted_own"], what)
+    assert not re.search(r"^HSTREAM_CALIBRATION stage=\S+ status=failed", text, re.M), (
+        case.name, what, "a failed record", text[-4000:])
+    assert "CANCELLED" in text, (case.name, what, "the stop is not said", text[-4000:])
+    assert "HSTREAM_AMD_FRAME " not in text and "HSTREAM_AMD_COMPLETE " not in text, (
+        case.name, what, "a record of a run")
+    shown_early = re.findall(r"^HSTREAM_PREVIEW channel=(\S+) status=ready ", text, re.M)
+    assert not shown_early, (case.name, what, "a channel said a first picture", shown_early)
+    # What the stopped launch left: the files below its output directory, and the archives among them. The
+    # line is launched again whatever was left, so that one play says both.
+    output = case.root / "output"
+    left = sorted("%s %d" % (path.relative_to(output), path.stat().st_size)
+                  for path in output.rglob("*") if path.is_file()) if output.is_dir() else []
+    archives = sorted("%s %d" % (path.relative_to(case.root), path.stat().st_size) for path in case.archives())
+    maps = [name for name in MAPS if (case.state / name).exists()]
+    again = "the same line after the stop"
+    if archives:
+        second = case.launch(line, env=environment)
+        case.ended_well(second, again)
+        frames = case.played(second, again)
+        raise AssertionError((case.name, what, "an archive was left", archives, left,
+                              "the same line again said", frames, "pairs and wrote",
+                              [str(path.relative_to(case.root)) for path in case.archives()]))
+    assert not maps, (case.name, what, "the stopped launch left maps", maps)
+    _, frames, names, drew = outputs(case, again, "--options=stitching.rink_mask_frame_time=auto", start="0", kept=True)
+    return dict(status=run.code, left=left, frames=frames, archives=names, drawn=drew)
+
+
+def kept_panorama(case):
+    """The stitched panorama alone with its rink mask of the first frame, a new game, from the recording's
+    start and not paced, into the sink that discards: no output stands on the graph. The launcher calibrates
+    in passes and plays. The application keeps the graph that calibrated; its batch demux is handed the
+    stitcher's second caps there (unit 30m), and the sink behind it reads none of them. Held: the calibration,
+    made once, its mask with it; the pairs against the line's limit as each program counts a kept graph's; no
+    track observed; and no archive."""
+    what = "the panorama with its mask into the sink that discards, at the start"
+    line = case.line("--stitching-calibration-only", "--stitching-calibration-with-ice-mask",
+                     "--options=stitching.rink_mask_frame_time=auto", start="0")
+    run = case.launch(line)
+    case.ended_well(run, what)
+    frames = case.played(run, what, tracks=False)
+    case.solved(run, what)
+    against_the_limit(case, what, line, run, frames)
+    assert (case.state / "rink_mask_0.png").exists(), (case.name, "no mask was made")
     assert not case.archives(), (case.name, what, "an archive was written", case.archives())
-    return dict(frames=0, status=answer[0])
+    return dict(frames=frames)
 
 
-def completed_outputs(case):
+def completion_with_outputs(case, what, start=None):
     """A completion a desktop asks for of a calibration that is complete already, with archives and a preview
-    on the line: nothing of the calibration is made again, and the outputs are the launch's own."""
+    on the line, from `start`: nothing of the calibration is made again, and the outputs are the launch's
+    own."""
     case.calibrated()
     owner, maps = case.owner(), case.maps()
     mask = (case.state / "rink_mask_0.png").stat().st_mtime_ns
@@ -1613,12 +1973,46 @@ def completed_outputs(case):
     if owner:
         env["HSTREAM_CALIBRATION_INVALIDATION_ID"] = owner
         extra.append("--clean-expected-invalidation-id=" + owner)
-    what = "a completion of a complete calibration with outputs on its graph"
-    run, frames, names, drew = outputs(case, what, *extra, env=env, calibrated=True)
+    run, frames, names, drew = outputs(case, what, *extra, start=start, env=env, calibrated=True, kept=start == "0")
     last = case.stages(run)
     assert last == case.context.answers["completed"], (case.name, "the stages of a completion", last)
     assert case.maps() == maps, (case.name, "the launch replaced the maps")
     assert (case.state / "rink_mask_0.png").stat().st_mtime_ns == mask, (case.name, "the launch replaced the mask")
+    assert case.owner() == owner, (case.name, "the owner", owner, case.owner())
+    return dict(frames=frames, archives=names, drawn=drew)
+
+
+def completed_outputs(case):
+    """A completion a desktop asks for of a calibration that is complete already, with archives and a preview
+    on the line: nothing of the calibration is made again, and the outputs are the launch's own."""
+    return completion_with_outputs(case, "a completion of a complete calibration with outputs on its graph")
+
+
+def kept_completed(case):
+    """That completion from the recording's start, not paced, its reference the start. The launcher plays. The
+    application completes the calibration in the graph the line asks for, keeps that graph and goes on playing
+    in it, with the outputs on it. Its stitcher starts with the game's saved maps and has its canvas there,
+    so what it hands the outputs is of the size it said: the archives are written and the preview is shown,
+    once each."""
+    return completion_with_outputs(
+        case, "a completion of a complete calibration at the start with outputs on its graph", start="0")
+
+
+def kept_owed(case):
+    """A calibrated game whose line asks for a rink mask of the first frame, from the recording's start and not
+    paced, with archives and a preview on the line. The alignment stands and the mask alone is made: by the
+    launcher in a pass of its own; by the application in the graph the line asks for, which it keeps and goes
+    on playing in, with the outputs on it. Its stitcher starts with the game's saved maps, as for a
+    completion."""
+    case.calibrated()
+    owner, maps = case.owner(), case.maps()
+    what = "a first-frame mask owed on a calibrated game at the start with outputs on its graph"
+    run, frames, names, drew = outputs(case, what, "--options=stitching.rink_mask_frame_time=auto", start="0",
+                                       calibrated=True, kept=True)
+    case.masked(run, what)
+    saved = case.saved()
+    assert saved["rink"]["mask_frame"]["selection"] == "auto", (case.name, saved["rink"]["mask_frame"])
+    assert case.maps() == maps, (case.name, "the launch replaced the maps")
     assert case.owner() == owner, (case.name, "the owner", owner, case.owner())
     return dict(frames=frames, archives=names, drawn=drew)
 
@@ -1628,12 +2022,16 @@ def monitored_line(case, *extra, start=None):
     return with_sinks(case.line(SOUND, "--stitching-calibration-only", *MONITORS, *extra, start=start), "RENDER")
 
 
-def monitored(case, what, *extra, start=None):
+def monitored(case, what, *extra, start=None, kept=False):
     """That line launched: a new game is calibrated and its panorama shown. Returns the pairs and the pictures
-    the monitor drew."""
-    run = case.launch(monitored_line(case, *extra, start=start), env=unseen(case))
+    the monitor drew. `kept` says that the application keeps the graph the launch calibrates in: its pairs are
+    then held against the line's limit as each program counts them."""
+    line = monitored_line(case, *extra, start=start)
+    run = case.launch(line, env=unseen(case))
     case.ended_well(run, what)
     frames = case.played(run, what, tracks=False)
+    if kept:
+        against_the_limit(case, what, line, run, frames)
     drew = shown(case, run, what, "stitched")
     assert not case.archives(), (case.name, what, "an archive was written", case.archives())
     return run, frames, drew
@@ -1651,22 +2049,161 @@ def monitor(case):
 
 def monitor_kept(case):
     """The panorama with its rink mask of the first frame under its monitor, from the recording's start and
-    not paced. The launcher calibrates in passes and shows the panorama. The application would keep the graph
-    that calibrated, with the monitor on it: its start-up refuses the launch before it claims the game, the
-    game listed before and after and the same."""
+    not paced. The launcher calibrates in passes and shows the panorama. The application keeps the graph that
+    calibrated and goes on playing in it, with the monitor on it (unit 30m): the stitcher's second caps, of
+    its canvas's size, are handed on behind the application's batch demux, and the monitor shows the
+    panorama at that size."""
     what = "the panorama with its mask under its monitor, at the start"
     extra = ["--stitching-calibration-with-ice-mask", "--options=stitching.rink_mask_frame_time=auto"]
-    answer = case.context.answers["kept"]
-    if not answer:
-        run, frames, drew = monitored(case, what, *extra, start="0")
-        case.solved(run, what)
-        assert (case.state / "rink_mask_0.png").exists(), (case.name, "no mask was made")
-        return dict(frames=frames, drawn=drew)
-    before = case.listing()
-    run = case.launch(monitored_line(case, *extra, start="0"), env=unseen(case))
-    unplayed(case, run, answer[0], answer[1], before, what)
+    run, frames, drew = monitored(case, what, *extra, start="0", kept=True)
+    case.solved(run, what)
+    assert (case.state / "rink_mask_0.png").exists(), (case.name, "no mask was made")
+    return dict(frames=frames, drawn=drew)
+
+
+def monitor_kept_plain(case):
+    """That launch in the shape the desktop's main window gives the panorama's line of a new game: with no
+    word for the mask, and with the word that switches the render sink on. The alignment is made and no mask;
+    the monitor shows the panorama."""
+    what = "the panorama without a mask under its monitor, at the start"
+    run, frames, drew = monitored(case, what, "--show", start="0", kept=True)
+    case.solved(run, what, mask=False)
+    assert not (case.state / "rink_mask_0.png").exists(), (case.name, "a mask was made")
+    return dict(frames=frames, drawn=drew)
+
+
+def timelines(case, what, run):
+    """A run's pairs by timeline: a seek that is taken begins another, whose records count from nought again.
+    In every timeline a record is a period behind the one before. Returns the timelines, each the times of
+    its pairs, and the period."""
+    stretches = []
+    for sequence, at in re.findall(r"^HSTREAM_AMD_FRAME sequence=(\d+) time-ns=(\d+)", text_of(run), re.M):
+        if int(sequence) == 0:
+            stretches.append([])
+        assert stretches and int(sequence) == len(stretches[-1]), (case.name, what, "the sequences", sequence)
+        stretches[-1].append(int(at))
+    steps = sorted({later - earlier for times in stretches for earlier, later in zip(times, times[1:])})
+    assert steps and steps[0] > 0 and steps[-1] - steps[0] <= 1, (
+        case.name, what, "a period between two records", steps)
+    return stretches, steps[0]
+
+
+def kept_commands(case):
+    """monitor_kept_plain's launch for half a minute of the recording, sent what a desktop sends a run behind
+    its first picture: a seek; a pause of the process, the process stopped in between, and its resume; the
+    keys `p` and `r`; and the stop. The launcher calibrates in passes and plays. The application plays on in
+    the graph that calibrated, which takes a seek from its first picture on. Held: the calibration, made once;
+    every step taken; the seek taken: a second run of pairs, which begins with the first pair at or after the
+    seek's place, and the monitor's first picture said again behind it; the pause and the resume
+    acknowledged, each once, and no pair said in between; the key as each program takes it (`key`): the
+    application's pipeline waits, says no pair while it does, and plays again at `r`; the launcher has no
+    such key, says so and plays on; and the run ended by its `q`, with status 0 and its last record the
+    count of every pair it said."""
+    base, context = commands(), case.context
+    pace, key = context.pace, context.answers["key"]
+    what = "the panorama under its monitor at the start, sent commands behind its first picture"
+    line = ["-t=30" if word.startswith("-t=") else word for word in monitored_line(case, "--show", start="0")]
+    assert line.count("-t=30") == 1, (case.name, "the line names its limit once", line)
+    first = "HSTREAM_PREVIEW channel=stitched status=ready "
+    answered = "HSTREAM_SEEK status=ok generation=1 position_ns="
+    place = 2 * 10**9
+
+    def both(*begins):
+        """A step's time: a line for each of these beginnings, in whichever order they come."""
+        left = list(begins)
+
+        def found(text):
+            match = next((begin for begin in left if text.startswith(begin)), None)
+            if match is not None:
+                left.remove(match)
+            return not left
+        return found
+
+    steps = [(first, None),
+             # A few pairs behind the first picture: the application's kept graph takes a seek once a picture
+             # of it is out, which is its calibration's end.
+             (base.More(3), "@seek %d 1" % place),
+             # The seek's answer and the monitor's first picture of the new place, in whichever order: the
+             # launcher answers a seek before the place's first pair, the application once it has seen it.
+             (both(answered, first), None),
+             (base.More(6), "@process-pause 7"),
+             (base.prepared(7), base.stand_still(pace.still)),
+             (base.After(pace.quiet), "@process-resume 7"),
+             (base.resumed(7), None),
+             (base.More(6), "p")]
+    stopped, resumes = 4, 5
+    if key is None:
+        steps += [(base.After(pace.settle), None), (base.After(pace.key_quiet), "r")]
+        waits = (len(steps) - 2, len(steps) - 1)
+    else:
+        steps += [(key, None)]
+        waits = None
+    steps.append((base.More(6), "q"))
+    sent = base.play(line, case.environment(unseen(case)), steps, context.patience)
+    run = Run(sent.code, [text for _, text in sent.log], sent.left)
+    case.keep(run)
+    case.ended_well(run, what)
+    text = text_of(run)
+    assert len(sent.taken) == len(steps), (case.name, what, "the run stopped answering at step", len(sent.taken),
+                                           text[-3000:])
+    frames = case.played(run, what, tracks=False)
+    case.solved(run, what, mask=False)
+    # The seek: a second run of pairs, from the first pair at or after its place. The launch begins at the
+    # recording's start, so a place is a time of the recording.
+    stretches, period = timelines(case, what, run)
+    assert len(stretches) == 2, (case.name, what, "the run's timelines", len(stretches))
+    assert 0 <= stretches[1][0] - place < period, (
+        case.name, what, "the seek landed on another pair", stretches[1][0], place, period)
+    drew = shown(case, run, what, "stitched", times=2)
+
+    def said_between(since, until):
+        return [text for _, text in sent.log[sent.taken[since][1]:sent.taken[until][1]]
+                if text.startswith("HSTREAM_AMD_FRAME ")]
+
+    # The process's pause: acknowledged, and no pair from there to the resume's request.
+    told = [text for text in run.log if text.startswith("HSTREAM_PROCESS_PAUSE ")]
+    assert told == [base.prepared(7), base.resumed(7)], (case.name, what, "the acknowledgments", told)
+    paused = said_between(stopped, resumes)
+    assert not paused, (case.name, what, "a pair was said while the process was paused", paused[:2])
+    # The key: each program's own.
+    if waits:
+        waited = said_between(*waits)
+        assert not waited, (case.name, what, "a pair was said while the pipeline waited", waited[:2])
+        assert base.REFUSED_COMMAND not in text, (case.name, what, "the key was refused")
     assert not case.archives(), (case.name, what, "an archive was written", case.archives())
-    return dict(frames=0, status=answer[0])
+    assert not (case.state / "rink_mask_0.png").exists(), (case.name, "a mask was made")
+    return dict(frames=frames, sought_ns=stretches[1][0], period_ns=period, drawn=drew)
+
+
+def kept_monitor(case):
+    """The panorama of a calibrated game under its monitor, with a completion a desktop asks for, from the
+    recording's start and not paced. Nothing of the calibration is made. The launcher plays. The application
+    completes in the graph the line asks for, keeps it and goes on playing in it, with the monitor on it: its
+    stitcher starts with the game's saved maps, so the panorama it hands on is of the size it said, and the
+    monitor shows it."""
+    case.calibrated()
+    owner, maps = case.owner(), case.maps()
+    mask = (case.state / "rink_mask_0.png").stat().st_mtime_ns
+    env = dict(HSTREAM_CALIBRATION_PENDING="1")
+    extra = []
+    if owner:
+        env["HSTREAM_CALIBRATION_INVALIDATION_ID"] = owner
+        extra.append("--clean-expected-invalidation-id=" + owner)
+    what = "the panorama under its monitor with a completion asked, at the start"
+    line = monitored_line(case, *extra, start="0")
+    run = case.launch(line, env=unseen(case, env))
+    case.ended_well(run, what)
+    frames = case.played(run, what, tracks=False)
+    against_the_limit(case, what, line, run, frames)
+    drew = shown(case, run, what, "stitched")
+    # No stage of a solve is said; the mask's, where a program says it of a mask it finds, ends complete.
+    last = case.stages(run)
+    assert set(last) <= {MASK} and set(last.values()) <= {"complete"}, (case.name, what, "the stages", last)
+    assert not case.archives(), (case.name, what, "an archive was written", case.archives())
+    assert case.maps() == maps, (case.name, "the launch replaced the maps")
+    assert (case.state / "rink_mask_0.png").stat().st_mtime_ns == mask, (case.name, "the launch replaced the mask")
+    assert case.owner() == owner, (case.name, "the owner", owner, case.owner())
+    return dict(frames=frames, drawn=drew, stages=sorted(last))
 
 
 def replay_refused(case):
