@@ -52,17 +52,19 @@ and standing beside it, and the tool's `scan` starts it (`ScanProgram.cpp`):
   and ends, and the tool ends with the program's status, as it does however the program ends. A terminal's
   Ctrl-C reaches both by itself.
 - A tool that is killed can send nothing on: the system then stops the program, which ends as a scan that
-  is stopped ends, with its work kept.
-- A program that a signal ended, other than a stop before it had said a line, and a file of the program's
-  name that cannot be started fail the command with status 1 and a line that says which.
+  is stopped ends, with what it had scanned kept.
+- A program that a signal ended fails the command with status 1 and a line that names the signal, and so
+  does a file of the program's name that cannot be started. One signal is no failure: a stop that ends the
+  program before it watches for one, which is a scan stopped before it wrote anything, status 130.
 
 Started by itself, `hstream-shifts-scan GAME ...` is the command: the same words, the same lines under the
 tool's name, the same statuses.
 
 On the desktop this page's figures were taken on, the tool names nine shared libraries as needed and the
-system's loader maps 18 objects to start it, in 2 ms; for the program it maps 131, in 21 ms. On the Jetson
-the board's libavcodec starts a thread when it is loaded, and a process that may start no thread ends
-there before its first line: with the scan in a program of its own, the tool starts in such a process too.
+system's loader maps 18 objects to start it, in 2 ms; for the program it maps 131, in 19 to 21 ms. On the
+Jetson the board's libavcodec starts a thread when it is loaded, and a process that may start no thread
+ends there before its first line: with the scan in a program of its own, the tool starts in such a process
+too.
 
 ### Which files
 
@@ -328,7 +330,7 @@ and its 4K Program copy, HEVC, 13.5 GB with 7,718 key pictures.
 
 Publishing is a copy of the evidence into the game, with one sync of the copy: 0.1 s onto the local disk
 above. Onto a network share, the desktop's home on a file server, over NFS, the same 83 MB were published in
-0.6 to 0.7 s, five times in a row, and in 1.5 s the first time, into a game directory that had no private
+0.6 to 0.7 s, four times in a row, after 1.5 s the first time, into a game directory that had no private
 state yet; the copy and its sync alone, by hand, took 0.6 s there. A scan says no line of progress for that
 step.
 
