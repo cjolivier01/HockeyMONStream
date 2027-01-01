@@ -707,9 +707,12 @@ hand.
   not the launch's to play, a calibration that is no source of a view edit,
   a frame plan whose retained pictures the game does not keep and a missing
   tool are refused by name, and so are a view edit on a launch that turns
-  the saved output, one before a scoreboard that would find no corners
-  behind it or whose corners the launch's overlay names, and one of a game
-  whose camera is framed by the rink map.
+  the saved output, one before a scoreboard whose corners the launch's
+  overlay names, or that would find no corners behind it and has nobody to
+  ask, and one of a game whose camera is framed by the rink map. (With
+  somebody to ask, the corners' page behind a view edit is
+  [unit 30n](#unit-30n-the-windows-lines-whole)'s, which also refuses a view
+  framed in the launch's own graph over four real corners.)
 
 - **Unit 30h** ([the desktop's line that
   plays](#unit-30h-the-desktops-line-that-plays)) is built. The desktop's
@@ -766,7 +769,9 @@ hand.
   application keeps there, a prompt and the scoreboard layout's variable
   under an output
   ([unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps) plays
-  that graph's outputs). It is no cut and has no seam.
+  that graph's outputs). [Unit 30n](#unit-30n-the-windows-lines-whole) plays
+  the window's line of a new game whole, its board and its binding among it.
+  It is no cut and has no seam.
 
 - **Unit 30j** ([the recording's length, as far as it
   decides](#unit-30j-the-recordings-length-as-far-as-it-decides)) is built.
@@ -825,6 +830,33 @@ hand.
   `TheCalibrationKeepsItsGraph` (`amd_sides/CalibrationLaunch.*`) says which
   graph that is. The start-up fills its calibrating line by name, and this
   unit's member of the scoreboard's line is one named line there.
+
+- **Unit 30n** ([the window's lines whole](#unit-30n-the-windows-lines-whole))
+  is built. On AMD `hstream-cli-one` plays the desktop's main window's first
+  Play of a new game in one launch: a managed run with the DriveGPT database
+  on, both dialogs answered, the baseline's board with its corners chosen at
+  the selector's page behind the calibration, the scoreboard layout's
+  variable, the calibration's owner and the failure analysis's binding. It
+  is played once as the baseline's window writes it, from the recording's
+  beginning, and from a minute in without an export and with the Program
+  archive, each with Render on and with Render off; an operator's Stop at
+  that run's open page publishes nothing. The start-up
+  (`ApplicationStartup.h`; `amd_sides/WindowCalibration.*`,
+  `amd_sides/CalibrationLaunch.*`) opens what stood between: Keep timeline's
+  word and every control of the scoreboard the operator can move are lines
+  of the window's table, each read before the claim as the configurator's
+  mapping reads it; a launch that only turns the saved output and an
+  exported job's line that calibrates name that table beside the closed
+  one, so the window's Stitching Calibration mode with its Rotation control
+  moved, the scoreboard layout's variable on its launch, and the desktop's
+  own exported job are played. The window's Program mode with the Rotation
+  control moved makes the turned output's mask, and with the baseline's
+  board under a preview or an archive it stays refused for the page behind
+  a turn, which is the fourth part of unit 30d's. The selector's page
+  behind a view framed again is played where the launch has an operator to
+  ask and the view is framed in passes, or in the launch's own graph with
+  no four real corners in its settings; over four real corners there the
+  launch is refused by name. It is no cut and has no seam.
 
 - **Unit 31a** ([recordings](#unit-31a-recordings)) is built. On AMD
   `hstream-cli-one` replays a recording's detections or tracks, plans its
@@ -2073,6 +2105,11 @@ application still had before its cutover found
 [unit 30b](#unit-30b-outputs-on-a-graph-a-calibration-retires)'s refusal of
 an output on a graph the application keeps with no unit to open it.
 
+Row 30n was added on December 31, 2026: a second reading of what the desktop
+sends, word by word against the start-up, found the main window's first Play
+of a new game still refused, by Keep timeline's word, and no launch that held
+that line whole.
+
 Row 30j was added on December 31, 2026, from a reading of what the start-up
 opens before a game is claimed: its question of a calibration's frames read
 every chapter's length, where as many chapters as its place needs decide.
@@ -2188,6 +2225,7 @@ third a rink mask made in passes of its own.
 | 30j. The start-up reads the recording's length as far as it decides | On a line that calibrates a saved game the start-up asked every chapter of both cameras for its length before the claim, to tell whether the reference frame or a timed mask's frame lies inside the recording; it asks as many chapters as the place needs | The same | The count of chapters the start-up reads, held by rows; every refusal in the words it had | 32 |
 | 30k. Eight bits | A launch the configurator resolves to an eight-bit stitch (eight-bit cameras under `auto`; a game saved with the ten-bit box off; the line's own word) is played by the one application, or refused by name before the game is claimed | The same | A stitched playback, Program into the sink that discards, into an archive and under a preview at eight bits, by role; a game whose kept frame is of another precision | 32 |
 | 30m. Outputs on a graph the calibration keeps | An archive, a preview or the stitched monitor on a launch whose own graph calibrates and is kept (not paced, from the recording's beginning, its reference there) plays by the one application | The same | The window's shape of the panorama's line under the monitor; the stitched archive alone; Program's outputs on a kept graph; a seek, a pause of the process and the keys behind the first picture; the kept graph into the sink that discards as before | 32 |
+| 30n. The window's lines whole | Keep timeline's word and every control of the scoreboard the operator can move, on a line that calibrates; the window's first Play of a new game in one launch, as the baseline's window writes it from the recording's beginning, and from a minute in without an export and with the Program archive, with Render on and off, and a Stop at its open page; the window's keys on a launch that only turns the saved output; the desktop's own exported job of a game short of its rink mask and behind a moved Rotation control; the window's Play behind a saved view edit with the baseline's board, and the page behind a view framed in the launch's own graph | The same | The window's lines that calibrate as cases, by role; four cases of the view edit's with the board drawn, by role; the exported job's two cases of the desktop's recipe, by role | 32 |
 | 31a. Recordings | A recording's detections or tracks replayed; the look-ahead camera's plan; a managed run for the telemetry alone | The same | The telemetry, replay and look-ahead cases by role on both Radeons; the managed telemetry test by role | 31d |
 | 31e. Managed runs and recordings under a preview | Under a preview: a managed run into archives; a managed run for the telemetry alone; a recording the launch makes; a recording's replay, and a camera planned over it; a camera framed by the rink map, a detector that passes frames by, the rink map on an archive, and an archive at the launcher's bitrate key | The same | Their cases by role on both Radeons, the four settings' among them; the managed telemetry test's run under a window's sink by the one application | 31d |
 | 31b. The rink map, rink framing, the detector's interval | The rink map on an archive; a camera framed by the rink map; a detector that passes frames by; the launcher's bitrate key | The same | Their cases by role; the archives against the launcher's | 31d |
@@ -34911,9 +34949,12 @@ The closed table has the option's two settings among its keys
 (`stitching.post_stitch_rotate_degrees`,
 `pipeline.hmstitcher.post-stitch-rotate-degrees`), each value
 read as the launcher's resolver reads it, and a launch that only turns is
-refused a setting outside the table in the turn's own name ("turning the
-stitched output: the launch's options or overlay name KEY, ..."). And by the
-turn's own name, each with status 78 and the game as it was:
+refused a setting outside its tables in the turn's own name ("turning the
+stitched output: the launch's options or overlay name KEY, ..."): the
+closed table alone, until
+[unit 30n](#unit-30n-the-windows-lines-whole) gave such a launch the
+window's table beside it. And by the turn's own name, each with status 78
+and the game as it was:
 
 | The launch | Refused as |
 | --- | --- |
@@ -35520,7 +35561,12 @@ launch ends with the mapping's status, and the claim is given back. Where the
 board is drawn or read the launcher's resolvers refuse such a setting first,
 in their own words and before the claim; where it is neither, the launcher
 asks nothing of those settings and plays, and the application ends so. The
-start-up does not write the nine a second time: the difference is listed.
+start-up does not write the nine a second time for such a line: the
+difference is listed. (Of Program's line that calibrates or only turns and
+names a key of the board in its own layer,
+[unit 30n](#unit-30n-the-windows-lines-whole) reads four of the nine
+before the claim, the scale's, the position's and the two flips', written
+a second time.)
 `amd_resolved_document_test` holds the nine sentences, each a status of the
 mapping on a configurator's context whose board is hidden, and
 `amd_playing_sides_test` that the start-up opens such a line. One launch by
@@ -36720,19 +36766,21 @@ which stays refused under an archive or a preview until then, and the
 picture a pause keeps once corners are chosen on the turned output: the
 layout's variable on a launch that turns is kept since the third change,
 whose pause there keeps a description and no picture. The page behind a view
-edit goes with
-it: [unit 30g](#unit-30g-the-view-edit) plays the edit, under outputs too
-since its second part, and refuses a board that would find no corners behind
-it, and the edit's commit retires the game's own corners, the four zeros
-that switch a board off among them. The layout's variable on a launch that
+edit is [unit 30n](#unit-30n-the-windows-lines-whole)'s:
+[unit 30g](#unit-30g-the-view-edit) plays the edit, under outputs too since
+its second part, and refused a board that would find no corners behind it;
+the edit's commit retires the game's own corners, the four zeros that switch
+a board off among them. The layout's variable on a launch that
 frames a view again is kept since that second part, which played a view edit
 with it. The
 window's Play of a new game: the desktop sets the layout's variable for every
 native launch and a new game has no corners, so two refusals of this unit
 stood before it on a line that calibrates first, the variable's and the
 corners' behind a calibration under a preview. Both are lifted; the window's
-whole line of a new game is [unit
-30i](#unit-30i-the-desktops-line-that-calibrates)'s.
+settings on that line are [unit
+30i](#unit-30i-the-desktops-line-that-calibrates)'s, and the whole line of a
+new game is [unit 30n](#unit-30n-the-windows-lines-whole)'s, which
+plays it.
 
 ### Unit 30e: the solves Stitching Experiments asks for
 
@@ -37706,8 +37754,10 @@ application a desktop's Play of Program behind an edit of the view is
 refused before the game is claimed wherever the launch draws or reads a
 scoreboard, which the baseline's settings do, the four zeros in the game's
 own file included: a view framed again retires the corners, and the
-selector's page behind a view edit is a later part of [unit
-30d](#unit-30d-the-scoreboards-selection)'s, with the board under a turn.
+selector's page behind a view edit was a later unit's, with the board under
+a turn ([unit 30n](#unit-30n-the-windows-lines-whole) plays that page; the
+refusal stays for a launch with nobody to ask, and that unit refuses a view
+framed in the launch's own graph over four real corners of the board).
 With the board switched off (`pipeline.hmplaycropper.show-scoreboard=0`, and
 no reading layout in use) that Play is played since the unit's second part
 where the application does not keep the graph it frames in: into the sink
@@ -37740,8 +37790,9 @@ window's whole line of a game it has still to calibrate (the baseline's
 board, its dialogs, a preview, the layout's variable, its own settings) is
 opened by the start-up's reading in parts that were each played apart: the
 prompts in the passes by this unit, the corners' page at the first picture
-by unit 30d, the window's settings by unit 30i. No launch has played them
-together.
+by unit 30d, the window's settings by unit 30i. No launch of this unit
+played them together; [unit 30n](#unit-30n-the-windows-lines-whole)
+plays that line whole.
 
 **For NVIDIA nothing that is compiled changes.** No line of a shared file,
 of a seam's header or of an NVIDIA-only source. The files are of
@@ -37890,7 +37941,12 @@ nothing of NVIDIA's.
   30d plays that behind a new alignment, into the sink that discards (the
   selector's page, the four zeros saved, the run that asks nobody); behind a
   view edit no launch has played it, and the page behind every kind of
-  calibration is a later part of unit 30d's. The start-up tells unit 30d's
+  calibration is a later part of unit 30d's.
+  ([Unit 30n](#unit-30n-the-windows-lines-whole) plays the selector's page
+  behind a view edit; this refusal stays for a launch with nobody to ask,
+  prompts disabled or a detached run, and that unit adds one for a view
+  framed in the launch's own graph over four real corners.) The
+  start-up tells unit 30d's
   reading that a view framed again retires the corners
   (`ScoreboardLine::retires_corners`), so settings a resolver refuses are
   refused in that unit's words of the launch without its corners; the
@@ -37918,7 +37974,7 @@ the graph that frames, the load of the rink map, which ends the launch with
 | Refused, in these words | What the launcher does | Owed by | Its row at unit 32's gate |
 | --- | --- | --- | --- |
 | `framing a saved alignment again on a launch that turns the saved output: ...` | plays it: its calibration leaves a pending view edit to its passes, whose commit drops the saved output, and the mask is made for the launch's rotation | the cutover's list; no unit yet | A view edit played at another rotation than its saved output's leaves the game as the launcher's Play of that line leaves it |
-| `selecting the scoreboard's corners behind a view framed again: ...` | plays it on its shared graph: the calibration retires the corners, and the cropper opens the selector at the first picture behind the passes | a later part of unit 30d's, the corners' page behind a calibration | A view edit of a game whose board is in use comes to the selector's page behind its passes, as the launcher's does |
+| `a scoreboard without corners behind a view framed again, with nobody to ask: ...` (of every such board, as `selecting the scoreboard's corners behind a view framed again: ...`, until [unit 30n](#unit-30n-the-windows-lines-whole), which plays the selector's page behind a view edit) | plays it on its shared graph: the calibration retires the corners, and at the first picture behind the passes the cropper saves the four zeros where prompts are disabled and asks nobody in a detached run (read from the shared cropper, not played: no launch of the launcher behind a view edit with nobody to ask was made) | the cutover's list; no unit yet | A view edit of a game whose board is in use, with prompts disabled or in a detached run, is played as the launcher's is |
 | `a camera framed by the rink map on a launch that frames its alignment again: ...` | frames the view again and then ends at its own load of the map | nobody: final | none: neither program plays it |
 | `drawing a scoreboard at corners of the output a view edit leaves: ...` | plays it: its resolver takes four points of whichever layer as saved corners and binds them to the output the game's file names behind the passes, the new one, and the board is drawn there | nobody: final | A view edit of a launch whose overlay names its scoreboard's corners is refused by the one application, and the launcher draws the board at them on the new output |
 
@@ -38668,7 +38724,9 @@ and 117, at `737241a2f`. No single edit was run at this tree.
 
 **Not done here.** A view edit on a launch that turns the saved output (a
 row of unit 32's gate, above); a scoreboard without corners behind a view
-framed again (a later part of unit 30d's); an archive, a preview or the
+framed again (the selector's page:
+[unit 30n](#unit-30n-the-windows-lines-whole); with nobody to ask it stays
+refused); an archive, a preview or the
 stitched monitor on a graph the application keeps, behind a view edit or
 under a prompt, which stays refused until a launch has played it; a solve at
 another canvas where a choice of the solve is not the layers' own, which no
@@ -39731,8 +39789,12 @@ panorama, a line that plays and one that only turns the saved output too:
 the parsers end such a launch behind the claim, with nothing of the game
 written where it plays unless the configurator finds the game stale. On a
 line that calibrates the refusal is the table's (`calibrating with a
-setting that does not read: ...`); on the others it is `a setting the
-application's parser refuses: ...`. The other four keys of the table whose
+setting that does not read: ...`); on a line that plays it is `a setting
+the application's parser refuses: ...`, and on one that only turns the
+saved output it was that too, until
+[unit 30n](#unit-30n-the-windows-lines-whole) asked such a launch the
+table's readers, in a turn's words (`turning the stitched output with a
+setting that does not read: ...`). The other four keys of the table whose
 value is free text or a path were asked already as the application's own
 reader asks them: the label, the replay's database and run, and the
 database's directory, which is the recording's question's and not this
@@ -39749,10 +39811,13 @@ profile and the calibration's own three), and forty of Program's line alone
 (the camera's and the tracking's nine, the detector's tiling and its other
 backend's compiled file, the rink framing's four, the player analytics'
 switches and drawings, the side's two keys, the replay's four, the play
-tracker's database and the game's name in it). A line that only retains a
+tracker's database and the game's name in it), fifty-four since
+[unit 30n](#unit-30n-the-windows-lines-whole) added the scoreboard's
+fourteen. A line that only retains a
 frame plan's frames ([unit 31f](#unit-31f-the-player-scan)) is none of the
 window's and names the closed table's keys alone; so does a launch that only
-turns the saved output ([unit 30c](#unit-30c-a-turned-output)).
+turns the saved output ([unit 30c](#unit-30c-a-turned-output)), until
+[unit 30n](#unit-30n-the-windows-lines-whole) opens the window's table for it.
 
 **The label.** `--output-label=` is on every line the window writes, also
 with no text, and the parser the start-up reads a line with makes an option
@@ -39876,6 +39941,8 @@ constant is not asked of it, because the sound's switch on a job's line is
 the closed table's, 0 or 1. A row holds the window's settings on a job's line
 of a game without its rink mask to the refusal of the first such key, and the
 same line without the flag, a managed run that calibrates, to going on.
+Since [unit 30n](#unit-30n-the-windows-lines-whole) a job that calibrates and is
+opened names both tables, and that row holds the job to going on.
 
 **What such a launch reads of the recording before the claim.** Two of the
 start-up's questions open a recording's chapters on a line of the window's
@@ -39949,10 +40016,12 @@ line the start-up sees calibrate (`CALIBRATING`, `CALIBRATING_CONTROLS`,
 `CALIBRATING_VARIABLES`): played as on a line that plays; open, with the
 table that holds the key; refused by name, with whose it is to open; or
 never sent to this backend. "Played" is said of what a launch on a device
-has shown: the failure analysis's binding and the desktop's claim of the
-game, which the window gives every launch and no case gives, are called
-open there, with a note that no launch on a device has calibrated with
-them. `amd_window_calibration_list_test`, a portable
+has shown: the desktop's claim of the game, which the window gives every
+launch and no case gives, is called open there, with a note that no launch
+on a device has calibrated under it; so was the failure analysis's
+binding, until the launches of
+[unit 30n](#unit-30n-the-windows-lines-whole)'s whole line calibrated
+with it. `amd_window_calibration_list_test`, a portable
 test, reads the two tables from their headers (`amd_sides/WindowTables.py`)
 and holds the column to them both ways: a key the column calls open is a
 line of the table it names and of no other; a key it calls refused, or never
@@ -39960,7 +40029,9 @@ sent, is a line of neither; every line of the window's table is a key the
 list has; a line of the window's table is of both of the window's lines
 exactly where the builder writes its key on the panorama's line; and every
 key each line the builder makes for a calibration names by its own words is
-a line of a table on that line, the scoreboard's apart. The words the parser
+a line of a table on that line (the scoreboard's were set apart there until
+[unit 30n](#unit-30n-the-windows-lines-whole) made them lines of the
+window's table). The words the parser
 turns into options are `PARSERS_KEYS`, held to the parser's statements: every
 statement of `AmdPipelineOptions.cpp` that adds an option of the parser's
 own is one of three the test knows.
@@ -39991,15 +40062,18 @@ under the windows), on a calibrated game with an owner reserved so, named
 on the line and in the environment, and with a binding of the window's
 form, are opened by the one application as lines that play (each ends where
 it wants its device, and the game keeps the reserved owner), and taken by
-the launcher (`logs/owner-probe-o1-one.txt`, `-o1-launcher.txt`). No launch
-on a device has played a line that plays with the owner, so the entries'
-class is the one a table's line has, opened, and not the one of a line that
-was played. No case's line has it: the builder writes the word and the
-variable where a state gives an owner, which the cases' states do with a
-pending calibration alone. A game whose claim is bound to a reference under
-its owner was not tried. Cases of the window's lines with the owner and the
-failure analysis's binding on every line are a later unit's, which holds
-the window's lines whole by both programs.
+the launcher. No launch of this unit on a device played a line that plays
+with the owner, so the entries' class is the one a table's line has,
+opened, and not the one of a line that was played. No case's line of this
+unit has it: the builder writes the word and the variable where a state
+gives an owner, which this unit's cases' states do with a pending
+calibration alone. A game whose claim is bound to a reference under its
+owner was not tried. [Unit 30n](#unit-30n-the-windows-lines-whole)
+plays one such line on a device, by both programs: the window's Play again
+of a game that a stopped run calibrated (`whole_stop`), under an owner
+reserved anew, named by its word and its variable, with the failure
+analysis's binding. Its cases of the window's whole line give the binding;
+its other cases give none.
 
 **The records.** The window plans a calibration itself before it launches
 its runner: it makes the calibration's owner, invalidates what the game
@@ -40438,13 +40512,16 @@ lines:
   operator switched it off has. So no case of this unit meets the page: the
   page behind a calibration is played by unit 30d's cases, on lines of
   their own, and the window's line of a new game with the baseline's board
-  was played by nothing. A scoreboard's control that the operator moved is
-  a setting on the window's line (the scale, a flip, the position, the
-  display, the layout, the rate, the sides), and those are keys of neither
-  table: on a line that calibrates the start-up refuses the line for the
-  first of them, and no unit opens them there yet. What a case's line still
-  leaves out of the window's is the failure analysis's binding and the
-  desktop's claim of the game.
+  was played by nothing of this unit. A scoreboard's control that the
+  operator moved is a setting on the window's line (the scale, a flip, the
+  position, the display, the layout, the rate, the sides), and those were
+  keys of neither table: on a line that calibrates the start-up refused the
+  line for the first of them.
+  [Unit 30n](#unit-30n-the-windows-lines-whole) makes them lines of
+  the window's table and plays the window's line of a new game with the
+  baseline's board. What a case's line of this unit leaves out of the
+  window's is the failure analysis's binding and the desktop's claim of the
+  game.
 - *A managed run that asks a prompt.* The window's default Play of a new
   game is one: DriveGPT is on, which makes Program's Play a managed run for
   the telemetry, and the baseline has the leveling's and the crop's dialogs
@@ -40508,11 +40585,14 @@ lines:
   application synchronizes in its configurator and leaves no calibration
   state.
 - *A launch that only turns the saved output*
-  ([unit 30c](#unit-30c-a-turned-output)) names the closed table's keys
-  alone, and is asked the two settings the application's parsers refuse and
-  none of the window's other readers: by the configurator's order, a tone in
-  such a game's own settings that does not read ends that launch once the
-  saved mask is dropped. No launch showed it.
+  ([unit 30c](#unit-30c-a-turned-output)) named the closed table's keys
+  alone in this unit, and was asked the two settings the application's
+  parsers refuse and none of the window's other readers: by the
+  configurator's order, a tone in such a game's own settings that does not
+  read ends that launch once the saved mask is dropped. No launch showed
+  it. [Unit 30n](#unit-30n-the-windows-lines-whole) gives such a
+  launch the window's table and asks it the window's readers, in a turn's
+  words.
 - *A launch that frames a saved view again*
   ([unit 30g](#unit-30g-the-view-edit)) is one the start-up sees calibrate,
   so the window's table is asked of it as of any such launch, by rows: the
@@ -42177,6 +42257,876 @@ and are a later unit's to open, each with a play: under an output the
 scoreboard's page behind a calibration, the scoreboard layout's variable, a
 view framed again and a calibration that is asked a prompt; and the
 panorama's scaled window.
+
+### Unit 30n: the window's lines whole
+
+Built. It is not one of the plan's 34 units: its row in [the
+order](#the-order) was added on December 31, 2026, when a second reading of
+what the desktop sends, line by line against the start-up, found that the
+main window's first Play of a new game was still refused: by Keep timeline's
+word, which the window writes on a Program Play that writes no archive of a
+game whose settings keep a timeline, as the baseline's do, and which was a
+key of neither table of a launch that calibrates.
+[Unit 30i](#unit-30i-the-desktops-line-that-calibrates) had opened the
+window's line of a calibration on a game whose scoreboard was switched off,
+key by key; this unit opens the rest of that line and plays it whole. Five
+things, each with a launch by both programs:
+
+1. Keep timeline's word and every control of the scoreboard the operator can
+   move are lines of the window's table, each read before the claim as the
+   application's configurator reads it.
+2. The whole line of a new game, in one launch: a managed run (the DriveGPT
+   database on), both dialogs on, a board whose corners nobody has chosen,
+   the layout's variable, the calibration's owner by its word, its variable
+   and the game's pending state, and the failure analysis' binding. Once as
+   the baseline's window writes it, from the recording's beginning, with
+   its page answered at a person's pace (`whole_begin`); and from a minute
+   in, which is the cases' own start: without an export and with the
+   Program archive, each with Render on and with Render off, and the
+   operator's Stop at that run's open page.
+3. The window's keys on a launch that only turns the saved output, and on a
+   calibrating line the three things unit 30i had opened by rows alone: the
+   compiled detector's path, which sweater is Home's, and the players' boxes
+   drawn.
+4. The desktop's own exported job, whose recipe names the window's settings:
+   of a game short of its rink mask, and behind a moved Rotation control,
+   whose launch turns the saved output where the game holds no record of
+   the saved rotation.
+5. The window's Play behind a saved view edit with the baseline's board: the
+   corners' page behind a view framed again in passes; and, by a typed
+   line, the page behind a view framed in the launch's own graph where the
+   launch resolves no four real corners.
+
+It is no cut and has no seam. Files, all of `src/apps/hstream-cli`: hunks
+of `amd_sides/WindowCalibration.h` and `.cpp` (fourteen lines of the table,
+`ScoreboardSettingsDoNotRead`, the readers in a turn's words, and
+`SynchronizationDoesNotRead`, a turn's reading of the method it resolves)
+and of `amd_sides/CalibrationLaunch.h` and `.cpp` (both tables for a launch
+that only turns and for a job's line; the window's readers asked of a turn;
+the refusal of a board behind a view edit kept for a launch with nobody to
+ask and for a view framed in the launch's own graph over four real
+corners); in `amd_sides/ScoreboardLaunch.h` and `.cpp`, which are
+[unit 30d](#unit-30d-the-scoreboards-selection)'s, one member of the
+scoreboard's use (`handed`) and, where this unit meets that unit's third
+change, two members of the scoreboard's line and the condition of the
+managed run's refusal; in `amd_sides/Startup.cpp` the two statements that
+fill those members, and comments; comments of `amd_sides/WindowLine.h`; in
+`amd_sides/WindowLine.py` the scoreboard's words, the Rotation's word, the
+players' boxes, a changed detector's two words, the failure analysis'
+binding, and the line the window exports as a job with the recipe it saves
+of it; the cases, their stand-ins and their twins
+(`AmdWindowCalibrationCases.py`, `AmdWindowCalibrationStandIn.py`,
+`AmdWindowCalibrationCaseTest.py`; `AmdViewEditCases.py`,
+`AmdViewEditStandIn.py`, `AmdViewEditCaseTest.py`; `AmdJobCases.py`,
+`AmdJobStandIn.py`, `AmdJobCaseTest.py`; the finalizer's stand-in of
+`AmdPromptStandIn.py`, and two optional words of `AmdPromptCases.py`; one
+sentence and one condition of `AmdScoreboardStandIn.py`, and a comment of
+`AmdScoreboardCases.py`); rows of `WindowCalibrationTest.cpp`,
+`CalibrationLaunchTest.cpp`, `ScoreboardLaunchTest.cpp`,
+`PlayingSidesTest.cpp`, `OneApplicationLaunchTest.py`,
+`WindowCalibrationListTest.py` and `WindowLineStatementsTest.py`; and the
+package's build file.
+
+**For NVIDIA nothing that is built changes.** The unit changes no line of a
+shared file, of a seam's header, of a source an NVIDIA build compiles, or of
+the desktop. Its files are the AMD sides' sources and headers, which only
+AMD-only rules take, rows of AMD-only tests, Python scripts, and the
+package's build file, where it changes AMD-only rules (the window's two
+manual rules, the job's two, the table's test) and the sources and tools of
+three portable twins. No input of a compile or a link of an NVIDIA target
+changes, and no deliverable of NVIDIA's was hashed for this unit. Under the
+CUDA build the target kinds exit 0 at `206badcf0` (1,634 rules, of
+which a CUDA build has 1,326 and leaves out 307 as AMD-only
+and one by a constraint of its own), and the ten portable rules that run or
+read a script the unit changes pass there by the build tool, each executed.
+On the Jetson nine of the ten pass by `python3` at the same files, with no
+build and no display; the tenth, the job's twin, needs the exporter, a
+program of a build.
+
+**The launcher keeps its bytes.** The launcher links none of the sides and
+reads none of the unit's files. Under ROCm its two programs and the eight
+objects of their own sources are the same bytes at master `3bc83483b` and
+at `206badcf0`, built in one clone and output root on the RX 9060 XT's
+host. The kinds under ROCm exit 0 at `206badcf0` (1,634 rules, of
+which a ROCm build has 1,273 and leaves out 361 as
+NVIDIA-only).
+
+**What was so.** The window writes the scoreboard's words in Program's mode
+(`HStreamWindow::pipelineArguments`): a word for each control whose value is
+not the saved one (the board's scale, its two flips, its position, the
+display, the reading layout, the rate, and the generated graphic's two sides)
+and Keep timeline's word where the box and the line's archives together are
+not what the game saves: a timeline is kept with a run's archives, so the
+word is `--options=rink.scoreboard.readings.record=false` on a Play of
+Program that writes no archive, or has the box off, of a game whose
+settings keep a timeline, which the baseline's do, and `=true` where the
+box and an archive stand against a saved `false`. On a launch the start-up
+saw calibrate each of those keys was a key of neither table
+(`CalibrationNamesOutsideItsTable`), and the window's line of a new game was
+refused for it before the game was claimed. The line with the Program
+archive named no such word and was opened, by questions that had each been
+played apart: the prompts under a manifest, the corners' page behind a
+calibration, the window's keys; no launch had them together.
+
+**The scoreboard's lines.** Fourteen lines of `kWindowCalibrationSettings`,
+each a playing setting of Program's line:
+`rink.scoreboard.readings.record`, `.readings.per_second`,
+`.readings.layout`, `.display`, `.scoreboard_scale`, `.position`,
+`.flip_horizontal`, `.flip_vertical`, and a side's three
+(`.teams.home.name`, `.color`, `.icon`; the same of `away`). No pass of a
+calibration draws or reads a board. The application applies the canonical
+mapping, the scoreboard's among it, ahead of everything it writes of a
+calibration, a line's other reference included
+(`Configurator::apply_supported_baseline_mappings`, which `PipelineApp.cpp`
+calls before it reconciles a line's reference and the configuration's
+completion calls again); a value there that does not read ends the launch
+with the game claimed and its state as the window published it, so each is
+read before the claim where the launch's own layer names a key of the group
+(`ScoreboardSettingsDoNotRead`): the readings', the display's and the sides'
+by the library's own reader, which is the function the mapping calls
+(`hm::scoreboard::ResolveReadingSettings`: one of four displays, a rate from
+1 to 1000, a layout that resolves, two sides for the generated graphic), and
+the scale, the position and the flips by the mapping's own statements,
+written a second time: the scale by the ranked paths, the later among
+equals, finite and above nought, else the baseline's; the position one of
+three words, each of its paths read where it stands as high as the ones
+before it; a flip a boolean. `kScoreboardPlacementStatements` holds sixteen
+statements of `configurator.cpp` that the second writing follows, each
+standing once, and `amd_window_calibration_test` reads the source for them.
+The AMD launcher's own resolvers of the same settings are asked by [unit
+30d](#unit-30d-the-scoreboards-selection)'s question, ahead of the tables,
+and stay.
+
+**A launch that only turns the saved output** (unit 30c) names the window's
+table beside the closed one: the window's Stitching Calibration mode with
+its Rotation control moved is such a line, and it carries the window's
+label, pace, method, precision, renderer, tone and sound. Until this unit
+such a launch was held to the closed table alone and refused for the label.
+It is asked every playing setting, the memory profile and the renderer as a
+launch that calibrates is, in a turn's words ("turning the stitched output
+with a setting that does not read: ..."), because the configurator drops the
+saved rink mask, the stitched still and the scoreboard's corners of such a
+launch before it reads the second group of its settings. That is a reason
+for the readers. The window's one constant, the sound's switch at 1, is not
+asked of such a launch: the switch stays the closed table's there, 0 or 1 of
+the line's own word, as it was before the window's table was such a
+launch's, and a word that is no switch is refused by that table's reader.
+No launch of this unit played a turn with the switch at 0: the window's
+settings beside the switch at 0 on a turn are open by rows alone
+([unit 30d](#unit-30d-the-scoreboards-selection)'s `layout_turned` plays a
+turn under the stitched monitor with the switch at 0).
+
+The method and the precision its line names are not asked by the window's
+table there: a launch that only turns keeps its calibration, and the two
+are asked by the rule of a line that plays (`WindowLineNotPlayed`), which
+stands behind the tables. One thing of the method is asked here, whichever
+layer holds it: that the method the launch resolves reads
+(`SynchronizationDoesNotRead`: a scalar, one of `audio`, `imu` and `auto`,
+as `hm::stitching::GatherCalibrationPlaylists` reads it). The configurator
+gathers the game's playlists behind the turn's drop, so a game whose own
+file, or the account's settings, holds a word that is none of the three
+would end a launch that only turns there, with the mask, the still and the
+corners gone; such a launch was opened since unit 30c. It is refused before
+the claim in a turn's words, and a row holds it.
+
+*The tone on a turn.* Two readers read a launch's tone ahead of the claim,
+and they are not one rule. The AMD launcher's own resolver of the outputs,
+which every playback's line is asked ahead of the tables (unit 31h's form:
+"settings the AMD launcher ends a launch for (Program tone controls exceed
+their supported range)"), reads the tone's two native keys in one order,
+the stitcher's own over the cropper's own, and holds the numbers as floats.
+The window's reader reads both orders, as doubles, because which of the two
+keys the application reads is the stitch's precision's
+(`WindowCalibration.h`). So a tone the resolver takes can reach the window's
+reader: the line's `video_out.tone.exposure=1.30000001`, which is 1.3 as a
+float; and a game whose file holds the stitcher's own exposure in bounds
+and the cropper's own out of them. The second is a launch that was opened
+on a turn until this unit, and that a ten-bit stitch plays: this unit
+refuses it on a turn, as the same game is refused on a line that calibrates
+since unit 30i. That narrows what a turn was opened for, and it is kept:
+one rule for a turn and for a line that calibrates, a tone out of bounds
+under either native key.
+Rows of the whole start-up hold both launches to the refusal in a turn's
+words, and the same lines without the rotation to going on.
+
+*What stays refused of the window's own lines at a turn.* The window writes
+the rotation's word in Program's mode too
+(`HStreamWindow::pipelineArguments` tests no mode for it). That launch makes
+the turned output's rink mask and is a launch that calibrates; with the
+baseline's board, under the window's preview or an archive, it is refused
+for the selector's page behind a turn ("selecting the scoreboard's corners
+behind a turn of the saved output, with an archive or a preview on the
+launch: ..."), until
+[unit 30d](#unit-30d-the-scoreboards-selection)'s fourth part plays that
+page. The window's Stitching Calibration mode with the Rotation control
+moved, the panorama's line, is played as the window launches it, with the
+scoreboard layout's variable, which a launch that turns keeps since unit
+30d's third change.
+
+**A job's line** that calibrates names both tables too. Unit 31j had opened
+two jobs that calibrate, one whose rink mask is made in passes and Program's
+job that turns, and held each to the closed table alone, so the desktop's
+own exported job was refused for the first of the window's settings its
+recipe names. The one key both tables hold stays as it was: a job's own
+word for the recorded sound is the closed table's, 0 or 1, and the window's
+constant is not asked of a job's line; the same line without the flag is
+held to the constant. Rows hold both, with the window's settings beside the
+switch.
+
+**What the desktop's job is.** The window saves a job's recipe with every
+preset (`HStreamWindow::applySavedControlConfig`): the words of
+`pipelineArguments(true, true)`, a line that stands alone and is exported,
+less the game's and the structural file's, each with its letter, the
+sources' word and the session's memory profile. Such a line has no window,
+no pace, no forced calibration and no owner; it is the panorama's line where
+the stitched archive is its one sink; it names no switch of the job's
+recording, which the exporter writes; and it names no rotation: the
+window writes the rotation's word for a Play alone (`if (!job_export &&
+stitch_rotation.has_value())`), a whole number of degrees
+(`HStreamWindow::stitchRotationOverride` answers an integer), and an
+exported job resolves its rotation from the saved settings. The Save that
+writes a moved Rotation control into a game writes the same whole number
+and takes out of the game what depends on the rotation
+(`hm::stitching::invalidate_rotation_dependent_artifacts`: the stitched
+output's name and its persisted rotation, the mask's frame, the ice's
+contours, and the board's corners left as nobody's), marks the rink mask
+owed, and removes the masks' files and the stitched still
+(`hm::stitching::publish_game_config_without_rink_masks`). A game so saved
+names no stitched output. The configurator's record of the rotation a saved
+output was last dropped for
+(`stitching.generated_field_mask_post_stitch_rotate_degrees`) is not that
+Save's to touch: it stays as it was, and goes with Clean Stitching's keys
+alone. So what the desktop's job behind a moved Rotation control is goes by
+that record (`turned::SeeTurn`). With no record, or the record of another
+rotation, the launch is one the configurator finds stale by the record's
+rule: it turns, of a game short of its rink mask. With the record of the
+saved rotation, which a Play with the Rotation control moved leaves by the
+one application before the Save (`turned_stitched`), the start-up sees no
+turn, and the job is one of a game short of its rink mask and nothing else.
+`desktop_turned` stages the first, a game that holds no record, and says
+so. On the panorama's line the launch that turns plays the turned panorama
+and makes nothing: the game then holds the record and names no output,
+since the panorama's line makes none. On Program's line it makes the turned
+output's mask in passes.
+
+**The corners' page behind a view edit.** [Unit
+30g](#unit-30g-the-view-edit) refused every launch that frames a saved view
+again and would find no corners for a board it draws or reads: the commit
+of a reframe retires the corners the game has saved, in the game's file.
+Behind a new alignment
+[unit 30d](#unit-30d-the-scoreboards-selection) had played the three
+answers of a first picture without corners: the selector's page, the four
+zeros saved with prompts disabled, and a detached run that asks nobody.
+This unit plays the page behind a view edit. What decides is which graph
+the view is framed in, and what that graph's cropper is handed:
+
+- *In passes* (a rink mask of a selected time, the baseline's): the view is
+  framed in a pass of its own, and the graph that plays is configured from
+  the layers read again, behind the commit. Its cropper is handed no
+  corners, whatever the game's file held, and asks at its first picture.
+  Opened, and played.
+- *In the graph the launch asks for* (a rink mask of the first frame, or the
+  panorama's line without one), where the launch resolves no four real
+  corners (a null, nothing, or the four zeros, whichever layer): the cropper
+  of that graph is handed none and asks at its first picture, in the graph
+  the application keeps as in the one it makes again. Opened, and played
+  into the sink that discards by a typed line.
+- *In the graph the launch asks for, over four real corners:* the
+  configurator hands the cropper the corners of the launch's document when
+  that graph is made (`Configurator::apply_scoreboard_perspective`); the
+  two places that would take a stale output's corners out of that document
+  are passed over for a request to frame a view again; a graph made again
+  is built from the same document; and no frame of a view framed again
+  carries corners. So the cropper asks nobody, and the board is drawn and
+  read at corners of the view the launch replaces; where they lie outside
+  the new view the launch ends at its first picture with status 13
+  ("Scoreboard exceeds source or destination dimensions"), its view edit
+  committed. A launch of each, by a kept graph and by a graph made again,
+  showed both. REFUSED BY NAME, before the claim: "selecting the
+  scoreboard's corners behind a view framed again in the launch's own
+  graph: GAME would be framed again in the graph the launch asks for (...),
+  and the cropper of that graph is handed, at the launch, the corners the
+  launch's settings hold for the view it replaces: it would ask nobody, and
+  draw or read the scoreboard at them; frame the view with a rink mask of a
+  selected time, which is made in passes, or from settings that hold no
+  corners" (`ScoreboardUse::handed`: four points that are not all nought,
+  the game's or a layer's). The AMD launcher makes its alignment again for
+  such a launch, in passes, which retires the corners, and asks at one
+  page: that is a row of the differences. The defect is the shared
+  application's, on both backends: it is for the owner to read, and no line
+  of the configurator or the cropper is this unit's.
+
+With nobody to ask, prompts disabled or a detached run, a board without
+corners behind a view edit stays refused by name, in whichever graph ("a
+scoreboard without corners behind a view framed again, with nobody to ask:
+..."); a board read with a layout there is the scoreboard's own question's,
+in the first picture's sentence.
+
+Which games hold four real corners beside a request. The desktop's own Save
+of a changed view takes a game's corners out of its file
+(`HStreamWindow::savePreset`: `invalidate_scoreboard &&
+!retain_crop_evidence`), but where the Save staged a request to frame again
+and the framing has Auto crop on (`retain_crop_evidence`): there they stay
+beside the request until the view is framed. The Play's own staging
+(`HStreamWindow::prepareStitchingCalibrationRun`) and the shared planner
+(`PrepareStitchingCalibrationControlsLocked`,
+`StitchingCalibrationControls.cpp`) have the same exception. The baseline's
+framing has Auto crop off, so a baseline's Save leaves a request with the
+corners nobody's; and a view edit the configurator stages itself, from a
+line's own width, finds the corners the game had. The desktop's Save was
+run for each: on a base whose file held four real corners, the plan `width`
+leaves them null, and the plans with Auto crop on keep the four points
+beside the request.
+
+*The start-up's record of a first picture.* The start-up records whether
+the launch it opens asks for its corners at its first picture
+(`AsksAtTheFirstPicture`: the board in use, its corners nobody's as the
+launch leaves them, a selector that would open), and the sources' side
+hands that to the selection's watch (`SelectionWatch::Begin`), which holds
+the first picture as owed: no seek is taken until the selection is over.
+For a view framed in the launch's own graph over four real corners the
+record said that the launch asks, where its cropper asks nobody: the watch
+would have held a first picture as owed that never comes, and taken no seek
+meanwhile (by reading; no launch was made for it). That launch is refused
+now. Of the launches that stay open, a view framed in passes and a view
+framed in the launch's own graph with no four real corners ask where the
+record says so, and each was played. The same question of an alignment made
+again in the launch's own graph, over a game that holds four real corners,
+is [unit 30d](#unit-30d-the-scoreboards-selection)'s: its header names what
+the configurator retires there (`ScoreboardLaunch.h`, over
+`CornersTheLaunchNames`: the configurator takes the corners out of the
+document it has loaded, and that launch's cropper asks), and that launch is
+open by rows, unplayed.
+
+**The page in a managed run.** Unit 30d's third change, which this unit
+meets on master, refuses the selector's page behind a calibration in a
+managed run: no launch of the one application had played one under a
+manifest. This unit's launches of the window's line are such runs: the
+window's first Play of a new game and its Play behind a saved view edit,
+each under the window's preview, a channel shown or none, alone or beside
+the Program archive, behind a calibration made in passes. So the refusal is
+taken out where the line has the render sink and the calibration is made in
+passes (`ScoreboardLine::preview`, `in_passes`), and stays by name on every
+other managed run, in a sentence that says which it refuses: "...; the
+launch has no preview, and no launch of the one application has played that
+page under a manifest without one" (into archives alone, into the sink that
+discards alone: the window that embeds no preview), and "...; the launch
+calibrates in the graph it asks for, and no launch of the one application
+has played that page under a manifest behind such a calibration" (under a
+preview, a rink mask of the first frame). Rows hold each of the three.
+
+**The list and its builder.** `amd_sides/WindowLine.py` calls the
+scoreboard's words open by the window's table on a line that calibrates,
+and its builder writes them in the window's order around Keep timeline's
+word, with the Rotation control's word behind the precision's, the players'
+boxes' two words where the box was moved, a changed detector selection's two
+(the inference file's name and the path of another backend's compiled
+detector), and the side's two where the game names which sweater is Home's.
+Two of the scoreboard's words name their keys by a pattern (a flip's, a
+side's); the list names the keys each can be, and its test holds the
+window's two flips and the statements of the sides. The builder makes the
+line the window exports as a job and the recipe it saves of it; the
+statements' test holds the nine statements by which that line differs from a
+Play's, the five of the recipe and the three by which the rotation's word
+and the saved rotation are a whole number of degrees to the window's source.
+Its environment takes the failure analysis' binding as an optional last
+word.
+
+**The cases.** `AmdWindowCalibrationCases.py` has eighteen cases, twelve of
+them this unit's, each on a game of its own made of the two cameras' links,
+each launch's words the window's line word for word, with the window's
+variables but for what the paragraph on a case's launch below names,
+stopped by the window's `q` once thirty pairs have come behind the first
+picture:
+
+- `board_moved`: Play of a game still to calibrate, into the sink that
+  discards, with every control of the scoreboard moved. The line names
+  fourteen keys of the board. The calibration is made under its two prompts;
+  Program then asks for the board's corners at the selector's page, behind
+  the record of its restart, and the case answers it over HTTP as the
+  desktop's dialog does.
+- `new_named`: the same Play with the players' boxes drawn, a changed
+  detector selection (the inference file's name and the path of another
+  backend's compiled detector) and a game that names which sweater is
+  Home's.
+- `turned_stitched`: Stitching Calibration mode of a calibrated game with
+  the Rotation control moved by two degrees (the control holds whole
+  degrees), under the embedded windows, with the owner the window reserves
+  for a Play that needs no calibration: a new one in the game's settings,
+  named by its word and its variable; and with the scoreboard layout's
+  variable, whose directory the launch leaves empty.
+- `whole_play`: the window's first Play of a new game with no export, whole,
+  from a minute in. One launch: a managed run for the telemetry alone; both
+  prompts; the baseline's board, whose corners nobody has chosen, its page
+  answered; the embedded windows with Render on; the layout's variable; the
+  owner by its word, its variable and the game's pending state; the failure
+  analysis' binding; Keep timeline's word.
+- `whole_begin`: the same FROM THE RECORDING'S BEGINNING, which is the
+  baseline's Playback start (`--start-time=00:00:00`): the whole line as
+  the baseline's window writes it. The application's page stands open for
+  a minute and a half before its operator answers, which is how long
+  [unit 30d](#unit-30d-the-scoreboards-selection)'s cases leave a page
+  behind a calibration open, and longer than the thirty seconds a launch
+  gives an operation of its own (`runtime.amd.operation_timeout_ms`): no
+  pair comes while it stands, the managed run under the finalizer and the
+  preview's windows wait it out, and the run then plays and publishes. The
+  case
+  holds that the calibration is made in passes there too: the application
+  says no record of a graph it kept or made again.
+- `whole_archive`: `whole_play` with the Program archive on, of a game
+  whose settings hold a reading layout.
+- `whole_off`: `whole_play` with Render off. Whether the window embeds its
+  previews is the platform's to decide and not the Render box's
+  (`HStreamWindow::pipelineArguments`, `embed_render_window`), so the line
+  keeps the render sink and the previews' windows and differs in one word:
+  it names no channel to show (`--ui-preview-active=none`). The window
+  writes its pace's word with Render on alone, so the line is the same
+  whatever the normal-speed box says, which the case holds of the list's
+  builder. No channel says a first picture; the page behind the calibration
+  is announced and answered, and the run plays to the window's stop.
+- `whole_off_archive`: `whole_archive` with Render off: the render sink
+  beside the Program archive, no channel shown.
+- `whole_stop`: the operator's Stop at the open page of `whole_archive`'s
+  run, by an interrupt, which is how the window stops a run that has shown
+  no picture yet (`HStreamWindow::stopPipeline` sends `q` only where the
+  operator chose to publish the partial outputs, the preview is ready or
+  the playing stage has reported progress, and no calibration is pending;
+  otherwise it interrupts); then the window's same Play again, which is its
+  Play of a calibrated game: an owner reserved anew, nothing of a
+  calibration asked, the page again.
+- `view_board`: the window's Play behind a saved view edit of a game with
+  the baseline's board, as the baseline's window writes it: under the
+  embedded windows with the database on, so a managed run for the telemetry
+  alone, with the layout's variable, the binding and Keep timeline's word,
+  and no prompt's variable (the window sets the leveling's and the crop's
+  for a view edit only where its review is asked). The request is one the
+  desktop's own Save staged, as [unit 30g](#unit-30g-the-view-edit)'s are
+  (`HSTREAM_AMD_TEST_STAGED`): the width limit brought down. The line
+  starts at the Playback start that Save wrote into the game, the
+  baseline's, which is the recording's beginning.
+- `view_corners`: `view_board` on a game whose file holds four real corners
+  beside the request, which the case writes there by that key's lines
+  alone: the state a Save under Auto crop leaves, on the baseline's
+  framing. The pass that frames retires them; at the page the game's file
+  holds none, and the corners behind it are the ones chosen there.
+- `view_auto`: the same on the state the desktop's own Save leaves with
+  Auto crop on, nothing written into it. By both programs an Auto crop of
+  that staged request frames a canvas of 447 by 90 (the `width` request's
+  is 1,418 by 464), on which no player is tracked. The page refuses a
+  corner outside the picture it shows, so the operator chooses inside the
+  canvas the game's maps record; the play tracker's database, which holds
+  Program's camera from the first frame with players, is held to the run's
+  own count: its frames, and no row of the camera. Nothing is claimed of
+  whether that canvas is what an operator wants.
+
+`AmdViewEditCases.py` gains four, by typed lines: the base's line of
+[unit 30g](#unit-30g-the-view-edit)'s cases with another canvas width and
+THE BOARD DRAWN, which every other line of those cases switches off. Each
+page is left open for as long as those cases hold an answer, which is
+longer than a launch gives any wait of its own, and no pair comes ahead of
+its answer: the launch's one committed record stands behind the page and
+ahead of the first pair.
+
+- `view_own_page`, `view_own_zeros`: a rink mask of the first frame, so
+  the view is framed in the graph the launch asks for, on a game whose
+  file holds no corners, and the four zeros; each from the recording's
+  beginning, where the application keeps that graph, and from the cases'
+  start, where it makes the graph again. One page each, by both programs.
+- `view_own_corners`: the same over four real corners, each program's own
+  answer: the application refuses before the claim, the launcher solves in
+  passes and asks at one page.
+- `view_page_outputs`: a rink mask of a selected time, so the view is
+  framed in passes; the page into the sink that discards, into the role's
+  archives alone and under a preview, each a launch with no manifest on a
+  game of its own. An archive then holds a picture for each pair, and the
+  preview's channel says its first picture behind the page's answer.
+
+`AmdJobCases.py` gains two, both with the recipe the window saves
+(`recipe` of the list, with one word of the case's own, the job's limit
+behind its start, since a desktop's job plays its whole game):
+`desktop_mask_passes`, the window's job into the 4K copy of a game short of
+its rink mask, and `desktop_turned`, the window's job in Stitching
+Calibration mode with the stitched archive on, of a game as the window's
+Save leaves it once the Rotation control is moved (`rotation_saved`: the
+rotation in its settings, what depends on it taken out, the rink mask owed,
+its files and the stitched still gone), with no record of a rotation, so
+its launch turns. Each is exported by the real `hstream-job`, which takes
+the recipe's own sinks, and played as the job and as its control under
+`hstream-finalize`.
+
+*What a case's launch leaves out of the window's, and what it has that the
+window's has not.* The desktop's claim of the game, since no case is a
+desktop. The failure analysis' binding, which the window makes for every
+launch: a case gives one only where it plays the window's line whole (the
+`whole_` cases, the Play again of `whole_stop` among them) or the window's
+Play behind a saved view edit; the other nine cases give none. And every
+launch of a case is given an output root of the case's own
+(`HM_OUTPUT_WORK_DIR`), which the window gives a managed run alone. Every
+launch is given the scoreboard layout's variable at a directory of the
+case's own, which it has to leave empty, the launch that turns among them.
+The cases of the whole line but `whole_begin` start a minute into the
+recording, the cases' own start, where the baseline's window starts at the
+beginning; `whole_begin` and the Plays behind a view edit start there.
+
+*A managed run of a case stands under the finalizer, and a desktop's does
+not.* The window makes its run itself: it creates the run and its manifest
+below its output root (`hm::publication::CreateRun`, `BeginRun`), gives its
+runner the output root, the run's number, the manifest and a runtime cache
+(`HM_OUTPUT_WORK_DIR`, `HSTREAM_ARCHIVE_RUN_ID`, `HSTREAM_JOB_MANIFEST`,
+`HSTREAM_RUNTIME_CACHE_DIR`), supervises the runner under its process
+guard, and publishes in its own process when the runner has ended well. A
+case's finalizer does each of those in the window's place with the same
+library (`hm::publication::RunJob`). So the program is given what the
+window gives it, by another supervisor, and four things differ for the
+program: its parent is the finalizer and not the window's guard (the
+window's variable of its own process names that parent either way, and
+either program refuses a launch whose parent is another process); it is
+started in a process group of its own with its output in the run's log,
+where the window reads its runner's output itself; the output root's
+variable is not the finalizer's to give and is the case's, which names the
+directory the finalizer's `--work-root` names; and an interrupt reaches it
+through the finalizer, which hands the signal to the program's group, where
+the window signals its guard. Behind the program one thing differs: a run
+whose program did not end well, or that the finalizer was interrupted in,
+is marked failed in the run's own manifest and its working directory
+stands. The window decides that itself: it publishes a run it stopped only
+where its operator chose the partial outputs at the Stop, the runner ended
+with status 0 and the run's manifest says the pipeline completed
+(`HStreamWindow::stopPipeline`, `hm::publication::PipelineCompleted`), and
+of any other run that did not complete it publishes nothing and keeps the
+working files and the manifest (`HStreamWindow::finishPipelinePublication`).
+A case holds what the finalizer leaves; the window's own end of a stopped
+run is no case's.
+
+**Which graph each launch is.** None of the window's launches of this unit
+calibrates in a graph the application keeps
+([unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps)). The whole
+line's rink mask is of a selected time, the baseline's, so its calibration
+is made in passes of their own, which discard, whatever the start and the
+pace, and the graph the line asks for is a calibrated game's playback:
+`whole_begin` plays the line from the recording's beginning, not paced,
+under the manifest, the layout's variable and both prompts' variables, and
+a row opens it there without an export and with the Program archive.
+`view_board` is the same kind, and its case plays from the recording's
+beginning: the view is framed again in a pass of its own, the mask made in
+the next, and Program's graph is made behind them; a row opens that line
+too. `turned_stitched` calibrates nothing: its launch has one graph, the
+panorama's playback under the stitched monitor, and says no stage of a
+calibration. The typed lines of `view_own_page` and `view_own_zeros` are
+the unit's launches in the graph the line asks for: kept from the
+recording's beginning, made again from a later start, into the sink that
+discards.
+
+**The timeline.** The application writes a timeline for a run that has
+readings and for no other
+(`PipelineApplication::write_scoreboard_timeline`: `if (!scoreboard_timeline_
+|| !scoreboard_timeline_->readings()) return absl::OkStatus();`), and a
+board is read where a reading layout is in use. The baseline's layout is
+the rink's own (`rink.scoreboard.readings.layout: "@rink"`), and a game
+whose settings hold no catalog has none, so the pure baseline's Play reads
+no board and publishes no timeline with an export or without: that is by
+the statement, and no launch was made for it. `whole_play` is the pure
+baseline without an export, whose line names Keep timeline's word `false`,
+and owes no timeline. `whole_archive` stages a reading layout in the game's
+settings, a bundled one by its name and no word on the line, as an
+account's default gives one: its run has readings, and the application
+publishes them with the archive, under the archive's number.
+
+**On a device.** Every launch on the Radeon 780M, in a container whose
+devices are the Radeon's alone, with no display, private homes, a model
+cache and a kernel cache of MIOpen's of the unit's own. No launch has a
+`MIOpen Error` line, and none left a claim of its game or a process behind
+it. Each case passes once by each program in its role. The plays were made
+as the unit was written, each from a clone whose programs' sources and
+cases' scripts are the named commit's, with nothing changed in it:
+
+| Plays | The programs' sources and the cases' scripts are those of |
+| --- | --- |
+| `whole_play`, `whole_archive`, `view_board`, `turned_stitched` without the layout's variable, `board_moved`, `new_named`, `new_discard`; `desktop_mask_passes` | `1348cecdf` |
+| `whole_stop`; `desktop_turned` | `feaa99145`: the programs' sources are `1348cecdf`'s, and the two commits differ in what two cases hold a launch to, their twins, documents and one comment of the build file |
+| `whole_off`, `whole_off_archive` | `b799bc8a7`: of the programs' sources the start-up alone differs from `1348cecdf`, by the sound's switch on a launch that only turns |
+| `view_board` on a request staged from a base with corners; `view_corners` | `88a18d4c4`: the start-up refuses a view framed in the launch's own graph over four real corners |
+| `view_own_page`, `view_own_zeros`, `view_own_corners` | `6b951c752`: the same programs' sources |
+| `turned_stitched` with the layout's variable; `whole_begin`; `view_page_outputs` | `3a330182b`: master `3bc83483b` merged, the managed run's refusal kept outside the window's launches, a turn's resolved method read |
+| `view_auto` | `206badcf0`, the checked code |
+
+*The window's cases*, each started from the built programs with the
+commit's own scripts. By the one application:
+
+| Case | What the launch did | Seconds |
+| --- | --- | --- |
+| `whole_play` | Both prompts at 16 s; the rink mask 23 to 35 s; calibrated; the restart acknowledged; the corners' proposal, 13 s on the CPU; the page, answered; the first pair behind it; 37 pairs under the Program channel; the database published alone, one run with a sample for each pair; 3 scopes and 3 contexts under the binding | 69.2 |
+| `whole_begin` | From 00:00:00: the leveling's prompt at 35 s; calibrated at 71 s, in passes (no record of a graph kept or made again); the restart at 78 s; the page at 97 s, left open 90.1 s; the committed record, then the first pair, 15.6 ms into the recording, and the channel's first picture; 40 pairs; the database published alone, 40 frames; 3 scopes and 3 contexts | 197.0 |
+| `whole_archive` | The same as `whole_play` with the archive: 37 pairs; published the Program archive with 37 pictures (HEVC Main 10, 3840x2160, with the cameras' sound), the database and the timeline, under one number | 72.1 |
+| `whole_off` | Render off, no channel shown: both prompts, the page answered, 35 pairs, no channel's first picture; the database published alone; 3 scopes and 3 contexts | 71.1 |
+| `whole_off_archive` | The same with the archive: 35 pairs; the archive with 35 pictures, the database and a timeline of three lines published under one number | 71.7 |
+| `whole_stop` | The interrupt at the open page, 63.0 s in: the page closed with nothing saved, the seven pairs under way played, `App run successful`; the run ended with 130, its manifest failed, the game's record admitted, the working directory there, no claim. The Play again: nothing of a calibration, the page at 27.3 s, 37 pairs, the archive, the database and a timeline of three lines published | 103.3 |
+| `view_board` | The canvas's and the projection's stages 3.3 to 7.4 s; the mask 7.9 to 14.2 s; the restart; the page at 32.3 s, answered, on an output 1,418 wide; the first pair 15.6 ms into the recording; 39 pairs; the database published alone; 3 scopes and 3 contexts | 39.7 |
+| `view_board`, the request staged from a base with four real corners | The Save left the corners null; the same stages, the page answered, 38 pairs, the database published alone | 38.6 |
+| `view_corners` | Four real corners beside the request: framed in a pass, the mask in the next; at the page the game's file holds no corners; 38 pairs; the corners chosen at the page saved | 36.2 |
+| `view_auto` | The request staged under Auto crop: the canvas's, the projection's and the mask's stages; the view framed to 447 by 90; at the page the game's file holds no corners, and the operator chooses inside that canvas; 39 pairs; the database published alone, with 39 frames, no detection, no track and no row of Program's camera; 3 scopes and 3 contexts | 46.6 |
+| `turned_stitched`, without the layout's variable | The calibration it begins from, 35 pairs; then the turn by two degrees: no stage, no prompt, the stitched channel's first picture (6,522 by 2,040), 37 pairs in 11.1 s; the mask, the still and the corners gone | 64.7 |
+| `turned_stitched`, with the layout's variable | The calibration, 36 pairs; the turn: no stage, no prompt, 37 pairs; the mask, the still and the corners gone; the variable's directory left empty | 86.2 |
+| `board_moved` | Both prompts; the page behind the restart, answered; 36 pairs; fourteen keys of the board on the line | 66.7 |
+| `new_named` | Both prompts; 36 pairs | 51.9 |
+| `new_discard` | Both prompts; 35 pairs | 52.2 |
+
+By the launcher:
+
+| Case | What the launch did | Seconds |
+| --- | --- | --- |
+| `whole_play` | Both prompts; the calibration in its passes; the restart; the page, answered; 37 pairs under the Program channel; the database published alone (three configuration events where the application's has four); no record under the binding | 64.2 |
+| `whole_begin` | From 00:00:00: both prompts; the page, answered as it opened; 37 pairs; the database published alone | 64.1 |
+| `whole_archive` | 36 pairs; published the archive with 36 pictures and the database; said that it keeps no scoreboard timeline, and published none | 69.3 |
+| `whole_off` | No channel shown: both prompts, the page answered, 35 pairs; the database published alone | 72.0 |
+| `whole_off_archive` | 35 pairs; the archive with 35 pictures and the database published; no timeline | 69.6 |
+| `whole_stop` | The interrupt at the open page, 59.6 s in: the page closed with nothing saved, the five pairs under way played, the launch ended in order; the run ended with 130, its manifest failed, the game's record admitted, the working directory there, no claim. The Play again: the page at 25.2 s, 38 pairs, the archive (38 pictures) and the database published | 98.9 |
+| `view_board` | The canvas's, the projection's and the mask's stages; the restart; the page, answered; 37 pairs; the database published alone | 35.6 |
+| `view_board`, the request staged from a base with four real corners | The same, 37 pairs | 37.4 |
+| `view_corners` | At the page the game's file holds no corners; 37 pairs; the chosen corners saved | 35.9 |
+| `view_auto` | The same stages and the same canvas; the page answered inside it; 37 pairs; the database published alone, with no detection, no track and no row of the camera | 48.5 |
+| `turned_stitched`, without the layout's variable | The calibration it begins from, 31 pairs; then the turn: no stage, no prompt, 36 pairs under the stitched channel; the mask, the still and the corners kept | 63.4 |
+| `turned_stitched`, with the layout's variable | The calibration, 31 pairs; the turn, 36 pairs; the three kept; the variable's directory left empty | 63.9 |
+| `board_moved` | Both prompts; the page behind the restart, answered; 35 pairs | 67.1 |
+| `new_named` | Refused in half a second, status 1, for the players' boxes; no stage, no prompt, the game's settings as they were | 0.5 |
+| `new_discard` | Both prompts; 31 pairs | 52.9 |
+
+*The view edit's four cases*, each game calibrated in the case by the
+launcher, each page left open 35 s:
+
+| Case | By the one application | By the launcher |
+| --- | --- | --- |
+| `view_own_page` | From the beginning: the view framed in the graph the line asks for, which is kept (`detail=kept`): 22 pairs against a limit of 15; one page, no pair ahead of its answer; 64.7 s. From the cases' start: the graph made again (`detail=rebuild`), 15 pairs, one page; 64.9 s | The alignment made again in passes, one page, 15 pairs, each way; 66.0 s and 66.5 s |
+| `view_own_zeros` | The same over the four zeros: 22 and 15 pairs, one page each, the file's corners none at the page; 63.5 s and 65.8 s | The same; 65.1 s and 67.2 s |
+| `view_own_corners` | Refused before the claim, status 78, each way, in 0.3 s, the game and its four corners as they were | Solves in passes, which retires the corners; one page, 15 pairs, each way; 65.1 s and 67.7 s |
+| `view_page_outputs` | The view framed in a pass of its own, the mask made in the next, 15 pairs each: into the sink that discards, 68.9 s; into the Program archive and the stitched archive alone, a picture for each pair in both, 71.6 s; under a preview, whose channel says its first picture behind the page's answer and draws 17 pictures, 69.2 s. One page each, left open 35 s, no pair ahead of its answer | The alignment made again in passes, 15 pairs each: into the sink that discards, 67.6 s; into the Program archive alone, 15 pictures, 69.7 s; under a preview, 68.5 s. One page each, left open 35 s, no pair ahead of its answer |
+
+*The job's cases* were each started by the build tool as their committed
+rule (`amd_job_one_test`, `amd_job_lifecycle_test`), one case a run, the
+test inside the Radeon's container; the saved state the cases copy their
+games from is listed with every file's hash before and after each run, 26
+files, and none differs.
+
+| Case | By the one application | By the launcher |
+| --- | --- | --- |
+| `desktop_mask_passes` | The control, by the launcher, and the job: each says the mask's stage once and no solver's, and leaves the calibration complete under its owner; 60 pictures each; the job's archive is the launcher's control's, and the two masks are one file, to the byte; 87 s | The flag refused ("Unknown option --encode-job"); the control makes the mask and publishes; 60 pictures; 47 s |
+| `desktop_turned` | The job plays the turned panorama into its archive, 8,192 by 2,160, 60 pictures, says no stage, and leaves the game with the record of the rotation and no mask, no still and no corners; 21 s | The flag refused; the control refused ("Stitched calibration playback supports the RENDER and FAKE sinks"); 3 s |
+
+*The staged requests.* `view_board`'s request was staged on this host from
+the unit's own build: the view edit's cases' base, a game the launcher
+calibrated (80 s on the Radeon), then the desktop's own Save of the plan
+`width` on a copy of it, offscreen and with no GPU in reach (4 s: the Save
+reports a reframe, the calibration pending from the canvas's stage under a
+new owner, the width limit 1,536). The Save was run again on a copy of that
+base whose file had been given four real corners, for three plans: `width`,
+whose Save leaves the corners null, and two with Auto crop on, whose Saves
+keep the four points beside the request; `view_auto` plays one of those.
+
+*The recipe against a desktop's own.* That Save writes the job's recipe
+into the staged game, as every Save does. The staging's desktop runs under
+the account's own home, which it can only read, and so under that account's
+Defaults overlay (`$HOME/.config/hstream-ui/defaults.yaml`, whatever the
+session's configuration directory is). For the state the recipe is of, with
+that overlay as its user layer, the list's builder makes the same 45 words
+in the same order; without the overlay one value differs, a camera control
+the overlay sets.
+
+**What each program answers.** Each is a difference for
+[unit 32](#unit-32-cutover)'s gate, or a sameness the gate can rely on.
+
+- *The players' boxes drawn on the window's line of a game it has still to
+  calibrate.* The application calibrates and plays. The launcher's own
+  Program runner draws no players' boxes: it refuses the launch before it
+  calibrates, with status 1 ("AMD Program does not yet support diagnostic
+  drawing: pipeline.hmplaycropper.plot-player-tracking"), and the game is as
+  it was. On its shared graph, which a run that records or a rotated output
+  takes, the launcher draws them.
+- *Stitching Calibration mode with the Rotation control moved.* Both play
+  the turned panorama under the stitched channel and calibrate nothing. The
+  launcher leaves the game its rink mask, its stitched still and its
+  scoreboard's corners; the application's configurator drops the three once
+  the game is claimed, as on NVIDIA. It is
+  [unit 30c](#unit-30c-a-turned-output)'s listed difference, on the window's
+  line.
+- *A view framed again in the launch's own graph, over four real corners
+  of the board.* The application refuses the launch before the claim, by
+  name. The launcher makes its alignment again in passes, which retires the
+  corners, and asks at one page.
+- *The readings' timeline.* A managed run that reads a board and writes an
+  archive publishes the readings' timeline by the application, under the
+  archive's number; the launcher keeps none. It is
+  [unit 26](#unit-26-sinks-and-audio)'s row of the gate, on the window's
+  line.
+- *The failure analysis' binding.* The application says a scope and a
+  context under the binding for each graph it configures, three of each on
+  the whole line (two passes and the graph that plays) and one of each on a
+  Play of a calibrated game; the launcher reads no such variable and says
+  none.
+- *The play tracker's configuration events.* The application's database
+  holds one `property` event more than the launcher's, as on every recorded
+  line ([unit 30i](#unit-30i-the-desktops-line-that-calibrates)).
+- *An interrupt at the open page of a managed run: the same by both.* The
+  page closes with nothing saved, the pairs that were under way are played
+  with no board (seven by the application, five by the launcher), the
+  channel shows its first picture, and the program ends in order. The
+  finalizer, which was interrupted, ends with 130 and publishes nothing: the
+  run's own manifest says failed, the game's record of the run stays as the
+  admission wrote it, the working directory is still there (the case holds
+  that it exists, not what it holds), and the game is not claimed. The same
+  Play launched again publishes under the first number.
+- *An Auto crop of the staged request: the same by both.* Both frame a
+  canvas of 447 by 90, on which neither tracks a player.
+- *The desktop's own job.* The launcher's parser has no word for the job's
+  flag and refuses the job; it plays the control of a game short of its
+  rink mask and refuses the control of the stitched-only job, an archive on
+  the panorama's line, as before this unit
+  ([unit 31g](#unit-31g-the-exported-job)).
+
+**The tests.** Without a device. On the RX 9060 XT's host, at
+`206badcf0`, built under ROCm and then each started as the build tool
+starts it, in a container with no GPU in reach, the tests the unit's rows
+are in: `amd_playing_sides_test`
+(8,560 checks: a turn and a job's line with the window's settings;
+a turn's questions of the layers under its line, the tone that reaches the
+window's reader, the method that does not read and the renderer among
+them; the whole line from the recording's beginning under the manifest, the
+layout's variable and both prompts' variables; the window's Play behind a
+saved view edit before a board; the page behind a view framed in passes on
+each set of sinks, with a manifest and without; a view framed in the
+launch's own graph over four real corners; each refusal that stays),
+`amd_calibration_launch_test` (5,386: both tables' question of
+a turn and of a job, the sound's switch on each, the board behind a view
+edit with somebody to ask and with nobody), `amd_window_calibration_test`
+(1,066: the fourteen lines, the scoreboard's reader with each value
+that does not read, two keys of the scale and of the position in one
+layer, a lower layer's key of the board on a line that names none, the
+sixteen statements in `configurator.cpp`, each reader in a turn's words,
+the renderer's and the parsers' two among them, and a turn's reading of
+the method), `amd_scoreboard_launch_test` (326: the managed
+run's refusal, which its two members open together and neither alone, and
+the launch's corners as the cropper is handed them),
+`one_application_launch_test` (966 launches of the two built
+programs), `amd_job_launch_test` (220) and `amd_window_line_test`
+(147). The package's whole device-free set under ROCm,
+every test rule that is not manual, was run once at `206badcf0` by the
+build tool, inside a container that reaches no GPU, on an x86-64 host that
+has no Radeon and another build of the ROCm SDK than the cards' hosts have:
+of 177 test rules a ROCm build has 131, which pass, and leaves out the 46
+that are NVIDIA-only.
+The portable ones, by the build tool under the CUDA build at `206badcf0`
+and by `python3` on the Jetson, each with its rule's arguments:
+`amd_window_calibration_case_test` (222 plays of the cases
+against the stand-in, with one fault and without),
+`amd_job_case_test` (309 plays, with the exporter the build
+makes; not on the Jetson), `amd_prompt_case_test` (173),
+`amd_view_edit_case_test` (252), `amd_scoreboard_case_test`
+(345), `amd_window_line_case_test` (143),
+`amd_window_line_statements_test` (1,126 checks: the
+scoreboard's words, the rotation's whole degrees, the job's line and the
+recipe among them), `amd_window_calibration_list_test` (928),
+`amd_window_calibration_record_test` (4 records, 8,250 checks) and
+`amd_launch_sessions_test`.
+
+**What no check holds.**
+
+- *The second writing of the scoreboard's placement.*
+  `ScoreboardSettingsDoNotRead` writes the mapping's statements for the
+  scale, the position and the flips a second time.
+  `kScoreboardPlacementStatements` holds sixteen statements of
+  `configurator.cpp` to standing once; a setting the mapping gains, or a
+  statement whose meaning changes with its text kept, is carried to the
+  function in the same change. The readings', the display's and the sides'
+  are asked of the library's own reader, which is no second text.
+- *That a desktop's recipe names no rotation.* The job's case asserts it
+  of the recipe the list's builder makes, which is the case's own line:
+  no stand-in's fault can break it, and the statements' test holds the
+  window's statement that writes the rotation's word for a Play alone.
+- *The window's own supervision of a managed run.* The cases' managed runs
+  stand under the finalizer. What the window does with a run it stopped
+  (its question at the Stop, what it publishes and what it keeps) is the
+  desktop's, and no case starts a desktop. The finalizer's stand-in, which
+  the twins play, is held to the finalizer by the cases on a device alone.
+- *A board with nobody's corners as a desktop records it.* The kept records
+  of the window's launches are of a desktop whose operator had switched the
+  scoreboard off. A case of the baseline's board takes those switches out of
+  a record's settings again; no record is of a desktop with the board in
+  use.
+- *What the readings say.* `whole_archive` reads a board with a bundled
+  layout at corners the case chose, on a recording that has no such board
+  there. Its timeline is held to being published under the archive's number
+  with lines that read, not to what a line says.
+- *The staged requests.* `view_board`, `view_corners` and `view_auto` play
+  requests the desktop's own Save staged, and the rules that play them
+  inherit the directory's variable. The desktop's test binary that stages
+  one is no data of a rule of this package, and a run without the variable
+  fails those cases by name. The staging's desktop runs under the account's
+  own home and so under its Defaults overlay: what the Save writes into the
+  staged game can carry that account's defaults. The case takes the game's
+  saved Playback start and the calibration's two numbers from the staged
+  game itself.
+- *A desktop's job whole.* The recipe of a desktop's job names no limit: it
+  plays its whole game. The cases add one word, the limit behind the start.
+
+**Not played, and why.**
+
+- *A scoreboard in use on a launch that turns the saved output: its page
+  under an output.* It is
+  [unit 30d](#unit-30d-the-scoreboards-selection)'s fourth part's.
+  `turned_stitched` is the panorama's line, which has no cropper and asks
+  for no corners. The window's Program mode with the Rotation control
+  moved, its board in use, is refused for that page under a preview or an
+  archive.
+- *Stitching Calibration mode of a new game from the recording's
+  beginning.* Not paced and with its reference there the application keeps
+  the graph it calibrates in, and refuses the window's line of that mode for
+  the layout's variable and for a prompt under an output
+  ([unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps)). The
+  window's case of that mode starts behind the beginning.
+- *The whole line of a window that embeds no preview.* Every launch of the
+  whole line is of a window that embeds its previews, which the platform
+  decides (`HStreamWindow::pipelineArguments`, `embed_render_window`): such
+  a line has the render sink with Render on and with Render off. A window
+  that embeds none writes, with Render off, the Program archive alone or,
+  with no export, the sink that discards alone, under a manifest. Neither
+  is played: each is refused by name, by the managed run's refusal of a
+  page under a manifest with no preview, and rows hold both.
+- *A managed run that calibrates in the graph its line asks for, before a
+  board that asks.* Under a preview, with a rink mask of the first frame,
+  in a managed run: refused by name, in the sentence of a launch that
+  calibrates in the graph it asks for. No launch has played a page under a
+  manifest behind such a calibration.
+- *The page behind a view framed again in passes, beside the Program
+  archive.* Behind a view framed in passes the page is played into the sink
+  that discards, into archives alone and under a preview alone, each with
+  no manifest (`view_page_outputs`), and under a preview in a managed run
+  for the telemetry alone (`view_board`). Under a preview beside the Program
+  archive, with a manifest and without, it is opened by rows alone. Under
+  a manifest into archives alone, and into the sink that discards alone,
+  it is the managed run's refusal.
+- *The window's settings beside the sound switched off on a turn.* Open by
+  rows alone.
+- *The whole line with another export than the Program archive.* The 4K
+  copy, the mobile copy and the stitched archive are each played behind a
+  calibration by the units that opened them; the one launch that holds the
+  whole line has the Program archive or none.
+- *The window's Play behind a saved view edit with an export, and under the
+  request's review.* `view_board` is the baseline's line: a run for the
+  telemetry alone under the embedded windows, no review. A view edit into
+  archives and under its review are
+  [unit 30g](#unit-30g-the-view-edit)'s, with the board switched off.
+- *A stitched-only job saved from Program's mode with the board's scale, a
+  flip or its position moved.* The window writes those three by its mode
+  and the board's other words by its line, so a job into the stitched
+  archive alone, saved from Program's mode in the Save that moves one of the
+  three, names that key on the panorama's line, where the window's table
+  holds it for Program's line alone: at a turn the two tables refuse it by
+  name. The list's builder cannot make that recipe, and no case or row
+  shows it.
+- *A board from its own camera behind a calibration.* Refused by name
+  ([unit 31i](#unit-31i-the-scoreboards-own-camera)).
+- *The desktop.* No case starts one. The lines are the list's builder's,
+  held to the window's source and to kept records of a desktop's launches;
+  the staged requests and one recipe are a desktop's own Save's.
 
 ### Unit 31: the rest of what the launcher has
 
@@ -49342,6 +50292,9 @@ every recipe the main window saves names settings of the window's table, the
 synchronization method and the stitch's precision among them, and such a job
 is refused by the first of those keys ([below](#unit-31j-not-done)). A job of
 a game that plays names them as its line does (`desktop_recipe`).
+[Unit 30n](#unit-30n-the-windows-lines-whole) opens both tables for a job's
+line that calibrates, and plays the desktop's own job of a game short of its
+rink mask and behind a moved Rotation control.
 
 <a id="unit-31j-turn"></a>
 **A job that turns.** A job at a rotation that is not the one the game's
@@ -49456,8 +50409,10 @@ without its rink mask opened, by the exporter's own line, by the line with no
 option, into the four archives and with the recorded sound switched off,
 where the same line without the flag is refused by the window's constant; a
 job whose line names the tone, or the window's settings as the desktop writes
-them, refused by the key with the one table's name, and the same lines
-without the flag opened; a job over an engine's path that does not resolve in
+them, opened as the same lines without the flag are (until
+[unit 30n](#unit-30n-the-windows-lines-whole) gave a job's line the
+window's table, such a job was refused by the key with the one table's
+name); a job over an engine's path that does not resolve in
 its game's settings refused in the parser's words, as its line is; the same
 job of a game whose board's corners nobody has chosen refused for its page
 behind the mask's passes, in a managed run, in the sentence of the same
@@ -50090,9 +51045,10 @@ at the merge itself.
 
 <a id="unit-31j-not-done"></a>
 **Not done here.** Five jobs of a game that would be calibrated first stay
-refused by the job's name until a launch by both roles has played each, and a
-sixth, the desktop's own exported job of such a game, by a key of its recipe.
-Each is a row at unit 32's gate:
+refused by the job's name until a launch by both roles has played each. A
+sixth, the desktop's own exported job of such a game, was refused by a key
+of its recipe until [unit 30n](#unit-30n-the-windows-lines-whole)
+opened and played it. Each is a row at unit 32's gate:
 
 | The job | What the same line without the flag does | Its row at unit 32's gate |
 | --- | --- | --- |
@@ -50101,7 +51057,7 @@ Each is a row at unit 32's gate:
 | That frames a saved alignment again: a game with a pending view edit, saved or staged by the job's line | The launch frames again and plays, into the sink that discards and, since its second part, under outputs and in a managed run ([unit 30g](#unit-30g-the-view-edit)) | The exported script of a game with a pending view edit publishes what the launcher's managed run of the same line publishes |
 | Whose rink mask is made in the graph it asks for: a mask of the first frame, of the saved output or of one the job turns | The launch calibrates in the line's graph, which the application makes again or keeps, with its outputs on either ([unit 30m](#unit-30m-outputs-on-a-graph-the-calibration-keeps); until that unit an output on a kept graph was refused by name) | The exported script of a game whose mask is of the first frame publishes what the launcher's managed run of the same line publishes |
 | Whose rink mask would be made again because the game keeps its frame at another precision than the launch stitches at | The launch makes the mask again, in passes of their own, and plays ([unit 30k](#unit-30k-eight-bits)) | The exported script of a game whose kept frame is of another precision than its job stitches at publishes what the launcher's managed run of the same line publishes |
-| Whose recipe names a setting of the window's table, as every recipe the desktop's main window saves does (the synchronization method and the stitch's precision among them), of a game short of its rink mask or at a turn: refused by the first such key, with the closed table's name, and not by the job's | Where the line calibrates it goes on: the window's table is opened for it ([unit 30i](#unit-30i-the-desktops-line-that-calibrates)); a line that only turns the saved output names the closed table's keys alone, as the job does | With the later unit that holds the window's lines whole by both programs: the desktop's own exported job of a game short of its rink mask publishes what the launcher's managed run of the same line publishes, one play by each role |
+| Whose recipe names a setting of the window's table, as every recipe the desktop's main window saves does (the synchronization method and the stitch's precision among them), of a game short of its rink mask or at a turn: until unit 30n refused by the first such key, with the closed table's name, and not by the job's | Where the line calibrates it goes on: the window's table is opened for it ([unit 30i](#unit-30i-the-desktops-line-that-calibrates)); a line that only turns the saved output named the closed table's keys alone, as the job did, until unit 30n | With the later unit that holds the window's lines whole by both programs: the desktop's own exported job of a game short of its rink mask publishes what the launcher's managed run of the same line publishes, one play by each role. That unit is [unit 30n](#unit-30n-the-windows-lines-whole), which opens both tables for a job's line and plays it |
 
 One more job stays refused and is no row of its own: Program's job whose rink
 mask the stitcher's own switch would not make ([above](#unit-31j-mask)). It

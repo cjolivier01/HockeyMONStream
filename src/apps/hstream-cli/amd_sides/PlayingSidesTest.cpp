@@ -6291,25 +6291,122 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     opened(with({"--settings-overlay", (games.parent_path() / "rotating.yaml").string()}), "a rotation by an overlay");
     Expect(Listing(game) == listed, "a launch that turns is opened with the game as it was");
   }
-  // A launch that turns writes its game, so its options and its overlay name only the settings the
-  // calibration's table opens, the rotation's two keys among them, in the turn's own name.
-  // A label is a setting of the launch's own (`output.label`), which the table does not open.
-  refused_for(
-      with({"--options=stitching.post_stitch_rotate_degrees=-1.5", "--label=-f"}),
-      "turning the stitched output: the launch's options or overlay name output.label, and a launch that turns the "
-      "saved output of saved names only the settings the calibration's table opens (kOpenCalibrationSettings)",
-      "a turn under a label");
+  // A launch that turns writes its game, so its options and its overlay name only the settings its two
+  // tables open, in the turn's own name: the calibration's, the rotation's two keys among them, and the
+  // desktop's main window's of a line that writes its game (unit 30n: the window's Stitching Calibration
+  // mode with its Rotation control moved is such a line). A label is a setting of the launch's own
+  // (`output.label`) and a line of the window's table: the window names it on every line.
+  {
+    const std::string listed = Listing(game);
+    const std::string turn = "--options=stitching.post_stitch_rotate_degrees=1.5";
+    opened(with({"--options=stitching.post_stitch_rotate_degrees=-1.5", "--label=-f"}), "a turn under a label");
+    // The window's own words of that mode beside the rotation's: the label, the pace, the method and the
+    // precision as the launch resolves them without the line's words, the renderer, the tone and the sound.
+    opened(
+        with({turn,
+              "--output-label=",
+              "--options=playback.realtime=false",
+              "--options=stitching.sync_method=audio",
+              "--options=pipeline.hmstitcher.properties.high-bit-depth=auto",
+              "--options=stitching.canvas_renderer=native",
+              "--options=video_out.tone.shadow_lift_percent=0",
+              "--options=video_out.tone.lift_shadow_black_point=false",
+              "--options=video_out.tone.exposure=0",
+              "--options=pipeline.hmaudio.enable=1"}),
+        "a turn by the window's line of Stitching Calibration mode");
+    // Each is read before the claim as a launch that calibrates has it read: the configurator drops the
+    // saved mask, the still and the corners of a launch that turns before it reads the tone. A tone the AMD
+    // launcher's own resolver of the outputs reads past its bounds is that resolver's to refuse, of every
+    // line and ahead of the tables (unit 31h's form of words). That resolver reads the tone's two native keys
+    // in one order, the stitcher's own over the cropper's own, and holds floats; the window's reader reads
+    // both orders, as doubles, so a tone the resolver takes can reach the reader: below.
+    not_taken(
+        with({turn, "--options=video_out.tone.exposure=9"}),
+        "settings the AMD launcher ends a launch for (Program tone controls exceed their supported range)",
+        "correct the setting that sentence names",
+        "a turn whose line names a tone past its bounds");
+    // The line's exposure a float's width past its bound is 1.3 to the launcher's resolver and past the bound
+    // to the window's reader: refused on a turn in a turn's words, where the same line without the rotation
+    // plays.
+    refused_for(
+        with({turn, "--options=video_out.tone.exposure=1.30000001"}),
+        "turning the stitched output with a setting that does not read: video_out.tone.exposure must be from 0 "
+        "through 1.3",
+        "a turn whose line names a tone that reaches the window's reader");
+    opened(with({"--options=video_out.tone.exposure=1.30000001"}), "and the same line without the rotation");
+    // A renderer that is none, by the line, in a turn's words.
+    refused_for(
+        with({turn, "--options=stitching.canvas_renderer=cairo"}),
+        "turning the stitched output with a setting that does not read: stitching.canvas_renderer must be "
+        "\"native\" or \"hugin\", not \"cairo\"",
+        "a turn whose line names a renderer that is none");
+    // The sound's switch on a launch that only turns is the closed table's, 0 or 1 of the line's own word
+    // (unit 31j), as it was before the window's table was such a launch's: the window's constant is not
+    // asked of it. A word that is no switch is refused by the closed table's reader. A launch that turns and
+    // makes its mask calibrates, and is held to the constant as every launch that calibrates is.
+    opened(with({turn, "--options=pipeline.hmaudio.enable=0"}), "a turn whose line switches the sound off");
+    opened(with({turn, "--options=pipeline.hmaudio.enable=1"}), "a turn whose line switches the sound on");
+    refused_for(
+        with({turn, "--options=pipeline.hmaudio.enable=true"}),
+        "calibrating with a setting that does not read: pipeline.hmaudio.enable is no switch of the recorded "
+        "sound: it reads as 0 or 1",
+        "a turn whose line names the sound's switch by a word that is none");
+    // The method its line names is the rule's of a line that plays: a launch that only turns keeps its
+    // calibration, and another method than the game's is refused as on a line that plays.
+    refused_for(
+        with({turn, "--options=stitching.sync_method=imu"}),
+        "synchronizing the cameras again: the launch's options or overlay name stitching.sync_method=imu, and the "
+        "settings of saved under the launch's own give audio; for another method than a game's cameras were "
+        "synchronized with the application's configurator can drop the game's saved camera roles and offsets and "
+        "synchronize the cameras again, which a line that plays does not",
+        "a turn whose line names another method");
+    Expect(Listing(game) == listed, "each with the game as it was");
+  }
+  // What a launch that only turns is asked of the layers under its line (unit 30n): the configurator reads
+  // them behind the turn's drop of the saved rink mask, the stitched still and the scoreboard's corners.
+  {
+    const fs::path settings = game / "_hockeymon" / "config.yaml";
+    std::string text;
+    {
+      std::ifstream in(settings);
+      text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    const auto stamp = fs::last_write_time(settings);
+    const std::string turn = "--options=stitching.post_stitch_rotate_degrees=1.5";
+    const std::string turned = "turning the stitched output with a setting that does not read: ";
+    // The cropper's own exposure out of bounds under the stitcher's own in bounds, in the game's file. The
+    // launcher's resolver reads the stitcher's own and takes the launch; the window's reader reads both,
+    // because which of the two the application reads is the stitch's precision's. A ten-bit stitch plays
+    // such a game, and the line that plays goes on; on a turn it is refused, as on a line that calibrates.
+    std::ofstream(settings) << text << "pipeline:\n  hmstitcher:\n    properties: {exposure: 0.5}\n"
+                            << "  hmplaycropper:\n    properties: {exposure: 5}\n";
+    refused_for(
+        with({turn}),
+        turned + "pipeline.hmplaycropper.properties.exposure must be from 0 through 1.3",
+        "a turn of a game whose cropper's own tone is out of bounds under the stitcher's own");
+    opened(with({}), "and the same game's line that plays");
+    // A synchronization method that is none, in the game's file, on a line that names none: the configurator
+    // gathers the game's playlists behind the turn's drop and would end there.
+    std::ofstream(settings) << text << "stitching: {sync_method: radio}\n";
+    refused_for(
+        with({turn}),
+        turned + "stitching.sync_method must be audio, imu, or auto; got: radio",
+        "a turn of a game whose own file holds a synchronization method that is none");
+    std::ofstream(settings) << text;
+    fs::last_write_time(settings, stamp);
+    opened(with({turn}), "and the game as it was turns");
+  }
   refused_for(
       with({"--options=stitching.post_stitch_rotate_degrees=1.5", "--options=stitching.use_cuda_pano_n=true"}),
       "turning the stitched output: the launch's options or overlay name stitching.use_cuda_pano_n, and a launch "
-      "that turns the saved output of saved names only the settings the calibration's table opens "
-      "(kOpenCalibrationSettings)",
+      "that turns the saved output of saved names only the settings its two tables open (kOpenCalibrationSettings, "
+      "kWindowCalibrationSettings)",
       "a turn that names a setting outside the table");
   refused_for(
       with({"--options=stitching.stitch_rotate_degrees=1.5"}),
       "turning the stitched output: the launch's options or overlay name stitching.stitch_rotate_degrees, and a "
-      "launch that turns the saved output of saved names only the settings the calibration's table opens "
-      "(kOpenCalibrationSettings)",
+      "launch that turns the saved output of saved names only the settings its two tables open "
+      "(kOpenCalibrationSettings, kWindowCalibrationSettings)",
       "a turn by another spelling than the option's two");
   opened(
       with({"--options=stitching.stitch_rotate_degrees=0"}),
@@ -6616,13 +6713,14 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
       std::vector<std::string> job = unselected;
       job.back() = "--enable-sinks=ENCODE_FILE";
-      // Under a manifest no launch has played the page behind a calibration: the desktop's Play into archives
-      // of a new game is such a run, and it is refused by name, into archives alone and under a preview beside
-      // an archive.
+      // Under a manifest the page behind a calibration is played under a preview behind a calibration made
+      // in passes (unit 30n), and refused by name on every other managed run: into archives alone, which the
+      // Play into archives of a window that embeds no preview is.
       const std::string under_manifest =
           "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
           "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
-          "calibrated; no launch of the one application has played that page under a manifest";
+          "calibrated; the launch has no preview, and no launch of the one application has played that page "
+          "under a manifest without one";
       refused_for(job, under_manifest, "a managed run of this game into the Program archive, which is no job");
       // A manifest's variable that names nothing is no managed run: the same line is opened, and asks at its
       // first picture.
@@ -6635,7 +6733,22 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
         std::vector<std::string> shown = job;
         shown.back() = "--enable-sinks=RENDER,ENCODE_FILE";
-        refused_for(shown, under_manifest, "a managed run of this game under a preview beside the Program archive");
+        opened(
+            shown,
+            "a managed run of this game under a preview beside the Program archive: its mask is made in "
+            "passes, and the page behind them is played");
+        Expect(asks_at_first_picture(), "which asks at its first picture");
+        // The same run with a rink mask of the first frame calibrates in the graph the line asks for, which
+        // the application makes again from a second in: the page under a manifest is not played there.
+        shown.push_back("--options=stitching.rink_mask_frame_time=auto");
+        shown.push_back("--start-time=1");
+        refused_for(
+            shown,
+            "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
+            "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
+            "calibrated; the launch calibrates in the graph it asks for, and no launch of the one application has "
+            "played that page under a manifest behind such a calibration",
+            "a managed run under a preview whose mask is made in the launch's own graph");
       }
       job.push_back("--encode-job");
       refused_for(job, under_manifest, "the same line as an exported job: refused for its page, as its line is");
@@ -11928,6 +12041,40 @@ void TheViewFramedAgain(const fs::path& games) {
     opened(
         with(archive, {undrawn, views, first_frame, "--start-time=60"}),
         "from a minute in, the saved request under an archive goes on");
+    // THE WINDOW'S PLAY BEHIND A SAVED VIEW EDIT (unit 30n) is none of those launches: its rink mask is of a
+    // selected time, the baseline's, so the view is framed again in a pass of its own, which discards, the mask
+    // is made in the next, and the graph the line asks for is made behind them, whatever the start and the
+    // pace. From the recording's beginning and not paced, under the desktop's windows, the layout's variable
+    // and a manifest, as a run for the telemetry alone with Keep timeline's word, and with a board whose
+    // corners Program asks for at a page behind the passes, the line goes on.
+    {
+      const fs::path frames = games.parent_path() / "view-board-layout-frames";
+      fs::create_directories(frames);
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      unprepared();
+      opened(
+          {"p",
+           "-g",
+           "saved",
+           "--enable-sources=URI-MULTIPLE",
+           "--enable-sinks=RENDER",
+           "--show",
+           views,
+           "--start-time=00:00:00",
+           "--options=playback.realtime=false",
+           "--ui-preview-windows=stitched:1001,program:1002,source0:1003,source1:1004",
+           "--ui-preview-active=program",
+           "--options=hstream_ui.job.capture_telemetry=true",
+           "--options=pipeline.hmaudio.enable=1",
+           "--options=rink.scoreboard.readings.record=false"},
+          "the window's Play behind a saved view edit from the beginning, before a board: framed in passes");
+      unsetenv("HSTREAM_JOB_MANIFEST");
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+      fs::remove(manifest);
+      fs::remove_all(frames);
+    }
     // A saved request under its review: the leveling's and the crop's variables, with the two tools an answer
     // can call for.
     setenv("HSTREAM_RINK_LEVELING_FLOW", "1", 1);
@@ -11993,6 +12140,91 @@ void TheViewFramedAgain(const fs::path& games) {
         with(scaled, {desks, "--start-time=60"}),
         "from a minute in, the calibration under its prompts goes on under the panorama's scaled window");
     unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+    // THE WINDOW'S WHOLE LINE OF A NEW GAME (unit 30n) is none of those launches. Its rink mask is of a selected
+    // time, the baseline's, so its calibration is made in passes of their own, which discard, and the graph
+    // the line asks for is a calibrated game's, whatever the start and the pace: no output stands on a graph
+    // that calibrates. From the recording's beginning and not paced, under the leveling's and the crop's
+    // variables, with the baseline's board, whose corners Program asks for at a page behind the passes, the
+    // layout's variable and a manifest, the line goes on: under the desktop's windows as a run for the
+    // telemetry alone, with Keep timeline's word, and with the Program archive beside the preview.
+    {
+      const std::vector<std::string> whole{
+          "p",
+          "-g",
+          "saved",
+          "--enable-sources=URI-MULTIPLE",
+          "--enable-sinks=RENDER",
+          "--show",
+          desks,
+          "--start-time=00:00:00",
+          "--options=playback.realtime=false",
+          "--ui-preview-windows=stitched:1001,program:1002,source0:1003,source1:1004",
+          "--ui-preview-active=program",
+          "--options=hstream_ui.job.capture_telemetry=true",
+          "--options=pipeline.hmaudio.enable=1"};
+      const fs::path frames = games.parent_path() / "whole-line-layout-frames";
+      fs::create_directories(frames);
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      unprepared();
+      opened(
+          with(whole, {"--options=rink.scoreboard.readings.record=false"}),
+          "the window's whole line of a new game from the beginning, its calibration made in passes");
+      std::vector<std::string> archived = whole;
+      archived[4] = "--enable-sinks=RENDER,ENCODE_FILE";
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      unprepared();
+      opened(archived, "and with the Program archive beside the preview");
+      // The same two lines with Render off: the window embeds its previews whatever the Render box says, so
+      // the line keeps the render sink and the previews' windows, and names no channel to show.
+      const auto hidden = [](std::vector<std::string> line) {
+        for (std::string& word : line)
+          if (word == "--ui-preview-active=program")
+            word = "--ui-preview-active=none";
+        return line;
+      };
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      unprepared();
+      opened(
+          with(hidden(whole), {"--options=rink.scoreboard.readings.record=false"}),
+          "the window's whole line with Render off: the render sink, no channel shown");
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      unprepared();
+      opened(hidden(archived), "and with the Program archive beside the render sink, no channel shown");
+      // A window that embeds no preview writes, with Render off, the Program archive alone or, with no export,
+      // the sink that discards alone. Under a manifest the page behind the calibration then has no preview:
+      // the managed run's refusal, in the sentence that names it.
+      const auto unembedded = [&](const char* sinks) {
+        std::vector<std::string> line;
+        for (const std::string& word : whole)
+          if (word != "--show" && word.rfind("--ui-preview-", 0) != 0)
+            line.push_back(word);
+        line[4] = std::string("--enable-sinks=") + sinks;
+        return line;
+      };
+      const std::string no_preview =
+          "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
+          "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
+          "calibrated; the launch has no preview, and no launch of the one application has played that page "
+          "under a manifest without one";
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      unprepared();
+      refused_for(
+          unembedded("ENCODE_FILE"),
+          no_preview,
+          "the whole line of a window that embeds no preview, into the Program archive alone");
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      unprepared();
+      refused_for(
+          with(unembedded("FAKE"), {"--options=rink.scoreboard.readings.record=false"}),
+          no_preview,
+          "and with no export, into the sink that discards alone");
+      unsetenv("HSTREAM_JOB_MANIFEST");
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+      fs::remove(manifest);
+      fs::remove_all(frames);
+    }
     unsetenv("HSTREAM_PROJECTION_CROP_FLOW");
     unsetenv("HSTREAM_CALIBRATION_PENDING");
     unsetenv("HSTREAM_CALIBRATION_START_STAGE");
@@ -12018,12 +12250,56 @@ void TheViewFramedAgain(const fs::path& games) {
           "output is rotated by 1.5; no launch of the one application has framed a view at another rotation than its "
           "saved output's",
       "a view edit on a launch that turns the saved output");
-  refused_for(
-      with(program, {narrower}),
-      "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, and "
-      "Program of saved would find no corners for it at its first picture once its view is framed again (" +
-          seen + "); no launch of the one application has played a scoreboard without corners behind a view edit",
-      "a view edit before a scoreboard that would find no corners");
+  // A board whose corners the view edit retires is asked for at the launch's first picture, at the selector's
+  // page, which unit 30n plays behind a view edit: the line goes on. With nobody to ask, prompts disabled or a
+  // detached run, it stays refused by name; and into archives alone the page would open behind the passes,
+  // which is the scoreboard's own refusal.
+  opened(with(program, {narrower}), "a view edit before a scoreboard that asks for its corners");
+  for (const char* variable : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+    setenv(variable, "1", 1);
+    refused_for(
+        with(program, {narrower}),
+        "a scoreboard without corners behind a view framed again, with nobody to ask: the launch draws or reads a "
+        "scoreboard, and Program of saved would find no corners for it at its first picture once its view is "
+        "framed again (" +
+            seen + "); no launch of the one application has played that with prompts disabled or in a detached run",
+        std::string("a view edit before a scoreboard with nobody to ask: ") + variable);
+    unsetenv(variable);
+  }
+  // The page behind a view framed again in passes, by the launch's sinks. With no manifest it is opened on
+  // each set: into the sink that discards (above), into an archive alone, under a preview, and under a
+  // preview beside the Program archive. Under a manifest it is opened where the line has the render sink,
+  // and is the managed run's own refusal into an archive alone and into the sink that discards alone.
+  {
+    const std::vector<std::string> archive{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"};
+    const std::vector<std::string> shown{"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER"};
+    const std::vector<std::string> beside{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER,ENCODE_FILE"};
+    const std::string under_manifest =
+        "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
+        "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
+        "calibrated; the launch has no preview, and no launch of the one application has played that page "
+        "under a manifest without one";
+    opened(
+        with(archive, {narrower}), "a view edit into an archive alone before a scoreboard that asks for its corners");
+    const PreviewEnvironmentKept kept;
+    setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+    opened(with(shown, {narrower}), "a view edit under a preview before a scoreboard that asks for its corners");
+    opened(with(beside, {narrower}), "and under a preview beside the Program archive");
+    const fs::path run = games.parent_path() / "view-page-run.yaml";
+    std::ofstream(run) << "state: running\ntelemetry_only: false\n";
+    setenv("HSTREAM_JOB_MANIFEST", run.c_str(), 1);
+    opened(with(beside, {narrower}), "in a managed run under a preview beside the Program archive");
+    refused_for(with(archive, {narrower}), under_manifest, "in a managed run into an archive alone");
+    std::ofstream(run) << "state: running\ntelemetry_only: true\n";
+    refused_for(
+        with(program, {narrower}),
+        under_manifest,
+        "in a managed run for the telemetry alone into the sink that discards");
+    unsetenv("HSTREAM_JOB_MANIFEST");
+    fs::remove(run);
+  }
   // Corners the launch's own layer names behind a view edit (unit 30d, CornersTheLaunchNames): they are not
   // the game's, which the view edit retires, and the board would be drawn at them on the view the launch
   // leaves. Refused in that unit's wording for a view edit, not as a board without corners.
@@ -12047,6 +12323,49 @@ void TheViewFramedAgain(const fs::path& games) {
         "kWindowCalibrationSettings)",
         "the same line with the board switched off is the tables' to refuse");
     fs::remove(corners);
+  }
+  // FOUR REAL CORNERS IN THE GAME'S OWN FILE (unit 30n). A view edit retires them with the output they were
+  // chosen on, and what the cropper that plays is handed goes by the graph the view is framed in. In passes
+  // of their own (a rink mask of a selected time, as this game's is) the graph that plays is configured from
+  // the layers read again, behind the commit: it is handed none, and asks at the selector's page; the line
+  // goes on. In the graph the launch asks for (a mask of the first frame), kept from the recording's
+  // beginning or made again from later, the cropper was handed the game's corners at the launch and keeps
+  // them: refused by name, whichever of the two graphs it is.
+  {
+    const fs::path settings = game / "_hockeymon" / "config.yaml";
+    const auto with_corners = [&](const std::string& corners) {
+      WriteFramedGame(game);
+      std::ifstream in(settings);
+      std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+      const std::string zeros = "[[0, 0], [0, 0], [0, 0], [0, 0]]";
+      const size_t at = text.find(zeros);
+      Expect(at != std::string::npos && text.find(zeros, at + 1) == std::string::npos, "the game's corners stand once");
+      text.replace(at, zeros.size(), corners);
+      std::ofstream(settings) << text;
+    };
+    const std::string first_frame = "--options=stitching.rink_mask_frame_time=auto";
+    const std::string handed =
+        "selecting the scoreboard's corners behind a view framed again in the launch's own graph: saved would be "
+        "framed again in the graph the launch asks for (" +
+        seen +
+        "), and the cropper of that graph is handed, at the launch, the corners the launch's settings hold for "
+        "the view it replaces: it would ask nobody, and draw or read the scoreboard at them; frame the view with "
+        "a rink mask of a selected time, which is made in passes, or from settings that hold no corners";
+    with_corners("[[100, 20], [300, 20], [300, 120], [100, 120]]");
+    opened(with(program, {narrower}), "a view edit in passes over a game that holds four real corners");
+    refused_for(
+        with(program, {narrower, first_frame, "--start-time=0"}),
+        handed,
+        "a view edit in a graph the application keeps over a game that holds four real corners");
+    refused_for(
+        with(program, {narrower, first_frame, "--start-time=60"}),
+        handed,
+        "a view edit in a graph made again over a game that holds four real corners");
+    // With the board switched off nothing is drawn at them: the launch goes on, as a view edit with no board.
+    opened(
+        with(program, {narrower, first_frame, "--start-time=0", undrawn}),
+        "the same kept graph with the board switched off");
+    WriteFramedGame(game);
   }
   // The layout's variable on a launch that frames a view again: the desktop sets it on every launch of the
   // native runner, and a view edit is opened with it on both lines, as without it above (unit 30g's second
@@ -13417,7 +13736,8 @@ void TheExportedJob(const fs::path& games) {
     const std::string behind_passes =
         "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
         "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
-        "calibrated; no launch of the one application has played that page under a manifest";
+        "calibrated; the launch has no preview, and no launch of the one application has played that page "
+        "under a manifest without one";
     refused_for(bare, behind_passes, "a job of a game without its rink mask whose board's corners nobody has chosen");
     refused_for(flagless(bare), behind_passes, "and the same line without the flag, in the same sentence");
     for (const char* unattended : {"HSTREAM_PROGRAM_BATCH", "HM_NO_SCOREBOARD"}) {
@@ -13444,8 +13764,8 @@ void TheExportedJob(const fs::path& games) {
     // the closed table's: 0 or 1 of the line's own word, so a job that makes its mask with the sound switched
     // off goes on. On a line without the flag the window's table is asked too (unit 30i), and holds the
     // line's own word to 1, its one constant: switched off there it is that constant at another value. A job
-    // that calibrates and names another key is refused by the table, as its line without the flag is by its
-    // two.
+    // that calibrates and names a key of neither table is refused by its two tables (unit 30n), as its line
+    // without the flag is.
     const std::string sound_off =
         "a constant of the desktop's lines at another value: the launch's options or overlay name "
         "pipeline.hmaudio.enable at 0, and a line names it at 1 alone";
@@ -13467,8 +13787,8 @@ void TheExportedJob(const fs::path& games) {
     refused_for(
         outside,
         "calibrating: the launch's options or overlay name pipeline.hmaudio.source-id, and a launch that calibrates "
-        "saved names only the settings its table opens (kOpenCalibrationSettings)",
-        "a job that calibrates and names a key outside the closed table");
+        "saved names only the settings its two tables open (kOpenCalibrationSettings, kWindowCalibrationSettings)",
+        "a job that calibrates and names a key outside its two tables");
     // The switch is read of the line's own word. A game whose own settings spell it as a boolean, which the
     // launcher's resolver takes and the application's parser says and passes over, is calibrated as it was
     // before the key was a line of the table: the launch goes on, with the flag as without it, and the line's
@@ -13552,8 +13872,8 @@ void TheExportedJob(const fs::path& games) {
       opened(bare, "and the game's own settings switch it on again");
       fs::remove(account);
     }
-    // By the line's own word the key is outside the calibration's closed table, with the flag as without
-    // it; at nought the job's own question comes first.
+    // By the line's own word the key is outside both tables of a line that calibrates, with the flag as
+    // without it; at nought the job's own question comes first.
     {
       plays(false, board_off);
       std::vector<std::string> named = bare;
@@ -13562,17 +13882,13 @@ void TheExportedJob(const fs::path& games) {
           named,
           calibrates + "no saved rink mask" + makes_none,
           "a job whose own line switches the stitcher's mask off");
-      const std::string names =
+      const std::string outside =
           "calibrating: the launch's options or overlay name pipeline.hmstitcher.private-properties.calibrate-field-mask, "
-          "and a launch that calibrates saved names only the settings its ";
-      const std::string outside = names + "table opens (kOpenCalibrationSettings)";
-      refused_for(
-          flagless(named),
-          names + "two tables open (kOpenCalibrationSettings, kWindowCalibrationSettings)",
-          "and the same line without the flag: a key outside its two tables");
+          "and a launch that calibrates saved names only the settings its two tables open (kOpenCalibrationSettings, "
+          "kWindowCalibrationSettings)";
+      refused_for(flagless(named), outside, "and the same line without the flag: a key outside its two tables");
       named.back() = "--options=pipeline.hmstitcher.private-properties.calibrate-field-mask=1";
-      refused_for(
-          named, outside, "a job whose own line switches the stitcher's mask on: a key outside the closed table");
+      refused_for(named, outside, "a job whose own line switches the stitcher's mask on: a key outside its two tables");
     }
     // A job of the game that plays owes no mask, and the switch decides nothing of it.
     plays(true, board_off + stitcher(key, "0"));
@@ -13593,10 +13909,10 @@ void TheExportedJob(const fs::path& games) {
     plays(false, board_off);
   }
   // With the settings the main window writes on every line (unit 30i, WindowCalibration.h): the window's table
-  // opens them by name on a line the start-up sees calibrate, and not on a job's line. A job whose rink mask
-  // is made in passes is opened (unit 31j) and is asked the closed table alone for what its line names: a
-  // setting of the window's table there is a key outside its table, said with the one table's name. The same
-  // line without the flag is a managed run that calibrates, and goes on.
+  // opens them by name on a line the start-up sees calibrate, a job's line among them (unit 30n: the recipe
+  // the window saves for an exported job names the window's settings). A job whose rink mask is made in
+  // passes is opened (unit 31j) and goes on with them named, as the same line without the flag, a managed
+  // run that calibrates, does.
   {
     const std::vector<std::string> by_the_window =
         job("ENCODE_PROGRAM_4K_FILE",
@@ -13606,23 +13922,38 @@ void TheExportedJob(const fs::path& games) {
              "--options=stitching.canvas_renderer=native",
              "--options=video_out.tone.exposure=0",
              "--options=pipeline.hmaudio.enable=1"});
-    refused_for(
-        by_the_window,
-        "calibrating: the launch's options or overlay name pipeline.hmstitcher.properties.high-bit-depth, and a "
-        "launch that calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
-        "a job of a game without its rink mask, the window's settings on its line");
+    opened(by_the_window, "a job of a game without its rink mask, the window's settings on its line");
     opened(
         flagless(by_the_window),
         "and the same line without the flag: a managed run that calibrates, the window's settings on its line");
-    // One key the window's table alone has, the tone's: refused of a job by that key's name, and open to the
-    // same line without the flag.
+    // One key the window's table alone has, the tone's: open to a job's line and to the same line without the
+    // flag, and read of either before the claim as the application reads it behind the mask's passes.
     const std::vector<std::string> toned = job("ENCODE_PROGRAM_4K_FILE", {"--options=video_out.tone.exposure=0"});
-    refused_for(
-        toned,
-        "calibrating: the launch's options or overlay name video_out.tone.exposure, and a launch that calibrates "
-        "saved names only the settings its table opens (kOpenCalibrationSettings)",
-        "a job of a game without its rink mask whose line names the tone");
+    opened(toned, "a job of a game without its rink mask whose line names the tone");
     opened(flagless(toned), "and the same line without the flag: the tone is a key of the window's table");
+    // A tone the AMD launcher's own resolver of the outputs reads past its bounds is that resolver's to
+    // refuse, of every line and ahead of the tables (unit 31h's form of words): with the flag as without it.
+    const std::vector<std::string> mistoned = job("ENCODE_PROGRAM_4K_FILE", {"--options=video_out.tone.exposure=9"});
+    const std::string past_its_bounds =
+        "The AMD application does not take settings the AMD launcher ends a launch for (Program tone controls exceed "
+        "their supported range): correct the setting that sentence names (hm::application::StartUp)\n";
+    for (const auto& [line, why] :
+         {std::pair<std::vector<std::string>, std::string>{
+              mistoned, "a job of a game without its rink mask whose line names a tone past its bounds"},
+          {flagless(mistoned), "and the same line without the flag, in the same sentence"}}) {
+      std::optional<int> finished;
+      const std::string said = Says(why, [&] { finished = Start(line); });
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(said == past_its_bounds, why + ": " + said);
+    }
+    // The method and the precision are the window's table's own questions of a line that calibrates, asked
+    // of a job's line as of any: another method than the saved game's is refused by name.
+    refused_for(
+        job("ENCODE_PROGRAM_4K_FILE", {"--options=stitching.sync_method=imu"}),
+        "naming another synchronization method on a launch that keeps the cameras' offsets: the launch's options or "
+        "overlay name stitching.sync_method as imu and saved resolves audio without it: the application takes a "
+        "game's generated camera roles for expired where the method is not the one they were made with",
+        "a job of a game without its rink mask that names another method than the game's");
     // What only refuses of the window's table is asked of a job's line as of any. The path of the other
     // backend's compiled detector, which the application's parser refuses once the game is written, in the
     // game's own settings: a job that makes its mask is refused before the claim, in the parser's words, as
@@ -13798,8 +14129,8 @@ void TheExportedJob(const fs::path& games) {
     refused_for(
         turned,
         "turning the stitched output: the launch's options or overlay name pipeline.sink5.codec, and a launch that "
-        "turns the saved output of saved names only the settings the calibration's table opens "
-        "(kOpenCalibrationSettings)",
+        "turns the saved output of saved names only the settings its two tables open (kOpenCalibrationSettings, "
+        "kWindowCalibrationSettings)",
         "the stitched-only job that turns and names another key of its archive's sink");
   }
   // A job under the variable of the layout's editor is no line, either of them; the same line without the

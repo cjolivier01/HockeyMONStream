@@ -531,24 +531,29 @@ class Case(calibration.Case):
             self.name, what, "what the game's directory gained", sorted(path.name for path in gained))
         return named["telemetry"].name
 
-    def recorded(self, database, what, run, frames):
+    def recorded(self, database, what, run, frames, outcomes=None, tracked=True):
         """What a published database of the play tracker holds of `run`, whose pairs were `frames`: one run,
         complete at the stream's end, with a sample for each pair the run said, at that pair's time from the
         first, and Program's camera with some of them. So nothing of a graph the launch retired for its
         calibration is in it: such a graph says no pair. Returns how many rows each of its tables holds and its
-        configuration events by kind, which is what the two programs' databases of one launch are compared by."""
+        configuration events by kind, which is what the two programs' databases of one launch are compared by.
+        `outcomes` are the ways a complete run may say it ended, where the run was not one that played to its
+        limit: a run its operator stopped; the one found is then returned too. `tracked` is whether the run
+        tracked a player: the camera starts at the first frame with players, so a run that tracked none has
+        no row of Program's camera."""
         try:
             (_, complete, outcome, counted), samples, _, cameras, _ = telemetry_run(database)
         except AssertionError as error:
             raise AssertionError((self.name, what, "the database holds one run, whole", str(error)[:600]))
-        assert (complete, outcome, counted) == (1, "end-of-stream", frames), (
+        assert (complete, counted) == (1, frames) and outcome in (outcomes or ("end-of-stream",)), (
             self.name, what, "what the database says of its run", complete, outcome, counted, frames)
         said = [int(moment) for moment in
                 re.findall(r"^HSTREAM_AMD_FRAME sequence=\d+ time-ns=(\d+)", text_of(run), re.M)]
         assert len(said) == frames and samples == [moment - said[0] for moment in said], (
             self.name, what, "the database's samples against the pairs the run said", samples[:4], said[:4],
             len(samples), len(said))
-        assert 0 < cameras <= frames, (self.name, what, "Program's camera in the database", cameras, frames)
+        assert (0 < cameras <= frames) if tracked else cameras == 0, (
+            self.name, what, "Program's camera in the database", cameras, frames, tracked)
         connection = sqlite3.connect("file:%s?mode=ro" % database, uri=True)
         try:
             tables = [row[0] for row in connection.execute(
@@ -557,12 +562,12 @@ class Case(calibration.Case):
             events = dict(connection.execute("SELECT kind, count(*) FROM config_events GROUP BY kind ORDER BY kind"))
         finally:
             connection.close()
-        return dict(rows=rows, events=events)
+        return dict(rows=rows, events=events, **(dict(outcome=outcome) if outcomes else {}))
 
-    def published_database(self, managed, what, run, frames):
+    def published_database(self, managed, what, run, frames, outcomes=None):
         """The play tracker's database that a managed run which records published beside its archives: one,
-        under the archives' number, holding the run as `recorded` says. Returns its name with what `recorded`
-        found."""
+        under the archives' number, holding the run as `recorded` says (`outcomes` is its word). Returns its
+        name with what `recorded` found."""
         receipt = yaml.safe_load((self.state / ("hstream-job-" + managed + ".yaml")).read_text())
         found = [Path(item["destination"]) for item in receipt.get("artifacts") or []
                  if item.get("kind") == "telemetry"]
@@ -574,7 +579,7 @@ class Case(calibration.Case):
             for item in receipt.get("artifacts") or []) if match}
         assert number and videos <= {number.group(1)}, (
             self.name, what, "the database's number against its archives'", found[0].name, sorted(videos))
-        return dict(name=found[0].name, **self.recorded(found[0], what, run, frames))
+        return dict(name=found[0].name, **self.recorded(found[0], what, run, frames, outcomes))
 
     def previewed(self, run, what, channel="program"):
         """A preview with none of the desktop's channels on the line drew its pictures: where the role's program

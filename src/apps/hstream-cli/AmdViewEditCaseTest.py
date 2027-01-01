@@ -21,6 +21,8 @@ import tempfile
 import yaml
 
 START = "60"
+# How long the page's operator holds an answer here: the cases' own is longer than a launch's waits.
+HELD = 0.5
 # The staged plans, as the cases' head lists them: each on maps made under a width limit of 2048, but `whole`,
 # whose maps are of the whole canvas.
 PLANS = dict(width=dict(max_output_width=1536),
@@ -163,7 +165,7 @@ def main():
                                 False) if application else None)
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
                                      str(snapshot), patience=60, launcher=launcher, staged=str(staged),
-                                     control=control,
+                                     control=control, held=HELD,
                                      finalizer=finalizer(programs, "finalizer-%d" % count[0], unpublished))
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
@@ -194,7 +196,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 30, "thirty cases")
+        expect(len(module.CASES) == 34, "thirty-four cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
@@ -237,6 +239,39 @@ def main():
               ("view_forced", "launcher", "frames", 15), ("view_forced", "one", "frames", 15),
               ("view_saved", "one", "same", 13), ("class_tools", "one", "same", 9),
               ("view_saved", "one", "launcher_by", "a copy played here")) + widths, found)
+        # A view framed in the launch's own graph before a board that is drawn. With no four real points in
+        # the game's file both programs make the view and ask at one page, held open, with no pair ahead of its
+        # answer: the application in the graph it keeps (more pairs than the line's limit) and in the graph it
+        # makes again, the launcher in passes. With four real points the launcher solves and asks, and the
+        # application refuses both launches.
+        for case in ("view_own_page", "view_own_zeros"):
+            for role, did, graphs, pairs in (("launcher", "solves", ("passes", "passes"), (15, 15)),
+                                             ("one", "reframes", ("kept", "rebuild"), (22, 15))):
+                got = found.get((case, role)) or {}
+                for game, graph, frames in zip(("kept", "again"), graphs, pairs):
+                    part = got.get(game) or {}
+                    expect(part.get("did") == did and part.get("graph") == graph and part.get("frames") == frames
+                           and part.get("limit") == 15
+                           and part.get("page") == dict(line=part["page"]["line"], held=HELD, pairs_before_answer=0),
+                           "%s by the %s, %s: %s" % (case, role, game, part))
+        # A view framed in passes before a board that asks, on three sets of sinks: the page on each, by both
+        # programs, the archives written and the preview's channel shown behind it. The application says how
+        # many pictures the channel drew, and the launcher says no such count.
+        for role, did, counts in (("launcher", "solves", False), ("one", "reframes", True)):
+            got = found.get(("view_page_outputs", role)) or {}
+            drew = (got.get("preview") or {}).get("drawn")
+            expect(all((got.get(name) or {}).get("did") == did and (got.get(name) or {}).get("frames") == 15
+                       and ((got.get(name) or {}).get("page") or {}).get("pairs_before_answer") == 0
+                       for name in ("discards", "archives", "preview"))
+                   and (got.get("archives") or {}).get("archives") and ((drew or 0) > 0 if counts else drew is None),
+                   "view_page_outputs by the %s: %s" % (role, got))
+        got = found.get(("view_own_corners", "launcher")) or {}
+        expect(all((got.get(game) or {}).get("did") == "solves" and (got.get(game) or {}).get("page")
+                   for game in ("kept", "again")), "view_own_corners by the launcher: %s" % got)
+        got = found.get(("view_own_corners", "one")) or {}
+        expect(all((got.get(game) or {}).get("did") == "refuses" and "page" not in (got.get(game) or {})
+                   and (got.get(game) or {}).get("frames") == 0 for game in ("kept", "again")),
+               "view_own_corners by the one application: %s" % got)
         for case in ("view_saved", "class_in_process", "class_tools", "class_crop", "class_leveling"):
             for role in ("launcher", "one"):
                 expect((found.get((case, role)) or {}).get("frames") == 15, "%s by the %s plays" % (case, role))
@@ -407,6 +442,26 @@ def main():
                 # And a managed run into archives alone.
                 ("finalizer:publishes_nothing", "view_width_managed_archives", both, ("the archives published",)),
                 ("archive_short", "view_width_managed_archives", both, ("the pictures of the published",)),
+                # A view framed in the launch's own graph before a board that is drawn. The application plays a
+                # game whose file holds four real corners, at them; the view keeps the corners it replaced; no
+                # page comes; a pair comes while the page stands; the page saves nothing; the application says
+                # that it made again a graph it keeps.
+                ("own_corners_played", "view_own_corners", (True,), ("the launch reframes; the table says refuses",)),
+                ("view_keeps_corners", "view_own_zeros", both, ("the pages announced",)),
+                ("view_keeps_corners", "view_own_corners", (False,), ("the pages announced",)),
+                ("no_page", "view_own_page", both, ("the pages announced",)),
+                ("pair_at_page", "view_own_page", both, ("a pair came ahead of the page's answer",)),
+                ("pair_at_page", "view_own_zeros", (True,), ("a pair came ahead of the page's answer",)),
+                ("page_unsaved", "view_own_page", both, ("the corners saved",)),
+                ("graph_rebuilt", "view_own_page", (True,), ("the restart's own record of its graph",)),
+                ("kept_at_limit", "view_own_zeros", (True,), ("the pairs against the line's limit",)),
+                # And framed in passes, on three sets of sinks.
+                ("no_page", "view_page_outputs", both, ("the pages announced",)),
+                ("pair_at_page", "view_page_outputs", both, ("a pair came ahead of the page's answer",)),
+                ("archive_missing", "view_page_outputs", both, ("the archives written",)),
+                ("channel_silent", "view_page_outputs", both, ("the channels that said a first picture",)),
+                ("ready_before_page", "view_page_outputs", both,
+                 ("a first picture was shown before the page was answered",)),
         ):
             for application in roles:
                 refused(fault, case, application, *named)
