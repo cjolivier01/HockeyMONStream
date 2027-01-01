@@ -1840,10 +1840,11 @@ make hstream-shifts
 bazel-bin/src/apps/hstream-shifts/hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt
 ```
 
-The tool is two programs. `hstream-shifts` is every command, and links no
-media library and no model runtime. `hstream-shifts-scan` is the scan, which
-needs both; `hstream-shifts scan` starts it from beside the tool's own file
-and ends with its status (`docs/shift-detection.md`, "A program of its own").
+The tool is two programs. `hstream-shifts` takes every command, and links
+neither a decoder nor a model's runtime. The scan itself is
+`hstream-shifts-scan`, which needs both; `hstream-shifts scan` starts it from
+beside the tool's own file and ends with its status
+(`docs/shift-detection.md`, "A program of its own").
 `make hstream-shifts` builds the two into one directory, and whoever copies
 the tool elsewhere copies both: without the second, `scan` ends with status
 69 and names the file that is missing, and the other commands work.
