@@ -908,12 +908,14 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 //     and no launch of the one application has framed a view at another rotation than its saved output's;
 //   - a camera framed by the rink map behind a view framed again (final; RinkFramingLaunch.h): the reviewed
 //     map is of the view the launch replaces;
-//   - a scoreboard that would find no corners behind a view framed again (a later part of unit 30d's, the
-//     corners' page behind a calibration): a view framed again is a new stitched output, the commit of its
+//   - a scoreboard that would find no corners behind a view framed again, on a launch with nobody to ask
+//     (prompts disabled, or a detached run): a view framed again is a new stitched output, the commit of its
 //     passes retires the corners the game has saved, the four zeros that switch a board off among them, and
-//     the launch's cropper would ask for them at its first picture. Unit 30d plays that behind a new
-//     alignment; behind a view edit no launch has. So the board behind a view edit is one that the
-//     cropper's own switch turns off (`show-scoreboard`), with no reading layout in use. Where the launch's
+//     the launch's cropper finds none at its first picture. Unit 30d plays that behind a new alignment: the
+//     selector's page, the four zeros saved, and the run that asks nobody. Behind a view edit unit 30n plays
+//     the page, by the desktop's main window's line of a saved request, and such a launch goes on to the
+//     scoreboard's own question; the two answers with nobody to ask are played behind no view edit and stay
+//     refused. Where the launch's
 //     own layer names corners (its overlay: a comma ends an option's value), which are not the game's and
 //     would be drawn at on the view the launch leaves, the refusal is that unit's for such corners, in its
 //     wording for a view edit ("drawing a scoreboard at corners of the output a view edit leaves: ..."),

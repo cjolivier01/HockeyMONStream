@@ -3940,13 +3940,21 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(later({}, Panorama()), "nothing", "and on the panorama's line");
     // A view framed again is a new stitched output, as a new alignment is: the corners the game has saved are
     // retired, the four at nought among them, and a launch that draws or reads the board would find none at
-    // its first picture. Unit 30d plays that behind a new alignment; behind a view edit it is not played yet.
-    row(later({}, Program()),
-        "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, and "
-        "Program of game would find no corners for it at its first picture once its view is framed again (a view "
-        "edit the configurator stages: the saved maps are of other limits than the launch's); no launch of the one "
-        "application has played a scoreboard without corners behind a view edit",
-        "a view edit of Program's line on a game whose board is switched off by its corners");
+    // its first picture. Unit 30d plays that behind a new alignment, and unit 30n the selector's page behind a
+    // view edit: a launch that asks its operator goes on to the scoreboard's own question. With nobody to ask,
+    // prompts disabled or a detached run, it stays refused by name behind a view edit.
+    row(later({}, Program()), "nothing", "a view edit of Program's line on a game whose board asks for its corners");
+    for (const char* variable : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+      setenv(variable, "1", 1);
+      row(later({}, Program()),
+          "a scoreboard without corners behind a view framed again, with nobody to ask: the launch draws or reads a "
+          "scoreboard, and Program of game would find no corners for it at its first picture once its view is "
+          "framed again (a view edit the configurator stages: the saved maps are of other limits than the "
+          "launch's); no launch of the one application has played that with prompts disabled or in a detached run",
+          std::string("a view edit of that game with nobody to ask: ") + variable);
+      row(later({undrawn}, Program()), "nothing", std::string("and with the board hidden: ") + variable);
+      unsetenv(variable);
+    }
     // A view edit on a launch that turns the saved output (unit 30c): the configurator leaves the turn to the
     // request's passes, whose commit drops the saved output, and no launch of the one application has framed
     // a view at another rotation than its saved output's.
@@ -3977,12 +3985,15 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     }
     // Under outputs and under a manifest a view edit is played (the unit's second part), in passes and in the
     // launch's own graph: an output on a graph the calibration keeps is the next question's. The board is
-    // asked there as into the sink that discards.
+    // asked there as into the sink that discards. The rows below are asked with prompts disabled, where a
+    // board that would be asked for is refused by that name (unit 30n): a launch that asks its operator goes
+    // on, as a launch that draws no board does, and would not tell the two apart.
     const std::string no_corners =
-        "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, and "
-        "Program of game would find no corners for it at its first picture once its view is framed again (a view "
-        "edit the configurator stages: the saved maps are of other limits than the launch's); no launch of the one "
-        "application has played a scoreboard without corners behind a view edit";
+        "a scoreboard without corners behind a view framed again, with nobody to ask: the launch draws or reads a "
+        "scoreboard, and Program of game would find no corners for it at its first picture once its view is framed "
+        "again (a view edit the configurator stages: the saved maps are of other limits than the launch's); no "
+        "launch of the one application has played that with prompts disabled or in a detached run";
+    setenv("HM_NO_SCOREBOARD", "1", 1);
     row(later({undrawn}, Program({"ENCODE_FILE"})), "nothing", "a view edit in passes, into an archive");
     row(later({undrawn}, Program({"RENDER", "ENCODE_FILE"})), "nothing", "and under a preview beside it");
     row(later({undrawn}, Program(), false, true), "nothing", "a view edit in a managed run");
@@ -4118,6 +4129,7 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       write(claimed);
       std::ofstream(account) << "stitching: {max_output_width: 1024}\n";
     }
+    unsetenv("HM_NO_SCOREBOARD");
     row(later({first_frame, undrawn}, Program()),
         "nothing",
         "a view edit in the launch's own graph, into the sink that discards");

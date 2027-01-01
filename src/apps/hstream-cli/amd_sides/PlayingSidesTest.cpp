@@ -11494,12 +11494,28 @@ void TheViewFramedAgain(const fs::path& games) {
           "output is rotated by 1.5; no launch of the one application has framed a view at another rotation than its "
           "saved output's",
       "a view edit on a launch that turns the saved output");
+  // A board whose corners the view edit retires is asked for at the launch's first picture, at the selector's
+  // page, which unit 30n plays behind a view edit: the line goes on. With nobody to ask, prompts disabled or a
+  // detached run, it stays refused by name; and into archives alone the page would open behind the passes,
+  // which is the scoreboard's own refusal.
+  opened(with(program, {narrower}), "a view edit before a scoreboard that asks for its corners");
+  for (const char* variable : {"HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"}) {
+    setenv(variable, "1", 1);
+    refused_for(
+        with(program, {narrower}),
+        "a scoreboard without corners behind a view framed again, with nobody to ask: the launch draws or reads a "
+        "scoreboard, and Program of saved would find no corners for it at its first picture once its view is "
+        "framed again (" +
+            seen + "); no launch of the one application has played that with prompts disabled or in a detached run",
+        std::string("a view edit before a scoreboard with nobody to ask: ") + variable);
+    unsetenv(variable);
+  }
   refused_for(
-      with(program, {narrower}),
-      "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, and "
-      "Program of saved would find no corners for it at its first picture once its view is framed again (" +
-          seen + "); no launch of the one application has played a scoreboard without corners behind a view edit",
-      "a view edit before a scoreboard that would find no corners");
+      with({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"}, {narrower}),
+      "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or reads a "
+      "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
+      "calibrated",
+      "a view edit into an archive alone before a scoreboard that asks for its corners");
   // Corners the launch's own layer names behind a view edit (unit 30d, CornersTheLaunchNames): they are not
   // the game's, which the view edit retires, and the board would be drawn at them on the view the launch
   // leaves. Refused in that unit's wording for a view edit, not as a board without corners.

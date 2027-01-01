@@ -44,6 +44,12 @@ what the window's line adds to a line of those cases:
     launch turns that output and calibrates nothing. The application drops the game's rink mask, its stitched
     still and its scoreboard's corners once it has the game, and names only the keys its two tables hold; the
     launcher leaves the three;
+  - a game that holds a request to frame its saved alignment again, pending from the stage that frames: the
+    view is framed in a pass of its own, which says the projection's and the canvas's stages and no solver's,
+    makes the maps and the stitched output's name again and keeps the project, takes the request out of the
+    game's settings and retires the corners of its board; the mask is made next. The application asks for a
+    board's corners behind that as behind any calibration; with nobody to ask it refuses the launch before it
+    takes the game;
   - the window's variable of its own process names the launch's parent: a launch whose parent is another
     process ends at once.
 
@@ -157,6 +163,8 @@ class Launch(prompts.Launch):
         self.baseline = yaml.safe_load((Path(root) / "baseline.yaml").read_text()) if root else {}
         self.turns = self.selected = False
         self.scopes, self.invocation = 0, uuid.uuid4().hex
+        # Whether the launch frames a saved view again before it makes its mask.
+        self.reframes = False
 
     def setting(self, saved, key):
         """A setting as the launch resolves it: by the line's own word, else as the game's settings name it,
@@ -233,6 +241,30 @@ class Launch(prompts.Launch):
         said("HSTREAM_FAILURE_CONTEXT " + ("invalid" if self.fault == "context_invalid" else
                                            json.dumps(dict(named, context=dict(calibration_only=False)))))
 
+    def reframe(self, saved):
+        """A saved view framed again, in a pass of its own: the projection's and the canvas's stages, the maps,
+        their record and the stitched output's identity made again, the project kept, the request taken out of
+        the game's settings and the board's corners retired with the output they were chosen on. A faulty
+        program also says a solver's stage, keeps the maps, keeps the request, or keeps the corners."""
+        self.reframes = False
+        if self.fault == "reframe_solves":
+            self.record("features", "started", "working")
+            self.record("features", "complete", "done")
+        for stage in ("projection", "canvas"):
+            self.record(stage, "started", "working")
+            self.record(stage, "complete", "done")
+        if self.fault != "reframe_keeps_maps":
+            for name in base.MAPS:
+                (self.state / name).write_text("%s of the view framed again\n" % name)
+            (self.state / "stitching_generation_id").write_text(uuid.uuid4().hex)
+        calibration = saved["hstream_ui"]["stitching_calibration"]
+        if self.fault != "reframe_keeps_request":
+            calibration.pop("reframe", None)
+        board = (saved.get("rink") or {}).get("scoreboard")
+        if isinstance(board, dict) and "perspective_polygon" in board and self.fault != "reframe_keeps_corners":
+            board["perspective_polygon"] = None
+        (self.state / base.MASK).unlink(missing_ok=True)
+
     def take(self):
         super().take()
         # A launch that turns the saved output: the application's configurator drops the game's rink mask, its
@@ -303,6 +335,8 @@ class Launch(prompts.Launch):
         return super().solve(saved, owner)
 
     def mask(self, saved):
+        if self.reframes:
+            self.reframe(saved)
         super().mask(saved)
         # The frame a mask of a selected time keeps, in the format of the stitch that made it, under the name
         # the game's record gives it. A faulty program keeps it in the other format, or names a frame it does
@@ -318,7 +352,28 @@ class Launch(prompts.Launch):
             (store / "manifest.yaml").write_text("format: %s\n" % (EIGHT_BITS if eight else TEN_BITS))
 
     def plan(self, saved):
-        what, owner = super().plan(saved)
+        # A game that holds a request to frame its saved alignment again, pending from the stage that frames:
+        # the launch frames the view and makes its mask, under the request's owner, which its line names.
+        state = (saved.get("hstream_ui") or {}).get("stitching_calibration") or {}
+        if state.get("reframe") and state.get("status") == "pending" and state.get("stale_from") == "canvas":
+            owner = state["reframe"].get("desired_owner")
+            if self.expected_owner() != owner:
+                return "refuse", (78 if self.application else 1, "ABORTED: Stitching invalidation was superseded")
+            nobody = os.environ.get("HM_NO_SCOREBOARD") == "1" or os.environ.get("HSTREAM_PROGRAM_BATCH") == "1"
+            board = "stitching-calibration-only" not in self.flags and not (
+                self.setting(saved, BOARD + "display") == "none" and not self.reads_a_board(saved))
+            # The application refuses a board without corners behind a view edit where nobody is asked; a
+            # faulty one refuses it where its operator is, as before the page behind a view edit was opened.
+            if self.application and board and (nobody or self.fault == "view_board_refused"):
+                return "refuse", (78, REFUSED % (
+                    "a scoreboard without corners behind a view framed again, with nobody to ask: the launch "
+                    "draws or reads a scoreboard (%s)" % self.game.name if nobody else
+                    "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a "
+                    "scoreboard (%s)" % self.game.name))
+            self.reframes = True
+            what = "mask"
+        else:
+            what, owner = super().plan(saved)
         if what in ("refuse", "stuck"):
             return what, owner
         # The window's forced line names its owner. Where the game is pending under that owner from the input

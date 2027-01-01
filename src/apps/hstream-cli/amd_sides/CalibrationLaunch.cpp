@@ -1696,7 +1696,10 @@ std::optional<std::string> CalibrationOfALaterPart(
     // the game's file held: the commit sets the game's corners to null, the four zeros that switch a board
     // off among them (hm::stitching::reframe_stitching). Unit 30d plays a board without corners behind a new
     // alignment, into the sink that discards: the selector's page, the four zeros saved, and the run that
-    // asks nobody. Behind a view edit no launch of the one application has played it. Asked with that unit's
+    // asks nobody. Behind a view edit unit 30n plays the selector's page, by the desktop's main window's line
+    // of a saved request: such a launch goes on to the scoreboard's own question, which asks it as a launch
+    // that retires its corners. A launch with nobody to ask, prompts disabled or a detached run, was played
+    // behind a new alignment alone: behind a view edit it stays refused by name. Asked with that unit's
     // reading of the launch without its corners (ScoreboardLaunch.h); settings a resolver refuses are that
     // unit's to refuse, in its words, of the same launch without its corners, and the board's own camera
     // behind a view edit is unit 31i's, in a sentence of its own (ScoreboardCameraLaunch.h).
@@ -1716,10 +1719,13 @@ std::optional<std::string> CalibrationOfALaterPart(
       if (use.ok() && !use->camera && use->unselected) {
         if (const auto key = CornersTheLaunchNames(launch))
           return DrawnAtCornersOfTheOutputLeft("a view edit", *key, "the view framed again", name, seen.why);
-        return "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a "
-               "scoreboard, and Program of " +
-            name + " would find no corners for it at its first picture once its view is framed again (" + seen.why +
-            "); no launch of the one application has played a scoreboard without corners behind a view edit";
+        const FirstPicture at_the_picture = AtTheFirstPicture(use->read, ReadSelectorEnvironment()).does;
+        if (at_the_picture == FirstPicture::kSavesTheZeros || at_the_picture == FirstPicture::kAsksNobody)
+          return "a scoreboard without corners behind a view framed again, with nobody to ask: the launch draws or "
+                 "reads a scoreboard, and Program of " +
+              name + " would find no corners for it at its first picture once its view is framed again (" +
+              seen.why +
+              "); no launch of the one application has played that with prompts disabled or in a detached run";
       }
     }
   } catch (const std::exception& error) {

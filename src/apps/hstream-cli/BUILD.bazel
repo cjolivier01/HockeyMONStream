@@ -5227,7 +5227,8 @@ py_test(
         "//scripts:reference_run_user_config.yaml",
         "//src/apps/hstream-finalize:hstream-finalize",
     ] + HSTREAM_AMD_WINDOW_RECORDS,
-    env_inherit = HSTREAM_AMD_PROMPT_ENV,
+    # The staged requests of the view edit's cases, for the one case that plays one (`view_board`).
+    env_inherit = HSTREAM_AMD_PROMPT_ENV + ["HSTREAM_AMD_TEST_STAGED"],
     imports = ["."],
     main = "AmdWindowCalibrationCases.py",
     tags = ["manual", "local", "gpu", "amd-only"],
@@ -5255,7 +5256,8 @@ py_test(
         "//scripts:reference_run_user_config.yaml",
         "//src/apps/hstream-finalize:hstream-finalize",
     ] + HSTREAM_AMD_WINDOW_RECORDS,
-    env_inherit = HSTREAM_AMD_PROMPT_ENV,
+    # The staged requests of the view edit's cases, for the one case that plays one (`view_board`).
+    env_inherit = HSTREAM_AMD_PROMPT_ENV + ["HSTREAM_AMD_TEST_STAGED"],
     imports = ["."],
     main = "AmdWindowCalibrationCases.py",
     tags = ["manual", "local", "gpu", "amd-only"],

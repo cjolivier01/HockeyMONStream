@@ -104,6 +104,14 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     claimed are each program's own. Then the window's same Play again, which is its Play of
                     a calibrated game: an owner reserved anew, nothing of a calibration asked, the page
                     again, answered, and the run publishes
+    view_board      the window's Play behind a saved view edit, of a game with the baseline's board: a request
+                    to frame the saved alignment again, which the desktop's own Save staged (the view edit's
+                    cases have the account: AmdViewEditCases.py; HSTREAM_AMD_TEST_STAGED names the staged
+                    states), played by the window's line of that Play, under the embedded windows with the
+                    DriveGPT database off and no prompt's variable. The view is framed again in a pass of its
+                    own, the mask made in the next, the alignment kept; Program then asks for the board's
+                    corners at the page, behind the restart, and the corners the case saves are the game's,
+                    on the output of the view framed again
 
 A launch has no limit of time, as the window's has none: a case stops it with the window's own `q` once its
 pairs have come. The window's variable of its own process names the launch's parent, as either program
@@ -149,6 +157,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import sys
 import tempfile
@@ -187,7 +196,12 @@ def launches():
 
 
 CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", "sensors", "board_moved", "new_named",
-         "turned_stitched", "whole_play", "whole_archive", "whole_stop"]
+         "turned_stitched", "whole_play", "whole_archive", "whole_stop", "view_board"]
+# The variable that names the directory of the saved requests the desktop staged, each as PLAN/_hockeymon
+# (AmdViewEditCases.py has the account), and the plan `view_board` plays: the width limit brought down.
+STAGED, STAGED_PLAN = "HSTREAM_AMD_TEST_STAGED", "width"
+# The stages of a view framed again, by the names the stitcher's records give them, and of the rink mask.
+REFRAME, MASK_STAGE = {"projection", "canvas"}, "rink-mask"
 
 # How many pairs a launch has reported, after its preview's first picture where it shows one, when it is told
 # to stop.
@@ -1107,6 +1121,50 @@ def whole_stop(line):
     page = page_answered(line, CORNERS, again, restarted=False)
     return dict(stopped=stopped, frames=frames, page=page, published=published(line, play, frames, again),
                 binding=bound(line, again))
+
+
+def view_board(line):
+    """The window's Play behind a saved view edit, of a game with the baseline's board: the game holds a request
+    to frame its saved alignment again, which the desktop's own Save staged, and the corners of its board are
+    nobody's. The window's line of that Play: the completion it asks for from the stage that frames, the
+    request's owner by its word and its variable, and no prompt's variable, since a view edit is reviewed only
+    where its review is asked; under the embedded windows, with the DriveGPT database off. The view is framed
+    again in a pass of its own and the rink mask made in the next, the alignment kept; Program then asks for
+    the board's corners at its first picture, at the selector's page, behind the record of its restart, and the
+    case answers: the corners are the game's, on the stitched output of the view framed again."""
+    context, case = line.context, line.case
+    staged = os.environ.get(STAGED)
+    assert staged, (line.name, "this case plays a request the desktop staged: name the staged states' directory in "
+                    + STAGED)
+    source = Path(staged) / STAGED_PLAN / "_hockeymon"
+    assert (source / "config.yaml").is_file(), (line.name, "no staged state for the plan", STAGED_PLAN, str(source))
+    shutil.copytree(source, case.state, symlinks=True)
+    state = case.state_saved() or {}
+    request = state.get("reframe")
+    assert request and state.get("status") == "pending" and state.get("stale_from") == "canvas", (
+        line.name, "the staged state holds no pending request", state.get("status"), state.get("stale_from"))
+    owner = request["desired_owner"]
+    assert not standing(case)["corners"], (line.name, "the staged game's board has corners", case.config)
+    # The two numbers the window holds the calibration to are the saved calibration's own.
+    line.points = int(state.get("control_points", line.points))
+    line.count = int(state.get("frame_count", line.count))
+    maps, output = case.maps(), (case.saved().get("rink") or {}).get("stitched_output_generation")
+    play = line.play(owner, stage="canvas", drivegpt=False, crop_dialog=False, leveling_dialog=False)
+    what = "the window's Play behind a saved view edit, the board's corners nobody's"
+    run, log, operator = launched(line, play, {}, answers_page(line, CORNERS))
+    frames = played(line, play, run, log, what)
+    stages = case.stages(run)
+    assert set(stages) == REFRAME | {MASK_STAGE} and set(stages.values()) == {"complete"}, (
+        line.name, what, "the stages of a view framed again, and the mask's", stages)
+    case.once(run, what)
+    assert not operator.asked, (line.name, what, "a prompt was asked", operator.prompts())
+    after = case.state_saved() or {}
+    assert after.get("status") == "complete" and not after.get("reframe") and not after.get("stale_from") and (
+        after.get("invalidation_id") == owner), (line.name, what, "the saved state after the view was framed", {
+            key: after.get(key) for key in ("status", "stale_from", "invalidation_id")}, bool(after.get("reframe")))
+    assert case.maps() != maps and case.saved()["rink"]["stitched_output_generation"] != output, (
+        line.name, what, "the view was not made again")
+    return dict(frames=frames, page=page_answered(line, CORNERS, what), stages=sorted(stages))
 
 
 def play_case(context, name):

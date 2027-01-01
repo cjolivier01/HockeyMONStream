@@ -1695,8 +1695,9 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // launch the start-up sees make its alignment, frame it again (unit 30g) or turn the saved output (unit
   // 30c), is asked without the corners the game has saved: the configurator retires them with the output
   // they were chosen on, and Program then asks for them at its first picture; behind a view framed again
-  // that Program is not played yet, and was refused above. A player scan's graph (unit 31f) has no cropper
-  // either: it draws no board and asks for no corners, and is asked as the panorama's line is. Three
+  // unit 30n plays the selector's page, and a launch with nobody to ask was refused above. A player scan's
+  // graph (unit 31f) has no cropper either: it draws no board and asks for no corners, and is asked as the
+  // panorama's line is. Three
   // members are the board's own camera's (unit 31i, ScoreboardCameraLaunch.h): whether the launch writes an
   // archive or shows a preview, where the line says it plays from, and whether the launch frames a saved
   // alignment again, behind which no launch has played a camera. The last is the kept graph's (unit 30m):

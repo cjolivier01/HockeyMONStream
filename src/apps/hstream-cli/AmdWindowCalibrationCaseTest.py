@@ -30,6 +30,43 @@ START = "60"
 LAUNCHES = dict(turned_stitched=2, whole_stop=2)
 PENDING = dict(restart=[True, True], turned_stitched=[True, False], whole_stop=[True, False])
 MANAGED = dict(whole_play=[True], whole_archive=[True], whole_stop=[True, True])
+# What a pending launch's four variables say, where that is not a calibration from its input with the
+# baseline's two numbers: a saved view edit is pending from the stage that frames, with the saved
+# calibration's own numbers.
+VARIABLES = dict(view_board=["1", "canvas", "1", "1500"])
+# A saved request to frame an alignment again, as far as the cases and the stand-in read one the desktop
+# staged: the settings, and the calibration's files.
+STAGED_VIEW = """game:
+  videos:
+    left: [a.mp4]
+    right: [b.mp4]
+  stitching:
+    frame_offsets: {left: 1.25, right: 0}
+hstream_ui:
+  show_crop_dialog: true
+  show_leveling_dialog: true
+  stitching_calibration:
+    status: pending
+    rink_mask_status: pending
+    stale_from: canvas
+    invalidation_id: the-view
+    control_points: 1500
+    frame_count: 1
+    reframe:
+      version: 1
+      source_owner: the-solve
+      desired_owner: the-view
+      desired_view: {max_output_width: 1536}
+stitching:
+  calibration_frame_count: 1
+  max_output_width: 1536
+rink:
+  mask_frame:
+    selection: "-00:00:01"
+  stitched_output_generation: the output of the-solve
+playback:
+  start_seconds: 60
+"""
 
 
 def cases():
@@ -117,6 +154,14 @@ def main():
         shutil.copy(baseline_file(), configs / "baseline.yaml")
         (configs / "ds_hockey_app_config.yaml").write_text("pipeline: {}\n")
         os.environ["HM_CONFIG_ROOT"] = str(configs)
+        # The saved requests the desktop staged, as far as the one case that plays one reads them.
+        staged = scratch / "staged" / module.STAGED_PLAN / "_hockeymon"
+        staged.mkdir(parents=True)
+        (staged / "config.yaml").write_text(STAGED_VIEW)
+        for name in ("hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_file.png",
+                     "stitching_canvas_provenance", "stitching_generation_id", "rink_mask_0.png"):
+            (staged / name).write_text("%s of the-solve\n" % name)
+        os.environ[module.STAGED] = str(scratch / "staged")
         # The tool the cases call beside the program: an `ffprobe` that reads how many pictures the stand-in's
         # archive says it holds.
         tools = scratch / "tools"
@@ -268,8 +313,9 @@ def main():
                     pending = ("HSTREAM_CALIBRATION_PENDING", "HSTREAM_CALIBRATION_START_STAGE",
                                "HM_STITCH_CALIBRATION_FRAME_COUNT", "HM_MAX_CONTROL_POINTS")
                     if env.get("HSTREAM_CALIBRATION_PENDING"):
-                        expect([env.get(name) for name in pending] == ["1", "input", "4", "1500"],
-                               "%s: the variables of a pending calibration" % case)
+                        expect([env.get(name) for name in pending] == VARIABLES.get(case, ["1", "input", "4", "1500"]),
+                               "%s: the variables of a pending calibration: %s" % (
+                                   case, [env.get(name) for name in pending]))
                     else:
                         expect(not any(name in env for name in pending),
                                "%s: a line of a calibrated game has no variable of a pending calibration" % case)
@@ -295,7 +341,7 @@ def main():
                 # Restart Stage forces in Stitching Calibration mode alone.
                 expect(all("--stitching-calibration-only" in args for args, _ in lines[at:] if
                            "--force-reconfigure" in args), "%s: a forced line is the panorama's" % case)
-        expect(len(module.CASES) == 12, "twelve cases")
+        expect(len(module.CASES) == 13, "thirteen cases")
         # What a case found is each program's own where the table says so: both play the line at eight bits
         # by the box, the application at eight bits and the launcher at ten.
         for role, said in (("launcher", 0), ("one", 1)):
@@ -354,6 +400,10 @@ def main():
                    "whole_stop in the %s's role: %s" % (role, got))
         expect(one["turn_keeps"] != launcher["turn_keeps"] and one["timeline"] != launcher["timeline"]
                and one["binding"] != launcher["binding"], "the two programs' answers differ where the table says")
+        for role in ("launcher", "one"):
+            got = found.get(("view_board", role)) or {}
+            expect(got.get("stages") == ["canvas", "projection", "rink-mask"] and got.get("page")
+                   and got.get("frames", 0) >= 30, "view_board in the %s's role: %s" % (role, got))
 
         for fault, case, application, named in (
                 # What every launch is held to.
@@ -495,7 +545,18 @@ def main():
                 # THE LINE THAT NAMES THE PLAYERS' BOXES, the detector and Home's sweater: the application
                 # plays it, and the launcher's own runner refuses it before it calibrates.
                 ("named_refused", "new_named", True, ("the line was refused",)),
-                ("boxes_play", "new_named", False, ("the status",))):
+                ("boxes_play", "new_named", False, ("the status",)),
+                # THE PAGE BEHIND A SAVED VIEW EDIT: the view is framed again and no alignment made, the
+                # request goes and the maps are other ones, and the board's corners are asked for behind it.
+                ("view_board_refused", "view_board", True, ("the line was refused",)),
+                ("reframe_solves", "view_board", True, ("the stages of a view framed again",)),
+                ("reframe_solves", "view_board", False, ("the stages of a view framed again",)),
+                ("reframe_keeps_request", "view_board", True, ("the saved state after the view was framed",)),
+                ("reframe_keeps_maps", "view_board", False, ("the view was not made again",)),
+                ("no_page", "view_board", True, ("the pages announced",)),
+                ("page_before_restart", "view_board", False, ("the restart was not acknowledged",)),
+                ("page_unsaved", "view_board", True, ("the corners saved",)),
+                ("ready_before_page", "view_board", False, ("a first picture was shown before the page",))):
             refused(fault, case, application, *named)
         # The tables are the start-up's own. An application whose table lacks a key the window's line names
         # refuses the line for it before it takes the game, and every case that calibrates fails on that: the
