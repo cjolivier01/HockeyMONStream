@@ -4917,6 +4917,11 @@ std::string SaidAt(GstPad* pad, const char* field = nullptr) {
 // and sends it on to the sink its output reads. A channel that asks nobody is the fault this was made for:
 // its opener is handed the cameras' size for a picture of the canvas's. A stitcher that has said no caps
 // yet answers nothing, and the caps that come stand.
+//
+// The channel does not count on the second caps. Where none come behind the stitcher's later size, the
+// picture that opens the output asks the stitcher once more: the entry is sent its own caps at the canvas's
+// size, ahead of that picture, and the opener and the sink the output reads have that size. Where the
+// stitcher names the size the entry keeps, or the channel asks nobody, nothing is sent.
 void TestThePicturesSizeFromTheStitcher() {
   struct One {
     std::string what;
@@ -4924,19 +4929,37 @@ void TestThePicturesSizeFromTheStitcher() {
     // come to the channel: a size, or nothing.
     bool asks;
     bool first, second;
-    // The size the entry keeps after the second caps, the opener is handed and the sink is sent.
+    // Whether the second caps come: the play tracker's first size again, with another frame rate.
+    bool again;
+    // The size the entry keeps at the first picture, the opener is handed and the sink is sent.
     std::string size;
   };
   for (const One& one :
-       {One{"a channel that asks a stitcher which sized its canvas later", true, true, true, "32x18"},
-        One{"a channel that asks nobody", false, true, true, "64x36"},
-        One{"a channel that asks a stitcher which has said no caps yet", true, false, false, "64x36"}}) {
+       {One{"a channel that asks a stitcher which sized its canvas later", true, true, true, true, "32x18"},
+        One{"a channel that asks nobody", false, true, true, true, "64x36"},
+        One{"a channel that asks a stitcher which has said no caps yet", true, false, false, true, "64x36"},
+        One{"a channel that asks and is sent no second caps", true, true, true, false, "32x18"},
+        One{"a channel that asks nobody and is sent no second caps", false, true, true, false, "64x36"},
+        One{"a channel that asks a stitcher of one size and is sent no second caps", true, true, false, false, "64x36"}}) {
     SaysSizes stitcher;
     Graph graph(kStitched, one.asks ? stitcher.Size() : nullptr);
     GstPad* entry = gst_element_get_static_pad(graph.channel, "sink");
     GstElement* handoff = gst_bin_get_by_name(GST_BIN(graph.channel), "stitched_gpu_preview_handoff");
     GstPad* read = handoff ? gst_element_get_static_pad(handoff, "sink") : nullptr;
     Expect(entry && read, one.what + ": the channel's entry and the sink its output reads");
+    // How many caps events reach the sink the output reads.
+    std::atomic<int> sent_on{0};
+    if (read)
+      gst_pad_add_probe(
+          read,
+          GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM,
+          +[](GstPad*, GstPadProbeInfo* info, gpointer count) {
+            if (GST_EVENT_TYPE(GST_PAD_PROBE_INFO_EVENT(info)) == GST_EVENT_CAPS)
+              ++*static_cast<std::atomic<int>*>(count);
+            return GST_PAD_PROBE_OK;
+          },
+          &sent_on,
+          nullptr);
     // The cameras' size at the stitcher, and the play tracker's first caps: the test's source says them
     // when it starts.
     if (one.first)
@@ -4945,21 +4968,33 @@ void TestThePicturesSizeFromTheStitcher() {
     // Each wait is over before what stands then is put into words: a function's arguments have no order.
     const bool came = Until([&] { return SaidAt(entry, "framerate") == "64x36 30/1"; });
     Expect(came, one.what + ": the first caps stand at the entry as they came: " + SaidAt(entry, "framerate"));
-    // The canvas is sized: the stitcher says its size, and the play tracker says its first size again.
+    const bool first_sent = Until([&] { return SaidAt(read, "framerate") == "64x36 30/1"; });
+    Expect(first_sent, one.what + ": and go on to the sink the output reads: " + SaidAt(read, "framerate"));
+    // The canvas is sized: the stitcher says its size, and the play tracker says its first size again, or
+    // says nothing.
     if (one.second)
       Expect(stitcher.Say(32, 18), one.what + ": the stitcher says its canvas's size");
-    GstCaps* again =
-        gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA,width=64,height=36,framerate=25/1");
-    gst_app_src_set_caps(GST_APP_SRC(graph.source), again);
-    gst_caps_unref(again);
-    const bool stand = Until([&] { return SaidAt(entry, "framerate") == one.size + " 25/1"; });
-    Expect(
-        stand,
-        one.what + ": the second caps stand at the entry at " + one.size + ", with what else they say: " +
-            SaidAt(entry, "framerate"));
-    const bool sent = Until([&] { return SaidAt(read, "framerate") == one.size + " 25/1"; });
-    Expect(sent, one.what + ": and go on to the sink the output reads: " + SaidAt(read, "framerate"));
+    const std::string rate = one.again ? "25/1" : "30/1";
+    if (one.again) {
+      GstCaps* again =
+          gst_caps_from_string("video/x-raw(memory:NVMM),format=RGBA,width=64,height=36,framerate=25/1");
+      gst_app_src_set_caps(GST_APP_SRC(graph.source), again);
+      gst_caps_unref(again);
+      const bool stand = Until([&] { return SaidAt(entry, "framerate") == one.size + " 25/1"; });
+      Expect(
+          stand,
+          one.what + ": the second caps stand at the entry at " + one.size + ", with what else they say: " +
+              SaidAt(entry, "framerate"));
+      const bool sent = Until([&] { return SaidAt(read, "framerate") == one.size + " 25/1"; });
+      Expect(sent, one.what + ": and go on to the sink the output reads: " + SaidAt(read, "framerate"));
+    } else {
+      Expect(
+          SaidAt(entry, "framerate") == "64x36 30/1" && sent_on == 1,
+          one.what + ": nothing comes to the entry when the stitcher sizes its canvas: " + SaidAt(entry, "framerate") +
+              ", caps events at the sink " + std::to_string(sent_on.load()));
+    }
     Expect(graph.opened == 0, one.what + ": no output opens for caps");
+    const int before = sent_on;
     // The picture, which in the graph is the canvas's.
     graph.Push();
     Expect(Until([&] { return graph.controls->pictures == 1; }), one.what + ": the first picture is taken");
@@ -4968,8 +5003,27 @@ void TestThePicturesSizeFromTheStitcher() {
     Expect(
         graph.opened == 1 && graph.opened_caps.find(width) != std::string::npos &&
             graph.opened_caps.find(height) != std::string::npos &&
-            graph.opened_caps.find("framerate=(fraction)25/1") != std::string::npos,
-        one.what + ": the opener is handed caps of " + one.size + ": " + graph.opened_caps);
+            graph.opened_caps.find("framerate=(fraction)" + rate) != std::string::npos,
+        one.what + ": the opener is handed caps of " + one.size + " at " + rate + ": " + graph.opened_caps);
+    Expect(
+        SaidAt(entry, "framerate") == one.size + " " + rate && SaidAt(read, "framerate") == one.size + " " + rate,
+        one.what + ": the entry and the sink the output reads have " + one.size + " behind the first picture: " +
+            SaidAt(entry, "framerate") + ", " + SaidAt(read, "framerate"));
+    // The first picture sends the entry its caps at the stitcher's size where the entry kept another, and
+    // nothing where it kept that size: one more caps event at the sink, or none.
+    const bool sized_at_the_picture = !one.again && one.asks && one.second;
+    Expect(
+        sent_on - before == (sized_at_the_picture ? 1 : 0),
+        one.what + ": caps events at the sink for the first picture: " + std::to_string(sent_on - before));
+    // A picture behind the first asks nothing: the stitcher may say what it likes.
+    Expect(stitcher.Say(48, 28), one.what + ": the stitcher says another size behind the first picture");
+    const int at_the_second = sent_on;
+    graph.Push();
+    Expect(Until([&] { return graph.controls->pictures == 2; }), one.what + ": the second picture is taken");
+    Expect(
+        graph.opened == 1 && sent_on == at_the_second && SaidAt(entry, "framerate") == one.size + " " + rate,
+        one.what + ": a picture behind the first changes nothing: " + SaidAt(entry, "framerate") + ", caps events " +
+            std::to_string(sent_on - at_the_second));
     if (read)
       gst_object_unref(read);
     if (handoff)
@@ -4986,6 +5040,11 @@ void TestThePicturesSizeFromTheStitcher() {
 // stitcher, the two caps that come name one size and there is nothing to hand on: the frame's pad keeps the
 // cameras' size. A channel of a graph that plays asks too, of a stitcher that said its canvas's size from
 // the start: nothing changes.
+//
+// And the same channels where no second caps come behind the stitcher's later size: a picture comes in
+// their place, as the first picture of a kept graph would if the play tracker's two caps were one text.
+// The kept graph's channel asks the stitcher at that picture, and its frame's pad ends at the canvas's size
+// all the same; the others keep the cameras'.
 void TestTheFramesBehindAPlayTracker() {
   struct One {
     std::string what;
@@ -4993,12 +5052,23 @@ void TestTheFramesBehindAPlayTracker() {
     // What the stitcher has said before each of the two caps that come to the channel: a width, or none.
     int first, second;
     std::string size;
+    // Whether the second caps come. Where they do not, a picture comes in their place.
+    bool again = true;
   };
   for (const One& one :
        {One{"a kept graph's channel, which asks the stitcher and hands later caps on", true, true, 640, 320, "320x96"},
         One{"a channel that hands later caps on and asks nobody", false, true, 640, 320, "640x480"},
         One{"a kept graph's channel whose stitcher has said no caps yet", true, true, 0, 0, "640x480"},
-        One{"a channel of a graph that plays", true, false, 640, 640, "640x480"}}) {
+        One{"a channel of a graph that plays", true, false, 640, 640, "640x480"},
+        One{"a kept graph's channel that is sent a picture and no second caps", true, true, 640, 320, "320x96", false},
+        One{"a channel that hands on, asks nobody and is sent a picture and no second caps",
+            false,
+            true,
+            640,
+            320,
+            "640x480",
+            false},
+        One{"a channel of a graph that plays, sent a picture and no second caps", true, false, 640, 640, "640x480", false}}) {
     SaysSizes stitcher;
     PreviewChannelParts parts;
     parts.channel = kStitched;
@@ -5056,15 +5126,34 @@ void TestTheFramesBehindAPlayTracker() {
     const bool made = Until([&] { return SaidAt(frame) == "640x480"; });
     Expect(made, one.what + ": the frame's pad has the caps the demux made: " + SaidAt(frame));
     Expect(SaidAt(entry, "framerate") == "640x480 30/1", one.what + ": the entry keeps the first caps as they came");
-    // The canvas is sized; the play tracker says its first size again.
-    Expect(started && says(one.second) && caps(640, 480, 25), one.what + ": the entry takes the second caps");
-    Expect(
-        SaidAt(entry, "framerate") == (one.asks && one.second == 320 ? "320x96 25/1" : "640x480 25/1"),
-        one.what + ": the entry keeps the second caps at the size the stitcher says: " + SaidAt(entry, "framerate"));
-    // The demux has the second caps once its own pad keeps them: what it made of them is made by then.
     GstPad* into = frames ? gst_element_get_static_pad(frames, "sink") : nullptr;
-    const bool reached = Until([&] { return SaidAt(into, "framerate").find(" 25/1") != std::string::npos; });
-    Expect(reached, one.what + ": the second caps reach the demux: " + SaidAt(into, "framerate"));
+    if (one.again) {
+      // The canvas is sized; the play tracker says its first size again.
+      Expect(started && says(one.second) && caps(640, 480, 25), one.what + ": the entry takes the second caps");
+      Expect(
+          SaidAt(entry, "framerate") == (one.asks && one.second == 320 ? "320x96 25/1" : "640x480 25/1"),
+          one.what + ": the entry keeps the second caps at the size the stitcher says: " + SaidAt(entry, "framerate"));
+      // The demux has the second caps once its own pad keeps them: what it made of them is made by then.
+      const bool reached = Until([&] { return SaidAt(into, "framerate").find(" 25/1") != std::string::npos; });
+      Expect(reached, one.what + ": the second caps reach the demux: " + SaidAt(into, "framerate"));
+    } else {
+      // The canvas is sized, and the play tracker says nothing: the next thing at the entry is a picture.
+      // The test's opener makes no output, so the picture goes no further than the entry; what the channel
+      // sends its branch for it has gone before.
+      Expect(started && says(one.second), one.what + ": the stitcher says its later size");
+      const bool sized = one.asks && one.second == 320;
+      Expect(
+          entry && gst_pad_chain(entry, gst_buffer_new_allocate(nullptr, 16, nullptr)) == GST_FLOW_OK,
+          one.what + ": the entry takes a picture");
+      Expect(
+          SaidAt(entry, "framerate") == (sized ? "320x96 30/1" : "640x480 30/1"),
+          one.what + ": the entry keeps its caps at the size the stitcher says: " + SaidAt(entry, "framerate"));
+      // What the entry sent on reaches the demux behind the queue between them.
+      const bool reached = Until([&] { return SaidAt(into) == (sized ? "320x96" : "640x480"); });
+      Expect(reached, one.what + ": the demux has the entry's caps: " + SaidAt(into));
+      const bool handed = Until([&] { return SaidAt(frame) == one.size; });
+      Expect(handed, one.what + ": the frame's pad comes to " + one.size + ": " + SaidAt(frame));
+    }
     Expect(SaidAt(frame) == one.size, one.what + ": the frame's pad is at " + one.size + ": " + SaidAt(frame));
     gst_element_set_state(element, GST_STATE_NULL);
     if (into)

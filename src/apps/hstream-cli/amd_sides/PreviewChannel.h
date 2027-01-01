@@ -253,6 +253,15 @@ struct PreviewChannelParts {
   // with no lock of the channel's held; it may wait for nothing and post nothing. False where the stitcher
   // has said no caps yet, or caps without a size: the event's own size stands. None: the caps at the entry
   // name the size, as for a camera's channel, whose caps are the sources' own.
+  //
+  // It is asked once more by the picture that opens the output, before the opener reads the entry's caps:
+  // where the entry keeps another size than this answers, the entry is sent its own caps at the size
+  // answered, ahead of that picture. The channel does not count on a caps event that comes behind the
+  // stitcher's later size. One comes today, in a graph that calibrates and is kept, because the play
+  // tracker's second source caps are another text than its first, though they name the same size: its first
+  // took `interlace-mode` and `block-linear` from the converter behind it and its second have neither, and
+  // GStreamer's base transform sends source caps only where they differ from the ones the pad has. Were the
+  // two one text, no event would come. Nothing is asked of a picture behind the one that opens.
   std::function<bool(int* width, int* height)> picture_size;
 };
 

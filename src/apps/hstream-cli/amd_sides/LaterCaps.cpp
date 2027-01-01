@@ -59,10 +59,16 @@ GstPadProbeReturn AtTheDemux(GstPad* pad, GstPadProbeInfo* info, gpointer) {
 
 bool HandOnLaterCaps(GstElement* demux) {
   GstPad* sink = demux ? gst_element_get_static_pad(demux, "sink") : nullptr;
-  if (!sink)
-    return false;
-  const gulong probe = gst_pad_add_probe(sink, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, AtTheDemux, nullptr, nullptr);
-  gst_object_unref(sink);
+  const gulong probe =
+      sink ? gst_pad_add_probe(sink, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, AtTheDemux, nullptr, nullptr) : 0;
+  if (sink)
+    gst_object_unref(sink);
+  // Said here, once, because neither caller has anything else to do with the answer: what stands behind the
+  // demux then keeps the first size, and says so itself at its first picture of another.
+  if (!probe)
+    g_printerr(
+        "A batch demux's later caps cannot be handed on: %s\n",
+        !demux ? "there is no demux" : !sink ? "the demux has no pad named sink" : "its pad took no probe");
   return probe != 0;
 }
 

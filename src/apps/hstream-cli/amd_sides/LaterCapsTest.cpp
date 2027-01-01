@@ -1,13 +1,16 @@
 // A batch demux's later caps, handed on to its source pads (LaterCaps.h): the batch demux itself, given
 // events alone. What the demux makes of a caps event behind its `update-caps` event by itself, which is
-// nothing, is held first: the hand-on stands on it. Then the two functions Stitched's channel sizes a caps
-// event with: the size a pad's caps name, and a caps event at another size. No picture and no device.
+// nothing, is held first: the hand-on stands on it. Then the hand-on: the pad's own caps at the later size,
+// which are another text than the later event's; a size that differs in one dimension; a hand-on that cannot
+// be placed, which says one line. Then the two functions Stitched's channel sizes a caps event with: the
+// size a pad's caps name, and a caps event at another size. No picture and no device.
 // docs/gpu-backend-one-application-plan.md, unit 30m.
 #include <gst/gst.h>
 
 #include <cstdlib>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <gst-nvevent.h>
@@ -46,29 +49,31 @@ std::string Size(int width, int height) {
   return std::to_string(width) + "x" + std::to_string(height);
 }
 
-// A picture's caps as a stitcher says them, at a size.
-GstCaps* Picture(int width, int height) {
-  return gst_caps_new_full(
-      gst_structure_new(
-          "video/x-raw",
-          "format",
-          G_TYPE_STRING,
-          "RGBA",
-          "width",
-          G_TYPE_INT,
-          width,
-          "height",
-          G_TYPE_INT,
-          height,
-          "framerate",
-          GST_TYPE_FRACTION,
-          60000,
-          1001,
-          "batch-size",
-          G_TYPE_UINT,
-          1u,
-          nullptr),
+// A picture's caps as a stitcher says them, at a size: a batch of one picture, or of `batch`; and with one
+// more field, named `with`, where the caller has one.
+GstCaps* Picture(int width, int height, unsigned batch = 1, const char* with = nullptr) {
+  GstStructure* fields = gst_structure_new(
+      "video/x-raw",
+      "format",
+      G_TYPE_STRING,
+      "RGBA",
+      "width",
+      G_TYPE_INT,
+      width,
+      "height",
+      G_TYPE_INT,
+      height,
+      "framerate",
+      GST_TYPE_FRACTION,
+      60000,
+      1001,
+      "batch-size",
+      G_TYPE_UINT,
+      batch,
       nullptr);
+  if (with)
+    gst_structure_set(fields, with, G_TYPE_STRING, "progressive", nullptr);
+  return gst_caps_new_full(fields, nullptr);
 }
 
 GstCaps* Nvmm(GstCaps* caps) {
@@ -138,8 +143,8 @@ struct Graph {
   }
 
   // A caps event of a size comes to the demux's pad `sink`.
-  bool Caps(int width, int height) {
-    GstCaps* caps = Nvmm(Picture(width, height));
+  bool Caps(int width, int height, unsigned batch = 1, const char* with = nullptr) {
+    GstCaps* caps = Nvmm(Picture(width, height, batch, with));
     const bool taken = gst_pad_send_event(sink, gst_event_new_caps(caps));
     gst_caps_unref(caps);
     return taken;
@@ -197,14 +202,20 @@ void TestTheDemuxByItself() {
       "and by itself it makes nothing of them: the source pad keeps the first size: " + Joined(graph.said[0]));
 }
 
-// Handed on: the second caps event reaches the source pad, as the pad's own caps at the new size.
+// Handed on: the second caps event reaches the source pad, as the pad's own caps at the new size. The two
+// caps events are two texts beyond their sizes, as they are in the application: both say a batch of four,
+// where the demux writes a batch of one into the caps it makes, and each has a field the other has not. So
+// the pad's own caps at the new size are another text than the second event's own caps, and the row tells
+// which of the two was pushed.
 void TestHandedOn() {
   Graph graph(1);
   Expect(HandOnLaterCaps(graph.demux), "the hand-on is placed");
-  Expect(graph.Caps(kCameraWidth, kCameraHeight) && graph.UpdateCaps(0), "the first caps and the update-caps event");
+  Expect(
+      graph.Caps(kCameraWidth, kCameraHeight, 4, "interlace-mode") && graph.UpdateCaps(0),
+      "the first caps and the update-caps event");
   Expect(Joined(graph.said[0]) == kCamera, "the first caps are the demux's own: " + Joined(graph.said[0]));
   GstCaps* first = gst_pad_get_current_caps(graph.sources[0]);
-  Expect(graph.Caps(kCanvasWidth, kCanvasHeight), "the second caps are taken");
+  Expect(graph.Caps(kCanvasWidth, kCanvasHeight, 4, "colorimetry"), "the second caps are taken");
   Expect(
       Joined(graph.said[0]) == kCamera + " " + kCanvas && graph.Has(0) == kCanvas,
       "the source pad is sent caps at the canvas's size: " + Joined(graph.said[0]));
@@ -217,6 +228,17 @@ void TestHandedOn() {
     Expect(
         gst_caps_is_strictly_equal(expected, second),
         std::string("the caps are the pad's own at that size: ") + text);
+    // And so not the second event's: the pad's batch is the demux's one, it has the first caps' field and
+    // not the second's.
+    const GstStructure* fields = gst_caps_get_structure(second, 0);
+    guint batch = 0;
+    Expect(
+        gst_structure_get_uint(fields, "batch-size", &batch) && batch == 1 &&
+            gst_structure_has_field(fields, "interlace-mode") && !gst_structure_has_field(fields, "colorimetry"),
+        std::string("the caps are not the second event's own: ") + text);
+    GstCaps* events = Nvmm(Picture(kCanvasWidth, kCanvasHeight, 4, "colorimetry"));
+    Expect(!gst_caps_is_equal(events, second), std::string("nor equal to them: ") + text);
+    gst_caps_unref(events);
     g_free(text);
     gst_caps_unref(expected);
   } else {
@@ -239,6 +261,23 @@ void TestHandedOn() {
   // that size, as it does at a seek's new source.
   Expect(graph.UpdateCaps(0), "a second update-caps event is taken");
   Expect(graph.Has(0) == kOther, "the demux makes its caps at the size it holds: " + graph.Has(0));
+}
+
+// A later size that differs from the pad's in one dimension is another size: in its height alone, as a
+// canvas as wide as the cameras' picture has it, and in its width alone.
+void TestOneDimension() {
+  const std::string lower = Size(kCameraWidth, kCanvasHeight), narrower = Size(kCanvasWidth, kCanvasHeight);
+  Graph graph(1);
+  Expect(HandOnLaterCaps(graph.demux), "the hand-on is placed");
+  Expect(graph.Caps(kCameraWidth, kCameraHeight) && graph.UpdateCaps(0), "the first caps and the update-caps event");
+  Expect(graph.Caps(kCameraWidth, kCanvasHeight), "caps of the same width and another height are taken");
+  Expect(
+      Joined(graph.said[0]) == kCamera + " " + lower && graph.Has(0) == lower,
+      "a size of another height alone is handed on: " + Joined(graph.said[0]));
+  Expect(graph.Caps(kCanvasWidth, kCanvasHeight), "caps of the same height and another width are taken");
+  Expect(
+      Joined(graph.said[0]) == kCamera + " " + lower + " " + narrower && graph.Has(0) == narrower,
+      "a size of another width alone is handed on: " + Joined(graph.said[0]));
 }
 
 // Before the `update-caps` event no source pad has caps: nothing is handed on, and the demux makes the
@@ -279,13 +318,26 @@ void TestTwoPads() {
 
 // What is no caps event of a picture's size changes nothing, and nothing is placed where there is no pad.
 void TestNothingToHandOn() {
+  // A hand-on that cannot be placed says one line, on the error stream: nobody reads its answer.
+  static std::string said;
+  g_set_printerr_handler(+[](const gchar* text) { said += text; });
   Expect(!HandOnLaterCaps(nullptr), "no element: nothing is placed");
+  Expect(
+      said == "A batch demux's later caps cannot be handed on: there is no demux\n",
+      "and that is said in one line: " + said);
+  said.clear();
   GstElement* source = gst_element_factory_make("fakesrc", nullptr);
   Expect(source && !HandOnLaterCaps(source), "an element without a pad `sink`: nothing is placed");
+  Expect(
+      said == "A batch demux's later caps cannot be handed on: the demux has no pad named sink\n",
+      "and that is said in one line: " + said);
+  said.clear();
   if (source)
     gst_object_unref(gst_object_ref_sink(source));
   Graph graph(1);
   Expect(HandOnLaterCaps(graph.demux), "the hand-on is placed");
+  Expect(said.empty(), "a hand-on that is placed says nothing: " + said);
+  g_set_printerr_handler(nullptr);
   Expect(graph.Caps(kCameraWidth, kCameraHeight) && graph.UpdateCaps(0), "the first caps and the update-caps event");
   gst_pad_send_event(graph.sink, gst_event_new_tag(gst_tag_list_new_empty()));
   Expect(
@@ -354,6 +406,23 @@ void TestACapsEventAtAnotherSize() {
   gst_event_parse_caps(event, &still);
   Expect(gst_caps_is_equal(still, said), "the event it was made from is as it was");
   Expect(CapsEventAtSize(event, kCameraWidth, kCameraHeight) == nullptr, "nothing for the size the event has");
+  // A size that differs from the event's in one dimension is another size.
+  for (const auto& [width, height] :
+       {std::pair<int, int>{kCameraWidth, kCanvasHeight}, std::pair<int, int>{kCanvasWidth, kCameraHeight}}) {
+    GstEvent* other = CapsEventAtSize(event, width, height);
+    Expect(other != nullptr, "an event is made for a size of one other dimension: " + Size(width, height));
+    if (other) {
+      GstCaps* has = nullptr;
+      gst_event_parse_caps(other, &has);
+      int has_width = 0, has_height = 0;
+      gst_structure_get_int(gst_caps_get_structure(has, 0), "width", &has_width);
+      gst_structure_get_int(gst_caps_get_structure(has, 0), "height", &has_height);
+      Expect(
+          has_width == width && has_height == height,
+          "at that size: " + Size(has_width, has_height) + " for " + Size(width, height));
+      gst_event_unref(other);
+    }
+  }
   Expect(
       CapsEventAtSize(event, 0, kCanvasHeight) == nullptr && CapsEventAtSize(event, kCanvasWidth, -1) == nullptr,
       "nothing for a size that is none");
@@ -372,12 +441,14 @@ void TestACapsEventAtAnotherSize() {
 
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
-  // A critical of GLib's or of GStreamer's ends this test: an event pushed on a pad that is none, or out of
-  // its order, says nothing else.
-  g_log_set_always_fatal(static_cast<GLogLevelFlags>(G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL));
+  // A critical or a warning of GLib's or of GStreamer's ends this test: an event pushed on a pad that is none
+  // says a critical and nothing else, and a sticky event out of its order a warning.
+  g_log_set_always_fatal(
+      static_cast<GLogLevelFlags>(G_LOG_FATAL_MASK | G_LOG_LEVEL_CRITICAL | G_LOG_LEVEL_WARNING));
   Expect(register_hstream_batch_demux(), "the batch demux is registered");
   TestTheDemuxByItself();
   TestHandedOn();
+  TestOneDimension();
   TestBeforeTheUpdate();
   TestTwoPads();
   TestNothingToHandOn();

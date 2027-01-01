@@ -523,6 +523,30 @@ class Channel {
     output_paused_ = false;
   }
 
+  // The entry's caps at the size the channel's parts name now, where the entry keeps another
+  // (PreviewChannelParts::picture_size, unit 30m). Every caps event that comes to the entry is given that
+  // size there (AtEntry), but whether one comes once the size has changed is not the channel's to count on
+  // (PreviewChannel.h says when one does). So the picture that opens the output asks once more: where the
+  // size the entry keeps is not the one its parts name, the entry is sent its own caps at that size. The
+  // pad keeps them, the branch gets them in the stream's order, ahead of the picture, and the opener reads
+  // them. It runs on the thread that brings the picture, which holds the pad's stream lock; the event takes
+  // that lock again. An entry that does not take the event keeps the caps it has, and the output then
+  // answers for a picture of another size as it did. Nothing is asked of a picture behind the one that opens.
+  void SizeTheEntry(GstPad* pad) {
+    if (!parts_.picture_size)
+      return;
+    int width = 0, height = 0;
+    if (!parts_.picture_size(&width, &height))
+      return;
+    GstEvent* kept = gst_pad_get_sticky_event(pad, GST_EVENT_CAPS, 0);
+    if (!kept)
+      return;
+    GstEvent* sized = CapsEventAtSize(kept, width, height);
+    gst_event_unref(kept);
+    if (sized)
+      (void)gst_pad_send_event(pad, sized);
+  }
+
   // A picture is at the entry of Stitched's or a camera's channel: the first opens the output before it
   // goes on. Every picture asks; all but the first find it open.
   void AtPicture(GstPad* pad) {
@@ -543,6 +567,9 @@ class Channel {
         return;
       ++opening_;
     }
+    // The size of the channel's pictures, asked once more before the opener reads the entry's caps (unit
+    // 30m). No lock of the channel's is held.
+    SizeTheEntry(pad);
     absl::StatusOr<std::unique_ptr<PreviewOutput>> opened =
         absl::FailedPreconditionError("the picture came without its caps");
     if (GstCaps* caps = gst_pad_get_current_caps(pad)) {

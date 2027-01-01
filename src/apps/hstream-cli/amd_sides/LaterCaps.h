@@ -39,22 +39,32 @@
 // no side reaches into: the sinks' side gives that element one caps event, the last (ArchiveSinks.cpp).
 //
 // Behind the play tracker the stitcher's later size does not come by itself. The play tracker's element
-// says the size of its first caps again when the stitcher's caps change: an element of the shared video
-// plugin whose output size nothing names takes it from its input once, at its first negotiation, and keeps
-// it (gstvideoprep.cpp, gst_videoprep_fixate_caps), unless its algorithm sizes its output while it runs,
-// as the stitcher's and the cropper's do and the play tracker's does not. So behind the play tracker of a
-// graph that calibrates and is kept the caps name the cameras' size, twice, for pictures of the canvas's.
+// keeps the size of its first caps when the stitcher's caps change: an element of the shared video plugin
+// whose output size nothing names takes it from its input once, at its first negotiation, and keeps it
+// (gstvideoprep.cpp, gst_videoprep_fixate_caps), unless its algorithm sizes its output while it runs, as
+// the stitcher's and the cropper's do and the play tracker's does not. So behind the play tracker of a
+// graph that calibrates and is kept the caps name the cameras' size for pictures of the canvas's. In that
+// graph today they name it twice: the play tracker's second source caps are another text than its first,
+// without the two fields its first took from the converter behind it (`interlace-mode`, `block-linear`),
+// and GStreamer's base transform sends source caps that differ from the ones its pad has. Were they one
+// text, no second caps event would come.
 // The channel of Stitched's stands there. It asks the stitcher itself: a caps event at its entry is given
 // the size the stitcher's own source caps name (SizeSaidAt, CapsEventAtSize; PreviewChannel.h,
-// PreviewChannelParts::picture_size), and the demux inside the channel then gets the two sizes, the second
-// of which the probe hands on. Nothing of the shared plugin is changed for it. Nothing else behind the
-// play tracker takes a size from its caps on AMD: the cropper's converter passes a picture through on caps
-// that are equal on its two sides, and the stitched archive's copy is taken before the play tracker.
+// PreviewChannelParts::picture_size), and the picture that opens its output asks once more, so that the
+// channel does not lean on a second event: where the entry keeps another size than the stitcher names, the
+// entry is sent its own caps at the stitcher's size, ahead of that picture. Either way the demux inside the
+// channel gets the two sizes, the second of which the probe hands on. Nothing of the shared plugin is
+// changed for it. Nothing else behind the play tracker takes a size from its caps on AMD: the cropper's
+// converter passes a picture through on caps that are equal on its two sides, and the stitched archive's
+// copy is taken before the play tracker.
 // docs/gpu-backend-one-application-plan.md, unit 30m.
 namespace hm::application::amd {
 
 // Hands the later caps of `demux` on from now on: one probe at its pad `sink`, which stays for as long as
-// the pad does. False, and nothing added, where the element is null or has no pad of that name.
+// the pad does. False, and nothing added, where the element is null or has no pad of that name; it then
+// says one line on the error stream (`A batch demux's later caps cannot be handed on: WHY`), which is all a
+// launch says of it before its output answers for a picture of another size: both callers place it where
+// they have nobody to hand the answer to.
 bool HandOnLaterCaps(GstElement* demux);
 
 // The size the caps name that `pad` has now. False, with the two numbers as they were, where the pad is
