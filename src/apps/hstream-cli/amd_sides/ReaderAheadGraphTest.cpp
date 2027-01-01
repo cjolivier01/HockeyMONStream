@@ -29,6 +29,15 @@
 //   a process ends, from no time later to past the placing. Each ends by status 0, whether its reader was
 //   still being made or stood in the slot, and no chapter is open where what the copy registered for its
 //   end before it began the reader is run: the making and its reader have ended by then;
+// - a reader that was given to a source which never starts: a copy prepares, makes its source as the
+//   sources' side makes it, which gives it the reader, starts nothing and ends as a launch ends whose
+//   pipeline's making failed behind its sources: the pass's release takes nothing back, and no chapter is
+//   open where the copy's end runs what it registered first, the process's end having taken the reader back
+//   and ended it. Another releases those sources as a stage's cleanup does: the reader stands in the slot
+//   again, whole, and the pass's release ends it;
+// - the launch's own makers behind a detector the launcher's reading refuses: the preparation ends at its
+//   detector with the error and the words it has with no reader begun, and nothing of a reader stands
+//   behind it;
 // - with a model the run names (HSTREAM_AMD_TEST_ONNX: the shipped FP16 file's settings over that model,
 //   in a configuration directory of its own), the cameras beside that model's compile, and the first
 //   source behind it.
@@ -235,6 +244,27 @@ bool OnlyTheCachesLine(const std::string& said, bool hit) {
       said.find_first_not_of("0123456789abcdef", told.size()) == said.size() - 1;
 }
 
+// What `call` writes to the standard output while it runs.
+std::string OnTheStandardOutput(const std::function<void()>& call) {
+  std::cout.flush();
+  std::fflush(stdout);
+  FILE* const file = std::tmpfile();
+  const int saved = dup(STDOUT_FILENO);
+  dup2(fileno(file), STDOUT_FILENO);
+  call();
+  std::cout.flush();
+  std::fflush(stdout);
+  dup2(saved, STDOUT_FILENO);
+  close(saved);
+  std::string text;
+  std::rewind(file);
+  char buffer[4096];
+  for (size_t count; (count = std::fread(buffer, 1, sizeof buffer, file)) > 0;)
+    text.append(buffer, count);
+  std::fclose(file);
+  return text;
+}
+
 // What an application gives its preview object, with stages of this test's (as amd_resolved_document_test
 // makes one).
 struct Application {
@@ -315,16 +345,22 @@ struct Stage {
     config.hmsticher_config.right_frame_offset_ns = right_ns;
   }
 
-  // Model preparation, as the application asks it; what it said on stderr goes to `said`.
+  // Model preparation, as the application asks it; what it said on stderr goes to `said`, and what it
+  // wrote to the standard output, where a record of the application's would be, to `out` where that is
+  // asked.
   absl::Status Prepare(
       const fs::path& directory,
       std::string* said,
-      std::function<bool()> cancelled = [] { return false; }) {
+      std::function<bool()> cancelled = [] { return false; },
+      std::string* out = nullptr) {
     hm::application::ModelPreparation preparation;
     preparation.announce = [](const char*) {};
     preparation.cancelled = std::move(cancelled);
     absl::Status prepared;
-    *said = Said([&] { prepared = hm::application::PrepareModels(pipeline, directory, preparation); });
+    const std::string written = OnTheStandardOutput(
+        [&] { *said = Said([&] { prepared = hm::application::PrepareModels(pipeline, directory, preparation); }); });
+    if (out)
+      *out = written;
     return prepared;
   }
 };
@@ -615,6 +651,13 @@ std::string OnOneLine(const std::string& text) {
 //     says how long the stop took (STOPPED_IN), how many chapters are open behind it (OPEN) and whether the
 //     slot holds a reader (HOLDS). Its standard error is its standard output from its first line on: the
 //     program that runs it reads everything a library said in it.
+//   given-ends      prepares for a line that plays, makes its first source as the sources' side makes it,
+//     which gives the source the reader (MADE, GIVEN, NOTED, OPEN_WITH_THE_SOURCE), starts nothing, releases
+//     what was prepared as a pass's end does (HOLDS_BEHIND_THE_PASS, NOTED_BEHIND_THE_PASS,
+//     OPEN_BEHIND_THE_PASS) and ends as a process ends: a launch whose pipeline's making failed behind its
+//     sources. OPEN_AT_THE_END as for `ends`.
+//   given-released  the same, with the sources released between the making and the pass's end, as a stage's
+//     cleanup releases them (HOLDS_BEHIND_THE_SOURCES, NOTED_BEHIND_THE_SOURCES, OPEN_BEHIND_THE_SOURCES).
 int AsACopy(const std::string& word, const fs::path& root, long delay_ms) {
   const Files files = FilesUnder(root);
   const fs::path directory = root / "configuration";
@@ -659,6 +702,42 @@ int AsACopy(const std::string& word, const fs::path& root, long delay_ms) {
     std::cout.flush();
     // The process ends: its statics are destroyed, the process's making among them.
     std::exit(begun ? 0 : 3);
+  }
+  if (word == "given-ends" || word == "given-released") {
+    ahead::KeepPlays(ahead::Plays{kStartPair * kFrame});
+    chapters_of_the_copy = files;
+    // Registered ahead of the preparation, which makes the process's object: it runs behind that object's end.
+    std::atexit(SayTheChaptersOpenAtTheEnd);
+    std::string said;
+    const absl::Status prepared = stage.Prepare(directory, &said);
+    std::cout << "PREPARED " << (prepared.ok() ? "ok" : prepared.ToString()) << std::endl;
+    // The launch's first source, as the sources' side makes it: the making waits for the reader that was
+    // begun and gives it to the element. The source is never started.
+    NvDsSrcParentBin& bin = stage.context->pipeline.multi_src_bin;
+    const bool made = create_multi_source_bin(2, stage.context->config.multi_source_config, &bin);
+    GstElement* const element = made ? hm::sources::Element(&bin) : nullptr;
+    auto& slot = amd::LentReaderOfTheProcess();
+    auto& note = amd::GivenReaderOfTheProcess();
+    std::cout << "MADE " << (made ? 1 : 0) << std::endl;
+    std::cout << "GIVEN " << (element && VaStereoSourceElement::GivenReaderConfig(element) ? 1 : 0) << std::endl;
+    std::cout << "NOTED " << (note.Noted() ? 1 : 0) << std::endl;
+    std::cout << "OPEN_WITH_THE_SOURCE " << OpenChapters(files) << std::endl;
+    if (word == "given-released") {
+      // A stage's cleanup of a pipeline that was made and never played: the sources' release.
+      release_uri_playlist_generation_state(&bin);
+      std::cout << "HOLDS_BEHIND_THE_SOURCES " << (slot.Holds() ? 1 : 0) << std::endl;
+      std::cout << "NOTED_BEHIND_THE_SOURCES " << (note.Noted() ? 1 : 0) << std::endl;
+      std::cout << "OPEN_BEHIND_THE_SOURCES " << OpenChapters(files) << std::endl;
+    }
+    // The pass's end, however the pass ends: the release of what model preparation kept.
+    hm::application::ReleasePreparedModels();
+    std::cout << "HOLDS_BEHIND_THE_PASS " << (slot.Holds() ? 1 : 0) << std::endl;
+    std::cout << "NOTED_BEHIND_THE_PASS " << (note.Noted() ? 1 : 0) << std::endl;
+    std::cout << "OPEN_BEHIND_THE_PASS " << OpenChapters(files) << std::endl;
+    std::cout.flush();
+    // The process ends, as a launch ends whose pipeline's making failed: nothing destroys the pipeline, and
+    // the process's statics are destroyed, the process's object among them.
+    std::exit(prepared.ok() && made ? 0 : 3);
   }
   if (word == "stops") {
     dup2(STDOUT_FILENO, STDERR_FILENO);
@@ -731,9 +810,9 @@ void TheReaderBesideTheCompile(
     // A line that plays: the reader is begun beside the detector's preparation.
     ahead::KeepPlays(ahead::Plays{start});
     Stage stage(files, right_ns);
-    std::string said;
+    std::string said, out;
     const auto began = std::chrono::steady_clock::now();
-    const absl::Status prepared = stage.Prepare(directory, &said);
+    const absl::Status prepared = stage.Prepare(directory, &said, [] { return false; }, &out);
     const long prepared_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began).count();
     Expect(
@@ -745,6 +824,8 @@ void TheReaderBesideTheCompile(
       Expect(
           named.size() == 1 && OnlyTheCachesLine(said, named.front().hit),
           with + "and says the model cache's one line and nothing else: " + said);
+    // A record of the application's is a line of its standard output: the step writes none.
+    Expect(out.empty(), with + "and nothing on its standard output, where a record would be: " + out);
     Expect(amd::ReaderAheadOfTheProcess().Standing() || slot.Holds(), with + "a reader was begun");
     // The launch's first source, made from what the side makes its element from, is given what the slot
     // holds as the side gives it: the giving waits for the making.
@@ -754,6 +835,7 @@ void TheReaderBesideTheCompile(
       Expect(
           !amd::ReaderAheadOfTheProcess().Standing() && !slot.Holds(),
           with + "nothing stands behind the giving: the making was waited for, and the slot is empty");
+      Expect(amd::GivenReaderOfTheProcess().Noted(), with + "the giving is noted: the process's note names the source");
       Expect(
           VaStereoSourceElement::GivenReaderPlace(graph.element) == std::optional<GstClockTime>(start),
           with + "the reader stands at the launch's start");
@@ -767,6 +849,9 @@ void TheReaderBesideTheCompile(
           VaStereoSourceElement::UsedGivenReader(graph.element) &&
               VaStereoSourceElement::UsedGivenReaderWhereItStood(graph.element),
           with + "from the reader it was given, where that stood: it opened no camera and placed none");
+      Expect(
+          !amd::GivenReaderOfTheProcess().Noted() && !amd::GivenReaderOfTheProcess().TakeBack(),
+          with + "its thread said the giver's word where it took the reader: the note is dropped, and nothing comes back");
       Expect(
           VaStereoSourceElement::FirstPairTime(graph.element) == std::optional<GstClockTime>(start),
           with + "its first pair's time is the launch's start");
@@ -925,6 +1010,89 @@ void AStopSaysNothing(const char* shipped, const fs::path& root) {
   Expect(stood > 0, "and a copy stopped with its reader in the slot: " + std::to_string(stood));
 }
 
+// A reader that was given to a source which never starts (LentReader.h, GivenNote). The source's thread
+// never takes it, so an owner that runs takes it back: the process's end, where nothing released the
+// sources, as in a launch whose pipeline's making failed behind them; the sources' release, where a
+// stage's cleanup destroys a pipeline that never played, and then the pass's release ends it.
+void AGivenReaderNeverTaken(const char* shipped, const fs::path& root) {
+  const auto number = [](const Copy& copy, const char* name) {
+    const auto line = copy.Line(name);
+    return line ? std::atoi(line->c_str()) : -1;
+  };
+  const Copy failed = RunCopy(shipped, "given-ends", root, 0);
+  Expect(
+      failed.ended && WIFEXITED(failed.status) && WEXITSTATUS(failed.status) == 0 &&
+          failed.Line("PREPARED") == std::optional<std::string>("ok") && number(failed, "MADE") == 1,
+      "a copy that prepares, makes its first source and ends with the source never started ends by 0: status " +
+          std::to_string(failed.status) + "\n" + failed.out);
+  Expect(
+      number(failed, "GIVEN") == 1 && number(failed, "NOTED") == 1 && number(failed, "OPEN_WITH_THE_SOURCE") > 0,
+      "its source was given the reader that was begun ahead, the giving was noted, and the reader's chapters are open");
+  Expect(
+      number(failed, "HOLDS_BEHIND_THE_PASS") == 0 && number(failed, "NOTED_BEHIND_THE_PASS") == 1 &&
+          number(failed, "OPEN_BEHIND_THE_PASS") > 0,
+      "the pass's release takes nothing back from a source that may still play: the reader stands with its source");
+  Expect(
+      number(failed, "OPEN_AT_THE_END") == 0,
+      "and no chapter is open where its end runs what it registered first: the process's end took the reader back "
+      "and ended it: " +
+          failed.Line("OPEN_AT_THE_END").value_or("(nothing)"));
+  const Copy released = RunCopy(shipped, "given-released", root, 0);
+  Expect(
+      released.ended && WIFEXITED(released.status) && WEXITSTATUS(released.status) == 0 &&
+          released.Line("PREPARED") == std::optional<std::string>("ok") && number(released, "MADE") == 1 &&
+          number(released, "GIVEN") == 1 && number(released, "NOTED") == 1,
+      "a copy that releases the sources it never started ends by 0, its source given the reader: status " +
+          std::to_string(released.status) + "\n" + released.out);
+  Expect(
+      number(released, "HOLDS_BEHIND_THE_SOURCES") == 1 && number(released, "NOTED_BEHIND_THE_SOURCES") == 0 &&
+          number(released, "OPEN_BEHIND_THE_SOURCES") > 0,
+      "the release of sources that never started takes the reader back into the slot, whole, and the note goes");
+  Expect(
+      number(released, "HOLDS_BEHIND_THE_PASS") == 0 && number(released, "OPEN_BEHIND_THE_PASS") == 0,
+      "the pass's release ends it there: no chapter is open");
+  Expect(number(released, "OPEN_AT_THE_END") == 0, "and none where the copy's end runs what it registered first");
+  std::cout << "GIVEN the copy that ends: " << failed.lasted_ms << " ms in all; the copy that releases: "
+            << released.lasted_ms << " ms" << std::endl;
+}
+
+// The launch's own makers behind a detector that is refused. The launcher's own reading refuses an inference
+// file that names no model, at the detector's maker, which is behind the step that begins the reader: with a
+// line's start kept the launch's own opener has begun a reader on the device by then. The preparation ends
+// with the error and the words it has with no reader begun, and what was begun ended with it.
+void ARefusedDetectorBehindTheReader(const fs::path& root, const Files& files) {
+  const fs::path refused = root / "configuration-the-detector-refuses";
+  fs::create_directories(refused);
+  std::ofstream(refused / "detector.yaml") << "property:\n  gie-unique-id: 1\n";
+  auto& slot = amd::LentReaderOfTheProcess();
+  absl::Status without, with;
+  std::string said_without, said_with, out_with;
+  {
+    ahead::KeepPlays(std::nullopt);
+    Stage stage(files, 0);
+    without = stage.Prepare(refused, &said_without);
+    hm::application::ReleasePreparedModels();
+  }
+  Expect(!without.ok(), "the launch's own detector refuses an inference file that names no model: " + without.ToString());
+  {
+    ahead::KeepPlays(ahead::Plays{kStartPair * kFrame});
+    Stage stage(files, 0);
+    with = stage.Prepare(refused, &said_with, [] { return false; }, &out_with);
+    Expect(
+        !with.ok() && with == without,
+        "with a line's start kept the launch's own preparation ends at its detector, as before: " + with.ToString());
+    Expect(
+        said_with == said_without && out_with.empty(),
+        "and says what it says with no reader begun, and nothing on its standard output: " + said_with + out_with);
+    Expect(
+        !amd::ReaderAheadOfTheProcess().Standing() && !slot.Holds() && !amd::GivenReaderOfTheProcess().Noted() &&
+            OpenChapters(files) == 0,
+        "nothing of a reader stands behind it, and no chapter is open");
+    hm::application::ReleasePreparedModels();
+  }
+  ahead::KeepPlays(std::nullopt);
+}
+
 // A process that ends with the thread in its opening: copies begin the reader and end, as a process ends,
 // after each of these times. The first end while the cameras are being opened or placed, the last with the
 // reader standing in the slot, which the process's object ends.
@@ -1002,6 +1170,8 @@ int main(int argc, char** argv) {
   TheReaderBesideTheCompile("the test's model", root, directory, files, /*exact=*/true);
   TheKeyInOtherProcesses(argv[1], root);
   AStopSaysNothing(argv[1], root);
+  AGivenReaderNeverTaken(argv[1], root);
+  ARefusedDetectorBehindTheReader(root, files);
   // The ends, once; or as many times over as the run asks for (HSTREAM_AMD_TEST_ENDS).
   const char* const ends = g_getenv("HSTREAM_AMD_TEST_ENDS");
   TheProcessEnds(argv[1], root, ends && std::atoi(ends) > 0 ? std::atoi(ends) : 1);

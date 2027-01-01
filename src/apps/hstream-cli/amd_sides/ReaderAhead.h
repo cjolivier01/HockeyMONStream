@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "hstream/src/libs/common/RunAhead.h"
+#include "hstream/src/libs/common/ShutdownWatchdog.h"
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 #include "src/apps/hstream-cli/amd_sides/LentReader.h"
 #include "yaml-cpp/yaml.h"
@@ -51,18 +52,25 @@
 // What ends a making, and who waits for its thread:
 //   - model preparation that fails behind the step ends it before it returns (Models.cpp);
 //   - the first making of sources waits for it, up to one operation's time of the source's own
-//     (`runtime.amd.operation_timeout_ms`), past which it is stopped and the source makes its own
-//     (GiveLentReaderTo);
+//     (`runtime.amd.operation_timeout_ms`), past which it is stopped and waited for, and the source makes
+//     its own (GiveLentReaderTo). A making that ends by itself between the wait's return and the stop has
+//     put its reader in the slot by then: that reader is whole, and the source is given it;
 //   - the release of what model preparation kept ends it, with what it made (EndLentReader): that runs
 //     however a preparation pass ends, so a launch whose sources are never made keeps none;
 //   - the process's end: the process's object is a function's static with a destructor, which ends the
-//     making as any end does, waits for its thread, and ends the reader that stands in the slot, under
-//     the watchdog a reader's teardown has. A thread of the making or of a reader that still runs in a
-//     camera's library while the process's statics and libraries go is what must not be: a reader that
-//     is left as it is keeps its cameras' streaming threads, and one that was being placed is decoding.
-//     The object is made where the process's first making is begun, and not before: behind the plugins a
-//     reader needs, so that it goes ahead of whatever those have registered for the process's end, and
-//     no thread of a reader is left when a camera's library is told of it.
+//     making as any end does, waits for its thread, takes back and ends the reader that was given to a
+//     source which never took it, and ends the reader that stands in the slot, in that order and under
+//     the watchdog a reader's teardown has (EndWhatStands). A thread of the making or of a reader that
+//     still runs in a camera's library while the process's statics and libraries go is what must not be:
+//     a reader that is left as it is keeps its cameras' streaming threads, and one that was being placed
+//     is decoding. The object is made where the process's first making is begun, or where a reader is
+//     first given to a source, and not before: behind the plugins a reader needs, so that it goes ahead of
+//     whatever those have registered for the process's end, and no thread of a reader is left when a
+//     camera's library is told of it.
+// What a making made is the first source's once it is given, and a source that never starts never takes it:
+// a pipeline's making that fails behind its sources ends the launch with that source never started and
+// nothing that releases it. The giving is noted (LentReader.h, GivenNote), and what was given and not taken
+// comes back to an owner that runs: the sources' release where there is one, the process's end otherwise.
 // A stop does not reach the opening of the cameras: one that comes while they are opened waits for the
 // opening under way to end, and what was opened ends then (ahead::OpenedThenPlaced). An opening that is cut
 // cuts the read of a chapter's header, and FFmpeg says of a read that was cut that the file has no header:
@@ -168,7 +176,8 @@ class Ahead {
 
   // Waits for the making that stands, up to `bound`. True where its thread ended by itself within the
   // bound, and where none stood: what it made is in the slot. Past the bound the making is stopped and its
-  // thread waited for: false, and what it made has ended with it.
+  // thread waited for: false. What a stopped making made has ended with it; one that ended by itself
+  // between the wait's return and the stop has put what it made in the slot, where it stands, whole.
   bool Await(std::chrono::nanoseconds bound) {
     std::shared_future<void> thread;
     std::shared_ptr<State> state;
@@ -176,6 +185,8 @@ class Ahead {
       std::lock_guard<std::mutex> lock(mutex_);
       thread = thread_;
       state = state_;
+      if (thread.valid())
+        awaited_ = bound;
     }
     if (!thread.valid())
       return true;
@@ -205,6 +216,14 @@ class Ahead {
     return thread_.valid();
   }
 
+  // The bound the last wait for a making that stood was given (Await); nothing where no such wait was made.
+  // It is how the owner of a wait's test holds the bound by its value: a clock tells a bound only from one
+  // that is many times as long.
+  std::optional<std::chrono::nanoseconds> Awaited() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return awaited_;
+  }
+
  private:
   struct State {
     AheadStop stop;
@@ -226,23 +245,56 @@ class Ahead {
   }
 
   LentSlot<Lent>* const slot_;
-  // Guards the two below. Not held while a thread is waited for.
+  // Guards the three below. Not held while a thread is waited for.
   mutable std::mutex mutex_;
   std::shared_future<void> thread_;
   std::shared_ptr<State> state_;
+  std::optional<std::chrono::nanoseconds> awaited_;
 };
 
+// What a process holds of a reader where it ends, ended in the one order that leaves no thread of a reader
+// behind it: the making stopped and waited for, with what it made and had not handed on; then what was
+// given to a source that never took it, taken back through its note and ended here; then what stands in
+// the slot, ended here. One watchdog stands over all three (common/ShutdownWatchdog.h): `what`, with the
+// microseconds `budget` answers, asked once. An end that does not come would keep the process from ending
+// with nothing left to say so. Nothing is done where nothing stands: no watchdog is made, `budget` is not
+// asked, nobody is asked for a thing back; false then. Of anything a slot holds: its test needs no reader.
+template <typename Lent, typename Budget>
+bool EndWhatStands(Ahead<Lent>& ahead, GivenNote<Lent>& given, LentSlot<Lent>& slot, const char* what, Budget budget) {
+  if (!ahead.Standing() && !given.Noted() && !slot.Holds())
+    return false;
+  hm::ShutdownWatchdog watchdog(what, budget());
+  ahead.End();
+  {
+    // What comes back ends here, on this thread and inside the watchdog's reach.
+    const std::optional<Lent> back = given.TakeBack();
+  }
+  {
+    // What the making had put there, or a source had left: the same.
+    const std::optional<Lent> last = slot.Take();
+  }
+  return true;
+}
+
 // The process's making of a reader, over the process's slot of a lent one. It goes with the process: an
-// exit that finds a making standing ends it and waits for its thread, and ends the reader that stands in
-// the process's slot, under the watchdog a reader's teardown has, with the time of one operation of the
-// reader that was begun last (BeginWork). The object is made by the first call of this, which in a launch
-// is the first making's begin.
+// exit that finds a making standing ends it and waits for its thread, takes back and ends the reader that
+// was given to a source which never took it, and ends the reader that stands in the process's slot
+// (EndWhatStands), under the watchdog a reader's teardown has, with the time of one operation of the reader
+// that was begun or given last (BeginWork, ReaderEndsWithTheProcess). The object is made by the first call
+// of this, which in a launch is the first making's begin, or by the first giving of a reader.
 Ahead<hm::program::VaStereoLentReader>& ReaderAheadOfTheProcess();
 
+// From here on the process's end ends what stands of a reader: the process's object is made where it was
+// not, with no making begun (AwaitReaderAhead and EndReaderAhead still wait for nothing). Called where a
+// reader is given to a source (GiveLentReaderTo), with one operation's time of that reader in nanoseconds,
+// which is the budget of the end's watchdog from then on.
+void ReaderEndsWithTheProcess(uint64_t operation_timeout);
+
 // Waits for the process's making, up to `bound` nanoseconds (Ahead::Await). What it made is then in the
-// process's slot, or it made none. Past the bound the making is stopped and waited for; the watchdog a
-// reader's teardown has stands over the wait and that end, with the bound and one teardown's time. In a
-// process that has begun none this waits for nothing, and does not make the process's object.
+// process's slot, or it made none. Past the bound the making is stopped and waited for, and the slot holds
+// what it made only where it ended by itself ahead of the stop; the watchdog a reader's teardown has stands
+// over the wait and that end, with the bound and one teardown's time. In a process that has begun none this
+// waits for nothing, and does not make the process's object.
 bool AwaitReaderAhead(uint64_t bound);
 
 // Ends the process's making, if one stands, and waits for its thread, under the watchdog a reader's

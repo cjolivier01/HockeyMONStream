@@ -832,7 +832,9 @@ cc_test(
 # contexts whose configurator has loaded the baseline and a game of the test's, and with the
 # application's parsers of a source's, a sink's and the stitcher's section. And the recording's reader that
 # model preparation begins ahead (unit 24c): what the pipeline's document says of it against the
-# application's parse, its place, and the step among the steps with stand-in makers. No launch and no GPU.
+# application's parse and as the configurator's own functions write it, its place, and the step among the
+# steps with stand-in makers and a stand-in of GStreamer's VA plugin. No launch and no GPU: the test's
+# process opens no device's file, which its last row holds.
 cc_test(
     name = "amd_resolved_document_test",
     size = "small",
@@ -5677,7 +5679,8 @@ py_test(
 # The slot of a lent reader (amd_sides/LentReader.h), with things in the place of readers: what is put stays
 # until it is taken, replaced or let go; what leaves without being handed on ends on the thread that made it
 # leave, with the slot's lock free; four threads at once, every thing told by its name; and the process's
-# slot. No device and no reader.
+# slot. And the note of a giving (GivenNote, unit 24c), with holders in the place of elements. No device and
+# no reader.
 cc_test(
     name = "amd_lent_reader_test",
     size = "small",
@@ -5693,7 +5696,9 @@ cc_test(
 # what it made; the wake of a call that asks for no stop; the thread's signals, and those of a shared pool's
 # thread that the making asks for; the process's own making; and the process's end: with its making in a
 # call, with one that never returns, which the watchdog ends as it ends one that does not end at a wait's
-# bound, and that the process's object is made where the first making begins. No device and no reader.
+# bound or at a release, and that the process's object is made where the first making begins or a reader is
+# first given; and the end of what a process holds of a reader, in its order, with things. No device and no
+# reader.
 cc_test(
     name = "amd_reader_ahead_test",
     size = "small",
@@ -5708,8 +5713,9 @@ cc_test(
 # small model through the launch's model cache while the process's thread opens two synthetic cameras and
 # places them; the first source takes that reader where it stands and plays the pairs of a source that
 # opened its own; the model cache names one compiled program with a reader begun and without, in this
-# process and in copies of it; a stop and a release keep nothing; and copies that end with the thread in
-# its opening end by 0. Contexts as the application holds them; no launch. It needs an AMD GPU and the
+# process and in copies of it; a stop and a release keep nothing; copies that end with the thread in its
+# opening end by 0; and copies whose first source is given the reader and never starts leave no chapter
+# open, released or not. Contexts as the application holds them; no launch. It needs an AMD GPU and the
 # private VA runtime, under whose launcher it is run with LD_LIBRARY_PATH and GST_PLUGIN_PATH_1_0 handed
 # on, as `make test-amd-video` runs its tests.
 cc_test(

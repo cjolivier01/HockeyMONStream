@@ -1967,6 +1967,12 @@ std::optional<int> hm::application::StartUp(int argc, char* argv[]) {
       // A playback of a saved game into a sink that discards, the stitched panorama's or Program's: it goes
       // on, or is refused by name for what the application would have to do first or does not do yet.
       if (playback->GoesOn()) {
+        // The graph's plugins say which buffer API a launch has by a variable of the process's environment,
+        // which their classes write where model preparation loads them; and a launch's reader may be being
+        // made on a thread of its own by then, which reads the environment where it opens a decoder (unit
+        // 24c, ReaderAhead.h). Written here, ahead of every thread of the launch, the variable stands with
+        // that value when the classes write it, and their writing changes nothing of the environment.
+        g_setenv("DS_NEW_BUFAPI", "1", TRUE);
         // The application asks for its converter by the saved name: from here the build's one converter
         // serves both names.
         hm::deepstream::UseOneVideoConverter();

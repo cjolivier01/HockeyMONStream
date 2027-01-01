@@ -68,7 +68,10 @@
 // The reader is begun where the time is: the compile, or the model cache's load in its place, is the
 // seconds of this stage, and a launch's first source spent most of what stood between its pipeline's start
 // and its first pair opening and placing its cameras behind it. It is begun behind every step that refuses
-// by the document, so a launch that is refused opens no camera. Its beginning requires the launch's VA
+// by the document, so a launch that one of the steps 1 to 6 refuses opens no camera. A launch that is
+// refused inside the compile's call (the launcher's own detector's refusals, no room for the model, a stop)
+// or behind it has had its cameras' opening begun: the opening under way runs whole, and what was opened is
+// ended before the refusal is returned. Its beginning requires the launch's VA
 // plugin on the thread that asks, before the reader's thread exists, which is what step 7's maker requires
 // before it asks the model cache: the cache is asked with the libraries it was asked with before, and the
 // compiled detector's key does not move (PreparedDetector.h, RequireVaPlugin). What a reader's cameras load

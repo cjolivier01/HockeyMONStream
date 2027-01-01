@@ -10,9 +10,14 @@
 // And the configurator's own mapping of a scoreboard's settings is asked on such a context (unit 30d): what
 // it refuses, it refuses with a status and one of nine sentences.
 // And the recording's reader that model preparation begins ahead (unit 24c, ReaderAhead.h): what of it the
-// pipeline's document says, against the application's own parse of the same sections; where it is placed,
-// against the application's own function; and the step in its place among the steps, with stand-ins for
-// the detector's maker and for what opens the cameras: no camera is opened here.
+// pipeline's document says, against the application's own parse of the same sections, and of sections the
+// configurator's own three functions wrote; where it is placed, against the application's own function; and
+// the step in its place among the steps, with stand-ins for the detector's maker and for what opens the
+// cameras: no camera is opened here. A plan requires GStreamer's VA plugin, as a making of sources does,
+// and that plugin opens the device's node where it registers: those rows run with a stand-in of its name
+// in the registry and the plugin itself out of it, and the launch's own makers, which are the device's, are
+// asked by amd_reader_ahead_graph_test. So this process opens no device's file on any host, which its last
+// row holds.
 // docs/gpu-backend-one-application-plan.md, units 23 to 26, 24c and 30d.
 #include <unistd.h>
 
@@ -52,10 +57,34 @@
 #include "src/apps/hstream-cli/amd_sides/ReaderAhead.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/configurator.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 // The application's parser of the stitcher's section, which no header declares.
 gboolean parse_hmstitcher_yaml(HmStitcherConfig* config, const YAML::Node& yaml_node, const std::string& config_dir);
+
+namespace hm {
+// The configurator's own three functions that write what a reader is made from into a pipeline's document,
+// asked as its whole configuration asks them, in its order: each camera's rate and offset, the two lists,
+// and the stitcher's depth.
+struct ConfiguratorTestAccess {
+  static absl::Status WriteTheCameras(
+      Configurator* configurator,
+      const std::vector<std::string>& left,
+      const std::vector<std::string>& right,
+      const YAML::Node& offsets,
+      YAML::Node pipeline) {
+    size_t width = 0, height = 0, area = 0, sources = 0;
+    if (const absl::Status written =
+            configurator->apply_frame_offsets_and_sizes(left, right, offsets, width, height, area, pipeline);
+        !written.ok())
+      return written;
+    configurator->configure_audio(pipeline, left, right, sources);
+    return configurator->configure_source_bit_depth(
+        pipeline, {std::optional<std::string>(left.front()), std::optional<std::string>(right.front())}, false, nullptr);
+  }
+};
+} // namespace hm
 
 namespace {
 namespace fs = std::filesystem;
@@ -1392,6 +1421,107 @@ std::string Said(const std::function<void()>& call) {
   return text;
 }
 
+// What `call` writes to each of the two outputs: the standard output's text, then the standard error's. A
+// record of the application's is a line of its standard output, so what a step says is read on both.
+struct SaidOnEach {
+  std::string out, error;
+  bool Nothing() const {
+    return out.empty() && error.empty();
+  }
+  std::string Both() const {
+    return "on the standard output [" + out + "], on the standard error [" + error + "]";
+  }
+};
+SaidOnEach SaidOnBoth(const std::function<void()>& call) {
+  std::cout.flush();
+  std::fflush(nullptr);
+  FILE* const files[2] = {std::tmpfile(), std::tmpfile()};
+  const int outputs[2] = {STDOUT_FILENO, STDERR_FILENO};
+  int saved[2];
+  for (int output = 0; output < 2; ++output) {
+    saved[output] = dup(outputs[output]);
+    dup2(fileno(files[output]), outputs[output]);
+  }
+  call();
+  std::cout.flush();
+  std::fflush(nullptr);
+  SaidOnEach said;
+  for (int output = 0; output < 2; ++output) {
+    dup2(saved[output], outputs[output]);
+    close(saved[output]);
+    std::rewind(files[output]);
+    std::string& text = output ? said.error : said.out;
+    char buffer[4096];
+    for (size_t count; (count = std::fread(buffer, 1, sizeof buffer, files[output])) > 0;)
+      text.append(buffer, count);
+    std::fclose(files[output]);
+  }
+  return said;
+}
+
+// Runs `call` with GStreamer's VA plugin out of the registry and a stand-in of its name in its place: a
+// plugin with no file, which counts as loaded. A reader's plan requires the VA plugin, as a making of
+// sources does (Sources.cpp, PrepareToRead), and the plugin itself opens the device's render node where it
+// registers its elements: loaded here, a test that makes no launch would open a device wherever one is in
+// reach. The rows of this file that ask for no plan keep that plugin out (WithoutPlugin); the rows that
+// ask for one run under this. Nothing of the plugin is loaded by taking it out or by putting it back.
+void WithAStandInForTheVaPlugin(const std::function<void()>& call) {
+  GstRegistry* const registry = gst_registry_get();
+  GstPlugin* const real = gst_registry_find_plugin(registry, "va");
+  GList* features = nullptr;
+  if (real) {
+    features = gst_registry_get_feature_list_by_plugin(registry, "va");
+    gst_registry_remove_plugin(registry, real);
+  }
+  const bool registered = gst_plugin_register_static(
+      GST_VERSION_MAJOR,
+      GST_VERSION_MINOR,
+      "va",
+      "A stand-in for the VA plugin",
+      [](GstPlugin*) -> gboolean { return TRUE; },
+      "1.0",
+      "LGPL",
+      "hstream",
+      "hstream",
+      "https://github.com/cjolivier01/HockeyMONStream");
+  GstPlugin* const stand_in = gst_registry_find_plugin(registry, "va");
+  Expect(
+      registered && stand_in && !gst_plugin_get_filename(stand_in),
+      "the registry's VA plugin is a stand-in, which has no file to load");
+  call();
+  GstPlugin* const required = gst_registry_find_plugin(registry, "va");
+  Expect(
+      required && required == stand_in && !gst_plugin_get_filename(required),
+      "the VA plugin a plan required was the stand-in to the end: the plugin's file was never loaded");
+  if (required)
+    gst_object_unref(required);
+  if (stand_in) {
+    gst_registry_remove_plugin(registry, stand_in);
+    gst_object_unref(stand_in);
+  }
+  if (real) {
+    gst_registry_add_plugin(registry, real);
+    for (GList* feature = features; feature; feature = feature->next)
+      gst_registry_add_feature(registry, GST_PLUGIN_FEATURE(feature->data));
+    gst_plugin_feature_list_free(features);
+    gst_object_unref(real);
+  }
+}
+
+// How many descriptors of this process are open on a device's file: a DRM node (the VA plugin and the GPU's
+// runtime open the render node) or the GPU runtime's own device.
+int OpenDeviceFiles() {
+  int open = 0;
+  std::error_code ignored;
+  for (const auto& entry : fs::directory_iterator("/proc/self/fd", ignored)) {
+    std::error_code gone;
+    const std::string target = fs::read_symlink(entry.path(), gone).string();
+    if (!gone && (target.rfind("/dev/dri/", 0) == 0 || target == "/dev/kfd"))
+      ++open;
+  }
+  return open;
+}
+
 // The archives' sinks of a stage (unit 26). create_sink_bin makes an instance's archives from the context
 // its bin belongs to, and reads that context's document before it asks the device anything: the rink
 // map's settings and, where the map is on, the game's map (unit 31b), then the launch's own. Held here: that
@@ -1854,7 +1984,58 @@ void TheReaderBegunAhead(const fs::path& games, const fs::path& root) {
     WithoutPlugin("isomp4", [&] {
       Expect(!ahead::PlanReader(resolved, pipeline), "nor without a plugin a reader needs");
     });
+    WithoutPlugin("va", [&] {
+      Expect(!ahead::PlanReader(resolved, pipeline), "nor without the VA plugin, which a making of sources requires too");
+    });
     Expect(ahead::PlanReader(resolved, pipeline).has_value(), "and with all of them there is one again");
+  }
+
+  // The sections as the configurator itself writes them. The rows above read a document this test wrote in
+  // the configurator's form; here the configurator's own three functions write the two cameras into a
+  // pipeline's document, as its whole configuration asks them for a game of two recorded cameras
+  // (apply_frame_offsets_and_sizes, configure_audio, configure_source_bit_depth): each camera's offset from
+  // its frames, the two lists, and the stitcher's depth from the chapters' headers. What they write is in
+  // the form the step reads, says what the application's own parse says, and gives the launch's plan: were
+  // the configurator to write a list, an offset or the depth otherwise, the step would begin no reader and
+  // say nothing, and this row would fail. (That the whole configuration calls the three for a launch's
+  // cameras is a launch's to show: the plan's section names it.)
+  {
+    const auto of_the_configurator = Context(games, "ahead-written");
+    YAML::Node its_document = Written(of_the_configurator);
+    // What the structural file gives the configurator of two cameras and a stitcher, before a game's
+    // recordings are written into it.
+    its_document["pipeline"] = YAML::Load(
+        "source0: {enable: 1, type: 3, gpu-id: 0, source-id: 0}\n"
+        "source1: {enable: 1, type: 3, gpu-id: 0, source-id: 1}\n"
+        "hmstitcher: {enable: 1, gpu-id: 0}\n");
+    YAML::Node its_pipeline = its_document["pipeline"];
+    const absl::Status wrote = hm::ConfiguratorTestAccess::WriteTheCameras(
+        &of_the_configurator->configurator(),
+        {left_first.string(), left_second.string()},
+        {right.string()},
+        YAML::Load("{left: 0, right: 2}"),
+        its_pipeline);
+    Expect(wrote.ok(), "the configurator writes two recorded cameras into its pipeline's document: " + wrote.ToString());
+    const auto reads = ahead::AskedOfDocument(its_pipeline);
+    Expect(reads.has_value(), "what the configurator's own functions wrote says what a reader is made from");
+    if (reads) {
+      Expect(
+          reads->chapters[0] == std::vector<fs::path>{left_first, left_second} &&
+              reads->chapters[1] == std::vector<fs::path>{right},
+          "each camera's chapters, as the configurator lists them");
+      Expect(reads->ten_bit, "the depth the configurator decided for two ten-bit cameras");
+      Expect(
+          reads->offsets_ns == (std::array<uint64_t, 2>{0, 40000000}),
+          "and the offsets it cut from the cameras' frames: two of the right camera's fifty a second");
+    }
+    same(its_pipeline, "the sections the configurator wrote");
+    const auto its_plan = ahead::PlanReader(its_document, its_pipeline);
+    Expect(
+        its_plan && its_plan->place == line && its_plan->frame_offsets == (std::array<double, 2>{0, 2}) &&
+            its_plan->settings.cameras[0].chapters == std::vector<fs::path>{left_first, left_second} &&
+            its_plan->settings.cameras[1].chapters == std::vector<fs::path>{right} &&
+            its_plan->settings.decoded_format == GST_VIDEO_FORMAT_P010_10LE,
+        "a document the configurator wrote gives the launch's plan");
   }
 
   // The step among the steps, with stand-ins: a detector's maker that says what stood when it was asked,
@@ -1924,7 +2105,7 @@ void TheReaderBegunAhead(const fs::path& games, const fs::path& root) {
       "a launch without a detector begins no reader: " + status.ToString());
   // A detector, and a line whose start was kept: the reader is begun ahead of the compile, with the plan.
   pipeline["primary-gie"]["enable"] = 1;
-  std::string said = Said([&] { status = prepare(); });
+  const SaidOnEach said = SaidOnBoth([&] { status = prepare(); });
   Expect(status.ok(), "a launch with a detector is prepared: " + status.ToString());
   Expect(
       compiled.asked == 1 && compiled.plans_before == 1 && compiled.reader_stood,
@@ -1934,7 +2115,8 @@ void TheReaderBegunAhead(const fs::path& games, const fs::path& root) {
           opened.plans[0].frame_offsets == (std::array<double, 2>{0, 2}),
       "what opens the cameras was asked once, with the launch's plan");
   Expect(making.Standing() && !slot.Holds(), "and the making stands behind the preparation, for the first source");
-  Expect(said.empty(), "the step says nothing: " + said);
+  // On both outputs: a record of the application's is a line of its standard output.
+  Expect(said.Nothing(), "the step says nothing, on the standard error or on the standard output: " + said.Both());
   // The first making waits for it and takes what it made.
   opened.release = true;
   Expect(amd::AwaitReaderAhead(5 * GST_SECOND), "the making is waited for");
@@ -1949,11 +2131,13 @@ void TheReaderBegunAhead(const fs::path& games, const fs::path& root) {
   hm::application::ReleasePreparedModels();
   // What the step says with and without a reader begun is the same: nothing.
   ahead::KeepPlays(std::nullopt);
-  const std::string without = Said([&] { status = prepare(); });
+  const SaidOnEach without = SaidOnBoth([&] { status = prepare(); });
   Expect(
       status.ok() && opened.Plans() == 1 && compiled.asked == 2 && !compiled.reader_stood && nothing_stands(),
       "a launch whose line's start was not kept begins none: " + status.ToString());
-  Expect(without == said, "and says what a launch with a reader begun says");
+  Expect(
+      without.out == said.out && without.error == said.error,
+      "and says on each output what a launch with a reader begun says: " + without.Both());
   hm::application::ReleasePreparedModels();
   ahead::KeepPlays(ahead::Plays{line});
 
@@ -1985,7 +2169,9 @@ void TheReaderBegunAhead(const fs::path& games, const fs::path& root) {
   }
   hm::application::ReleasePreparedModels();
 
-  // Begun behind every step that refuses: a launch that is refused opens no camera.
+  // Begun behind every step that refuses by the document: a launch that one of the steps 1 to 6 refuses opens
+  // no camera. (One that is refused inside the compile's call, or behind it, has had its cameras' opening
+  // begun, and what was begun is ended: the rows above.)
   const size_t before = opened.Plans();
   const int compiles = compiled.asked;
   pipeline["secondary-gie0"] = YAML::Load("{enable: 1}");
@@ -2072,12 +2258,10 @@ void TheReaderBegunAhead(const fs::path& games, const fs::path& root) {
     Expect(status.ok() && !compiled.reader_stood && nothing_stands(), "and preparation without an opener begins none");
     hm::application::ReleasePreparedModels();
   }
-  // The launch's own makers are the device's: its opener, asked here with no device, opens nothing, and the
-  // preparation goes on to the launcher's own detector, which refuses this inference file.
-  status = hm::application::PrepareModels(pipeline, games, preparation);
-  Expect(!status.ok(), "the launch's own preparation ends at its detector, as before: " + status.ToString());
-  Expect(nothing_stands(), "and nothing of a reader stands behind it");
-  hm::application::ReleasePreparedModels();
+  // The launch's own makers are the device's (models::LaunchMakers): its opener opens the cameras on the
+  // device's render node, and its detector compiles on the device. They are asked where a device is, by
+  // amd_reader_ahead_graph_test, and not here: asked here, this test would begin a real reader on a card
+  // wherever one is in reach.
 
   ahead::KeepPlays(std::nullopt);
   unsetenv("MIOPEN_CUSTOM_CACHE_DIR");
@@ -2107,10 +2291,14 @@ int main() {
   TheContextOfAPart(games);
   TheSteps(games);
   ModelPreparation(games);
-  TheReaderBegunAhead(games, root);
+  WithAStandInForTheVaPlugin([&] { TheReaderBegunAhead(games, root); });
   TheDevice(games);
   TheArchivesOfAStage(games);
   TheScoreboardsMapping(games);
+  // What keeps this test off a card: no row loads GStreamer's VA plugin or asks the GPU's runtime, and no
+  // row begins a reader with the launch's own opener. Where a card is in reach, either would leave one of
+  // these open.
+  Expect(OpenDeviceFiles() == 0, "this process has no device's file open: " + std::to_string(OpenDeviceFiles()));
   std::error_code ignored;
   fs::remove_all(root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

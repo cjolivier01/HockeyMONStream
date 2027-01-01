@@ -10,8 +10,9 @@
 
 namespace hm::application::amd {
 namespace {
-// How long one operation of the reader that is being made may take, in microseconds: the budget of its
-// teardown's watchdog, as a lent reader's is (EndLentReader). Nought until a making was begun.
+// How long one operation of the reader that was begun or given last may take, in microseconds: the budget
+// of its teardown's watchdog, as a lent reader's is (EndLentReader). Nought until a making was begun or a
+// reader given.
 std::atomic<gint64> operation_us{0};
 
 // Whether the process has begun a making. Until then nothing asks the process's object anything, so that
@@ -24,34 +25,43 @@ gint64 Budget() {
 }
 
 // The process's making and its end. An exit that finds a making standing ends it, as any end does, and
-// waits for its thread; and it ends the reader that stands in the process's slot, the making's or a
-// source's. No thread of a making or of a reader is then left in a camera's library while the process's
-// statics and libraries go: a reader that is left as it is keeps its cameras' streaming threads, and one
-// that was being placed is decoding, in a driver that the process's end takes down under it. An end that
-// does not come would keep the process from ending, with nothing left to say so: the watchdog says where
-// the thread stands and ends the process, as it does for a lent reader's end.
+// waits for its thread; it takes back the reader that was given to a source which never took it, and ends
+// it; and it ends the reader that stands in the process's slot, the making's or a source's: in that order
+// (EndWhatStands). No thread of a making or of a reader is then left in a camera's library while the
+// process's statics and libraries go: a reader that is left as it is keeps its cameras' streaming threads,
+// and one that was being placed is decoding, in a driver that the process's end takes down under it. An end
+// that does not come would keep the process from ending, with nothing left to say so: the watchdog says
+// where the thread stands and ends the process, as it does for a lent reader's end. Where nothing stands,
+// which is the end of every launch that went on, nothing is done.
 struct OfTheProcess {
   Ahead<hm::program::VaStereoLentReader> ahead{&LentReaderOfTheProcess()};
   ~OfTheProcess() {
-    auto& slot = LentReaderOfTheProcess();
-    if (!ahead.Standing() && !slot.Holds())
-      return;
-    hm::ShutdownWatchdog watchdog("The cameras' reader at the process's end", Budget());
-    ahead.End();
-    // What the making had put there, or a source had left: it ends here, on this thread.
-    slot.Take().reset();
+    EndWhatStands(
+        ahead, GivenReaderOfTheProcess(), LentReaderOfTheProcess(), "The cameras' reader at the process's end", Budget);
   }
 };
+
+OfTheProcess& Own() {
+  // A function's static, with a destructor. It is made here, by the first call, which in a launch is the
+  // first making's begin (BeginWork) or, in a launch that begins none, the first giving of a reader to a
+  // source (ReaderEndsWithTheProcess): behind the plugins a reader needs, which the plan of that making
+  // required (PlanReader) and which a reader that is given was made with. What those registered for the
+  // process's end is therefore run behind this object's end, when the making's thread has been waited for
+  // and no reader is left.
+  static OfTheProcess own;
+  return own;
+}
 } // namespace
 
 Ahead<hm::program::VaStereoLentReader>& ReaderAheadOfTheProcess() {
-  // A function's static, with a destructor. It is made here, by the first call, which in a launch is the
-  // first making's begin (BeginWork): behind the plugins a reader needs, which the plan of that making
-  // required (PlanReader). What those registered for the process's end is therefore run behind this
-  // object's end, when the making's thread has been waited for and no reader is left.
-  static OfTheProcess own;
+  OfTheProcess& own = Own();
   begun.store(true);
   return own.ahead;
+}
+
+void ReaderEndsWithTheProcess(uint64_t operation_timeout) {
+  operation_us.store(static_cast<gint64>(operation_timeout / GST_USECOND));
+  Own();
 }
 
 bool AwaitReaderAhead(uint64_t bound) {

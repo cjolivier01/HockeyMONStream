@@ -6,7 +6,11 @@
 // the watchdog ends, as it ends one that does not end at a wait's bound; that the process's object is made
 // where the first making is begun, so that what was registered for the process's end before that runs
 // behind the making's end; and that a thread of a shared pool which the making asks for takes the signals
-// the process takes. No device, no reader and no GStreamer pipeline.
+// the process takes. And the end of what a process holds of a reader (EndWhatStands): the making, then what
+// was given to a holder that never took it, then the slot's, in that order and under one watchdog, which
+// ends a process whose given thing does not end; nothing done where nothing stands; that the process's
+// object is made where a reader is first given, in a process that began no making; and that a making which
+// does not end at a release is ended by the watchdog too. No device, no reader and no GStreamer pipeline.
 // docs/gpu-backend-one-application-plan.md, unit 24c.
 #include <fcntl.h>
 #include <poll.h>
@@ -34,6 +38,8 @@
 namespace {
 using hm::application::amd::Ahead;
 using hm::application::amd::AheadStop;
+using hm::application::amd::EndWhatStands;
+using hm::application::amd::GivenNote;
 using hm::application::amd::LentSlot;
 using std::chrono::milliseconds;
 using std::chrono::seconds;
@@ -642,6 +648,9 @@ void TestTheProcessOwn() {
           30 * GST_SECOND),
       "a making that does not end is begun");
   Expect(!AwaitReaderAhead(50 * GST_MSECOND) && asked && !slot.Holds(), "a wait past its bound stops it");
+  Expect(
+      ahead.Awaited() == std::optional<std::chrono::nanoseconds>(milliseconds(50)),
+      "and the making says the bound its last wait was given, by its value");
 }
 
 // A later pass's wait. From its first main loop on the application keeps an interrupt for the pass's own
@@ -769,6 +778,127 @@ void TestTheProcessEnd() {
       "and ends by 0 once the call has returned: status " + std::to_string(status));
 }
 
+// A holder in an element's place, for the note of a giving: it holds what it was given until it takes it
+// for its own or gives it back, under its one lock, and counts how often it was asked for the thing back.
+struct Holder {
+  std::mutex mutex;
+  std::optional<Thing> given, own;
+  int asked = 0;
+
+  void Give(Thing thing) {
+    std::lock_guard<std::mutex> lock(mutex);
+    given.emplace(std::move(thing));
+  }
+  bool TakeForItsOwn() {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!given)
+      return false;
+    own.emplace(std::move(*given));
+    given.reset();
+    return true;
+  }
+  std::optional<Thing> Back() {
+    std::lock_guard<std::mutex> lock(mutex);
+    ++asked;
+    std::optional<Thing> back = std::move(given);
+    given.reset();
+    return back;
+  }
+  int Asked() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return asked;
+  }
+};
+GivenNote<Thing>::Back BackOf(const std::shared_ptr<Holder>& holder) {
+  const std::weak_ptr<Holder> weak = holder;
+  return [weak]() -> std::optional<Thing> {
+    const auto held = weak.lock();
+    return held ? held->Back() : std::nullopt;
+  };
+}
+
+// The end of what a process holds of a reader (EndWhatStands), with things: the order, who ends what, and
+// that nothing is done where nothing stands.
+void TestTheEndOfWhatStands() {
+  Ends ends;
+  LentSlot<Thing> slot;
+  GivenNote<Thing> given;
+  Ahead<Thing> ahead(&slot);
+  int budgets = 0;
+  const auto budget = [&budgets] {
+    ++budgets;
+    return gint64{30 * G_USEC_PER_SEC};
+  };
+  const auto here = std::this_thread::get_id();
+  const auto end = [&] { return EndWhatStands(ahead, given, slot, "The end of what the test holds", budget); };
+  // The name and the thread of the end numbered `index`.
+  const auto ended = [&](size_t index, const std::string& name, std::thread::id thread) {
+    std::lock_guard<std::mutex> lock(ends.mutex);
+    return index < ends.all.size() && ends.all[index].first == name && ends.all[index].second == thread;
+  };
+  Expect(!end() && budgets == 0, "where nothing stands nothing is done: the watchdog's time is not asked");
+
+  // All three stand: a making at work, which has made a thing; a thing given to a holder that never took
+  // it; a thing in the slot. They end in that order: the making's with its making, on the making's thread;
+  // the given one and the slot's here, on the thread that ends them.
+  Seen seen;
+  std::atomic<bool> release{false};
+  Expect(ahead.Begin(Works("the making's", &ends, &seen, &release)), "a making is begun");
+  Expect(Until([&] { return seen.began.load(); }), "and is at work, with a thing made");
+  auto holder = std::make_shared<Holder>();
+  holder->Give(Thing("the given", &ends));
+  given.Note(holder.get(), BackOf(holder));
+  slot.Put(Thing("the slot's", &ends));
+  Expect(ends.Count() == 0, "nothing has ended before the end");
+  Expect(end() && budgets == 1, "where something stands it is ended, under one watchdog whose time is asked once");
+  Expect(ends.Count() == 3, "the three things have ended: " + std::to_string(ends.Count()));
+  Expect(ended(0, "the making's", seen.thread) && seen.asked, "first the making, stopped and waited for, with what it made");
+  Expect(ended(1, "the given", here), "then what was given, taken back from its holder and ended here");
+  Expect(ended(2, "the slot's", here), "then what stood in the slot, ended here");
+  Expect(
+      !ahead.Standing() && !given.Noted() && !slot.Holds() && holder->Asked() == 1,
+      "nothing stands behind the end, and the holder was asked once");
+  Expect(!end() && budgets == 1 && holder->Asked() == 1, "a second end finds nothing, and asks nobody");
+
+  // What was given alone.
+  holder->Give(Thing("given alone", &ends));
+  given.Note(holder.get(), BackOf(holder));
+  Expect(end() && budgets == 2 && ended(3, "given alone", here), "a given thing that stands alone is taken back and ended");
+
+  // A holder that took its thing and said so: its note is dropped, so nothing stands and nothing is done;
+  // the thing is the holder's.
+  holder->Give(Thing("the holder's own", &ends));
+  given.Note(holder.get(), BackOf(holder));
+  Expect(holder->TakeForItsOwn() && given.Drop(holder.get()), "a holder takes its thing and says so");
+  const int asked = holder->Asked();
+  Expect(
+      !end() && budgets == 2 && holder->Asked() == asked && ends.Count() == 4,
+      "what a holder took is not the end's: nothing is done, the holder is not asked, and its thing has not ended");
+
+  // A holder that is gone, with what it held, while its note stands: the note says nothing of its holder,
+  // so the end is made; its asking finds nobody, ends nothing, and drops the note.
+  auto gone = std::make_shared<Holder>();
+  gone->Give(Thing("gone with its holder", &ends));
+  given.Note(gone.get(), BackOf(gone));
+  gone.reset();
+  Expect(ends.Count() == 5, "a holder that is gone ended what it held");
+  Expect(
+      end() && budgets == 3 && ends.Count() == 5 && !given.Noted(),
+      "the end asks a note whose holder is gone, ends nothing by it, and drops it");
+  Expect(!end() && budgets == 3, "and nothing stands behind it");
+
+  // What stands in the slot alone, and a making alone.
+  slot.Put(Thing("the slot's alone", &ends));
+  Expect(end() && budgets == 4 && ended(5, "the slot's alone", here), "a thing that stands in the slot alone is ended");
+  Seen alone;
+  std::atomic<bool> never{false};
+  Expect(ahead.Begin(Works("the making's alone", &ends, &alone, &never)), "a making alone is begun");
+  Expect(Until([&] { return alone.began.load(); }), "and is at work");
+  Expect(
+      end() && budgets == 5 && ended(6, "the making's alone", alone.thread) && !ahead.Standing(),
+      "a making that stands alone is stopped, waited for, and what it made ended");
+}
+
 // A copy of this program, run with one word for what it is to do, its stderr kept: how it ended, within a
 // minute, and what it said there.
 struct Copy {
@@ -893,7 +1023,8 @@ int AsACopy(const std::string& word) {
   }
   if (word == "wedged-at-the-wait") {
     unsetenv("HM_SHUTDOWN_WATCHDOG_SECONDS");
-    // A making that no stop ends, whose one operation may take a second, and a wait of a fifth of one.
+    // A making that no stop ends, whose one operation may take a second, and a wait of a second: the
+    // watchdog's time is the two together, and it says its time in whole seconds.
     const bool begun = BeginWork(
         [](AheadStop&) -> std::optional<VaStereoLentReader> {
           began = true;
@@ -903,7 +1034,70 @@ int AsACopy(const std::string& word) {
         1 * GST_SECOND);
     if (!begun || !Until([] { return began.load(); }))
       return 44;
-    AwaitReaderAhead(200 * GST_MSECOND);
+    AwaitReaderAhead(1 * GST_SECOND);
+    return 46;
+  }
+  if (word == "wedged-at-a-given-thing's-end") {
+    unsetenv("HM_SHUTDOWN_WATCHDOG_SECONDS");
+    // A thing whose end does not return, given to a holder that never took it; the end's watchdog has a
+    // second.
+    struct Wedged {
+      bool whole = true;
+      Wedged() = default;
+      Wedged(Wedged&& other) noexcept : whole(other.whole) {
+        other.whole = false;
+      }
+      ~Wedged() {
+        while (whole)
+          std::this_thread::sleep_for(seconds(1));
+      }
+    };
+    LentSlot<Wedged> slot;
+    GivenNote<Wedged> given;
+    Ahead<Wedged> ahead(&slot);
+    const auto holder = std::make_shared<std::optional<Wedged>>(std::in_place);
+    given.Note(holder.get(), [holder]() -> std::optional<Wedged> {
+      std::optional<Wedged> back = std::move(*holder);
+      holder->reset();
+      return back;
+    });
+    EndWhatStands(ahead, given, slot, "The cameras' reader at the process's end", [] { return gint64{G_USEC_PER_SEC}; });
+    return 46;
+  }
+  if (word == "a-giving-makes-the-process's-end" || word == "no-giving-and-no-making") {
+    // What stands in the process's slot where the process ends: ended by the process's object where a
+    // reader was given (ReaderEndsWithTheProcess), in a process that began no making; left as it is in a
+    // process that neither began nor gave. The handler is registered ahead of the giving, so it runs behind
+    // the object's end, and says by the status whether the slot still holds the reader.
+    std::atexit([] { std::_Exit(hm::application::amd::LentReaderOfTheProcess().Holds() ? 42 : 41); });
+    if (!AwaitReaderAhead(0))
+      return 43;
+    EndReaderAhead();
+    if (word == "a-giving-makes-the-process's-end")
+      hm::application::amd::ReaderEndsWithTheProcess(1 * GST_SECOND);
+    // Still no making: a wait and an end wait for nothing.
+    if (!AwaitReaderAhead(0))
+      return 43;
+    EndReaderAhead();
+    VaStereoLentReader stands;
+    stands.config.frame_offsets = {1.5, 0};
+    hm::application::amd::LentReaderOfTheProcess().Put(std::move(stands));
+    std::exit(0);
+  }
+  if (word == "wedged-at-the-release") {
+    unsetenv("HM_SHUTDOWN_WATCHDOG_SECONDS");
+    // A making that no stop ends, whose one operation may take a second, and the end of a lent reader, as
+    // the release of what model preparation kept makes it.
+    const bool begun = BeginWork(
+        [](AheadStop&) -> std::optional<VaStereoLentReader> {
+          began = true;
+          for (;;)
+            std::this_thread::sleep_for(seconds(1));
+        },
+        1 * GST_SECOND);
+    if (!begun || !Until([] { return began.load(); }))
+      return 44;
+    EndLentReader();
     return 46;
   }
   if (word == "wedged-at-the-end") {
@@ -963,9 +1157,59 @@ void TestWedgedAtTheEnd() {
       "after one operation's time: " + std::to_string(copy.lasted.count()) + " ms");
 }
 
+// A making that does not end where a release ends it (EndLentReader, which the release of what model
+// preparation kept calls): the watchdog a reader's teardown has says so and ends the process, after one
+// operation's time of the reader that was begun.
+void TestWedgedAtTheRelease() {
+  const Copy copy = RunCopy("wedged-at-the-release");
+  Expect(
+      copy.ended && WIFEXITED(copy.status) && WEXITSTATUS(copy.status) == 70,
+      "a process whose making does not end at a release is ended by the watchdog: status " +
+          std::to_string(copy.status));
+  Expect(
+      copy.said.find("FATAL: The cameras' reader teardown did not finish within 1 s") != std::string::npos,
+      "which says what did not finish: " + copy.said);
+  Expect(
+      copy.lasted >= milliseconds(1000) && copy.lasted < seconds(30),
+      "after one operation's time: " + std::to_string(copy.lasted.count()) + " ms");
+}
+
+// A thing that was given and never taken, whose end does not return: the watchdog of the end of what a
+// process holds says so and ends the process, after its time.
+void TestWedgedAtAGivenThingsEnd() {
+  const Copy copy = RunCopy("wedged-at-a-given-thing's-end");
+  Expect(
+      copy.ended && WIFEXITED(copy.status) && WEXITSTATUS(copy.status) == 70,
+      "a process whose given thing does not end is ended by the watchdog: status " + std::to_string(copy.status));
+  Expect(
+      copy.said.find("FATAL: The cameras' reader at the process's end did not finish within 1 s") != std::string::npos,
+      "which says what did not finish: " + copy.said);
+  Expect(
+      copy.lasted >= milliseconds(1000) && copy.lasted < seconds(30),
+      "after the watchdog's time: " + std::to_string(copy.lasted.count()) + " ms");
+}
+
+// The process's object is made where a reader is first given, in a process that began no making: a copy
+// that gives, as a source's giving says it (ReaderEndsWithTheProcess), and then leaves a reader in the
+// process's slot ends with the slot empty; a copy that neither began nor gave leaves the slot as it is.
+void TestAGivingMakesTheProcesssEnd() {
+  const Copy gave = RunCopy("a-giving-makes-the-process's-end");
+  Expect(
+      gave.ended && WIFEXITED(gave.status) && WEXITSTATUS(gave.status) == 41,
+      "a process that gave a reader ends what stands in its slot where it ends: status " +
+          std::to_string(gave.status) + " " + gave.said);
+  const Copy neither = RunCopy("no-giving-and-no-making");
+  Expect(
+      neither.ended && WIFEXITED(neither.status) && WEXITSTATUS(neither.status) == 42,
+      "a process that neither began a reader nor gave one leaves its slot as it is: status " +
+          std::to_string(neither.status) + " " + neither.said);
+}
+
 // A making that does not end where the first source waits for it: past the wait's bound it is stopped and
 // waited for, and where that does not end either the watchdog says so and ends the process, after the bound
-// and one operation's time.
+// and one operation's time. The watchdog says its own time, in whole seconds: a bound of a second and an
+// operation's time of a second are two, which is what holds the time by its value; the copy's own length
+// holds only that it was not shorter.
 void TestWedgedAtTheWait() {
   const Copy copy = RunCopy("wedged-at-the-wait");
   Expect(
@@ -973,10 +1217,10 @@ void TestWedgedAtTheWait() {
       "a process whose making does not end at its wait's bound is ended by the watchdog: status " +
           std::to_string(copy.status));
   Expect(
-      copy.said.find("FATAL: The wait for the cameras' reader did not finish within 1 s") != std::string::npos,
-      "which says what did not finish: " + copy.said);
+      copy.said.find("FATAL: The wait for the cameras' reader did not finish within 2 s") != std::string::npos,
+      "which says what did not finish, and its time: the wait's bound and one operation's time: " + copy.said);
   Expect(
-      copy.lasted >= milliseconds(1200) && copy.lasted < seconds(30),
+      copy.lasted >= milliseconds(2000) && copy.lasted < seconds(30),
       "after the bound and one operation's time: " + std::to_string(copy.lasted.count()) + " ms");
 }
 } // namespace
@@ -995,9 +1239,13 @@ int main(int argc, char** argv) {
   TestTheProcessOwn();
   TestALaterPassesBound();
   TestTheProcessEnd();
+  TestTheEndOfWhatStands();
   TestMadeAtTheFirstBegin();
   TestASharedPoolsThread();
   TestWedgedAtTheEnd();
+  TestWedgedAtTheRelease();
+  TestWedgedAtAGivenThingsEnd();
+  TestAGivingMakesTheProcesssEnd();
   TestWedgedAtTheWait();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
