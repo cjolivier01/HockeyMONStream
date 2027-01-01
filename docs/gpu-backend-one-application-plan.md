@@ -111,7 +111,9 @@ into the repository.
 
 One entry for each of the 34 units, one for unit 21b, a cut that was
 added after unit 21, one for unit 24b, which was added after unit 24 on
-December 30, 2026, one for unit 24d, which was added behind it on December 31, 2026,
+December 30, 2026, one for unit 24c, which was added between it and unit
+24d on January 1, 2027, one for unit 24d, which was added behind unit 24b
+on December 31, 2026,
 one for unit 25c, which was added after unit 25 on
 December 29, 2026, one for unit 26c, which was added after unit 26 on
 December 30, 2026, one for unit 26d, which was added behind it on December
@@ -401,6 +403,27 @@ hand.
   a run of `hstream-cli-one` stood for a third to two thirds of a second
   between two pairs, once a launch; where a seek came first, that seek
   waited. It is no cut and has no seam.
+
+- **Unit 24c** ([the reader made beside the
+  models](#unit-24c-the-reader-made-beside-the-models)) is built. On AMD a
+  step of model preparation, for a launch that has a detector to make,
+  begins the recording's reader on a thread of the process's own
+  (`amd_sides/ReaderAhead.*`): the two cameras opened and placed where the
+  launch's first source will begin, beside the detector's preparation. The
+  first making of sources waits for that thread and gives its element what
+  it made, through unit 29d's slot, and the element does not place again a
+  reader that stands at its own start (`program/VaStereoSourceElement.*`).
+  No answer changes and nothing new is said. On the Radeon 780M the first
+  pair of Program from second 60 comes 1.4 s sooner behind the start of
+  the stage that plays (2.1 s against 3.5) and 1.1 s sooner from the
+  launch, 0.4 s sooner where Program begins at the recording's beginning,
+  and a completion's restart comes 1.4 s sooner. The models' step is later
+  by 0.1 to 0.4 s, the cameras being opened beside the detector's load:
+  the first pair's gain from the launch is net of it. A launch without a
+  detector to make, a stitched playback and a replay of a recording's
+  tracks among them, gains nothing: the wait that would give it the gain
+  is listed and not built. The Radeon RX 9060 XT's readings are not made
+  yet. It is no cut and has no seam.
 
 - **Unit 24d** ([a kept graph's count; a stop behind the pause
   key](#unit-24d-a-kept-graphs-count-a-stop-behind-the-pause-key)) is built.
@@ -2008,6 +2031,10 @@ launcher's output had ended.
 Row 24b is of December 30, 2026, the day its unit was added:
 [unit 24](#unit-24-sources)'s sources left the first ask of the chapters'
 lengths to the application, which makes it on its main loop.
+Row 24c is of January 1, 2027, the day its unit was added: a launch's
+first source opened and placed its cameras once its pipeline was started,
+behind the detector's preparation, where the AMD launcher makes its reader
+ahead of its models.
 Row 24d is of December 31, 2026, the day its unit was added: a review of
 the merged sources' side found a kept graph's count played with one
 calibration pair alone, and a stop behind the pause key that left the
@@ -2131,6 +2158,7 @@ third a rink mask made in passes of its own.
 | 23. Configuration | The configurator runs on AMD to its resolved document. The cleans stay the launcher's `CleanStitching`, behind the start-up call | The same | The configurator comparison against NVIDIA's document for the reference game, every difference named; the launcher's clean cases | 24 |
 | 24. Sources | The self-driving stereo source behind the source functions; a sink side for `FAKE`, because every processing instance adds a sink bin; the launcher's two records; the AMD test scripts send `q` where they sent `@quit` | The same | Stitched playback of a saved game into `FAKE` on both Radeons; bounded runs hold `ceil(length × rate)` pairs | 25 |
 | 24b. The chapters' lengths read ahead | The sources' side reads every chapter's length beside the launch's first sources, so that the progress callback's first line and a launch's first seek find them remembered | The same | The wait at the first progress line gone, by stamped launches on a Radeon; the cases by role | 32 |
+| 24c. The reader made beside the models | A step of model preparation begins the recording's reader, opened and placed, on a thread of the process's own; the first source that is made takes it, and does not place again a reader that stands at its start | The same | The first pair's time behind the start of the stage that plays, and a completion's time, the base and the unit in turn on both Radeons, by a rule written before any reading; the two graph tests; launches by the application's role | 32 |
 | 24d. A kept graph's count; a stop behind the pause key | A graph that calibrates and is kept, with the baseline's four calibration pairs, held by a row and played by both programs; the pipeline's reason cleared at a stop | The same | The case `kept` with the baseline's count by role on a Radeon | 32 |
 | 25. Detector, mask, tracker | The three bin builders and model preparation on AMD | The same | Program into `FAKE`; the 3,596 camera rectangles of the reference recording equal the launcher's | 26 |
 | 25b. The launcher's settings in model preparation | The one application asks the model cache as the launcher does, with the launch's VA display open, and takes the launcher's stitcher pool and workspace where no layer names them | The same | On both Radeons: a plain launch and a launch that calibrated both find the launcher's compiled detector; the reference minute's camera rectangles equal the launcher's to the bit with no entry copied; Program's rate no slower than the launcher's and its memory no more | 32 |
@@ -21065,6 +21093,477 @@ their results `results.tsv`, the edit by hand `hand.tsv` with
 `probe-opens-rocky.txt`, `probe-opens-ripper.txt`, `probe-exit-rocky.txt`,
 `probe-exit-widen-rocky.txt`, `probe-exit-widen-ripper.txt`,
 `probe-fifo-rocky.txt` and `probe-fifo-ripper.txt`.
+
+### Unit 24c: the reader made beside the models
+
+Built. It is not one of the plan's 34 units: it was added on January 1,
+2027, under a number that lets 25 to 34 keep theirs, and its row in
+[the order](#the-order) is of that day. It mends what
+[unit 24](#unit-24-sources)'s sources and [unit
+25](#unit-25-detector-mask-tracker)'s model preparation left one behind the
+other: a launch's first source opened its two cameras and put them at its
+start once its pipeline was started, behind the detector's preparation,
+which takes seconds. It is no cut and has no seam. Files: of
+`src/libs/program`, `VaStereoSourceElement.h` and `VaStereoSourceElement.cpp`
+with rows of the element's two tests; of `src/apps/hstream-cli`,
+`amd_sides/ReaderAhead.h` and `ReaderAhead.cpp`, both new,
+`amd_sides/ReaderAheadTest.cpp` and `ReaderAheadGraphTest.cpp`, both new,
+with their two rules in `BUILD.bazel` and the header's line in the list of
+the sides' headers there, `amd_sides/Sources.cpp`, `amd_sides/Models.cpp`
+and `ModelSteps.h`, `amd_sides/LentReader.h` and `LentReader.cpp`, two
+statements and an include of `amd_sides/Startup.cpp`, and rows of
+`amd_sides/ResolvedDocumentTest.cpp` and `PlayingSidesTest.cpp`; and one
+target more in the Makefile's list of `test-amd-video`.
+
+**For NVIDIA nothing changes, and nothing was built for it.** The unit
+changes no line of the application's four shared files, of a seam's header
+or of a source only NVIDIA's build compiles. Each of the sixteen C++ files
+it adds or changes was asked of the build tool
+(`rdeps(//src/..., FILE, 1)`, which reads every branch of every `select`).
+`amd_sides/ReaderAhead.cpp`, `LentReader.cpp`, `Models.cpp` and
+`Sources.cpp` are named by three rules (the sides' library `amd_sides`, the
+capture program `configurator_guard_one` and `amd_sides_capture_test`);
+`amd_sides/ReaderAhead.h`, `LentReader.h` and `ModelSteps.h` by those three
+and by every test that takes the sides' headers, 78 rules in all; each of
+the six tests' sources by its own test; and the element's two sources by
+its library, `//src/libs/program:va_stereo_source_element`, whose kind is
+`amd-only`. All of those are AMD-only rules. `amd_sides/Startup.cpp` is
+named by the three and by two tests that read it as text:
+`amd_benchmark_text_test`, AMD-only, and `amd_window_line_statements_test`,
+which is portable and holds the start-up's lists of a line's words. The
+unit's two statements are in none of those lists, and that test passes with
+the unit's file under ROCm, under CUDA on the x86-64 host, and run by Python
+on the Jetson. The package's build file changes
+in four places: one line more in the list of the sides' headers, a
+dependency and a comment of `amd_resolved_document_test`, and two rules
+more, the unit's two tests, of the kind `amd-only`. A build file is a file
+a CUDA build loads, so the kinds of the CUDA configuration were checked on
+the x86-64 host at the merged tree: of 1,634 rules a CUDA build has 1,324
+and leaves out 309 as AMD-only and one by a constraint of its own, no
+problem. The unit adds no
+portable test and changes none. So a CUDA build of `//...` compiles and
+links what it did, on x86-64 and on the Jetson, and no pair by hash was
+made for either.
+
+**For AMD the launcher keeps its bytes.** The launcher links none of the
+unit's sources: asked of the build tool, the package's programs that depend
+on the element's library at any depth are `hstream-cli-one` and the capture
+program `configurator_guard_one`, and neither of the launcher's two; the
+launcher's own reader, `VaStereoVideo`, is as it was. Under ROCm, master
+`923499d30` and then the unit's code on it, built one after the other in
+one clone and one output root: the launcher's two programs, the eight
+objects of their own sources and the three shared objects built beside
+them are the same bytes, thirteen files of thirteen. What changes is the
+one application, `hstream-cli-one`, which no package ships.
+
+**What was so.** The application prepares its models before it makes a
+pipeline: `configureInstances` ends with `hm::application::PrepareModels`,
+and on AMD that is where the detector is compiled, or parsed, hashed and
+loaded from the model cache. Then it parses the pipeline's document, makes
+the pipeline, tells its first source where it begins and plays. The stereo
+source element (`program/VaStereoSourceElement.h`) opened its cameras on
+its own thread from the moment it was started: every chapter's header of
+both cameras, two decoders, and a placing that decodes up to the place.
+On the Radeon 780M, where Program begins at second 60 and the model
+cache holds the detector, master's application spends 3.2 s in the models'
+step and then 3.5 s between the start of the stage that plays and the
+first pair (2.4 s from the recording's beginning, where little is decoded
+before the place): the cameras are opened and placed inside those 3.5 s,
+beside the stitcher's load of its maps. The AMD launcher makes its reader
+ahead of its models, so its first pair waits for neither behind the other.
+
+**What is built.**
+
+- *A step of model preparation begins the reader* (`amd_sides/Models.cpp`,
+  `ModelSteps.h`, step 6b). For a launch that has a detector to make,
+  behind every step that refuses by the document and just ahead of the
+  compile, the step begins the recording's reader on a thread of the
+  process's own (`amd_sides/ReaderAhead.h`): the cameras opened as a
+  source's thread opens them (`OpenVaStereoReader`, which that thread calls
+  too) and placed where the launch's first source will begin. What the
+  thread makes goes to the slot a lent reader stands in ([unit
+  29d](#unit-29d-the-reader-lent-across-a-seek-and-a-restart)'s
+  `amd_sides/LentReader.h`). A preparation that fails or is stopped behind
+  the step ends what it began before it returns. The step says nothing: no
+  line, no record, no timing step.
+- *What the reader is begun from.* Model preparation is handed the
+  pipeline's document before the application has parsed it, so the
+  sources' configurations a making reads do not exist yet. Four values are
+  read ahead of that parse (`ahead::AskedOfDocument`): the two sources'
+  lists of chapters, the stitcher's depth and its two offsets. They are
+  read only in the form the configurator writes them: two enabled sources,
+  `source0` and `source1` in that order and no other, each with a
+  `uri-list` that is a sequence of `file://` entries with absolute paths; a
+  stitcher that is on, whose `properties` are read by the parser's own
+  function for them and whose offsets are whole numbers under the names the
+  configurator writes. Any other document begins no reader. Everything else
+  a reader is made from is read by the function a making of sources reads
+  it with (`PrepareToRead`, `ReadCamera`, `SetDecoders`, `TenBitStitch` in
+  `Sources.cpp`): `runtime.amd` of the resolved document, the process's way
+  of importing VA surfaces and the plugins a reader needs, and each
+  camera's first chapter's header. A reading that went wrong costs that
+  reader and nothing else: the element uses a given reader only where it is
+  the reader it would make, value for value (unit 29d's rule).
+- *The place.* Where a graph's sources begin is the application's own
+  number, by `hm::pipeline_internal::stitch_frame_initial_position`, and no
+  seam says it before the sources are made. The step asks the same function
+  (`ahead::PlaceAsked`): with the start the line names, which the start-up
+  keeps for Program's playback line and a job's (`ahead::KeepPlays`;
+  `--start-time` is in no document), or with `playback.start_seconds` of
+  the resolved document where the line names none; with the document's
+  reference; and with whether the graph calibrates, which is the stitcher's
+  private `calibration-run-generation` that the application writes for such
+  a graph alone. So a line that plays has its reader at its start, and a
+  calibrating graph at its reference.
+- *No reader is begun* for a line the start-up kept no start of (a stitched
+  playback, a benchmark, a player scan, a materialization, a launch that is
+  refused); for a pass of a mask's preparation and a graph that only
+  retains frames; for a calibrating graph whose reference is counted from
+  the recording's end, which the application resolves from the chapters'
+  lengths; for a launch without a detector to make, a replay of a
+  recording's tracks among them; and in the program that captures the
+  configurator's document. Each opens its cameras as it did.
+- *The first making waits and takes.* The making of sources waits for the
+  thread before it takes what the slot holds (`GiveLentReaderTo`), for no
+  longer than one operation of the source's own may take
+  (`runtime.amd.operation_timeout_ms`). Past that the making is stopped,
+  what it made ends, and the source opens its cameras itself, on the path
+  and in the words it had. The watchdog a reader's teardown has stands over
+  the wait and that end. A Stop during the wait is what it was at that
+  place: the handler model preparation stands under is the application's
+  own, around the preparation alone, and the interrupt's route is opened at
+  a launch's first main loop; so in a launch's first pass an interrupt or a
+  termination that comes while the sources are made has its default and
+  ends the process by the signal, and in a later pass an interrupt is kept
+  for the pass's own look, which comes behind the wait. The wait lasts its
+  bound at most whatever comes: a row waits for a later pass's making that
+  does not end, with an interrupt taken by the waiting thread inside the
+  wait.
+- *A reader that stands at the element's start is not placed again*
+  (`VaStereoLentReader::placed`). A placing leaves a reader in a state that
+  depends on its time alone (`VaStereoVideo::Seek`), and nothing has read
+  the reader since; its cameras' rates are asked all the same. A reader
+  that stands elsewhere, or nowhere, is placed by the source, as every lent
+  reader is, and the reader a source's thread leaves has no place.
+- *The thread takes no signal, and nothing that outlives it inherits
+  that.* Every signal but the faults' is blocked in the thread that begins
+  it for the length of that call, so the new thread has the mask from its
+  first instruction. GLib makes every thread of its shared pools,
+  GStreamer's streaming threads among them, on one helper thread, which it
+  starts where the process first makes such a pool, and a thread has its
+  maker's mask. The making's thread is the first of a launch to start a
+  streaming thread: started there, the helper would have that mask, and
+  every streaming thread of the launch, the application's own among them,
+  would take no signal for the run. So the process's making starts that
+  helper first, on the beginning thread (`ahead::BeginWork`). On the Radeon
+  780M a process whose reader stands has no thread with the making's mask;
+  the threads that block other signals than its first thread are the VA
+  driver's own, which block for themselves. The application's interrupt,
+  its termination and its parent's death are answered by the threads that
+  answered them, and no thread that has the making's mask waits for a
+  signal: the making reads the chapters' files, makes its reader and places
+  it, by calls that wait on conditions with the reader's own bounds.
+- *What the step asks of the process first, and on which thread.* The plan
+  of a reader requires the launch's VA plugin and the four GStreamer
+  plugins a reader needs on the step's thread, before the making's thread
+  exists, as the detector's maker requires the VA plugin before it asks the
+  model cache; and the device's render node, the one thing an opening asks
+  of the GPU's runtime, is asked there too. The model cache is therefore
+  asked with what it was asked with before, and the making's thread asks
+  that runtime nothing. Where the model cache is off the VA plugin is
+  loaded at the step all the same, where it was loaded when the sources
+  were made. The GPU runtime's log level is one of the key's inputs
+  (`AMD_LOG_LEVEL`): the measure and the cases run with that variable
+  unset.
+- *A stop does not reach the opening.* The work of a making has two parts
+  (`ahead::OpenedThenPlaced`): the opening of the cameras, which is given
+  no stop, and the placing, which a stop reaches through the reader's own
+  cancellation. A stop that comes while the cameras are opened waits for
+  the opening under way to end, and what was opened ends then; the placing
+  is not begun behind it. A source's own opening is cut where its element
+  is interrupted, and a cut opening cuts the read of a chapter's header:
+  FFmpeg then says that the file has no header (`moov atom not found`). A
+  making says nothing, stopped or not, so its opening is not cut, and a
+  launch that was only stopped names no recording that cannot be read. The
+  bound of such a stop is the opening under way, every chapter's header
+  and two decoders, about a quarter of a second on the Radeon 780M, and
+  not one header's read: the cut between two reads is inside the
+  launcher's reader, which the unit does not touch. The teardown's
+  watchdog stands over it.
+- *Every end of a making ends what it made*, on the making's thread: a
+  preparation that fails behind the step; the wait's bound; the release of
+  what model preparation kept, which runs however a preparation pass ends,
+  so a launch whose sources are never made keeps none; and the process's
+  end. The process's object is a function's static with a destructor: it
+  ends the making, waits for its thread and ends the reader that stands in
+  the slot, under the teardown's watchdog. A reader that is left as it is
+  at a process's end keeps its cameras' streaming threads, and one that was
+  being placed is still decoding while the process's libraries go: on the
+  Radeon 780M a probe that left the reader as it stood ended by a fault in
+  the decoder's driver, on a camera's streaming thread, in 3 of 25 ends of
+  a process that came while its reader was being made; with the reader
+  ended, none of 100 under the same probe did, and none of 240 copies of
+  the graph test.
+  The object is made where the first making is begun and not before
+  (`AwaitReaderAhead` and `EndReaderAhead` make none), which is behind the
+  plugins a reader needs, so that it goes ahead of whatever those
+  registered for the process's end. Read once on the Radeon 780M, with
+  every registration for a process's end noted in 28 processes of the graph
+  test: none is made by the making's thread or by a camera's streaming
+  thread; the VA driver's are made where the VA plugin is loaded, on the
+  step's thread, and the process's object's behind them.
+- *A stop while the models are prepared* is the preparation's own, as it
+  was: the detector's maker reads it, the preparation fails with it, and
+  the step ends what it began before the failure is returned. What a Stop
+  does where the first making waits is told with the wait, above; what one
+  does that lands in the GPU runtime's own compile is told below, under
+  what was found.
+
+**What does not change.** What a launch says, line for line; the first
+pair, which is the first pair at or after the start; the compiled
+detector's key; every refusal of a source and its words; a seek and a
+restart, whose sources take the reader the source before them left (unit
+29d); and every launch for which no reader is begun.
+
+**The rows.**
+
+| What | What it holds | Its test |
+| --- | --- | --- |
+| A making that runs ahead | What a making makes goes to the slot; a wait ends with the making; past its bound the making is stopped and what it made ends with it, on its own thread; an end stops it and waits for it, and leaves what it had put in the slot; a second begin ends the first; what a stopped making returns all the same does not go to the slot; a stop wakes the call under way once, from the thread that stops, and one that came before wakes it ahead of the call; an owner that goes stops its making as an end does | `amd_reader_ahead_test` |
+| The thread's signals | Every signal but the faults' is blocked in the making's thread and in a thread it makes; the beginning thread has the mask it had; a signal sent to the process while the making works is handled on another thread, ten times of ten; and in a copy of the test that had asked for no shared pool, a thread of such a pool that the making asks for has the mask of the process's first thread | `amd_reader_ahead_test` |
+| A making's two parts | An opening that is given no stop and a placing under it: a stop inside the opening waits for the opening whole and lasts as long, the placing is not begun behind it, and what was opened ends on the making's thread; a stop inside the placing wakes it; what a placing refuses is not lent; an opening that makes nothing is not placed | `amd_reader_ahead_test` |
+| The process's own making | One; nothing stands in a process that began none; what it made is in the process's slot with its place; the end of a lent reader stops a making that stands, and ends the reader one had put in the slot; a wait past its bound stops it | `amd_reader_ahead_test` |
+| A later pass's wait | With a handler that keeps an interrupt and restarts no call, as the application's is from its first main loop on: a wait for a making that does not end lasts its bound and little more with an interrupt taken by the waiting thread inside it; the interrupt is kept; the making is stopped and waited for, and nothing stands | `amd_reader_ahead_test` |
+| The process's end | Copies of the test: one that ends with its making in a call waits for the call and ends by 0; one whose making never ends is ended by the watchdog, which says what did not finish, after one operation's time, and so is one whose making does not end at a wait's bound; and what a process registered for its end before its first making runs behind the making's end, whatever it asked of its making before | `amd_reader_ahead_test` |
+| The document's four values | The configurator's form gives each camera's chapters, the depth and the offsets; against the application's own parse of the same sections, with six spellings of the depth, its other name, no properties at all, the depth said twice and an offset as a text; thirty-two other forms say nothing | `amd_resolved_document_test` |
+| The place | The application's own function's answer: a line that plays at the start it names, at the document's where it names none, at nought; a calibrating graph at its reference, and at the launch's start where the reference is nought or not named; no place for a line with no start kept, a start that does not read, a reference counted from the recording's end, a pass and a graph that retains frames | `amd_resolved_document_test` |
+| The step among the steps | With stand-in makers: the reader is begun behind every refusal and ahead of the detector's maker, and stands while the maker works; a compile that fails, one that is stopped and a last step that fails each end it; none is begun for a line with no start kept, a launch without a detector and a document in another form; and nothing is said | `amd_resolved_document_test` |
+| The first making | It waits for the making and takes what it made; the element holds a reader whose configuration is the one it makes of its own settings, value for value, at the place the application then tells it; a making that made nothing gives the source nothing; the wait lasts one operation's time, which a game names, and no longer, and the source is then made with none; the release of what was prepared ends a making nobody took and the reader one had made; what the start-up keeps of each kind of line | `amd_playing_sides_test` |
+| The element without a device | Where a given reader stands, and that no element that never ran used one where it stood; the reader's configuration of a source's settings, value by value; the render node's error | `va_stereo_source_element_test` |
+| The element on a Radeon, in the three import modes | A reader opened ahead and placed at the element's start, at the recording's beginning, at a later pair and with a camera's offset, is taken where it stands, and the source's pairs are a source's that made its own; the reader it leaves has no place; one that stands elsewhere or nowhere is placed by the source; one of other offsets, of another queue or with a chapter that changed is ended first; one that stands where no pair is, and a start past the recording, fail as with none given; another rate is refused though nothing is placed | `va_stereo_source_element_graph_test` |
+| The step on a Radeon | Below | `amd_reader_ahead_graph_test` |
+
+`amd_reader_ahead_graph_test` runs model preparation with the launch's own
+two makers on a device: two synthetic cameras, the small model of the
+detector's tests, and contexts as the application holds them. A
+preparation of a line that plays compiles the detector while the cameras
+are opened and placed, and says the model cache's one line and nothing
+else. The first source, made from what the sources' side makes its element
+from and given the reader as that side gives it, takes it where it stands,
+places none and plays every pair to the recording's end: the pairs of a
+source that opened its own, value for value, with a camera's offset too.
+The model cache names one compiled program for a preparation with a reader
+and for one without, in the test's process and in four copies of it that
+prepare against the same cache, and holds one entry at the end. In a copy
+whose reader stands no thread has the making's mask. A preparation that is
+told to stop keeps no reader and no detector, and the release of what was
+prepared ends a reader no source took. Sixteen copies begin the reader and
+stop it, as a preparation that is cancelled behind the step does, from no
+time later to 300 ms later, thirteen of them while the reader was being
+made: each copy's standard error is read with its output, and not one says
+a line that is not its own; none names a header; no chapter is open and
+nothing stands in the slot behind the stop. And twenty-four copies begin
+the reader and end as a process ends, from no time later to two seconds
+later: each ends by status 0, whether its reader was being made or stood
+in the slot, with no chapter open where what it registered for its end
+before the reader was begun is run.
+
+**The measure.** The rule was written before any reading. On each card,
+master's application (`923499d30`) and the unit's in turn, on private
+copies of the
+reference game, a launch of each kind by each program played first and not
+read, then five of each: medians of the five. (1) Program into the sink
+that discards from second 60, from the `startup/decoding` record, which is
+said where the stage that plays begins, to the first pair's record: at
+least 0.3 s sooner. (2) The same from the recording's beginning: not
+slower. (3) A completion, from the `startup/models` record to the
+restart's last record: at least 0.5 s sooner. (4) The models' step from
+second 60: later by less than the gain of (1), and the unit's median no
+later than master's latest. (5) What is not to lose (a stitched playback,
+the first seek of a launch that is given seeks, Program under a window):
+the unit's median no later than master's latest; where this alone fails on
+a card it is read once more, the same launches again, and the ten of each
+decide. Whether a launch is read is decided by a rule written before the
+readings, from what the host's processors and the card's programs did
+beside it, read every second; the model cache held both detectors before
+the first launch and was listed around every one: two entries before and
+after each, every launch a hit.
+
+On the Radeon 780M every launch was read, 155 in five readings.
+Milliseconds, the median with the least and the most; five of each, ten
+where it says so:
+
+| | Master's application | The unit's |
+| --- | --- | --- |
+| The stage that plays to the first pair: Program from second 60 | 3,537 (3,458 to 3,636) | 2,097 (1,921 to 2,235) |
+| from the recording's beginning | 2,427 (2,389 to 2,576) | 2,015 (1,916 to 2,074) |
+| Program under a window, from second 60 (ten) | 3,602 (3,388 to 3,750) | 2,134 (2,061 to 2,219) |
+| a stitched playback (ten) | 2,751 (2,667 to 2,886) | 2,717 (2,667 to 2,957) |
+| A completion: the models' record to the restart's last record | 2,311 (2,225 to 2,687) | 648 (624 to 695) |
+| the restart's record from the launch | 8,169 (7,749 to 9,592) | 6,760 (6,161 to 7,186) |
+| the first pair behind the restart | 1,694 (1,684 to 1,716) | 1,716 (1,692 to 1,799) |
+| The models' step: Program from second 60 | 3,158 (3,119 to 3,600) | 3,582 (3,142 to 4,317) |
+| from the recording's beginning | 3,416 (3,391 to 4,750) | 3,452 (3,192 to 3,623) |
+| a completion's first graph | 3,452 (3,370 to 5,008) | 3,844 (3,518 to 4,465) |
+| A seek's answer (ten) | 1,765 (1,739 to 1,832) | 1,762 (1,709 to 1,812) |
+| its first pair (ten) | 5,088 (5,043 to 5,106) | 5,065 (4,989 to 5,170) |
+| The first pair from the launch: Program from second 60 | 9,438 (9,274 to 9,730) | 8,334 (7,870 to 8,937) |
+| from the recording's beginning | 8,494 (8,416 to 10,893) | 8,135 (7,843 to 8,216) |
+
+- *The first pair* comes 1,440 ms sooner behind the start of the stage
+  that plays where Program begins at second 60, 412 ms sooner from the
+  recording's beginning, where little is decoded before the place, and
+  1,468 ms sooner under a window. From the launch the first pair comes 1.1
+  s sooner from second 60 (8.3 s against 9.4; the launcher's 7.3 s, three
+  launches) and 0.36 s sooner from the beginning.
+- *A completion* is 1,663 ms sooner from the models' record to the
+  restart's last record, and its restart's record comes 1.4 s sooner
+  from the launch (6.8 s against 8.2; the launcher's 6.2 s, three
+  launches): the first graph's cameras stand when its sources are made,
+  and its `first-batch` is 236 ms (230 to 254) where it was 1,860 (1,830
+  to 2,303).
+- *The models' step is later*, by a tenth to four tenths of a second:
+  424 ms at the medians from second 60, 36 ms from the beginning, 392 ms
+  in a completion's first graph. The cameras are opened and placed beside
+  the detector's load, on the same processors and the same card, and the
+  reads a plan is made from stand in the step. It is what the first pair
+  gains less.
+- *What is not to lose*: a stitched playback, for which nothing is begun,
+  a seek's answer and first pair, which are unit 29d's, and Program under
+  a window, which gains as Program does. The stitched playback's first
+  five of the unit's had their median 4 ms behind master's latest of five
+  (2,802 against 2,748, 2,673 to 2,798) and were read again as the rule
+  says: the ten of each are the row above.
+- *The card's memory* in use at its most, VRAM and GTT together, read
+  every second, is the same by both applications in every kind (6,119 MiB
+  in every Program launch from second 60, 4,524 in every completion,
+  5,546 in every stitched playback). Its VRAM part alone is fuller with
+  the unit in some launches (1,990 to 1,995 MiB of 2,048 against 1,805
+  to 1,994): the cameras' surfaces are made before the detector's memory
+  and not behind it.
+- *Nothing new is said*: of 49 pairs of launches of one kind and round,
+  one of master's and one of the unit's, 48 said the same kinds of lines
+  on both outputs, numbers apart; in one, master's own rate line was cut
+  in two by another thread's record.
+
+The Radeon RX 9060 XT's readings, by the same rule, are not made yet.
+
+**The check, once.** On the Radeon 780M, by the one application with each
+rule's own program and arguments, the launcher beside it where a case
+compares the two: fifteen launches of the application. Program into the
+sink that discards from second 60, its recording held to the launcher's to
+the bit under one compiled detector (`amd_program_fake_one_test`,
+`program_fake_bounded`: 120 pairs, 2,504 tracks; the model cache one entry
+before and after). A seek given with the launch and a quit given with it
+(`amd_seek_one_test`, `seek_at_launch` and `quit_at_launch`: four
+launches). A completion (`amd_calibration_cases_one_test`, `completed`:
+the case calibrates its own game and asks again, two launches) and a kept
+graph (`kept_four`: 22 pairs, its records begin with pair 3, its first
+source taking the reader at the calibration's reference). A job
+(`amd_job_one_test`, `bare`: the job and its own control, two launches;
+the launcher's control compiled the job's detector and the application's
+two launches found it; the job's archive is equal to the launcher's
+control's and to its own control's). And two launches stopped inside the
+models' step, 0.3 and 1.5 s into it: the second ended as cancelled, the
+first with the GPU runtime's words (what was found, below). Every case
+passed; no `MIOpen Error` line was printed, no claim was left and nothing
+was left running. Three more launches went whole and held every check of
+their case but the last, the listing of the game's saved state, which the
+game they were given made fail: it was a copy without its five lock files,
+which any launch makes, and the cases count a new file of the saved state
+as changed. They are Program under a preview (`preview_protocol`), an
+archive's clip (`clip_boundary`) and a stitched playback
+(`stitched_playback_bounded`); they were not played again. The seek's
+cases, the two stops and those three were played before a stop was kept
+out of the making's opening, which changes what a stopped making does and
+nothing of a launch that goes on; the other six at the head's code.
+
+**Single edits.** Thirteen, by hand, each one change of one place, each
+built and run with no GPU in reach against the one test that is to fail for
+it, and each fails it: the thread begun with its maker's own mask; the
+shared pools' helper not started first; a wait before any making that makes
+the process's object; a wait past its bound that says the making ended by
+itself; no watchdog at the process's end; a placing begun behind a stop
+that came while the cameras were opened; a compile that fails and leaves
+what was begun; nothing begun; a last step that fails and leaves what was
+begun; a list under its other spelling read past; a reference counted from
+the recording's end foretold all the same; a start kept for
+a stitched playback's line; and a first making that does not wait. Twelve
+were run before a stop was kept out of the opening and the thirteenth
+behind it; the place of each of the twelve stands as it did in the head's
+code. No edit of the element's thread, of
+the device's opener or of the slot's end at the process's end is among
+them: what those do with a reader is held on a device alone, and no edited
+program runs with a GPU in reach.
+
+**What no check holds.**
+
+- *The first pair's time and a completion's.* The measure read them; no
+  test holds them.
+- *That the device's opener makes the reader a source makes.* The opener
+  and the element's thread call the same functions, and the graph test
+  shows a source using what the opener made, which it does only value for
+  value; no edit of the opener is run.
+- *The process's end with a reader in the slot or being made*, but for the
+  graph test's copies on a Radeon: a device-free row holds the order and
+  the watchdog, not a reader's end.
+- *What registers for a process's end behind the process's object.* It was
+  read once on the Radeon 780M (above); nothing holds it against a driver
+  or a library that registers more.
+- *GLib's helper thread.* The row holds that a shared pool's thread asked
+  for by the making has the first thread's mask with the GLib the test
+  runs on; it is GLib's own arrangement, read on 2.80 and 2.88.
+- *The two at work at once on a device*: a detector's compile beside two
+  decoders being opened. The graph test runs it with a small model and the
+  launches of the check and of the measure with the shipped one from a
+  warm cache; a compile of the shipped model beside the cameras was made
+  by the application once on the Radeon 780M, into an empty cache, under
+  the key the launcher's compile has, and no test makes it unless it is
+  given that model.
+- *A stop inside a real opening.* That the opening is whole under a stop
+  is the device-free row's, with stand-in parts; on a Radeon the copies
+  that stop their making hold that nothing is said. No edit of the
+  device's opener is run.
+
+**Found, and not the unit's.** A Stop that lands while the GPU runtime
+compiles its own kernels ends the launch with a status and words of that
+runtime, on master as with the unit: status 13 and `INTERNAL: out of
+memory`. The process's first HIP stream is made in the detector's creation
+(`AmdDetector::Create`, `src/libs/program/AmdVideoStages.cpp`:
+`hipStreamCreateWithFlags`), on the step's thread; making it, the runtime
+compiles its blit kernels in-process, and its compiler removes its
+temporary output on an interrupt or a termination and passes the signal
+on. The rename then finds no file (`unable to rename temporary
+'.../comgr-*/output/CompileSource-*.bc.tmp'`), no kernels are made
+(`Couldn't create blit kernels!`, `Could not create BlitManager!`), no
+stream is made, and HIP answers that it is out of memory, which is printed
+as it is. The handler model preparation stands under cannot restart it: no
+call is interrupted, a file is removed. The window is the life of that
+temporary, a few milliseconds, 0.13 to 0.27 s into the models' step on the
+Radeon 780M. Read there with the runtime's error log on, the interrupt
+sent the moment that temporary appears: master's application three times
+of three, the unit's three of three, each with those lines, no claim left
+and nothing left running. The unit changes two things at that place. A
+launch's first HIP stream is later by about the reads the unit makes ahead
+of it: the compile's directory appeared 0.14 to 0.18 s into the step in
+three launches of master's and 0.16 to 0.27 s in three of the unit's. And a
+launch that is stopped there ends 0.28 to 0.30 s behind the interrupt where
+master's ends 0.14 to 0.16 s behind it: the opening under way is finished
+whole and the reader ended.
+
+**Listed.** The other way of the hand-over, in which the element's own
+thread waits for a reader that is still being made, so that a launch
+without a detector gains too (a stitched playback and a replay of a
+recording's tracks: by the split of master's launches up to 1.2 s on the
+Radeon RX 9060 XT and 0.85 to 1.5 s on the 780M), was not built: it costs a
+second hand-over inside the element. Such a launch gains nothing by this
+unit and loses nothing. And the reader of the graph that a
+calibration's completion makes again is unit 29d's, placed behind the
+restart's record: begun where the first graph's sources are released it
+would stand sooner by the restart's own time at most.
+
+**The logs.** Each count above is a line of a log of the unit's evidence,
+read there before it was written here.
 
 ### Unit 24d: a kept graph's count; a stop behind the pause key
 
