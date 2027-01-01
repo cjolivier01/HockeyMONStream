@@ -1,6 +1,8 @@
 #include "src/apps/hstream-cli/amd_sides/PreparedDetector.h"
 
 #include <cstdio>
+#include <ios>
+#include <iostream>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -25,6 +27,24 @@ Slot& Kept() {
   static Slot slot;
   return slot;
 }
+
+// A text stream's format state, its flags and its precision, put back where this goes.
+class KeptFormat {
+ public:
+  explicit KeptFormat(std::ostream& stream)
+      : stream_(stream), flags_(stream.flags()), precision_(stream.precision()) {}
+  ~KeptFormat() {
+    stream_.flags(flags_);
+    stream_.precision(precision_);
+  }
+  KeptFormat(const KeptFormat&) = delete;
+  KeptFormat& operator=(const KeptFormat&) = delete;
+
+ private:
+  std::ostream& stream_;
+  const std::ios_base::fmtflags flags_;
+  const std::streamsize precision_;
+};
 
 // Whether no bin has `detector`: it has no parent, is in NULL and is on its way to no other state.
 bool Free(GstElement* detector) {
@@ -114,6 +134,13 @@ absl::StatusOr<GstElement*> DetectorFor(const DetectorRequest& request, const De
   return GST_ELEMENT(gst_object_ref_sink(*made));
 }
 
+absl::StatusOr<GstElement*> MakeWithStreamFormatsKept(const DetectorMaker& make, const DetectorRequest& request) {
+  const KeptFormat out(std::cout);
+  const KeptFormat err(std::cerr);
+  const KeptFormat log(std::clog);
+  return make(request);
+}
+
 absl::Status RequireVaPlugin() {
   return hm::gpu::RequireAmdGstPlugin("va", StartUpKept().va_plugin);
 }
@@ -122,8 +149,8 @@ DetectorMaker PanoramaDetectorMaker(
     size_t maximum_io_bytes,
     std::optional<hm::gpu::MigraphxCacheConfig> cache,
     std::function<bool()> cancelled) {
-  return [maximum_io_bytes, cache = std::move(cache), cancelled = std::move(cancelled)](
-             const DetectorRequest& request) -> absl::StatusOr<GstElement*> {
+  DetectorMaker create = [maximum_io_bytes, cache = std::move(cache), cancelled = std::move(cancelled)](
+                             const DetectorRequest& request) -> absl::StatusOr<GstElement*> {
     const auto inference = ReadDetectorInference(request);
     if (!inference.ok())
       return inference.status();
@@ -134,6 +161,11 @@ DetectorMaker PanoramaDetectorMaker(
     }
     return hm::program::CreatePanoramaInfer(
         request.inference_file, *inference, request.device, maximum_io_bytes, cache, request.tiling, cancelled);
+  };
+  // The SDK's compile leaves std::cout in fixed notation, and a load from the cache does not: the streams'
+  // format state is kept over the detector's making, so that a launch prints the same either way.
+  return [create = std::move(create)](const DetectorRequest& request) {
+    return MakeWithStreamFormatsKept(create, request);
   };
 }
 

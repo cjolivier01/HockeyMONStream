@@ -1,14 +1,21 @@
 // The stereo source element (VaStereoSourceElement.h), as far as it goes without a device: what it is
 // made from and refuses, what it answers before it starts, that an element that never started is
 // finished, interrupted and dropped at once, what an element that never ran leaves, takes and gives
-// back of a lent reader, and whether the chapters of a lent reader are still the files they were, on files
-// of the test's own. What it plays, and a reader that is lent, is va_stereo_source_element_graph_test's.
+// back of a lent reader, that what it was given comes back once, to one of two threads that ask at once,
+// and whether the chapters of a lent reader are still the files they were, on files of the test's own.
+// What it plays, and a reader that is lent, is va_stereo_source_element_graph_test's.
+//
+// No device is asked here, by this process or by a thread of it: nothing of this file calls the GPU's
+// runtime (the render node of a device, which only that runtime names, is the graph test's to ask), no
+// element is started, and the one plugin that is loaded is the converter's, by its file.
 #include "hstream/src/libs/program/VaStereoSourceElement.h"
 
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -16,6 +23,7 @@
 #include <iostream>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "hstream/src/apps/apps-common/HStreamLosslessMux.h"
 
@@ -51,6 +59,20 @@ VaStereoSourceSettings Settings() {
   settings.operation_timeout = 5 * GST_SECOND;
   settings.cancellation_poll = GST_MSECOND;
   return settings;
+}
+
+// How many descriptors of this process are open on a device's file: a DRM node, which the GPU's runtime and
+// GStreamer's VA plugin open, or the GPU runtime's own device.
+int OpenDeviceFiles() {
+  int open = 0;
+  std::error_code ignored;
+  for (const auto& entry : std::filesystem::directory_iterator("/proc/self/fd", ignored)) {
+    std::error_code gone;
+    const std::string target = std::filesystem::read_symlink(entry.path(), gone).string();
+    if (!gone && (target.rfind("/dev/dri/", 0) == 0 || target == "/dev/kfd"))
+      ++open;
+  }
+  return open;
 }
 
 // How long a call takes, in milliseconds.
@@ -322,6 +344,15 @@ void TestALentReader() {
       !VaStereoSourceElement::GivenReaderConfig(element) && !VaStereoSourceElement::GivenReaderConfig(other) &&
           !VaStereoSourceElement::GivenReaderConfig(nullptr),
       "and an element that was given none holds none");
+  Expect(
+      !VaStereoSourceElement::GivenReaderPlace(element) && !VaStereoSourceElement::GivenReaderPlace(other) &&
+          !VaStereoSourceElement::GivenReaderPlace(nullptr),
+      "nor the place of one");
+  Expect(
+      !VaStereoSourceElement::UsedGivenReaderWhereItStood(element) &&
+          !VaStereoSourceElement::UsedGivenReaderWhereItStood(other) &&
+          !VaStereoSourceElement::UsedGivenReaderWhereItStood(nullptr),
+      "and nothing has used a reader where it stood");
   // What is given to another bin, or to nothing, comes back as it was.
   VaStereoLentReader lent;
   lent.config.frame_offsets = {1.5, 0};
@@ -347,16 +378,181 @@ void TestALentReader() {
     return held ? held->frame_offsets[0] : -1;
   };
   Expect(given_offset() == 1.5, "the element holds the reader it was given, told by what it was made from");
-  // A second one takes the first one's place.
+  Expect(
+      !VaStereoSourceElement::GivenReaderPlace(element),
+      "a reader that a source left has no place: the element that takes it places it");
+  // A second one takes the first one's place. It was made ahead of the source and stands at a place
+  // (unit 24c): the element says where.
   VaStereoLentReader second;
   second.config.frame_offsets = {2.5, 0};
+  second.placed = 60 * GST_SECOND;
   Expect(!VaStereoSourceElement::GiveReader(element, std::move(second)), "a second reader in the first one's place");
   Expect(given_offset() == 2.5, "and the element holds the second");
+  Expect(
+      VaStereoSourceElement::GivenReaderPlace(element) == std::optional<GstClockTime>(60 * GST_SECOND),
+      "with the place it stands at");
+  // A place of nought is a place: the recording's beginning.
+  VaStereoLentReader third;
+  third.config.frame_offsets = {3.5, 0};
+  third.placed = 0;
+  Expect(!VaStereoSourceElement::GiveReader(element, std::move(third)), "a third, that stands at the beginning");
+  Expect(
+      VaStereoSourceElement::GivenReaderPlace(element) == std::optional<GstClockTime>(0) && given_offset() == 3.5,
+      "a reader that stands at the recording's beginning has a place, which is nought");
+  Expect(
+      !VaStereoSourceElement::UsedGivenReader(element) && !VaStereoSourceElement::UsedGivenReaderWhereItStood(element),
+      "and no thread has used it, where it stood or otherwise");
+  // What was given comes back, once (TakeGivenReader): the reader of an element that has not started is
+  // its giver's to take back, and the element holds none from then on.
+  Expect(
+      !VaStereoSourceElement::TakeGivenReader(other) && !VaStereoSourceElement::TakeGivenReader(nullptr),
+      "nothing comes back from another bin or from nothing");
+  const auto came_back = VaStereoSourceElement::TakeGivenReader(element);
+  Expect(
+      came_back && came_back->config.frame_offsets[0] == 3.5 && came_back->placed == std::optional<GstClockTime>(0),
+      "what an element that has not started was given comes back as it was given, with its place");
+  Expect(
+      !VaStereoSourceElement::GivenReaderConfig(element) && !VaStereoSourceElement::GivenReaderPlace(element),
+      "and the element holds none from then on");
+  Expect(!VaStereoSourceElement::TakeGivenReader(element), "it comes back once: a second taking finds none");
+  Expect(!VaStereoSourceElement::TakeReader(element), "and what came back is not what a thread left");
+  // The giver's word is the thread's to say, where it takes the reader for its own. No thread runs here, so
+  // no word is said: not where the reader is taken back, not where a later giving takes its place, not for
+  // a reader that another bin hands back, and not where the element goes with what it holds.
+  int said = 0;
+  VaStereoLentReader fourth;
+  fourth.config.frame_offsets = {4.5, 0};
+  Expect(
+      !VaStereoSourceElement::GiveReader(element, std::move(fourth), [&said] { ++said; }),
+      "a reader given with its giver's word");
+  const auto again = VaStereoSourceElement::TakeGivenReader(element);
+  Expect(again && again->config.frame_offsets[0] == 4.5 && said == 0, "taken back, its word is not said");
+  VaStereoLentReader fifth, sixth, seventh;
+  fifth.config.frame_offsets = {5.5, 0};
+  sixth.config.frame_offsets = {6.5, 0};
+  seventh.config.frame_offsets = {7.5, 0};
+  Expect(
+      !VaStereoSourceElement::GiveReader(element, std::move(fifth), [&said] { ++said; }) &&
+          !VaStereoSourceElement::GiveReader(element, std::move(sixth), [&said] { said += 10; }),
+      "a fifth with a word, and a sixth in its place with another");
+  Expect(given_offset() == 6.5 && said == 0, "a giving that takes another's place says no word");
+  const auto refused = VaStereoSourceElement::GiveReader(other, std::move(seventh), [&said] { said += 100; });
+  Expect(
+      refused && refused->config.frame_offsets[0] == 7.5 && said == 0,
+      "what another bin is given comes back, and its word is not said");
   // Dropped before it starts, the element lets go of what it was given, at once.
   Expect(
       Milliseconds([&] { gst_object_unref(element); }) < 2000,
       "an element that was given a reader and never started is dropped at once");
+  Expect(said == 0, "and an element that goes with a reader says no word");
   gst_object_unref(other);
+}
+
+// The taking back is under the element's lock. One thread gives, a reader at a time and each told by its
+// number, whenever the element holds none; two threads take back; all three from one start, with nothing
+// between two calls. Every reader that was given came back once: none to both threads, and none lost. The
+// element's lock is what this holds, and it holds it as far as the threads meet: how often a taking back
+// without the lock fails it is in the plan's section.
+void TestTakenBackOnce() {
+  auto made = VaStereoSourceElement::Create(Settings());
+  Expect(made.ok(), "a source to give readers to and take them back from: " + made.status().ToString());
+  if (!made.ok())
+    return;
+  GstElement* element = *made;
+  gst_object_ref_sink(element);
+  constexpr int kGiven = 20000;
+  std::atomic<bool> go{false}, giving{true};
+  std::array<std::vector<int>, 2> back;
+  std::vector<std::thread> threads;
+  for (size_t taker = 0; taker < back.size(); ++taker)
+    threads.emplace_back([&, taker] {
+      back[taker].reserve(kGiven);
+      while (!go.load())
+        std::this_thread::yield();
+      for (;;) {
+        // Asked ahead of the taking: a taking that finds none behind the last giving is the last.
+        const bool more = giving.load();
+        if (const auto reader = VaStereoSourceElement::TakeGivenReader(element))
+          back[taker].push_back(static_cast<int>(reader->config.frame_offsets[0]));
+        else if (!more)
+          break;
+      }
+    });
+  threads.emplace_back([&] {
+    while (!go.load())
+      std::this_thread::yield();
+    for (int number = 0; number < kGiven; ++number) {
+      // A giving replaces what the element holds: it waits until the reader before it was taken back.
+      while (VaStereoSourceElement::GivenReaderConfig(element))
+        std::this_thread::yield();
+      VaStereoLentReader lent;
+      lent.config.frame_offsets = {static_cast<double>(number), 0};
+      VaStereoSourceElement::GiveReader(element, std::move(lent));
+    }
+    giving.store(false);
+  });
+  go.store(true);
+  for (auto& thread : threads)
+    thread.join();
+  std::vector<int> times(kGiven, 0);
+  bool known = true;
+  for (const auto& taken : back)
+    for (const int number : taken) {
+      if (number < 0 || number >= kGiven)
+        known = false;
+      else
+        ++times[static_cast<size_t>(number)];
+    }
+  int once = 0, twice = 0, never = 0;
+  for (const int count : times) {
+    once += count == 1;
+    twice += count > 1;
+    never += count == 0;
+  }
+  Expect(
+      known && once == kGiven && !VaStereoSourceElement::GivenReaderConfig(element),
+      "every reader one thread gave came back once, to one of the two threads that took back: " +
+          std::to_string(once) + " once, " + std::to_string(twice) + " more than once, " + std::to_string(never) +
+          " never, of " + std::to_string(kGiven));
+  std::cout << "two threads took back " << kGiven << " readers a third gave: " << back[0].size() << " and "
+            << back[1].size() << std::endl;
+  gst_object_unref(element);
+}
+
+// The reader a source makes, from its settings (VaStereoReaderConfig): each camera's chapters and its
+// decoder's settings on the device's node, and the cameras' offsets. It is what the element's thread makes
+// its reader from and what a reader made ahead of a source is made from (unit 24c), so each value is named.
+void TestTheReadersConfiguration() {
+  VaStereoSourceSettings settings = Settings();
+  settings.cameras[0].chapters = {"/left/one.mp4", "/left/two.mp4"};
+  settings.cameras[1].chapters = {"/right/one.mp4"};
+  settings.cameras[0].codec = hm::gpu::VaVideoCodec::kHevc;
+  settings.cameras[1].codec = hm::gpu::VaVideoCodec::kH264;
+  settings.decoded_format = GST_VIDEO_FORMAT_NV12;
+  settings.queued_pairs = 3;
+  settings.reader_pool_frames = 9;
+  settings.operation_timeout = 7 * GST_SECOND;
+  settings.cancellation_poll = 11 * GST_MSECOND;
+  const auto config = hm::program::VaStereoReaderConfig(settings, "/dev/dri/the-node", {1.5, 2.5});
+  Expect(
+      config.chapters[0] == settings.cameras[0].chapters && config.chapters[1] == settings.cameras[1].chapters,
+      "each camera's chapters");
+  Expect(config.frame_offsets == (std::array<double, 2>{1.5, 2.5}), "the cameras' offsets");
+  Expect(
+      config.readers[0].codec == hm::gpu::VaVideoCodec::kHevc && config.readers[1].codec == hm::gpu::VaVideoCodec::kH264,
+      "each camera's codec");
+  for (size_t camera = 0; camera < 2; ++camera) {
+    const auto& reader = config.readers[camera];
+    Expect(
+        reader.format == GST_VIDEO_FORMAT_NV12 && reader.render_node == "/dev/dri/the-node" &&
+            reader.maximum_queued_frames == 3 && reader.maximum_output_surfaces == 9 &&
+            reader.operation_timeout == 7 * GST_SECOND && reader.cancellation_poll_interval == 11 * GST_MSECOND &&
+            reader.read_ahead.time == settings.read_ahead.time && reader.read_ahead.bytes == settings.read_ahead.bytes &&
+            reader.read_ahead.buffers == settings.read_ahead.buffers,
+        "camera " + std::to_string(camera) + "'s decoder: the format, the node, the queue, the pool, the two waits");
+  }
+  // The node itself is the GPU's runtime's to name (VaStereoRenderNode): asked where a device is, by the
+  // graph test, and not here.
 }
 
 // Waits until a change made now gets a later change time than `file` has. A file system stamps a change
@@ -591,7 +787,12 @@ int main(int argc, char** argv) {
   TestRefused();
   TestOtherElements();
   TestALentReader();
+  TestTakenBackOnce();
+  TestTheReadersConfiguration();
   TestChapters();
+  // What keeps this test off a card: no row asks the GPU's runtime, starts an element or loads GStreamer's
+  // VA plugin. Where a card is in reach, each of those would leave one of these open.
+  Expect(OpenDeviceFiles() == 0, "this process has no device's file open: " + std::to_string(OpenDeviceFiles()));
   gst_object_unref(plugin);
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;

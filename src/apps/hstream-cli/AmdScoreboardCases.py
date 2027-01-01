@@ -233,7 +233,9 @@ LAYOUT = {"schema": "hstream-scoreboard-layout-v1", "name": "fixture", "size": [
 #                  configurator retires the game's corners with the output they were chosen on (`retires`);
 #                  the launcher's stitched playback leaves the game its corners (`keeps`)
 #   managed_page   the page behind a calibration in a managed run (`HSTREAM_JOB_MANIFEST`), on a launch that
-#                  writes an archive. No launch of the one application has played that page under a manifest:
+#                  writes an archive and is asked a completion, which it makes in the graph its line asks for.
+#                  Under a manifest the one application plays that page under a preview behind a calibration
+#                  made in passes, and on no other managed run (the window's cases play it, unit 30n):
 #                  its start-up refuses the launch before it claims the game (`refuses`, with its status and
 #                  its words). The launcher is given no such launch here: a managed run of the launcher's is
 #                  its finalizer's, which these cases do not start (None)
