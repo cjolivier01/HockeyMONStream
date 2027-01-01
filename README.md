@@ -325,8 +325,8 @@ that shift 5 of that video is not the player's; `--confirm`, `--give`, `--on`,
 `--off` and `--same-as` say the rest, and `--undo` takes a word back.
 `hstream-shifts list GAME --review 20` prints the shifts to look at first.
 `hstream-shifts sheet GAME` writes a list as a sheet for a spreadsheet
-program, and `correct GAME --sheet FILE --apply` takes back what a person
-changed in it.
+program, and `hstream-shifts correct GAME --sheet FILE --apply` takes the
+sheet back with what a person changed in it.
 
 `hstream-shifts video GAME --player home:17` cuts that player's video from a
 list: the clips of his shifts, copied out of the run's 4K archive into

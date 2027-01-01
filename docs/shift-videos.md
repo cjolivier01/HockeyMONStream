@@ -2343,7 +2343,8 @@ took back action 1, 6 statements:
 A sheet that says what the list says already writes nothing, with `--apply`
 and without. Beside `--apply`, `--sheet` goes with `--shifts` and `--run` and
 with no other word of `correct`: it names every player and every time itself.
-Where neither is given, the list is the one the sheet names.
+Where neither `--shifts` nor `--run` is given, the list is the one the sheet
+names.
 
 What the command prints where it writes nothing is its result, as what `list`
 prints is: it ends with 0 only when all of it is written. A write that fails
