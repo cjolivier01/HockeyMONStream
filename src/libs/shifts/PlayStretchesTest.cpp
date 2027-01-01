@@ -418,6 +418,19 @@ void TheGrid() {
     Expect(grid.frame_period_ns == 33366667 || grid.frame_period_ns == 33366666, "The period of a 29.97 run");
   }
   {
+    // 119.88: every twelfth, each on its place too. A grid is exact wherever a whole number of a run's
+    // frames is one period, and its step tells such a run from one of the fitted rate.
+    const auto pts = Run(2000, 1001, 120000);
+    const PlayGrid grid = Take(SelectPlayGrid(model, pts), "a 119.88 run has a grid");
+    bool twelfth = grid.samples.size() == 167;
+    for (size_t k = 0; twelfth && k < grid.samples.size(); ++k)
+      twelfth = grid.samples[k] == 12 * k && pts[grid.samples[k]] == static_cast<int64_t>(k) * kPeriodNs;
+    Expect(twelfth, "At 119.88 the grid is every twelfth sample");
+    Expect(
+        grid.exact && grid.largest_offset_ns == 0 && grid.step == 12 && grid.step != model.fitted_step,
+        "At 119.88 every sample is on the grid, by a step of twelve: a rate the model was not fitted on");
+  }
+  {
     // 60.00: the nearest samples are every sixth, a tenth of a millisecond early each, and the caller is told.
     const auto pts = Run(1000, 1, 60);
     const PlayGrid grid = Take(SelectPlayGrid(model, pts), "a 60.00 run has a grid");
@@ -1533,7 +1546,8 @@ void TheArithmetic() {
   }
   // The quartile, the median and the ninth decile of two speeds are numpy's. Two bodies two pixels high that
   // move a and b pixels in the half second between samples 0 and 5 of a grid of ten a second: their speeds
-  // are a and b body heights a second to the bit.
+  // are a and b body heights a second to the bit. The last two rows' ninth decile is another number where
+  // the compiler fuses the interpolation's product into its difference.
   for (const auto& row : testdata::kPlayQuantileCases) {
     PlayTracks tracks;
     tracks.canvas_width = 1000;
@@ -1546,6 +1560,28 @@ void TheArithmetic() {
             Bits(signals.speed90[5]) == row.ninth_decile,
         "The quantiles of " + Show(row.a) + " and " + Show(row.b) + " are numpy's: " + Hex(Bits(signals.speed25[5])) +
             " " + Hex(Bits(signals.speed50[5])) + " " + Hex(Bits(signals.speed90[5])));
+  }
+  // A gap of a signal is filled as numpy's interp fills it: the slope, then the slope times the place, then
+  // the value before the gap added, each rounded by itself. On a grid of a second the 1 s mean of the median
+  // speed is that signal with its gaps filled, to the bit. Another form of the line, and a product that the
+  // compiler fuses into the sum after it, give these rows another number.
+  {
+    PlayModel second = model;
+    second.period_ns = 1000000000;
+    const size_t column = Column("v1");
+    for (const auto& row : testdata::kPlayGapCases) {
+      PlaySignals signals = Flat(row.length + 1, 1.0, 0.1, 10);
+      std::fill(signals.speed50.begin(), signals.speed50.end(), kNaN);
+      signals.speed50.front() = row.a;
+      signals.speed50.back() = row.b;
+      const std::vector<double> inputs = Take(ComputePlayInputs(second, signals), "a signal with a gap has inputs");
+      const double filled = inputs[row.at * kPlayInputs + column];
+      Expect(
+          std::memcmp(&filled, &row.answer, sizeof filled) == 0 && inputs[0 * kPlayInputs + column] == row.a &&
+              inputs[row.length * kPlayInputs + column] == row.b,
+          "Sample " + std::to_string(row.at) + " of a gap of " + std::to_string(row.length) + " between " +
+              Show(row.a) + " and " + Show(row.b) + " is numpy's " + Show(row.answer) + ": " + Show(filled));
+    }
   }
   // The share of the play before a break is taken of Python's sum of the stretches' lengths.
   for (const auto& row : testdata::kPlayTotalCases) {

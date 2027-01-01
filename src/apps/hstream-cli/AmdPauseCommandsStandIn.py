@@ -20,10 +20,21 @@ PAUSE_COMMANDS_STAND_IN is a JSON document:
     plays_first  in the application's role, the pairs it reports before it reads its input: the application
                  reads its commands once its graph plays (2 where this is not given; the launcher reads
                  them before its first pair)
+    ends         [first, last]: seconds after the last pair of a run that plays to the recording's end at
+                 which the first and the last branch of its sinks end ([0.02, 0.1] where this is not given)
+    ends_of_archives  the same for a run whose branches are all archives, where it is given: archives can be
+                 whole together, where a sink that drops pictures ends ahead of an archive beside it
+    stop_wait    seconds a stop waits for the pipeline's end before the run fails (0.5 where not given)
     fault        the one thing it does wrong, or nothing (the names are the branches below)
 
 A pair K has the time phase_ns + K periods; a run plays the pairs from the first one at or after its start, and
-a bounded run ceil(length x rate) of them. A command is taken between two pairs, once its line has ended. A
+a bounded run ceil(length x rate) of them. A run with no bound plays to the recording's last pair, and then each
+branch of its sinks ends in its turn: an archive when it is whole, the sink that drops Program's pictures
+beside the stitched archive at once. In the application's role the run reads its keys until the last branch
+has ended: `p` makes its sinks' bin forget the ends it was given, and at `r` each branch that has ended says
+its end again; the bin's own end, and with it the run's, comes once it has every branch's. Where the launch
+asks for GStreamer's log of its bins (GST_DEBUG=bin:5) the bin's lines are written as GStreamer writes them. The
+launcher is past its commands at its last pair. A command is taken between two pairs, once its line has ended. A
 paused run reports no pair until it is resumed or stopped, but for the application's two pairs under way
 where Program's picture has no output to wait behind; the time it is paused for does not count against its
 outputs' clock. An archive is a text here: how many pictures it holds, each picture's level, which follows
@@ -116,7 +127,12 @@ def main():
         count = min(count, math.ceil(limit * rate)) + (fault == "one_more")
     elif clip_end is not None:
         count = min(count, math.ceil((Fraction(clip_end) - Fraction(start)) * rate))
+    elif fault == "ends_early":
+        count = max(0, count - 1)
     total_ns = round(count * period)
+    if not bounded and clip_end is None:
+        # A run with no bound says the recording's length from its start.
+        total_ns = round(Fraction(told["phase_ns"]) + told["pairs"] * period - Fraction(start) * 10**9)
 
     state = Path(os.environ["HM_GAME_DIR"]) / game / "_hockeymon"
     claim = state / "game-operation.yaml"
@@ -235,6 +251,8 @@ def main():
         name = words[0]
         if name == "q" and len(words) == 1:
             run["stopping"] = True
+            # A stop behind the key's pause: a faulty application does not end well there.
+            run["stopped_keyed"] = run["keyed"]
         elif name in ("p", "r") and len(words) == 1 and application:
             if fault == "key_refused":
                 say(REFUSED)
@@ -447,6 +465,71 @@ def main():
     if terminal and fault != "screen_not_restored":
         sys.stderr.write("\x1b[?1049l\x1b[?25h")
         sys.stderr.flush()
+    def bin_says(text):
+        """GStreamer's own log of the sinks' bin, where the launch asked for it."""
+        if application and "bin:5" in os.environ.get("GST_DEBUG", "") and fault != "no_bin_lines":
+            print("0:00:%012.9f %d 0x55d0c0de DEBUG                    bin "
+                  "gstbin.c:1:gst_bin_stand_in:<sink_bin> %s" % (time.monotonic() % 60, os.getpid(), text),
+                  file=sys.stderr, flush=True)
+
+    def play_out():
+        """The recording's own end: whether the pipeline's end came."""
+        if set(sinks.split(",")) == {"ENCODE_STITCHED_FILE"}:
+            # The sink that drops Program's pictures ends at once; the archive when it is whole.
+            branches = ["sink_sub_bin1", "stitched_archive"]
+        else:
+            branches = ["sink_sub_bin%d" % place for place in range(len(archives) or 1)]
+        first, last = told.get("ends", [0.02, 0.1])
+        if branches[-1] != "stitched_archive":
+            first, last = told.get("ends_of_archives", [first, last])
+        if fault == "ends_at_once":
+            last = first
+        times = [first + (last - first) * place / max(1, len(branches) - 1) for place in range(len(branches))]
+        began, ended, kept, waits, stop = time.monotonic(), [], set(), False, None
+        while time.monotonic() - began < 20:
+            for name, at in zip(branches, times):
+                if name not in ended and time.monotonic() - began >= at:
+                    ended.append(name)
+                    kept.add(name)
+                    bin_says("[msg 0x7f00] handling child %s message of type eos" % name)
+            if kept == set(branches) and not waits:
+                bin_says("all sinks posted EOS, posting seqnum #1")
+                # A pipeline goes down behind its end, and GStreamer's bin lets go of its ends once more on
+                # that way: a real launch's log has this line behind the bin's own end, every time. It is no
+                # forgetting between two ends, and the case's reading has to tell the two apart.
+                bin_says("clearing EOS elements")
+                return True
+            if stop is not None and time.monotonic() >= stop:
+                return False
+            try:
+                line = lines.get(timeout=0.005)
+            except queue.Empty:
+                continue
+            if not application or line not in ("p", "r", "q"):
+                # The launcher is past its commands.
+                continue
+            if line == "p" and fault == "key_refused_at_end":
+                say(REFUSED)
+            elif line == "p" and not waits:
+                # The bin on its way to PAUSED forgets every end it was given.
+                waits = True
+                kept.clear()
+                bin_says("clearing EOS elements")
+            elif line in ("r", "q") and waits:
+                # Every sink at its end says it again when the pipeline plays; a stop plays a pipeline that
+                # waits. With the fault the bin drops the ends that are said again.
+                waits = False
+                for name in ended:
+                    if fault != "end_lost":
+                        kept.add(name)
+                        bin_says("[msg 0x7f00] handling child %s message of type eos" % name)
+            if line == "q":
+                stop = time.monotonic() + told.get("stop_wait", 0.5)
+        return False
+
+    lost = False
+    if not bounded and clip_end is None and not run["stopping"]:
+        lost = not play_out()
     for place, path in enumerate(archives):
         # The copy that holds a picture less is the first, or with `copy_short` the last.
         short = (fault == "fewer_pictures" and place == 0) or (fault == "copy_short" and place == len(archives) - 1)
@@ -461,6 +544,9 @@ def main():
         print("MIOpen Error: /cache/x.ukdb: unable to open database file", file=sys.stderr, flush=True)
     if fault != "no_complete":
         say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d" % (run["pairs"], 7 * run["pairs"]))
+    if lost:
+        # Every output was whole, and the pipeline's end did not come: the stop gives up on it.
+        print("Pipeline EOS finalization timed out; encoded output may be incomplete", file=sys.stderr, flush=True)
 
     # What a playback leaves in the game.
     for journal in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
@@ -480,7 +566,9 @@ def main():
                 os.close(descriptor)
             time.sleep(4)
             os._exit(0)
-    return 3 if fault == "status" else 0
+    if fault == "key_stop_fails" and run.get("stopped_keyed"):
+        return 70
+    return 255 if lost else 3 if fault == "status" else 0
 
 
 if __name__ == "__main__":

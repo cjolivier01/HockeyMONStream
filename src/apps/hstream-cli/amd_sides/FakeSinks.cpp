@@ -19,13 +19,10 @@ GstPadProbeReturn AtSink(GstPad*, GstPadProbeInfo* info, gpointer) {
   return GST_PAD_PROBE_OK;
 }
 
-// An element in `parent`, or nothing where it could not be made or added.
+// An element in `parent`, or nothing where it could not be made or the bin did not take it: a bin gives
+// up, itself, the new element it does not take.
 GstElement* Add(GstElement* parent, GstElement* element) {
-  if (element && !gst_bin_add(GST_BIN(parent), element)) {
-    gst_object_unref(gst_object_ref_sink(element));
-    return nullptr;
-  }
-  return element;
+  return element && gst_bin_add(GST_BIN(parent), element) ? element : nullptr;
 }
 
 bool Ghost(GstElement* bin, GstElement* inner) {

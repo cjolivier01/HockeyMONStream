@@ -1193,6 +1193,381 @@ class DetectionBenchmarkTest(unittest.TestCase):
         self.assertIn("@test -n \"$$GAME_ID\" || { echo 'Usage: make benchmark-detection GAME_ID=<game>", makefile)
         self.assertIn(".PHONY: benchmark-stitching benchmark-decode benchmark-detection", makefile)
 
+# Stands in for the shared application on AMD (hstream-cli-one): it prints what the application's stitched
+# playback and its detection benchmark print. With FIXTURE_NO_DEVICE_RECORD a detection benchmark's launch
+# leaves its device record out.
+SHARED_FIXTURE = """#!/usr/bin/env python3
+import os, sys, time
+args = sys.argv[1:]
+with open(os.environ["FIXTURE_LOG"], "a") as log:
+    log.write(" ".join(args) + "\\n")
+if args == ["--benchmark-backend"]:
+    print("amd"); sys.exit(0)
+assert sys.argv[0].endswith("/hstream-cli-one"), sys.argv[0]
+def option(key):
+    return next((a.split("=", 2)[2] for a in args if a.startswith("--options=" + key + "=")), None)
+config = option("pipeline.primary-gie.config-file")
+assert os.environ["HM_GAME_DIR"] == os.environ["FIXTURE_GAMES"], os.environ["HM_GAME_DIR"]
+assert os.environ["HSTREAM_JOB_MANAGED_RUNTIME"] == "1"
+assert "--enable-sources=URI-MULTIPLE" in args and "--enable-sinks=FAKE" in args and "--time-limit=86400" in args, args
+# The application's own keys: no option of NVIDIA's launcher, no setting of the calibration's, one setting a word.
+assert not any(a.startswith(("--gpu-id", "--options=stitching.", "--benchmark-stitching")) or "," in a
+               for a in args), args
+misreport = os.environ.get("FIXTURE_MISREPORT")
+if config is None:
+    assert "--stitching-calibration-only" in args and "--benchmark-detection" not in args, args
+    assert "--options=pipeline.hmaudio.enable=0" in args and "--options=pipeline.hmaudio0.enable=0" in args, args
+    rate = 100
+    print("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only downstream-video-stages=disabled")
+    print("Enabled bins: \\n  hmstitcher\\n%s  sink0\\n  source0\\n  source1" % (
+        "  hmaudio0\\n" if misreport == "audio" else ""))
+    print("HSTREAM_STITCHER class=CudaStitchPano cameras=2")
+else:
+    assert "--benchmark-detection" in args and "--stitching-calibration-only" not in args, args
+    name = os.path.basename(config)
+    precision = "fp16" if name.endswith("_fp16.yaml") else "fp32"
+    rate = {"fp32": 40, "fp16": 60}[precision]
+    print("HSTREAM_PIPELINE_MODE mode=detection-benchmark downstream-video-stages=disabled")
+    print("Enabled bins: \\n  hmstitcher\\n  primary-gie\\n  sink0\\n  source0\\n  source1")
+    print("HSTREAM_DETECTION_BENCHMARK backend=amd source=va-stereo config=%s precision=%s tiled=0 "
+          "sink=discard model=/models/detector.onnx" % (name, "fp32" if misreport == "precision" else precision))
+    if not os.environ.get("FIXTURE_NO_DEVICE_RECORD"):
+        print("HSTREAM_BENCHMARK_DEVICE name=AMD Radeon Test node=/dev/dri/no-such-node")
+    print("HSTREAM_STITCHER class=CudaStitchPano cameras=2")
+print("**PERF:  Output FPS (Avg)\\tProgress\\tRemaining\\tETA\\tSpeed\\t")
+# FIXTURE_CUT, "INDEX RECORDS": the rate line of that index as a record of another thread cuts it: the line's
+# beginning, the records, each on a line of its own with an empty line between two, and then the rates.
+cut = os.environ.get("FIXTURE_CUT", "").split()
+for index, value in enumerate((rate, rate + 1, rate + 2, rate + 3, 1)):
+    print("HSTREAM_AMD_FRAME sequence=%d time-ns=1" % value)
+    rates = "%d.00 (%d.00)\\t | Video 00:00:02/24:00:00 | Left 23:59:58" % (value, rate)
+    if cut and int(cut[0]) == index:
+        print("**PERF:  ")
+        print("\\n\\n".join("HSTREAM_AMD_FRAME sequence=%d time-ns=2" % (100 + n) for n in range(int(cut[1]))))
+        print(rates, flush=True)
+    else:
+        print("**PERF:  " + rates, flush=True)
+    time.sleep(0.03)
+if misreport != "ending":
+    print("App run successful")
+print("HSTREAM_AMD_COMPLETE frames=30 track-observations=0")
+if config is not None and misreport != "count":
+    print("HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=30 detections=120", flush=True)
+"""
+
+# A program of the build that a suite must not start.
+NOT_RUN_FIXTURE = """#!/usr/bin/env python3
+import os, sys
+with open(os.environ["FIXTURE_LOG"], "a") as log:
+    log.write("NOT TO BE RUN: " + sys.argv[0] + " " + " ".join(sys.argv[1:]) + "\\n")
+sys.exit(97)
+"""
+
+
+def shared_log(config="config_infer_s_fp16.yaml", precision="fp16"):
+    """What the shared application's detection benchmark on AMD prints that the driver reads."""
+    return ("HSTREAM_PIPELINE_MODE mode=detection-benchmark downstream-video-stages=disabled\n"
+            "Enabled bins: \n  hmstitcher\n  primary-gie\n  sink0\n  source0\n  source1\n"
+            f"HSTREAM_DETECTION_BENCHMARK backend=amd source=va-stereo config={config} precision={precision} "
+            "tiled=1 sink=discard model=/models/s detector.onnx\n"
+            "App run successful\n"
+            "HSTREAM_AMD_COMPLETE frames=300 track-observations=0\n"
+            "HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=300 detections=15000\n")
+
+
+class SharedGraphTest(unittest.TestCase):
+    """`--shared-graph`: the detection suite by the shared application on AMD, beside NVIDIA's form and the AMD
+    launcher's."""
+
+    def args(self, root, **changes):
+        values = dict(gpu_type="nvidia", runner=Path("/build/run.sh"), binary=Path("/build/hstream-cli"),
+                      game_id="game", seconds=60, gpu_id=0, perf_interval=2, start_time="00:05", config_root=root)
+        values.update(changes)
+        return SimpleNamespace(**values)
+
+    def test_the_two_forms_command_lines_are_the_text_they_were(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"HOME": "/home/tester"}):
+            root = write_configs(Path(directory))
+            for shared_graph in (False, True):
+                # The option changes nothing of NVIDIA's lines.
+                nvidia = self.args(root, shared_graph=shared_graph)
+                options = ["--game-id=game", "--enable-sinks=FAKE", "--time-limit=86400",
+                           "--options=stitching.enabled=true",
+                           "--start-time=00:05", "--gpu-id=0", "--options=playback.realtime=false",
+                           "--options=telemetry.enabled=false",
+                           "--options=pipeline.application.enable-perf-measurement=1,"
+                           "pipeline.application.perf-measurement-interval-sec=2"]
+                self.assertEqual(detection.command(nvidia, detection.Case()),
+                                 ["/build/run.sh", "--stitching-calibration-only",
+                                  "--options=pipeline.hmaudio.enable=0,pipeline.hmaudio0.enable=0",
+                                  "--options=pipeline.hmstitcher.show=0"] + options)
+                self.assertEqual(detection.command(nvidia, detection.Case(MODELS[0], "fp16")),
+                                 ["/build/run.sh", "--benchmark-detection"] + options + [
+                                     f"--options=pipeline.primary-gie.config-file={root / 'config_infer_m_fp16.yaml'}",
+                                     "--options=pipeline.primary-gie.model-engine-file="
+                                     "/home/tester/models/config_infer_m.onnx_b2_gpu0_{gpu}_fp16.engine"])
+            launcher = self.args(root, gpu_type="amd", start_time=None)
+            options = ["--game-id=game", "--enable-sinks=FAKE", "--time-limit=86400",
+                       "--options=stitching.enabled=true", "--options=runtime.amd.gpu_id=0",
+                       "--options=pipeline.application.perf-measurement-interval-sec=2"]
+            self.assertEqual(detection.command(launcher, detection.Case()),
+                             ["/build/hstream-cli", "--benchmark-stitching"] + options)
+            self.assertEqual(detection.command(launcher, detection.Case(MODELS[1], "fp32")),
+                             ["/build/hstream-cli", "--benchmark-detection"] + options + [
+                                 f"--options=pipeline.primary-gie.config-file={root / 'config_infer_s.yaml'}"])
+
+    def test_the_shared_applications_command_lines(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = write_configs(Path(directory))
+            args = self.args(root, gpu_type="amd", shared_graph=True, binary=Path("/build/hstream-cli-one"), gpu_id=1)
+            options = ["--game-id=game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--time-limit=86400",
+                       "--start-time=00:05", "--options=runtime.amd.gpu_id=1", "--options=playback.realtime=false",
+                       "--options=telemetry.enabled=false", "--options=pipeline.application.enable-perf-measurement=1",
+                       "--options=pipeline.application.perf-measurement-interval-sec=2"]
+            # The detection benchmark with its inference file stated; AMD has no engine to state.
+            self.assertEqual(detection.one_command(args, detection.Case(MODELS[1], "fp16")),
+                             ["/build/hstream-cli-one", "--benchmark-detection"] + options + [
+                                 f"--options=pipeline.primary-gie.config-file={root / 'config_infer_s_fp16.yaml'}"])
+            # The baseline is the stitched playback with the saved seam: the same graph without the detector.
+            self.assertEqual(detection.one_command(args, detection.Case()),
+                             ["/build/hstream-cli-one", "--stitching-calibration-only",
+                              "--options=pipeline.hmaudio.enable=0", "--options=pipeline.hmaudio0.enable=0"] + options)
+            args.start_time = None
+            self.assertNotIn("--start-time=00:05", detection.one_command(args, detection.Case()))
+            for case in (detection.Case(), detection.Case(MODELS[0], "fp32")):
+                argv = detection.one_command(args, case)
+                # No option of NVIDIA's launcher or table, no setting of the calibration's, one setting a word.
+                self.assertFalse([a for a in argv if a.startswith(("--gpu-id", "--options=stitching.",
+                                                                   "--benchmark-stitching")) or "," in a], argv)
+                self.assertFalse([a for a in argv if "model-engine-file" in a or "blend" in a], argv)
+
+    def test_the_shared_applications_log_must_match_the_case(self):
+        case, config = detection.Case(MODELS[1], "fp16"), Path("/configs/config_infer_s_fp16.yaml")
+        self.assertEqual(detection.one_validate_log(shared_log(), case, config),
+                         {"model": "/models/s detector.onnx", "tiled": True, "frames": 300, "detections": 15000})
+        for text, message in (
+                # The launcher's two records, read as the launcher's are.
+                (shared_log(precision="fp32"), "at fp32, not amd config_infer_s_fp16.yaml at fp16"),
+                (shared_log(config="config_infer_m_fp16.yaml"), "config_infer_m_fp16.yaml"),
+                (shared_log().replace("backend=amd", "backend=nvidia"), "nvidia config_infer_s_fp16.yaml"),
+                (shared_log().replace("frames=300 detections=15000", "frames=0 detections=0"), "did not complete"),
+                (shared_log().replace("HSTREAM_DETECTION_BENCHMARK_COMPLETE", "HSTREAM_OTHER_COMPLETE"),
+                 "did not complete"),
+                (shared_log().replace("HSTREAM_DETECTION_BENCHMARK backend", "HSTREAM_OTHER backend"), "found 0"),
+                (shared_log() + shared_log(precision="fp32"), "found 2"),
+                # The application's own account of its graph, as NVIDIA's says it.
+                (shared_log().replace("mode=detection-benchmark", "mode=stitching-calibration-only"),
+                 "^Runtime did not confirm the detection benchmark graph$"),
+                (shared_log().replace("  sink0", "  tracker\n  sink0"), "Unexpected stages"),
+                (shared_log().replace("  primary-gie\n", ""), "Unexpected stages"),
+                (shared_log().replace("Enabled bins", "Bins"), "^Runtime did not report its enabled stages$"),
+                (shared_log().replace("App run successful", "Failed"), "successful completion")):
+            with self.assertRaisesRegex(ValueError, message):
+                detection.one_validate_log(text, case, config)
+        # The launcher's own log is no run of the application's graph, and the application's is read by the
+        # launcher's rule as far as that goes: the record and the count.
+        launcher = ("HSTREAM_DETECTION_BENCHMARK backend=amd source=va-stereo config=config_infer_s_fp16.yaml "
+                    "precision=fp16 tiled=0 sink=discard model=/models/d.onnx\n"
+                    "HSTREAM_DETECTION_BENCHMARK_COMPLETE frames=300 detections=15000\n")
+        with self.assertRaisesRegex(ValueError, "did not confirm the detection benchmark graph"):
+            detection.one_validate_log(launcher, case, config)
+        self.assertEqual(detection.validate_log(shared_log(), case, "amd", config)["detections"], 15000)
+        # The baseline is read as NVIDIA's is: the stitched playback's stages, and no sound branch among them.
+        stitched = ("HSTREAM_PIPELINE_MODE mode=stitching-calibration-only\nEnabled bins: \n  hmstitcher\n  sink0\n"
+                    "  source0\n  source1\nHSTREAM_STITCHER class=CudaStitchPano cameras=2\nApp run successful\n")
+        detection.validate_baseline(stitched, "nvidia")
+        with self.assertRaisesRegex(ValueError, "Unexpected stages"):
+            detection.validate_baseline(stitched.replace("  sink0", "  hmaudio0\n  sink0"), "nvidia")
+
+    def shared_fixture(self, root):
+        """A fake AMD build with its two programs beside the runner: the shared application's stand-in, and a
+        launcher that must not be started."""
+        environment, argv = DetectionBenchmarkTest.fixture(self, root, "amd")
+        programs = root / "build/bazel-bin/src/apps/hstream-cli"
+        cli = programs / "hstream-cli-one"
+        cli.write_text(SHARED_FIXTURE)
+        cli.chmod(0o755)
+        (programs / "hstream-cli").write_text(NOT_RUN_FIXTURE)
+        # The host's one AMD display device, as the suite finds it: its directory holds the busy counter.
+        card = root / "card"
+        card.mkdir()
+        (card / "gpu_busy_percent").write_text("37\n")
+        self.device = ("AMD GPU 0 (1002:7001 at 0000:fe:00.0)", card)
+        return environment, argv + ["--shared-graph", "--models=distilled-hockey-roles-s", "--repetitions=1"], cli
+
+    def run_shared_suite(self, environment, argv, device=None):
+        with mock.patch.object(bench, "host_amd_device", return_value=device or self.device) as asked:
+            result = DetectionBenchmarkTest.run_suite(self, environment, argv)
+        # The suite asks for the device of its own index, once.
+        index = int(next((word.split("=", 1)[1] for word in argv if word.startswith("--gpu-id=")), 0))
+        self.assertEqual(asked.call_args_list, [mock.call(index)])
+        return result
+
+    def test_a_suite_reads_a_rate_line_that_a_record_cut(self):
+        # The application's rate line as a record of another thread cuts it: the line's beginning, the record
+        # or records, then the rates. This suite's runs are read by the stitching driver's reader: each has
+        # the samples and the rate of a run whose lines came whole.
+        read = {}
+        for cut in (None, "2 1", "0 1", "2 2"):
+            with self.subTest(cut=cut), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv, _ = self.shared_fixture(root)
+                if cut:
+                    environment["FIXTURE_CUT"] = cut
+                with mock.patch.object(detection, "prepare_int8"):
+                    code, text = self.run_shared_suite(environment, argv)
+                self.assertEqual(code, 0, text)
+                summary = json.loads((root / "output/summary.json").read_text())
+                read[cut] = [(run["fps"], [sample["fps"] for sample in run["samples"]]) for run in summary["runs"]]
+                log = (root / "output" / (summary["runs"][1]["case"] + "-r1") / "stdout.log").read_text()
+                self.assertEqual(log.count("**PERF:  \nHSTREAM_AMD_FRAME sequence=100 time-ns=2\n"), 1 if cut else 0)
+        self.assertEqual([(fps, len(samples)) for fps, samples in read[None]], [(102, 5), (42, 5), (62, 5)])
+        for cut in ("2 1", "0 1", "2 2"):
+            self.assertEqual(read[cut], read[None])
+
+    def test_whole_suite_by_the_shared_application(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, cli = self.shared_fixture(root)
+            with mock.patch.object(detection, "prepare_int8") as prepare:
+                code, text = self.run_shared_suite(environment, argv)
+            self.assertEqual(code, 0, text)
+            prepare.assert_not_called()
+            output = root / "output"
+            summary = json.loads((output / "summary.json").read_text())
+            self.assertEqual(sorted(summary["summary"]),
+                             ["baseline", "distilled-hockey-roles-s-fp16", "distilled-hockey-roles-s-fp32"])
+            self.assertEqual(summary["runs"][1]["detector"],
+                             {"model": "/models/detector.onnx", "tiled": False, "frames": 30, "detections": 120})
+            # Read by the application's own FPS column.
+            self.assertEqual([run["fps"] for run in summary["runs"]], [102, 42, 62])
+            self.assertTrue(all(run["fps_per_pair"] == run["fps"] for run in summary["runs"]))
+            launches = (root / "launches.log").read_text().splitlines()
+            # The backend's question, then the three runs: hstream-cli-one itself, never the launcher.
+            self.assertEqual(launches[0], "--benchmark-backend")
+            self.assertEqual(len(launches), 4)
+            self.assertEqual(launches[1],
+                             "--stitching-calibration-only --options=pipeline.hmaudio.enable=0 "
+                             "--options=pipeline.hmaudio0.enable=0 --game-id=game --enable-sources=URI-MULTIPLE "
+                             "--enable-sinks=FAKE --time-limit=86400 --options=runtime.amd.gpu_id=0 "
+                             "--options=playback.realtime=false --options=telemetry.enabled=false "
+                             "--options=pipeline.application.enable-perf-measurement=1 "
+                             "--options=pipeline.application.perf-measurement-interval-sec=1")
+            self.assertEqual(launches[2],
+                             "--benchmark-detection --game-id=game --enable-sources=URI-MULTIPLE "
+                             "--enable-sinks=FAKE --time-limit=86400 --options=runtime.amd.gpu_id=0 "
+                             "--options=playback.realtime=false --options=telemetry.enabled=false "
+                             "--options=pipeline.application.enable-perf-measurement=1 "
+                             "--options=pipeline.application.perf-measurement-interval-sec=1 "
+                             f"--options=pipeline.primary-gie.config-file={root / 'configs/config_infer_s.yaml'}")
+            metadata = json.loads((output / "metadata.json").read_text())
+            self.assertEqual((metadata["status"], metadata["gpu_type"], metadata["settings"]["shared_graph"]),
+                             ("complete", "amd", True))
+            self.assertNotIn("form", metadata)
+            self.assertEqual(metadata["binary"], str(cli))
+            self.assertEqual(metadata["runtime_hashes"], {str(cli): bench.digest(cli)})
+            self.assertEqual(sorted(metadata["unavailable"]),
+                             ["distilled-hockey-roles-s-bf16", "distilled-hockey-roles-s-int8"])
+            # The device: the baseline, a plain stitched playback, says no record and is the host's one device;
+            # a detection benchmark's launch says its record, which names the run.
+            self.assertNotIn("gpu_name", summary["runs"][0])
+            self.assertEqual([run["gpu_name"] for run in summary["runs"][1:]], ["AMD Radeon Test"] * 2)
+            report = (output / "REPORT.md").read_text()
+            self.assertIn("The shared application on AMD (`hstream-cli-one`) runs its unpaced stitched playback with "
+                          "the MIGraphX detector on every stitched frame, into the sink that discards. The rink "
+                          "filter, tracker, play tracker and crop are off. MIGraphX compiles FP32 or FP16 only. This "
+                          "is another graph than the AMD launcher's benchmark, which is a loop of its own over raw "
+                          "pairs: the two programs' numbers are not comparable.", report)
+            self.assertNotIn("AMD reads synchronized camera pairs", report)
+            self.assertNotIn("NVIDIA runs the unpaced stitching-only graph", report)
+            drawing = "DEC ×2 (VA-API) ━▶ STITCH (HIP) ━▶ [DETECT (MIGraphX)] ━▶ discard · not run: TRACK, CROP, ENC"
+            self.assertIn(f"Pipeline: `{drawing}`.", report)
+            self.assertIn("Completed 3/3 runs", text)
+
+    def test_a_run_that_says_no_record_is_read_by_the_hosts_one_device(self):
+        # No record at all, as from a build before the record: every run is the host's one device's.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_fixture(root)
+            environment["FIXTURE_NO_DEVICE_RECORD"] = "1"
+            with mock.patch.object(bench, "TELEMETRY_INTERVAL_SECONDS", 0):
+                code, text = self.run_shared_suite(environment, argv)
+            self.assertEqual(code, 0, text)
+            summary = json.loads((root / "output/summary.json").read_text())
+            self.assertFalse(any("gpu_name" in run for run in summary["runs"]))
+            for run in summary["runs"]:
+                self.assertEqual(json.loads((root / f"output/{run['case']}-r1/hardware.json").read_text())["provider"],
+                                 "amdgpu-sysfs", run["case"])
+            self.assertEqual(json.loads((root / "output/metadata.json").read_text())["gpu_name"],
+                             "AMD GPU 0 (1002:7001 at 0000:fe:00.0)")
+
+    def test_a_run_that_says_no_record_on_a_host_of_two_devices_has_no_counters(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, _ = self.shared_fixture(root)
+            environment["FIXTURE_NO_DEVICE_RECORD"] = "1"
+            with mock.patch.object(bench, "TELEMETRY_INTERVAL_SECONDS", 0):
+                code, text = self.run_shared_suite(environment, argv + ["--gpu-id=1"], ("AMD GPU 1", None))
+            self.assertEqual(code, 0, text)
+            summary = json.loads((root / "output/summary.json").read_text())
+            self.assertTrue(all(run["valid"] and not run["hardware"] for run in summary["runs"]))
+            metadata = json.loads((root / "output/metadata.json").read_text())
+            self.assertEqual((metadata["gpu_name"], metadata["settings"]["amd_device"]), ("AMD GPU 1", None))
+
+    def test_a_run_of_the_shared_application_that_measured_something_else_fails_its_case(self):
+        for misreport, case, message in (
+                ("precision", "distilled-hockey-roles-s-fp16", "at fp32, not amd config_infer_s_fp16.yaml at fp16"),
+                ("count", "distilled-hockey-roles-s-fp32", "AMD runtime did not complete the detection case"),
+                ("ending", "distilled-hockey-roles-s-fp32", "Runtime did not report successful completion"),
+                ("audio", "baseline", "Unexpected stages in benchmark graph")):
+            with self.subTest(misreport=misreport), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv, _ = self.shared_fixture(root)
+                environment["FIXTURE_MISREPORT"] = misreport
+                code, text = self.run_shared_suite(environment, argv)
+                self.assertEqual(code, 1, text)
+                metadata = json.loads((root / "output/metadata.json").read_text())
+                self.assertIn(message, metadata["failed"][case])
+
+    def test_the_program_has_to_be_built(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            environment, argv, cli = self.shared_fixture(root)
+            cli.unlink()
+            stderr = io.StringIO()
+            with mock.patch.dict(os.environ, environment, clear=True), mock.patch("sys.stderr", stderr):
+                with self.assertRaises(SystemExit):
+                    detection.main(argv)
+            self.assertIn(f"Build hstream-cli-one first: missing {cli}", stderr.getvalue())
+            self.assertFalse((root / "launches.log").exists())
+
+    def test_without_the_option_each_build_runs_its_own_program(self):
+        # The AMD launcher's suite and NVIDIA's, as they were: no card is looked for on the host, and on NVIDIA
+        # the option changes nothing.
+        for backend, option in (("amd", []), ("nvidia", []), ("nvidia", ["--shared-graph"])):
+            with self.subTest(backend=backend, option=option), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                environment, argv = DetectionBenchmarkTest.fixture(self, root, backend)
+                one = root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli-one"
+                one.write_text(NOT_RUN_FIXTURE)
+                one.chmod(0o755)
+                with mock.patch.object(detection, "prepare_int8"), \
+                     mock.patch.object(bench, "host_amd_device", side_effect=AssertionError("no card is looked for")):
+                    code, text = DetectionBenchmarkTest.run_suite(
+                        self, environment, argv + option + ["--models=distilled-hockey-roles-s", "--precisions=fp32"])
+                self.assertEqual(code, 0, text)
+                self.assertNotIn("NOT TO BE RUN", (root / "launches.log").read_text())
+                metadata = json.loads((root / "output/metadata.json").read_text())
+                self.assertEqual(metadata["binary"], str(root / "build/bazel-bin/src/apps/hstream-cli/hstream-cli"))
+                self.assertNotIn("amd_device", metadata["settings"])
+                # Each build's report says its own graph.
+                report = (root / "output/REPORT.md").read_text()
+                own = {"amd": "AMD reads synchronized camera pairs through the Program VA readers",
+                       "nvidia": "NVIDIA runs the unpaced stitching-only graph with primary inference"}
+                self.assertNotIn("The shared application on AMD", report)
+                self.assertIn(own[backend], report)
+                self.assertNotIn(own["nvidia" if backend == "amd" else "amd"], report)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -33,6 +33,21 @@ bool Digit(char character) {
   return character >= '0' && character <= '9';
 }
 
+// Whether a text names a decoder: a word a program wrote, which is a small letter and then small letters,
+// digits, points, underscores and hyphens. It is the rule a list has for a candidate's decoder, without the
+// bound of 32 bytes, which the document's reader asks as it reads the text. The rule is written here too so
+// that the reader can ask it of the row where the document has it; shift_import_test holds the reader to the
+// list's rule.
+bool IsDecoderName(std::string_view text) {
+  if (text.empty() || text.front() < 'a' || text.front() > 'z')
+    return false;
+  for (const char character : text)
+    if ((character < 'a' || character > 'z') && !Digit(character) && character != '.' && character != '_' &&
+        character != '-')
+      return false;
+  return true;
+}
+
 // A text file's lines with their numbers, counted from one: without the lines that hold only blanks and the
 // lines whose first character that is no blank is `#`. A byte order mark before the first line is passed over.
 std::vector<std::pair<size_t, std::string_view>> Lines(std::string_view text) {
@@ -444,6 +459,8 @@ class Document {
       candidate.start_ms = span.start_ms;
       candidate.end_ms = span.end_ms;
       candidate.decoder = row.Text("decoder", 32);
+      if (row.ok() && !IsDecoderName(candidate.decoder))
+        row.Fail("decoder", "must name the decoder that showed it");
       candidate.confidence = row.Real("confidence", 0, 1);
       candidate.reads = row.WholeIf("reads", 0, int64_t{1} << 40);
       candidate.posterior = row.RealIf("posterior", 0, 1);
@@ -592,7 +609,11 @@ absl::StatusOr<ShiftList> ImportShifts(const ImportRequest& request) {
     shifts += player.shifts.size();
   if (shifts == 0)
     return Refuse("holds no shift");
-  // Every rule of a list was asked of each row above; what is left to ask is asked of the whole.
+  // What a list's rules ask of a row's members was asked above, of the row where it stands in the file, and a
+  // player's shifts and candidates are in a list's order because Sorted() put them there. What the list's rules
+  // can still refuse is of the list as a whole: what the request gave it (the game's id, when it was made, the
+  // archive and where the clock begins), and a period or a stretch of play that begins before the one before
+  // it has ended.
   if (const absl::Status rules = ValidateShiftList(list); !rules.ok())
     return rules;
   return list;

@@ -15,6 +15,8 @@
 #include "hstream/src/gst-plugins/gst-hminfer/PanoramaInfer.h"
 #include "hstream/src/gst-plugins/gst-hmtracker/PanoramaTracker.h"
 #include "hstream/src/libs/common/GameStorage.h"
+#include "src/apps/hstream-cli/amd_sides/CalibrationLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RunRecord.h"
 
@@ -23,7 +25,6 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr char kMaskBuilder[] = "create_dsfieldmask_bin";
-constexpr char kTrackerBuilder[] = "create_tracking_bin";
 // The name a tracker's count of the objects it has passed on is kept under, on the tracker.
 constexpr char kTrackObservations[] = "hstream-amd-track-observations";
 // The name a detector carries once its `src` pad has the probe that gives its objects their border: a
@@ -166,6 +167,9 @@ absl::Status BuildDetectorBin(const NvDsGieConfig* config, const DetectorMaker& 
       g_object_set_data(G_OBJECT(*detector), kBordersGiven, GINT_TO_POINTER(1));
       gst_object_unref(out);
     }
+    // A detection benchmark's launch counts what leaves its detector, once an element (DetectionBenchmark.h).
+    if (component)
+      benchmark::CountDetections(*detector, *component);
   }
   const absl::Status housed = House(detector, "primary_gie_bin", "primary_gie", bin, &NvDsPrimaryGieBin::primary_gie);
   // The kept detector stands in its bin, or the bin could not be made and the reference was let go: either
@@ -175,11 +179,9 @@ absl::Status BuildDetectorBin(const NvDsGieConfig* config, const DetectorMaker& 
   return housed;
 }
 
-absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldMaskBin* bin) {
-  if (!config || !bin)
-    return NothingHanded();
+absl::StatusOr<MaskRatios> MaskRatiosOf(const NvDsDsFieldMaskConfig& config) {
   std::optional<float> raise, lower;
-  for (const hm::gst::PluginProperty& property : config->plugin_properties) {
+  for (const hm::gst::PluginProperty& property : config.plugin_properties) {
     if (property.name == "require-existing-mask")
       continue;
     std::optional<float>* ratio = property.name == "raise-bbox-center-by-height-ratio" ? &raise
@@ -196,6 +198,15 @@ absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldM
     return absl::InvalidArgumentError("pipeline.ds-fieldmask.properties.raise-bbox-center-by-height-ratio is not set");
   if (!lower)
     return absl::InvalidArgumentError("pipeline.ds-fieldmask.properties.lower-bbox-bottom-by-height-ratio is not set");
+  return MaskRatios{*raise, *lower};
+}
+
+absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldMaskBin* bin) {
+  if (!config || !bin)
+    return NothingHanded();
+  const auto ratios = MaskRatiosOf(*config);
+  if (!ratios.ok())
+    return ratios.status();
   const fs::path mask(config->detection_mask_file);
   if (mask.empty())
     return absl::InvalidArgumentError("pipeline.ds-fieldmask.detection-mask names no rink mask");
@@ -204,7 +215,8 @@ absl::Status BuildFieldMaskBin(const NvDsDsFieldMaskConfig* config, NvDsDsFieldM
     return absl::InvalidArgumentError(
         "pipeline.ds-fieldmask.detection-mask is not a game's saved rink mask: " + mask.string());
   return House(
-      hm::program::CreateSavedFieldMask(game, *raise, *lower),
+      hm::program::CreateSavedFieldMask(
+          game, ratios->raise_bbox_center_by_height_ratio, ratios->lower_bbox_bottom_by_height_ratio),
       "dsfieldmask_bin",
       "dsfieldmask0",
       bin,
@@ -218,12 +230,10 @@ absl::Status BuildTrackerBin(
     NvDsTrackerBin* bin) {
   if (!config || !bin)
     return NothingHanded();
-  if (config->reid_enable)
-    return Unsupported(kTrackerBuilder, "appearance reassociation (reid-enable)");
-  if (config->input_tensor_meta)
-    return Unsupported(kTrackerBuilder, "a tracker that is handed its input as a tensor (input-tensor-meta)");
-  if (config->sub_batches && *config->sub_batches)
-    return Unsupported(kTrackerBuilder, "tracking in sub-batches (sub-batches)");
+  // The tracker by the rule the start-up asks before the game is claimed (CalibrationLaunch.h): one
+  // function for both.
+  if (const absl::Status refused = TrackerRefused(*config); !refused.ok())
+    return refused;
   const auto tracker = hm::program::CreatePanoramaTracker(tuning, component);
   if (tracker.ok()) {
     // The count of what the tracker passes on, kept on the tracker and freed with it.

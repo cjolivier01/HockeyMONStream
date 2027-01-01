@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "absl/status/status.h"
 #include "hstream/src/libs/shifts/ShiftGrammar.h"
@@ -30,6 +31,11 @@ class Rules {
   void Require(bool holds, const std::string& place, const std::string& what) {
     if (!holds && fault_.ok())
       fault_ = absl::InvalidArgumentError(place + " " + what);
+  }
+  // The rule of a free text: a line or a file's name, which neither is unless it is UTF-8. A text that is not
+  // UTF-8 is said to be that, whatever else its member has to be: the person who gave it sees what to change.
+  void Text(bool holds, const std::string& place, std::string_view text, const std::string& what) {
+    Require(holds, place, grammar::IsUtf8(text) ? what : "must be UTF-8");
   }
   void Range(const std::string& place, int64_t value, int64_t low, int64_t high) {
     Require(
@@ -67,7 +73,7 @@ class Rules {
     Require(grammar::IsHash(hash), place, "must be a SHA-256 as 64 hexadecimal digits");
   }
   void File(const std::string& place, const std::string& name) {
-    Require(grammar::IsFileName(name), place, "must be a file's name without a path");
+    Text(grammar::IsFileName(name), place, name, "must be a file's name without a path");
   }
   void Stamp(const std::string& place, const std::string& stamp) {
     Require(grammar::IsUtcStamp(stamp), place, "must be a time written YYYY-MM-DDTHH:MM:SSZ");
