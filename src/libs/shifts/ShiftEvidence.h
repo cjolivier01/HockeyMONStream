@@ -182,6 +182,15 @@ inline constexpr char kLooksRead[] = "looks.read"; // how many looks the gate ke
 absl::StatusOr<std::string> EvidenceText(const EvidenceMeta& meta, std::string_view key);
 absl::StatusOr<int64_t> EvidenceInteger(const EvidenceMeta& meta, std::string_view key);
 
+// Whether a shift list can state what evidence states of its run. A solve copies the game's id, the file names
+// of the run's database and of its archive and the cameras' chapters from the evidence into the run's list,
+// and a list keeps its rules for them (ShiftList.h: each is UTF-8, and a file's name is one without a path):
+// a list that does not is refused when it is written, which is after the scan and after the solve. So a scan
+// asks this of what it is bound to before it reads a picture, and a solve of the evidence it is given before
+// it solves. InvalidArgument, "a shift list cannot state this run: " and the list's own rule, which names the
+// list's member and never repeats its text. A key the rows lack is not asked.
+absl::Status CheckEvidenceNames(const EvidenceMeta& meta);
+
 // Everything a file holds. Instants in order of k; looks by instant and ordinal; reads by look, reader and
 // band; tracks by sample and ordinal; play and periods in time order.
 struct Evidence {

@@ -208,14 +208,29 @@ int Video(const std::vector<std::string>& words) {
   auto source = shifts::OpenVideoSource(request);
   if (!source.ok())
     return Fail(source.status());
+  // What a dry run prints is its result, as what `list` prints is: it ends well only when all of it is
+  // written, and it is stopped where it prints. What a cut prints tells of the files it writes, which are its
+  // result: it goes on where nobody reads its lines.
+  const auto print = [&](const std::string& text) {
+    if (dry_run)
+      return PrintCommandResult(text, "the plan");
+    std::cout << text << std::flush;
+    return absl::OkStatus();
+  };
+  // A plan that could not be printed, or that was stopped while it was: said in the writer's words.
+  const auto unprinted = [](const absl::Status& printed) {
+    Say(std::string(printed.message()));
+    return ExitStatusOf(printed);
+  };
   const auto introduce = [&] {
     for (const std::string& note : source->notes)
       Say(note);
-    std::cout << "list " + source->list_name + ", archive " + source->archive_name + ", which begins at " +
-            shifts::FormatTime(source->times.start_ms) + " of the game (" + source->start_source + ")\n"
-              << std::flush;
+    return print(
+        "list " + source->list_name + ", archive " + source->archive_name + ", which begins at " +
+        shifts::FormatTime(source->times.start_ms) + " of the game (" + source->start_source + ")\n");
   };
-  introduce();
+  if (const absl::Status introduced = introduce(); !introduced.ok())
+    return unprinted(introduced);
 
   // The own team is every dressed skater of the side the game's roster calls the owner's.
   if (own) {
@@ -266,7 +281,9 @@ int Video(const std::vector<std::string>& words) {
   };
   for (const shifts::PlayerKey& player : players) {
     for (int attempt = 1;; ++attempt) {
-      if (StopRequested())
+      // A cut is asked to stop before each player's plan. A dry run is stopped where it prints, which it does
+      // for every player it plans: its writer looks.
+      if (!dry_run && StopRequested())
         return finish(Fail(absl::CancelledError("")));
       const auto plan = shifts::PlanPlayerVideo(*source, player, *video, inclusion);
       if (!plan.ok()) {
@@ -276,7 +293,8 @@ int Video(const std::vector<std::string>& words) {
         if (own) {
           // A roster's player without a shift in the list is one line, as any player of a team with nothing
           // to cut is.
-          std::cout << Name(player) + " has no shift\n" << std::flush;
+          if (const absl::Status printed = print(Name(player) + " has no shift\n"); !printed.ok())
+            return finish(unprinted(printed));
           ++nothing;
           break;
         }
@@ -288,7 +306,8 @@ int Video(const std::vector<std::string>& words) {
         Say(Name(player) + ": " + note);
       if (plan->clips.clips.empty()) {
         // Nothing of his to cut. For a player who was named that is a refusal; in a team it is one line.
-        std::cout << plan->nothing + "\n" << std::flush;
+        if (const absl::Status printed = print(plan->nothing + "\n"); !printed.ok())
+          return finish(unprinted(printed));
         ++nothing;
         if (!whole_team)
           status = status == kDone ? kRefused : status;
@@ -309,6 +328,13 @@ int Video(const std::vector<std::string>& words) {
               shifts::FormatTime(at_ms) + " of the video" +
               (candidate ? std::string() : std::string(", ") + shifts::ShiftStateName(clip.state)) + "\n";
         }
+        // What the cut refuses before it stages the video's first byte is refused here, in the cut's words: a
+        // plan is printed only for a video the cut would go on to write.
+        if (plan->current.empty()) {
+          how.created_utc = NowUtc();
+          if (const absl::Status refused = shifts::CheckPlayerVideoExport(*source, *plan, how); !refused.ok())
+            return finish(Fail(refused));
+        }
         const auto free = shifts::FreeBytes(game);
         if (!free.ok())
           return finish(Fail(free.status()));
@@ -317,7 +343,8 @@ int Video(const std::vector<std::string>& words) {
             (plan->current.empty() ? "would write " + (videos / plan->next_name).string()
                                    : "current: " + (videos / plan->current).string()) +
             ": " + Size(*plan) + "; " + std::to_string(*free) + " bytes are free\n";
-        std::cout << lines << std::flush;
+        if (const absl::Status printed = print(lines); !printed.ok())
+          return finish(unprinted(printed));
         break;
       }
       if (!plan->current.empty()) {
@@ -342,7 +369,9 @@ int Video(const std::vector<std::string>& words) {
         source = shifts::OpenVideoSource(request);
         if (!source.ok())
           return finish(Fail(source.status()));
-        introduce();
+        // No dry run comes here, and a cut's lines are printed whoever reads them.
+        if (const absl::Status introduced = introduce(); !introduced.ok())
+          return finish(unprinted(introduced));
         continue;
       }
       if (exported->outcome == shifts::VideoOutcome::kCurrent) {
