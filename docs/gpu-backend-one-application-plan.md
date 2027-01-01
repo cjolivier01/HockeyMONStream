@@ -44343,14 +44343,21 @@ still runs.
 side, of a shared file or of the launcher is edited, and no rule that builds
 one. The build file gains two rules, both portable
 (`amd_preview_capture_picture_test`, `amd_launch_sessions_test`), a
-`timeout` in five rules, and one more source, the lifecycle file, in the
+`timeout` in six rules, and one more source, the lifecycle file, in the
 three rules of the player scan's cases, which load it now. The target kinds
 are what the two checks hold them to under ROCm and under CUDA (ROCm: 1,603
 rules, 1,242 built, 361 left out as NVIDIA-only, no problem; CUDA: 1,603
 rules, 1,318 built, 284 left out as AMD-only and one by a constraint of its
 own, no problem). Under the CUDA build on x86-64 the build tool ran the
 twenty-one portable Python tests that the unit changes or adds, or whose
-files it changes: twenty-one passed, each inside its rule's time.
+files it changes: twenty-one passed, each inside its rule's time. Behind the
+unit's last merge of master the two checks hold the merged tree's kinds
+(ROCm: 1,615 rules, 1,254 built, 361 left out as NVIDIA-only, no problem;
+CUDA: 1,615 rules, 1,320 built, 294 left out as AMD-only and one by a
+constraint of its own, no problem), and the build tool ran twenty-four tests
+there, those and the ones master's units brought: twenty-four passed, each
+inside its rule's time (all at `95d9a6db4`, the commit behind the merge that
+gives one rule its `timeout`).
 
 **On every host.** The rule that a portable test is run once on the Jetson
 is of December 31, 2026; the twins of the units before it had never run
@@ -44363,11 +44370,14 @@ the four that masters since brought (`amd_rotation_case_test`,
 `amd_window_line_case_test`, `amd_window_line_statements_test`,
 `amd_scoreboard_case_test`), four passed; and at the unit's code all
 twenty-six, with the two this unit adds and the exported job's twin, which
-master brought last and which is given the board's installed exporter:
-twenty-six passed, and again at `f2c91c863`, with the rows of this unit's
-later commits in the twins: twenty-six passed, each inside its rule's time,
-the list's and the seek's twins and the picture test once more at
-`571a0e968`, behind the two commits that change their files. Two runs are
+master had brought by then and which is given the board's installed
+exporter: twenty-six passed, and again at `f2c91c863`, with the rows of this
+unit's later commits in the twins: twenty-six passed, each inside its rule's
+time, the list's and the seek's twins and the picture test once more at
+`571a0e968`, behind the two commits that change their files. Behind the
+unit's last merge of master the six twins and tests that master's units
+brought or changed and the sessions' test were run there (at `95d9a6db4`),
+one after the other: seven passed, each inside its rule's time. Two runs are
 not counted. Seven Python tests of the package need a built program and were
 not run there (`one_application_launch_test`, `amd_archive_pairs_test`,
 `sample_features_in_program_test`, `application_launch_test`,
@@ -44430,14 +44440,53 @@ master, before the next paragraph's change to its recordings, and was not
 timed there again; behind that change it takes 54 on the Jetson and 49 on
 the CUDA host. The others over 100 seconds had it from their own units, and
 the two recordings' twins beside a preview were `"eternal"` already. The
-nearest under 100 seconds are `amd_job_case_test`, 98 on the Jetson, and
-`amd_prompt_case_test`, 95. Reading in step (below) cost the four twins that
+nearest under 100 seconds were `amd_job_case_test`, 98 on the Jetson, and
+`amd_prompt_case_test`, 95, at the unit's code; the first has grown since
+and is the sixth (below). Reading in step (below) cost the four twins that
 use it, when it came in, against the same hosts' times just before it: on
 the Jetson the stitched preview's twin 432 seconds against 377, the
 preview's 214 against 203, the seek's 111 against 109 and the list's 152
 against 152; on the CUDA host 379 against 367, 199 against 194, 104 against
 103 and 133 against 134. The stitched preview's twin has `timeout = "long"`,
 and 468 seconds of it left on the Jetson.
+
+**The twins master brought.** After [unit
+31g](#unit-31g-the-exported-job)'s, the changes of six units came to master
+while this one was written ([unit
+30h](#unit-30h-the-desktops-line-that-plays)'s follow-up, [unit
+30k](#unit-30k-eight-bits), the first part of [unit
+31j](#unit-31j-the-jobs-that-are-not-played-yet), [unit
+29d](#unit-29d-the-reader-lent-across-a-seek-and-a-restart), [unit
+26d](#unit-26d-the-archives-sinks-wait-for-no-picture) and [unit
+30g](#unit-30g-the-view-edit)), and the unit's last merge of master
+(`8f376237c`) holds them. Their cases start every launch through a play this
+unit changed (the window line's and the eight bits' by the pause's play, the
+eight bits' through the list's cases; the view edit's through the
+calibration's and the prompts'; the exported job's and the scoreboard's new
+cases through their own files' plays), so a launch of theirs is told to its
+test's watch like the others, and the sessions' test finds no session
+started anywhere else in the files they add. The twins and tests they
+brought or changed were run behind that merge, at the commit that gives one
+rule its `timeout` (`95d9a6db4`), each alone on the Jetson and, by the build
+tool, on the x86-64 CUDA host (seconds; a rule's time is the one it has
+there):
+
+| Test | Its rule's time | The Jetson | The CUDA host |
+| --- | --- | --- | --- |
+| `amd_window_line_statements_test` | 60 | 1 | under 1 |
+| `amd_window_line_case_test` | 900 | 97 | 56 |
+| `amd_eight_bit_case_test` | 900 | 21 | 13 |
+| `amd_scoreboard_case_test` | 900 | 422 | 304 |
+| `amd_job_case_test` | 900 | 140 | 86 |
+| `amd_view_edit_case_test` | 300 | 63 | 42 |
+
+By the table's rule the exported job's twin has `timeout = "long"` now, in a
+commit of its own behind the merge (`95d9a6db4`): with the cases of [unit
+31j](#unit-31j-the-jobs-that-are-not-played-yet)'s first part it takes 140
+seconds alone on the Jetson, where it took 98. It is the sixth rule that
+gets that time here. The window line's, the eight bits' and the scoreboard's
+twins had it from their own units, and the view edit's twin, at 63 seconds
+on the Jetson, keeps its rule's 300.
 
 **A test that waited for the disk.** One time of that table was no pace of a
 test's: `amd_rest_case_test` took 807 seconds alone on `ripper` at master
@@ -44584,7 +44633,11 @@ at every five milliseconds. Beside other work a wait by the clock can run
 out. The rows wait on a condition now, which the outputs' callback tells
 each time it says a pair; two minutes end a run in which the pair never
 comes. The test's other waits are as they were. Built with the unit's change
-on master `2b6b348d3`, the test says 1,436 checks, and none failed.
+on master `2b6b348d3`, the test says 1,436 checks, and none failed. At the
+unit's last merge of master, where [unit
+26d](#unit-26d-the-archives-sinks-wait-for-no-picture) had given the test
+its rows of a bin of one archive, it was built and run again: 1,482 checks,
+and none failed.
 
 **The capture's comparison.** `AmdPreviewCaptureTest.py` compares a captured
 picture with the camera frames its records name, decoded on the CPU. It
@@ -44909,12 +44962,17 @@ itself fails there until its launch is made by that function.
 - `ripper`'s times are of thirteen of the twenty-six tests, at master. At
   the unit's code the times are the Jetson's and the CUDA host's, each test
   alone.
-- The capture's two rules on the devices and the sinks' test were run with
-  this unit's change on master `2b6b348d3`, and neither was run again.
-  Master has brought sources since, [unit 31g](#unit-31g-the-exported-job)'s
-  first. The capture's launches are made as they were then; its comparison
-  is not what it was: it holds two colours more, and the pictures those runs
-  kept were judged again by it on the CPU, with no device.
+- The capture's two rules on the devices were run with this unit's change on
+  master `2b6b348d3`, and were not run again. Master has brought sources
+  since, [unit 31g](#unit-31g-the-exported-job)'s first. The capture's
+  launches are made as they were then; its comparison is not what it was: it
+  holds two colours more, and the pictures those runs kept were judged again
+  by it on the CPU, with no device. The sinks' test was run with that change
+  and once more at the unit's last merge of master, and at no commit
+  between.
+- The twins master's units brought were timed behind that merge on the
+  Jetson and on the CUDA host, and on no Radeon host; the other twins' times
+  are of the commits the table names, before it.
 
 **The logs.** Each count above is a line of a log of the unit's evidence,
 read there before it was written here.
