@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -45,6 +46,19 @@
 // start-up's side of it; no launch has played it. Behind passes the layers are read again and the page
 // comes.
 //
+// Not asked: what the cropper refuses where it builds a board drawn at saved corners, at its first picture
+// (PlayCropperPriv::RenderScoreboard). The two sizes, scaled, are the launcher's resolver's too, and the
+// start-up asks them through it. Behind them the scoreboard's own class adjusts one side to the corners'
+// aspect in its constructor and refuses a side under two pixels ("Cannot build the scoreboard perspective
+// transform: Invalid aspect-adjusted scoreboard height", or "... width"), the cropper refuses an adjusted
+// board larger than Program's picture ("Aspect-adjusted scoreboard must fit within the output"), and where
+// the generated graphic is shown beside the board the library's plan is made against the stitched
+// picture's size. A launch one of those refuses ends at its first picture with the game claimed. The
+// library has no function made for asking the first two, and the stitched picture's size is not known
+// before the claim; the AMD launcher's default runner asks its plan at its launch. The plan of the board's
+// own camera, which is made from the camera's region and Program's size alone, is asked
+// (ScoreboardCameraLaunch.h, CameraPlanNotMade).
+//
 // The cropper's and the selector's tests are written here a second time. The selector's stand, each once,
 // in ScoreboardSelector.cpp: kSelectorFirstPictureStatements names them, and amd_scoreboard_launch_test
 // holds each to standing once there, so that a change of a listed statement, here or there, is seen; a
@@ -69,8 +83,9 @@
 // claimed, for a launch that reads a board and for one the editor may give a layout: it is asked here first,
 // with the configurator's own two functions.
 //
-// The board's own camera stays refused on every line of Program's until the unit that plays it; the
-// panorama's line, which draws and reads no board, is opened with the camera's switch on.
+// The board's own camera is read by ScoreboardCameraLaunch.h (unit 31i): it needs no corners and asks no
+// page, and what would end its launch behind the claim is asked there. The panorama's line, which draws and
+// reads no board, is opened with the camera's switch on.
 // docs/gpu-backend-one-application-plan.md, unit 30d.
 namespace hm::application::amd {
 
@@ -78,8 +93,7 @@ namespace hm::application::amd {
 // (hm::scoreboard::ResolveReadingSettings, hm::program::ResolveProgramScoreboardConfig for the shared
 // cropper, hm::program::ProgramScoreboardUnselected).
 struct ScoreboardUse {
-  // The board's own camera supplies the picture (`rink.scoreboard.camera.enabled`). Nothing else is read of
-  // such a launch: the camera needs no corners, and the launch is refused whatever else it says of a board.
+  // The board's own camera supplies the picture (`rink.scoreboard.camera.enabled`): it needs no corners.
   bool camera = false;
   // A reading layout is in use, whatever the corners.
   bool read = false;
@@ -285,6 +299,16 @@ struct ScoreboardLine {
   // The start-up sees the launch turn the saved output (unit 30c), whatever else it does: Program's line,
   // which makes the mask again for the turned output, and the panorama's, which makes none.
   bool turns = false;
+  // The board's own camera's three (unit 31i, ScoreboardCameraLaunch.h). The launch writes an archive or
+  // shows a preview: a camera behind a calibration is refused there in the sentence of a calibration under
+  // outputs.
+  bool outputs = false;
+  // Where the launch plays from, in nanoseconds, where the line names it (`--start-time`): a camera's
+  // recording has to reach it.
+  std::optional<uint64_t> start_ns;
+  // The start-up sees the launch frame a saved alignment again (unit 30g): no launch has played a camera
+  // behind a view edit.
+  bool reframes = false;
   // The start-up sees the launch calibrate in the graph it asks for, which the application keeps and goes
   // on playing in (CalibrationLaunch.h, TheCalibrationKeepsItsGraph), and the launch writes an archive or
   // shows a preview. The outputs of such a graph are that graph's own since unit 30m, and the launches that
@@ -294,12 +318,13 @@ struct ScoreboardLine {
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
-// refusal; nothing where it is. Program's line, in this order: the board's own camera ("what the one
-// application does not play yet: a scoreboard from its own camera (rink.scoreboard.camera.enabled)"); what
-// the launcher's resolvers refuse of the scoreboard's settings, in the launcher's words ("a Program launch
-// the AMD launcher refuses: ..."); corners the launch's own layer names on a launch that makes its alignment
-// or turns the saved output ("drawing a scoreboard at corners of the output a new alignment leaves: ...",
-// "... a turn leaves: ..."), which nothing holds to the output the launch makes
+// refusal; nothing where it is. Program's line, in this order: what the launcher's resolvers refuse of the
+// scoreboard's settings, the board's own camera's among them, in the launcher's words ("a Program launch
+// the AMD launcher refuses: ..."); what would end a launch whose board is its own camera behind the claim,
+// and a camera no launch has played (ScoreboardCameraLaunch.h, ScoreboardCameraNotOpened); corners the
+// launch's own layer names on a launch
+// that makes its alignment or turns the saved output ("drawing a scoreboard at corners of the output a new
+// alignment leaves: ...", "... a turn leaves: ..."), which nothing holds to the output the launch makes
 // (CornersTheLaunchNames); a launch that would end at its first picture; the selector's page behind
 // a turn of the saved output where the launch writes an archive or shows a preview ("selecting the
 // scoreboard's corners behind a turn of the saved output, with an archive or a preview on the launch: ..."),

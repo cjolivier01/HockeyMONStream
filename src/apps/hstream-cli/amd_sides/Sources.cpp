@@ -39,6 +39,19 @@
 // A scan's stitcher hands on every batch and its graph takes no turn: its stitcher has neither the count
 // nor the watch.
 //
+// A launch whose scoreboard is the board's own camera (unit 31i) has one watch more, at its cropper's two
+// pads (CropperPairs.h). The application's stop cancels the cropper's pending work first, which cancels the
+// camera; a cropper whose camera is cancelled takes that for its stream's end, sends a plain end on itself
+// and consumes every pair that reaches it from then on. Two things follow, and the watch answers each. The
+// pairs the cropper consumed reach no sink, and a source that waited for them at the sinks would queue no
+// end: so in such a launch the pairs that have come out are also the pairs the cropper took and does not
+// hand on, from its own end on, and the source is finished as in any launch and ends in order behind the
+// pairs it took. And the batch demux behind the cropper ends a pad only at a camera's own end, which the
+// cropper's plain end is not and which it then lets through no more: so the watch sends each camera's end
+// to the cropper's peer ahead of that plain end, and Program's sinks have theirs. The watch is the
+// cropper's and not a source's, as the stitcher's is, and a seek's flush begins it anew. No other launch
+// has it or its probes.
+//
 // What the application says that means "nothing can come out now, and that is no stall" (its pipeline is
 // paused, a stage is in a calibration phase or waits for its operator's selection, the process is about to
 // be stopped by its desktop) is kept for each bin as a set of reasons (WaitReasons.h): the source's one wait
@@ -102,6 +115,7 @@
 #include "src/apps/hstream-cli/amd_sides/CalibrationPairs.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
 #include "src/apps/hstream-cli/amd_sides/ChapterLengthsAhead.h"
+#include "src/apps/hstream-cli/amd_sides/CropperPairs.h"
 #include "src/apps/hstream-cli/amd_sides/ElementError.h"
 #include "src/apps/hstream-cli/amd_sides/GatedPairs.h"
 #include "src/apps/hstream-cli/amd_sides/LaterCaps.h"
@@ -121,6 +135,7 @@
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
+using hm::application::amd::CropperPairs;
 using hm::application::amd::RunPause;
 using hm::application::amd::RunSeek;
 using hm::application::amd::SayResourceErrorFromAnotherThread;
@@ -197,6 +212,12 @@ struct Kept {
   // the source's first event on.
   const NvDsPrimaryGieBin* detector_bin = nullptr;
   std::optional<GatedPairs> gate;
+  // For a launch whose scoreboard is the board's own camera (unit 31i): where the pipeline's cropper is, the
+  // context's own, which holds the element once the graph is built; and the count at that element's two
+  // pads (CropperPairs.h), from the first event of the pipeline's first source on. Both are the cropper's:
+  // they stay where a seek's source takes this one's place. No other launch has either.
+  const NvDsHmVideoPrepBin* cropper_bin = nullptr;
+  std::shared_ptr<CropperPairs> cropper;
 };
 
 // Asked from the thread that builds or destroys the graph, from the thread that dispatches the bus, and,
@@ -232,12 +253,16 @@ GstClockTime WaitTime(const NvDsSrcParentBin* bin) {
 // the pictures at the sinks and the pictures the scan's gate took out at the detector. For a graph that
 // plays: the pictures, and from the first epoch that carried an authorization the batches the stitcher will
 // not hand on, which a turn's superseded publication makes it pass over (TurnedOutput.h); before such an
-// epoch a batch the stitcher loses still ends the run by the source's name. Asked on the source's thread.
+// epoch a batch the stitcher loses still ends the run by the source's name. In a launch whose scoreboard is
+// the board's own camera, whatever its graph: and the pairs its cropper took and does not hand on once the
+// cropper's own end has left it, which a stop's cancellation of the camera makes it consume
+// (CropperPairs.h). Asked on the source's thread.
 uint64_t PairsOut(const NvDsSrcParentBin* bin) {
   Record record = Record::kPlays;
   std::shared_ptr<StitcherPairs> stitcher;
   std::shared_ptr<TurnedOutput> turned;
   std::optional<GatedPairs> gate;
+  std::shared_ptr<CropperPairs> cropper;
   {
     std::lock_guard lock(kept_mutex);
     const auto found = kept.find(bin);
@@ -246,12 +271,15 @@ uint64_t PairsOut(const NvDsSrcParentBin* bin) {
       stitcher = found->second.stitcher;
       turned = found->second.turned;
       gate = found->second.gate;
+      cropper = found->second.cropper;
     }
   }
   const uint64_t pictures = hm::application::amd::run::PicturesOut();
+  const uint64_t consumed = cropper ? cropper->NotHandedOn() : 0;
   if (record == Record::kPlays)
-    return pictures + (turned ? turned->NotComing() : 0);
-  return hm::application::amd::calibration::PairsOut(record, pictures, stitcher.get(), gate ? &*gate : nullptr);
+    return pictures + (turned ? turned->NotComing() : 0) + consumed;
+  return hm::application::amd::calibration::PairsOut(record, pictures, stitcher.get(), gate ? &*gate : nullptr) +
+      consumed;
 }
 
 // The watch of the bin's stitcher, or nothing where the bin has none.
@@ -307,6 +335,33 @@ GstPadProbeReturn WatchTheStitcher(GstPad*, GstPadProbeInfo*, gpointer data) {
   // held, and the count behind it.
   if (kept_here && turned)
     hm::application::amd::turned::KeepForTheRun(turned);
+  return GST_PAD_PROBE_REMOVE;
+}
+
+// The first event a source sends down its pad, in a launch whose scoreboard is the board's own camera and
+// a graph that has a cropper, where that cropper is not watched yet: the graph is built by then, and no
+// pair has left the source, so the count at the cropper's pads begins before the cropper takes its first
+// (CropperPairs.h). On the source's streaming thread, once.
+GstPadProbeReturn WatchTheCropper(GstPad*, GstPadProbeInfo*, gpointer data) {
+  const auto* bin = static_cast<const NvDsSrcParentBin*>(data);
+  const NvDsHmVideoPrepBin* where = nullptr;
+  {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found != kept.end() && !found->second.cropper)
+      where = found->second.cropper_bin;
+  }
+  // Made with no lock held: it adds its probes. A graph without a cropper's element has none to watch. The
+  // cameras whose ends the watch sends for the cropper's own end are the bin's sources.
+  GstElement* element = where ? where->playcropper : nullptr;
+  std::shared_ptr<CropperPairs> count = element ? CropperPairs::Watch(element, bin->num_bins) : nullptr;
+  if (count) {
+    std::lock_guard lock(kept_mutex);
+    const auto found = kept.find(bin);
+    if (found != kept.end() && found->second.cropper_bin == where && !found->second.cropper)
+      found->second.cropper = std::move(count);
+  }
+  // One that was not kept ends here, with no lock held.
   return GST_PAD_PROBE_REMOVE;
 }
 
@@ -799,7 +854,14 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
   GstElement* replaced = nullptr;
   std::shared_ptr<StitcherPairs> unwatched;
   std::shared_ptr<TurnedOutput> unturned;
+  std::shared_ptr<CropperPairs> uncropped;
   bool watched = false;
+  // A launch whose scoreboard is the board's own camera, in a graph that has a cropper (unit 31i): the pairs
+  // that cropper takes and does not hand on are counted (CropperPairs.h). The start-up's word, as the
+  // selection's watch takes its own above; no other launch is given the count or its probes.
+  const bool counts_cropper = context->config.hmplaycropper_config.enable &&
+      hm::application::amd::StartUpKept().scoreboard_camera;
+  bool cropper_watched = false;
   uint64_t left = 0;
   {
     std::lock_guard lock(kept_mutex);
@@ -809,9 +871,14 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     // Any other source begins a pipeline: what a record before it left is ended below.
     std::shared_ptr<StitcherPairs> count = std::move(record.stitcher);
     std::shared_ptr<TurnedOutput> turned = std::move(record.turned);
+    // The cropper's count the same way: a seek's source finds it, any other source begins one.
+    const NvDsHmVideoPrepBin* cropper_bin = record.cropper_bin;
+    std::shared_ptr<CropperPairs> cropper = std::move(record.cropper);
     if (!sought) {
       unwatched = std::move(count);
       unturned = std::move(turned);
+      uncropped = std::move(cropper);
+      cropper_bin = counts_cropper ? &context->pipeline.common_elements.hmplaycropper_bin : nullptr;
     }
     left = record.party;
     // A seek's source takes what the application said of the bin's waits (ReleaseSources); any other source
@@ -839,13 +906,17 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     record.replays = static_cast<bool>(context->telemetry_replay);
     record.replays_at = hm::gst::HmStitcherRotationGiven(context->config.hmsticher_config.post_stitch_rotate_degrees);
     watched = static_cast<bool>(record.stitcher);
+    record.cropper_bin = cropper_bin;
+    record.cropper = std::move(cropper);
+    cropper_watched = static_cast<bool>(record.cropper);
   }
   // What a pipeline before this one left ends here, with no lock held: the watch, then the count, each
-  // removes its probes.
+  // removes its probes; and the cropper's count.
   if (unturned)
     hm::application::amd::turned::EndForTheRun(unturned);
   unturned.reset();
   unwatched.reset();
+  uncropped.reset();
   // The stitcher is watched from the first event of its pipeline's first source on: the application builds
   // the stitcher after its sources, and before anything flows. In a player scan's graph the count at the
   // detector's bin is found there instead, which the scan begins once the graph is built.
@@ -857,6 +928,17 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
           kind == Record::kScans ? FindTheGate : WatchTheStitcher,
           bin,
           nullptr);
+      gst_object_unref(out);
+    }
+  }
+  // The cropper of a launch whose scoreboard is the camera is watched from the same event on, by a probe of
+  // its own: a seek's source finds it watched. A seek's source adds no probe, where the stitcher's watch is
+  // asked at every source: the watch is placed at the first source's first event, which the source sends at
+  // its change of state, before a seek can be admitted, and ReleaseSources keeps it with the bin across a
+  // replacement.
+  if (!sought && counts_cropper && !cropper_watched) {
+    if (GstPad* out = gst_element_get_static_pad(made, "src")) {
+      gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, WatchTheCropper, bin, nullptr);
       gst_object_unref(out);
     }
   }
@@ -920,6 +1002,7 @@ void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
   // returns, with no lock held: each removes its probes.
   std::shared_ptr<StitcherPairs> unwatched;
   std::shared_ptr<TurnedOutput> unturned;
+  std::shared_ptr<CropperPairs> uncropped;
   uint64_t party = 0;
   {
     std::lock_guard lock(kept_mutex);
@@ -937,10 +1020,13 @@ void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
       stays.turned = std::move(found->second.turned);
       stays.replays = found->second.replays;
       stays.replays_at = found->second.replays_at;
+      stays.cropper_bin = found->second.cropper_bin;
+      stays.cropper = std::move(found->second.cropper);
       found->second = std::move(stays);
     } else {
       unwatched = std::move(found->second.stitcher);
       unturned = std::move(found->second.turned);
+      uncropped = std::move(found->second.cropper);
       kept.erase(found);
     }
   }
@@ -951,6 +1037,7 @@ void ReleaseSources(NvDsSrcParentBin* bin, bool replaced) {
     hm::application::amd::turned::EndForTheRun(unturned);
   unturned.reset();
   unwatched.reset();
+  uncropped.reset();
   RunPause::OfTheRun().Leave(party);
   if (element)
     gst_object_unref(element);

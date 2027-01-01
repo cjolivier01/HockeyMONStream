@@ -1785,8 +1785,8 @@ The start-up decides what it opens before the game is claimed, from a
 reading of the launch that writes nothing. A game the application has to
 calibrate first [is calibrated](#a-calibration-in-the-one-application).
 Every other Program launch is refused by what it asks for: what
-the launcher's admission refuses, a scoreboard from the board's own camera
-(a scoreboard in use is otherwise played, and the selector opened:
+the launcher's admission refuses (a scoreboard in use is played, the
+board's own recorded camera among them, and the selector opened:
 [below](#a-scoreboard-in-the-one-application)), a size that the launcher's
 layers and the resolved settings give
 two ways, and a setting of the calibration named on the line (as for the
@@ -3935,8 +3935,9 @@ A scoreboard asks no seam. The application's own lines give the cropper its
 corners, its reader and its timeline's directory, hand selected corners to
 the stitcher and record the selection, as on NVIDIA; the selector is the
 cropper's (`stitching/ScoreboardSelector`), and its page is answered over
-HTTP on the loopback address. What the AMD sides add is two things: what the
-start-up asks before the game is claimed, and one refusal of a seek.
+HTTP on the loopback address. What the AMD sides add is three things: what
+the start-up asks before the game is claimed, one refusal of a seek, and,
+for a board from its own camera, a watch of the cropper's two pads (below).
 
 **Before the claim** (`amd_sides/ScoreboardLaunch.h`). What a launch does at
 its first picture is what its cropper finds. The configurator hands the
@@ -3996,14 +3997,49 @@ refuses of a scoreboard's settings (a size that is no scalar, a scale that is
 not positive, a position it does not know, a flip that is no boolean, corners
 that are not four points of whole numbers) it refuses in order once the game
 is claimed; where the board is drawn or read the launcher's resolvers refuse
-such a setting first, before the claim. The board's own camera stays refused
-on every line of Program's; the panorama's line, which draws and reads no
-board, is opened with the camera's switch on.
+such a setting first, before the claim.
+
+The board's own camera, a recorded one (`rink.scoreboard.camera`), is played
+on Program's line: the shared cropper decodes the recording itself, as in the
+launcher's shared graph, and draws or reads its crop at the game's time,
+across a pause of the process, a seek and a Stop. The start-up reads before
+the claim what would end such a launch behind it, in the words of whoever
+would say it: what the camera's reader refuses of its settings and of its
+files' headers; a filter or a sharpening the cropper does not take; a board
+the library cannot place in Program's picture, asked with the library's own
+plan; and a recording that has ended before the launch's start, where the
+board or the layout's editor asks the camera for a frame. It refuses by name
+what no launch has played: a live camera, a camera behind a calibration and a
+camera behind a view edit; a game with a camera is calibrated by the
+panorama's line, which draws and reads no board and is opened with the
+camera's switch on. The two programs answer differently in these: the game's
+time a camera's picture is asked for is the first pair's own time by the
+launcher and the first frame of the game's grid at or after the place by the
+application, under one frame apart, at a start and at a seek; a camera a run
+cannot play ends the launcher behind its claim with status 1 and the
+application before the claim with status 78, a live camera and a recording
+that has ended before the start among them; at a Stop the application's stop
+cancels the camera, whose cropper then ends its own stream and drops the pairs
+under way, where the launcher drains them: Program's outputs end with the
+cropper's last picture, and a stitched archive beside them holds the pairs
+Program's lack; and five launches that the launcher plays or ends behind its
+claim, by its code and with no launch made for it, the application refuses
+before the claim: a sharpening spelled `0x0`, a filter of a board that is not
+in use, a board the library cannot place, a recording that has ended with the
+layout's editor alone to ask the camera, and a camera behind a calibration or
+a view edit. At a Stop the application's last record counts the track
+observations that had left its tracker, which is more than its pictures hold.
+[The plan's
+section](gpu-backend-one-application-plan.md#unit-31i-the-scoreboards-own-camera)
+has the cause in the shared cropper and the batch demux, which the unit does
+not change, and what the sources' side does for it.
 
 **The layout's frame.** With `HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR` the
 application pauses its pipeline at a pause of the process and keeps the board
 of the picture its preview presents (`frame.json`, `frame.png`), and takes a
-layout the editor writes there at the resume. The start-up keeps the variable
+layout the editor writes there at the resume. Of a board from its own camera
+the kept picture is the camera's frame, and its description names the camera
+as its source, by either program. The start-up keeps the variable
 on a line it sees play, Program's or the panorama's, where its value is an
 absolute path of a directory. Any other value is refused by name, though the
 application would take one that does not begin with `/` for no request. The
@@ -4282,7 +4318,7 @@ both, as every line into archives does: the board is in the job's archives
 of Program's picture, and a job that reads a board publishes the readings'
 timeline with them, `GAME_scoreboard-N.jsonl`, which the launcher's managed
 run does not keep. A job whose scoreboard has its own camera is refused by
-name before the game is claimed.
+name before the game is claimed: no launch has played a job with one.
 
 Where the launch draws or reads a board and the game has saved no corners
 for it, the shared cropper answers at the job's first picture by the
