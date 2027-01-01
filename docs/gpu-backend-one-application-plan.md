@@ -860,7 +860,7 @@ hand.
   `amd_sides/ScoreboardLaunch.h`), whatever the board's use.
   `TheCalibrationKeepsItsGraph` (`amd_sides/CalibrationLaunch.*`) says which
   graph that is. The start-up fills its calibrating line by name, and this
-  unit's two members of the scoreboard's line are named lines there.
+  unit's three members of the scoreboard's line are named lines there.
   On Program's line a kept graph prepares its models ahead of its
   calibration, and the SDK's compile of a model leaves `std::cout` in fixed
   notation: the side that makes the launch's detector
@@ -42300,7 +42300,7 @@ turn's and a view edit's and ahead of a managed run's own, and rows of
 an archive, into archives alone and into the sink that discards. The
 start-up fills that line by name, a member a statement (`Startup.cpp`, since
 [unit 31i](#unit-31i-the-scoreboards-own-camera), which landed while this
-unit was open): this unit's two members are named lines of it. Units add a
+unit was open): this unit's members are named lines of it. Units add a
 member to the line and take one out, and a value given by position compiles
 in another member's place. This unit fills the
 calibrating line the same way: master gave its thirteen members by position,
@@ -42644,10 +42644,14 @@ scoreboard: GAME would be calibrated in the launch's own graph (WHY) and
 asked its operator's answer there; the cropper and the stitcher of that
 graph may be handed corners of the output the launch replaces, which new
 alignments retire them first is not asked here, and no launch has played
-one". A calibration that makes a rink mask alone keeps its output and the
-corners chosen on it, and keeps the variable (`kept_layout_picture`). Into
-the sink that discards, where the graph is made again, and with an archive
-or in a managed run, such a launch is answered as before.
+one". The variable's question (`LayoutFrameNotKept`) has a word for the
+first, which the scoreboard's question fills from its line: the kept graph
+under a preview, a member the line gains for whether the launch makes its
+alignment (`solves`), and the reader below. A calibration that makes a rink
+mask alone keeps its output and the corners chosen on it, and keeps the
+variable (`kept_layout_picture`). Into the sink that discards, where the
+graph is made again, and with an archive or in a managed run, such a launch
+is answered as before.
 
 *The reader.* "The launch resolves four real corners" is asked by one
 reader, `ResolvesRealCorners` (`amd_sides/ScoreboardLaunch.h`), of these
