@@ -42,6 +42,19 @@
 // start-up's side of it; no launch has played it. Behind passes the layers are read again and the page
 // comes.
 //
+// Not asked: what the cropper refuses where it builds a board drawn at saved corners, at its first picture
+// (PlayCropperPriv::RenderScoreboard). The two sizes, scaled, are the launcher's resolver's too, and the
+// start-up asks them through it. Behind them the scoreboard's own class adjusts one side to the corners'
+// aspect in its constructor and refuses a side under two pixels ("Cannot build the scoreboard perspective
+// transform: Invalid aspect-adjusted scoreboard height", or "... width"), the cropper refuses an adjusted
+// board larger than Program's picture ("Aspect-adjusted scoreboard must fit within the output"), and where
+// the generated graphic is shown beside the board the library's plan is made against the stitched
+// picture's size. A launch one of those refuses ends at its first picture with the game claimed. The
+// library has no function made for asking the first two, and the stitched picture's size is not known
+// before the claim; the AMD launcher's default runner asks its plan at its launch. The plan of the board's
+// own camera, which is made from the camera's region and Program's size alone, is asked
+// (ScoreboardCameraLaunch.h, CameraPlanNotMade).
+//
 // The cropper's and the selector's tests are written here a second time. The selector's stand, each once,
 // in ScoreboardSelector.cpp: kSelectorFirstPictureStatements names them, and amd_scoreboard_launch_test
 // holds each to standing once there, so that a change of a listed statement, here or there, is seen; a

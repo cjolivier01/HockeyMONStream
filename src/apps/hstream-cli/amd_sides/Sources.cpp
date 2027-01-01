@@ -907,7 +907,10 @@ absl::Status MakeSources(guint count, NvDsSourceConfig* configs, NvDsSrcParentBi
     }
   }
   // The cropper of a launch whose scoreboard is the camera is watched from the same event on, by a probe of
-  // its own: a seek's source finds it watched.
+  // its own: a seek's source finds it watched. A seek's source adds no probe, where the stitcher's watch is
+  // asked at every source: the watch is placed at the first source's first event, which the source sends at
+  // its change of state, before a seek can be admitted, and ReleaseSources keeps it with the bin across a
+  // replacement.
   if (!sought && counts_cropper && !cropper_watched) {
     if (GstPad* out = gst_element_get_static_pad(made, "src")) {
       gst_pad_add_probe(out, GST_PAD_PROBE_TYPE_EVENT_DOWNSTREAM, WatchTheCropper, bin, nullptr);

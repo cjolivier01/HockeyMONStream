@@ -1776,6 +1776,29 @@ def main():
     # below, with a closed key beside the board. Four corners at nought are no scoreboard.
     program_refused(["--options=rink.scoreboard.camera.enabled=true"], NO_CROP,
                     "Program with the scoreboard camera's switch alone", switched_off)
+    # A camera with its crop and a recording, which this test makes (ffmpeg on the CPU; its header alone is
+    # read). The settings are the ones the scoreboard's cases play (the harness's `scoreboard_camera_settings`:
+    # 640 by 320, the crop 638 by 319, at the baseline's sizes, scale and display). The plan of that board is
+    # made, which the start-up asks before the claim with the library's own function: from five seconds in,
+    # past the recording's two, the launch is refused for the recording's end, the question behind the plan's.
+    # The same camera with a board three pixels wide is refused for its plan, in the library's sentence.
+    recording = os.path.join(root, "scoreboard-camera.mp4")
+    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i",
+                    "color=c=0x2010A0:s=640x320:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", recording],
+                   check=True, timeout=60)
+    filmed = program_game(PROGRAM_SETTINGS +
+                          "  scoreboard: {camera: {enabled: true, files: ['%s'], source_dimensions: [640, 320], "
+                          "polygon: [[0, 0], [638, 0], [638, 319], [0, 319]], start_offset: '00:00:00.0000'}}\n"
+                          % recording)
+    program_refused(["--start-time=5"],
+                    "a launch that would end at its first picture: the scoreboard camera's recording is 2.000 s "
+                    "long, and the launch starts 5.000 s into it (No scoreboard frame covers the requested output "
+                    "time)",
+                    "Program from past the recording of a scoreboard camera as the cases play one", filmed)
+    program_refused(["--options=rink.scoreboard.projected_width=3"],
+                    "a launch that would end at its first picture: the scoreboard camera's board cannot be placed "
+                    "in Program's picture (Scoreboard aspect-adjusted height exceeds output)",
+                    "Program with a scoreboard camera's board three pixels wide", filmed)
 
     # A setting of the stitching's calibration that the options or the overlay name, for both lines. The
     # application's configurator decides what a launch does to a game's calibration by such settings, by

@@ -18,6 +18,7 @@
 
 #include "hstream/src/libs/common/ConfigPath.h"
 #include "src/apps/hstream-cli/amd_sides/LaunchTestGame.h"
+#include "src/apps/hstream-cli/amd_sides/ScoreboardCameraLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 
 namespace {
@@ -429,7 +430,8 @@ void TheFirstPicture() {
 }
 
 // Each statement of the selector's that the first picture's rule writes a second time, and each of the
-// configurator's that the timeline's does, stands once in its source.
+// configurator's that the timeline's, the camera's settings' and the camera's document's do, stands once in
+// its source.
 void TheStatements(const char* selector, const char* configurator) {
   const auto stand_once = [](const char* source, const auto& statements) {
     const std::string code = Read(source);
@@ -444,6 +446,8 @@ void TheStatements(const char* selector, const char* configurator) {
   stand_once(selector, amd::kSelectorFirstPictureStatements);
   stand_once(configurator, amd::kTimelineDirectoryStatements);
   stand_once(configurator, amd::kCameraSettingsStatements);
+  // The four that make the document the cropper reads a camera from (ScoreboardCameraLaunch.h, unit 31i).
+  stand_once(configurator, amd::kCropperDocumentStatements);
 }
 
 void TheVariable() {

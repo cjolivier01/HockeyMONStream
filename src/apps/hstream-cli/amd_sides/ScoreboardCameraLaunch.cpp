@@ -16,6 +16,8 @@ namespace {
 
 constexpr char kLaunchers[] = "a Program launch the AMD launcher refuses: ";
 constexpr char kApplications[] = "a launch the application refuses once the game is claimed: ";
+// The variable of the layout's editor (scoreboard/PausedLayoutFrame.cpp).
+constexpr char kLayoutFrameVariable[] = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR";
 
 // The camera's settings of a resolved document; nothing where the document has none.
 std::optional<YAML::Node> CameraOf(const hm::config::ProgramConfiguration& configuration) {
@@ -110,9 +112,31 @@ std::optional<std::string> CropperRefusesTheCamera(const ProgramLaunch& launch) 
   return std::nullopt;
 }
 
-std::optional<std::string> RecordingEndedBeforeTheStart(const ScoreboardCamera& camera, uint64_t start_ns) {
+bool BoardIsDrawnOrRead(const ProgramLaunch& launch) {
+  try {
+    const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
+    const auto size = hm::program::ResolveProgramOutputConfig(launch.configuration);
+    if (!readings.ok() || !size.ok())
+      return true;
+    // The launcher's resolver gives no board where the launch neither draws the board itself (the overlay's
+    // switch on, and a display that shows the board) nor reads it with a layout: the cropper's own two tests
+    // of which picture asks the camera.
+    const auto board = hm::program::ResolveProgramScoreboardConfig(
+        launch.configuration, size->width, size->height, hm::program::ScoreboardSizes::kSharedCropper, &*readings);
+    return !board.ok() || *board;
+  } catch (const std::exception&) {
+    return true;
+  }
+}
+
+std::optional<std::string> RecordingEndedBeforeTheStart(
+    const ScoreboardCamera& camera,
+    uint64_t start_ns,
+    CameraAsked asked) {
+  if (asked == CameraAsked::kByNothing)
+    return std::nullopt;
   // The first picture's time is at or after the start, and the recording is sampled at the game's time
-  // plus the offset: at or past the recording's length no frame covers it, and the run ends there.
+  // plus the offset: at or past the recording's length no frame covers it.
   if (start_ns > uint64_t(INT64_MAX))
     return std::nullopt;
   const int64_t start = int64_t(start_ns);
@@ -121,9 +145,20 @@ std::optional<std::string> RecordingEndedBeforeTheStart(const ScoreboardCamera& 
   const int64_t sampled = start + camera.start_offset_ns;
   if (sampled < camera.length_ns)
     return std::nullopt;
-  return "a launch that would end at its first picture: the scoreboard camera's recording is " +
-      Seconds(camera.length_ns) + " long, and the launch starts " + Seconds(sampled) +
-      " into it (No scoreboard frame covers the requested output time)";
+  const std::string where = "the scoreboard camera's recording is " + Seconds(camera.length_ns) +
+      " long, and the launch starts " + Seconds(sampled) + " into it";
+  // A board that is drawn or read: the cropper's picture asks the camera, and the run ends there.
+  if (asked == CameraAsked::kByTheBoard)
+    return "a launch that would end at its first picture: " + where +
+        " (No scoreboard frame covers the requested output time)";
+  // The layout's editor alone, of a board neither drawn nor read: the cropper marks the camera failed and
+  // plays on without it (PlayCropperPriv::GenerateOutput), which is a reading of its code: no launch has
+  // played it.
+  return std::string("the picture a paused run keeps for the scoreboard's layout (") + kLayoutFrameVariable +
+      ") from a scoreboard camera whose recording has ended: " + where +
+      "; the board is neither drawn nor read, so by the cropper's code the camera would be marked failed at the "
+      "first picture (No scoreboard frame covers the requested output time) and the run would play on with no "
+      "picture for the editor, and no launch of the one application has played that";
 }
 
 std::optional<std::string> CameraPlanNotMade(const ProgramLaunch& launch) {
@@ -203,6 +238,15 @@ std::optional<std::string> ScoreboardCameraNotOpened(const ProgramLaunch& launch
     return "a launch that would end at its first picture: the scoreboard camera's board cannot be placed in "
            "Program's picture (" +
         *plan + ")";
+  // A recording that has ended before the start, wherever something asks the camera for a frame: the board,
+  // which is drawn or read, or the layout's editor alone.
+  CameraAsked asked = CameraAsked::kByNothing;
+  if (BoardIsDrawnOrRead(launch))
+    asked = CameraAsked::kByTheBoard;
+  else if (line.editor)
+    asked = CameraAsked::kByTheEditorAlone;
+  else
+    return std::nullopt;
   uint64_t start_ns = 0;
   if (line.start_ns) {
     start_ns = *line.start_ns;
@@ -212,7 +256,7 @@ std::optional<std::string> ScoreboardCameraNotOpened(const ProgramLaunch& launch
       return kLaunchers + std::string(output.status().message());
     start_ns = output->start_ns;
   }
-  return RecordingEndedBeforeTheStart(*camera, start_ns);
+  return RecordingEndedBeforeTheStart(*camera, start_ns, asked);
 }
 
 } // namespace hm::application::amd

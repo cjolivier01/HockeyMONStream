@@ -55,6 +55,10 @@ struct CropperPairs::State {
 
   // A plain end is leaving the cropper. How many cameras' ends are owed ahead of it: every camera's where no
   // camera's end has left on this stream and none was sent for it, which is marked here; none otherwise.
+  // No row of a test reaches the mark's second reading, because nothing can bring a second plain end to the
+  // probe on one stream: GStreamer refuses a sticky event on a source pad that has ended before it runs the
+  // pad's probes, and the cropper's worker sends its end once. The mark also answers whether the ends were
+  // sent for the cropper's own end (CropperPairs::SentCamerasEnds).
   guint CamerasEndsOwed() {
     std::lock_guard lock(mutex);
     if (camera_end_seen || cameras_ends_sent || cameras == 0)

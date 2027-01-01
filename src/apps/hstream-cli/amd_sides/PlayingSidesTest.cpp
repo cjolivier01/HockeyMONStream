@@ -11403,7 +11403,7 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
   Expect(hm::application::amd::StartUpKept().scoreboard_camera, "the start-up's record says the camera");
   // THE LINE'S OWN TWO VALUES of a camera's launch reach the camera's question through the start-up's line of
   // a scoreboard, which is filled by position (its eighth and ninth): whether the launch writes an archive or
-  // shows a preview, and where the line says it plays from.
+  // shows a preview, and where the line says it plays from. The camera's own line is filled from them by name.
   {
     const auto with = [&](std::vector<std::string> line, const std::vector<std::string>& more) {
       line.insert(line.end(), more.begin(), more.end());
@@ -11478,6 +11478,67 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
            timed},
           why);
       Expect(!finished, why + ": the launch goes on: " + said);
+    }
+    // THE BOARD'S PLAN, which the cropper makes at its first picture, is asked before the claim with the
+    // library's own function: a board so narrow that its aspect-adjusted height falls under two pixels is
+    // refused in the library's sentence. The launcher's resolver, which checks the two sizes alone, takes it.
+    {
+      const std::string why = "a camera's board four pixels wide";
+      const auto [finished, said] = asked(with(program, {"--options=rink.scoreboard.projected_width=4"}), why);
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(
+          said ==
+              Refusal(
+                  "hm::application::StartUp",
+                  "a launch that would end at its first picture: the scoreboard camera's board cannot be placed in "
+                  "Program's picture (Scoreboard aspect-adjusted height exceeds output)"),
+          why + ": " + said);
+    }
+    // WHAT ASKS THE CAMERA of a recording that has ended before the start. The camera's offset puts the game's
+    // beginning five seconds into a recording of a third of a second. A board that is drawn asks, and the run
+    // would end at its first picture. A hidden board with no layout asks nothing: its launch goes on. Under
+    // the variable of the layout's editor the editor asks for that board too, and the launch is refused in
+    // the editor's own sentence: the variable reaches the camera's question by name.
+    {
+      const std::string late = "--options=rink.scoreboard.camera.start_offset=00:00:05.0000";
+      const std::string hidden = "--options=pipeline.hmplaycropper.show-scoreboard=0";
+      {
+        const std::string why = "a camera's drawn board whose recording has ended";
+        const auto [finished, said] = asked(with(program, {late}), why);
+        Expect(finished && *finished == 78, why + ": refused with 78");
+        Expect(
+            said.find("a launch that would end at its first picture: the scoreboard camera's recording is ") !=
+                    std::string::npos &&
+                said.find(", and the launch starts 5.000 s into it (No scoreboard frame covers") != std::string::npos,
+            why + ": " + said);
+      }
+      {
+        const std::string why = "a camera's hidden board whose recording has ended, with no variable";
+        const auto [finished, said] = asked(with(program, {late, hidden}), why);
+        Expect(!finished, why + ": nothing asks the camera, and the launch goes on: " + said);
+      }
+      const fs::path frames = games.parent_path() / "camera-layout-frames";
+      fs::create_directories(frames);
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      {
+        const std::string why = "a camera's hidden board whose recording has ended, under the editor's variable";
+        const auto [finished, said] = asked(with(program, {late, hidden}), why);
+        Expect(finished && *finished == 78, why + ": refused with 78");
+        Expect(
+            said.find(
+                "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) "
+                "from a scoreboard camera whose recording has ended: the scoreboard camera's recording is ") !=
+                    std::string::npos &&
+                said.find(", and the launch starts 5.000 s into it; the board is neither drawn nor read") !=
+                    std::string::npos,
+            why + ": " + said);
+      }
+      {
+        const std::string why = "a camera's hidden board whose recording covers the start, under the editor's variable";
+        const auto [finished, said] = asked(with(program, {hidden}), why);
+        Expect(!finished, why + ": the launch goes on: " + said);
+      }
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
     }
     // The launches above leave the start-up's record as the first one made it: the game is opened again.
     std::optional<int> finished = 1;

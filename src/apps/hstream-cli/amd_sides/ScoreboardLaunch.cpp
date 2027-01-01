@@ -357,11 +357,18 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     if (!use.ok())
       return kLaunchers + std::string(use.status().message());
     // The board's own camera (ScoreboardCameraLaunch.h, unit 31i): what would end its launch behind the
-    // claim, and what no launch has played.
-    if (use->camera)
-      if (const auto refused =
-              ScoreboardCameraNotOpened(launch, {line.calibrates, line.outputs, line.start_ns, line.reframes}))
+    // claim, and what no launch has played. The camera's line is filled by name: three of its four members
+    // are truth values, and a value given by position can land in another member unseen.
+    if (use->camera) {
+      CameraLine camera;
+      camera.calibrates = line.calibrates;
+      camera.outputs = line.outputs;
+      camera.start_ns = line.start_ns;
+      camera.reframes = line.reframes;
+      camera.editor = hm::scoreboard::PausedLayoutFrame::Requested();
+      if (const auto refused = ScoreboardCameraNotOpened(launch, camera))
         return *refused;
+    }
     const SelectorEnvironment environment = ReadSelectorEnvironment();
     const std::string game = launch.game.filename().string();
     // Corners the launch's own layer names, on a launch that makes its alignment or turns the saved output:

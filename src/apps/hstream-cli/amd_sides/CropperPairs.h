@@ -24,9 +24,11 @@
 // It watches the cropper's pads `sink` and `src` and reads no picture. Until the stream's end has left
 // the cropper it says nothing: a pair inside is one the cropper works on and hands on. From that end on
 // every pair the cropper took and did not hand on will not come, those it takes later among them. A
-// flush's end at its pad `sink` begins the count anew: the pairs inside were the place a seek left, the
-// cropper's worker starts again behind the flush, and the source's own count begins again with the seek's
-// new source (RunRecord.h).
+// flush's end at its pad `sink` begins the count anew: the pairs inside were the place a seek left, and the
+// source's own count begins again with the seek's new source (RunRecord.h). Behind the flush a cropper's
+// worker that has not ended goes on, and one that the stream's real end stopped is started again; one that
+// ended its own stream stays ended across the flush (algorithm-base/CustomAlgorithmBase.cpp starts a worker
+// again only behind a real end).
 //
 // THE CAMERAS' ENDS. The batch demux behind the cropper ends a pad only at the mux's event for that camera
 // (GST_NVEVENT_STREAM_EOS) and drops a plain end of stream: "We can only handle EOS in a stream-specific
