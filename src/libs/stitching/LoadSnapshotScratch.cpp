@@ -201,11 +201,11 @@ std::vector<fs::path> LoadSnapshotScratch::Candidates() {
       candidates.emplace_back(value);
   };
   add_environment_candidate("HSTREAM_RUNTIME_CACHE_DIR");
-  // A managed run's supervisor owns the run's scratch and removes that one
-  // directory with the run. Nothing of such a run goes anywhere else on the
-  // host, where a run that is killed would leave it.
+  // Managed runs use only directories their supervisors own. The worker
+  // can offer a second, node-local directory when the cache is shared.
   if (const char* managed = std::getenv("HSTREAM_JOB_MANAGED_RUNTIME");
       managed != nullptr && std::string_view(managed) == "1") {
+    add_environment_candidate("HSTREAM_WORKER_SCRATCH_DIR");
     return candidates;
   }
   add_environment_candidate("TMPDIR");

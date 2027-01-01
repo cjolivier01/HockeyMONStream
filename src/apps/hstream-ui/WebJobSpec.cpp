@@ -299,12 +299,17 @@ QJsonObject Artifact(const Request& request, const fs::path& path, const QString
   }
   // Identity integers are decimal strings: nanosecond timestamps exceed JSON's
   // exact double range. Consumers must compare integer values, never floats.
-  return {
+  QJsonObject identity{
       {"path", QString::fromStdString(relative)},
       {"kind", kind},
       {"size", QString::number(pinned.st_size)},
       {"device", QString::number(pinned.st_dev)},
       {"inode", QString::number(pinned.st_ino)},
       {"mtime_ns", QString::number(qint64(pinned.st_mtim.tv_sec) * 1000000000 + pinned.st_mtim.tv_nsec)}};
+  // A retained input can be checked again without reading it on the
+  // controller. Bind an in-place edit even when it restores the mtime.
+  if (request.operation == "calibration-controls-stage")
+    identity.insert("ctime_ns", QString::number(qint64(pinned.st_ctim.tv_sec) * 1000000000 + pinned.st_ctim.tv_nsec));
+  return identity;
 }
 } // namespace hm::web
