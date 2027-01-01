@@ -652,6 +652,7 @@ hand.
 
 - **Unit 30i** ([the desktop's line that
   calibrates](#unit-30i-the-desktops-line-that-calibrates)) is not built.
+
 - **Unit 30j** ([the recording's length, as far as it
   decides](#unit-30j-the-recordings-length-as-far-as-it-decides)) is built.
   On AMD the start-up asks, before a game is claimed, whether a
@@ -660,8 +661,11 @@ hand.
   cameras for it. It now reads as many chapters as the place needs
   (`amd_sides/RecordingLength.*`): the place is inside once the chapters
   read so far pass it by a second, and every chapter is read only where
-  they do not, so that a refusal has the test and the words it had. It is
-  no cut and has no seam.
+  they do not, so that a refusal has the test and the words it had. What
+  it gives is a game claimed sooner: a launch that goes on reads the other
+  chapters behind the claim, once each, and is no faster for it, and a
+  launch that is refused for its frame reads every chapter, as before. It
+  is no cut and has no seam.
 
 - **Unit 30k** ([eight bits](#unit-30k-eight-bits)) is built. On AMD
   `hstream-cli-one` plays a launch its configurator resolves to an eight-bit
@@ -1839,6 +1843,10 @@ calibration under a manifest, which is the desktop's own Play of a game it has
 still to calibrate, and under a recording's replay; a game edited while its
 playback restarts, with the prompt's variable | The same | The saved-view
 edits; the desktop's calibration commands as a case | 30c") is those six.
+
+Row 30j was added on December 31, 2026, from a reading of what the start-up
+opens before a game is claimed: its question of a calibration's frames read
+every chapter's length, where as many chapters as its place needs decide.
 
 Rows 31a to 31d are of December 28, 2026: unit 31 became four units that
 day, each a pull request of its own, and its row of December 25 ("31. The
@@ -31744,9 +31752,11 @@ another reference by the line and four pairs it is 0.2 s later in every
 launch (1,849 against 2,044). With another reference by the line and a
 first-frame mask it is 0.3 to 1.0 s later (1,289 against 2,290 ms above;
 1,044 against 1,493 ms in the whole launches below): on that line the
-start-up now reads the recording's length, where before no chapter was read
-before the claim. With a mask of a selected time the chapters were read
-before the claim already.
+start-up then read the recording's length, every chapter's, where before no
+chapter was read before the claim
+([unit 30j](#unit-30j-the-recordings-length-as-far-as-it-decides) has it
+read as many as its place needs). With a mask of a selected time the
+chapters were read before the claim already.
 
 That line was then run whole by both programs in turn, five counted
 launches each. What is measured: each stage's first record, median, before
@@ -31763,12 +31773,17 @@ stamped one by one. From the process's start to the launch's end: 48.3 s
 (41.9 to 63.8) before and 44.0 s (37.9 to 68.4) after: the launch's length
 is not told apart from the solve's own spread.
 
-What is by the code: the same headers are read once in a process either
-way. The start-up reads each chapter's length with the application's own
-reader (`RecordedChapterLength`), which remembers a chapter by its file's
-identity for the process; where the start-up does not read them, the
-application reads every chapter's length when its first progress is
-accounted, in the playback, for its horizon (`playback_horizon_ns`).
+What was by the code then: the same headers were read once in a process
+either way. The start-up read each chapter's length with the application's
+own reader (`RecordedChapterLength`), which remembers a chapter by its
+file's identity for the process; where the start-up did not read them, the
+application read every chapter's length when its first progress was
+accounted, in the playback, for its horizon (`playback_horizon_ns`). Since
+then [unit 24b](#unit-24b-the-chapters-lengths-read-ahead) reads them on a
+thread beside a launch's first sources, and
+[unit 30j](#unit-30j-the-recordings-length-as-far-as-it-decides)
+has the start-up read only as many chapters as its place needs, the others
+being read behind the claim.
 
 **Three records.** The run's two records are the AMD launcher's, and the
 launcher says them of the playback that follows a calibration, never of the
@@ -33471,7 +33486,7 @@ timed runs on the same host, and no more is claimed than the two ranges:
 | The launch | In the cases' logs | Unit 30a's nearest |
 | --- | --- | --- |
 | A new game calibrated by the plain line, with a rotation in its own settings: each invocation's first launch | 266 to 296 ms in five | a new game calibrated: 246 to 258 ms |
-| A launch that makes the rink mask alone, behind a turn or a record of another rotation; it opens the recording's chapters before the claim | 471 to 595 ms in twenty-five, median 481 | a game short of its mask, which opens them too: 449 to 489 ms |
+| A launch that makes the rink mask alone, behind a turn or a record of another rotation; it opened every chapter of the recording before the claim then ([unit 30j](#unit-30j-the-recordings-length-as-far-as-it-decides) opens as many as its place needs) | 471 to 595 ms in twenty-five, median 481 | a game short of its mask, which opened them too: 449 to 489 ms |
 | A forced line | 288 ms in one | |
 | Every other launch that reached the record: a saved game played, turned while it plays or not | 263 to 336 ms in thirty-two, median 298 | a completion of a complete calibration: 283 to 307 ms; a stitched playback behind a clean: 244 to 257 ms |
 
@@ -36128,11 +36143,10 @@ the sides' headers there; the one question of
 `amd_sides/CalibrationLaunch.cpp` that opens a recording, with its account
 in `amd_sides/CalibrationLaunch.h`; and rows of
 `amd_sides/CalibrationLaunchTest.cpp`. The runs told here are of
-`4bc1395a0`, the unit merged with the master that holds
-[unit 31g](#unit-31g-the-exported-job), but the single edits, which are of
-`4171eeda8`, the unit merged with the master before it. The branch's
-commits behind `4bc1395a0` take a master that changes documents alone and
-add the unit's own documents.
+`68a88ed84`, the unit merged with the master that holds
+[unit 30k](#unit-30k-eight-bits), but thirty-five of the single edits,
+which are of `4171eeda8`, the unit merged with an earlier master. The
+branch's commits behind `68a88ed84` change documents alone.
 
 **For NVIDIA nothing changes, and nothing was built for it.** The unit
 changes no line of the application's four shared files, of a seam's header,
@@ -36142,22 +36156,24 @@ AMD-only rules alone, asked of the build tool for every file
 (`rdeps(//src/..., FILE, 1)`, which reads every branch of every `select`),
 with one exception: `amd_sides/CalibrationLaunch.h` is also read, as text,
 by the portable `amd_window_line_statements_test`, which takes the two
-tables' lines from it; the unit changes a comment of that header and no
+tables' lines from it; the unit changes comments of that header and no
 line of a table, and that test passes by the build tool under the CUDA
-build and by `python3` on the Jetson (`logs/monster-portable-j2.txt`,
-`logs/jetson-portable-j2.txt`). The package's build file changes in two
+build and by `python3` on the Jetson (`logs/monster-portable-j3.txt`,
+`logs/jetson-portable-j3.txt`). The package's build file changes in two
 places: one line more in the list of the sides' headers, which AMD-only
 rules alone read, and one rule more, the unit's test, of the kind
-`amd-only`. The kinds under CUDA exit 0 (1,602 rules, of which a CUDA build
-has 1,316 and leaves out 285 as AMD-only and one by a constraint of its
-own; `logs/monster-kinds-j2.txt`).
+`amd-only`. The kinds under CUDA exit 0 (1,609 rules, of which a CUDA build
+has 1,317 and leaves out 291 as AMD-only and one by a constraint of its
+own; `logs/monster-kinds-j3.txt`).
 
 **The launcher keeps its bytes.** Built under ROCm on the Radeon RX 9060
 XT's host at master and at the unit merged with it, the AMD launcher's ten
 files (`hstream-cli`, `hstream-cli-streaming` and the objects of their own
-four sources) are the same bytes (`logs/ripper-launcher-pair-j2.txt`).
-The kinds under ROCm exit 0 (1,602 rules, of which a ROCm build has 1,241
-and leaves out 361 as NVIDIA-only; `logs/kinds-ripper-rocm-j2.log`).
+four sources) are the same bytes (`logs/ripper-launcher-pair-j3.txt`).
+The kinds under ROCm exit 0
+(1,609 rules, of which a ROCm build has 1,248 and leaves out 361 as
+NVIDIA-only;
+`logs/kinds-ripper-rocm-j3.log`).
 
 **What was so.** On a line the start-up sees calibrate a saved game it
 asks, before the game is claimed, whether the calibration's reference
@@ -36182,10 +36198,20 @@ where two are level, and answers "inside" as soon as the bound passes the
 place by a second. Where it does not, because a camera has no chapter left
 or a chapter does not read, every chapter is read and the place is answered
 from the whole length as before: the same reader, the same sum in the same
-order, so a refusal has the test it had and names the length it named. A
-chapter is asked of the reader once for a launch's questions, and the
-application's later ask of every chapter finds what was read here
-remembered ([unit 29c](#unit-29c-the-seeks-horizon)'s `ChapterLengths`).
+order, so a refusal has the test it had and names the length it named, for
+every recording whose chapters' lengths fit the clock. (Where a camera's
+chapters add up past 2^64 ns the old sum wrapped, as the application's own
+does, and refused by the wrapped number; here such a sum is no length, or
+the first chapters decide before it is met. No camera writes such a
+header.) A chapter is asked of the reader once for a launch's questions,
+and the application's later ask of every chapter finds what was read here
+remembered where it names the chapter by the path the start-up asked by,
+as it does for the reference game:
+[unit 29c](#unit-29c-the-seeks-horizon)'s `ChapterLengths` remembers a
+length under that path and the file's identity, and
+[unit 24b](#unit-24b-the-chapters-lengths-read-ahead)'s section has the
+application's spelling. Under another spelling the application reads the
+chapter again, and no answer changes.
 
 A reference counted from the beginning and a mask's time counted from
 either end get the bound. A reference counted from the end keeps its own
@@ -36193,38 +36219,76 @@ reader: its place is taken from the containers' window
 (`CameraRecordingWindowAt`), whose number is not the frames' sum, so a bound
 of that sum is not a bound of it.
 
-**What changes.** Fewer chapters are opened before the claim, and one
-answer of the question: where the first chapters decide, a later chapter is
-not opened, and one that would not read is not met. The question then
-says that the place is inside, where it said nothing before. Neither is a
-refusal, and the application says what it says of such a chapter once the
-game is claimed. No refusal's test or words change.
+**What changes.** Of a recording whose chapters read, fewer chapters are
+opened before the claim, and one answer of the question changes: where the
+first chapters decide, a later chapter is not opened, and one that would
+not read is not met. The question then says that the place is inside,
+where it said nothing before. Neither is a refusal, and the application
+says what it says of such a chapter once the game is claimed. Where a
+chapter of the first camera does not read, more chapters can be opened
+than before: the old sum ended at that chapter and opened nothing of the
+second camera, and the question now reads the two cameras in turn, so by
+then it has opened the second camera's chapters as far as the place, and
+can meet a chapter there that does not read which the old sum never
+reached. The answer is the same either way: nothing is said. No refusal's
+test or words change, for every recording whose chapters' lengths fit the
+clock.
+
+**What it gives, and what it does not.** A game is claimed sooner: the
+chapters the start-up leaves are not read before the claim. So is the one
+refusal the start-up has behind this question, of a preview's environment.
+A launch that is refused for its frame is not refused sooner: the whole
+length is what refuses, and every chapter is read for it, as before. And a
+launch that goes on reads the chapters the start-up left all the same, once
+each, behind the claim: the unit takes no time off it. The count's traces
+show that for a launch that makes its timed mask, on the Radeon RX 9060
+XT's host (each one traced launch with no device in reach; the counts are
+exact, and the times are of a traced program):
+by master's program the start-up reads the fourteen chapters before the
+claim, in 635 ms, and the application's own ask behind the claim, on its own
+thread before the first sources, looks at fourteen remembered lengths, in
+33 ms; by the unit's the start-up reads two, in 65 ms, and the
+application's ask behind the claim reads the other twelve and looks at
+those two, in 602 ms (`logs/ask-spans-j3.txt`, which `tools/ask-spans87.py`
+made from the count's two traces). At the two merges before the four
+figures were 594 and 38 ms against 97 and 559 ms, and 889 and 37 ms
+against 176 and 939 ms (`logs/ask-spans-j2.txt`, `logs/ask-spans-c3.txt`).
+Behind that ask [unit 24b](#unit-24b-the-chapters-lengths-read-ahead)'s
+thread finds all fourteen remembered, by either program.
+So the twelve reads move behind the claim: each chapter is read once either
+way. Where a launch's first sources are a solve's,
+[unit 24b](#unit-24b-the-chapters-lengths-read-ahead)'s thread begins
+beside them and is, by the code, what reads the chapters the start-up left;
+no launch of that kind was traced, and no time is claimed for it.
 
 **Looked at, and not built.** Two more things were weighed for this row,
 each by a traced launch of the unedited programs with no device, once on
 each Radeon's host (every `execve`, `openat` and `read` with its time; the
-counts are exact, and the times are of a traced program on a host that
-builds beside it). *One launch's files read once*: the start-up opens the
-account's file and the game's settings twice and the baseline twice. The
-repeated reads came to 10 to 15 ms of a launch on either host, and nothing
-was changed for them. *The rest of the chapters read ahead*, on a thread
-begun behind the start-up, so that the application's own ask of every
-chapter found them remembered: the application's sweep of the reference
-game's fourteen chapters took 96 to 199 ms on the RX 9060 XT's host under
-the trace and 41 to 45 ms on the Radeon 780M's, and it is on the
-application's own thread before a pipeline on one kind of line alone, a
-launch whose first pipeline is a timed mask's pass. On every other
-calibrating line the first sources are the solve's,
-[unit 24b](#unit-24b-the-chapters-lengths-read-ahead)'s reading begins
-beside them, and the mask's pass finds every length remembered; on a line
-that plays the start-up reads no chapter at all. A tenth to a fifth of a
-second of a launch that makes a mask in tens of seconds is below what two
-timed launches differ by, and it does not pay for a thread before the
-claim. The same traces show what the start-up cannot change: every launch
-executes the program twice, and on the RX 9060 XT's host the runtime's
-selection reads the SDK's MIGraphX core, 78 MB, whole in each execution,
-0.28 to 0.40 s each under the trace, by the launcher alike; on the 780M's
-host no core is read.
+counts are exact, and the times are of a traced program). *One launch's
+files read once*: the start-up opens the account's file and the game's
+settings twice and the baseline twice. The repeated reads came to 10 to 15
+ms of a launch on either host, and nothing was changed for them. *The rest
+of the chapters read ahead*, on a thread begun behind the start-up, so that
+the application's own ask of every chapter found them remembered: on a
+launch whose first pipeline is a timed mask's pass that would take the
+twelve reads told above off the application's own thread. It is not built:
+a thread begun before the claim is another change than this row's, no line
+is slower without it, and it stands as an improvement of a calibrating
+launch's start for a later unit. On a line that plays the start-up asks no
+chapter's length. What reads chapters there is the window's rule of
+[unit 30h](#unit-30h-the-desktops-line-that-plays), where the line's own
+word makes the precision `auto` and the launch has another mode without
+it, and, since [unit 30k](#unit-30k-eight-bits), the precision's question,
+where the mode is `auto` and the stitched archive is on the line or a kept
+frame is compared. Each reads every saved chapter's header with the
+configurator's reader of a track's format, which is another reader with a
+memory of its own: it leaves no length for the application's ask. The same
+traces show what the start-up cannot change: every launch executes the
+program twice, and on the RX 9060 XT's host the runtime's selection reads
+the SDK's MIGraphX core, 78 MB, whole in each execution, by the launcher
+alike: 576 and 752 ms in the first launch's two executions and 283 to 395
+ms in the twelve others, under the trace; on the 780M's host no core is
+read.
 
 **The measure is the count.** How many chapters the start-up opens before
 the claim is exact, and rows hold it by the application's own counter of
@@ -36236,7 +36300,13 @@ end, none more; a reference four seconds in, the two second chapters and
 not the third; a reference within a second of the end, the last chapter,
 and the whole length answers; a reference past the end and a mask before
 the beginning are refused in the words they had, with the whole length in
-them, and read nothing more. With a later chapter that is no recording, a
+them, and read nothing more. Three more refusals are held there, each of a
+launch that the first chapters could have decided wrongly, in the words it
+had: a mask's time counted from the beginning that is past the end; a
+start past the end with the reference at the recording's beginning, where
+the place is the launch's start; and a mask before the beginning behind a
+reference the first chapters decide, which asks both of one launch's
+questions. With a later chapter that is no recording, a
 place the first chapters decide reads nothing of it, and a place that needs
 it says nothing, as before, and asks the reader for it each time.
 
@@ -36245,9 +36315,10 @@ mask (Program's line into the sink that discards, on a copy of the game
 without its rink mask's file), traced with no device in reach, opens
 fourteen chapters before the diagnostics' first file by master's program
 and two by the unit's, the first chapter of each camera
-(`logs/count-ripper-j2-base.txt`, `logs/count-ripper-j2-head.txt`). The same
-two counts were read one merge earlier, at `4171eeda8` and at the master it
-holds (`logs/count-ripper-c3-base.txt`, `logs/count-ripper-c3-head.txt`).
+(`logs/count-ripper-j3-base.txt`, `logs/count-ripper-j3-head.txt`). The same
+two counts were read at the two merges before
+(`logs/count-ripper-j2-base.txt`, `logs/count-ripper-j2-head.txt`;
+`logs/count-ripper-c3-base.txt`, `logs/count-ripper-c3-head.txt`).
 
 No time is claimed. No case's line changes, so no case was played and no
 launch of the unit's program was made on a device. What the start-up's own
@@ -36262,41 +36333,83 @@ class over a reader that counts: which chapters a need is answered from
 and in which order, where the bound decides and where it does not, a
 chapter that does not read, an offset past a camera's chapters, a sum that
 does not fit, the whole length as the application's own sum gives it, and a
-thousand recordings made from a fixed seed, each held to that sum.
-`amd_calibration_launch_test` (4,562 checks) holds the question
+thousand recordings made from a fixed seed, each held to that sum. Its last
+case hands the application's own reader a path that is not there, and it
+keeps that reader to its first backend for it, as
+[unit 24b](#unit-24b-the-chapters-lengths-read-ahead)'s test does: under a
+trace the test starts no program and asks for no device directory
+(`logs/test-opens-ripper-j3.txt`).
+`amd_calibration_launch_test` (4,571 checks) holds the question
 through the start-up's own reading of a launch: the rows above, beside the
 rows it had, which are of a recording of a fifth of a second and read every
-chapter as before. The build tool's query names fifty-seven test rules of
+chapter as before. The build tool's query names fifty-nine test rules of
 the package, not manual and not NVIDIA's, that depend on a file the unit
 changes, these two among them. Each was run by hand, as the build tool
-starts it, in a container that reaches no GPU: all fifty-seven exit 0
-(`logs/ripper-set-j2.txt`; the list is `logs/ripper-set-j2.rules.txt`).
+starts it, in a container that reaches no GPU: all fifty-nine exit 0
+(`logs/ripper-set-j3.txt`; the list is `logs/ripper-set-j3.rules.txt`).
 
-**Single edits.** Thirty-five, made by hand at `4171eeda8`, each built
-under ROCm and run in a container that reaches no GPU. Behind that commit
-the masters merged change one comment of `amd_sides/CalibrationLaunch.cpp`,
-in another function than the question, and no line of
-`amd_sides/RecordingLength.cpp` or of the two tests' sources, so the edits
-were not made again. Twenty are of `amd_sides/RecordingLength.cpp`,
-nineteen of the class against `amd_recording_length_test` and one of its
-reader against `amd_calibration_launch_test`, and fifteen of the wiring,
-against `amd_calibration_launch_test`. Thirty-four fail a test. One passes every
+**Single edits.** Forty-two, made by hand, each built under ROCm and run in
+a container that reaches no GPU. Thirty-five are of `4171eeda8`. Behind
+that commit the two edited sources change in one comment of
+`amd_sides/CalibrationLaunch.cpp`, in another function than the question,
+and the two tests gain rows and lose none, so those edits were not made
+again. Twenty are of `amd_sides/RecordingLength.cpp`, nineteen of the class
+against `amd_recording_length_test` and one of its reader against
+`amd_calibration_launch_test`, and fifteen of the wiring, against
+`amd_calibration_launch_test`. Thirty-four fail a test. One passes every
 test, and no row can tell it: the reader taking a chapter without frames
 for one that has a length. Such a chapter's length comes out as nought, and
 the reader's next statement refuses a length that is not above nought;
 both are the application's statements, written a second time
 (`sweep/hand-results.tsv`; the list is `tools/hand-edits87.py`).
 
+Seven more are of `68a88ed84` (`sweep/hand-results-j3.tsv`; the list is
+`tools/hand-edits87b.py`). Three are of the question's new lines: a mask's
+time counted from the beginning given no size; the question ended where
+the first chapters decide the reference, so that the mask's frame is not
+asked; and the bound asked of the reference where the place is the
+launch's start. Each opens a launch the question refuses, and before the
+three rows told above each passed `amd_calibration_launch_test` as it was,
+4,562 checks (`sweep/hand-results-before-rows.tsv`).
+Each now fails `amd_calibration_launch_test` at its own row, the first
+check that fails.
+Four are edits that no row can tell, each for its reason (below, under what
+no check holds).
+They are the reader's test of a length that is not finite or not above
+nought, dropped; its test of the rate, dropped; a chapter's length rounded
+to the nearest nanosecond where the application cuts it; and the mask's
+frame asked of a second object. The first three pass both tests, and the
+last passes `amd_calibration_launch_test`, the one of the two that compiles
+the question.
+
 **What no check holds.**
 
-- *A chapter that stops reading between two launches' questions.* A chapter
-  is asked of the reader once for a launch; the application's own memory of
-  a chapter's length follows the file's identity
-  ([unit 29c](#unit-29c-the-seeks-horizon)), and is not this unit's.
+- *A chapter that changes between two of one launch's questions.* One
+  object answers both of a launch's questions, and a chapter is asked of
+  the reader once for the launch: the second question takes what the first
+  read, where before each question asked the application's memory, which
+  looks at the file at every ask. An edit that asks the mask's frame of a
+  second object passes every check. Between two launches every chapter is
+  asked of that memory again, as before
+  ([unit 29c](#unit-29c-the-seeks-horizon)).
+- *The reader's statements, one by one.* The reader's three statements are
+  the application's, written a second time, and held to standing once in
+  `PipelineApp.cpp`, not to this writing: three single edits of them pass
+  every check (a chapter without frames taken for one with a length; the
+  test of a length that is not finite or not above nought dropped; the
+  test of the rate dropped), each covered by a statement beside it for
+  every header the reader gives, and so does the length rounded to the
+  nearest nanosecond where the application cuts it, since every chapter of
+  the two tests comes to the same nanosecond either way.
+- *Which camera's chapter is read first, through the start-up.* The
+  question's rows count the chapters read and do not say which. The order
+  in which the cameras are read is held by the class's test, for the
+  cameras the class is given; the question gives them in the saved order,
+  left and then right.
 - *A reference counted from the end.* It reads every chapter by the
   containers' window, as before; the unit changes nothing of it.
-- *A time.* The count is the measure. What a chapter's open costs is in the
-  traces told above, of a traced program.
+- *A time.* The count is the measure. What the reads take is in the traces
+  told above, of a traced program.
 
 ### Unit 30k: eight bits
 

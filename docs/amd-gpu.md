@@ -2737,6 +2737,7 @@ far as the place needs them (`amd_sides/RecordingLength.*`,
 [unit 30j](gpu-backend-one-application-plan.md#unit-30j-the-recordings-length-as-far-as-it-decides)):
 the place is inside once the chapters read so far, from each camera's first
 on, pass it by a second, and every chapter is read only where they do not.
+The chapters it leaves are read behind the claim, once each.
 Each refusal ends the launch with status 78 and leaves the game as it was.
 
 No solve is opened that a changed choice asks for, but on a forced line. A
