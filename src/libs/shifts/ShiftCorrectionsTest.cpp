@@ -916,7 +916,8 @@ void Edits() {
 
   // A new action empties the list of undone actions: what was undone stays undone.
   tree = CorrectionsTreeToEdit(after);
-  UndoAction(&tree, after.corrections);
+  undone = UndoAction(&tree, after.corrections);
+  expect(undone.ok() && *undone == 2, "The newest action is taken back again");
   after = Saved(after, tree);
   tree = CorrectionsTreeToEdit(after);
   const int64_t third =

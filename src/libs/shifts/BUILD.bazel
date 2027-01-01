@@ -90,6 +90,7 @@ cc_library(
         "//src/libs/recording:published_archives",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",
+        "@com_google_absl//absl/strings:cord",
         "@yaml-cpp",
     ],
 )
