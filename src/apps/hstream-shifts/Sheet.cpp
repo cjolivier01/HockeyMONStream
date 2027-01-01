@@ -3,12 +3,9 @@
 // seconds. A person changes the sheet and hands it to `correct --sheet`, whose part of the work is here too:
 // the sheet read, and its statements as one correction for `correct` to append.
 #include <fcntl.h>
-#include <limits.h>
-#include <poll.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
@@ -38,8 +35,6 @@ namespace hm::shifts_tool {
 namespace {
 namespace fs = std::filesystem;
 
-// How long a command whose output is not ready for more waits before it looks for a stop again.
-constexpr int kStopLookMs = 100;
 // How many names a sheet is tried under where other commands take each in turn.
 constexpr int kMaximumAttempts = 1000;
 
@@ -99,27 +94,6 @@ bool Inside(const fs::path& path, const fs::path& directory) {
   return !relative.empty() && *relative.begin() != "..";
 }
 } // namespace
-
-absl::Status PrintChecked(std::string_view text) {
-  while (!text.empty()) {
-    if (StopRequested())
-      return absl::CancelledError("");
-    struct pollfd output {};
-    output.fd = STDOUT_FILENO;
-    output.events = POLLOUT;
-    const int ready = ::poll(&output, 1, kStopLookMs);
-    if (ready == 0 || (ready < 0 && errno == EINTR))
-      continue;
-    // A piece a pipe that is ready takes whole and at once: behind a pipe the command waits where it sees a
-    // stop, not inside a write.
-    const ssize_t count = ::write(STDOUT_FILENO, text.data(), std::min<size_t>(text.size(), PIPE_BUF));
-    if (count >= 0)
-      text.remove_prefix(static_cast<size_t>(count));
-    else if (errno != EINTR)
-      return absl::UnknownError(std::string("cannot write to the standard output: ") + std::strerror(errno));
-  }
-  return absl::OkStatus();
-}
 
 void CheckSheetWords(const Arguments& arguments) {
   if (!arguments.Value("--sheet")) {
@@ -325,7 +299,10 @@ int Sheet(const std::vector<std::string>& words) {
   if (printed->outside > 0)
     said += Counted(printed->outside, "shift lies", "shifts lie") + " outside that archive and " +
         (printed->outside == 1 ? "has" : "have") + " no row\n";
-  if (const absl::Status printed_all = PrintChecked(said); !printed_all.ok()) {
+  // What the command says is how a person learns the sheet's name, which the command chose: it goes through
+  // the tool's writer of a result (Commands.h), and where it cannot be written the command fails and says
+  // that the sheet is.
+  if (const absl::Status printed_all = PrintCommandResult(said, "what it holds"); !printed_all.ok()) {
     Say(absl::IsCancelled(printed_all) ? "stopped after the sheet was written: " + written.string()
                                        : written.string() + " is written; " + std::string(printed_all.message()));
     return ExitStatusOf(printed_all);

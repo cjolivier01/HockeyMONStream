@@ -311,16 +311,28 @@ int Correct(const std::vector<std::string>& words) {
       players = plan->players;
     }
     after = shifts::EffectiveShifts(shown->list, edited, settings->correct);
-    // A sheet's statements are said, and appended only where the command says so. What is said of a sheet
-    // that writes nothing is the command's result: it is written whole, or the command fails.
+    // A sheet's statements are said, and appended only where the command says so.
     if (sheet) {
       const bool same = shifts::SameShifts(shown->effective, after);
       if (same || !arguments.Flag("--apply")) {
-        const absl::Status printed = PrintChecked(
+        // Without --apply the command says what --apply would do, so it refuses what --apply would refuse
+        // before it writes: corrections that cannot hold these statements, in the save's own words.
+        if (!same)
+          if (const auto saved = shifts::PrintCorrectionsForSave(shown->corrections, tree); !saved.ok())
+            return Fail(saved.status());
+        // Nothing is written, so the lock is given back before anything is printed: a reader who takes no
+        // line holds this command, and no other command that changes the game with it.
+        lock->reset();
+        // What is said of a sheet that writes nothing is the command's result: it goes through the tool's
+        // writer of one (Commands.h), which fails where a write fails and stops where the command is asked to.
+        const absl::Status printed = PrintCommandResult(
             said +
-            (same ? "the list " + shown->chosen.name + " says that already: nothing is written\n"
-                  : std::string("nothing is written without --apply\n")));
-        return printed.ok() ? kDone : Fail(printed);
+                (same ? "the list " + shown->chosen.name + " says that already: nothing is written\n"
+                      : std::string("nothing is written without --apply\n")),
+            "what the sheet says");
+        if (!printed.ok())
+          Say(std::string(printed.message()));
+        return printed.ok() ? kDone : ExitStatusOf(printed);
       }
     }
     // A word that changes nothing in the list is not written: the list says it already.

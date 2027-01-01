@@ -2,9 +2,7 @@
 
 #include <filesystem>
 #include <string>
-#include <string_view>
 
-#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "hstream/src/libs/shifts/ShiftCorrect.h"
 #include "hstream/src/libs/shifts/ShiftSettings.h"
@@ -41,10 +39,5 @@ absl::StatusOr<shifts::PlannedCorrection> PlanSheetCorrection(
     const ShownList& shown,
     const shifts::CorrectionSettings& correct,
     const std::string& created_utc);
-
-// Writes what a command prints as its result, as `list` writes its own: all of it or a failure, said with
-// the system's word; a stop is looked for before every piece and while the output is not ready for one.
-// Cancelled where the command was stopped.
-absl::Status PrintChecked(std::string_view text);
 
 } // namespace hm::shifts_tool

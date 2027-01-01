@@ -214,8 +214,7 @@ int Roster(const std::vector<std::string>& words) {
       tree->Set("teams", shifts::json::Node::Object());
     // What another source calls a player, last: of the sides as this command leaves them.
     for (const KnownAs& entry : known)
-      if (const absl::Status said = shifts::SetRosterKnownAs(tree, entry.source, entry.player, entry.other);
-          !said.ok())
+      if (const absl::Status said = shifts::SetRosterKnownAs(tree, entry.source, entry.player, entry.other); !said.ok())
         return said;
     return absl::OkStatus();
   };

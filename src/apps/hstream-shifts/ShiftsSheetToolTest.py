@@ -33,6 +33,7 @@ import subprocess
 import sys
 import tempfile
 import traceback
+import types
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -244,12 +245,26 @@ def sheets(games, maker):
                                 stderr=subprocess.PIPE, stdin=subprocess.DEVNULL, timeout=60, check=False)
     assert result.returncode == FAILED, result
     assert result.stderr.decode() == (f"hstream-shifts sheet: {game}/shifts/{SHEET_NAME % 11} is written; cannot "
-                                      f"write to the standard output: {os.strerror(errno.ENOSPC)}\n"), result.stderr
+                                      "write what it holds to the standard output: "
+                                      f"{os.strerror(errno.ENOSPC)}\n"), result.stderr
     assert (game / "shifts" / (SHEET_NAME % 11)).read_bytes() == written.read_bytes()
     result = games.run("sheet", game, "--follow-stdin")
     assert (result.returncode, result.stdout, result.stderr) == (
         STOPPED, "", "hstream-shifts sheet: stopped; no sheet was written\n"), result
     assert not (game / "shifts" / (SHEET_NAME % 12)).exists()
+    # A sheet that has its name where the flush of its directory then fails: the command says that the sheet is
+    # whole and has its name, and fails. The file is the sheet, and nothing takes it back.
+    unflushed = base.slow(types.SimpleNamespace(directory=game / "shifts"), directory_error=errno.EIO)
+    unflushed["HM_CONFIG_ROOT"] = games.environment(None)["HM_CONFIG_ROOT"]
+    result = subprocess.run([str(games.tool), "sheet", str(game)], env=unflushed, text=True, capture_output=True,
+                            stdin=subprocess.DEVNULL, timeout=60, check=False)
+    named = game / "shifts" / (SHEET_NAME % 12)
+    assert (result.returncode, result.stdout) == (FAILED, ""), result
+    assert result.stderr == (
+        f"hstream-shifts sheet: {named} holds the whole sheet and has its name, but a step after that failed: "
+        "Program output is published but directory flush failed: Input/output error. The file is left as it is\n"), (
+            result.stderr)
+    assert named.read_bytes() == written.read_bytes()
     # In a game that has no `shifts` yet, a stopped sheet makes none.
     fresh = sheet_game(games, maker)
     before_stop = base.tree(fresh)
@@ -417,8 +432,15 @@ STATEMENTS = ("  home:22: the shift found from 00:05:20.000 to 00:05:28.400 is n
               "  home:17 on the ice from 00:05:45.750 to 00:05:50.000\n")
 CHANGED = ("sheet %s of the list imported-first, positions in " + ARCHIVE +
            ": 6 rows, 2 as written, 2 moved, 1 given away, 1 added; 1 removed\n" + STATEMENTS + "6 statements\n")
+# What `correct` says is left of each player the changed sheet speaks of, once its statements are saved.
+LEFT = ("home:22: 1 shift, on ice 00:00:00.000, video holds 0: 1 dropped\n"
+        "away:u1: 1 shift, on ice 00:00:00.000, video holds 0: 1 dropped\n"
+        "home:17: 2 shifts, on ice 00:00:30.400\n"
+        "home:07: 2 shifts, on ice 00:00:31.800\n")
 JOINED = "hstream-shifts correct: lines 4 and 6 overlap or touch: the list shows them as one shift of home:17\n"
 TRUSTED = "hstream-shifts correct:" + base.TRUST
+# What a sheet says goes through the tool's writer of a result, which says a stop in its own words.
+STOPPED_BEFORE = "hstream-shifts correct: stopped before what the sheet says was printed to its end\n"
 
 
 def round_trip(games, maker):
@@ -448,7 +470,7 @@ def round_trip(games, maker):
                                     env=games.environment(None), stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                                     timeout=60, check=False)
         assert (result.returncode, result.stderr.decode()) == (
-            FAILED, "hstream-shifts correct: cannot write to the standard output: "
+            FAILED, "hstream-shifts correct: cannot write what the sheet says to the standard output: "
             f"{os.strerror(errno.ENOSPC)}\n"), (more, result)
     # A run's number names a run's list, which this game has none of, whatever list the sheet is of.
     assert correct("--sheet", sheet, "--run", "3") == (
@@ -477,22 +499,15 @@ def round_trip(games, maker):
                                 env=games.environment(None), stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
                                 timeout=60, check=False)
     assert (result.returncode, result.stderr.decode()) == (
-        FAILED, JOINED + "hstream-shifts correct: cannot write to the standard output: "
+        FAILED, JOINED + "hstream-shifts correct: cannot write what the sheet says to the standard output: "
         f"{os.strerror(errno.ENOSPC)}\n"), result
     result = games.run("correct", game, "--sheet", edited, "--follow-stdin")
-    assert (result.returncode, result.stdout, result.stderr) == (
-        STOPPED, "", JOINED + "hstream-shifts correct: stopped; nothing was written\n"), result
+    assert (result.returncode, result.stdout, result.stderr) == (STOPPED, "", JOINED + STOPPED_BEFORE), result
     assert state(game) == held and not corrections.exists()
 
     # With --apply they are appended as one action, and the list shows what the sheet shows.
-    assert correct("--sheet", edited, "--apply") == (
-        DONE,
-        CHANGED % edited +
-        "home:22: 1 shift, on ice 00:00:00.000, video holds 0: 1 dropped\n"
-        "away:u1: 1 shift, on ice 00:00:00.000, video holds 0: 1 dropped\n"
-        "home:17: 2 shifts, on ice 00:00:30.400\n"
-        "home:07: 2 shifts, on ice 00:00:31.800\n",
-        JOINED), correct("--sheet", edited, "--apply")
+    assert correct("--sheet", edited, "--apply") == (DONE, CHANGED % edited + LEFT, JOINED), correct(
+        "--sheet", edited, "--apply")
     document = json.loads(corrections.read_text())
     assert document["revision"] == 1 and len(document["statements"]) == 6, document
     assert {statement["action"] for statement in document["statements"]} == {1}, document
@@ -595,6 +610,13 @@ def sheet_refusals(games, maker):
         result = games.run("correct", *arguments)
         assert result.returncode == USAGE and result.stdout == "", (arguments, result)
         assert result.stderr == f"hstream-shifts correct: {said}\n" + usage, (arguments, result.stderr)
+    # A sheet handed to a game that has none of its list: the list is asked for before the shift lock is taken,
+    # which makes a game's private state, so a game without it is left as it was.
+    bare = games.new("game-bare")
+    result = games.run("correct", bare, "--sheet", sheet)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        MISSING, "", "hstream-shifts correct: the game has no list imported-first\n"), result
+    assert base.tree(bare) == ["notes.txt"], base.tree(bare)
 
     def refused(text, said, status=REFUSED, name="given-back.csv"):
         path = games.root / name
@@ -693,7 +715,7 @@ def printed(games, maker):
     edited = games.root / "printed-edited.csv"
     edited.write_text(changed(sheet.read_text()))
     said = (CHANGED % edited + "nothing is written without --apply\n").encode()
-    stopped = JOINED + "hstream-shifts correct: stopped; nothing was written\n"
+    stopped = JOINED + STOPPED_BEFORE
     words = ("correct", str(game), "--sheet", str(edited))
 
     def start(words, *more, **options):
@@ -731,8 +753,8 @@ def printed(games, maker):
     os.close(read_end)
     process = start(words, stdout=write_end)
     os.close(write_end)
-    assert ended(process) == (FAILED, JOINED + "hstream-shifts correct: cannot write to the standard output: "
-                              f"{os.strerror(errno.EPIPE)}\n")
+    assert ended(process) == (FAILED, JOINED + "hstream-shifts correct: cannot write what the sheet says to the "
+                              f"standard output: {os.strerror(errno.EPIPE)}\n")
     # An input that is open and not followed says nothing to the command, and nothing is asked of it.
     input_read, input_write = os.pipe()
     process = start(words, stdin=input_read, stdout=subprocess.PIPE)
@@ -761,11 +783,17 @@ def printed(games, maker):
     assert ended(process) == (STOPPED, stopped)
     os.close(input_write)
     assert held(read_end).strip(b"x") == b""
-    # A reader that reads late hears all of it: the command waited, and nothing stopped it.
+    # A reader that reads late hears all of it: the command waited, and nothing stopped it. It waits without
+    # the game's shift lock, which it gave back when it had nothing to write: a command that takes that lock
+    # meanwhile, and would end with 75 under --no-wait where it is held, takes it and gives its own answer.
     read_end, write_end = base.full_pipe()
     process = start(words, stdout=write_end)
     os.close(write_end)
     waits(process)
+    other = games.run("correct", game, "--undo", "--no-wait")
+    assert (other.returncode, other.stdout, other.stderr) == (
+        MISSING, "", "hstream-shifts correct: the game's corrections hold no statement that is applied: there is "
+        "nothing to undo\n"), other
     assert held(read_end).lstrip(b"x") == said
     assert ended(process) == (DONE, JOINED)
     assert not (game / "_hockeymon" / "shifts" / "corrections.json").exists()
@@ -789,6 +817,70 @@ def printed(games, maker):
     waits(process)
     assert held(read_end).lstrip(b"x") == (WROTE % out).encode()
     assert ended(process) == (DONE, "")
+
+
+def saved_after_the_name(games, maker):
+    """A sheet whose statements are saved where the flush of the shift directory then fails: the command says
+    what every save says there, goes on as after a save, and fails. The sheet is applied, once."""
+    game = sheet_game(games, maker)
+    corrections = game / "_hockeymon" / "shifts" / "corrections.json"
+    sheet = games.root / "unflushed.csv"
+    assert games.run("sheet", game, "--out", sheet).returncode == DONE
+    edited = games.root / "unflushed-edited.csv"
+    edited.write_text(changed(sheet.read_text()))
+    result = base.unflushed(games, game, "correct", game, "--sheet", edited, "--apply")
+    assert (result.returncode, result.stdout) == (FAILED, CHANGED % edited + LEFT), result
+    assert result.stderr == JOINED + f"hstream-shifts correct: {base.left_unflushed(corrections)}\n", result.stderr
+    document = json.loads(corrections.read_text())
+    assert document["revision"] == 1 and len(document["statements"]) == 6, document
+    assert {statement["action"] for statement in document["statements"]} == {1}, document
+    assert ("_hockeymon/shifts/corrections.json", "file", "saved-state", "shifts") in base.inventory(game)
+    # The statements are in the game: the sheet that gave them is one of the corrections before, and one undo
+    # takes all of it back.
+    result = games.run("correct", game, "--sheet", edited, "--apply")
+    assert (result.returncode, result.stdout) == (REFUSED, ""), result
+    assert result.stderr == TRUSTED + (
+        f"hstream-shifts correct: {edited}: the game's corrections changed since the sheet was written, from "
+        "revision 0 to 1: write the sheet again with `hstream-shifts sheet`\n"), result.stderr
+    result = games.run("correct", game, "--undo")
+    assert result.returncode == DONE and result.stdout.startswith(
+        "took back action 1, 6 statements:\n" + STATEMENTS), result
+    assert all(statement.get("void") is True for statement in json.loads(corrections.read_text())["statements"])
+
+
+def full_corrections(games, maker):
+    """Corrections that cannot hold a sheet's statements. Without --apply the command says what --apply would
+    do, so it refuses what --apply refuses before it writes, in the save's words; neither writes."""
+    game = sheet_game(games, maker)
+    corrections = game / "_hockeymon" / "shifts" / "corrections.json"
+    # A game with corrections: a word said and taken back. A member this build does not know, which a save
+    # keeps, then fills the document to the megabyte it may have, written without a space: the tool reads it,
+    # and as the tool prints it, a member a line, it is too large to save.
+    assert games.run("correct", game, "--player", "home:17", "--drop", "1").returncode == DONE
+    assert games.run("correct", game, "--undo").returncode == DONE
+    document = json.loads(corrections.read_text())
+    document["kept"] = ""
+    document["kept"] = "k" * ((1 << 20) - len(json.dumps(document, separators=(",", ":"))))
+    corrections.write_text(json.dumps(document, separators=(",", ":")))
+    assert corrections.stat().st_size == 1 << 20
+    sheet = games.root / "full.csv"
+    assert games.run("sheet", game, "--out", sheet).returncode == DONE
+    # As it was written the sheet says nothing: nothing would be saved, so nothing is refused, with --apply
+    # and without.
+    for more in ((), ("--apply",)):
+        result = games.run("correct", game, "--sheet", sheet, *more)
+        assert (result.returncode, result.stdout, result.stderr) == (
+            DONE, (AS_WRITTEN % sheet) + NOTHING, TRUSTED), (more, result)
+    edited = games.root / "full-edited.csv"
+    edited.write_text(changed(sheet.read_text()))
+    before = corrections.read_bytes()
+    full = ("hstream-shifts correct: the corrections to save: is larger than a game's corrections (1048576 bytes at "
+            "most)\n")
+    for more in ((), ("--apply",)):
+        result = games.run("correct", game, "--sheet", edited, *more)
+        assert (result.returncode, result.stdout) == (REFUSED, ""), (more, result)
+        assert result.stderr == TRUSTED + JOINED + full, (more, result.stderr)
+    assert corrections.read_bytes() == before
 
 
 def one_row(games, maker):
@@ -1000,7 +1092,9 @@ def known_as(games):
     # A game without a roster has no player to speak of, and gains no roster for the asking.
     assert roster("--known-as", "scoresheet", "home:22=52") == (
         MISSING, "", "hstream-shifts roster: the roster's home side holds no number 22\n")
-    assert not path.exists()
+    # The entry is tried before the shift lock is taken, which makes the game's private state: a game without
+    # it is left as it was.
+    assert not path.exists() and base.tree(game) == ["notes.txt"], base.tree(game)
     assert roster("--set", "home=4,17,22,g31", "--set", "away=9,12", "--own", "home")[0] == DONE
 
     # Said with a side that is typed in the same command, and alone.
@@ -1080,6 +1174,8 @@ def main(tool, maker, baseline, schema):
         printed(games, maker)
         one_row(games, maker)
         sheet_refusals(games, maker)
+        saved_after_the_name(games, maker)
+        full_corrections(games, maker)
         rows(games, maker)
         known_as(games)
 
