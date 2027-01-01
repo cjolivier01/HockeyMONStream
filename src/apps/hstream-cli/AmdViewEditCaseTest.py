@@ -196,7 +196,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 33, "thirty-three cases")
+        expect(len(module.CASES) == 34, "thirty-four cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
@@ -254,6 +254,17 @@ def main():
                            and part.get("limit") == 15
                            and part.get("page") == dict(line=part["page"]["line"], held=HELD, pairs_before_answer=0),
                            "%s by the %s, %s: %s" % (case, role, game, part))
+        # A view framed in passes before a board that asks, on three sets of sinks: the page on each, by both
+        # programs, the archives written and the preview's channel shown behind it. The application says how
+        # many pictures the channel drew, and the launcher says no such count.
+        for role, did, counts in (("launcher", "solves", False), ("one", "reframes", True)):
+            got = found.get(("view_page_outputs", role)) or {}
+            drew = (got.get("preview") or {}).get("drawn")
+            expect(all((got.get(name) or {}).get("did") == did and (got.get(name) or {}).get("frames") == 15
+                       and ((got.get(name) or {}).get("page") or {}).get("pairs_before_answer") == 0
+                       for name in ("discards", "archives", "preview"))
+                   and (got.get("archives") or {}).get("archives") and ((drew or 0) > 0 if counts else drew is None),
+                   "view_page_outputs by the %s: %s" % (role, got))
         got = found.get(("view_own_corners", "launcher")) or {}
         expect(all((got.get(game) or {}).get("did") == "solves" and (got.get(game) or {}).get("page")
                    for game in ("kept", "again")), "view_own_corners by the launcher: %s" % got)
@@ -444,6 +455,13 @@ def main():
                 ("page_unsaved", "view_own_page", both, ("the corners saved",)),
                 ("graph_rebuilt", "view_own_page", (True,), ("the restart's own record of its graph",)),
                 ("kept_at_limit", "view_own_zeros", (True,), ("the pairs against the line's limit",)),
+                # And framed in passes, on three sets of sinks.
+                ("no_page", "view_page_outputs", both, ("the pages announced",)),
+                ("pair_at_page", "view_page_outputs", both, ("a pair came ahead of the page's answer",)),
+                ("archive_missing", "view_page_outputs", both, ("the archives written",)),
+                ("channel_silent", "view_page_outputs", both, ("the channels that said a first picture",)),
+                ("ready_before_page", "view_page_outputs", both,
+                 ("a first picture was shown before the page was answered",)),
         ):
             for application in roles:
                 refused(fault, case, application, *named)

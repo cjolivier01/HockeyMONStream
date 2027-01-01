@@ -228,9 +228,11 @@ class Launch(prompts.Launch):
             return False
         return os.environ.get("HM_NO_SCOREBOARD") != "1" and os.environ.get("HSTREAM_PROGRAM_BATCH") != "1"
 
-    def select(self, said):
+    def select(self, said, under=None):
         """The selector's page, at the first picture: announced, and stood at until its operator answers or the
-        launch is stopped. The record of the selection names the game's stitched output."""
+        launch is stopped, however long that takes. The record of the selection names the game's stitched
+        output. `under` is what a faulty program does once the page is announced; and a faulty program gives
+        its operator a deadline, and ends."""
         self.selected = True
         (self.state / STILL).write_bytes(scoreboard.snapshot(*scoreboard.CANVAS))
         page = scoreboard.Page(Selector(self))
@@ -240,10 +242,17 @@ class Launch(prompts.Launch):
                 sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n"
                                  "  %s/?token=%s\n" % (page.origin, page.token))
                 sys.stderr.flush()
+            if under:
+                under()
+            opened = time.monotonic()
             while page.answer is None:
                 # The launch's stop is looked for while the page stands.
                 self.wait()
                 time.sleep(0.005)
+                if self.fault == "page_deadline" and time.monotonic() - opened > 0.2:
+                    said("hstream-cli: DEADLINE_EXCEEDED: Scoreboard selection timed out")
+                    self.give_back()
+                    os._exit(1)
         except base.Stopped:
             # A selection that a stop ends saves nothing; a faulty program saves corners all the same.
             if self.fault == "stop_saves_corners":
@@ -618,9 +627,19 @@ class Launch(prompts.Launch):
             if self.fault == "ready_before_page" and self.shown_first():
                 said(READY + "%s status=ready generation=1 message=First GPU frame presented "
                      "resolution=1280x720" % self.shown_first())
-            self.select(said)
+
+            def pair_under_the_page():
+                # A faulty program says its first pair while the page stands.
+                pair(0)
+                early[0] = 1
+
+            self.select(said, pair_under_the_page if self.fault == "pair_under_page" else None)
 
         def say(text):
+            if text.startswith(RESTARTED) and self.fault == "graph_kept_said":
+                # A faulty application says the record of a graph it calibrated in and kept, where its
+                # calibration was made in passes.
+                said("HSTREAM_TIMING scope=calibration step=restart ms=0.0 detail=kept")
             if text.startswith(RESTARTED) and self.fault == "page_before_restart":
                 first_picture()
             if text.startswith("HSTREAM_CALIBRATION stage=input status=started"):

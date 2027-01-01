@@ -5740,10 +5740,11 @@ cc_test(
 # stitched monitor and in a managed run; another width by the line with outputs and in a managed run (with a
 # preview, into archives alone, in the launch's own graph, and there with the telemetry on); the stop and
 # the failing tool with outputs; and a view under its review with outputs. A managed case runs its line
-# through the finalizer, which the two rules name (`--finalizer=PATH`). Since unit 30n also a view framed in
-# the launch's own graph before a board that is drawn: with no four real corners in the game's file the
-# selector's page, left open and answered, in the graph the application keeps and in the one it makes again;
-# with four, each program's own answer. A case can be named alone.
+# through the finalizer, which the two rules name (`--finalizer=PATH`). Since unit 30n also a view framed
+# again before a board that is drawn. In the launch's own graph: with no four real corners in the game's
+# file the selector's page, left open and answered, in the graph the application keeps and in the one it
+# makes again; with four, each program's own answer. In passes: the page into the sink that discards, into
+# the role's archives alone and under a preview. A case can be named alone.
 HSTREAM_AMD_VIEW_EDIT_SRCS = [
     "AmdViewEditCases.py",
     "AmdPromptCases.py",

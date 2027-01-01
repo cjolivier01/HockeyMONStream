@@ -30,7 +30,9 @@ START = "60"
 LAUNCHES = dict(turned_stitched=2, whole_stop=2)
 PENDING = dict(restart=[True, True], turned_stitched=[True, False], whole_stop=[True, False])
 MANAGED = dict(whole_play=[True], whole_archive=[True], whole_stop=[True, True], view_board=[True],
-               whole_off=[True], whole_off_archive=[True], view_corners=[True], view_auto=[True])
+               whole_off=[True], whole_off_archive=[True], view_corners=[True], view_auto=[True], whole_begin=[True])
+# How long the application's page stands open in `whole_begin` here: the cases' own is a minute and a half.
+STANDS = 0.6
 # What a pending launch's four variables say, where that is not a calibration from its input with the
 # baseline's two numbers: a saved view edit is pending from the stage that frames, with the saved
 # calibration's own numbers.
@@ -218,7 +220,7 @@ def main():
             context = module.prompts.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
                                              str(snapshot), patience=60,
                                              finalizer=finalizer(programs, "finalizer-%d" % count[0], unpublished))
-            context.windows = module.ANSWERS[context.role]
+            context.windows, context.stands = module.ANSWERS[context.role], STANDS
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
 
@@ -352,7 +354,7 @@ def main():
                 # Restart Stage forces in Stitching Calibration mode alone.
                 expect(all("--stitching-calibration-only" in args for args, _ in lines[at:] if
                            "--force-reconfigure" in args), "%s: a forced line is the panorama's" % case)
-        expect(len(module.CASES) == 17, "seventeen cases")
+        expect(len(module.CASES) == 18, "eighteen cases")
         # What a case found is each program's own where the table says so: both play the line at eight bits
         # by the box, the application at eight bits and the launcher at ten.
         for role, said in (("launcher", 0), ("one", 1)):
@@ -405,6 +407,15 @@ def main():
                        and bool(published.get("archives")) == archives
                        and bool(published.get("timeline")) == (archives and module.ANSWERS[role]["timeline"]),
                        "%s in the %s's role: %s" % (case, role, got))
+            # The whole line from the recording's beginning: the line starts at nought, and the application's
+            # page stood open for as long as its operator left it.
+            got = found.get(("whole_begin", role)) or {}
+            published = got.get("published") or {}
+            expect(got.get("prompts") == ["leveling", "crop"] and got.get("page") and got.get("start") == 0
+                   and got.get("stood", -1) >= (STANDS if role == "one" else 0)
+                   and (published.get("database") or {}).get("name") == "game_telemetry-1.db"
+                   and not published.get("archives"),
+                   "whole_begin in the %s's role: %s" % (role, got))
             got = found.get(("whole_stop", role)) or {}
             stopped = dict(module.PAGE_STOP)
             expect(got.get("stopped") == stopped and got.get("frames", 0) >= 30
@@ -569,6 +580,14 @@ def main():
                 ("launcher_keeps_timeline", "whole_off_archive", False, ("a timeline by a program that keeps none",)),
                 ("binding_unsaid", "whole_off", True, ("the records under the binding",)),
                 ("first_pair_elsewhere", "whole_off_archive", True, ("the first pair",)),
+                # THE WHOLE LINE FROM THE RECORDING'S BEGINNING, its page left open: no pair while the page
+                # stands, no deadline of the program's ends it there, the line starts at the beginning, and the
+                # calibration is made in passes.
+                ("pair_under_page", "whole_begin", True, ("a pair came while the page stood open",)),
+                ("page_deadline", "whole_begin", True, ("the launch ended while its page stood open",)),
+                ("first_pair_elsewhere", "whole_begin", True, ("the first pair",)),
+                ("graph_kept_said", "whole_begin", True, ("the calibration was made in the graph the line asks for",)),
+                ("page_unsaved", "whole_begin", False, ("the corners saved",)),
                 # A STOP AT THE OPEN PAGE of a managed run: the role's status, nothing published, no corners
                 # saved, and what the run leaves as the table says.
                 # A finalizer that forgets it was interrupted: the program's run ended well behind the stop, so

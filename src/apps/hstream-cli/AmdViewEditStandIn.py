@@ -126,10 +126,11 @@ class Launch(prompted.Launch):
             board["perspective_polygon"] = None
 
     def board_asks(self, said, pair):
-        """The playback's first picture of a launch that draws its board, whose first pair's record is `pair`:
-        where the game's file holds no corners and somebody is there to ask, the selector's page, stood at
-        until it is answered, and the record of the selection. A faulty program asks nobody, or says that
-        pair while the page stands. Returns whether the pair was said here."""
+        """The playback's first picture of a launch that draws its board, ahead of its channel's first picture
+        and of its first pair, whose record is `pair` where the launch shows no channel: where the game's file
+        holds no corners and somebody is there to ask, the selector's page, stood at until it is answered, and
+        the record of the selection. A faulty program asks nobody, or says that pair while the page stands.
+        Returns whether the pair was said here."""
         saved = self.saved()
         attended = os.environ.get("HM_NO_SCOREBOARD") != "1" and os.environ.get("HSTREAM_PROGRAM_BATCH") != "1"
         if self.handed or self.corners(saved) or not attended or self.fault == "no_page":
@@ -141,7 +142,7 @@ class Launch(prompted.Launch):
             sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n"
                              "  %s/?token=%s\n" % (page.origin, page.token))
             sys.stderr.flush()
-            early = self.fault == "pair_at_page"
+            early = self.fault == "pair_at_page" and pair is not None
             if early:
                 said(pair)
             while page.answer is None:
@@ -164,6 +165,12 @@ class Launch(prompted.Launch):
         said, asked = base.say, [False]
 
         def say_with_the_page(text):
+            # The page stands ahead of the channel's first picture, where the launch shows one, and of the
+            # first pair. A faulty program shows its channel's picture first.
+            shown = text.startswith("HSTREAM_PREVIEW channel=") and " status=ready " in text
+            if shown and not asked[0] and self.fault != "ready_before_page":
+                asked[0] = True
+                self.board_asks(said, None)
             if text.startswith("HSTREAM_AMD_FRAME ") and not asked[0]:
                 asked[0] = True
                 if self.board_asks(said, text):

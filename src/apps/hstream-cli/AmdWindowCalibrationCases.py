@@ -82,7 +82,9 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     leaves of the game's rink mask, stitched still and scoreboard corners is each program's
                     own: the launcher leaves the three, the application drops them
     whole_play      THE WINDOW'S FIRST PLAY OF A NEW GAME, WHOLE, as the baseline's window writes it with no
-                    export: the embedded windows, Render on, the DriveGPT database on, both dialogs on, the
+                    export, but for where it starts: the cases' own start, a minute in, where the baseline's
+                    Playback start is the recording's beginning (`whole_begin` starts there). The embedded
+                    windows, Render on, the DriveGPT database on, both dialogs on, the
                     baseline's board. One launch: a managed run for the telemetry alone, under the finalizer;
                     the leveling and the crop asked and answered; the calibration complete under the window's
                     owner; the page behind the restart, answered; the pairs under the Program channel; the
@@ -136,6 +138,10 @@ calibration has, and a case is no desktop: it asks the program under test's own 
     view_auto       the same on the state the desktop's own Save leaves under Auto crop: a request staged with
                     Auto crop switched on (the plan `auto_width`) on a base whose file holds four real corners,
                     which that Save keeps beside the request. Nothing is written into the staged game
+    whole_begin     `whole_play` from the recording's beginning, which is where the baseline's window starts a
+                    game, with the application's page left open for a minute and a half before it is answered:
+                    the calibration is made in passes there too, no pair comes while the page stands, and the
+                    run then plays and publishes the database alone
 
 A launch has no limit of time, as the window's has none: a case stops it with the window's own `q` once its
 pairs have come. The window's variable of its own process names the launch's parent, as either program
@@ -191,6 +197,7 @@ from pathlib import Path
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -229,7 +236,12 @@ def launches():
 
 CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", "sensors", "board_moved", "new_named",
          "turned_stitched", "whole_play", "whole_archive", "whole_stop", "view_board", "whole_off",
-         "whole_off_archive", "view_corners", "view_auto"]
+         "whole_off_archive", "view_corners", "view_auto", "whole_begin"]
+# How long the application's page stands before its operator answers it in `whole_begin`, in seconds: a minute
+# and a half, as the scoreboard's cases hold a page behind a calibration (AmdScoreboardCases.py, PACE): past the
+# sixty seconds the application's watch gives a timed run that says no progress, and past the thirty seconds a
+# launch gives an operation of its own. A stand-in's test gives its own.
+PAGE_STANDS = 90.0
 # The variable that names the directory of the saved requests the desktop staged, each as PLAN/_hockeymon
 # (AmdViewEditCases.py has the account), and the plan `view_board` plays: the width limit brought down.
 STAGED, STAGED_PLAN = "HSTREAM_AMD_TEST_STAGED", "width"
@@ -612,18 +624,25 @@ def inside_the_canvas(case):
     return [[left, top], [right, top], [right, bottom], [left, bottom]]
 
 
-def answers_page(line, chosen, seen=None):
+def answers_page(line, chosen, seen=None, stands=0):
     """The page's operator: looks at the page's draft, and saves the corners `chosen`, or, where `chosen` is a
     function, the corners it gives of the case when the page is announced. Where `seen` is given, what the
     game's file holds for the board's corners when the page is announced is kept there first, and the corners
-    the operator saves."""
-    def act(_process, found):
+    the operator saves. With `stands`, the operator leaves the page open for that many seconds before the
+    answer, watching the launch: a launch that ends meanwhile is seen when it ends."""
+    def act(process, found):
         points = chosen(line.case) if callable(chosen) else chosen
         if seen is not None:
             seen["corners"] = harness.scoreboard_corners(line.case.config)
             seen["chosen"] = points
         code, body = ask(found, "/initial")
         assert code == 200, (line.name, "the page's draft", code, body[:200])
+        if stands:
+            try:
+                status = process.wait(timeout=stands)
+            except subprocess.TimeoutExpired:
+                status = None
+            assert status is None, (line.name, "the launch ended while its page stood open", status)
         code, body = ask(found, "/save", points=points)
         assert code == 200, (line.name, "the page's answer", code, body[:200], points)
         return None
@@ -1114,11 +1133,12 @@ def whole(line, archives, what, render=True):
     return owner, play
 
 
-def whole_played(line, owner, play, what):
+def whole_played(line, owner, play, what, stands=0):
     """That line launched, to its end: the calibration under its prompts and the window's owner, the page
     behind the restart, the pairs under the preview, what the run published, and the records under the
-    binding."""
-    found = calibrated_under(line, play, owner, BOTH, what, page=answers_page(line, CORNERS), managed=True)
+    binding. With `stands` the page is left open for that many seconds before it is answered."""
+    found = calibrated_under(line, play, owner, BOTH, what, page=answers_page(line, CORNERS, stands=stands),
+                             managed=True)
     found.update(page=page_answered(line, CORNERS, what))
     found.update(binding=bound(line, what))
     return dict(found, published=published(line, play, found["frames"], what))
@@ -1161,6 +1181,38 @@ def whole_off_archive(line):
     what = "the window's first Play of a new game with the Program archive and Render off, whole"
     owner, play = whole(line, ["ENCODE_FILE"], what, render=False)
     return whole_played(line, owner, play, what)
+
+
+def whole_begin(line):
+    """`whole_play` FROM THE RECORDING'S BEGINNING, with its page answered at a person's pace. The baseline's
+    window starts a game at its Playback start, which the baseline has at nought (`--start-time=00:00:00`);
+    the other cases of the whole line start at the cases' own start, a minute in. From the beginning too the
+    calibration is made in passes of its own, since the baseline's rink mask is of a selected time: the
+    application says no record of a graph it kept or made again. The application's page then stands open for a
+    minute and a half before its operator answers (the context's `stands`): no pair comes while it stands, the
+    managed run under the finalizer and the preview's windows wait it out, and the run then plays to the
+    window's stop and publishes the play tracker's database alone. The launcher's page is answered as it
+    opens."""
+    context = line.context
+    line.start = 0
+    what = "the window's first Play of a new game from the recording's beginning, whole, its page left open"
+    owner, play = whole(line, [], what)
+    assert "--start-time=00:00:00" in window.words(play, line.settings()), (
+        line.name, "the window's start of a new game", window.words(play, line.settings()))
+    stands = context.stands if context.application else 0
+    found = whole_played(line, owner, play, what, stands=stands)
+    text = calibration.text_of(line.run)
+    kept = re.findall(r"^HSTREAM_TIMING scope=calibration step=restart ms=\S+ detail=(\S+)", text, re.M)
+    assert not kept, (line.name, what, "the calibration was made in the graph the line asks for", kept)
+    # How long the page stood, by the times its line and its answer's record were read at, and the pairs that
+    # came meanwhile.
+    announced = next(when for when, entry in line.log if PAGE(entry))
+    committed = next(when for when, entry in line.log if entry.startswith(COMMITTED))
+    stood = committed - announced
+    assert stood >= stands, (line.name, what, "how long the page stood open", stood, stands)
+    early = [when for when, entry in line.log if entry.startswith("HSTREAM_AMD_FRAME ") and when < committed]
+    assert not early, (line.name, what, "a pair came while the page stood open", len(early), early[:3])
+    return dict(found, stood=round(stood, 1), start=0)
 
 
 def whole_stop(line):
@@ -1389,7 +1441,7 @@ def main():
         context = prompts.Context(cli, application, source, os.environ["HSTREAM_AMD_TEST_START_SECONDS"], scratch,
                                   snapshot, launcher=str(Path(launcher).resolve()) if launcher else None,
                                   finalizer=str(Path(finalizer).resolve()) if finalizer else None)
-        context.windows = ANSWERS[context.role]
+        context.windows, context.stands = ANSWERS[context.role], PAGE_STANDS
         for name in names:
             try:
                 play_case(context, name)

@@ -70,7 +70,9 @@ selector's page behind the framing, by either program: the case leaves the page 
 gives any wait of its own, and no pair comes ahead of its answer. A game whose file holds four real corners
 is each program's own: the launcher calibrates again in passes, which retires them, and asks at one page;
 the application's cropper would be handed them at the launch and keep them, so the application refuses the
-launch before it takes the game (ANSWERS, own_corners).
+launch before it takes the game (ANSWERS, own_corners). And `view_width`'s line without the switch, whose
+view is framed in passes, comes to the page on each set of sinks a launch with no manifest has
+(`view_page_outputs`: into the sink that discards, into the role's archives alone, and under a preview).
 
 The games the width's cases begin from are copies of staged states where the staged directory holds them
 (`base`, the base; `base_filters`, a game the launcher calibrated by its test line with the filters), and
@@ -123,7 +125,9 @@ CASES = ["view_saved", "class_in_process", "class_tools", "class_crop", "class_l
          # And into archives alone, the desktop's Play with an export on and no preview.
          "view_width_managed_archives",
          # A view framed in the graph the launch asks for, before a board that is drawn.
-         "view_own_page", "view_own_zeros", "view_own_corners"]
+         "view_own_page", "view_own_zeros", "view_own_corners",
+         # And a view framed in passes before such a board, on three sets of sinks.
+         "view_page_outputs"]
 
 # The selector's page of a launch that draws its board: the line that announces it, the record of a selection,
 # the record of a playback that started again behind its calibration, the corners the page's operator
@@ -1135,6 +1139,56 @@ def own_boards(case, what, corners):
     finally:
         calibration.keep_game(other)
     return dict(frames=kept["frames"] + again["frames"], kept=kept, again=again)
+
+
+def page_in_passes(case, what, sinks):
+    """Another canvas width by the line with THE BOARD DRAWN, on the base, whose rink mask is of a selected
+    time: the view is framed in a pass of its own by the application and the alignment made again in passes by
+    the launcher, and the graph that plays, which is handed no corners, asks at one page (`asked_once`). With
+    `sinks`, those stand on the line in the place of the sink that discards: the graph that plays writes and
+    shows, behind the page's answer. Returns what was found."""
+    case.based()
+    assert harness.scoreboard_corners(case.config) is None, (
+        case.name, what, "the corners a calibration leaves", harness.scoreboard_corners(case.config))
+    line, env = drawn(case.base_line(width=1536)), None
+    if sinks:
+        line, env = with_outputs(case, line, sinks)
+    operator = PageOperator(case)
+    found = launch_at(case, what, line, "width", 1536, env=env, steps=operator.steps())
+    run, text = case.last_run, text_of(case.last_run)
+    told = dict(did=found["did"], frames=found["frames"], canvas=found["canvas"], seconds=found["seconds"],
+                page=asked_once(case, what, operator, run))
+    # Passes are no graph the application kept or made again: it says no such record.
+    said = re.findall(r"^HSTREAM_TIMING scope=calibration step=restart ms=\S+ detail=(\S+)$", text, re.M)
+    assert not said, (case.name, what, "the view was framed in the graph the line asks for", said)
+    if sinks:
+        names, drew = under(case, run, what, found["frames"], sinks)
+        told.update(archives=names, drawn=drew)
+        # Under a preview the channel's first picture is shown behind the page's answer.
+        ready = [index for index, entry in enumerate(run.log)
+                 if entry.startswith("HSTREAM_PREVIEW channel=") and " status=ready " in entry]
+        committed = next(index for index, entry in enumerate(run.log) if entry.startswith(COMMITTED))
+        assert all(index > committed for index in ready), (
+            case.name, what, "a first picture was shown before the page was answered", ready, committed)
+    return told
+
+
+def view_page_outputs(case):
+    """The selector's page behind a view framed again IN PASSES, on three sets of sinks, each a launch with no
+    manifest on a game of its own: into the sink that discards, into the role's archives alone, and under a
+    preview alone. The base's line with another canvas width and the board drawn, on the base, whose rink mask
+    is of a selected time. The page is left open and answered, no pair comes ahead of its answer, an archive
+    then holds a picture for each pair the run said, and the preview's channel says its first picture once."""
+    what = "a view framed in passes before a board that asks"
+    found = dict(discards=page_in_passes(case, what + ", into the sink that discards", None))
+    for name, sinks in (("archives", case.context.answers["archives"]), ("preview", "RENDER")):
+        other = Case(case.context, case.name + "_" + name)
+        try:
+            found[name] = page_in_passes(other, what + ", " + (
+                "into archives alone" if name == "archives" else "under a preview"), sinks)
+        finally:
+            calibration.keep_game(other)
+    return dict(found, frames=sum(found[name]["frames"] for name in ("discards", "archives", "preview")))
 
 
 def view_own_page(case):
