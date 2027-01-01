@@ -1545,6 +1545,13 @@ away:
   typed last.
 - `--show` prints the roster after a change; `roster GAME` alone prints it.
 
+What `roster GAME` alone prints is its result, as what `list` prints is: it
+ends with status 0 only when all of it is written, says what the system said
+and ends with status 1 where a write fails, and is stopped where it prints. A
+command that changes the roster says its lines, the roster `--show` asks for
+among them, for whoever reads them and goes on where nobody does: its result
+is the document.
+
 What the roster says already is not written again, and the revision stays. A
 side that is typed for the first time is written, also where it is typed
 without players: the document gains the side and its next revision, and
@@ -1609,7 +1616,7 @@ as it is.
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the roster is saved, or shown, or says that already |
-| 1 | it failed: a file could not be read or written, a roster is not JSON, or a step failed after the save, where the line says that the roster is saved: its directory could not be flushed, or the inventory could not be refreshed |
+| 1 | it failed: a file could not be read or written, a roster is not JSON, the roster that was asked for could not be written to the standard output, or a step failed after the save, where the line says that the roster is saved: its directory could not be flushed, or the inventory could not be refreshed |
 | 64 | the command line is not one the tool takes: a side that is not written as one among it |
 | 65 | refused by name: a roster of another schema or one that breaks a rule, a copy from a roster that says no own side, a copy into a game that says none |
 | 69 | not there: the game directory, the game's roster where it is to be shown, the other game or its roster |
