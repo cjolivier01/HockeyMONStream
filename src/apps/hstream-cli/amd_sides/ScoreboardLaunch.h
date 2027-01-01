@@ -26,31 +26,82 @@
 // discards, under a preview, beside an archive and into archives alone: where the calibration is
 // made in passes of their own the page is the playing graph's, and where the line's own graph calibrates
 // the application makes that graph again and the page is the cropper's of the graph that replaces it, or,
-// from the recording's beginning and not paced, keeps it, and that graph's own cropper asks. Three
-// pages stay refused by name, because no launch has played any of them: where the launch writes an archive
-// or shows a preview, the page behind a turn of the saved output (unit 30c); the page behind a calibration
-// in a managed run, but under a preview behind a calibration made in passes, which the window's first Play
-// of a new game is and unit 30n's launches of the window's line play: the desktop's Play into archives
-// alone is a managed run too, and no case of the scoreboard's plays a launch under a manifest (two launch
-// one, and are refused before the claim); and,
-// where the launch writes an archive or shows a preview, the
-// page of a graph the application keeps (unit 30m), which is played into the sink that discards alone. A kept
+// from the recording's beginning and not paced, keeps it, and that graph's own cropper asks. Behind a turn
+// of the saved output (unit 30c) the page is played on the same sets of sinks: the turned output's rink mask
+// is made first, in passes or in the line's own graph, and the page is the playing graph's. Two pages stay
+// refused by name, because no launch has played either: the page behind a calibration in a managed run, but
+// under a preview behind a calibration made in passes, which the window's first Play of a new game is and
+// unit 30n's launches of the window's line play, and which a turn's mask of a selected time is too: the
+// desktop's Play with an export on behind a Rotation control that was moved, which the scoreboard's case
+// turn_page_managed plays through the finalizer. The desktop's Play into archives alone is a managed run
+// too and stays refused, as does a managed run that calibrates in the graph it asks for; and, where the
+// launch writes an archive or shows a preview, the page of a
+// graph the application keeps (unit 30m), which is played into the sink that discards alone. A kept
 // graph's outputs are that graph's own since unit 30m, and until then unit 30b's question of such a graph
 // refused these launches ahead of this one. The layout's variable on a kept graph under an output is refused
 // by name with it (LayoutFrameNotKept). One launch that asks nobody is refused too: an exported job whose
 // board is drawn and would have no corners behind a calibration, run detached or with prompts disabled
 // (unit 31j plays both of a game that plays, and no job behind a calibration).
 //
-// One state the start-up does not read as the application does: a game under a saved owner whose settings
-// name a stitched output and corners and whose six mapping files are gone, launched with a rink mask of the
-// first frame. The start-up sees a solve, which retires the corners, and reads the launch as one that asks
-// at its first picture. The application's configurator retires nothing in the document it has loaded there:
-// it cleans for no forcing word and no pending owner, the launch does not turn, and its canvas check asks
-// for the maps again only where a mapping file is left. So the cropper of the line's own graph, and of the
-// graph made again, is handed the game's corners, asks nobody and draws the board at corners of the output
-// the launch leaves, until the solve's publication writes the null. By reading, and a row holds the
-// start-up's side of it; no launch has played it. Behind passes the layers are read again and the page
-// comes.
+// A new alignment that is made in the graph the launch asks for (a rink mask of the first frame), over four
+// real corners of the launch's settings, the game's own or a lower layer's, is refused by name unless the
+// application's configurator takes the saved output out of its document first. The start-up sees a solve,
+// which retires the game's corners when it publishes, and would read the launch as one that asks at its
+// first picture. The configurator hands the cropper of that graph the corners of the document it has
+// loaded, and the graph made again is built from the same document: what decides is what the configurator
+// has taken out of it by then (CalibrationLaunch.h, SeenCalibration::retires_the_saved_output_first):
+//   - the clean of a forced line, made unless the line names an owner under which the calibration is
+//     pending with its files marked as removed already;
+//   - the cleanup of a calibration that is pending under its owner with its files not yet removed;
+//   - its canvas check, which asks for a new generation where a file of the alignment is missing and one
+//     of the six mapping files is left.
+// Those three are opened, and a launch of each has shown its one page, of a game under a saved owner with
+// four real corners and a rink mask of the first frame: the cropper of the graph made again asked. A new
+// alignment that is made in passes (a rink mask of a selected time) is opened as it was, whatever the
+// game's files: the graph that plays is configured behind the solve, and a launch of a game without its
+// six mapping files has shown its page too. A forced line is the one a desktop makes of a game whose
+// corners were chosen, to calibrate it again: it asks at its page again.
+// Every other new alignment in the launch's own graph over four real corners is refused. One is shown: a
+// game under a saved owner with none of its six mapping files left, where the configurator cleans for no
+// forcing word and no pending owner, the launch does not turn and its canvas check asks nothing. The
+// cropper of the line's own graph, and of the graph made again, asked nobody and drew the board at corners
+// of the output the launch replaced; with corners outside the new output the launch ended at its first
+// picture with its alignment committed. The others are refused because no launch has played them, whatever
+// the configurator's code would make of each: a game without saved cameras; a line whose reference is
+// another time than the calibration's; a calibration pending from a stage with its files marked as
+// removed, or under no owner; a saved status that is neither pending nor complete; saved maps of another
+// canvas width; and a forced line that names the owner of a calibration pending with its files marked as
+// removed. The AMD launcher removes what depends on the alignment first, solves and asks, which its
+// launch of the game without its mapping files has shown. The scoreboard's case alignment_over_corners
+// (AmdScoreboardCases.py) plays the four that are opened and holds the refused one, by either program.
+// The configurator's statements this goes by are listed below (kSavedOutputRetiredFirstStatements) and
+// held to its source; the library's canvas check, which asks for a new generation only while a mapping
+// file is left, is held by no test, as for SolveCannotReplaceTheSavedOutput.
+//
+// The board's own drawing and reading are not the only readers of those corners: the configurator writes
+// them into the cropper's section whatever the board's use. Two more take them from there, and each is
+// refused by name under the same rule of what the configurator takes out first, in the words the same two
+// have behind a view framed again in the launch's own graph but for what is made:
+//   - the cropper's picture for the layout's editor, on Program's line, where the scoreboard layout's
+//     variable is a request (the desktop sets it for every launch) and the board is neither drawn nor read:
+//     a pause of the process would keep the picture inside the old corners, on the new output ("the picture
+//     a paused run keeps for the scoreboard's layout behind a new alignment made in the launch's own graph:
+//     ..."). A launch of the one application has shown that picture behind a view framed again in a graph
+//     the application keeps; the hand-over is the same statement of the configurator.
+//   - the stitcher's untoned region, on either line, where a reading layout is in use, the board is read in
+//     the panorama and the stitch is in high bit depth: the configurator gives the stitcher the same
+//     corners, to leave untoned for the reader (Configurator::configure_source_bit_depth), and the stitcher
+//     keeps that region for the rotation the corners were given under, not for the output they were chosen
+//     on ("leaving the corners of the output a launch replaces untoned on the output it makes: ..."). By
+//     reading: no launch has shown the region. On Program's line a launch with a reading layout reads its
+//     board, and the sentence of a board in use is said first; the panorama's line, which has no cropper and
+//     whose stitcher is given the corners all the same, comes to this one. An eight-bit stitch tones in the
+//     cropper, behind the reader, and goes on; a depth the start-up cannot read before the claim is asked as
+//     ten bits is. The layout's variable alone gives the stitcher nothing at the launch
+//     (Configurator::stitcher_leaves_scoreboard_untoned is a reading layout in use and the flag the
+//     variable also sets).
+// Four real corners are read there by the corners' place alone, whatever else of the board resolves; with
+// the board's own camera there are none.
 //
 // Not asked: what the cropper refuses where it builds a board drawn at saved corners, at its first picture
 // (PlayCropperPriv::RenderScoreboard). The two sizes, scaled, are the launcher's resolver's too, and the
@@ -118,7 +169,8 @@ struct ScoreboardUse {
   bool unselected = false;
   // The launch resolves four points that are not all nought, the game's or a layer's: the configurator hands
   // them to the cropper of every graph it configures from the launch's document as it stands at the launch
-  // (unit 30n asks it of a view framed again in the launch's own graph, whose cropper keeps them).
+  // (unit 30n asks it of a view framed again in the launch's own graph, whose cropper keeps them, and unit
+  // 30d of a new alignment made there ahead of which the configurator takes nothing out of that document).
   bool handed = false;
 };
 
@@ -180,6 +232,51 @@ inline constexpr const char* kCameraSettingsStatements[] = {
     "return absl::InvalidArgumentError(\"Effective baseline is missing rink.scoreboard.camera.enabled\");",
     "(*camera)[\"preview_max_dimension\"].as<int>();",
     "if ((*camera)[\"enabled\"].as<bool>()) {",
+};
+
+// The configurator's statements that the refusal of a new alignment over corners the cropper is handed goes
+// by, as they stand in configurator.cpp: where it takes the saved output out of its document before it
+// hands the cropper the document's corners (the owner a forced line reserves, the mark that says the files
+// are removed already, the clean of a pending owner and of a forced line, the keys either takes out; the
+// canvas check, which stands behind them, and what it asks the library), and the hand-over itself.
+// SeenCalibration::retires_the_saved_output_first (CalibrationLaunch.h) says the same of a launch before the
+// claim. amd_scoreboard_launch_test holds each to standing once, so that a change of a listed statement,
+// here or there, is seen; a statement added beside one is not.
+inline constexpr const char* kSavedOutputRetiredFirstStatements[] = {
+    "if (force && !clean_requested && may_calibrate && clean_expected_invalidation_id.empty() && "
+    "!previous_owner.empty()) {",
+    "resume_pending_invalidation ? loaded_invalidation_id : clean_expected_invalidation_id;",
+    "stitching_artifacts_precleaned = current_artifacts_invalidated;",
+    "const bool auto_clean_pending_invalidation = may_calibrate && loaded_status == \"pending\" &&",
+    "!effective_invalidation_id.empty() && !stitching_artifacts_precleaned && !reframe_requested;",
+    "clean_requested || auto_clean_pending_invalidation || (force && !stitching_artifacts_precleaned);",
+    "if (has_cleanup_owner && should_clean_stitching) {",
+    "remove_control_point_dependent_stitching_cache_keys(config_);",
+    "remove_cleanable_stitching_cache_keys(config_);",
+    "if (may_calibrate && !reframe_requested) {",
+    "HM_RETURN_IF_ERROR(invalidate_canvas_dependent_cache_if_needed(game_dir));",
+    "regeneration_check, stitching::lock_canvas_regeneration_check(game_dir.string(), max_output_width));",
+    "if (!regeneration_check.requires_regeneration) {",
+    "HM_RETURN_IF_ERROR(apply_scoreboard_perspective(pipeline));",
+};
+
+// The configurator's statements that the refusal of a new alignment over corners the stitcher is given goes
+// by, as they stand in configurator.cpp: a reading layout in use, the flag of a high-bit stitch that reads
+// its board in the panorama, and the corners of the cropper's section given to the stitcher.
+inline constexpr const char* kStitcherGivenCornersStatements[] = {
+    "scoreboard_readings_enabled_ = !readings->profile.empty();",
+    "if (high_bit_depth && (scoreboard_readings_enabled_ || scoreboard::PausedLayoutFrame::Requested())) {",
+    "stitcher_leaves_scoreboard_untoned_ = !(camera && camera->IsMap() && "
+    "(*camera)[\"enabled\"].as<bool>(false));",
+    "if (stitcher_leaves_scoreboard_untoned())",
+    "ungraded_corners = launch_scoreboard_corners(cropper);",
+    "stitcher[\"private-properties\"][ungraded_key] = ungraded_corners;",
+};
+
+// And the one of configurator.h that makes it a reading layout in use: the layout's variable sets the flag
+// and gives the stitcher nothing at the launch.
+inline constexpr const char* kStitcherLeavesUntonedStatements[] = {
+    "return scoreboard_readings_enabled_ && stitcher_leaves_scoreboard_untoned_;",
 };
 
 // The same launch without the corners it has, as a new alignment or a turn of the stitched output leaves
@@ -303,8 +400,8 @@ struct ScoreboardLine {
   // launch is asked as one without them.
   bool retires_corners = false;
   // The launch is a managed run's: its environment names a manifest. Under a manifest the selector's page
-  // behind a calibration is played under a preview, behind a calibration made in passes (unit 30n), and on
-  // no other launch.
+  // behind a calibration is played under a preview, behind a calibration made in passes (unit 30n), a turn
+  // of the saved output whose rink mask is of a selected time among them, and on no other launch.
   bool managed = false;
   // The line has the render sink: a preview, with a channel shown or none.
   bool preview = false;
@@ -312,9 +409,6 @@ struct ScoreboardLine {
   // alignment, or a view framed again, in passes ahead of the mask's), and not in the graph the line asks
   // for.
   bool in_passes = false;
-  // The start-up sees the launch turn the saved output (unit 30c), and the launch writes an archive or shows
-  // a preview.
-  bool turns_under_outputs = false;
   // The start-up sees the launch turn the saved output (unit 30c), whatever else it does: Program's line,
   // which makes the mask again for the turned output, and the panorama's, which makes none.
   bool turns = false;
@@ -337,6 +431,15 @@ struct ScoreboardLine {
   // The line holds the job's flag (`--encode-job`, JobLaunch.h). No launch with the flag has played a first
   // picture without corners behind a calibration, whoever is or is not there to ask.
   bool job = false;
+  // The start-up sees the launch make its alignment in the graph it asks for, and in no pass of its own
+  // (CalibrationLaunch.h, SeenCalibration::solves and in_its_own_graph): the cropper of that graph is
+  // handed, at the launch, the corners the configurator's document holds then.
+  bool solves_in_its_own_graph = false;
+  // The configurator takes the saved output out of its document ahead of that alignment, the corners with
+  // it (SeenCalibration::retires_the_saved_output_first): the cropper is handed none, and asks.
+  bool retires_the_saved_output_first = false;
+  // Why the launch calibrates, in the start-up's few words (SeenCalibration::why): said in that refusal.
+  std::string why;
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
@@ -347,28 +450,34 @@ struct ScoreboardLine {
 // launch's own layer names on a launch
 // that makes its alignment or turns the saved output ("drawing a scoreboard at corners of the output a new
 // alignment leaves: ...", "... a turn leaves: ..."), which nothing holds to the output the launch makes
-// (CornersTheLaunchNames); a launch that would end at its first picture, a board read with a layout with
+// (CornersTheLaunchNames); a new alignment made in the graph the launch asks for over four real corners of
+// the launch's settings, the game's own or a lower layer's ("selecting the scoreboard's corners behind a
+// new alignment made in the launch's own graph: ..."), whose cropper is handed them at the launch and asks
+// nobody; the same alignment over those corners with the board neither drawn nor read, where the layout's
+// variable is a request ("the picture a paused run keeps for the scoreboard's layout behind a new alignment
+// made in the launch's own graph: ...") or a reading layout is in use and the stitcher is given them to
+// leave untoned ("leaving the corners of the output a launch replaces untoned on the output it makes:
+// ..."); a launch that would end at its first picture, a board read with a layout with
 // nobody to ask among them; an exported job whose board is drawn and has no corners behind a calibration,
 // run detached or with prompts disabled ("an encode job whose scoreboard has no corners behind a
 // calibration, with nobody to ask (--encode-job with VARIABLE=1): ..."), which no launch with the job's flag
 // has played; that sentence and the managed run's below say "behind a turn of the saved output" and "once the
 // turned output's rink mask is made" of a launch that turns, which makes that mask and calibrates nothing
 // else; the selector's page behind
-// a turn of the saved output where the launch writes an archive or shows a preview ("selecting the
-// scoreboard's corners behind a turn of the saved output, with an archive or a preview on the launch: ..."),
-// which no launch has played; the selector's page behind
 // a calibration that is made in a graph the application keeps, where the launch writes an archive or shows a
 // preview ("selecting the scoreboard's corners behind a calibration made in a graph the application keeps,
 // with an archive or a preview on the launch: ..."), which no launch has played (unit 30m); the selector's
 // page behind a calibration in a managed run ("selecting the scoreboard's corners behind a calibration in a
 // managed run: ..."), but where the line has the render sink and the calibration is made in passes, which
-// unit 30n's launches play; the sentence ends with which of the two it refuses, a launch with no preview or
-// one that calibrates in the graph it asks for: behind a calibration the page is played on every set of
+// unit 30n's launches play, and the scoreboard's case turn_page_managed behind a turn; the sentence ends
+// with which of the two it refuses, a launch with no preview or one that calibrates in the graph it asks
+// for: behind a calibration, a turn of the saved output among them, the page is played on every set of
 // sinks of a launch that is no managed run, where the graph that calibrated is made again or the
 // calibration is made in passes; the layout's variable; and the
 // timeline's directory. The panorama's line has no cropper, draws no board and opens no selector, and the
 // configurator reads its reading settings all the same: reading settings that do not resolve ("a launch the
-// application refuses once the game is claimed: ..."), the layout's variable, and the timeline's directory.
+// application refuses once the game is claimed: ..."), the stitcher's untoned corners behind a new alignment
+// made in the launch's own graph, in the sentence above, the layout's variable, and the timeline's directory.
 std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch, const ScoreboardLine& line);
 
 // Whether a launch that is opened asks for its corners at its first picture: Program's line, a board that

@@ -447,7 +447,7 @@ void TheFirstPicture() {
 // Each statement of the selector's that the first picture's rule writes a second time, and each of the
 // configurator's that the timeline's, the camera's settings' and the camera's document's do, stands once in
 // its source.
-void TheStatements(const char* selector, const char* configurator) {
+void TheStatements(const char* selector, const char* configurator, const char* configurator_header) {
   const auto stand_once = [](const char* source, const auto& statements) {
     const std::string code = Read(source);
     Expect(!code.empty(), std::string("the source is read: ") + source);
@@ -463,6 +463,13 @@ void TheStatements(const char* selector, const char* configurator) {
   stand_once(configurator, amd::kCameraSettingsStatements);
   // The four that make the document the cropper reads a camera from (ScoreboardCameraLaunch.h, unit 31i).
   stand_once(configurator, amd::kCropperDocumentStatements);
+  // Where the configurator takes the saved output out of its document before it hands the cropper the
+  // document's corners: what the refusal of a new alignment over handed corners goes by.
+  stand_once(configurator, amd::kSavedOutputRetiredFirstStatements);
+  // Where it gives the stitcher those corners to leave untoned, and the test of its header that makes that
+  // a reading layout in use.
+  stand_once(configurator, amd::kStitcherGivenCornersStatements);
+  stand_once(configurator_header, amd::kStitcherLeavesUntonedStatements);
 }
 
 void TheVariable() {
@@ -859,6 +866,136 @@ void TheWholeQuestion() {
   // line of a scoreboard has no word for the sinks of such a launch.
   Expect(!Whole({kShown}, solves), "a solve retires the corners: the page behind it, whatever the sinks");
   Expect(!Whole({kHidden, layout_option}, solves), "the same for a board that is read");
+  // A new alignment made in the graph the launch asks for, over four real corners of the launch's settings:
+  // the cropper of that graph is handed them at the launch, asks nobody, and draws or reads the board at
+  // corners of the output the launch replaces. Refused by name, the board drawn or read, with somebody to
+  // ask or nobody. A board that is off is asked nothing, and a game whose file holds no real corners (none,
+  // or the four zeros) is asked as any solve is: the page behind it.
+  amd::ScoreboardLine own_graph = solves;
+  own_graph.solves_in_its_own_graph = true;
+  own_graph.why = "a file of the alignment is missing";
+  const std::string handed =
+      "selecting the scoreboard's corners behind a new alignment made in the launch's own graph: game's alignment "
+      "would be made in the graph the launch asks for (a file of the alignment is missing), and the cropper of "
+      "that graph is handed, at the launch, the corners the launch's settings hold for the output it replaces: it "
+      "would ask nobody, and draw or read the scoreboard at them; make the alignment with a rink mask of a "
+      "selected time, which is made in passes, or from settings that hold no corners";
+  Expect(
+      Whole({kShown}, own_graph) == handed,
+      "a solve in the launch's own graph over the game's corners: " + Text(Whole({kShown}, own_graph)));
+  Expect(Whole({kHidden, layout_option}, own_graph) == handed, "the same for a board that is read");
+  Set("HM_NO_SCOREBOARD", "1");
+  Expect(Whole({kShown}, own_graph) == handed, "and with nobody to ask: the board would be drawn at them all the same");
+  ClearEnvironment();
+  Expect(!Whole({kHidden}, own_graph), "a solve in the launch's own graph, of a launch without a board");
+  SaveCorners("~");
+  Expect(!Whole({kShown}, own_graph), "a solve in the launch's own graph of a game without corners: the page");
+  SaveCorners(kZeros);
+  Expect(!Whole({kShown}, own_graph), "and of a game whose corners are the four zeros: the page");
+  SaveCorners(kCorners);
+  // Where the configurator takes the saved output out of its document ahead of the alignment (a forced
+  // line's clean, the cleanup of a calibration pending under its owner, its canvas check with a mapping file
+  // left), the cropper is handed no corners and asks: opened, over the game's corners, the board drawn or
+  // read. With nobody to ask a board that is read would end the launch at its first picture, as behind any
+  // solve.
+  amd::ScoreboardLine retired = own_graph;
+  retired.retires_the_saved_output_first = true;
+  retired.why = "--force-reconfigure";
+  Expect(!Whole({kShown}, retired), "a solve in its own graph behind the configurator's clean: the page");
+  Expect(!Whole({kHidden, layout_option}, retired), "the same for a board that is read");
+  Set("HM_NO_SCOREBOARD", "1");
+  Expect(!Whole({kShown}, retired), "and with nobody to ask, the board drawn: the zeros");
+  said = Whole({kHidden, layout_option}, retired);
+  Expect(
+      said && said->find(kUnselected) != std::string::npos,
+      "and with nobody to ask, a board that is read: " + Text(said));
+  ClearEnvironment();
+  // THE STITCHER'S UNTONED CORNERS behind the same alignment. Where a reading layout is in use, the board is
+  // read in the panorama and the stitch is in high bit depth, the configurator gives the stitcher of the
+  // launch's graph the corners the launch's settings hold, to leave untoned for the reader: here the corners
+  // of the output the launch replaces. On Program's line such a launch reads its board, and the sentence
+  // above is said (the row of a board that is read), whatever the stitch's depth. The panorama's line, which
+  // has no cropper, is refused in a sentence of its own.
+  amd::ScoreboardLine panorama_solves = panorama;
+  panorama_solves.calibrates = panorama_solves.retires_corners = true;
+  panorama_solves.solves_in_its_own_graph = true;
+  panorama_solves.why = "a file of the alignment is missing";
+  const std::string untoned =
+      "leaving the corners of the output a launch replaces untoned on the output it makes: game's alignment would "
+      "be made in the graph the launch asks for (a file of the alignment is missing), and the stitcher of that "
+      "graph is given, at the launch, the corners the launch's settings hold for the output it replaces, to leave "
+      "untoned for the reader of its scoreboard: their region of the new output would stay untoned; make the "
+      "alignment with a rink mask of a selected time, which is made in passes, or from settings that hold no "
+      "corners";
+  const std::string depth = "pipeline.hmstitcher.properties.high-bit-depth=";
+  Expect(
+      Whole({kHidden, layout_option}, panorama_solves) == untoned,
+      "the panorama's line, a layout in use, a solve in its own graph over the game's corners: " +
+          Text(Whole({kHidden, layout_option}, panorama_solves)));
+  Expect(Whole({kShown, layout_option}, panorama_solves) == untoned, "the same with the board's switch on");
+  Expect(
+      Whole({kHidden, layout_option, depth + "1"}, panorama_solves) == untoned,
+      "and at ten bits by the launch's own word");
+  // An eight-bit stitch tones in the cropper, behind the reader: the stitcher is given no corners.
+  Expect(!Whole({kHidden, layout_option, depth + "0"}, panorama_solves), "at eight bits the launch goes on");
+  Expect(
+      Whole({kHidden, layout_option, depth + "0"}, own_graph) == handed,
+      "and on Program's line the board in use is refused at eight bits as at ten");
+  // With no layout in use the stitcher is given nothing at the launch, under the layout's variable too: the
+  // variable sets the flag of a stitch that would leave a board untoned and no reading layout.
+  Expect(!Whole({kShown}, panorama_solves), "the panorama's line with no layout in use");
+  Set(kVariable, frames.c_str());
+  Expect(!Whole({kShown}, panorama_solves), "and under the layout's variable alone");
+  Expect(Whole({kHidden, layout_option}, panorama_solves) == untoned, "a layout in use under the variable");
+  ClearEnvironment();
+  // Where the configurator takes the saved output out of its document first there are no corners to give,
+  // and a solve in passes is no solve in the line's own graph.
+  amd::ScoreboardLine panorama_retired = panorama_solves;
+  panorama_retired.retires_the_saved_output_first = true;
+  Expect(!Whole({kHidden, layout_option}, panorama_retired), "behind the configurator's clean");
+  amd::ScoreboardLine panorama_in_passes = panorama_solves;
+  panorama_in_passes.solves_in_its_own_graph = false;
+  Expect(!Whole({kHidden, layout_option}, panorama_in_passes), "a solve in passes on the panorama's line");
+  // A game whose file holds no real corners gives the stitcher none.
+  SaveCorners("~");
+  Expect(!Whole({kHidden, layout_option}, panorama_solves), "the panorama's line of a game without corners");
+  SaveCorners(kZeros);
+  Expect(!Whole({kHidden, layout_option}, panorama_solves), "and of a game whose corners are the four zeros");
+  SaveCorners(kCorners);
+  // THE CROPPER'S LAYOUT PICTURE behind the same alignment, with the board neither drawn nor read. The
+  // configurator hands the cropper the corners of its document whatever the board's use, and under the
+  // scoreboard layout's variable the cropper keeps the picture inside the corners it holds for the layout's
+  // editor: a pause would keep the region the old corners enclose on the new output. Refused by name on
+  // Program's line. With the board in use the board's own sentence is said first; without the variable
+  // nothing reads the corners of a board that is off; and where the configurator takes the saved output out
+  // first, the alignment is made in passes, or the game holds no real corners, there is nothing to keep.
+  const std::string pictured =
+      "the picture a paused run keeps for the scoreboard's layout behind a new alignment made in the launch's own "
+      "graph: game's alignment would be made in the graph the launch asks for (a file of the alignment is "
+      "missing), and the cropper of that graph is handed, at the launch, the corners the launch's settings hold "
+      "for the output it replaces: a pause would keep the picture inside them, of the output the launch makes; "
+      "make the alignment with a rink mask of a selected time, which is made in passes, or from settings that "
+      "hold no corners";
+  Set(kVariable, frames.c_str());
+  Expect(
+      Whole({kHidden}, own_graph) == pictured,
+      "a solve in the launch's own graph over the game's corners, the board off, under the layout's variable: " +
+          Text(Whole({kHidden}, own_graph)));
+  Expect(Whole({kShown}, own_graph) == handed, "with the board drawn the board's own sentence is said first");
+  Expect(Whole({kHidden, layout_option}, own_graph) == handed, "and with the board read");
+  Expect(!Whole({kHidden}, retired), "the board off behind the configurator's clean, under the variable");
+  Expect(!Whole({kHidden}, solves), "the board off behind a solve in passes, under the variable");
+  SaveCorners("~");
+  Expect(!Whole({kHidden}, own_graph), "the board off, a game without corners, under the variable");
+  SaveCorners(kZeros);
+  Expect(!Whole({kHidden}, own_graph), "the board off, a game whose corners are the four zeros, under the variable");
+  SaveCorners(kCorners);
+  ClearEnvironment();
+  Expect(!Whole({kHidden}, own_graph), "the board off without the variable: nothing reads its corners");
+  // What the configurator retires first decides nothing of a solve in passes: the line's own graph is none.
+  amd::ScoreboardLine in_passes = solves;
+  in_passes.retires_the_saved_output_first = false;
+  Expect(!Whole({kShown}, in_passes), "a solve in passes over the game's corners: the page behind it");
   SaveCorners("~");
   Expect(!Whole({kShown}, plays), "no corners, on a line that plays: the page at the first picture");
   Expect(!Whole({kShown}, calibrates), "no corners, behind a mask alone: the page behind the mask");
@@ -960,48 +1097,64 @@ void TheWholeQuestion() {
   // A job that turns retires its corners: detached, it would come to its first picture without them. The
   // sentence says what a turn makes: the turned output's rink mask.
   amd::ScoreboardLine job_turns = solves;
-  job_turns.managed = job_turns.job = job_turns.turns = job_turns.turns_under_outputs = true;
+  job_turns.managed = job_turns.job = job_turns.turns = true;
   Expect(
       Whole({kShown}, job_turns) == nobody("HSTREAM_PROGRAM_BATCH", true),
       "a detached job that turns the saved output: " + Text(Whole({kShown}, job_turns)));
   ClearEnvironment();
-  // A managed run that turns with no archive and no preview on its line, as one for the telemetry alone:
-  // the page there is the managed run's refusal, in the turn's words.
-  amd::ScoreboardLine managed_turn = solves;
-  managed_turn.managed = managed_turn.turns = true;
+  // Behind a turn of the saved output (unit 30c) the page is played as behind any calibration, whatever the
+  // launch's sinks: the line of a scoreboard has no word for the sinks of a turn. In a managed run it is the
+  // managed run's refusal, in the turn's words, whatever the run's sinks, a run for the telemetry alone among
+  // them: a turn makes its rink mask, and the page would come behind it under a manifest.
+  amd::ScoreboardLine turned = solves, turned_managed = solves;
+  turned.turns = turned_managed.turns = turned_managed.managed = true;
+  const std::string turned_in_a_run =
+      "selecting the scoreboard's corners behind a turn of the saved output in a managed run: the launch draws "
+      "or reads a scoreboard, and Program of game would ask for its corners at its first picture once the "
+      "turned output's rink mask is made; ";
+  const std::string turned_under_manifest = turned_in_a_run +
+      "the launch has no preview, and no launch of the one application has played that page under a manifest "
+      "without one";
+  Expect(!Whole({kShown}, turned), "a turn retires the corners: the page behind it: " + Text(Whole({kShown}, turned)));
+  Expect(!Whole({kHidden, layout_option}, turned), "the same for a board that is read");
+  Expect(!Whole({kHidden}, turned), "a turn, of a launch without a board");
   Expect(
-      Whole({kShown}, managed_turn) ==
-          "selecting the scoreboard's corners behind a turn of the saved output in a managed run: the launch draws "
-          "or reads a scoreboard, and Program of game would ask for its corners at its first picture once the "
-          "turned output's rink mask is made; the launch has no preview, and no launch of the one application has "
-          "played that page under a manifest without one",
-      "a managed run that turns into no output: " + Text(Whole({kShown}, managed_turn)));
-  // Behind a turn of the saved output (unit 30c) no launch has played the page: where the launch writes an
-  // archive or shows a preview it is refused by name, in the turn's own sentence, whichever the sinks. Into
-  // the sink that discards a turn is the line `solves` above.
-  amd::ScoreboardLine turned = solves;
-  turned.turns_under_outputs = true;
-  const std::string behind_turn =
-      "selecting the scoreboard's corners behind a turn of the saved output, with an archive or a preview on the "
-      "launch: the launch draws or reads a scoreboard, and Program of game would ask for its corners at its first "
-      "picture once the turned output's rink mask is made";
+      Whole({kShown}, turned_managed) == turned_under_manifest,
+      "a turn in a managed run: " + Text(Whole({kShown}, turned_managed)));
+  Expect(!Whole({kHidden}, turned_managed), "a turn in a managed run, of a launch without a board");
+  // What opens the page under a manifest (the render sink over a calibration made in passes, unit 30n) opens
+  // it behind a turn too, whose rink mask is made in passes: the desktop's Play with an export on behind a
+  // Rotation control that was moved, which the scoreboard's case turn_page_managed plays. Where the turned
+  // output's mask is of the first frame the launch calibrates in the graph it asks for, and is refused in
+  // that ending.
+  amd::ScoreboardLine turned_shown = turned_managed, turned_in_passes = turned_managed;
+  turned_shown.preview = true;
+  turned_in_passes.preview = turned_in_passes.in_passes = true;
   Expect(
-      Whole({kShown}, turned) == behind_turn,
-      "a turn retires them, under an archive or a preview: " + Text(Whole({kShown}, turned)));
-  Expect(Whole({kHidden, layout_option}, turned) == behind_turn, "the same for a board that is read");
-  Expect(!Whole({kHidden}, turned), "a turn under an output, of a launch without a board");
+      Whole({kShown}, turned_shown) ==
+          turned_in_a_run +
+              "the launch calibrates in the graph it asks for, and no launch of the one application has played "
+              "that page under a manifest behind such a calibration",
+      "a turn in a managed run under a preview, its mask of the first frame: " + Text(Whole({kShown}, turned_shown)));
+  Expect(
+      !Whole({kShown}, turned_in_passes),
+      "a turn in a managed run under a preview, its mask made in passes: the page: " +
+          Text(Whole({kShown}, turned_in_passes)));
+  Expect(!Whole({kHidden, layout_option}, turned_in_passes), "the same for a board that is read");
+  Expect(!Whole({kHidden}, turned_in_passes), "and a launch without a board is asked nothing");
   Set("HM_NO_SCOREBOARD", "1");
-  Expect(!Whole({kShown}, turned), "a turn under an output with nobody to ask: the zeros, and no page");
+  Expect(!Whole({kShown}, turned), "a turn with nobody to ask: the zeros, and no page");
+  Expect(!Whole({kShown}, turned_managed), "a turn in a managed run with nobody to ask: the zeros, and no page");
   ClearEnvironment();
   // Behind a calibration that is made in a graph the application keeps (unit 30m), under an archive or a
   // preview, no launch has played the page: the outputs of a kept graph are that graph's own, and the launches
   // that showed it draw and read no board. Refused by name, in a sentence of its own, whichever the sinks and
-  // ahead of a managed run's own; a turn's is said first. Into the sink that discards a kept graph is the lines
-  // `calibrates` and `solves` above, whose page is played.
+  // ahead of a managed run's own, a turn whose mask is made in a kept graph among them. Into the sink that
+  // discards a kept graph is the lines `calibrates` and `solves` above, whose page is played.
   amd::ScoreboardLine kept = solves, kept_mask = calibrates, kept_managed = solves, kept_turned = solves;
   kept.kept_under_outputs = kept_mask.kept_under_outputs = true;
   kept_managed.kept_under_outputs = kept_managed.managed = true;
-  kept_turned.kept_under_outputs = kept_turned.turns_under_outputs = true;
+  kept_turned.kept_under_outputs = kept_turned.turns = true;
   const std::string behind_kept =
       "selecting the scoreboard's corners behind a calibration made in a graph the application keeps, with an "
       "archive or a preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask "
@@ -1011,7 +1164,7 @@ void TheWholeQuestion() {
       "a solve in a graph that is kept, under an archive or a preview: " + Text(Whole({kShown}, kept)));
   Expect(Whole({kHidden, layout_option}, kept) == behind_kept, "the same for a board that is read");
   Expect(Whole({kShown}, kept_managed) == behind_kept, "and in a managed run, in the kept graph's sentence");
-  Expect(Whole({kShown}, kept_turned) == behind_turn, "a turn's page is said ahead of the kept graph's");
+  Expect(Whole({kShown}, kept_turned) == behind_kept, "a turn whose mask is made in a kept graph, in that sentence");
   Expect(!Whole({kHidden}, kept), "a kept graph under an output, of a launch without a board");
   Expect(!Whole({kShown, layout_option}, kept_mask), "a mask alone made in a kept graph keeps the corners: no page");
   Set("HM_NO_SCOREBOARD", "1");
@@ -1195,8 +1348,10 @@ void TheWholeQuestion() {
 } // namespace
 
 int main(int argc, char* argv[]) {
-  if (argc != 7) {
-    std::cout << "ScoreboardLaunchTest BASELINE APPLICATION CAMERA INFERENCE SELECTOR CONFIGURATOR" << std::endl;
+  if (argc != 8) {
+    std::cout << "ScoreboardLaunchTest BASELINE APPLICATION CAMERA INFERENCE SELECTOR CONFIGURATOR "
+                 "CONFIGURATOR_HEADER"
+              << std::endl;
     return 2;
   }
   tree = MakeTree("scoreboard-launch-test", argv + 1);
@@ -1211,7 +1366,7 @@ int main(int argc, char* argv[]) {
   const std::string before = Listing(tree.games);
   TheEnvironment();
   TheFirstPicture();
-  TheStatements(argv[5], argv[6]);
+  TheStatements(argv[5], argv[6], argv[7]);
   TheVariable();
   SaveCorners(kCorners);
   const std::string saved = Listing(tree.games);

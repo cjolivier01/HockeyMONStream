@@ -9,8 +9,10 @@ start; `pace`, the seconds a pair takes, and `short_pace`, the seconds a pair of
 takes; and `fault`, one thing the program does wrong, or nothing.
 
 What it holds of a game is what the cases read of one: the saved corners, which it writes as a writer of a
-game does; the stitched output's name; the stitched snapshot, which it serves on the selector's page; and
-the frame of the rink mask. The page is a real one, served over HTTP on the loopback address, with the
+game does; the stitched output's name; the stitched snapshot, which it serves on the selector's page; the
+frame of the rink mask; the six mapping files of its alignment; and the saved state of its calibration
+(complete or pending, under an owner), which the launcher writes for a game it calibrates and the application
+keeps where a game has one. The page is a real one, served over HTTP on the loopback address, with the
 selector's four requests. An archive is a text: for each picture which board it shows, whether the
 generated graphic's panel stands beside it, and whether anything is drawn elsewhere. The launcher has two
 graphs and draws a board of another size on each: it plays Program on its shared graph where the launch asks
@@ -29,6 +31,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import secrets
 import subprocess
 import sys
 import threading
@@ -41,6 +44,7 @@ import AmdProgramLifecycleTest as harness
 PNG = b"\x89PNG\r\n\x1a\n"
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
 ZEROS = [[0, 0]] * 4
+SUGGESTED = "Suggested scoreboard corners. Review or adjust them, then save."
 UNSELECTED = ("Scoreboard readings require saved scoreboard corners. Select the board before running with prompts "
               "disabled.")
 BIND_HOST = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"
@@ -50,6 +54,12 @@ BIND_HOST = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"
 MANAGED_PAGE = ("selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or "
                 "reads a scoreboard, and Program of %s would ask for its corners at its first picture once the game "
                 "is calibrated; %s")
+# The same page behind a turn of the saved output, which makes the turned output's rink mask and nothing else:
+# played under a preview behind the mask's passes, as behind a calibration, and refused on every other
+# managed run.
+MANAGED_TURN_PAGE = ("selecting the scoreboard's corners behind a turn of the saved output in a managed run: the "
+                     "launch draws or reads a scoreboard, and Program of %s would ask for its corners at its first "
+                     "picture once the turned output's rink mask is made; %s")
 MANAGED_WITHOUT_PREVIEW = ("the launch has no preview, and no launch of the one application has played that page "
                            "under a manifest without one")
 MANAGED_IN_ITS_GRAPH = ("the launch calibrates in the graph it asks for, and no launch of the one application has "
@@ -57,6 +67,23 @@ MANAGED_IN_ITS_GRAPH = ("the launch calibrates in the graph it asks for, and no 
 SNAPSHOT_CHANGED = ("Stitched snapshot changed while the scoreboard selector was open; reopen it on the current "
                     "canvas")
 RESTARTED = "HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted\n"
+# A new alignment made in the launch's own graph over four real corners, ahead of which the application's
+# configurator does not take the saved output out of its document: the application refuses the launch.
+HANDED = ("selecting the scoreboard's corners behind a new alignment made in the launch's own graph: %s's "
+          "alignment would be made in the graph the launch asks for (%s), and the cropper of that graph is handed, "
+          "at the launch, the corners the launch's settings hold for the output it replaces: it would ask nobody, "
+          "and draw or read the scoreboard at them; make the alignment with a rink mask of a selected time, which "
+          "is made in passes, or from settings that hold no corners")
+# The six mapping files of a game's alignment.
+MAPS = ("mapping_0000.tif", "mapping_0000_x.tif", "mapping_0000_y.tif",
+        "mapping_0001.tif", "mapping_0001_x.tif", "mapping_0001_y.tif")
+# The saved state of a calibration that is complete, under its owner.
+STATE = """hstream_ui:
+  stitching_calibration:
+    status: complete
+    invalidation_id: "%s"
+    rink_mask_status: complete
+"""
 # A game the program calibrates itself: its canvas, and what its settings hold then.
 CANVAS = (2048, 540)
 NEW_GAME = """game:
@@ -131,7 +158,8 @@ class Page:
                 if path == "/initial":
                     self.reply(200, json.dumps(run.draft()).encode())
                 elif path == "/image" and run.snapshot.exists():
-                    self.reply(200, run.snapshot.read_bytes())
+                    # The snapshot the selector began on, where the run keeps one for its page.
+                    self.reply(200, getattr(run, "page_picture", None) or run.snapshot.read_bytes())
                 else:
                     self.reply(404 if path else 403)
 
@@ -146,7 +174,9 @@ class Page:
                     page.answer = ("cancel",)
                 elif path == "/save":
                     taken = run.take(json.loads(body)["points"])
-                    self.reply(200 if taken else 500)
+                    # A refused Save is answered with the selector's sentence, where the run has one for it.
+                    refusal = None if taken else getattr(run, "save_refusal", None)
+                    self.reply(200 if taken else 500, refusal.encode() if refusal else b"{}")
                     page.answer = ("save",) if taken else ("refused",)
                 else:
                     self.reply(404)
@@ -168,13 +198,18 @@ class Run:
         self.options, self.overlay, self.sinks, self.limit, self.start = {}, {}, set(), None, "0"
         # The rotation the line names for the stitched output; none where it names none. Whether the launch
         # turned the saved output.
-        self.rotation, self.turned = None, False
+        self.rotation, self.turned, self.retired = None, False, None
         # Whether the line is the panorama's at another rotation than the saved output's: its frames name an
         # output the game's corners are not of.
         self.other_output = False
         self.panorama = "--stitching-calibration-only" in argv
         self.forced = "--force-reconfigure" in argv
         self.paced = "--render-realtime" in argv
+        # The owner the line names for the calibration, where it names one.
+        self.owner = next((word.split("=", 1)[1] for word in argv
+                           if word.startswith("--clean-expected-invalidation-id=")), "")
+        # A fault: the corners a cropper was handed at the launch, of the output the launch replaced.
+        self.handed = None
         words = iter(argv)
         for word in words:
             if word == "-g":
@@ -230,6 +265,8 @@ class Run:
         return dig(self.saved, key) if found is None else found
 
     def corners(self):
+        if self.handed is not None:
+            return self.handed
         given = dig(self.overlay, "rink.scoreboard.perspective_polygon")
         # The four zeros by an overlay: the launcher reads them as the launch's corners, which switch the
         # board off. The application's cropper is handed no corners for them and reads the game's own file.
@@ -310,11 +347,43 @@ class Run:
         saved = re.search(r"rotation:(-?[0-9.]+)", self.generation())
         return self.rotation != (Fraction(saved.group(1)) if saved else 0)
 
+    def solves(self):
+        """Why the launch makes the game's alignment, in the start-up's order and words, and whether the
+        application's configurator takes the saved output out of its document ahead of it, the corners with
+        it: the clean of a forced line, made unless the line names an owner under which the calibration is
+        pending with its files marked as removed; its canvas check, while a mapping file is left; the cleanup
+        of a calibration that is pending under its owner with its files not yet removed. None where the
+        launch makes no alignment."""
+        if not self.config.exists():
+            return "a new game", True
+        state = dig(self.saved, "hstream_ui.stitching_calibration") or {}
+        pending = state.get("status") == "pending"
+        marked = flag(state.get("artifacts_invalidated"), False)
+        if self.forced:
+            return "--force-reconfigure", not (self.owner and pending and marked)
+        left = [name for name in MAPS if (self.state / name).exists()]
+        # A faulty program plays a game that lacks one of its mapping files, or whose calibration is pending.
+        if len(left) < len(MAPS) and not (left and self.fault == "missing_map_played"):
+            return "a file of the alignment is missing", bool(left)
+        if pending and state.get("invalidation_id") and not marked and self.fault != "pending_played":
+            return ("the calibration is pending under its owner and its files are not yet removed (stage %s)"
+                    % (state.get("stale_from") or "input")), True
+        return None, False
+
+    def first_frame(self):
+        """Whether the launch's rink mask is of the first frame: made in the graph the line asks for."""
+        return self.options.get("stitching.rink_mask_frame_time") == "auto"
+
+    def record_state(self, owner):
+        """The calibration's saved state as a launch that completes it leaves it: complete, under its owner."""
+        text = re.sub(r"(?m)^hstream_ui:\n(?:[ ]+[^\n]*\n)*", "", self.config.read_text())
+        self.config.write_text(text + ("" if text.endswith("\n") else "\n") + STATE % owner)
+
     def calibrates_first(self):
         """Whether the launch calibrates before it plays, as `calibrate` decides it."""
         time_asked = self.options.get("stitching.rink_mask_frame_time")
         mask_time = "auto" if time_asked == "auto" else whole_time(time_asked) if time_asked else None
-        return (not self.config.exists() or self.forced or (self.turns() and not self.panorama) or
+        return (self.solves()[0] is not None or (self.turns() and not self.panorama) or
                 (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection")) or
                 (os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1" and self.fault != "completion_ignored"))
 
@@ -325,17 +394,19 @@ class Run:
         time_asked = self.options.get("stitching.rink_mask_frame_time")
         first_frame = time_asked == "auto"
         mask_time = "auto" if first_frame else whole_time(time_asked) if time_asked else None
-        makes = (not self.config.exists() or self.forced or (self.turns() and not self.panorama) or
+        makes = (self.solves()[0] is not None or (self.turns() and not self.panorama) or
                  (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection")))
         return makes and not first_frame
 
     def turn(self):
-        """A turn of the saved output: another stitched output's name, and the corners of the one it replaces
-        retired."""
-        self.retired_corners = self.corners()
+        """A turn of the saved output: another stitched output's name and its snapshot, and the corners of the
+        one it replaces retired."""
+        self.retired = self.corners()
         if self.fault != "turn_keeps_corners":
             harness.write_scoreboard_corners(self.config, None)
         self.turned = True
+        if self.fault != "turn_old_picture" and self.snapshot.exists():
+            self.snapshot.write_bytes(snapshot(*CANVAS) + b" turned by %s" % str(float(self.rotation)).encode())
         output = "stand-in-output-v1\\nrotation:%s\\noutput-size:%dx%d\\n" % (float(self.rotation), *CANVAS)
         if self.fault != "turn_keeps_output":
             self.config.write_text(re.sub(r'(?m)^(  stitched_output_generation: )".*"$',
@@ -358,7 +429,11 @@ class Run:
         # selected time is made in passes of their own.
         first_frame = time_asked == "auto"
         mask_time = "auto" if first_frame else whole_time(time_asked) if time_asked else None
-        solve = new or self.forced
+        # A new game, a forced line, a game that lacks a file of its alignment, a calibration pending under
+        # its owner: the alignment is made.
+        reason, retires = self.solves()
+        solve = reason is not None
+        state = dig(self.saved, "hstream_ui.stitching_calibration") or {}
         # A turn on Program's line makes the turned output's mask again, in passes of its own.
         mask = solve or turned or (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection"))
         completion = (not mask and os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1" and
@@ -382,11 +457,29 @@ class Run:
             if new:
                 self.config.write_text(NEW_GAME % (mask_time or "-00:00:01", output))
             else:
-                # A new alignment is a new stitched output, and retires the corners of the one it replaces.
-                if self.fault != "corners_kept_forced":
+                if self.application and first_frame and not retires and self.fault == "handed_played":
+                    # A faulty application opens a new alignment in the launch's own graph ahead of which
+                    # nothing took the saved output out of its configurator's document: the cropper was
+                    # handed the corners of the output the launch replaces, asks nobody and draws the board
+                    # at them, while the solve retires them in the game's file.
+                    handed = self.corners()
                     harness.write_scoreboard_corners(self.config, None)
-                self.config.write_text(re.sub(r'(?m)^(  stitched_output_generation: )".*"$',
-                                              lambda found: found.group(1) + '"%s"' % output, self.config.read_text()))
+                    self.handed = handed if handed not in (None, ZEROS) else None
+                elif self.fault != "corners_kept_forced":
+                    # A new alignment is a new stitched output, and retires the corners of the one it replaces.
+                    harness.write_scoreboard_corners(self.config, None)
+                if self.fault != "solve_keeps_output":
+                    self.config.write_text(re.sub(
+                        r'(?m)^(  stitched_output_generation: )".*"$',
+                        lambda found: found.group(1) + '"%s"' % output, self.config.read_text()))
+            # The launcher saves a calibration's state under an owner it reserves anew for each; the
+            # application writes none for a solve of its own, keeps the owner of a game that has one, and
+            # reserves a new one for a forced line that names none.
+            keeps_owner = self.application and not (self.forced and not self.owner)
+            if not self.application or state:
+                self.record_state((keeps_owner and state.get("invalidation_id")) or secrets.token_hex(24))
+            for name in MAPS:
+                (self.state / name).write_text("a map of alignment %d\n" % count)
             (self.state / "stitching_canvas_provenance").write_text("canvas-width=%d\ncanvas-height=%d\n" % CANVAS)
             self.snapshot.write_bytes(snapshot(*CANVAS))
         if turned and not solve:
@@ -473,7 +566,16 @@ class Run:
         points = corners if corners and corners != ZEROS else []
         if self.fault == "draft_outside" and not points:
             points = [[-5, -5], [9, -5], [9, 9], [-5, 9]]
-        return dict(message="Review the corners, then save the selection.", points=points)
+        message = "Review the corners, then save the selection."
+        if not points and self.told.get("proposes"):
+            # The selector proposes corners for a game that has none, where its model is there.
+            points, message = [[3, 2], [11, 2], [11, 6], [3, 6]], SUGGESTED
+        if self.turned and self.fault == "draft_of_old_output":
+            # A faulty selector starts from the corners of the output the turn left.
+            points, message = self.retired, "Review the corners, then save the selection."
+        if self.fault == "suggestion_unsaid" and message == SUGGESTED:
+            message = "Review the corners, then save the selection."
+        return dict(message=message, points=points)
 
     def take(self, points):
         """The page's Save: refused where the snapshot is no longer the one the page opened on."""
@@ -774,7 +876,7 @@ class Run:
             len(self.times) + (self.fault == "wrong_last_record"), 0 if self.panorama else 7 * len(self.times)))
         if self.turned and not self.panorama and self.fault == "turn_restores_corners":
             # A faulty program gives the game back, at its end, the corners its turn retired.
-            harness.write_scoreboard_corners(self.config, self.retired_corners)
+            harness.write_scoreboard_corners(self.config, self.retired)
         if "ENCODE_FILE" in self.sinks and self.pictures:
             # An archive's output opens at its first picture: a run that hands none on writes none.
             path = Path(self.options.get("video_out.output_video_path") or
@@ -809,25 +911,48 @@ class Run:
         if (self.application and self.environment.get("HSTREAM_JOB_MANIFEST") and not self.state.exists() and
                 self.fault != "managed_new_played"):
             self.refuse("a managed run of a game that has no state directory (%s)" % self.state)
-        if self.application and in_use and self.corners() is None:
+        # A turn on Program's line retires the corners the game has saved: the launch is asked as one without.
+        retires = self.turns() and not self.panorama
+        if self.application and in_use and retires and self.fault == "turn_page_refused" and (
+                self.sinks != {"FAKE"}) and not (no_prompts or detached):
+            # A faulty application refuses the page behind a turn under an archive or a preview.
+            self.refuse("selecting the scoreboard's corners behind a turn of the saved output, with an archive or "
+                        "a preview on the launch")
+        if self.application and in_use and (self.corners() is None or retires):
             # What would end the launch at its first picture is refused before the game is claimed.
             if self.layout() and (no_prompts or detached) and self.fault != "first_picture_plays":
                 self.refuse(UNSELECTED)
             if not (no_prompts or detached) and self.bind_refused():
                 self.refuse(BIND_HOST)
             # The page behind a calibration in a managed run: refused by name before the claim, but under a
-            # preview behind a calibration made in passes, where it is played.
+            # preview behind a calibration made in passes, where it is played, a turn's mask among those
+            # calibrations. The sentence ends with which of the two it refuses. A faulty application refuses
+            # the page behind a turn under a preview too.
+            played = "RENDER" in self.sinks and self.in_passes() and not (
+                retires and self.fault == "managed_turn_refused")
             if (not (no_prompts or detached) and self.environment.get("HSTREAM_JOB_MANIFEST") and
-                    self.calibrates_first() and not ("RENDER" in self.sinks and self.in_passes()) and
-                    self.fault != "managed_page_played"):
+                    self.calibrates_first() and not played and self.fault != "managed_page_played"):
                 if self.fault == "managed_refused_otherwise":
                     # A faulty application refuses the launch, in another sentence.
                     self.refuse("a managed run of a game that would be calibrated first")
                 if self.fault == "managed_refusal_writes":
                     # A faulty application writes the game before it refuses the launch.
                     harness.write_scoreboard_corners(self.config, ZEROS)
-                self.refuse(MANAGED_PAGE % (
+                self.refuse((MANAGED_TURN_PAGE if retires else MANAGED_PAGE) % (
                     self.name, MANAGED_IN_ITS_GRAPH if "RENDER" in self.sinks else MANAGED_WITHOUT_PREVIEW))
+        # A new alignment made in the launch's own graph over four real corners, ahead of which the
+        # configurator takes nothing out of its document: the application refuses it by name before the claim.
+        # A faulty one refuses every new alignment in the launch's own graph over corners; the launcher
+        # removes what depends on the alignment first, solves and asks, and a faulty one refuses as the
+        # application does.
+        reason, taken_out = self.solves()
+        over_corners = (in_use and reason is not None and self.config.exists() and self.first_frame() and
+                        self.corners() not in (None, ZEROS))
+        refuses = (self.application and (not taken_out or self.fault == "retiring_refused") and
+                   self.fault != "handed_played") or (not self.application and not taken_out and
+                                                      self.fault == "handed_other_way")
+        if over_corners and refuses:
+            self.refuse(HANDED % (self.name, reason))
         # A faulty application refuses the layout's variable on a launch that turns the saved output.
         if self.application and self.turns() and self.frames is not None and self.fault == "turn_refused":
             self.refuse("the picture a paused run keeps for the scoreboard's layout "

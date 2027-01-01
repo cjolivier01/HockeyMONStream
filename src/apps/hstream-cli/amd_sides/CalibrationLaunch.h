@@ -718,6 +718,21 @@ struct SeenCalibration {
   bool in_its_own_graph = false;
   // Why the launch calibrates, in a few words; empty where nothing shows that it does.
   std::string why;
+  // The alignment is made and the application's configurator takes the game's saved output out of its
+  // document first, the scoreboard's corners with it, before it configures the graph the launch asks for.
+  // It does so in three places, and the start-up says so where its own reason for the solve is that
+  // place's: the clean of a forced line, made unless the line names an owner under which the calibration
+  // is pending with its files marked as removed already; the cleanup of a calibration that is pending
+  // under its owner with its files not yet removed; and its canvas check, which asks for a new generation
+  // where a file of the alignment is missing and one of the six mapping files is left
+  // (SolveCannotReplaceTheSavedOutput has the same test). A launch of each has shown it, by the page the
+  // cropper of the graph made again then opens (ScoreboardLaunch.h). Every other solve is said to leave
+  // the document its corners: shown of a game with none of its mapping files left, whose cropper was
+  // handed them and asked nobody; and said of what no launch has played, whatever the configurator would
+  // make of it: a game without saved cameras, a line whose reference is another time, a calibration
+  // pending from a stage with its files marked as removed or under no owner, a status that is neither
+  // pending nor complete, saved maps of another canvas width.
+  bool retires_the_saved_output_first = false;
   // The line names a reference that is another time than the game's: the application's configurator then
   // saves a pending calibration under a new owner, whatever else the launch is (CountIsNotTheSavedGames).
   bool another_reference = false;

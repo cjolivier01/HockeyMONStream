@@ -7619,10 +7619,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     masked("");
     // Program at another rotation than the saved output's turns it, and makes the mask for its own output
     // (unit 30c). The turn retires the corners with the output they were chosen on, so a board that is drawn
-    // or read is asked as one without corners (unit 30d): into the sink that discards the launch is opened
-    // and asks for them at its first picture, behind the mask; with an archive or a preview on the line
-    // that page is refused by name, in the turn's own sentence: no launch has played the page behind a
-    // turn; and where it would end the launch, the launch is refused before the claim.
+    // or read is asked as one without corners (unit 30d): the launch is opened and asks for them at its
+    // first picture, behind the mask, on every set of sinks; in a managed run that page is refused by name;
+    // and where it would end the launch, the launch is refused before the claim.
     std::vector<std::string> turned = program;
     turned.push_back("--options=stitching.post_stitch_rotate_degrees=1.5");
     opened(turned, "Program at a rotation with its board drawn");
@@ -7653,11 +7652,10 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       for (std::string& word : written)
         if (word == "--enable-sinks=FAKE")
           word = "--enable-sinks=ENCODE_FILE";
-      const std::string behind_turn =
-          "selecting the scoreboard's corners behind a turn of the saved output, with an archive or a preview on "
-          "the launch: the launch draws or reads a scoreboard, and Program of saved would ask for its corners at "
-          "its first picture once the turned output's rink mask is made";
-      refused_for(written, behind_turn, "Program at a rotation with its board drawn, into an archive");
+      // The page behind a turn is played on every set of sinks, as behind any calibration (unit 30d): the
+      // turned output's rink mask is made first, and the graph that plays asks at its first picture.
+      opened(written, "Program at a rotation with its board drawn, into an archive");
+      Expect(asks_at_first_picture(), "which asks at its first picture, behind the turned output's mask");
       std::vector<std::string> shown = turned;
       for (std::string& word : shown)
         if (word == "--enable-sinks=FAKE")
@@ -7665,7 +7663,58 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       {
         const PreviewEnvironmentKept kept;
         setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
-        refused_for(shown, behind_turn, "Program at a rotation with its board drawn, under a preview");
+        opened(shown, "Program at a rotation with its board drawn, under a preview");
+        Expect(asks_at_first_picture(), "which asks at its first picture too");
+        // The desktop's main window writes the rotation's word in Program's mode too, beside its own
+        // settings (unit 30n's table of a launch that writes its game): the label, the pace, the method and
+        // the precision as the launch resolves them without the line's words, the renderer, the tone and
+        // the sound. Its Play with the Rotation control moved and no export is this launch: opened, and it
+        // asks at its first picture behind the turned output's mask.
+        std::vector<std::string> by_the_window = shown;
+        by_the_window.insert(
+            by_the_window.end(),
+            {"--output-label=",
+             "--options=playback.realtime=false",
+             "--options=stitching.sync_method=audio",
+             "--options=pipeline.hmstitcher.properties.high-bit-depth=auto",
+             "--options=stitching.canvas_renderer=native",
+             "--options=video_out.tone.shadow_lift_percent=0",
+             "--options=video_out.tone.lift_shadow_black_point=false",
+             "--options=video_out.tone.exposure=0",
+             "--options=pipeline.hmaudio.enable=1"});
+        opened(by_the_window, "Program at a rotation with its board drawn, under a preview, by the window's line");
+        Expect(asks_at_first_picture(), "which asks at its first picture as well");
+        for (std::string& word : shown)
+          if (word == "--enable-sinks=RENDER")
+            word = "--enable-sinks=RENDER,ENCODE_FILE";
+        opened(shown, "Program at a rotation with its board drawn, under a preview beside an archive");
+      }
+      {
+        // In a managed run the page behind a turn is asked as behind any calibration there (unit 30n): with
+        // no preview it is the managed run's refusal, in the turn's words; under a preview behind the turned
+        // output's mask, which is made in passes, it is played (the scoreboard's case turn_page_managed: the
+        // desktop's Play with an export on behind a Rotation control that was moved).
+        const fs::path manifest = games.parent_path() / "turned-page-run.yaml";
+        std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+        setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+        const std::string turned_in_a_run =
+            "selecting the scoreboard's corners behind a turn of the saved output in a managed run: the launch "
+            "draws or reads a scoreboard, and Program of saved would ask for its corners at its first picture once "
+            "the turned output's rink mask is made; ";
+        refused_for(
+            written,
+            turned_in_a_run +
+                "the launch has no preview, and no launch of the one application has played that page under a "
+                "manifest without one",
+            "Program at a rotation with its board drawn, into an archive, in a managed run");
+        {
+          const PreviewEnvironmentKept kept;
+          setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+          opened(
+              shown, "Program at a rotation with its board drawn, under a preview beside an archive, in a managed run");
+          Expect(asks_at_first_picture(), "which asks at its first picture, behind the turned output's mask");
+        }
+        unsetenv("HSTREAM_JOB_MANIFEST");
       }
       // Corners that the launch's overlay names: the turn retires the game's own, and the line's are of no
       // output the launch makes (ScoreboardLaunch.h, CornersTheLaunchNames, has what each graph would do
@@ -7706,33 +7755,256 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           "a new game with corners by the launch's overlay");
       opened(program, "the same new game without the overlay");
       Expect(asks_at_first_picture(), "a new game's board asks at its first picture");
-      // A state the start-up does not read as the application does (ScoreboardLaunch.h has it): a game under
-      // a saved owner whose settings name a stitched output and corners and whose six mapping files are gone,
-      // launched with a rink mask of the first frame. The start-up sees a solve, which retires the corners,
-      // and reads the launch as one that asks; the application's configurator retires nothing in the
-      // document it has loaded. The rows hold the start-up's reading.
-      const auto without_maps = [&] {
-        WriteGame(
-            game,
-            std::string(kCompleteSettings) + "    rink_mask_status: complete\nrink:\n" + std::string(kMaskFrame) +
-                "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n");
+      // A new alignment made in the launch's own graph over four real corners (ScoreboardLaunch.h has it): a
+      // game under a saved owner whose settings name a stitched output and corners, launched with a rink
+      // mask of the first frame. The start-up sees a solve, which retires the corners when it publishes;
+      // the application's configurator hands the cropper of the line's own graph the corners of the
+      // document it has loaded. Refused by name unless the configurator takes the saved output out of that
+      // document first. `state` stands in the place of the saved calibration's status.
+      const std::string complete = "    status: complete\n";
+      // `layout`: a reading layout the game's own settings have in use, by its path.
+      const auto over_corners = [&](const std::string& corners = "[[100, 50], [400, 50], [400, 150], [100, 150]]",
+                                    const std::string& state = "    status: complete\n",
+                                    const std::string& layout = {}) {
+        std::string settings = std::string(kCompleteSettings) + "    rink_mask_status: complete\nrink:\n" +
+            std::string(kMaskFrame) + "  scoreboard: {perspective_polygon: " + corners +
+            (layout.empty() ? std::string() : ", readings: {layout: " + layout + "}") + "}\n";
+        settings.replace(settings.find(complete), complete.size(), state);
+        WriteGame(game, settings);
         std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
         std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
             << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
                "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
                "max-canvas-dimension-applied=0\n";
       };
+      const auto handed = [](const std::string& why) {
+        return "selecting the scoreboard's corners behind a new alignment made in the launch's own graph: saved's "
+               "alignment would be made in the graph the launch asks for (" +
+            why +
+            "), and the cropper of that graph is handed, at the launch, the corners the launch's settings hold for "
+            "the output it replaces: it would ask nobody, and draw or read the scoreboard at them; make the "
+            "alignment with a rink mask of a selected time, which is made in passes, or from settings that hold no "
+            "corners";
+      };
       std::vector<std::string> first_frame_mask = program;
       first_frame_mask.insert(
           first_frame_mask.end(), {"--options=stitching.rink_mask_frame_time=auto", "--start-time=1"});
-      without_maps();
+      over_corners();
       opened(first_frame_mask, "a game with its corners and all its files, a mask of the first frame");
       Expect(!asks_at_first_picture(), "a mask alone keeps the corners: nobody is asked");
-      for (const char* name : {"mapping_0000.tif", "mapping_0000_x.tif", "mapping_0000_y.tif", "mapping_0001.tif",
-                               "mapping_0001_x.tif", "mapping_0001_y.tif"})
-        fs::remove(game / "_hockeymon" / name);
-      opened(first_frame_mask, "the same game without its six mapping files: the start-up sees a solve");
-      Expect(asks_at_first_picture(), "and reads the launch as one that asks at its first picture");
+      const auto remove_maps = [&] {
+        for (const char* name :
+             {"mapping_0000.tif",
+              "mapping_0000_x.tif",
+              "mapping_0000_y.tif",
+              "mapping_0001.tif",
+              "mapping_0001_x.tif",
+              "mapping_0001_y.tif"})
+          fs::remove(game / "_hockeymon" / name);
+      };
+      // SHOWN, AND REFUSED: none of the six mapping files left. The configurator cleans for no forcing word
+      // and no pending owner, and its canvas check asks nothing of a game without a mapping file: a launch
+      // asked nobody.
+      remove_maps();
+      refused_for(
+          first_frame_mask,
+          handed("a file of the alignment is missing"),
+          "the same game without its six mapping files: a solve in the launch's own graph over its corners");
+      {
+        std::vector<std::string> hidden = first_frame_mask;
+        hidden.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
+        opened(hidden, "the same launch with its board off");
+        Expect(!asks_at_first_picture(), "which asks nobody");
+      }
+      // OPENED, each by a launch that showed its page: where the configurator takes the saved output out
+      // of its document first, the corners with it. One mapping file gone of six, for which its canvas
+      // check asks for a new generation; a forced line, whose clean removes the calibration; a calibration
+      // pending under its owner with its files not yet removed, which it cleans. And in passes (the
+      // baseline's mask of a selected time) the graph that plays is configured behind the solve.
+      over_corners();
+      fs::remove(game / "_hockeymon" / "mapping_0000.tif");
+      opened(first_frame_mask, "the same game with one mapping file gone of six, over its corners");
+      Expect(asks_at_first_picture(), "which asks at its first picture: one mapping file gone");
+      over_corners();
+      {
+        std::vector<std::string> forced = first_frame_mask;
+        forced.push_back("--force-reconfigure");
+        opened(forced, "the same game with all its files, forced, over its corners");
+        Expect(asks_at_first_picture(), "which asks at its first picture: a forced line");
+      }
+      over_corners("[[100, 50], [400, 50], [400, 150], [100, 150]]", "    status: pending\n    stale_from: input\n");
+      opened(first_frame_mask, "the same game, its calibration pending under its owner with its files there");
+      Expect(asks_at_first_picture(), "which asks at its first picture: a pending calibration the launch cleans");
+      over_corners();
+      remove_maps();
+      {
+        std::vector<std::string> passes = program;
+        passes.push_back("--start-time=1");
+        opened(passes, "the same game without its six mapping files, its mask of a selected time: passes");
+        Expect(asks_at_first_picture(), "which asks at its first picture: the solve in passes");
+      }
+      // REFUSED BECAUSE NO LAUNCH HAS PLAYED THEM, with the start-up's own word for the solve: a line's
+      // reference that is another time than the calibration's; a calibration pending with its files marked
+      // as removed; a saved status that is neither pending nor complete.
+      over_corners();
+      {
+        std::vector<std::string> referenced = first_frame_mask;
+        referenced.push_back("--stitch-frame-time=00:00:05");
+        refused_for(
+            referenced,
+            handed("the line's reference is another time than the calibration's (--stitch-frame-time)"),
+            "a reference the game does not have, in the launch's own graph over its corners");
+      }
+      over_corners(
+          "[[100, 50], [400, 50], [400, 150], [100, 150]]",
+          "    status: pending\n    stale_from: input\n    artifacts_invalidated: true\n");
+      refused_for(
+          first_frame_mask,
+          handed("the calibration is pending from the stage input"),
+          "a calibration pending with its files marked as removed, in the launch's own graph over its corners");
+      over_corners("[[100, 50], [400, 50], [400, 150], [100, 150]]", "    status: failed\n");
+      refused_for(
+          first_frame_mask,
+          handed("status failed"),
+          "a saved status that is neither pending nor complete, in the launch's own graph over its corners");
+      for (const char* none : {"~", "[[0, 0], [0, 0], [0, 0], [0, 0]]"}) {
+        over_corners(none);
+        remove_maps();
+        opened(first_frame_mask, std::string("the same game with no real corners in its file: ") + none);
+        Expect(asks_at_first_picture(), std::string("which asks at its first picture: ") + none);
+      }
+      // The same game WITHOUT THE SAVED OUTPUT'S NAME beside its corners, which a hand's edit or a layer
+      // above the game can leave (the shared cleanups take the name and the corners out together). With the
+      // board in use the launcher's resolver is asked of the launch as launched, with its corners, whatever
+      // its calibration (ProgramLaunch.h, ProgramNotPlayedWhateverItsCalibration), and holds corners to a
+      // saved output's name: the launch is refused in the launcher's words, ahead of the sentence above.
+      {
+        WriteGame(
+            game,
+            std::string(kCompleteSettings) + "    rink_mask_status: complete\nrink:\n" + std::string(kMaskFrameAlone) +
+                "  scoreboard: {perspective_polygon: [[100, 50], [400, 50], [400, 150], [100, 150]]}\n");
+        std::ofstream(game / "_hockeymon" / "rink_mask_0.png") << "a mask\n";
+        std::ofstream(game / "_hockeymon" / "stitching_canvas_provenance")
+            << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+               "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+               "max-canvas-dimension-applied=0\n";
+        remove_maps();
+        refused_for(
+            first_frame_mask,
+            "a Program launch the AMD launcher refuses: Scoreboard requires a saved output-generation identity",
+            "a game with its corners and no saved output's name, without its six mapping files, a mask of the "
+            "first frame, its board in use");
+      }
+      // THE CROPPER'S LAYOUT PICTURE behind such an alignment, with the board off (ScoreboardLaunch.h). The
+      // configurator hands the cropper the corners of its document whatever the board's use, and under the
+      // scoreboard layout's variable, which the desktop sets for every launch, a pause would keep the picture
+      // inside the old corners on the new output. Refused by name: in the graph the application makes again
+      // and in the one it keeps, into the sink that discards and under Program's preview. Without the
+      // variable the launch goes on (the row of a board that is off, above); and so it does under the
+      // variable where the game holds no real corners, where the configurator takes the saved output out
+      // first, and where the alignment is made in passes.
+      {
+        const fs::path frames = games.parent_path() / "new-alignment-layout-frames";
+        fs::create_directories(frames);
+        const std::string off = "--options=pipeline.hmplaycropper.show-scoreboard=0";
+        const std::string pictured =
+            "the picture a paused run keeps for the scoreboard's layout behind a new alignment made in the "
+            "launch's own graph: saved's alignment would be made in the graph the launch asks for (a file of the "
+            "alignment is missing), and the cropper of that graph is handed, at the launch, the corners the "
+            "launch's settings hold for the output it replaces: a pause would keep the picture inside them, of the "
+            "output the launch makes; make the alignment with a rink mask of a selected time, which is made in "
+            "passes, or from settings that hold no corners";
+        std::vector<std::string> again = first_frame_mask;
+        again.push_back(off);
+        std::vector<std::string> kept_graph = program;
+        kept_graph.insert(kept_graph.end(), {"--options=stitching.rink_mask_frame_time=auto", off});
+        const auto under_preview = [](std::vector<std::string> line) {
+          for (std::string& word : line)
+            if (word == "--enable-sinks=FAKE")
+              word = "--enable-sinks=RENDER";
+          return line;
+        };
+        setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+        over_corners();
+        remove_maps();
+        refused_for(again, pictured, "the board off under the layout's variable, in the graph made again");
+        refused_for(kept_graph, pictured, "the board off under the layout's variable, in the graph that is kept");
+        {
+          const PreviewEnvironmentKept kept;
+          setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
+          refused_for(under_preview(again), pictured, "the same under Program's preview, in the graph made again");
+          refused_for(
+              under_preview(kept_graph), pictured, "the same under Program's preview, in the graph that is kept");
+        }
+        for (const char* none : {"~", "[[0, 0], [0, 0], [0, 0], [0, 0]]"}) {
+          over_corners(none);
+          remove_maps();
+          opened(again, std::string("the board off under the variable, no real corners in the file: ") + none);
+        }
+        over_corners();
+        fs::remove(game / "_hockeymon" / "mapping_0000.tif");
+        opened(again, "the board off under the variable, one mapping file gone of six");
+        over_corners();
+        {
+          std::vector<std::string> forced = again;
+          forced.push_back("--force-reconfigure");
+          opened(forced, "the board off under the variable, forced");
+        }
+        over_corners();
+        remove_maps();
+        {
+          std::vector<std::string> passes = program;
+          passes.insert(passes.end(), {"--start-time=1", off});
+          opened(passes, "the board off under the variable, the alignment made in passes");
+        }
+        unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+      }
+      // THE STITCHER'S UNTONED CORNERS behind such an alignment (ScoreboardLaunch.h). Where a reading layout
+      // is in use the configurator gives the stitcher of the launch's graph the corners the launch's
+      // settings hold, to leave untoned for the reader: the corners of the output the launch replaces. On
+      // Program's line such a launch reads its board and is refused in the sentence above. The panorama's
+      // line has no cropper and is refused in a sentence of its own; with no layout in use its stitcher is
+      // given nothing, at eight bits the cropper tones behind the reader, and where the configurator takes
+      // the saved output out first there are no corners to give. By reading: no launch has shown the region.
+      {
+        const std::string real = "[[100, 50], [400, 50], [400, 150], [100, 150]]";
+        const std::string layout = (games.parent_path() / "reader.json").string();
+        const std::string untoned =
+            "leaving the corners of the output a launch replaces untoned on the output it makes: saved's alignment "
+            "would be made in the graph the launch asks for (a file of the alignment is missing), and the stitcher "
+            "of that graph is given, at the launch, the corners the launch's settings hold for the output it "
+            "replaces, to leave untoned for the reader of its scoreboard: their region of the new output would "
+            "stay untoned; make the alignment with a rink mask of a selected time, which is made in passes, or "
+            "from settings that hold no corners";
+        over_corners(real, complete, layout);
+        remove_maps();
+        refused_for(
+            playback,
+            untoned,
+            "the panorama's line of a game without its six mapping files, a layout in use, over its corners");
+        refused_for(
+            first_frame_mask,
+            handed("a file of the alignment is missing"),
+            "Program's line of the same game: the board that is read is refused first");
+        opened(
+            with({"--options=pipeline.hmstitcher.properties.high-bit-depth=0"}),
+            "the panorama's line of the same game at eight bits by the line's word");
+        over_corners(real, complete, layout);
+        opened(
+            with({"--force-reconfigure"}),
+            "the panorama's line of the game with all its files, forced, a layout in use");
+        over_corners(real, complete, layout);
+        fs::remove(game / "_hockeymon" / "mapping_0000.tif");
+        opened(playback, "the panorama's line with one mapping file gone of six, a layout in use");
+        over_corners();
+        remove_maps();
+        opened(playback, "the panorama's line of the game without its six mapping files, no layout in use");
+        for (const char* none : {"~", "[[0, 0], [0, 0], [0, 0], [0, 0]]"}) {
+          over_corners(none, complete, layout);
+          remove_maps();
+          opened(playback, std::string("the panorama's line, a layout in use, no real corners in the file: ") + none);
+        }
+      }
       masked("");
     }
     turned.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
@@ -13452,16 +13724,17 @@ void TheExportedJob(const fs::path& games) {
   // A job that turns the saved output is its line's launch that turns (unit 30c), on either of its lines.
   // The stitched-only job plays the turned panorama. Program's job makes the turned output's mask in passes
   // of its own, and its corners are retired with the output they were chosen on: the board the baseline
-  // draws is then asked for at the first picture, and the page there, behind the passes and under an
-  // archive, is refused in the scoreboard's own sentence, with the flag as without it. Run detached or with
+  // draws is then asked for at the first picture, and the page there, behind the passes in a managed run,
+  // is refused in the scoreboard's own sentence, with the flag as without it. Run detached or with
   // prompts disabled the job would come to its first picture without corners, which no launch with the job's
   // flag has played behind a turn: refused by the job's name, where the same line without the flag goes on.
   // A line that hides the board asks nobody and goes on.
   {
     const std::string page_behind =
-        "selecting the scoreboard's corners behind a turn of the saved output, with an archive or a preview on the "
-        "launch: the launch draws or reads a scoreboard, and Program of saved would ask for its corners at its "
-        "first picture once the turned output's rink mask is made";
+        "selecting the scoreboard's corners behind a turn of the saved output in a managed run: the launch draws "
+        "or reads a scoreboard, and Program of saved would ask for its corners at its first picture once the "
+        "turned output's rink mask is made; the launch has no preview, and no launch of the one application has "
+        "played that page under a manifest without one";
     std::vector<std::string> turned = bare;
     turned.push_back("--stitch-rotate-degrees=1.5");
     refused_for(turned, page_behind, "a job that turns the saved output, whose board would be asked for at a page");

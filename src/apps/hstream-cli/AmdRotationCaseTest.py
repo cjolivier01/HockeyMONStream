@@ -132,6 +132,102 @@ FAULTS = (
     ("digits_plays", "saved_digits", "one", ("the status",), None),
     ("unowned_other", "saved_unowned", "launcher", ("the status",), None),
     ("unowned_other", "saved_unowned", "one", ("the status",), None),
+    # A rotation asked for while the scoreboard selector's page is open: the launcher refuses the epoch by
+    # name; the application takes it, a Cancel then plays on and a Save is refused by the selector, which
+    # ends the run.
+    ("epoch_under_page", "selector_open", "launcher", ("stopped at step",), 3),
+    ("epoch_refused_choosing", "selector_open", "one", ("An epoch under an open page was not taken",), None),
+    ("save_taken_turned", "selector_open", "one", ("The selector's answer to a Save under a turned output",), None),
+    ("save_refused_otherwise", "selector_open", "one",
+     ("The selector's answer to a Save under a turned output",), None),
+    ("refusal_plays_on", "selector_open", "one", ("a Save under a turned output", "the run's end"), None),
+    ("mask_under_page", "selector_open", "one", ("The run made a mask or a pair while the page stood open",), None),
+    ("refused_ends_unturned", "selector_open", "one", ("The masks of a run that a refused Save ended",), None),
+    # The same line launched again makes the turned output's mask again, by its configurator's record, which
+    # the run that a refused Save ended did not write.
+    ("refused_end_records", "selector_open", "one", ("The mask of the launch behind a refused Save",), None),
+    ("cancel_ends", "selector_open", "one", ("a Cancel under a turned output", "stopped at step"), None),
+    ("cancel_ends", "selector_open", "launcher", ("a rotation under an open selector", "stopped at step"), None),
+    # A rotation beside a request for the selector, and one at the start of a game without corners.
+    ("epoch_under_page", "selection_and_epoch", "launcher",
+     ("An epoch behind a request whose page is not open yet was not refused by name",), None),
+    ("request_in_turn", "selection_and_epoch", "launcher",
+     ("An epoch in one command with a request for the selector was not refused by name",), None),
+    ("request_in_batch", "selection_and_epoch", "one",
+     ("The command that held the request and an epoch was not refused in the handler's words",), None),
+    ("epoch_refused_choosing", "selection_and_epoch", "one",
+     ("A command behind the refused one was refused",), None),
+    ("epoch_under_page", "unselected_at_start", "launcher",
+     ("An epoch ahead of the first picture of a game without corners was not refused by name",), None),
+    ("epoch_refused_choosing", "unselected_at_start", "one",
+     ("An epoch ahead of the first picture of a game without corners was not taken",), None),
+    # The application turns first and asks nobody at the first picture: one that asks behind the turned
+    # output's mask stands at a page nobody answers.
+    ("page_behind_start_turn", "unselected_at_start", "one",
+     ("a rotation at the start of a game without corners", "stopped at step"), 3),
+    ("save_taken_turned", "selected_after_turn", "one",
+     ("The selector's answer to a Save at the page asked for in the turn",), None),
+    # An application whose page waits for the turn: this test's stand-in holds its mask until the case has
+    # met the page, so the run stands; a program that makes its mask by itself shows the turned output there.
+    ("request_waits_turn", "selected_after_turn", "one", ("a selection after a rotation", "stopped at step"), 3),
+    ("refusal_plays_on", "selected_after_turn", "one",
+     ("a Save at the page asked for in the turn", "the run's end"), None),
+    # The archive a run was writing when a refused Save ended it: its file is there and does not read.
+    ("refused_finishes_archive", "selected_after_turn", "one",
+     ("The archive of a run a refused Save ended reads",), None),
+    ("refused_leaves_no_archive", "selected_after_turn", "one",
+     ("The run a refused Save ended left no archive's file",), None),
+    # Corners chosen on a turned output, in the run that turned it.
+    ("request_in_turn", "selected_after_turn", "launcher", ("stopped at step",), 3),
+    ("still_unturned", "selected_after_turn", "launcher",
+     ("The page showed the snapshot of the output the run had left",), None),
+    ("still_unturned", "selected_after_turn", "one",
+     ("The page showed the snapshot of the output the run had left",), None),
+    ("committed_other_output", "selected_after_turn", "one",
+     ("The corners were not reported for the turned output",), None),
+    ("board_late", "selected_after_turn", "launcher", ("where the board is drawn from",), None),
+    ("board_late", "selected_after_turn", "one", ("where the board is drawn from",), None),
+    ("draft_of_old_output", "selected_after_turn", "launcher",
+     ("the draft holds the corners of the output the run left",), None),
+    ("draft_of_old_output", "selected_after_turn", "one",
+     ("the draft holds the corners of the output the run left",), None),
+    # The next launch: a configurator that goes by its record drops the corners with the mask it makes again.
+    ("corners_stay", "selected_after_turn", "one",
+     ("The next launch kept the corners chosen on the turned output",), None),
+    # A run that reads the scoreboard through a layout, turned.
+    ("reads_unchosen", "read_through_turn", "launcher",
+     ("A reading was published from the turned output before corners were chosen on it",), None),
+    ("no_wait", "read_through_turn", "one",
+     ("The reader did not wait once, from the selection to the first frame left untoned at its corners",), None),
+    ("never_handed", "read_through_turn", "launcher",
+     ("The reader did not wait once, from the selection to the first frame left untoned at its corners",), None),
+    ("tones_under_same", "read_through_turn", "one",
+     ("The corners chosen on the turned output were not read under that output's own angle",), None),
+    ("handed_other_order", "read_through_turn", "launcher",
+     ("the order of the run's two lines for the corners it hands its stitcher",), None),
+    ("handed_other_order", "read_through_turn", "one",
+     ("the order of the run's two lines for the corners it hands its stitcher",), None),
+    # The board a reader samples on a turned output, in the pictures a pause keeps.
+    ("board_toned", "untoned_after_turn", "launcher",
+     ("The board the reader samples after a selection on a turned output is toned",), None),
+    ("tones_under_same", "untoned_after_turn", "one",
+     ("The board the reader samples under the turned output's own angle is toned",), None),
+    ("never_applied", "untoned_after_turn", "launcher",
+     ("The cropper did not take the chosen corners once more from the epoch's first frame",), None),
+    ("handed_other_order", "untoned_after_turn", "one",
+     ("The stitcher was not handed the chosen corners and its epoch with them, in this program's order",), None),
+    # Corners saved just ahead of a rotation.
+    ("never_handed", "selected_then_turned", "one",
+     ("The corners chosen on the launch's output were not read: the stitcher did not leave them untoned",), None),
+    ("epoch_before_corners", "selected_then_turned", "one",
+     ("The stitcher was not handed the saved corners ahead of the epoch",), None),
+    ("refuses_behind_page", "selected_then_turned", "one",
+     ("An epoch behind an answered page was refused",), None),
+    ("handed_twice", "selected_then_turned", "launcher",
+     ("The stitcher was not handed the corners chosen on the launch's output",), None),
+    ("handed_twice", "read_through_turn", "one",
+     ("The stitcher was not handed the corners chosen on the turned output, and its epoch with them, once each",),
+     None),
 )
 
 
@@ -180,8 +276,21 @@ def main():
         programs.mkdir()
         desk = program(programs, "desk", "desk")
         # The stand-in's archives and recordings say what they hold as text.
+        def boards(archive, reference):
+            """An archive's text says the board each picture shows: the same board is near, any other far."""
+            ours, theirs = (json.loads(Path(path).read_text())["boards"] for path in (archive, reference))
+            assert len(ours) == len(theirs), (len(ours), len(theirs))
+            return [0.5 if mine is not None and mine == other else 20.0 for mine, other in zip(ours, theirs)]
+
+        def levels(directory):
+            """A stand-in's kept board is its levels as text, beside what the run says of the picture."""
+            described = json.loads((Path(directory) / "frame.json").read_text())
+            assert described.get("source") == "stitched", described
+            return json.loads((Path(directory) / "frame.png").read_text())
+
         reads = module.Reads(lambda path: json.loads(Path(path).read_text()),
-                             lambda path: json.loads(Path(path).read_text()))
+                             lambda path: json.loads(Path(path).read_text()), boards,
+                             lambda snapshot: [[40, 40], [340, 40], [340, 190], [40, 190]], levels)
         count = [0]
 
         def invocation(role, fault=None, quiet=None, marks=True, **more):
@@ -194,7 +303,8 @@ def main():
             faulty = program(programs, "%s-%s-%d" % (role, fault, count[0]), plays, fault) if fault else good
             launcher = program(programs, "calibrates-%d" % count[0], "launcher") if role == "saved" else None
             run = module.Run(good, plays == "one", desk, source, START, scratch / ("run-%d" % count[0]),
-                             str(snapshot), reads=reads, patience=120, quiet=quiet, launcher=launcher, marks=marks)
+                             str(snapshot), reads=reads, patience=120, quiet=quiet, launcher=launcher, marks=marks,
+                             stand=1.0)
             return run, faulty
 
         def quietly(function):
@@ -219,8 +329,16 @@ def main():
             # Whose calibration the game's is: saved under an owner by the launcher, and not by the application.
             expect(run.owned == (role != "one"), "the %s's role: the game's state is saved under an owner: %s" % (
                 role, run.owned))
-        expect(len(module.CASES) == 31 and len(module.LIVE) == 21,
-               "thirty-one cases, twenty-one of them during Play")
+        expect(len(module.CASES) == 38 and len(module.LIVE) == 28,
+               "thirty-eight cases, twenty-eight of them during Play")
+        # A selector that has its model proposes corners for a game without any: the cases that look at such
+        # a page's draft take a suggestion as they take none.
+        for role in ("launcher", "one"):
+            run, _ = invocation(role, quiet=30, proposes=True)
+            names = ["selector_open", "unselected_at_start", "selected_after_turn"]
+            failed, error = quietly(lambda: module.play(run, names))
+            expect(error is None and not failed,
+                   "the %s's role with a selector that proposes: %s" % (role, str(failed or error)[:900]))
         expect(list(module.NOT_PLAYED) == ["one"] and list(module.NOT_PLAYED["one"]) == ["end_deadline"],
                "one case is not played by one role")
         # A case that is not a role's, named by hand, says why.

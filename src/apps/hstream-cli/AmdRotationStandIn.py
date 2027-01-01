@@ -45,6 +45,9 @@ import uuid
 
 import yaml
 
+# The selector's page is the scoreboard stand-in's: one page server for both twins.
+from AmdScoreboardStandIn import Page
+
 SOLVE = ["input", "orientation", "features", "matching", "optimizer", "projection", "canvas"]
 PNG = b"\x89PNG\r\n\x1a\n"
 NO_CORNERS = "0,0,0,0,0,0,0,0"
@@ -54,6 +57,27 @@ FRAME_NS = 16683333
 TURNED_UNDER_A_REPLAY = ("The stitched output is not turned while a recording is replayed: its detections are of "
                          "the output it was recorded from")
 ALIGNMENT = "the stand-in's alignment\n"
+# The scoreboard's selector in a run that is turned: the launcher's words for an epoch while the corners are
+# being chosen and for a request while the output is being turned; the selector's for a Save at a page
+# that opened on another stitched output than the run is on, and for one at a page the game's scoreboard
+# has changed under, as a rotation's commit changes it, which retires the corners; and the application's
+# handler's for one command that holds the request beside another assignment.
+CHOOSING = "the stitched output is not turned while the scoreboard's corners are being chosen"
+BEING_TURNED = "playcropper0 scoreboard-reselect: the stitched output is being turned"
+OUTPUT_CHANGED = "Stitched output changed while the scoreboard selector was open; reopen it on the current canvas"
+BOARD_CHANGED = "The game scoreboard changed. Reopen the selector to review the current layout and corners."
+NO_ROLLBACK = "runtime command failed: property has no rollback snapshot: playcropper0.scoreboard-reselect"
+SUGGESTED = "Suggested scoreboard corners. Review or adjust them, then save."
+RESELECT = "playcropper0 scoreboard-reselect=1"
+# A run that reads the scoreboard through a layout: its reading's record, the cropper's lines when it drops
+# its corners, when its reader begins to wait for a frame the stitcher left untoned at them and when it reads
+# again, and the run's two lines when it hands the stitcher corners chosen at a page.
+READING = "HSTREAM_SCOREBOARD_READING time-ns=%d home_score=-"
+DROPPED_CORNERS = "Scoreboard overlay disabled by configured sentinel"
+READER_WAITS = "Scoreboard readings wait for a frame the stitcher left untoned at their corners"
+READER_RESUMES = "Scoreboard readings resume after %d frame%s the stitcher toned at their corners"
+UNTONED = "hmstitcher: scoreboard corners to leave untoned: "
+EPOCHS_OWN = "hmstitcher: scoreboard corners given as its output epoch's own: "
 SHARED_GRAPH = "HSTREAM_HIGH_BIT_DEPTH mode=forced-on"
 
 
@@ -286,7 +310,9 @@ class Launch:
         """The mask of an output: the same picture each time it is made for that output, as a mask made
         again from the frame a game kept is."""
         self.saved.mask.write_bytes(PNG + ("a mask of %s degrees\n" % number(angle)).encode())
-        self.saved.still.write_bytes(PNG + b"a stitched still\n")
+        # The stitched still is the output's own picture: another for another rotation.
+        if self.fault != "still_unturned" or not self.saved.still.exists():
+            self.saved.still.write_bytes(PNG + ("a stitched still of %s degrees\n" % number(angle)).encode())
 
     def publish(self, game, angle):
         """A mask's publication: the output's name, the mask's frame, and nothing of an authorization left
@@ -568,6 +594,34 @@ class Playback:
         self.masks = 0
         # Whether the mask that is being made stands until the cases say it may end (their two marks).
         self.stands = False
+        # The scoreboard's selector: the page that is open and the output it opened on, a request that waits
+        # for the next pair, and whether the first picture of a game without corners still owes its page: the
+        # overlay on, somebody to ask, and no corners.
+        self.page, self.page_output, self.requested, self.requested_at = None, None, False, 0.0
+        # The board each picture shows, for an archive's text: the corners in force and the output they are of,
+        # or none. Corners saved at a page are drawn from the picture the cropper held: the next one.
+        self.boards, self.saved_at = [], 0
+        # A reader: the launch reads the board through a layout and logs its readings. The stitcher tones the
+        # panorama where the launch's exposure is above nought, and leaves the corners it was given untoned:
+        # the launch's, for the launch's output, and none under a turned output's epoch until it is handed the
+        # ones chosen there. The pairs stitched before a hand-over are still on their way to the cropper.
+        self.reads = (bool(launch.options.get("rink.scoreboard.readings.layout")) and
+                      launch.options.get("rink.scoreboard.readings.log") == "true" and not launch.panorama)
+        self.tones = float(launch.options.get("video_out.tone.exposure", "0")) > 0
+        self.untoned, self.on_the_way = self.corners(), 0
+        self.waiting, self.passed, self.drop_owed, self.applies = False, 0, False, False
+        # The corners the last page saved, and whether a page has been answered.
+        self.chosen, self.closed_a_page = None, False
+        self.overlay = (launch.options.get("pipeline.hmplaycropper.show-scoreboard") == "1" and
+                        not launch.panorama)
+        unattended = os.environ.get("HM_NO_SCOREBOARD") == "1" or os.environ.get("HSTREAM_PROGRAM_BATCH") == "1"
+        self.first_page = (launch.options.get("pipeline.hmplaycropper.show-scoreboard") == "1" and
+                           not launch.panorama and not unattended and self.corners() is None)
+        self.snapshot = self.saved.state / "s.png"
+        # A case that writes into the run's input at `ready` says so: the first picture's page waits for that
+        # line, however late this reader has it.
+        self.awaits_input = os.environ.get("ROTATION_INPUT_AT_READY") == "1"
+        self.heard = threading.Event()
         self.commands = queue.Queue()
         threading.Thread(target=self.read, daemon=True).start()
         limit = float(launch.values.get("time-limit", "0.25"))
@@ -583,7 +637,167 @@ class Playback:
                 with open(self.launch.told["input"], "a") as heard:
                     heard.write(line)
             self.commands.put(line.rstrip("\n"))
+            self.heard.set()
         self.commands.put(None)
+        self.heard.set()
+
+    # The scoreboard's selector.
+    def corners(self):
+        return (self.saved.read().get("rink", {}).get("scoreboard") or {}).get("perspective_polygon")
+
+    def choosing(self):
+        """Whether the corners are being chosen: a page is open, a request waits for its picture, or the
+        first picture of a game without corners has not left the cropper."""
+        return self.page is not None or self.requested or self.first_page
+
+    def draft(self):
+        corners = self.corners()
+        points = yaml.safe_load(corners) if isinstance(corners, str) else corners or []
+        message = "Review the corners, then save the selection."
+        if not points and self.launch.told.get("proposes"):
+            # The selector proposes corners for a game that has none, where its model is there.
+            points, message = [[60, 30], [260, 30], [260, 110], [60, 110]], SUGGESTED
+        if not corners and self.fault == "draft_of_old_output":
+            # A faulty selector starts from the corners the launcher's own test writes, which a turn retired.
+            points = [[100, 100], [300, 100], [300, 180], [100, 180]]
+        return dict(message=message, points=points)
+
+    def take(self, points):
+        """The page's Save: the selector saves corners for the game's scoreboard and the stitched output its
+        page opened on. It refuses, each in its sentence, where the game's corners are no more the ones the
+        page opened on, as behind a rotation's commit, and where the run has been turned since."""
+        self.save_refusal = None
+        if self.fault != "save_taken_turned":
+            if self.corners() != self.page_corners:
+                self.save_refusal = BOARD_CHANGED
+            elif (self.angle, self.authorization) != self.page_output:
+                self.save_refusal = OUTPUT_CHANGED
+        if self.save_refusal and self.fault == "save_refused_otherwise":
+            # A faulty selector refuses the Save in another sentence.
+            self.save_refusal = OUTPUT_CHANGED if self.save_refusal == BOARD_CHANGED else BOARD_CHANGED
+        if self.save_refusal:
+            return False
+        game = self.saved.read()
+        game.setdefault("rink", {}).setdefault("scoreboard", {})["perspective_polygon"] = points
+        self.saved.write(game)
+        self.chosen = points
+        return True
+
+    def declined(self):
+        pass
+
+    def hand_over(self):
+        """The corners chosen at a page, handed to a stitcher that leaves the board untoned: as corners, and
+        where the run's output was turned under an authorization, whose epoch carries corners of its own, with
+        that epoch again. Each program says its two lines in its own order. The pairs stitched before are
+        toned at those corners."""
+        if not (self.reads and self.tones):
+            return
+        corners = self.chosen
+        text = ",".join("%f" % value for point in corners for value in point)
+        lines = [UNTONED + text] + ([EPOCHS_OWN + text] if self.authorization else [])
+        if self.application != (self.fault == "handed_other_order"):
+            lines.reverse()
+        for line in lines * (2 if self.fault == "handed_twice" else 1):
+            say(line)
+        if self.fault != "never_handed":
+            self.untoned = corners
+        self.on_the_way = 0 if self.fault == "no_wait" else 3
+        # The cropper takes the corners once more from the first frame whose epoch names them.
+        self.applies = bool(self.authorization) and self.fault != "never_applied"
+
+    def keep_board(self):
+        """A pause under the layout's variable keeps the board the reader samples: the stitched picture inside
+        the cropper's corners, as its levels; raised by the exposure's gain where the stitcher toned it."""
+        directory, corners = os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"), self.corners()
+        if not directory or not self.reads or corners is None:
+            return
+        toned = self.tones and not (self.untoned == corners and self.on_the_way == 0)
+        if self.fault == "board_toned":
+            toned = self.tones
+        gain = 2 ** 0.65 if toned else 1.0
+        levels = [min(255, int(value * gain)) for value in (40, 80, 120, 160, 100, 90, 140, 60)]
+        Path(directory, "frame.json").write_text(json.dumps(dict(source="stitched", width=4, height=2)))
+        Path(directory, "frame.png").write_text(json.dumps(levels))
+
+    def read_board(self):
+        """What the cropper's reader makes of the picture it was just handed: a reading, where the stitcher
+        left the reader's corners untoned on it or tones nothing; else it waits, and says so once."""
+        corners = self.corners()
+        if self.drop_owed:
+            # The turned output's first picture: the cropper drops the corners of the output the run left.
+            self.drop_owed = False
+            say(DROPPED_CORNERS)
+        if not self.reads:
+            return
+        if corners is None:
+            if self.fault == "reads_unchosen" and self.authorization:
+                say(READING % (self.pair * FRAME_NS))
+            return
+        readable = not self.tones or (self.untoned == corners and self.on_the_way == 0)
+        if self.on_the_way:
+            self.on_the_way -= 1
+        if not readable:
+            if not self.waiting:
+                self.waiting, self.passed = True, 0
+                say(READER_WAITS)
+            self.passed += 1
+            return
+        if self.applies:
+            self.applies = False
+            say("Loaded scoreboard perspective polygon")
+        if self.waiting:
+            self.waiting = False
+            say(READER_RESUMES % (self.passed, "" if self.passed == 1 else "s"))
+        say(READING % (self.pair * FRAME_NS))
+
+    def open_page(self):
+        self.requested = self.first_page = False
+        self.page_output = (self.angle, self.authorization)
+        self.page_corners = self.corners()
+        # The selector shows the snapshot it began on, whatever becomes of the game's under its page; and a
+        # mask the stitcher's worker was making when the page opened is finished under it.
+        self.page_picture = self.snapshot.read_bytes() if self.snapshot.exists() else None
+        self.page_job = self.job is not None and self.begun
+        self.page = Page(self)
+        sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n"
+                         "  %s/?token=%s\n" % (self.page.origin, self.page.token))
+        sys.stderr.flush()
+
+    def close_page(self):
+        """The page's answer. A Save the selector refused ends the run by the cropper's error: its status."""
+        answer, page, self.page = self.page.answer, self.page, None
+        page.close()
+        self.closed_a_page = True
+        if answer == ("refused",) and self.fault == "refusal_plays_on":
+            # A faulty program plays on behind a Save its selector refused.
+            say("Scoreboard selection cancelled; keeping previous selection")
+            return None
+        if answer == ("refused",) or (answer == ("cancel",) and self.fault == "cancel_ends"):
+            say("ERROR from playcropper0: " + (getattr(self, "save_refusal", None) or OUTPUT_CHANGED))
+            if self.job is not None and self.fault != "refused_ends_unturned":
+                # On its way out the run makes and publishes the mask of the epoch its stitcher was given.
+                self.begin_job()
+                time.sleep(max(0.0, self.finishes - time.monotonic()))
+                self.finish_job()
+                if self.fault == "refused_end_records":
+                    # A faulty program writes, with that mask, the record of the rotation it was made for:
+                    # its next launch at that rotation plays the mask and makes none.
+                    game = self.saved.read()
+                    game.setdefault("stitching", {})["generated_field_mask_post_stitch_rotate_degrees"] = self.given[0]
+                    self.saved.write(game)
+            self.cut_archives_short()
+            return 13
+        if answer == ("save",):
+            say("Loaded scoreboard perspective polygon from config reload")
+            # The corners are reported for the stitched output the run is on, with every line of its name.
+            named = output_name(self.launch_angle if self.fault == "committed_other_output" else self.angle)
+            say("HSTREAM_SCOREBOARD_SELECTION status=committed generation=" + named)
+            self.saved_at = self.frames + (5 if self.fault == "board_late" else 0)
+            self.hand_over()
+        else:
+            say("Scoreboard selection cancelled; keeping previous selection")
+        return None
 
     def geometry(self, angle, authorization):
         revision = output_name(angle) + ":" + authorization
@@ -616,9 +830,19 @@ class Playback:
                 for key in [key for key in game.get("rink", {}) if key.startswith("stitched_output_pending_")]:
                     game["rink"].pop(key)
                 self.saved.write(game)
+            if not self.launch.panorama and self.fault == "tones_under_same":
+                # A stitcher that was never given the chosen corners tones the board under the output's own
+                # angle, whose epoch names none.
+                self.untoned = None
             self.angle, self.authorization = angle, authorization
             self.geometry(angle, authorization)
             return
+        if (self.application and authorization and self.first_page and self.page is None and
+                self.fault != "page_behind_start_turn"):
+            # The turned output's epoch carries corners of its own, none, and the application's cropper takes
+            # them for a board that is switched off: the first picture's page, which the launch owed, is
+            # asked of nobody. A faulty one asks it behind the turned output's mask.
+            self.first_page = False
         if self.job is None and not self.dropping:
             self.start_job()
 
@@ -656,6 +880,12 @@ class Playback:
                 self.start_job()
             return
         self.launch.publish(game, angle)
+        # A turned output's epoch carries corners of its own, none: the stitcher tones that output whole, and
+        # the cropper drops its corners at that output's first picture.
+        if (angle, authorization) != (self.angle, self.authorization) and authorization:
+            self.drop_owed = self.reads or self.overlay
+            if self.fault != "untoned_kept":
+                self.untoned = None
         if self.fault == "rotation_saved":
             game.setdefault("stitching", {})["post_stitch_rotate_degrees"] = angle
         self.saved.write(game)
@@ -684,6 +914,10 @@ class Playback:
         angle, authorization, _ = read_epoch(text)
         if self.paused:
             self.refuse_epoch("the stitched output is not turned while the run is paused")
+            return False
+        if self.choosing() and self.fault != "epoch_under_page":
+            # The page shows one stitched output and saves corners for that output alone.
+            self.refuse_epoch(CHOOSING)
             return False
         if self.launch.replays and angle != self.launch_angle and self.fault != "replay_turned":
             # A run that replays a recording produces the recording's output and no other.
@@ -729,6 +963,33 @@ class Playback:
                     if self.fault == "unusable_applied":
                         say("runtime property " + part)
                     return
+        asks = RESELECT in assignments
+        if self.application and asks and len(assignments) > 1 and self.fault != "request_in_batch":
+            # The application's handler takes each property's value first, for the rollback of a command of
+            # more than one assignment, and nothing reads the request back: the command applies nothing.
+            say(NO_ROLLBACK)
+            return
+        for part in assignments:
+            if part.startswith("hmstitcher0 exposure="):
+                # The running stitcher's exposure: above nought it tones the panorama.
+                self.tones = float(part.partition("=")[2]) > 0
+        if self.application and epochs and self.closed_a_page and self.fault == "refuses_behind_page":
+            # A faulty application refuses the first epoch behind an answered page.
+            self.closed_a_page = False
+            self.refuse_epoch(CHOOSING)
+            return
+        if asks and not self.application and (epochs or self.pending()) and self.fault != "request_in_turn":
+            # The launcher takes no request for the selector in a command that turns the output, and none
+            # while the output is being turned: the command applies nothing.
+            if epochs:
+                self.refuse_epoch(CHOOSING)
+            else:
+                say("runtime command failed: " + BEING_TURNED)
+            return
+        if self.application and epochs and (self.choosing() or asks) and self.fault == "epoch_refused_choosing":
+            # A faulty application refuses an epoch while the corners are being chosen.
+            self.refuse_epoch(CHOOSING)
+            return
         if not self.application and epochs:
             if epochs[-1] != len(assignments) - 1:
                 self.refuse_epoch("the stitched output is not turned unless its epoch is the last of its command")
@@ -762,6 +1023,10 @@ class Playback:
                 self.give(text)
                 if self.application and self.fault == "admitted_said":
                     say("HSTREAM_AMD_ROTATION status=admitted degrees=1 authorization=none checked-ms=1 waited-ms=0")
+            if part == RESELECT:
+                # The cropper asks at its next picture, which is a moment away: a command that was written
+                # with the request is read ahead of the page. A second request is the page that is open.
+                self.requested, self.requested_at = self.page is None, time.monotonic()
             say("runtime property " + part)
 
     def finish_job_and_say(self, part):
@@ -828,6 +1093,7 @@ class Playback:
                     time.sleep(0.01)
                 self.finish_job()
             self.paused = True
+            self.keep_board()
             settles = not self.application
             if self.fault == "pause_unsettled":
                 settles = not settles
@@ -904,12 +1170,30 @@ class Playback:
         while not stopping and self.frames < self.limit:
             if launch.stop:
                 return launch.stop
+            if self.page is not None and self.page.answer is not None and self.fault != "epoch_before_corners":
+                # A page that has been answered is closed before the next command is read: corners saved at
+                # it are the stitcher's ahead of an epoch that was written behind the answer.
+                ended = self.close_page()
+                if ended is not None:
+                    return ended
+            if self.fault == "epoch_before_corners" and self.page is not None and self.page.answer is not None:
+                # The faulty program reads the command behind a page's answer ahead of closing the page. It
+                # waits for that command, so that which of the two it does first does not go by a pace.
+                waited = time.monotonic() + 5
+                while self.commands.empty() and time.monotonic() < waited:
+                    time.sleep(0.005)
             # The desktop's commands, each answered where it is read.
             try:
                 while True:
                     line = self.commands.get_nowait()
                     if line is None:
                         break
+                    if (self.page is not None and self.page.answer is not None and
+                            self.fault != "epoch_before_corners"):
+                        # A page that was answered since the loop looked is closed before the command behind it.
+                        ended = self.close_page()
+                        if ended is not None:
+                            return ended
                     if self.command(line):
                         stopping = True
                         break
@@ -928,6 +1212,34 @@ class Playback:
                 # An error of the stitcher's ends the run: no last record.
                 say("ERROR from hmstitcher0: " + self.failed)
                 return 1
+            # The application takes a request while its output is being turned, and its selector begins at
+            # once, on the output the run is leaving; a faulty one waits for the turn.
+            in_a_turn = (self.application and self.requested and self.job is not None and self.begun and
+                         self.fault != "request_waits_turn")
+            if self.page is None and (self.requested or self.first_page) and (self.job is None or in_a_turn) and (
+                    not self.dropping and not self.paused and time.monotonic() >= self.first_frame_at()) and (
+                        time.monotonic() - self.requested_at > 0.05):
+                if self.first_page and self.awaits_input and not self.heard.wait(10):
+                    return 1
+                if self.first_page and self.awaits_input and not self.commands.empty():
+                    continue
+                self.open_page()
+            if self.page is not None:
+                # The cropper holds its picture until the page is answered, and nothing comes meanwhile: the
+                # application's stitcher, which was given an epoch under the page, makes the turned output's
+                # mask behind the page's answer. A faulty one makes it while the page stands. A mask that was
+                # being made when the page opened is finished under it.
+                if self.job is not None and (self.page_job or self.fault == "mask_under_page"):
+                    self.begin_job()
+                    if time.monotonic() >= self.finishes and not self.stands:
+                        self.finish_job()
+                if self.page.answer is None:
+                    time.sleep(0.005)
+                    continue
+                ended = self.close_page()
+                if ended is not None:
+                    return ended
+                continue
             if self.job is not None:
                 self.begin_job()
                 if time.monotonic() >= self.finishes and not self.stands:
@@ -951,6 +1263,9 @@ class Playback:
             say("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (self.frames, self.pair * FRAME_NS))
             self.times.append(self.pair * FRAME_NS)
             self.order.append(self.geometries[-1][0])
+            corners = self.corners() if self.overlay and self.frames >= self.saved_at else None
+            self.boards.append("%s at %s" % (corners, number(self.angle)) if corners else None)
+            self.read_board()
             self.frames += 1
             self.pair += 1
             time.sleep(launch.pace)
@@ -967,6 +1282,21 @@ class Playback:
             return status
         return 3 if self.fault == "status" else 0
 
+    def cut_archives_short(self):
+        """A run that an error ended while it wrote an archive. The application leaves the archive's file as
+        far as it was written, under the name the line gave it: there, and not whole, so nothing reads it. A
+        faulty one finishes the file, or leaves none. The launcher leaves no file under an archive's name."""
+        launch = self.launch
+        if not self.application or self.fault == "refused_leaves_no_archive":
+            return
+        if self.fault == "refused_finishes_archive":
+            self.write_outputs()
+            return
+        for sink, key in (("ENCODE_FILE", "video_out.output_video_path"),
+                          ("ENCODE_STITCHED_FILE", "pipeline.sink5.output-file")):
+            if sink in launch.sinks and key in launch.options and self.times:
+                Path(launch.options[key]).write_text("an archive cut short behind %d pictures\n" % len(self.times))
+
     def write_outputs(self):
         """What the run leaves beside its game: its archives, each as a text of what it holds, which the
         cases' test reads in ffprobe's place, and its recording, as a text of its runs and geometries."""
@@ -977,6 +1307,7 @@ class Playback:
         first = times[0] if times else 0
         shown = [(pair - first) / 1e9 for pair in times]
         archive = dict(frames=len(times), audio=True, frame=FRAME_NS / 1e9, shown=shown, decoded=shown,
+                       boards=self.boards,
                        lengths=dict(video=len(times) * FRAME_NS / 1e9,
                                     audio=(shown[-1] if shown else 0) + FRAME_NS / 1e9))
         for sink, key in (("ENCODE_FILE", "video_out.output_video_path"),
