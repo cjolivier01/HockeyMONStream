@@ -544,68 +544,107 @@ void TestTheApplicationsStatements(const char* configurator, const char* applica
 }
 } // namespace
 
-// A job that is not played yet (JobNotPlayedYet): one that makes its alignment, one that calibrates in the graph
-// it asks for and one whose rink mask is made again for a kept frame of another precision, each with the
-// start-up's words for what it sees; nothing for a job that plays, for one whose rink mask is made in passes, and
-// for one that turns the saved output and makes neither.
+// A job that is not played yet (JobNotPlayedYet), each in its own sentence and in this order: one that
+// calibrates while a prompt's variable asks for its prompt, one that makes its alignment, one that frames a
+// saved alignment again, one that calibrates in the graph it asks for, and one whose rink mask is made again
+// for a kept frame of another precision; nothing for a job that plays, for one whose rink mask is made in
+// passes with nobody asked, and for one that turns the saved output and makes none of these.
 void TestAJobNotPlayedYet() {
-  Expect(
-      !amd::JobNotPlayedYet("game", false, false, false, false, ""),
-      "a job of a game that plays is asked nothing more");
-  Expect(!amd::JobNotPlayedYet("game", false, false, false, false, "words that say nothing"), "whatever the words");
-  // A rink mask in passes of its own, and a turn: neither an alignment nor the launch's own graph.
-  Expect(
-      !amd::JobNotPlayedYet("game", false, false, false, false, "no saved rink mask"),
-      "a job whose rink mask is made in passes of its own is asked nothing more");
-  Expect(
-      !amd::JobNotPlayedYet("game", false, false, false, false, "the saved output is of another rotation"),
-      "nor a job that turns the saved output");
-  const std::string first =
-      "an encode job of a game that would be calibrated first: game (WHY): a job plays a saved alignment, and makes "
-      "a rink mask only where it is of a selected time, in passes of its own";
-  const auto said = [&](const std::string& why) {
-    std::string words = first;
-    words.replace(words.find("WHY"), 3, why);
-    return std::optional<std::string>(words);
+  // What the start-up sees, by what is set.
+  const auto seen = [](const std::string& why, std::initializer_list<bool amd::JobsCalibration::*> set = {}) {
+    amd::JobsCalibration launch;
+    launch.why = why;
+    for (const auto member : set)
+      launch.*member = true;
+    return launch;
   };
-  const auto solves = amd::JobNotPlayedYet("game", true, false, false, false, "a pending calibration");
-  Expect(solves == said("a pending calibration"), "a job that makes its alignment: " + solves.value_or("nothing"));
-  const auto own = amd::JobNotPlayedYet("game", false, false, true, false, "no saved rink mask");
+  const auto under = [](amd::JobsCalibration launch, const std::string& variables) {
+    launch.prompted = variables;
+    return launch;
+  };
+  const auto solves = &amd::JobsCalibration::solves;
+  const auto reframes = &amd::JobsCalibration::reframes;
+  const auto own_graph = &amd::JobsCalibration::in_its_own_graph;
+  const auto masks = &amd::JobsCalibration::masks;
+  const auto precision = &amd::JobsCalibration::for_another_precision;
+  const auto says = [](const std::string& why, const std::string& sentence) {
+    return std::optional<std::string>(
+        "an encode job of a game that would be calibrated first: game (" + why + "): " + sentence);
+  };
+  const std::string plays_saved =
+      "a job plays a saved alignment, and makes a rink mask only where it is of a selected time, in passes of its "
+      "own";
+  const std::string frames = "a job frames no saved alignment again";
+  const std::string another_precision =
+      "a job makes no rink mask again for a frame the game keeps at another precision than the launch stitches at";
+  const auto no_operator = [](const std::string& variables) {
+    return "a job has no operator to answer a calibration's prompt (" + variables + ")";
+  };
+  const auto ask = [](const amd::JobsCalibration& launch) { return amd::JobNotPlayedYet("game", launch); };
+
+  // Played: a game that plays, whatever the words and whatever the prompts' variables say; a rink mask in
+  // passes of its own; a turn, which is none of these.
+  Expect(!ask(seen("")), "a job of a game that plays is asked nothing more");
+  Expect(!ask(seen("words that say nothing")), "whatever the words");
   Expect(
-      own == said("no saved rink mask"),
-      "a job whose rink mask is made in the graph it asks for: " + own.value_or("nothing"));
-  const auto each = amd::JobNotPlayedYet("game", true, false, true, false, "no saved state");
-  Expect(each == said("no saved state"), "a job that solves in the graph it asks for: " + each.value_or("nothing"));
-  // A mask made again for a kept frame of another precision: the job's own sentence for it; a solve beside
-  // it is said first.
-  const auto precision =
-      amd::JobNotPlayedYet("game", false, false, false, true, "the saved rink mask keeps its frame at ten bits");
+      !ask(under(seen(""), "HSTREAM_RINK_MASK_PAINT_FLOW")),
+      "a job of a game that plays under a prompt's variable: no calibration, and no prompt");
+  Expect(!ask(seen("no saved rink mask", {masks})), "a job whose rink mask is made in passes of its own is played");
+  Expect(!ask(seen("the saved output is of another rotation")), "and a job that turns the saved output");
+  // A prompt's variable, on a launch that calibrates in whatever way: said first.
+  for (const auto& set : std::vector<std::vector<bool amd::JobsCalibration::*>>{
+           {masks}, {solves}, {reframes, masks}, {own_graph, masks}, {masks, precision}, {solves, own_graph}}) {
+    amd::JobsCalibration launch;
+    launch.why = "why";
+    for (const auto member : set)
+      launch.*member = true;
+    Expect(
+        ask(under(launch, "HSTREAM_RINK_LEVELING_FLOW")) == says("why", no_operator("HSTREAM_RINK_LEVELING_FLOW")),
+        "a job that calibrates under a prompt's variable is refused for the prompt, whatever it would make");
+  }
   Expect(
-      precision == std::optional<std::string>(
-                       "an encode job of a game that would be calibrated first: game (the saved rink mask keeps its "
-                       "frame at ten bits): a job makes no rink mask again for a frame the game keeps at another "
-                       "precision than the launch stitches at"),
-      "a job whose mask would be made again for another precision: " + precision.value_or("nothing"));
+      ask(under(seen("why", {masks}), "HSTREAM_PROJECTION_CROP_FLOW, HSTREAM_RINK_MASK_PAINT_FLOW")) ==
+          says("why", no_operator("HSTREAM_PROJECTION_CROP_FLOW, HSTREAM_RINK_MASK_PAINT_FLOW")),
+      "under two variables, both are named");
+  // An alignment, and the launch's own graph.
   Expect(
-      amd::JobNotPlayedYet("game", true, false, false, true, "why") == said("why"),
-      "a job that makes its alignment is refused for that first");
-  // A saved alignment framed again (a pending view edit, unit 30g): the job's own sentence for it, whichever
-  // graph frames it; a solve is said first, and the view edit before a mask of another precision.
-  const std::optional<std::string> framed(
-      "an encode job of a game that would be calibrated first: game (a pending view edit): a job frames no saved "
-      "alignment again");
+      ask(seen("a pending calibration", {solves})) == says("a pending calibration", plays_saved),
+      "a job that makes its alignment");
   Expect(
-      amd::JobNotPlayedYet("game", false, true, false, false, "a pending view edit") == framed,
+      ask(seen("no saved rink mask", {own_graph, masks})) == says("no saved rink mask", plays_saved),
+      "a job whose rink mask is made in the graph it asks for");
+  Expect(
+      ask(seen("a completion the environment asks for", {own_graph})) ==
+          says("a completion the environment asks for", plays_saved),
+      "a job whose own graph completes a calibration");
+  Expect(
+      ask(seen("no saved state", {solves, own_graph, masks})) == says("no saved state", plays_saved),
+      "a job that solves in the graph it asks for");
+  // A saved alignment framed again (a pending view edit, unit 30g), whichever graph frames it: behind a
+  // solve and before the launch's own graph and a mask of another precision.
+  Expect(
+      ask(seen("a pending view edit", {reframes, masks})) == says("a pending view edit", frames),
       "a job that frames a saved alignment again, its mask made in passes");
   Expect(
-      amd::JobNotPlayedYet("game", false, true, true, false, "a pending view edit") == framed,
+      ask(seen("a pending view edit", {reframes, own_graph})) == says("a pending view edit", frames),
       "a job that frames a saved alignment again in the graph it asks for");
   Expect(
-      amd::JobNotPlayedYet("game", false, true, false, true, "a pending view edit") == framed,
+      ask(seen("a pending view edit", {reframes, masks, precision})) == says("a pending view edit", frames),
       "a job that frames again over a kept frame of another precision");
   Expect(
-      amd::JobNotPlayedYet("game", true, true, true, false, "why") == said("why"),
+      ask(seen("why", {solves, reframes, own_graph})) == says("why", plays_saved),
       "a job that makes its alignment is refused for that before a view edit");
+  // A mask made again for a kept frame of another precision: the job's own sentence for it, behind the others.
+  Expect(
+      ask(seen("the saved rink mask keeps its frame at ten bits", {masks, precision})) ==
+          says("the saved rink mask keeps its frame at ten bits", another_precision),
+      "a job whose mask would be made again for another precision");
+  Expect(
+      ask(seen("why", {solves, masks, precision})) == says("why", plays_saved),
+      "a job that makes its alignment is refused for that first");
+  Expect(
+      ask(seen("why", {own_graph, masks, precision})) == says("why", plays_saved),
+      "and a job that calibrates in its own graph before a mask of another precision");
 }
 
 int main(int argc, char* argv[]) {

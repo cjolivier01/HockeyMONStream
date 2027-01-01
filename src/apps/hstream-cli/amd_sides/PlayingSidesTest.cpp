@@ -10342,6 +10342,28 @@ void TheViewFramedAgain(const fs::path& games) {
         "than the request's (stitching.max_output_width: 1024, the request's 1536), for which the configurator would "
         "stage the request again: a saved request is played as it was saved",
         "a saved request on a line that names another width");
+    // An exported job of the game that saves the request (unit 31j, JobLaunch.h): refused by the job's name,
+    // as a job whose line stages one is (above), with the start-up's words for what it sees between.
+    {
+      const fs::path manifest = games.parent_path() / "framed-job-run.yaml";
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      std::vector<std::string> job = program;
+      job.back() = "--enable-sinks=ENCODE_PROGRAM_4K_FILE";
+      const std::string what = "an exported job of a game that saves a request to frame its alignment again";
+      std::optional<int> finished;
+      const std::string said = Says(what, [&] { finished = Start(with(job, {"--encode-job", undrawn})); });
+      const std::string head =
+          "The AMD application does not yet support an encode job of a game that would be calibrated first: saved (";
+      const std::string tail = "): a job frames no saved alignment again (hm::application::StartUp)\n";
+      Expect(finished && *finished == 78, what + ": refused with 78");
+      Expect(
+          said.rfind(head, 0) == 0 && said.size() > head.size() + tail.size() &&
+              said.compare(said.size() - tail.size(), tail.size(), tail) == 0,
+          what + ": " + said);
+      fs::remove(manifest);
+      unsetenv("HSTREAM_JOB_MANIFEST");
+    }
   }
   WriteMaskedGame(game);
 }
@@ -11003,19 +11025,59 @@ void TheExportedJob(const fs::path& games) {
   const std::string unreviewed =
       "the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
       "(rink.mask_frame.manually_reviewed)";
-  // A job under the variable of the mask's review, of a game whose mask is not marked reviewed: the mask
-  // would be made again in passes, which the job's own question lets through, and the launch is refused as
-  // its line without the flag is: a managed run that is asked a prompt.
+  // A job that calibrates while a prompt's variable asks for its prompt: the stitching library waits for a
+  // prompt's answer with no deadline, and under a finalizer nobody answers. The job's own name refuses it,
+  // whatever calibration it would make and whatever the prompts' own question answers of the same line
+  // without the flag, which is a managed run that is asked a prompt.
+  const std::string no_operator = "): a job has no operator to answer a calibration's prompt (";
   const std::string asked_a_prompt =
       "calibrating with a prompt in a managed run: saved would be calibrated before the run that is published (" +
       unreviewed + ") and asked its operator's answer there";
   setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
   refused_for(
       bare,
-      asked_a_prompt,
+      calibrates + unreviewed + no_operator + "HSTREAM_RINK_MASK_PAINT_FLOW)",
       "a job under the variable of the mask's review, of a game whose mask is not marked reviewed");
   refused_for(flagless(bare), asked_a_prompt, "and the same line without the flag: a managed run that is asked a prompt");
   unsetenv("HSTREAM_RINK_MASK_PAINT_FLOW");
+  // Each of the three variables, on a job of the game without its rink mask, whose mask would be made in
+  // passes: refused by the job's name, under one variable as under all three. The same job of a game that
+  // plays calibrates nothing, is asked no prompt and goes on, whatever the variables say.
+  {
+    const char* const variables[] = {
+        "HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW"};
+    std::vector<std::string> forced = stitched_only;
+    forced.push_back("--force-reconfigure");
+    for (const char* variable : variables) {
+      plays(false, board_off);
+      setenv(variable, "1", 1);
+      refused_for(
+          bare,
+          calibrates + "no saved rink mask" + no_operator + variable + ")",
+          std::string("a job of the game without its rink mask under ") + variable);
+      refused_for(
+          forced,
+          calibrates + "--force-reconfigure" + no_operator + variable + ")",
+          std::string("the stitched-only job with a forced calibration under ") + variable);
+      plays(true, board_off);
+      opened(bare, std::string("a job of the game that plays under ") + variable + ": no calibration, no prompt");
+      setenv(variable, "2", 1);
+      plays(false, board_off);
+      opened(
+          bare, std::string("a job of the game without its rink mask with ") + variable + " at another value than 1");
+      unsetenv(variable);
+    }
+    for (const char* variable : variables)
+      setenv(variable, "1", 1);
+    refused_for(
+        bare,
+        calibrates + "no saved rink mask" + no_operator +
+            "HSTREAM_RINK_LEVELING_FLOW, HSTREAM_PROJECTION_CROP_FLOW, HSTREAM_RINK_MASK_PAINT_FLOW)",
+        "a job of the game without its rink mask under the three variables");
+    for (const char* variable : variables)
+      unsetenv(variable);
+    plays(true, board_off);
+  }
   // The game without its rink mask, whose mask is of a selected time: the mask is made in passes of its own,
   // which discard with the flag as without it, and the job goes on, the exporter's own switch of the
   // recorded sound on its line.
@@ -11083,23 +11145,20 @@ void TheExportedJob(const fs::path& games) {
     forced.push_back("--force-reconfigure");
     refused_for(forced, calibrates + "--force-reconfigure" + plays_saved, "a job with a forced calibration");
   }
-  // The pace. A job whose rink mask is made again in the graph it asks for, from the recording's beginning:
-  // the application keeps that graph where the launch is not paced, and never takes the settings' pace for a
-  // job. So the question of an output on a kept graph reads a job's pace as the line's own word alone, and
-  // the job is refused in that question's sentence whether the game's settings pace playback or not; the
-  // same line without the flag, of the game whose settings pace it, goes on. Where the application would make
-  // the job's graph again (the job plays from later in the recording), no launch has played it, and the job
-  // is refused by its own name.
-  const std::string kept_begins =
-      "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: saved would be "
-      "calibrated in the launch's own graph (";
-  const std::string kept_ends =
-      "), which the application keeps where the launch is not paced, plays from the recording's beginning and has "
-      "its calibration's reference there";
+  // A job whose rink mask is made in the graph it asks for, a mask of the first frame. The application keeps
+  // that graph where the launch plays from the recording's beginning and is not paced, and makes it again
+  // otherwise; it never takes the settings' pace for a job. No launch with the flag has played either, and
+  // the job is refused by its own name whichever the application would do: from the beginning as from later,
+  // and whether the game's settings pace playback or not. The same line without the flag, of the game whose
+  // settings pace it, goes on.
   {
     std::vector<std::string> first_frame = bare;
     first_frame.push_back("--options=stitching.rink_mask_frame_time=auto");
-    not_played(first_frame, kept_begins, kept_ends, "a job whose mask is made again in the graph it asks for");
+    not_played(
+        first_frame,
+        calibrates,
+        plays_saved,
+        "a job whose mask is made in the graph it asks for, from the beginning: a graph that is kept");
     {
       std::vector<std::string> later = first_frame;
       later.push_back("--start-time=5");
@@ -11118,7 +11177,7 @@ void TheExportedJob(const fs::path& games) {
         << "version=2\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
            "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
            "max-canvas-dimension-applied=0\n";
-    not_played(first_frame, kept_begins, kept_ends, "the same job of a game whose settings pace playback");
+    not_played(first_frame, calibrates, plays_saved, "the same job of a game whose settings pace playback");
     opened(
         {"p",
          "-g",

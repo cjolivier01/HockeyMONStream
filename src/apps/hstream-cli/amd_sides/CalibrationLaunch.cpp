@@ -1705,8 +1705,7 @@ std::optional<std::string> OutputsOnAGraphTheCalibrationKeeps(
   // The pace: the line's own word, else the settings' as the application reads it. What does not read as a
   // YAML boolean is no pace.
   bool paced = line.paced;
-  // An exported job's pace is the line's own word alone: the application never takes the settings' for it.
-  if (!paced && !line.job) {
+  if (!paced) {
     try {
       const auto realtime = get_node(launch.configuration.values, "playback.realtime");
       paced = realtime && realtime->as<bool>();

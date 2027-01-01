@@ -3475,20 +3475,6 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(keeps({first_frame, "playback.realtime=1"}, archive, true),
         kept(other_time),
         "a pace the application does not read as one");
-    // An exported job's pace is the line's own word alone (unit 31j): the application never takes the
-    // settings' pace for a job, so the settings' pace takes no job's graph out of the kept kind, and the
-    // line's own word does.
-    {
-      amd::CalibratingLine job = archive;
-      job.job = true;
-      row(keeps({first_frame}, job, true), kept(other_time), "a job's mask of the first frame, into an archive");
-      row(keeps({first_frame, "playback.realtime=true"}, job, true),
-          kept(other_time),
-          "a job, with a pace the settings name: the application takes none for a job");
-      row(keeps({first_frame, "playback.realtime=true"}, paced(job), true), "nothing", "a job's line that asks the pace");
-      row(keeps({first_frame}, from(job, 1), true), "nothing", "a job from a nanosecond after the beginning");
-      row(keeps({"stitching.rink_mask_frame_time=-2"}, job, true), "nothing", "a job's mask made again in passes");
-    }
     // The reference: the line's, else the settings'. A reference the line names that is another time than
     // the game's makes the alignment again, in the launch's own graph.
     row(keeps({undrawn, first_frame}, named(archive, "00:00:05"), true), "nothing", "a reference after the beginning");

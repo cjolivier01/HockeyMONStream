@@ -200,13 +200,10 @@ std::optional<std::string> JobLineRefused(
     const std::function<const char*(const char*)>& variable = {});
 
 // A job is played of a game that plays, of a game that is short of its rink mask alone where the mask is of
-// a selected time, and at a rotation that turns the saved output (unit 31j). What a launch with the job's
-// flag does that no launch with it has played, as the words of a refusal; nothing for a launch that neither
-// makes its alignment, nor frames it again, nor calibrates in the graph it asks for. `game` is the game's
-// name; `solves`, `reframes` and `in_its_own_graph` are what the start-up sees of the launch
-// (CalibrationLaunch.h, SeeCalibration), `why` its few words for it; `for_another_precision` says that the
-// launch makes its mask only because the frame the game keeps of it is of another precision than the launch
-// stitches at (StitchPrecision.h, unit 30k).
+// a selected time, and at a rotation that turns the saved output (unit 31j). JobNotPlayedYet says what a
+// launch with the job's flag does that no launch with it has played, as the words of a refusal, and nothing
+// for a launch that is played. It leans on no other question of the start-up: what it refuses stays refused
+// whatever another unit opens of the same line without the flag.
 //
 // THE MASK IN PASSES. A rink mask of a selected time is made in passes of their own, before the graph the
 // line asks for (PipelineApp.cpp, `rink_mask_preparation_`). With the flag the application's configurator
@@ -229,33 +226,57 @@ std::optional<std::string> JobLineRefused(
 // Both are played by both roles (the job's cases `turned_stitched` and `turned_program`), and nothing here
 // refuses a turn.
 //
-// What no launch with the flag has played stays refused by the job's name:
+// What no launch with the flag has played stays refused by the job's name, "an encode job of a game that
+// would be calibrated first: GAME (WHY): " and then, in this order:
 //
-//   "an encode job of a game that would be calibrated first: GAME (WHY): a job plays a saved alignment, and
-//   makes a rink mask only where it is of a selected time, in passes of its own", for a launch that makes
-//   its alignment, and for one that calibrates in the graph it asks for: a mask of the first frame, which
-//   the application makes in the line's graph and then keeps that graph or makes it again by the pace. The
-//   application never takes the settings' pace for a job, so the start-up reads a job's pace as the line's
-//   own word alone (CalibratingLine::job), and a graph it would keep under an archive is refused first, in
-//   that question's own sentence (OutputsOnAGraphTheCalibrationKeeps, unit 30b);
+//   "a job has no operator to answer a calibration's prompt (VARIABLES)", for a launch that calibrates, in
+//   whatever way, while a prompt's variable asks for its prompt (PromptLaunch.h: the leveling's, the crop's
+//   and the ice mask's review's, each at exactly `1`; a job exported with `--calibration-prompts` keeps
+//   them). The stitching library waits for a prompt's answer with no deadline, and under a finalizer
+//   nobody answers;
 //
-//   "an encode job of a game that would be calibrated first: GAME (WHY): a job makes no rink mask again for
-//   a frame the game keeps at another precision than the launch stitches at". The pass is the one a job
-//   plays, but the launch stitches at another precision than the game's mask was made at (eight bits over a
-//   ten-bit frame, or ten over eight), and the AMD launcher, whose control a job is held to, stitches at ten
-//   bits whatever a game says: no launch has played that job;
+//   "a job plays a saved alignment, and makes a rink mask only where it is of a selected time, in passes of
+//   its own", for a launch that makes its alignment;
 //
-//   "an encode job of a game that would be calibrated first: GAME (WHY): a job frames no saved alignment
-//   again", for a launch that frames the saved alignment again (`reframes`: a pending view edit, unit 30g,
-//   ViewEditLaunch.h), whichever graph frames it and whatever the view edit's own questions answer of the
-//   line: it is asked behind a launch that makes its alignment and before every other of these.
-std::optional<std::string> JobNotPlayedYet(
-    const std::string& game,
-    bool solves,
-    bool reframes,
-    bool in_its_own_graph,
-    bool for_another_precision,
-    const std::string& why);
+//   "a job frames no saved alignment again", for a launch that frames the saved alignment again (a pending
+//   view edit, saved or staged by the line: unit 30g, ViewEditLaunch.h), whichever graph frames it;
+//
+//   the sentence of a launch that makes its alignment once more, for one that calibrates in the graph it
+//   asks for: a mask of the first frame, which the application makes in the line's graph and then keeps
+//   that graph or makes it again by the pace, and a completion the environment asks for. Kept or made
+//   again, from the recording's beginning or from later, at the settings' pace or not (the application
+//   never takes the settings' pace for a job): no launch with the flag has played either;
+//
+//   "a job makes no rink mask again for a frame the game keeps at another precision than the launch
+//   stitches at". The pass is the one a job plays, but the launch stitches at another precision than the
+//   game's mask was made at (eight bits over a ten-bit frame, or ten over eight), and the AMD launcher,
+//   whose control a job is held to, stitches at ten bits whatever a game says: no launch has played that
+//   job.
+//
+// What the start-up sees of a job's launch that decides it (CalibrationLaunch.h, SeeCalibration;
+// StitchPrecision.h; PromptLaunch.h).
+struct JobsCalibration {
+  // The launch makes its alignment.
+  bool solves = false;
+  // It frames the saved alignment again.
+  bool reframes = false;
+  // It calibrates in the graph the line asks for.
+  bool in_its_own_graph = false;
+  // It makes a rink mask.
+  bool masks = false;
+  // It makes that mask only because the frame the game keeps of it is of another precision than the launch
+  // stitches at.
+  bool for_another_precision = false;
+  // The prompts' variables that ask for their prompt, by name and joined with ", "; empty where none asks.
+  std::string prompted;
+  // The start-up's few words for why the launch calibrates.
+  std::string why;
+
+  bool Calibrates() const {
+    return solves || reframes || in_its_own_graph || masks;
+  }
+};
+std::optional<std::string> JobNotPlayedYet(const std::string& game, const JobsCalibration& seen);
 
 struct ProgramLaunch;
 

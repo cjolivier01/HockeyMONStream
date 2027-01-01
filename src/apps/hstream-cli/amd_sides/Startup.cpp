@@ -426,15 +426,14 @@
 //    follows is the job's own. A managed run that calibrates (item 12) and a launch that turns the saved
 //    output (item 16) go on without the flag, and a job at a rotation that turns the saved output is its
 //    line's launch that turns: the stitched-only job plays the turned panorama, and Program's job makes
-//    the turned output's mask in passes. With the flag no launch has played a job that makes its
-//    alignment, one that frames a saved alignment again (a pending view edit, unit 30g), one that
-//    calibrates in the graph it asks for, or one whose mask would be made again because the game keeps
+//    the turned output's mask in passes. With the flag no launch has played a job that calibrates while a
+//    prompt's variable asks for its prompt, one that makes its alignment, one that frames a saved
+//    alignment again (a pending view edit, unit 30g), one that calibrates in the graph it asks for, which
+//    the application keeps or makes again, or one whose mask would be made again because the game keeps
 //    its frame at another precision than the launch stitches at (item 18): each is refused by the job's
 //    name, behind what the start-up sees of the calibration and asks of the precision, and before every
-//    other question of a job (JobNotPlayedYet). The application never takes the settings' pace for a job,
-//    so a job whose mask is made in the graph it asks for, on a graph the application would keep, is
-//    refused first in item 12's own sentence with the pace read as the line's own word alone. A job under
-//    the variable of the layout's editor is no line.
+//    other question of a job (JobNotPlayedYet), which leans on no other question to keep them refused. A
+//    job under the variable of the layout's editor is no line.
 //    A job's scoreboard is its line's (item 7): a board drawn at saved corners and a board read with a
 //    layout are played, and a job that reads a board keeps the readings' timeline, which its run publishes.
 //    Corners nobody has chosen are answered as on the line without the flag (unit 31j): a detached run
@@ -535,6 +534,7 @@
 #include "src/apps/hstream-cli/amd_sides/JobLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/PromptLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
@@ -1227,8 +1227,7 @@ std::optional<std::string> Playback(
       read->benchmark_detection,
       scans,
       materializes,
-      launch.realtime,
-      job};
+      launch.realtime};
   auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
   if (!seen.ok())
     return std::string(line_is) + " whose settings do not resolve: " + std::string(seen.status().message());
@@ -1285,20 +1284,27 @@ std::optional<std::string> Playback(
   // time, which the application makes in passes of their own that discard, with the flag as without it; and at a
   // rotation that turns the saved output, as its line turns it (units 31g and 31j, JobLaunch.h). A managed run
   // that calibrates (unit 30b) goes on without the job's flag. No launch with the flag has played a job that
-  // makes its alignment, one that frames a saved alignment again (a pending view edit, unit 30g), one that
-  // calibrates in the graph it asks for, or one whose mask is made again only for the precision of the frame the
-  // game keeps (above): each is refused by the job's name, here, before every other question of the calibration,
-  // the view edit's own among them. One of them is asked unit 30b's own question before that: a job whose rink
-  // mask is made in the graph it asks for, under its archives, on a graph the application would keep. The
-  // application never takes the settings' pace for a job, so that question reads a job's pace as the line's own
-  // word alone (CalibratingLine::job), and such a job is refused in its sentence whatever the settings pace.
+  // calibrates while a prompt's variable asks for its prompt, one that makes its alignment, one that frames a
+  // saved alignment again (a pending view edit, unit 30g), one that calibrates in the graph it asks for, kept or
+  // made again, or one whose mask is made again only for the precision of the frame the game keeps (above): each
+  // is refused by the job's name, here, before every other question of the calibration, the prompts' and the view
+  // edit's own among them, so that what another unit opens of those lines opens no job.
   if (job) {
-    if (!seen->solves && !seen->reframes && seen->in_its_own_graph)
-      if (const auto kept =
-              hm::application::amd::OutputsOnAGraphTheCalibrationKeeps(*resolved, calibrating, *seen, true))
-        return *kept;
-    if (const auto yet = hm::application::amd::JobNotPlayedYet(
-            launch.game, seen->solves, seen->reframes, seen->in_its_own_graph, masks_for_another_precision, seen->why))
+    hm::application::amd::JobsCalibration of_the_job;
+    of_the_job.solves = seen->solves;
+    of_the_job.reframes = seen->reframes;
+    of_the_job.in_its_own_graph = seen->in_its_own_graph;
+    of_the_job.masks = seen->masks;
+    of_the_job.for_another_precision = masks_for_another_precision;
+    of_the_job.why = seen->why;
+    const auto asked = hm::application::amd::PromptsTheEnvironmentAsksFor();
+    for (const auto& [asks, variable] :
+         {std::pair<bool, const char*>{asked.leveling, hm::application::amd::kLevelingPromptVariable},
+          {asked.crop, hm::application::amd::kCropPromptVariable},
+          {asked.paint, hm::application::amd::kPaintPromptVariable}})
+      if (asks)
+        of_the_job.prompted += (of_the_job.prompted.empty() ? "" : ", ") + std::string(variable);
+    if (const auto yet = hm::application::amd::JobNotPlayedYet(launch.game, of_the_job))
       return *yet;
   }
   // A scan reads a saved calibration too, and makes none (unit 31f): where the start-up sees the launch

@@ -291,10 +291,6 @@ struct CalibratingLine {
   bool materializes = false;
   // The line asks for the source's pace (`--render-realtime`).
   bool paced = false;
-  // The line is an exported job's (`--encode-job`; JobLaunch.h). The application never takes the settings'
-  // pace for a job (PipelineApp.cpp: the paced default of `playback.realtime` is asked with `!encode_job_`),
-  // so a job's pace is the line's own word alone.
-  bool job = false;
 
   // A launch of Program makes the rink mask; one of the panorama alone where it is asked for it.
   bool MakesMask() const {
@@ -1077,11 +1073,9 @@ std::optional<std::string> ViewEditInputsNotRetained(const ProgramLaunch& launch
 //
 // The three facts are read as the application reads them (PipelineApp.cpp):
 //   - the pace: the line's `--render-realtime`, or `playback.realtime` of the launch's settings where it
-//     reads as a YAML boolean. For an exported job the line's own word alone (CalibratingLine::job): the
-//     application asks the settings' pace only of a launch that is no job's, has no headless render and is
-//     no benchmark's, and an opened line that calibrates is neither of the last two. A job whose mask is
-//     made in the graph it asks for is asked this first, and is refused by the job's name where the graph
-//     would be made again (JobLaunch.h, JobNotPlayedYet, unit 31j);
+//     reads as a YAML boolean. An opened line that calibrates in the graph it asks for is no exported
+//     job's (such a job is refused by the job's name before this is asked: JobLaunch.h, units 31g and 31j),
+//     has no headless render and is no benchmark's, which is what else the application asks there;
 //   - the start: the line's `--start-time`, else `playback.start_seconds` of the launch's settings
 //     (hm::program::ResolveProgramPlaybackStart, whose arithmetic is the application's);
 //   - the reference: the line's `--stitch-frame-time`, else `stitching.stitch_frame_time` as the

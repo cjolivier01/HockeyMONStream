@@ -222,10 +222,12 @@ JOB_OUTPUTS_UNRESOLVED = ("a stitched-only job whose outputs' settings do not re
                           "runtime.amd.output.keyframe_interval")
 JOB_CALIBRATES = ("an encode job of a game that would be calibrated first: game (%s): a job plays a saved alignment, "
                   "and makes a rink mask only where it is of a selected time, in passes of its own")
-# A job under a prompt's variable is its line's own refusal: a managed run that is asked a prompt (unit 31j).
-JOB_UNDER_A_PROMPT = ("calibrating with a prompt in a managed run: game would be calibrated before the run that is "
-                      "published (the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks "
-                      "for its review (rink.mask_frame.manually_reviewed)) and asked its operator's answer there")
+# A job that calibrates while a prompt's variable asks for its prompt is refused by the job's name (unit 31j):
+# under a finalizer nobody answers, and the stitching library waits for an answer with no deadline.
+JOB_UNDER_A_PROMPT = ("an encode job of a game that would be calibrated first: game (%s): a job has no operator to "
+                      "answer a calibration's prompt (%s)")
+JOB_MASK_UNREVIEWED = ("the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its "
+                       "review (rink.mask_frame.manually_reviewed)")
 # A job that turns the saved output is its line's launch that turns (unit 31j): Program's job, whose corners the
 # turn retires, would ask for them at a page behind the mask's passes, under its archive.
 JOB_TURNS_TO_A_PAGE = ("selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
@@ -2288,10 +2290,10 @@ def main():
                 HSTREAM_JOB_MANIFEST=os.path.join(root, "no-manifest.yaml"))
     # A job is played of a game that plays, of one that is short of its rink mask alone where the mask is of
     # a selected time, which is made in passes, and at a rotation that turns the saved output (unit 31j). One
-    # that makes its alignment and one that calibrates in the graph it asks for is refused by the job's name
-    # before every other question of the calibration. Under a prompt's variable the mask would be made again
-    # in passes, and the job is refused as its line without the flag is: a managed run that is asked a prompt.
-    job_refused(job, JOB_UNDER_A_PROMPT,
+    # that calibrates while a prompt's variable asks for its prompt, one that makes its alignment and one that
+    # calibrates in the graph it asks for is refused by the job's name before every other question of the
+    # calibration.
+    job_refused(job, JOB_UNDER_A_PROMPT % (JOB_MASK_UNREVIEWED, "HSTREAM_RINK_MASK_PAINT_FLOW"),
                 "a job under the variable of the mask's review, of a mask not marked reviewed", running,
                 HSTREAM_RINK_MASK_PAINT_FLOW="1", **under)
     unmasked = program_game(
@@ -2311,16 +2313,18 @@ def main():
                 "recorded sound: it reads as 0 or 1",
                 "a job of a game without its rink mask, with the sound's switch spelled as a boolean", unmasked,
                 **under)
-    # A mask of the first frame is made in the graph the job asks for: on a graph the application would keep,
-    # refused in that question's own sentence; from later in the recording, where the graph would be made
-    # again, by the job's name.
+    # A mask of the first frame is made in the graph the job asks for, which the application keeps from the
+    # recording's beginning and makes again from later: by the job's name either way. And under a prompt's
+    # variable a job whose mask would be made in passes is refused by the job's name too, whichever of the
+    # three variables asks.
     job_refused([*job, "--options=stitching.rink_mask_frame_time=auto"],
-                "an archive, a preview or the stitched monitor on a graph that calibrates and goes on playing: game "
-                "would be calibrated in the launch's own graph (no saved rink mask), which the application keeps "
-                "where the launch is not paced, plays from the recording's beginning and has its calibration's "
-                "reference there",
+                JOB_CALIBRATES % "no saved rink mask",
                 "a job whose rink mask would be made in the graph it asks for, which the application would keep",
                 unmasked, **under)
+    for variable in ("HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW"):
+        job_refused(job, JOB_UNDER_A_PROMPT % ("no saved rink mask", variable),
+                    "a job of a game without its rink mask under " + variable, unmasked,
+                    **{variable: "1"}, **under)
     job_refused([*job, "--options=stitching.rink_mask_frame_time=auto", "--start-time=5"],
                 JOB_CALIBRATES % "no saved rink mask",
                 "the same job from later in the recording, whose graph the application would make again",

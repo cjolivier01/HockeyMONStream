@@ -96,7 +96,7 @@ The cases:
   watch         a job exported with a browser's watch (`--watch-program`)
   prompts       a job exported with its calibration's prompts kept (`--calibration-prompts`), under the
                 variable that asks for the review of a saved ice mask that is not marked reviewed: a job of a
-                game the application would calibrate first
+                game the application would calibrate first, with no operator to answer its prompt
 
 The last three the one application refuses at its start-up, before the game is claimed, each with status 78
 and one line that names what it is; the launcher refuses the flag in each.
@@ -199,9 +199,9 @@ REFUSED = dict(
            "hstream-job exports",
     watch="watching a batch run in a browser (--encode-job under HSTREAM_BATCH_PREVIEW_DIR): export the job "
           "without --watch-program",
-    prompts="calibrating with a prompt in a managed run: {} would be calibrated before the run that is published "
-            "(the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review "
-            "(rink.mask_frame.manually_reviewed)) and asked its operator's answer there")
+    prompts="an encode job of a game that would be calibrated first: {} (the saved rink mask is not marked reviewed "
+            "and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review (rink.mask_frame.manually_reviewed)): a job has "
+            "no operator to answer a calibration's prompt (HSTREAM_RINK_MASK_PAINT_FLOW)")
 REFUSED_STATUS = 78
 
 # The archives a job writes, by the kind a receipt names each: the sink, the name its published file has and
