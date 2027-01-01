@@ -1770,6 +1770,18 @@ among them; which decode reads which reader; the affinity of two players over ha
 the clip and under the evidence it asks for; who is left out of a roster too long, ties included; each
 refusal by its whole message; and that a stop is asked for once a step of every decode.
 
+The test holds the target's `-ffp-contract=off` as well. It works the score of a team of five out once
+more from what a decode started from and what its trace holds, each product and each sum by itself and in
+the decoder's order (a team of five is one set at every step, so nothing is chosen), and the decoder's
+score has to be that to the bit, in all three decodes of eight games: two made by hand, four that a
+sequence makes, and two in which nobody is read in the period. It holds three ages of the model's first
+table and two measured rates to their arithmetic the same way, and what a stay's reads are worth: asked
+for exactly the worth worked out by hand, the stay counts for the affinities, and asked for a last place
+more it does not. The sequence's games, the two silent ones, the ages and the rates' numbers were looked
+for: in each, one product fused alone into the sum after it gives another double. Without the option GCC
+13.3 fuses products on fourteen lines of the decoder (30 fused instructions for x86-64 with `-mfma`, 28
+for ARM64). With one line's product fused alone, by `std::fma`, the test fails for each of the fourteen.
+
 It also holds the port to the program on the made-up games of `solver_cases.py`.
 `testdata/solver_lineup_cases.inc` is what the program's decoder L answered for 39 runs: the 22 of
 `solver_cases.py`, and 17 of them with settings of the decoder, its tables by age or the game's periods
