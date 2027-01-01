@@ -1258,8 +1258,10 @@ The trim to play makes these videos a fifth shorter than the stays are.
 The time is the time to read the clips and write them. Two players' videos, 15
 minutes 50 seconds in 12 ranges (3.5 GB) and 24 minutes 38 seconds in 16
 ranges (5.4 GB), were cut from a 13.5 GB archive of 61 minutes in 19 seconds
-on a local disk. Planning reads the archive's index and nothing else: a dry
-run of one player took 0.04 seconds.
+on a local disk. Planning copies and decodes nothing: of the archive it reads
+the index and a few bytes of the pictures a range may begin on or ends with. A
+dry run of one player took 0.04 seconds, measured before a dry run also looked
+at `GAME/shifts` and at the free space.
 
 On a network share the time is the share's. Measured on one, with the game a
 private copy on the share, its 13.5 GB archive too: one player's video of
@@ -1297,9 +1299,11 @@ so far to the share before the file was removed.
   gives for it, looked up in the archive, were the same picture, and the
   archive's pictures before and after it were others.
 - **Names.** In a copy of a real game that holds two players' videos, a
-  second version of one and a review file, each with its sidecar: a run
-  published into it got the number after the game's last run; the archive
-  list and camera discovery gave the same answers with `GAME/shifts` there and
+  second version of one and a review file, each with its sidecar: the
+  finalizer published a stand-in run's three archives into it under the number
+  after the game's last run, and then ended with status 1 at the stand-in's
+  telemetry database, whose game was not the publication's; the archive list
+  and camera discovery gave the same answers with `GAME/shifts` there and
   moved aside; none of the eight names reads as an archive's or a camera
   file's; and the sweep listed the export that run superseded and no file of
   `GAME/shifts`.
@@ -1423,8 +1427,8 @@ holds the same rules on every host by where each range begins and ends.
 - `ShiftCorrections` is the corrections document: its reader, its rules, the
   rule of a competing save and the comparison of two clocks. It reads no game;
   `ShiftStorage` saves it under the lock.
-- `EffectiveShifts` applies the statements to a list. It is the only way
-  anything reads a list's shifts, and it is a pure function.
+- `EffectiveShifts` applies the statements to a list, and is a pure function.
+  `video` reads a list's shifts through it; `list` does not yet.
 - `ShiftClips` plans a player's clips (`PlanClips`), also pure, and hashes a
   plan.
 - `ShiftVideos` names a video, opens what a command reads once (the list with
