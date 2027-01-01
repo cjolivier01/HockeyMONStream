@@ -11426,7 +11426,12 @@ base's tokens. The builder is given the contexts and the two flags, and it
 returns its status and, through the table it was handed
 (`ui_preview_channels_`), each channel it attached: the route's two gates and
 its sink (`hm::application::PreviewChannel`, which was the class's private
-`UiPreviewChannel`).
+`UiPreviewChannel`). Since this unit the struct has two more callables, its
+last members, `pause_by_key` and `resume_by_key`: the event thread's keys P
+and R ask the application's pause and resume by a key, where the moved
+statements paused and resumed each pipeline themselves, because the
+application notes an operator's pause by a key for its timed run's
+no-progress watchdog ([crash diagnostics](crash-diagnostics.md)).
 
 | Member | Used by | How it reaches NVIDIA's side |
 | --- | --- | --- |
@@ -27798,10 +27803,11 @@ application's behaviour on NVIDIA too, by its lines.
   run plays its 1,799 pairs after the resume. A change of AMD behaviour at
   the cutover; the gate's long pause is 32 seconds. Mended since, in the
   shared application and so for both backends: the watchdog's minute starts
-  over while the process is paused and while the key `p` holds a pipeline
-  paused, and once more where either pause ends
-  ([crash diagnostics](crash-diagnostics.md)). Such a run now plays on, and
-  this is no change at the cutover any more.
+  over while the process is paused and while a pause an operator made by a
+  key holds a pipeline paused (the key `p` of the input, and on NVIDIA the
+  key P of a window the application made), and once more where either pause
+  ends ([crash diagnostics](crash-diagnostics.md)). Such a run now plays on,
+  and this is no change at the cutover any more.
 - *`prepared` is said whatever the seam did*: the paragraph above.
 - *A stop during a pause does not tell the seam*: the AMD side of the
   graceful stop ends the pause itself.

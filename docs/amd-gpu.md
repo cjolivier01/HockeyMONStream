@@ -1960,7 +1960,10 @@ launcher's does after a pause of the process: the application's no-progress
 watchdog (`Timed run saw no video-time progress for 60 wall-clock seconds;
 stopping`) counts neither pause ([crash diagnostics](crash-diagnostics.md)).
 Before that was mended it stopped such a run when it was continued, with
-status 0 and an archive of the pairs played until then.
+status 0 and an archive of the pairs played until then. The key is the one
+of the application's input: on AMD the application makes no window of its
+own (`amd_sides/Preview.cpp`), so it has no second place that takes a key,
+as NVIDIA's side has for the windows it makes.
 
 No sink of the application's sinks waits for a picture when its pipeline
 changes state, with a render sink or without, as NVIDIA's file sinks do not

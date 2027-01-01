@@ -973,7 +973,7 @@ application replaces both:
   did the same after a ten-minute build. Mended since: the watchdog's minute
   begins where the stage's main loop does (`playPipelines`), behind the pause
   in which the engine is built, and it starts over while the process is
-  paused or the key `p` holds a pipeline paused
+  paused or a pause an operator made by a key holds a pipeline paused
   ([crash diagnostics](crash-diagnostics.md)).
 - **On the Jetson the reference run's command faulted on the GPU.** Asked for
   the reference recording's 4K Program archive
