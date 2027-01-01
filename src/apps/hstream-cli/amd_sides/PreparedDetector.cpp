@@ -89,6 +89,17 @@ void ReleaseDetector() {
     gst_object_unref(kept);
 }
 
+absl::StatusOr<std::filesystem::path> KeptDetectorModel(const DetectorRequest& request) {
+  Slot& slot = Kept();
+  const std::lock_guard<std::mutex> lock(slot.mutex);
+  if (!slot.detector || slot.request != request)
+    return absl::FailedPreconditionError("no detector is kept for " + request.inference_file.string());
+  const auto model = hm::program::DescribePanoramaInfer(slot.detector);
+  if (!model.ok())
+    return model.status();
+  return model->onnx;
+}
+
 absl::StatusOr<GstElement*> DetectorFor(const DetectorRequest& request, const DetectorMaker& make) {
   if (GstElement* kept = ShareDetector(request))
     return kept;

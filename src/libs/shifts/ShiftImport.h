@@ -16,8 +16,12 @@
 // commands read like a detection's. docs/shift-videos.md describes each format.
 //
 // Such files come from sheets whose cells hold more than the columns named here, a player's name among them.
-// Nothing but the named columns is read, no name is stored, and a refusal names the line or the member that
-// is wrong and never repeats what stands there.
+// Of a table nothing but the named columns is read, so a column of names is never stored, and a refusal names
+// the line or the member that is wrong. A team's report and its members are named with the team's name
+// (`teams.A.never_read[1]`), which is one the request gave a side, or `home` or `away`. Beside the place, a
+// refusal repeats no text the import cannot read, and of what it can read three things: the name of a column
+// that a header gives twice, the side and the number of a row that is one shift more than its player may
+// have, and a document's clock where it is one of the two and not the request's.
 namespace hm::shifts {
 
 // A file that is imported is a few hundred kilobytes; this bounds what is read of one that is something else.

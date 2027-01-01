@@ -3,7 +3,7 @@
 // AMD side the application asks once a stage's bins stand prepares the stage's copy. The converter here
 // is a stand-in that has the one property the side sets; the real one, with a picture, is the
 // converter's own test and the application's launch.
-// docs/gpu-backend-one-application-plan.md, unit 26.
+// docs/gpu-backend-one-application-plan.md, units 26 and 30b.
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
 
@@ -195,6 +195,30 @@ int main(int argc, char** argv) {
     Expect(passage.Pushed(Frame(0, 180)) == "0x180", "whichever half it has");
     Expect(passage.Pushed(gst_buffer_new()) == "none", "a buffer without a batch passes");
     Expect(passage.received.size() == 5, "every buffer left the caps filter");
+    // Asked again, the copy is left as it is (unit 30b): model preparation asks for a stage's first
+    // pipeline and the instance's sinks ask as they go up, and the converter keeps a mark. A bound the
+    // converter was given since is not set back, and the pad takes no second probe.
+    const auto probes = [&] {
+      GstPad* leaves = gst_element_get_static_pad(passage.filter, "src");
+      const int count = leaves->num_probes;
+      gst_object_unref(leaves);
+      return count;
+    };
+    const int probed = probes();
+    g_object_set(converter, "output-buffers", 5u, nullptr);
+    const absl::Status again = PreparePanoramaCopy(bin);
+    Expect(again.ok(), "the copy that is prepared may be asked for again: " + std::string(again.message()));
+    Expect(BoundOf(converter) == 5, "and its converter's bound is not set a second time");
+    Expect(probes() == probed, "and its pad takes no second probe: " + std::to_string(probes() - probed));
+    Expect(passage.Pushed(Frame(0, 0)) == "640x360", "a frame still leaves with its own size");
+    // Another bin's converter has no mark: its copy is prepared, as a pipeline that is made again has it.
+    GstElement* second = Sunk(GST_ELEMENT(g_object_new(bounded_get_type(), nullptr)));
+    HmStitcherBin remade{};
+    remade.program_converter = second;
+    remade.program_caps_filter = passage.filter;
+    const absl::Status of_another = PreparePanoramaCopy(remade);
+    Expect(of_another.ok() && BoundOf(second) == 1, "the copy of another bin's converter is prepared");
+    gst_object_unref(second);
     gst_object_unref(converter);
   }
 

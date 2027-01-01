@@ -394,15 +394,20 @@ A document is one JSON object that a command replaces whole: written into a
 temporary under `work/`, synchronized, renamed into place, and the directory
 synchronized. So a reader takes no lock and finds the document from before a
 save or the one after it. A document names files by their names in the game
-directory and holds no absolute path. It holds no person's name either
+directory, never by a path. It has no member for a person's name either
 (`docs/shift-videos.md`, "A game registered with the web service").
 
 Every change of a document is made under `.lock`, an exclusive `flock` on a
-descriptor that is open for writing, which a lock over NFS needs. What stands
-under `work/` was written under that lock, so the command that holds it
-removes what it finds there: it is what a process that died left. The
-directory, the lock and `work/` are created with the first document, for
-their owner alone (0700, a file 0600), as `_hockeymon` itself is.
+descriptor that is open for writing, which a lock over NFS needs. A command
+writes its temporary under `work/` while it holds that lock, so a file that
+stands there when a command takes the lock is what a process that died left,
+and the command removes the files and links it finds there before it writes.
+It removes no directory: a directory under `work/` is nothing a command made
+and stays, and one that has the name of a document's temporary
+(`work/imported-a.json.tmp`) makes the save of that document fail until it is
+taken away. The directory, the lock and `work/` are created with the first
+document, for their owner alone (0700, a file 0600), as `_hockeymon` itself
+is.
 
 The inventory lists a document as `saved-state`, the lock as `recovery` and
 what stands under `work/` as `temporary`, by the rules it has for every path;

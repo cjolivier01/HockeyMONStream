@@ -33,10 +33,11 @@ class Node {
   static Node Array();
   static Node Text(std::string_view text);
   static Node Whole(int64_t number);
-  // A real number as it is. Only a confidence is one, and goes through Confidence().
+  // A real number as it is. What a list writes of its own real numbers goes through Confidence().
   static Node Real(double number);
-  // A share from 0 to 1 rounded to three decimals, the precision a document keeps. JSON-GLib prints the
-  // nearest double with seventeen significant digits: 0.93 stands in a file as 0.93000000000000005.
+  // A list's real number rounded to three decimals, the precision a document keeps: a confidence or another
+  // share from 0 to 1, or a shift's votes, a mean from 0 to 16. JSON-GLib prints the nearest double with
+  // seventeen significant digits: 0.93 stands in a file as 0.93000000000000005.
   static Node Confidence(double share);
   static Node Truth(bool truth);
 

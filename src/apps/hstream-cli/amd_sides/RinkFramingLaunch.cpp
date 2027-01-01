@@ -1,5 +1,5 @@
 // What the AMD start-up reads of a launch that frames by the rink map (RinkFramingLaunch.h).
-// docs/gpu-backend-one-application-plan.md, unit 31b.
+// docs/gpu-backend-one-application-plan.md, units 31b and 30b.
 #include "src/apps/hstream-cli/amd_sides/RinkFramingLaunch.h"
 
 #include "hstream/src/libs/common/GameStorage.h"
@@ -25,6 +25,15 @@ std::optional<std::string> RinkFramingNotPlayed(const ProgramLaunch& launch) {
   if (!saved.ok())
     return refuses + kFramingCannotStart + kNoSavedRinkMap + kFramingReviewTheMap;
   return std::nullopt;
+}
+
+std::optional<std::string> RinkFramingOverANewAlignment(const ProgramLaunch& launch, const std::string& why) {
+  const auto framing = hm::program::ResolveProgramRinkFraming(launch.configuration);
+  if (!framing.ok() || !*framing)
+    return std::nullopt;
+  return "a camera framed by the rink map on a launch that makes its alignment: the reviewed rink map of " +
+      launch.game.filename().string() + " is of the alignment the launch replaces (" + why +
+      "), and rink-aware framing could not start behind the calibration";
 }
 
 } // namespace hm::application::amd

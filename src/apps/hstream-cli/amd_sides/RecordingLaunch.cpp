@@ -1,7 +1,7 @@
 // What the AMD start-up reads of a Program launch that has to do with a recording (RecordingLaunch.h): a
 // replay, a camera planned over it, what the launch records itself, a managed run for the telemetry alone,
-// and the structural file a line may name.
-// docs/gpu-backend-one-application-plan.md, unit 31a.
+// the structural file a line may name, and what of these a line with the render sink is not played for.
+// docs/gpu-backend-one-application-plan.md, units 31a and 31e.
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 
 #include <algorithm>
@@ -78,6 +78,19 @@ std::optional<YAML::Node> PrivateSettings(const YAML::Node& pipeline) {
   if (!settings.IsDefined() || !settings.IsMap())
     return std::nullopt;
   return settings;
+}
+
+// Whether the play tracker's private settings of a document name a telemetry directory: a key of either
+// spelling that holds a text of some length.
+bool NamesATelemetryDirectory(const YAML::Node& document) {
+  const auto settings = PrivateSettings(document["pipeline"]);
+  if (!settings)
+    return false;
+  for (const auto& entry : *settings)
+    if (entry.first.IsScalar() && NamesTheTelemetryDirectory(entry.first.Scalar()) && entry.second.IsScalar() &&
+        !entry.second.Scalar().empty())
+      return true;
+  return false;
 }
 
 // The first key of the play tracker's private settings that names the telemetry directory and holds a null.
@@ -242,6 +255,30 @@ std::optional<std::string> RecordingLaunchNotPlayed(
       return kManagedWords + std::string("Archive publication requires a video sink");
     if (*alone && recording->directory.empty())
       return kManagedWords + std::string("Publication requires telemetry capture");
+  } catch (const std::exception& error) {
+    return kLaunchersWords + std::string("Program startup configuration: ") + error.what();
+  }
+  return std::nullopt;
+}
+
+std::optional<std::string> RecordingNotPlayedBesideAPreview(const ProgramLaunch& launch, bool beside_the_discard_sink) {
+  // A preview alone or beside archives plays what a line without it plays of a recording.
+  if (!beside_the_discard_sink)
+    return std::nullopt;
+  const std::string beside = "a preview and the sink that discards ";
+  try {
+    const auto replay = hm::recording::ReadReplaySelection(launch.configuration.values);
+    if (!replay.ok())
+      return kLaunchersWords + std::string(replay.status().message());
+    if (replay->mode != hm::recording::ReplayMode::kOff)
+      return beside + "beside a recording's replay (telemetry.reuse.mode with RENDER and FAKE)";
+    // A managed run, as the publication reads its name: one that is empty is none.
+    if (!hm::publication::EnvironmentManifest().empty())
+      return beside + "in a managed run (HSTREAM_JOB_MANIFEST with RENDER and FAKE)";
+    // A telemetry directory the launch's settings name: the AMD launcher records into it, but for a desktop's
+    // launch whose own layer switches the recording off, which no launch has played there either.
+    if (NamesATelemetryDirectory(launch.configuration.values))
+      return beside + "beside a recording the launch names (a telemetry directory with RENDER and FAKE)";
   } catch (const std::exception& error) {
     return kLaunchersWords + std::string("Program startup configuration: ") + error.what();
   }

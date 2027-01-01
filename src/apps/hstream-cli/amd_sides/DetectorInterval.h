@@ -16,9 +16,9 @@
 // (ProgramLaunch.h), in the launcher's words, so nothing of the section's interval is refused here.
 //
 // What is refused here is an interval that only the inference file names, where the section names none. The
-// structural file a launch reads names the section's (`interval: 0`), and a launch reads no other structural
-// file, so no launch of either program reaches a file's own interval: no launch has shown one, the
-// launcher's bound is of the section's key alone, and the step refuses one that is not 0 by the file's name.
+// structural file the application's launches read names the section's (`interval: 0`), and its start-up
+// admits no other, so no launch of the application reaches a file's own interval; the launcher's on a file
+// of its own can, its bound being of the section's key alone. The step refuses one that is not 0 by the file's name.
 // docs/gpu-backend-one-application-plan.md, unit 31b.
 namespace hm::application::amd::models {
 

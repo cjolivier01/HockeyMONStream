@@ -29,9 +29,17 @@ void SayUnavailable(const std::string& why) {
 } // namespace
 
 std::optional<std::filesystem::path> RinkMapGameDirectory(const YAML::Node& document) {
+  // A name, which a map, a list and a null have none of. A document that has no such setting, or whose
+  // sections are no maps, has no node to ask: asking throws, and that names no game either.
+  // The stitcher's first: the configurator writes it for every stage, with the stitcher on or off, the
+  // panorama's among them, whose play tracker is off and whose archive is the stitched-only job's (unit 31g).
   try {
-    // A name, which a map, a list and a null have none of. A document that has no such setting, or whose
-    // sections are no maps, has no node to ask: asking throws, and that names no game either.
+    const std::string directory = document["pipeline"]["hmstitcher"]["config-file"].Scalar();
+    if (!directory.empty())
+      return std::filesystem::path(directory);
+  } catch (const YAML::Exception&) {
+  }
+  try {
     const std::string directory =
         document["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-game-directory"].Scalar();
     if (!directory.empty())
@@ -118,6 +126,13 @@ bool InstallArchiveRinkMap(GstElement* sinks) {
   }
   g_object_set_data(G_OBJECT(sinks), kInstalled, GINT_TO_POINTER(1));
   return true;
+}
+
+std::shared_ptr<const hm::stitching::PlaybackRinkMap> ArchiveRinkMapOf(GstElement* sinks) {
+  if (!sinks)
+    return nullptr;
+  const Kept* const kept = static_cast<const Kept*>(g_object_get_data(G_OBJECT(sinks), kKept));
+  return kept ? kept->map->map : nullptr;
 }
 
 } // namespace hm::application::amd

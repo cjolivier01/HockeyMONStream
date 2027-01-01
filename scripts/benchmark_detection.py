@@ -448,6 +448,57 @@ def command(args, case, engine=None):
         f"--options=pipeline.primary-gie.model-engine-file={engine}"]
 
 
+def one_run_options(args):
+    """What every launch of the shared application on AMD is given: NVIDIA's options with AMD's keys.
+
+    The cameras are named, as the application's table asks, and every setting is a word of its own. The
+    stitching's own switch is not named: the application's benchmark refuses a game that is not stitched.
+    """
+    result = [f"--game-id={args.game_id}", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE",
+              f"--time-limit={bench.NATIVE_TIME_LIMIT_SECONDS}"]
+    if args.start_time is not None:
+        result.append(f"--start-time={args.start_time}")
+    return result + [f"--options=runtime.amd.gpu_id={args.gpu_id}", "--options=playback.realtime=false",
+                     "--options=telemetry.enabled=false",
+                     "--options=pipeline.application.enable-perf-measurement=1",
+                     f"--options=pipeline.application.perf-measurement-interval-sec={args.perf_interval}"]
+
+
+def one_command(args, case):
+    """The measured launch by the shared application on AMD (`--shared-graph`). The program is started itself.
+
+    A detector case is the application's detection benchmark with its inference file stated; the baseline is
+    the application's stitched playback, the same graph without the detector, with the saved seam setting
+    and no sound branch.
+    """
+    if case.model is None:
+        return [str(args.binary), "--stitching-calibration-only", "--options=pipeline.hmaudio.enable=0",
+                "--options=pipeline.hmaudio0.enable=0"] + one_run_options(args)
+    config = inference_config(args.config_root, case)
+    return [str(args.binary), "--benchmark-detection"] + one_run_options(args) + [
+        f"--options=pipeline.primary-gie.config-file={config}"]
+
+
+def one_validate_log(text, case, config):
+    """The shared application on AMD: its record and its count, and the application's account of its graph.
+
+    The record of what was measured and the count at the run's end are the AMD launcher's lines, and are read
+    as the launcher's are. The graph is the application's, and says of itself what NVIDIA's says: the
+    benchmark's mode, its enabled stages and that the run ended well.
+    """
+    detector = validate_log(text, case, "amd", config)
+    if "HSTREAM_PIPELINE_MODE mode=detection-benchmark" not in text:
+        raise ValueError("Runtime did not confirm the detection benchmark graph")
+    blocks = re.findall(r"Enabled bins:\s*\n((?:  [\w-]+\n)+)", text)
+    if not blocks:
+        raise ValueError("Runtime did not report its enabled stages")
+    if any(set(block.split()) != NVIDIA_STAGES for block in blocks):
+        raise ValueError(f"Unexpected stages in benchmark graph: {blocks}")
+    if "App run successful" not in text:
+        raise ValueError("Runtime did not report successful completion")
+    return detector
+
+
 def validate_baseline(text, backend):
     if backend == "amd":
         if not re.search(r"^HSTREAM_STITCH_BENCHMARK backend=amd source=va-stereo mode=(?!decode )\S+ "
@@ -496,14 +547,18 @@ def run_case(args, case, repetition, env, calibration):
     out = args.output / f"{case.name}-r{repetition}"
     out.mkdir()
     engine = args.int8_engines.get(case.model.id) if case.precision == "int8" else None
-    argv = command(args, case, engine)
+    one = bench.streams_shared_graph(args)
+    argv = one_command(args, case) if one else command(args, case, engine)
     CONSOLE.case(case, repetition, args.repetitions)
     result = {"case": case.name, "model": case.model.id if case.model else None, "precision": case.precision,
               "repetition": repetition, "command": argv, "samples": [], "valid": False}
 
     def validate(text):
         if case.model is None:
-            validate_baseline(text, args.gpu_type)
+            # The shared application's stitched playback on AMD is read as NVIDIA's.
+            validate_baseline(text, "nvidia" if one else args.gpu_type)
+        elif one:
+            result["detector"] = one_validate_log(text, case, inference_config(args.config_root, case))
         else:
             result["detector"] = validate_log(text, case, args.gpu_type, inference_config(args.config_root, case),
                                               engine)
@@ -714,12 +769,18 @@ def write_report(args, runs, metadata):
         lines += [""] + skipped
     if args.int8_engines:
         lines += [""] + [f"- INT8 engine for `{model}`: `{engine}`" for model, engine in args.int8_engines.items()]
-    amd = args.gpu_type == "amd"
+    one = bench.streams_shared_graph(args)
+    amd = args.gpu_type == "amd" and not one
     lines += ["", bench.run_sentence(args) + " Engine or model compilation happens before the first frame and is "
               "outside the measurement. Case order reverses on alternate repetitions.", "",
               ("AMD reads synchronized camera pairs through the Program VA readers, stitches each with the saved HIP "
                "stitcher and runs the MIGraphX detector on every panorama; the detections are discarded. "
                "MIGraphX compiles FP32 or FP16 only." if amd else
+               "The shared application on AMD (`hstream-cli-one`) runs its unpaced stitched playback with the "
+               "MIGraphX detector on every stitched frame, into the sink that discards. The rink filter, tracker, "
+               "play tracker and crop are off. MIGraphX compiles FP32 or FP16 only. This is another graph than the "
+               "AMD launcher's benchmark, which is a loop of its own over raw pairs: the two programs' numbers are "
+               "not comparable." if one else
                "NVIDIA runs the unpaced stitching-only graph with primary inference on every stitched frame and a "
                "fake sink. The rink filter, tracker, play tracker, crop and analytics are off."),
               "Every case decodes both cameras and stitches them, because the detector runs on the stitched "
@@ -745,6 +806,7 @@ def main(argv=None):
     parser.add_argument("--games-root", type=Path,
                         default=Path(os.environ.get("HM_GAME_DIR", str(Path.home() / "Videos"))))
     parser.add_argument("--runner", type=Path, help="run.sh beside this build's bazel-bin")
+    bench.add_shared_graph_option(parser)
     parser.add_argument("--build", action="store_true", help="build in a host-specific cache before running")
     parser.add_argument("--bazel", default=os.environ.get("BAZEL", "bazelisk"))
     cache = Path(os.environ.get("XDG_CACHE_HOME", str(Path.home() / ".cache")))
@@ -800,9 +862,9 @@ def main(argv=None):
                                        targets=INT8_TARGETS if int8 else ())
                    if args.build else args.runner or REPO / "run.sh").resolve()
     bin_root = args.runner.parent / "bazel-bin"
-    binary = bin_root / "src/apps/hstream-cli/hstream-cli"
+    binary = bin_root / "src/apps/hstream-cli" / bench.cli_name(args)
     if not binary.is_file():
-        parser.error(f"Build hstream-cli first: missing {binary}")
+        parser.error(f"Build {bench.cli_name(args)} first: missing {binary}")
     args.binary = binary
     args.int8_builder = Path(os.environ.get("HSTREAM_INT8_BUILDER") or
                              bin_root / "src/apps/int8-calib-builder/int8-calib-builder")
@@ -817,6 +879,9 @@ def main(argv=None):
     args.game = args.output / "games" / args.game_id
     playlists, original = bench.snapshot_game(source, args.game)
     args.gpu_name = bench.gpu_name(args.gpu_id) if args.gpu_type == "nvidia" else f"AMD GPU {args.gpu_id}"
+    if bench.streams_shared_graph(args):
+        # The baseline, a plain stitched playback, says no device record: the host's one AMD display device.
+        args.gpu_name, args.amd_device = bench.host_amd_device(args.gpu_id)
     formats = [bench.video_info(args.game / playlist[0]) for playlist in playlists]
     env = bench.run_environment(args.output / "games", args.config_root)
     measured = {case.name: inference_config(args.config_root, case) for case in args.cases[1:]

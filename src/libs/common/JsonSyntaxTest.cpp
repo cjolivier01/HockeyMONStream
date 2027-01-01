@@ -91,7 +91,7 @@ int main() {
   for (const std::string& text : taken)
     ok &= expect(JsonSyntaxError(text).empty(), "JSON must be taken: " + shown(text) + ": " + JsonSyntaxError(text));
 
-  // What is no JSON, with the byte at which each is found out. The first twelve are texts that JSON-GLib 1.8
+  // What is no JSON, with the byte at which each is found out. The first thirteen are texts that JSON-GLib 1.8
   // reads as something: a second value, single quotes, three bases, numbers without a part, a comment, a
   // number that wraps around, an infinity, a control character, an escape of its own.
   const std::vector<std::pair<std::string, std::string>> refused = {

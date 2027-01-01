@@ -170,6 +170,12 @@ struct Controls {
   // Read by the test.
   uint64_t taken = 0;
   int finishes = 0, cancels = 0, pauses = 0, resumes = 0;
+  // How often the output's finishing has answered, with the output not given up: the bin has its answer
+  // from here, and hands the branch's end on at once.
+  int finished = 0;
+  // Set by the test: a finishing that is given up stays in the output a fifth of a second longer, as a
+  // thread that is in an archive's flush does. Read by the test: the output went while a thread was in it.
+  bool linger_in_finish = false, gone_while_finishing = false;
   // Paused for a pause of the process: the output takes no picture.
   bool paused = false;
   bool reading_ended = false, destroyed = false;
@@ -213,15 +219,33 @@ class StandIn : public ArchiveOutput {
     gst_object_unref(handoff_);
     if (element_)
       gst_object_unref(element_);
-    controls_->Set([this] { controls_->destroyed = true; });
+    controls_->Set([this] {
+      controls_->destroyed = true;
+      controls_->gone_while_finishing = controls_->gone_while_finishing || finishing_now_.load();
+    });
   }
   absl::Status Finish() override {
     std::unique_lock<std::mutex> lock(controls_->mutex);
+    finishing_now_.store(true);
     ++controls_->finishes;
     controls_->changed.notify_all();
     controls_->changed.wait(
         lock, [this] { return cancelled_ || (controls_->reading_ended && !controls_->hold_finish); });
-    return cancelled_ ? absl::CancelledError("the stand-in was given up") : controls_->whole;
+    if (!cancelled_)
+      ++controls_->finished;
+    const bool given_up = cancelled_;
+    const absl::Status whole = controls_->whole;
+    // What the test reads of this output outlives it; the output's own state is not touched from here.
+    const std::shared_ptr<Controls> controls = controls_;
+    if (given_up && controls->linger_in_finish) {
+      lock.unlock();
+      g_usleep(200000);
+      lock.lock();
+    }
+    // An output that went meanwhile has said so: its flag is not written behind it.
+    if (!controls->destroyed)
+      finishing_now_.store(false);
+    return given_up ? absl::CancelledError("the stand-in was given up") : whole;
   }
   void Cancel() override {
     std::function<void()> first;
@@ -332,6 +356,8 @@ class StandIn : public ArchiveOutput {
   const ArchivePictureTaken taken_;
   // With the controls' mutex. The stream's end has been read: the output ends, and has nothing to pause.
   bool cancelled_ = false, end_read_ = false;
+  // A thread is in Finish.
+  std::atomic<bool> finishing_now_{false};
   // With the controls' mutex. A seek began: the next picture is counted as the first.
   bool again_ = false;
   std::thread reader_;
@@ -345,6 +371,11 @@ struct Asked {
   // The pairs said, and how often the end was.
   std::vector<std::pair<uint64_t, GstClockTime>> pairs;
   int ends = 0;
+  // The same count for a reader that may not wait: the bus's synchronous handler.
+  std::atomic<int> ends_now{0};
+  // How often the saying of the end has begun: counted before the mutex is asked for, so that a test that
+  // holds the mutex can wait until the bin is saying the run's end out.
+  std::atomic<int> ends_begun{0};
   // What happened, in order: `pair`, `end`.
   std::vector<std::string> log;
 
@@ -385,6 +416,14 @@ std::vector<NvDsSinkSubBinConfig> Sinks(std::initializer_list<guint> enabled) {
   sinks[9].link_to_demux = TRUE;
   return sinks;
 }
+
+// What the next graph is made with beyond its arguments (unit 30b): a closed bin, and what its maker asks as
+// it goes up. A test sets it before it makes a graph; the graph takes it and leaves it as it was at first.
+struct Making {
+  bool closed = false;
+  std::function<absl::Status()> going_up;
+};
+Making making;
 
 // A bin in a pipeline behind stand-in sources: `program` pushes Program's pictures and `panorama` the
 // stitched ones, where the bin takes them.
@@ -428,6 +467,8 @@ struct Graph {
   std::vector<std::string> states;
   std::vector<std::string> errors;
   std::vector<GThread*> error_threads;
+  // How often the run's end had been said out each time the pipeline's own end was posted.
+  std::vector<int> ends_at_the_pipelines_end;
   // What a test does while an error is posted, on the thread that posts it, as an application's
   // synchronous handler runs there.
   std::function<void()> while_an_error_is_posted;
@@ -438,13 +479,23 @@ struct Graph {
 
   // `callbacks`: whether the bin is told where to say a pair and the end, and whom to ask whether a
   // picture is the first of the place a seek came to. `panorama_caps`: whether the panorama's stand-in
-  // source says what its pictures are.
-  explicit Graph(std::initializer_list<guint> enabled, bool callbacks = true, bool panorama_caps = true)
+  // source says what its pictures are. `preview_words`: what the bin is told to call the render sink's
+  // output; none: the bin's own words for it.
+  explicit Graph(
+      std::initializer_list<guint> enabled,
+      bool callbacks = true,
+      bool panorama_caps = true,
+      const std::string& preview_words = "")
       : sinks(Sinks(enabled)) {
     for (const guint place : enabled)
       controls[place] = std::make_shared<Controls>();
     ArchiveSinksOutputs outputs;
     outputs.pending_events = 16;
+    outputs.closed = making.closed;
+    outputs.going_up = making.going_up;
+    making = Making{};
+    if (!preview_words.empty())
+      outputs.preview_words = preview_words;
     outputs.open_program = [this](guint place, GstElement* handoff, ArchivePictureTaken taken)
         -> absl::StatusOr<std::unique_ptr<ArchiveOutput>> {
       {
@@ -532,8 +583,10 @@ struct Graph {
         asked->log.push_back("pair");
       };
       outputs.end_out = [asked = asked] {
+        ++asked->ends_begun;
         std::lock_guard<std::mutex> lock(asked->mutex);
         ++asked->ends;
+        asked->ends_now.store(asked->ends);
         asked->log.push_back("end");
       };
     }
@@ -634,6 +687,9 @@ struct Graph {
         GstState from, to;
         gst_message_parse_state_changed(message, &from, &to, nullptr);
         graph->states.push_back(std::string(gst_element_state_get_name(from)) + ">" + gst_element_state_get_name(to));
+      } else if (
+          GST_MESSAGE_TYPE(message) == GST_MESSAGE_EOS && GST_MESSAGE_SRC(message) == GST_OBJECT(graph->pipeline)) {
+        graph->ends_at_the_pipelines_end.push_back(graph->asked->ends_now.load());
       } else if (GST_MESSAGE_TYPE(message) == GST_MESSAGE_ERROR) {
         GError* error = nullptr;
         gst_message_parse_error(message, &error, nullptr);
@@ -656,6 +712,10 @@ struct Graph {
   std::vector<std::string> States() {
     std::lock_guard<std::mutex> lock(said_mutex);
     return states;
+  }
+  std::vector<int> EndsAtThePipelinesEnd() {
+    std::lock_guard<std::mutex> lock(said_mutex);
+    return ends_at_the_pipelines_end;
   }
   std::vector<std::string> Errors() {
     std::lock_guard<std::mutex> lock(said_mutex);
@@ -1495,6 +1555,132 @@ void TestAPreview() {
   }
 }
 
+// The words the bin is given for the render sink's output (unit 29b). On a launch that only stitches that
+// output is the stitched monitor, and each sentence of the bin's that names it says so: it cannot be opened,
+// did not end, cannot be paused or resumed, cannot begin a seek or take up the place one came to. A bin that
+// is given no words says Program's preview, which the cases of a preview and of a seek hold; an archive's
+// output beside the monitor is still an archive's.
+void TestTheWordsOfTheRenderSinksOutput() {
+  const std::string words = "The preview of stitched";
+  const auto first = [](Graph& graph) { return graph.Errors().empty() ? std::string("none") : graph.Errors()[0]; };
+  {
+    ArchiveSinksOutputs outputs;
+    Expect(
+        outputs.preview_words == "Program's preview", "a bin's outputs name Program's preview unless told otherwise");
+  }
+  {
+    Graph graph({kPreview, kProgram}, true, true, words);
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.refused[kPreview] = absl::UnavailableError("no window takes it");
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return !graph.Errors().empty(); }), "a monitor that cannot be opened is an error on the bus");
+    Expect(
+        graph.Errors().size() == 1 && first(graph) == "sink_bin: " + words + " could not be opened: no window takes it",
+        "from the bin, in the monitor's name: " + first(graph));
+  }
+  {
+    Graph graph({kPreview}, true, true, words);
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.refused[kPreview] = absl::OkStatus();
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return !graph.Errors().empty(); }), "a monitor's opener that makes none is an error");
+    Expect(
+        graph.Errors().size() == 1 &&
+            first(graph) == "sink_bin: " + words + " could not be opened: its opener made none",
+        "in the monitor's name: " + first(graph));
+  }
+  {
+    // An archive that cannot be opened beside a monitor that can is still an archive's.
+    Graph graph({kPreview, kProgram}, true, true, words);
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.refused[kProgram] = absl::UnavailableError("no encoder takes it");
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return !graph.Errors().empty(); }), "an archive that cannot be opened is an error");
+    Expect(
+        graph.Errors().size() == 1 &&
+            first(graph) == "sink_bin: An archive's output could not be opened: no encoder takes it",
+        "in the archive's name, whatever the render sink's output is called: " + first(graph));
+  }
+  {
+    Graph graph({kPreview, 0}, true, true, words);
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.At(kPreview).Set([&] { graph.At(kPreview).whole = absl::UnavailableError("its window was closed"); });
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.End(graph.program);
+    Expect(Until([&] { return !graph.Errors().empty(); }), "a monitor that did not end in order is an error");
+    Expect(
+        graph.Errors().size() == 1 && first(graph) == "sink_bin: " + words + " did not end: its window was closed",
+        "in the monitor's name: " + first(graph));
+  }
+  {
+    // A pause and a resume the monitor refuses, and those an archive beside it refuses.
+    for (const guint refuses : {kPreview, kProgram}) {
+      const std::string whose = refuses == kPreview ? words : "An archive's output";
+      {
+        Graph graph({kPreview, kProgram}, true, true, words);
+        if (!graph.made.ok() || !graph.Play())
+          return;
+        graph.Push(graph.program, 0);
+        Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+        graph.At(refuses).Set([&] { graph.At(refuses).pause_answer = absl::InternalError("its device is gone"); });
+        const absl::StatusOr<bool> paused = PauseArchiveSinks(graph.bin->bin, true);
+        Expect(absl::IsInternal(paused.status()), "an output that cannot be paused: " + paused.status().ToString());
+        Expect(
+            Until([&] { return graph.Errors().size() == 1; }) &&
+                first(graph) == "sink_bin: " + whose + " could not be paused: its device is gone",
+            "the bin says whose: " + first(graph));
+      }
+      {
+        Graph graph({kPreview, kProgram}, true, true, words);
+        if (!graph.made.ok() || !graph.Play())
+          return;
+        graph.Push(graph.program, 0);
+        Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+        graph.At(refuses).Set([&] { graph.At(refuses).resume_answer = absl::InternalError("its clock is gone"); });
+        Expect(PauseArchiveSinks(graph.bin->bin, true).ok(), "the pause");
+        const absl::StatusOr<bool> resumed = PauseArchiveSinks(graph.bin->bin, false);
+        Expect(absl::IsInternal(resumed.status()), "an output that cannot be resumed: " + resumed.status().ToString());
+        Expect(
+            Until([&] { return graph.Errors().size() == 1; }) &&
+                first(graph) == "sink_bin: " + whose + " could not be resumed: its clock is gone",
+            "the bin says whose: " + first(graph));
+      }
+    }
+  }
+  {
+    // A seek the monitor cannot begin, and a place it cannot take up.
+    Graph graph({0, kPreview}, true, true, words);
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out before the seek");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).seek_answer = absl::DeadlineExceededError("the window"); });
+    const absl::Status stuck = BeginArchiveSinksSeek(graph.bin->bin, 43);
+    Expect(
+        absl::IsDeadlineExceeded(stuck) && stuck.message() == words + " could not begin a seek: the window",
+        "a monitor that cannot begin a seek: " + stuck.ToString());
+    Expect(graph.Errors().empty(), "which is the caller's to say: the bin posts nothing");
+    graph.At(kPreview).Set([&] { graph.At(kPreview).seek_answer = absl::OkStatus(); });
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    Expect(BeginArchiveSinksSeek(graph.bin->bin, 44).ok(), "one more seek");
+    ArchiveSinksSeekFlushed(graph.bin->bin);
+    graph.At(kPreview).Set(
+        [&] { graph.At(kPreview).first_answer = absl::FailedPreconditionError("the first pair there is not known"); });
+    graph.first_of_a_place = true;
+    graph.Push(graph.program, 30 * kFrame);
+    Expect(Until([&] { return graph.Errors().size() == 1; }), "an error is said");
+    Expect(
+        first(graph) ==
+            "sink_bin: " + words + " could not take up the place a seek came to: the first pair there is not known",
+        "in the bin's name, with whose output it is and why: " + first(graph));
+  }
+}
+
 // An end that is no branch's, and a branch's end said again: the bin finishes an output once, for the end
 // of its own branch, and no end said again goes on to the pipeline.
 // A seek across the bin (BeginArchiveSinksSeek, ArchiveSinksSeekFlushed; unit 29): the open outputs begin
@@ -1909,16 +2095,260 @@ void TestEndsSaidAgain() {
   Expect(finishes() == 2 && graph.asked->Ends() == 0, "and finishes nothing a second time");
   graph.At(kProgram).Set([&] { graph.At(kProgram).hold_finish = false; });
   Expect(graph.Ended(10000), "the pipeline's end comes once the output is whole");
-  // And once more after the branch has ended.
+  // And once more after the branch has ended: it goes on to the bin, which keeps it, as it must when a
+  // paused pipeline plays again. One branch's end is not the bin's: the copy's is not there a second time.
   const HeldEnd third(branch);
   Expect(gst_element_post_message(branch, third.Give()), "the test says the Program archive's end a third time");
   Expect(
-      third.References() == 1,
-      "an end said after its branch has ended is dropped as well: " + std::to_string(third.References()));
-  Expect(!graph.Ended(200), "an end said after its branch has ended is no second end of the pipeline");
+      third.References() == 2,
+      "an end said after its branch has ended goes on to the bin, which keeps it: " +
+          std::to_string(third.References()));
+  Expect(!graph.Ended(200), "one branch's end said again is no second end of the pipeline");
   Expect(
       finishes() == 2 && graph.asked->Ends() == 1 && graph.Errors().empty(),
       "it finishes nothing, and the end was said out once");
+  // The copy's as well: every branch has said its end again, and the bin says its own again.
+  GstElement* copy = graph.bin->sub_bins[kCopy].bin;
+  Expect(gst_element_post_message(copy, gst_message_new_eos(GST_OBJECT(copy))), "the test says the copy's end again");
+  Expect(graph.Ended(10000), "every branch's end said again is the pipeline's end again");
+  Expect(
+      finishes() == 2 && graph.asked->Ends() == 1 && graph.Errors().empty(),
+      "nothing is finished a second time, and the end is said out once all the same");
+}
+
+// One change of the pipeline's state, over when the call returns.
+bool To(Graph& graph, GstState state) {
+  if (gst_element_set_state(graph.pipeline, state) == GST_STATE_CHANGE_FAILURE)
+    return false;
+  GstState now = GST_STATE_VOID_PENDING;
+  return gst_element_get_state(graph.pipeline, &now, nullptr, 5 * GST_SECOND) == GST_STATE_CHANGE_SUCCESS &&
+      now == state;
+}
+
+// The application's keys `p` and `r`: the pipeline waits in PAUSED for a tenth of a second and plays again.
+bool Keys(Graph& graph) {
+  if (!To(graph, GST_STATE_PAUSED))
+    return false;
+  g_usleep(100000);
+  return To(graph, GST_STATE_PLAYING);
+}
+
+// The output of `place` has answered that it is whole, and its branch's end has gone on to the bin: the
+// bin's thread hands the end on at once behind the answer.
+bool EndGoneOn(Graph& graph, guint place) {
+  const bool answered = Until([&] { return graph.At(place).Get<int>([&] { return graph.At(place).finished; }) == 1; });
+  g_usleep(100000);
+  return answered;
+}
+
+// The pipeline waits in PAUSED and plays again between two branches' ends: the application's keys `p` and
+// `r`, and `q` on a paused pipeline. GStreamer's bin lets go of every end it kept on its way to PAUSED, and
+// a sink that is at its end says so again when the pipeline plays. The bin hands such an end on where the
+// branch has ended, so its own end comes once the last output is whole.
+void TestAPauseBetweenTwoEnds() {
+  const auto hold = [](Graph& graph, guint place, bool held) {
+    graph.At(place).Set([&] { graph.At(place).hold_finish = held; });
+  };
+  const auto finished_once = [](Graph& graph, std::initializer_list<guint> places) {
+    for (const guint place : places)
+      if (graph.At(place).Get<int>([&] { return graph.At(place).finishes; }) != 1)
+        return false;
+    return true;
+  };
+  // Two archives. The copy is whole and its end has gone on; the keys, once and twice; then the Program
+  // archive is whole.
+  for (const int times : {1, 2}) {
+    const std::string keys = times == 1 ? "the keys" : "the keys twice";
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    hold(graph, kProgram, true);
+    graph.End(graph.program);
+    Expect(EndGoneOn(graph, kCopy), "the copy is whole and its end has gone on");
+    for (int time = 0; time < times; ++time)
+      Expect(Keys(graph), keys + ": the pipeline waits and plays again");
+    Expect(!graph.Ended(200), "the pipeline's end waits for the Program archive behind " + keys);
+    hold(graph, kProgram, false);
+    Expect(graph.Ended(10000), "and comes once the Program archive is whole, behind " + keys);
+    Expect(
+        finished_once(graph, {kProgram, kCopy}) && graph.asked->Ends() == 1 && graph.Errors().empty(),
+        "each output was finished once and the end said out once, behind " + keys);
+    Expect(
+        graph.EndsAtThePipelinesEnd() == std::vector<int>{1},
+        "the run's end was said out before the pipeline's, which came once, behind " + keys);
+  }
+  // Both outputs are finished across the keys: neither end had gone on, and each goes on when its output
+  // is whole.
+  {
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    hold(graph, kProgram, true);
+    hold(graph, kCopy, true);
+    graph.End(graph.program);
+    Expect(Until([&] { return finished_once(graph, {kProgram, kCopy}); }), "each output is asked to finish");
+    Expect(Keys(graph), "the keys while both outputs are finished");
+    Expect(!graph.Ended(200), "the pipeline's end waits for both");
+    hold(graph, kCopy, false);
+    hold(graph, kProgram, false);
+    Expect(graph.Ended(10000), "the pipeline's end comes once both are whole");
+    Expect(
+        finished_once(graph, {kProgram, kCopy}) && graph.asked->Ends() == 1 && graph.Errors().empty(),
+        "each output was finished once and the end said out once");
+  }
+  // The copy is whole while the pipeline waits: its end goes on to a bin in PAUSED, which keeps it.
+  {
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    hold(graph, kProgram, true);
+    hold(graph, kCopy, true);
+    graph.End(graph.program);
+    Expect(Until([&] { return finished_once(graph, {kProgram, kCopy}); }), "each output is asked to finish");
+    Expect(To(graph, GST_STATE_PAUSED), "the pipeline waits");
+    hold(graph, kCopy, false);
+    Expect(EndGoneOn(graph, kCopy), "the copy is whole while the pipeline waits");
+    Expect(To(graph, GST_STATE_PLAYING), "the pipeline plays again");
+    hold(graph, kProgram, false);
+    Expect(graph.Ended(10000), "the pipeline's end comes once the Program archive is whole");
+    Expect(graph.asked->Ends() == 1 && graph.Errors().empty(), "the end is said out once, with no error");
+  }
+  // A preview beside the sink that discards. The branch that discards has no output: it has ended, and its
+  // end has gone on, the moment the stream's end reaches it.
+  {
+    Graph graph({0, kPreview});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    hold(graph, kPreview, true);
+    graph.End(graph.program);
+    Expect(Until([&] { return finished_once(graph, {kPreview}); }), "the preview's output is asked to finish");
+    g_usleep(100000);
+    Expect(Keys(graph), "the keys while the preview draws to its end");
+    Expect(!graph.Ended(200), "the pipeline's end waits for the preview");
+    hold(graph, kPreview, false);
+    Expect(
+        graph.Ended(10000),
+        "the pipeline's end comes once the preview has drawn to its end, though the branch that discards "
+        "ended before the keys");
+    Expect(
+        finished_once(graph, {kPreview}) && graph.asked->Ends() == 1 && graph.Errors().empty(),
+        "the preview's output was finished once and the end said out once");
+  }
+  // The stitched archive alone. Program's pictures are dropped at a sink of the bin's own, whose branch
+  // has ended when their stream has; the panorama's stream ends behind the keys.
+  {
+    Graph graph({kStitched});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    graph.Push(graph.panorama, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.End(graph.program);
+    g_usleep(100000);
+    Expect(!graph.Ended(100), "the pipeline's end waits for the stitched archive");
+    Expect(Keys(graph), "the keys while the panorama's stream is open");
+    graph.End(graph.panorama);
+    Expect(
+        graph.Ended(10000),
+        "the pipeline's end comes once the stitched archive is whole, though Program's pictures ended before "
+        "the keys");
+    Expect(
+        finished_once(graph, {kStitched}) && graph.asked->Ends() == 1 && graph.Errors().empty(),
+        "the stitched archive was finished once and the end said out once");
+  }
+  // Behind the pipeline's end: every branch says its end again when the pipeline plays again, and the bin
+  // says its own again, as a bin of GStreamer's does. Nothing is finished or said out a second time.
+  {
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.End(graph.program);
+    Expect(graph.Ended(10000), "the pipeline's end comes");
+    Expect(Keys(graph), "the keys behind the pipeline's end");
+    Expect(graph.Ended(10000), "the pipeline's end comes again behind the keys");
+    Expect(
+        finished_once(graph, {kProgram, kCopy}) && graph.asked->Ends() == 1 && graph.Errors().empty(),
+        "nothing is finished and nothing is said out a second time");
+  }
+  // The last output is whole and the run's own end is being said out: an end its branch says again
+  // meanwhile is dropped, because the branch's first end is on its way behind the run's and stands for it.
+  // Handed on, it would be the bin's own end ahead of the run's.
+  {
+    Graph graph({kProgram, kCopy});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    hold(graph, kProgram, true);
+    graph.End(graph.program);
+    Expect(EndGoneOn(graph, kCopy), "the copy is whole and its end has gone on");
+    GstElement* branch = graph.bin->sub_bins[kProgram].bin;
+    {
+      // The run's end cannot be said out while the test holds what the saying takes.
+      std::unique_lock<std::mutex> saying(graph.asked->mutex);
+      hold(graph, kProgram, false);
+      Expect(
+          Until([&] { return graph.At(kProgram).Get<int>([&] { return graph.At(kProgram).finished; }) == 1; }),
+          "the Program archive is whole");
+      g_usleep(100000);
+      const HeldEnd again(branch);
+      Expect(gst_element_post_message(branch, again.Give()), "the test says the Program archive's end again");
+      Expect(
+          again.References() == 1,
+          "an end said again while the branch's first end is on its way is dropped: " +
+              std::to_string(again.References()));
+      Expect(!graph.Ended(200), "and the pipeline's end does not come ahead of the run's own");
+    }
+    Expect(graph.Ended(10000), "the pipeline's end comes once the run's end is said out");
+    Expect(
+        graph.EndsAtThePipelinesEnd() == std::vector<int>{1} && graph.asked->Ends() == 1 && graph.Errors().empty(),
+        "the run's end was said out once, before the pipeline's");
+  }
+  // The same where the last branch to end has no output: the sink of the bin's own beside the stitched
+  // archive, whose end comes when Program's stream has ended behind the panorama's.
+  {
+    Graph graph({kStitched});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    graph.Push(graph.panorama, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.End(graph.panorama);
+    Expect(EndGoneOn(graph, kStitched), "the stitched archive is whole and its end has gone on");
+    GstElement* branch = graph.bin->sub_bins[0].bin;
+    {
+      std::unique_lock<std::mutex> saying(graph.asked->mutex);
+      graph.End(graph.program);
+      // The branch's own end has come and the bin is saying the run's end out, which waits for the mutex
+      // held here: only then is an end of the test's a second one. Posted before that it would be the
+      // branch's first, and the run's end would be asked for on this thread, which holds the mutex.
+      const bool saying_out = Until([&] { return graph.asked->ends_begun.load() == 1; });
+      Expect(saying_out, "the discarding branch's end has come, and the run's end is being said out");
+      if (!saying_out)
+        return;
+      const HeldEnd again(branch);
+      Expect(gst_element_post_message(branch, again.Give()), "the test says the discarding branch's end again");
+      Expect(
+          again.References() == 1,
+          "an end said again while the run's end is said out for a branch without an output is dropped: " +
+              std::to_string(again.References()));
+      Expect(!graph.Ended(200), "and the pipeline's end does not come ahead of the run's own");
+    }
+    Expect(graph.Ended(10000), "the pipeline's end comes once the run's end is said out");
+    Expect(
+        graph.EndsAtThePipelinesEnd() == std::vector<int>{1} && graph.asked->Ends() == 1 && graph.Errors().empty(),
+        "the run's end was said out once, before the pipeline's");
+  }
 }
 
 // A bin that is told nowhere to say a pair or the end: it says neither, and plays and ends all the same.
@@ -2078,6 +2508,33 @@ void TestAnOutputThatCannotBeOpened() {
 // A pipeline that is taken down with no end.
 void TestAStopWithoutAnEnd() {
   {
+    // While an output is finished. The thread that finishes it is in the output until the finishing has
+    // answered, as it is in an archive's flush: the bin waits for the thread before it lets the output go.
+    Graph graph({kProgram});
+    if (!graph.made.ok() || !graph.Play())
+      return;
+    graph.Push(graph.program, 0);
+    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out");
+    graph.At(kProgram).Set([&] {
+      graph.At(kProgram).hold_finish = true;
+      graph.At(kProgram).linger_in_finish = true;
+    });
+    graph.End(graph.program);
+    Expect(
+        Until([&] { return graph.At(kProgram).Get<int>([&] { return graph.At(kProgram).finishes; }) == 1; }),
+        "the output is asked to finish");
+    Expect(
+        gst_element_set_state(graph.pipeline, GST_STATE_NULL) == GST_STATE_CHANGE_SUCCESS,
+        "the graph stops while the output is finished");
+    Expect(
+        graph.At(kProgram).Get<bool>([&] {
+          return graph.At(kProgram).cancels == 1 && graph.At(kProgram).destroyed &&
+              !graph.At(kProgram).gone_while_finishing;
+        }),
+        "the output is given up, and goes only once the thread that finishes it has left it");
+    Expect(graph.asked->Ends() == 0 && graph.Errors().empty(), "no end and no error is said");
+  }
+  {
     // While pictures flow.
     Graph graph({kProgram, kCopy});
     if (!graph.made.ok() || !graph.Play())
@@ -2216,12 +2673,14 @@ void TestAnEndWithoutPictures() {
   Expect(apart.asked->Ends() == 1 && apart.asked->Opened() == 0, "and the end is said out, with nothing opened");
   GstPad* canvas = apart.Canvas();
   Expect(!Sticky(canvas, GST_EVENT_EOS), "the pad keeps no end: nothing is behind it to end");
-  // Said again, each end is nothing: no second end of the pipeline, and none said out.
+  // Said again, the Program archive's end is the pipeline's end again: its branch is the bin's one sink while
+  // the stitched archive has no element, and a branch that has ended hands on an end it says again. Nothing
+  // is said out for it.
   GstElement* branch = apart.bin->sub_bins[kProgram].bin;
   Expect(
       gst_element_post_message(branch, gst_message_new_eos(GST_OBJECT(branch))),
       "the test says the Program archive's end again");
-  Expect(!apart.Ended(200), "an end said again is no second end of the pipeline");
+  Expect(apart.Ended(10000), "the end of the bin's one sink, said again, is the pipeline's end again");
   Expect(gst_pad_send_event(canvas, gst_event_new_eos()), "the test ends the panorama's stream again");
   gst_object_unref(canvas);
   Expect(apart.asked->Ends() == 1 && apart.Errors().empty(), "the end was said out once, with no error");
@@ -3381,6 +3840,198 @@ void TestAPipelineThatPrerolls() {
   Expect(graph.Ended(10000), "the pipeline's end comes");
   Expect(graph.Errors().empty(), "no error was said");
 }
+
+void TestAClosedBin() {
+  // The sinks of a graph that is retired for the calibration it prepares (unit 30b): laid out as the open
+  // bin, with nothing behind any branch.
+  {
+    making.closed = true;
+    Graph graph({kPreview, kProgram, kStitched, kCopy});
+    if (graph.made.ok()) {
+      const NvDsSinkBin* bin = graph.bin.get();
+      Expect(bin->num_bins == 4, "a closed bin counts its three branches and the stitched archive");
+      Expect(
+          Name(bin->bin) == "sink_bin" && Name(bin->queue) == "sink_bin_queue" && Name(bin->tee) == "sink_bin_tee",
+          "a closed bin has the open bin's names");
+      for (const guint place : {kPreview, kProgram, kCopy}) {
+        const NvDsSinkBinSubBin& branch = bin->sub_bins[place];
+        const std::string number = std::to_string(place);
+        Expect(branch.bin && branch.queue && branch.sink, "a closed bin makes the branch at place " + number);
+        if (!branch.bin || !branch.queue || !branch.sink)
+          continue;
+        Expect(
+            Name(branch.bin) == "sink_sub_bin" + number && Name(branch.queue) == "sink_sub_bin_queue" + number &&
+                Name(branch.sink) == "sink_sub_bin_sink" + number,
+            "a closed branch has the open branch's names, at place " + number);
+        GstElementFactory* factory = gst_element_get_factory(branch.sink);
+        Expect(
+            factory && Name(factory) == "fakesink",
+            "a closed branch ends in a sink that drops its pictures, at place " + number);
+        Expect(
+            !Property<gboolean>(branch.sink, "async") && !Property<gboolean>(branch.sink, "sync"),
+            "which waits for no picture and keeps no clock, at place " + number);
+        Expect(
+            GST_OBJECT_PARENT(branch.sink) == GST_OBJECT(branch.bin) &&
+                GST_OBJECT_PARENT(branch.bin) == GST_OBJECT(bin->bin),
+            "inside the branch's own bin, at place " + number);
+      }
+      Expect(
+          graph.preview_branches == (std::vector<std::pair<guint, std::string>>{{kPreview, "sink_sub_bin1"}}),
+          "the render sink's branch of a closed bin is the bin its maker hands over, asked once");
+      Expect(
+          ArchiveSinksTakeStitchedCanvas(bin),
+          "a closed bin takes the stitched canvas where an archive of it is enabled");
+      Expect(!graph.CanvasHasTarget(), "and nothing stands behind that pad");
+
+      // The pipeline waits and plays with no picture: no sink of a closed bin waits for one.
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+          "a closed bin's pipeline has arrived in PAUSED when it is asked, with no picture");
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS,
+          "and in PLAYING");
+      // Program's pictures are counted and dropped: a pair is out when every branch has dropped it.
+      for (int picture = 0; picture < 3; ++picture)
+        graph.Push(graph.program, picture * 40 * GST_MSECOND);
+      Expect(Until([&] { return graph.asked->Pairs() == 3; }), "a closed bin says a pair for each picture it drops");
+      {
+        std::lock_guard<std::mutex> lock(graph.asked->mutex);
+        bool in_order = graph.asked->pairs.size() == 3;
+        for (size_t at = 0; in_order && at < 3; ++at)
+          in_order = graph.asked->pairs[at].first == at && graph.asked->pairs[at].second == at * 40 * GST_MSECOND;
+        Expect(in_order, "each pair with its place and its picture's time");
+      }
+      // The panorama stops at the pad, and the flow goes on.
+      graph.Push(graph.panorama, 0);
+      Expect(graph.PanoramaStarted(), "the panorama's stream starts at a closed bin's pad");
+      Expect(
+          graph.PushPictureNow(graph.panorama, 40 * GST_MSECOND) == GST_FLOW_OK,
+          "a panorama is dropped at a closed bin's pad and the flow is in order");
+      Expect(!graph.CanvasHasTarget(), "no element comes for the panorama");
+      Expect(graph.asked->Opened() == 0, "a closed bin asks for no output: neither Program's nor the panorama's");
+      // Back to PAUSED in mid-run, as the application takes a graph it retires: arrived at once.
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+          "a closed bin's pipeline arrives in PAUSED in mid-run with no further picture");
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_PLAYING) == GST_STATE_CHANGE_SUCCESS,
+          "and plays again");
+      // A pause of the process is made with no output to pause, and its resume.
+      const auto paused = PauseArchiveSinks(bin->bin, true);
+      Expect(paused.ok() && *paused, "a pause of the process is made at a closed bin");
+      const auto resumed = PauseArchiveSinks(bin->bin, false);
+      Expect(resumed.ok(), "and its resume");
+      // The streams end: each branch's end goes on, the run's end is said once, the pipeline's comes.
+      graph.End(graph.program);
+      graph.End(graph.panorama);
+      Expect(graph.Ended(10000), "a closed bin's pipeline ends when its streams do");
+      Expect(graph.asked->Ends() == 1, "and the run's end is said once");
+      Expect(graph.asked->Pairs() == 3, "no pair more is said");
+      Expect(graph.Errors().empty(), "a closed bin says no error");
+      Expect(graph.asked->Opened() == 0, "and has asked for no output to its end");
+    }
+  }
+  // A closed bin of one archive: the branch that drops, and a pipeline that goes down without an end.
+  {
+    making.closed = true;
+    Graph graph({kProgram});
+    if (graph.made.ok() && graph.Play()) {
+      graph.Push(graph.program, 0);
+      Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a closed bin of one archive says its pair");
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_NULL) == GST_STATE_CHANGE_SUCCESS,
+          "a closed bin goes down without an end");
+      Expect(graph.asked->Ends() == 0 && graph.asked->Opened() == 0, "and has said no end and opened nothing");
+      Expect(graph.Errors().empty(), "with no error");
+    }
+  }
+  // A closed bin needs no opener, and only the channel of its render sink.
+  {
+    std::vector<NvDsSinkSubBinConfig> sinks = Sinks({kProgram, kStitched});
+    auto bin = std::make_unique<NvDsSinkBin>();
+    ArchiveSinksOutputs outputs;
+    outputs.closed = true;
+    const absl::Status made = MakeArchiveSinks(sinks.size(), sinks.data(), bin.get(), 0, std::move(outputs));
+    Expect(made.ok(), "a closed bin is made without an opener: " + made.ToString());
+    if (made.ok()) {
+      Expect(bin->num_bins == 2 && ArchiveSinksTakeStitchedCanvas(bin.get()), "with its branch and the canvas's pad");
+      gst_object_unref(gst_object_ref_sink(bin->bin));
+    }
+  }
+  {
+    std::vector<NvDsSinkSubBinConfig> sinks = Sinks({kPreview, kProgram});
+    auto bin = std::make_unique<NvDsSinkBin>();
+    ArchiveSinksOutputs outputs;
+    outputs.closed = true;
+    const absl::Status made = MakeArchiveSinks(sinks.size(), sinks.data(), bin.get(), 0, std::move(outputs));
+    Expect(
+        absl::IsInvalidArgument(made) && !bin->bin,
+        "a closed bin with a render sink is refused without the channel's bin: " + made.ToString());
+  }
+  {
+    // What an open bin is refused, a closed one is: a second stitched archive.
+    std::vector<NvDsSinkSubBinConfig> sinks = Sinks({kProgram, kStitched});
+    sinks[4].enable = TRUE;
+    sinks[4].type = NV_DS_SINK_ENCODE_STITCHED_FILE;
+    auto bin = std::make_unique<NvDsSinkBin>();
+    ArchiveSinksOutputs outputs;
+    outputs.closed = true;
+    const absl::Status made = MakeArchiveSinks(sinks.size(), sinks.data(), bin.get(), 0, std::move(outputs));
+    Expect(
+        absl::IsUnimplemented(made) && !bin->bin,
+        "a closed bin is refused a second stitched archive: " + made.ToString());
+  }
+}
+
+void TestWhatTheMakerAsksAsTheBinGoesUp() {
+  // `going_up` (unit 30b): asked once, as the bin goes from NULL to READY, and never again.
+  {
+    int asked_up = 0;
+    making.going_up = [&asked_up] {
+      ++asked_up;
+      return absl::OkStatus();
+    };
+    Graph graph({kProgram});
+    if (graph.made.ok()) {
+      Expect(asked_up == 0, "the bin's maker is not asked before the bin goes up");
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_READY) == GST_STATE_CHANGE_SUCCESS,
+          "the pipeline goes to READY");
+      Expect(asked_up == 1, "the bin's maker is asked as the bin goes from NULL to READY");
+      gst_element_set_state(graph.pipeline, GST_STATE_NULL);
+      gst_element_set_state(graph.pipeline, GST_STATE_READY);
+      Expect(asked_up == 1, "and once a bin: a bin that goes up again asks no more");
+    }
+  }
+  // A closed bin asks the same.
+  {
+    int asked_up = 0;
+    making.closed = true;
+    making.going_up = [&asked_up] {
+      ++asked_up;
+      return absl::OkStatus();
+    };
+    Graph graph({kProgram, kStitched});
+    if (graph.made.ok()) {
+      gst_element_set_state(graph.pipeline, GST_STATE_READY);
+      Expect(asked_up == 1, "a closed bin's maker is asked as the bin goes up");
+    }
+  }
+  // What the maker refuses fails the change of state, as the bin's error.
+  {
+    making.going_up = [] { return absl::FailedPreconditionError("the copy has no converter"); };
+    Graph graph({kProgram});
+    if (graph.made.ok()) {
+      Expect(
+          gst_element_set_state(graph.pipeline, GST_STATE_READY) == GST_STATE_CHANGE_FAILURE,
+          "what the bin's maker refuses as the bin goes up fails the change of state");
+      const std::vector<std::string> errors = graph.Errors();
+      Expect(
+          errors.size() == 1 && errors[0] == "sink_bin: the copy has no converter",
+          "and is the bin's error, in the maker's words");
+    }
+  }
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -3394,8 +4045,10 @@ int main(int argc, char** argv) {
   TestElementsThatCannotBeMade();
   TestTwoProgramArchives();
   TestAPreview();
+  TestTheWordsOfTheRenderSinksOutput();
   TestASeek();
   TestEndsSaidAgain();
+  TestAPauseBetweenTwoEnds();
   TestWithoutSomewhereToSay();
   TestAnOutputThatIsNotWhole();
   TestAnOutputThatCannotBeOpened();
@@ -3414,6 +4067,8 @@ int main(int argc, char** argv) {
   TestAFailedOpeningAndAPause();
   TestAPausedProcess();
   TestAPipelineThatPrerolls();
+  TestAClosedBin();
+  TestWhatTheMakerAsksAsTheBinGoesUp();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures ? 1 : 0;
 }
