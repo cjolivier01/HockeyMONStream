@@ -254,7 +254,7 @@ def main():
             else:
                 expect(not named, f"{what}: the stale game's case refuses it")
 
-        stale(one, "a program that invalidates the game and refuses the calibration")
+        stale(one, "a program that invalidates the game and whose calibration then ends")
         for fault, named in (("stale_plays", ("the status", "0")),
                              ("stale_status", ("the status", "3")),
                              ("stale_silent", ("the refusal's words",)),

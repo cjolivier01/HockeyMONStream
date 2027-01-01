@@ -29,6 +29,10 @@
 // the stitcher is given it: these are there for a window the desktop named, show each picture as it comes,
 // play no sound, and must not hold the run.
 //
+// On a launch that only stitches (unit 29b) the stage's stream is the panorama, and the render sink's picture
+// is that: the stitched monitor (StitchedMonitor.h). It is the render sink's as Program's is, with the pace
+// and the sound, and under the desktop's channels it has Stitched's name; such a launch has no Program.
+//
 // Where each setting comes from:
 //
 //   `runtime.amd` of the document: the device (`gpu_id`), the surfaces a preview's pool holds
@@ -45,8 +49,9 @@
 //   `preview_reference` of the document: the size the layers' marks are measured against (`program_width`,
 //   `program_height`), for every channel: the layers keep their size on a texture of any density.
 //
-//   The launch: `--render-realtime` as the run takes it, for Program's preview alone; the desktop's window
-//   for each channel (`--ui-preview-windows`), or the launch's own for Program (`--render-window-id`).
+//   The launch: `--render-realtime` as the run takes it, for the render sink's preview alone (Program's, or
+//   the stitched monitor); the desktop's window for each channel (`--ui-preview-windows`), or the launch's
+//   own for the render sink's (`--render-window-id`).
 //
 //   The environment: HSTREAM_AMD_PREVIEW_OFFSCREEN (every preview draws into no window, and then a window's
 //   number only names its channel), HSTREAM_RENDER_AUDIO_MUTED (the sound starts muted), and the desktop's
@@ -57,11 +62,12 @@
 //
 // What the run's first pair gives is not here: the cameras' colorimetry, which each output's surface is
 // tagged with, and the sound.
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
 namespace hm::application::amd {
 
-// The picture a channel shows.
-enum class PreviewPicture { kProgram, kStitched, kCamera };
+// The picture a channel shows. kMonitor (unit 29b) is the panorama as the render sink's own picture, on a
+// launch that only stitches: the stitched monitor.
+enum class PreviewPicture { kProgram, kStitched, kCamera, kMonitor };
 
 // A channel: its picture and, for a camera's, which camera (0 is the left).
 struct PreviewChannelName {
@@ -69,11 +75,13 @@ struct PreviewChannelName {
   unsigned camera = 0;
 };
 
-// The desktop's name of a channel: `program`, `stitched`, `source<camera>`.
+// The desktop's name of a channel: `program`, `stitched`, `source<camera>`. The stitched monitor is
+// `stitched` too: the desktop's Stitched channel of a launch that only stitches.
 std::string PreviewChannelText(const PreviewChannelName& channel);
 
 // The channel a name of the desktop's is. Nothing for any other text: `none` is no channel, and a camera
-// is named by its number in decimal digits alone.
+// is named by its number in decimal digits alone. `stitched` is Stitched's channel here: whether a launch
+// has Stitched's or the stitched monitor under that name is its stage's to say (StitchedMonitor.h).
 std::optional<PreviewChannelName> PreviewChannelOf(const std::string& name);
 
 // What the environment asks of a launch's preview.
@@ -151,8 +159,9 @@ struct PreviewOutputSettings {
   // The output's sink but for two things the run's first pair gives: the cameras' colorimetry, and the
   // sound of Program's preview. Its picture (`sink.video`) is the preview's: the picture above in its own
   // shape, as large as the desktop's bounds for one preview allow, ten bits a sample at the pair clock's
-  // rate, never enlarged. Program's preview keeps the run's pace where the launch does; Stitched's and a
-  // camera's never do, and each of their waits has a quarter of the time the launch gives an output's.
+  // rate, never enlarged. Program's preview keeps the run's pace where the launch does, and so does the
+  // stitched monitor; Stitched's and a camera's never do, and each of their waits has a quarter of the
+  // time the launch gives an output's.
   hm::program::VaProgramSinkConfig sink{};
   // The filter of the fit.
   gpu::RgbResizeFilter filter = gpu::RgbResizeFilter::kArea;
@@ -176,9 +185,10 @@ absl::StatusOr<PreviewOutputSettings> ResolvePreviewOutput(
 
 // The window a channel's preview is given. With the desktop's channels (`channels`, by their names): the
 // desktop's window for that channel, and nothing for a channel the desktop named no window for. Without
-// them: for Program the launch's own window (`render_window`), which is 0 for a window the preview makes
-// itself, and nothing for any other channel. In a launch that draws into no window (`offscreen`) every
-// window that would be given is 0: the numbers then only say which channels there are.
+// them: for the render sink's picture, Program's or the stitched monitor's, the launch's own window
+// (`render_window`), which is 0 for a window the preview makes itself, and nothing for any other channel.
+// In a launch that draws into no window (`offscreen`) every window that would be given is 0: the numbers
+// then only say which channels there are.
 std::optional<uintptr_t> PreviewWindowOf(
     const std::map<std::string, guint64>& channels,
     gint64 render_window,

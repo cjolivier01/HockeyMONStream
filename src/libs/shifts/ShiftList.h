@@ -20,7 +20,7 @@
 // by member.
 //
 // Times are game time, the position in the synchronized recording, in whole milliseconds. A player is a side
-// and the number worn; no member holds a person's name or a text a person typed.
+// and the number worn; a list has no member for a person's name, a note or a title.
 namespace hm::shifts {
 
 inline constexpr char kShiftListSchema[] = "hstream-shifts-v1";
@@ -188,7 +188,8 @@ struct ShiftList {
 };
 
 // The rules a list has to keep, whoever made it: grammars, ranges, orders and limits. A fault names the
-// member, such as `players[3].shifts[0].end_ms`, and what it has to be.
+// member, such as `players[3].shifts[0].end_ms`, and what it has to be. Every text of a list is UTF-8: a list
+// is written as JSON, and its reader takes no document that holds other bytes.
 absl::Status ValidateShiftList(const ShiftList& list);
 
 // A list from its text. DataLoss for a text that is not JSON; InvalidArgument for a document of another

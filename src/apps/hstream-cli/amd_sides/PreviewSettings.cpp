@@ -1,5 +1,5 @@
 // What the preview of an AMD launch is made with (PreviewSettings.h).
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
 #include "src/apps/hstream-cli/amd_sides/PreviewSettings.h"
 
 #include <algorithm>
@@ -47,6 +47,8 @@ std::string PreviewChannelText(const PreviewChannelName& channel) {
     case PreviewPicture::kProgram:
       return "program";
     case PreviewPicture::kStitched:
+    // The stitched monitor has Stitched's name (unit 29b).
+    case PreviewPicture::kMonitor:
       return "stitched";
     case PreviewPicture::kCamera:
       break;
@@ -194,8 +196,11 @@ absl::StatusOr<PreviewOutputSettings> ResolvePreviewOutput(
   sink.pool_frames = launch.pool_frames;
   sink.operation_timeout = launch.operation_timeout;
   sink.cancellation_poll = launch.cancellation_poll;
-  const bool program = channel.picture == PreviewPicture::kProgram;
-  // Program's preview keeps the run's pace. Stitched's and a camera's show each picture as it comes.
+  // The render sink's own picture: Program's, or on a launch that only stitches the stitched monitor's
+  // (unit 29b).
+  const bool program = channel.picture == PreviewPicture::kProgram || channel.picture == PreviewPicture::kMonitor;
+  // Program's preview keeps the run's pace, and so does the stitched monitor. Stitched's and a camera's show
+  // each picture as it comes.
   sink.realtime = program && launch.realtime;
   if (!program) {
     // Neither may hold the run: its sink's own waits, of which the stream's end is one, get a quarter of
@@ -220,7 +225,8 @@ std::optional<uintptr_t> PreviewWindowOf(
     const PreviewChannelName& channel) {
   uintptr_t window = 0;
   if (channels.empty()) {
-    if (channel.picture != PreviewPicture::kProgram)
+    // The launch's own window is the render sink's: Program's, or the stitched monitor's (unit 29b).
+    if (channel.picture != PreviewPicture::kProgram && channel.picture != PreviewPicture::kMonitor)
       return std::nullopt;
     window = render_window > 0 ? static_cast<uintptr_t>(render_window) : 0;
   } else {

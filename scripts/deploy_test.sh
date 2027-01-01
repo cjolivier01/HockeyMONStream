@@ -7,7 +7,9 @@ source "${SCRIPT_DIR}/deploy.sh"
 
 fail() {
   local pid
-  echo "FAIL: $*" >&2
+  # printf, not echo: a case that replaces echo with a stand-in still says why
+  # it failed.
+  printf 'FAIL: %s\n' "$*" >&2
   # A case that fails leaves none of this shell's jobs running, whatever the
   # functions under test would have done about them: each job that is left is
   # killed, with the process group it leads where it leads one.
@@ -1528,10 +1530,16 @@ container-of-this-run" "how an ended package build ends its container"
   expect_equal "$(cat "${fixture_root}/record/removed")" "-f
 container-of-this-run" "the container a failed build asks to have removed"
 
-  # Nothing ends the cleanup half done.  A second signal, or the termination
-  # of the build arriving after its command has died of the same one, would
-  # end the shell on the spot: the stand-in for docker sends the build a
-  # termination from the removal of the container, and the paths still go.
+  # A termination does not end the build's shell while it cleans up.  A second
+  # signal, or the termination of the build arriving after its command has
+  # died of the same one, would end the shell on the spot: the stand-in for
+  # docker sends the build a termination from the removal of the container,
+  # and the paths still go.  The cleanup ignores the hangup, the interrupt and
+  # the broken pipe as well, which is held as it is written.  The removal
+  # itself is not held here: the stand-in is a shell script, which keeps the
+  # signals it inherits ignored, and the Docker client does not.
+  expect_equal "$(sed -n '/^cleanup_snapshot() {$/,/^}$/p' "${SCRIPT_DIR}/make_deb_docker.sh" \
+    | grep -v '^[[:space:]]*#' | sed -n '2p')" '  trap "" HUP INT TERM PIPE' "what the builder's cleanup does first"
   rm -rf "${fixture_root}/record"
   mkdir -p "${fixture_root}/record"
   if run_builder DOCKER_TEST_RUN_STATUS=3 DOCKER_TEST_RM_TERMINATES=1 > "${fixture_root}/runner.log" 2>&1; then
@@ -1875,7 +1883,8 @@ clear_jobs
 # Between two looks at a job that has not ended the script pauses; without
 # the pause it would spend a whole build asking for its jobs.  The job here
 # ends once the script has paused, and the stand-in for sleep notes how long
-# each pause was asked to be.
+# each pause was asked to be.  The script waits for the pause: the stand-in
+# for jobs notes a look at the jobs that comes while a pause still runs.
 paused_job() {
   local tries=0
   until [[ -s "${jobs_root}/pauses" ]]; do
@@ -1886,12 +1895,20 @@ paused_job() {
 (
   sleep() {
     printf '%s\n' "$*" >> "${jobs_root}/pauses"
+    : > "${jobs_root}/pausing"
     command sleep "$@"
+    command rm -f "${jobs_root}/pausing"
+  }
+  jobs() {
+    if [[ -e "${jobs_root}/pausing" ]]; then : > "${jobs_root}/looked-while-pausing"; fi
+    builtin jobs "$@"
   }
   start_job "a job that waits for the script to pause" paused_job
-  finish_jobs > /dev/null || fail "finish_jobs failed for a job that waited for it to pause"
+  finish_jobs > /dev/null
   expect_equal "${JOB_STATUS[0]}" 0 "the status of a job that ends once the script has paused"
   expect_equal "$(sort -u "${jobs_root}/pauses")" "0.2" "how long the script pauses between two looks at its jobs"
+  [[ ! -e "${jobs_root}/looked-while-pausing" ]] \
+    || fail "the script looked at its jobs again while the pause before that look still ran"
   clear_jobs
 )
 
@@ -1957,9 +1974,15 @@ done
 # the first job, and stop_jobs reads a list with one that it could not write.
 #
 # The functions are read from deploy.sh and the two scripts it sources, where
-# each is written as NAME() { on a line of its own and ends with } on one.
+# each is written as NAME() { on a line of its own and ends with } on one, its
+# name made of letters, digits and underscores.  The third line below is of
+# the script a node is sent, which reads the node's own file.
 job_sources=("${SCRIPT_DIR}/deploy.sh" "${SCRIPT_DIR}/deepstream_artifact.sh" "${SCRIPT_DIR}/package_assets.sh")
-if unread="$(grep -nE '^[[:space:]]*(function[[:space:]]|[A-Za-z_][A-Za-z0-9_]*[[:space:]]*\(\))' "${job_sources[@]}" \
+expect_equal "$(grep -hE '^[[:space:]]*(source|\.)[[:space:]]' "${job_sources[@]}")" \
+  'source "${TOPDIR}/scripts/deepstream_artifact.sh"
+source "${TOPDIR}/scripts/package_assets.sh"
+. /etc/os-release' "the scripts that deploy.sh and the two scripts it sources read"
+if unread="$(grep -nE '^[[:space:]]*(function[[:space:]]|[^[:space:]#=()]+[[:space:]]*\(\))' "${job_sources[@]}" \
   | grep -vE '^[^:]+:[0-9]+:[A-Za-z_][A-Za-z0-9_]*\(\) \{$')"; then
   fail "a function is written in a form this test does not read: ${unread}"
 fi
@@ -1982,7 +2005,7 @@ until [[ "${looked_through}" == "${while_jobs_run}" ]]; do
   done
 done
 expect_equal "$(tr ' ' '\n' <<< "${while_jobs_run}" | LC_ALL=C sort | tr '\n' ' ')" \
-  "abandon_jobs clear_jobs end_job finish_jobs job_ended list_running_jobs start_job stop_jobs " \
+  "abandon_jobs clear_jobs end_job finish_jobs job_ended list_running_jobs proc_is_there start_job stop_jobs " \
   "the functions that run in the script while it has jobs"
 for function in ${while_jobs_run}; do
   case "${function}" in
@@ -1994,6 +2017,14 @@ for function in ${while_jobs_run}; do
     "the command and process substitutions of ${function}"
   expect_equal "$(function_text "${function}" | jumps_of)" "" "the continue and break statements of ${function}"
 done
+# stop_jobs ends a command the script runs beside itself through bash, by the
+# word its command begins with.  The words it names are those of the commands
+# finish_jobs starts that way, each on a line that ends with an ampersand.
+beside_commands="$(function_text finish_jobs | sed -n 's/^[[:space:]]*\([a-z]*\) .* &$/%\1/p' | LC_ALL=C sort -u)"
+expect_equal "$(tr '\n' ' ' <<< "${beside_commands}")" "%cat %sleep %tail " \
+  "the commands finish_jobs runs beside itself"
+expect_equal "$(function_text stop_jobs | grep '%')" '  kill -TERM %cat %tail %sleep 2> /dev/null || true
+  kill -CONT %cat %tail %sleep 2> /dev/null || true' "how stop_jobs ends a command the script runs beside itself"
 for function in build_packages deploy_nodes; do
   # From the line before the first start_job, which opens the loop that starts
   # the jobs, to the end of the function.
@@ -2215,19 +2246,19 @@ while read -r blocked_how blocked_file blocked_complaint; do
   await gone "${blocked_leader}" || fail_and_end "a job outlived a script with ${blocked_case}" "-${blocked_leader}"
   [[ ! -e "${blocked_directory}" ]] || fail "a script with ${blocked_case} left its jobs' directory"
 done <<'CASES'
-as-a-directory running the list of running jobs cannot be written
+as-a-directory running the list of running jobs cannot be written or read back
 as-a-directory printing what the jobs wrote cannot be copied
 removed 0.log what a job that will be ended writes cannot be read
 CASES
 
-# A job is signalled once.  A build that gets a second termination while it
-# cleans up after the first is ended on the spot and leaves its container
-# building, and the script stops its jobs twice when the reader of its output
-# goes away: where it finds that out, and in its exit trap.  The job here
-# counts its terminations and goes on for three seconds, whatever ends the
-# sleep it waits for.
+# A job is signalled once: a second termination can cut short the cleanup a
+# build makes after the first.  stop_jobs does nothing once it has run.  The
+# job here counts its terminations and goes on for three seconds, whatever
+# ends the sleep it waits for; they are counted once it has ended, however
+# long its shell took to run the trap.
 counting_job() {
   trap 'echo termination >> "${jobs_root}/terminations"' TERM
+  echo "the line of a job that counts its terminations"
   : > "${jobs_root}/counting.started"
   local turn
   for turn in $(seq 30); do sleep 0.1 || true; done
@@ -2238,37 +2269,53 @@ await test -e "${jobs_root}/counting.started" || fail "the job that counts its t
 counting_leader="${JOB_PIDS[0]}"
 stop_jobs
 stop_jobs
-sleep 0.5
+await gone "${counting_leader}" \
+  || fail_and_end "the job that counts its terminations did not end" "-${counting_leader}"
 expect_equal "$(wc -l < "${jobs_root}/terminations")" 1 "the terminations a job gets from two stop_jobs in a row"
-await gone "${counting_leader}" || fail "the job that counts its terminations did not end"
 
 # Nor does a trap end the jobs a second time while abandon_jobs ends them: it
-# makes the script deaf first.  Here the script has the traps of a
-# deployment, cannot list its jobs, and is sent a termination right after it
-# has signalled its job: the stand-in for kill sends it.
+# makes the script deaf first, and nothing else in the script stops the jobs
+# but the exit trap, which is deaf too.  Here the script has the traps of a
+# deployment and is sent a termination right after it has signalled its job:
+# the stand-in for kill sends it.  The script ends its jobs for one of two
+# reasons: it cannot list them, or it cannot print what they wrote, its
+# output being a device that is full.
 expect_equal "$(function_text abandon_jobs | sed -n '2,3p')" '  trap "" HUP INT TERM PIPE
   stop_jobs' "what abandon_jobs does first"
-: > "${jobs_root}/terminations"
-rm -f "${jobs_root}/counting.started"
-deaf_status=0
-(
-  end_jobs_with_script
-  kill() {
-    builtin kill "$@"
-    if [[ "$1" == -CONT ]]; then builtin kill -TERM "${BASHPID}"; fi
-  }
-  start_job "a job that counts its terminations" counting_job
-  echo "${JOB_PIDS[0]}" > "${jobs_root}/counting.leader"
-  await test -e "${jobs_root}/counting.started" || exit 99
-  mkdir "${JOB_DIR}/running"
-  finish_jobs > /dev/null 2>&1
-) || deaf_status=$?
-expect_equal "${deaf_status}" 1 "the exit status of a script that is sent a termination while it ends its jobs"
-sleep 0.5
-expect_equal "$(wc -l < "${jobs_root}/terminations")" 1 \
-  "the terminations a job gets when the script is sent one while it ends its jobs"
-counting_leader="$(cat "${jobs_root}/counting.leader")"
-await gone "${counting_leader}" || fail_and_end "the job that counts its terminations did not end" "-${counting_leader}"
+expect_equal "$(grep -v '^[[:space:]]*#' "${SCRIPT_DIR}/deploy.sh" | grep -w stop_jobs | sed 's/^[[:space:]]*//')" \
+  "stop_jobs
+stop_jobs() {
+trap 'trap \"\" HUP INT TERM PIPE; stop_jobs' EXIT" "the lines of deploy.sh that name stop_jobs"
+for deaf_case in "cannot list its jobs" "cannot print what its jobs wrote"; do
+  : > "${jobs_root}/terminations"
+  rm -f "${jobs_root}/counting.started" "${jobs_root}/counting.leader"
+  deaf_status=0
+  (
+    end_jobs_with_script
+    kill() {
+      builtin kill "$@"
+      if [[ "$1" == -CONT ]]; then builtin kill -TERM "${BASHPID}"; fi
+    }
+    start_job "a job that counts its terminations" counting_job
+    echo "${JOB_PIDS[0]}" > "${jobs_root}/counting.leader"
+    await test -e "${jobs_root}/counting.started" || exit 99
+    if [[ "${deaf_case}" == "cannot list its jobs" ]]; then
+      mkdir "${JOB_DIR}/running"
+      finish_jobs > /dev/null 2>&1
+    else
+      finish_jobs > /dev/full 2> /dev/null
+    fi
+  ) || deaf_status=$?
+  if [[ -s "${jobs_root}/counting.leader" ]]; then
+    counting_leader="$(cat "${jobs_root}/counting.leader")"
+    await gone "${counting_leader}" \
+      || fail_and_end "the job that counts its terminations did not end" "-${counting_leader}"
+  fi
+  expect_equal "${deaf_status}" 1 \
+    "the exit status of a script that ${deaf_case} and is sent a termination while it ends its jobs"
+  expect_equal "$(wc -l < "${jobs_root}/terminations")" 1 \
+    "the terminations a job gets when a script that ${deaf_case} is sent one while it ends its jobs"
+done
 
 # clear_jobs removes the jobs' directory and no other.
 JOB_DIR="${jobs_root}/a-directory-of-somebody-else"
@@ -2294,36 +2341,85 @@ await gone "${stopped_leader}" || fail "a stopped job was not ended"
 # number: -1 would name every process of the account, and 0 the group of the
 # script itself.  With stand-ins for bash's list and for kill, which only
 # records, a number that is not the number of an ordinary process is never
-# signalled.
+# signalled.  A command the script runs beside itself is ended through bash,
+# by the word its command begins with, and never by a number.
+#
+# The process started here leads a process group and is a child of this
+# test's shell, not of the shell below that stops the jobs.
+set -m
+sleep 30 &
+foreign_leader=$!
+set +m
+recorder_status=0
 (
   kill() { printf '%s\n' "$*" >> "${jobs_root}/kill"; }
+  by_number() { grep -v '%' "${jobs_root}/kill" || true; }
   # stop_jobs forgets the jobs' directory; each call here gets one.
   with_directory() {
     JOB_DIR="${TMPDIR}/hstream-deploy-jobs.stand-in"
     mkdir -p "${JOB_DIR}"
   }
+  # A number is not signalled that is not a job's now, whatever bash listed a
+  # moment ago: bash goes on reaping, and a number it has reaped can be
+  # another process's.  The kernel is asked, and only a child of this shell
+  # that leads a process group is signalled.  The list here names two jobs, a
+  # command beside the script, which is a child and leads no group, the
+  # process above, which leads a group and is no child of this shell, and a
+  # number that bash has reaped.
+  sleeper() { sleep 30; }
+  start_job "a job" sleeper
+  start_job "another job" sleeper
+  first_job="${JOB_PIDS[0]}"
+  second_job="${JOB_PIDS[1]}"
+  sleep 30 &
+  beside=$!
+  : &
+  reaped=$!
+  wait "${reaped}"
+  jobs() { printf '%s\n' "${first_job}" "${beside}" "${foreign_leader}" "${reaped}" "${second_job}"; }
   : > "${jobs_root}/kill"
-  for bad_pid in 0 1 -1 -5 007 abc; do
-    jobs() { printf '%s\n' "${bad_pid}"; }
-    with_directory
-    stop_jobs
-  done
-  expect_equal "$(tr '\n' ';' < "${jobs_root}/kill")" "" "what is sent for a number that names no single process"
-  jobs() { printf '%s\n' 4242 4343; }
-  with_directory
   stop_jobs
-  expect_equal "$(cat "${jobs_root}/kill")" "-TERM -- -4242
--CONT -- -4242
--TERM -- -4343
--CONT -- -4343" "how the jobs that have not ended are ended"
+  builtin kill -TERM -- "-${first_job}" "-${second_job}" "${beside}"
+  wait "${first_job}" "${second_job}" "${beside}" 2> /dev/null || true
+  expect_equal "$(by_number)" "-TERM -- -${first_job}
+-CONT -- -${first_job}
+-TERM -- -${second_job}
+-CONT -- -${second_job}" "what is sent by number for a list of two jobs and three numbers that are not jobs"
+
   # What the script has noted of a job does not get it signalled.
   : > "${jobs_root}/kill"
   jobs() { :; }
   JOB_PIDS=(4242) JOB_LABELS=(job) JOB_STATUS=("")
   with_directory
   stop_jobs
-  expect_equal "$(cat "${jobs_root}/kill")" "" "what is sent to a job that bash does not list"
-)
+  expect_equal "$(by_number)" "" "what is sent to a job that bash does not list"
+
+  # Where the kernel cannot be asked, a number is signalled as bash listed it,
+  # and what then keeps a number that names no single process from being
+  # signalled is end_job's own look at it.
+  proc_is_there() { return 1; }
+  : > "${jobs_root}/kill"
+  for bad_pid in 0 1 -1 -5 007 abc; do
+    jobs() { printf '%s\n' "${bad_pid}"; }
+    with_directory
+    stop_jobs
+  done
+  expect_equal "$(by_number | tr '\n' ';')" "" "what is sent for a number that names no single process"
+  expect_equal "$(sort "${jobs_root}/kill" | uniq -c | tr -s ' ' | tr '\n' ';')" \
+    " 6 -CONT %cat %tail %sleep; 6 -TERM %cat %tail %sleep;" "how six calls end a command beside the script"
+  : > "${jobs_root}/kill"
+  jobs() { printf '%s\n' 4242 4343; }
+  with_directory
+  stop_jobs
+  expect_equal "$(by_number)" "-TERM -- -4242
+-CONT -- -4242
+-TERM -- -4343
+-CONT -- -4343" "how the listed jobs are ended where the kernel cannot be asked"
+) || recorder_status=$?
+kill -TERM -- "-${foreign_leader}"
+wait "${foreign_leader}" 2> /dev/null || true
+# The shell above has said what failed.
+(( recorder_status == 0 )) || exit "${recorder_status}"
 
 # A job that has ended is not signalled: its number may be another process's
 # by now.  bash still knows a job that ended and was not waited for, and
@@ -2338,7 +2434,8 @@ await gone "${stopped_leader}" || fail "a stopped job was not ended"
   ended() { ! builtin kill -0 "${ended_job}" 2> /dev/null; }
   await ended || fail "the job that ends at once did not end"
   stop_jobs
-  expect_equal "$(cat "${jobs_root}/kill")" "" "what is sent to a job that ended and was not waited for"
+  expect_equal "$(grep -v '%' "${jobs_root}/kill" || true)" "" \
+    "what is sent to a job that ended and was not waited for"
 )
 
 # Whether a job has ended is also read off bash's list, not off the process
@@ -2356,7 +2453,9 @@ await gone "${stopped_leader}" || fail "a stopped job was not ended"
 # When the reader of the output has gone, the jobs are ended instead of going
 # on unseen, and the script with them: it exits with the status of the copy
 # that could not be printed.  head ends after one line; the job would print
-# for a minute.
+# for a minute.  The copy is ended by the broken pipe, which is status 141.
+# Started with that signal ignored, as a service's commands are, the copy
+# inherits that: it reports the write error itself and fails with status 1.
 noisy_job() {
   echo "${BASHPID}" > "${jobs_root}/noisy.pid"
   local line
@@ -2371,12 +2470,22 @@ reader_status=0
   finish_jobs
   echo "finish_jobs returned $?" >&2
 ) 2> "${jobs_root}/reader.complaint" | head -n 1 > "${jobs_root}/output" || reader_status="${PIPESTATUS[0]}"
-expect_equal "${reader_status}" 141 "the exit status of a script whose output nobody reads any more"
-expect_equal "$(cat "${jobs_root}/reader.complaint")" \
-  "[deploy] ERROR: the jobs' output can no longer be printed; the jobs were ended." \
-  "what a script says whose output nobody reads any more"
+noisy_leader="$(cat "${jobs_root}/noisy.pid")"
+await gone "${noisy_leader}" \
+  || fail_and_end "a job went on printing after the reader of its output left" "-${noisy_leader}"
+if ignored_among PIPE > /dev/null; then
+  expect_equal "${reader_status}" 1 \
+    "the exit status of a script whose output nobody reads any more, started with the broken pipe ignored"
+  expect_equal "$(tail -n 1 "${jobs_root}/reader.complaint")" \
+    "[deploy] ERROR: the jobs' output can no longer be printed; the jobs were ended." \
+    "what a script says last whose output nobody reads any more"
+else
+  expect_equal "${reader_status}" 141 "the exit status of a script whose output nobody reads any more"
+  expect_equal "$(cat "${jobs_root}/reader.complaint")" \
+    "[deploy] ERROR: the jobs' output can no longer be printed; the jobs were ended." \
+    "what a script says whose output nobody reads any more"
+fi
 expect_equal "$(cat "${jobs_root}/output")" "line 1" "what was read before the reader left"
-await gone "$(cat "${jobs_root}/noisy.pid")" || fail "a job went on printing after the reader of its output left"
 
 # The script ends its jobs however it ends.  Run a script of its own that
 # traps as deploy.sh does when it is executed, and signal it while its job

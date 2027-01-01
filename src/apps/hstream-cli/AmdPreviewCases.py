@@ -8,7 +8,9 @@ HSTREAM_AMD_PROGRAM_RUNNER as the desktop's case asks it, or, with `--one`, the 
 (`hstream-cli-one`), which plays that graph and is asked nothing. The cases are the lifecycle harness's
 (AmdProgramLifecycleTest.py: `preview_protocol`, `preview_realtime`, `preview_rink_map`, `preview_start` and
 `preview_window` as its streaming list has them, and `paced_audio`), as functions of a program and its role,
-and four more: `key_pause_paced`, the application's pause key under a preview that keeps the source's pace;
+and five more: `key_pause_paced`, the application's pause key under a preview that keeps the source's pace;
+`key_pause_at_end`, that key between the end of the sink that discards and the preview's own, in a run that
+plays to the recording's end;
 `preview_archives`, a preview beside the four archives; `frame_pairs`, a launch that asks the stitcher for
 each frame's camera pair against the same launch without the word, by what each leaves in its game; and
 `player_drawing`, the harness's launches with a launch's drawing switches, read by the harness's own reading.
@@ -38,6 +40,7 @@ amd_preview_case_test plays every case against a stand-in program (AmdPreviewSta
 """
 
 from collections import namedtuple
+from decimal import Decimal
 from fractions import Fraction
 import importlib.util
 import json
@@ -65,8 +68,8 @@ def lifecycle():
 
 
 CASES = ["preview_protocol", "preview_realtime", "preview_rink_map", "preview_start", "preview_window",
-         "paced_audio", "key_pause_paced", "preview_archives", "frame_pairs", "seek_render", "seek_paced",
-         "desktop_seeks"]
+         "paced_audio", "key_pause_paced", "key_pause_at_end", "preview_archives", "frame_pairs", "seek_render",
+         "seek_paced", "desktop_seeks"]
 # Cases that read pictures and a recording, which no stand-in makes: played on a device alone.
 DEVICE_CASES = ["player_drawing", "pauses_beside_preview"]
 
@@ -650,6 +653,69 @@ def key_pause_paced_case(context, name):
                               waited=waited, ahead=round(ahead, 3), draws=draws, changed=changed)), flush=True)
     except BaseException:
         printed_on_failure(run)
+        raise
+
+
+def key_pause_at_end_case(context, name):
+    """The keys `p` and `r` between two branches' ends under a preview: the render sink with the sink that
+    discards beside it.
+
+    The pause cases' case of this name, for a launch without an archive (AmdPauseCommandCases.py, whose
+    readings of the bin's lines this one shares): a first launch asks the recording's end, and the launch
+    starts `tail` seconds before it with no bound, since only a run that plays to the recording's own end
+    reads its keys until its pipeline's end has come. The sink that discards ends when the stream's end
+    reaches it, and the preview's channel only when its output has drawn to its end, which is later; a key
+    is taken up to 40 ms after it is sent, between the two ends or behind both.
+
+    The application is given the key `p` when its sinks' bin is first given a branch's end, which GStreamer's
+    own log of the bin says, and `r` after `key_quiet`: the bin forgets the end it was given and is given it
+    again when the pipeline plays, and the run ends by the stream's end with every pair to the recording's
+    end, its last record, and a window that drew and was never cleared. A launch whose keys came too late
+    for its bin to forget an end between two is played again, `tries` times in all, and one of them has to
+    have them there. The launcher has no such keys: it is given them at its last pair, says of each one it
+    still reads that it has no such command, and ends as it does without them.
+    """
+    base = commands()
+    case, pace = base.Case(context, name), context.pace
+    application = context.answers["key"] is None
+    runs = []
+    try:
+        end = case.recording_end()
+        start = str(end - Decimal(str(pace.tail)))
+        given, tries = [], pace.tries if application else 1
+        for attempt in range(1, tries + 1):
+            if application:
+                steps = [(lambda line: (base.bin_says(line) or ("",))[0] == "end", "p"),
+                         (base.After(pace.key_quiet), "r"), (base.After(pace.end_wait), "q")]
+            else:
+                steps = [(base.last_pair(end, context.period), "p"), (base.After(pace.key_quiet), "r")]
+            run = case.launch(case.line("RENDER,FAKE", *preview_words(), SOUND, start=start), steps,
+                              env=preview_environment(case, base.BIN_LOG if application else None))
+            runs.append(run)
+            text = base.text_of(run)
+            assert not application or len(run.taken) < 3, (
+                name, "the run did not end by the stream's end: it was told to end", text[-3000:])
+            frames = case.held(run, None, None, start=start)
+            fit = (Fraction(end) * 10**9 - frames[0][1]) / context.period
+            assert abs(fit - len(frames)) <= Fraction(1, 1000), (
+                name, "the pairs to the recording's end", len(frames), float(fit))
+            refused = text.count(base.REFUSED_COMMAND)
+            assert refused <= (0 if application else len(run.taken)), (name, "the key was refused", refused)
+            draws = draws_of(run)
+            assert set(draws) == {"program"} and draws["program"][0] > 0 and draws["program"][1] == 0, (
+                name, "the window drew nothing or was cleared", draws)
+            given = base.forgotten_between(run)
+            if given or not application:
+                break
+        assert given or not application, (
+            name, "the keys did not fall between two ends in any of %d launches" % tries)
+        changed = case.close()
+        print(json.dumps(dict(case=name, role=context.role, end=str(end), frames=len(frames), launches=attempt,
+                              keys=len(run.taken), refused=refused, forgotten=given, draws=draws,
+                              changed=changed)), flush=True)
+    except BaseException:
+        for run in runs[-2:]:
+            printed_on_failure(run)
         raise
 
 
@@ -1363,6 +1429,8 @@ def play_case(context, name):
         paced_audio_case(context, name)
     elif name == "key_pause_paced":
         key_pause_paced_case(context, name)
+    elif name == "key_pause_at_end":
+        key_pause_at_end_case(context, name)
     elif name == "preview_archives":
         preview_archives_case(context, name)
     elif name == "frame_pairs":

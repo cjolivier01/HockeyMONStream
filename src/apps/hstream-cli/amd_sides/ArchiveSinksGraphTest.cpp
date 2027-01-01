@@ -1,10 +1,11 @@
 // The sinks' bin of an AMD instance with the AMD launcher's outputs behind it, on the device: synthetic
 // Program pictures go in at the bin's pad `sink`, and the three Program archives come out as files that
 // are read back. One file was reserved beforehand, as a supervised run's is, and one is made by its output.
-// Also: what the device's own encoders take, a pipeline that is taken down with no end, and an output that
-// cannot be made. Run it on AMD hardware: `bazelisk test --config=opt --config=rocm
+// Also: what the device's own encoders take, a pipeline that is taken down with no end, an output that
+// cannot be made, and the bin of a graph that is retired for its calibration with the bin of the graph that
+// replaces it (unit 30b). Run it on AMD hardware: `bazelisk test --config=opt --config=rocm
 // //src/apps/hstream-cli:amd_archive_sinks_graph_test`.
-// docs/gpu-backend-one-application-plan.md, unit 26.
+// docs/gpu-backend-one-application-plan.md, units 26 and 30b.
 #include <fcntl.h>
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
@@ -220,6 +221,8 @@ struct Run {
   std::mutex mutex;
   std::vector<std::pair<uint64_t, GstClockTime>> pairs;
   int ends = 0;
+  // The bin is a closed one: the sinks of a graph that is retired for its calibration (unit 30b).
+  bool closed = false;
 
   ~Run() {
     gst_element_set_state(pipeline, GST_STATE_NULL);
@@ -231,21 +234,26 @@ struct Run {
   }
 
   // Resolves each enabled sink's settings against the device's encoders, opens its file, and makes the bin.
+  // A closed bin's settings are resolved all the same; no file's place is taken for it and it is given no
+  // way to open an output.
   void Make(const ArchiveEncoders& encoders) {
     for (guint place = 0; place < sinks.size(); ++place) {
       if (!sinks[place].enable)
         continue;
       settings.emplace(place, Take(ResolveArchiveSettings(sinks[place], {kWidth, kHeight, 25, 1}, encoders, 60)));
-      files.emplace(place, Take(ArchiveFile::Open(settings.at(place).path)));
+      if (!closed)
+        files.emplace(place, Take(ArchiveFile::Open(settings.at(place).path)));
     }
     ArchiveSinksOutputs outputs;
     outputs.pending_events = 16;
-    outputs.open_program = [this](guint place, GstElement* handoff, ArchivePictureTaken taken) {
-      auto file = std::move(files.at(place));
-      files.erase(place);
-      return OpenProgramArchive(
-          settings.at(place), std::move(file), Device(), Clock(), sound, handoff, std::move(taken));
-    };
+    outputs.closed = closed;
+    if (!closed)
+      outputs.open_program = [this](guint place, GstElement* handoff, ArchivePictureTaken taken) {
+        auto file = std::move(files.at(place));
+        files.erase(place);
+        return OpenProgramArchive(
+            settings.at(place), std::move(file), Device(), Clock(), sound, handoff, std::move(taken));
+      };
     outputs.pair_out = [this](uint64_t sequence, GstClockTime timestamp) {
       std::lock_guard<std::mutex> lock(mutex);
       pairs.emplace_back(sequence, timestamp);
@@ -549,6 +557,79 @@ void TestAnOutputThatCannotBeOpened(const ArchiveEncoders& encoders) {
   Expect(fs::exists(path) && fs::file_size(path) == 0, "the file stays, empty");
   ExpectNothingLeftOpen(before, Descriptors());
 }
+// The sinks of a graph the application retires for its calibration, and then of the graph that replaces it,
+// with the same archives at the same paths (unit 30b). The first bin is closed: its pipeline has arrived in
+// PAUSED when it is asked, with no picture and in mid-run, it drops what it is given, and it leaves the
+// archives' paths as they were: the file that was reserved, empty, and no file for the copy. The second is
+// the launch's own: it takes the reserved file, makes the other, and both archives hold its pictures.
+void TestAGraphThatIsRetired(const ArchiveEncoders& encoders) {
+  hm::media::test::Directory directory;
+  const fs::path program = directory.path / "program.hstream-managed-1.mkv", copy = directory.path / "program_4k.mkv";
+  const int reservation = ::open(program.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  Check(reservation >= 0, "the test reserves the Program archive's file");
+  ::close(reservation);
+  const ino_t reserved = Inode(program);
+  const int before = Descriptors();
+  const auto archives = [&](Run* run) {
+    run->sinks[kProgram] = Sink(NV_DS_SINK_ENCODE_FILE, kProgram, program);
+    run->sinks[kCopy] = Sink(NV_DS_SINK_ENCODE_PROGRAM_4K_FILE, kCopy, copy);
+  };
+  {
+    Run retired;
+    retired.closed = true;
+    archives(&retired);
+    retired.Make(encoders);
+    Expect(
+        retired.settings.size() == 2 && retired.files.empty(), "a closed bin's settings resolve, and no file is held");
+    Expect(
+        gst_element_set_state(retired.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+        "a retired graph's pipeline has arrived in PAUSED when it is asked, with no picture");
+    retired.Start();
+    for (int picture = 0; picture < 3; ++picture)
+      Expect(retired.Push(picture) == GST_FLOW_OK, "a picture is dropped and the flow is in order");
+    for (int waited = 0; waited < 20000 && retired.Pairs() < 3; waited += 5)
+      g_usleep(5000);
+    Expect(retired.Pairs() == 3, "three pairs are out of the closed bin");
+    Expect(
+        gst_element_set_state(retired.pipeline, GST_STATE_PAUSED) == GST_STATE_CHANGE_SUCCESS,
+        "in mid-run it has arrived in PAUSED when it is asked, with no further picture");
+    const gint64 begun = g_get_monotonic_time();
+    Expect(gst_element_set_state(retired.pipeline, GST_STATE_NULL) == GST_STATE_CHANGE_SUCCESS, "and it stops");
+    Expect(g_get_monotonic_time() - begun < 10 * G_USEC_PER_SEC, "without waiting for an output");
+  }
+  std::error_code failed;
+  Expect(
+      Inode(program) == reserved && fs::file_size(program, failed) == 0 && !failed,
+      "the reserved file is the same file, and empty");
+  Expect(!fs::exists(copy), "no file was made for the copy");
+  {
+    Run played;
+    archives(&played);
+    played.Make(encoders);
+    Expect(fs::exists(copy), "the bin of the graph that replaces it makes the copy's file");
+    played.Start();
+    bool taken = true;
+    for (int picture = 0; picture < kPictures; ++picture)
+      taken = taken && played.Push(picture) == GST_FLOW_OK;
+    Expect(taken, "eight Program pictures are taken");
+    Check(gst_pad_push_event(played.output, gst_event_new_eos()), "the stream's end");
+    const std::string ended = played.AwaitEnd();
+    Expect(ended.empty(), "the pipeline's end comes, with no error: " + ended);
+    Expect(played.Pairs() == kPictures, "eight pairs were said");
+    for (const guint place : {kProgram, kCopy}) {
+      const ArchiveSettings& settings = played.settings.at(place);
+      const auto video = hm::media::ReadMp4VideoTrack(settings.path, 5 * GST_SECOND, {});
+      Expect(
+          video.ok() && video->frames == kPictures,
+          "the " + std::string(ArchiveRouteName(settings.route)) +
+              " archive of the graph that replaces it holds "
+              "eight pictures: " +
+              (video.ok() ? std::to_string(video->frames) : video.status().ToString()));
+    }
+    Expect(Inode(program) == reserved, "the reserved file is the very file the archive is in");
+  }
+  ExpectNothingLeftOpen(before, Descriptors());
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -562,6 +643,7 @@ int main(int argc, char** argv) {
       TestAStopWithoutAnEnd(encoders);
       TestAPausedProcess(encoders);
       TestAnOutputThatCannotBeOpened(encoders);
+      TestAGraphThatIsRetired(encoders);
       warm = true;
       return 0;
     });

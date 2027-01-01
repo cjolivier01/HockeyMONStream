@@ -25,7 +25,7 @@ inline constexpr int kReaderTokens = 95;
 // The longest side of a rectangle the reader takes. The resize adds up in 32 bits; number_reader_test adds
 // the coefficients of every size up to here and finds room.
 inline constexpr int kMaximumReaderCropSide = 8192;
-// The largest batch a caller may ask for: the largest that was measured, 622 MB of memory.
+// The largest batch a caller may ask for: the largest that was measured, 569 to 577 MB of memory.
 inline constexpr int kMaximumReaderBatch = 64;
 
 // RGB bytes, rows top to bottom, borrowed from whoever holds the picture.

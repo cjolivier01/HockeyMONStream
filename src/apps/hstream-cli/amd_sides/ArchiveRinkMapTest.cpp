@@ -305,6 +305,56 @@ void TheLoad() {
     Expect(!RinkMapGameDirectory(YAML::Load(settings + "~}}}")), "nor a null");
     Expect(
         RinkMapGameDirectory(Document(kOn)) == fs::path("/games/reference"), "the game is the play tracker's own key");
+    // The stitcher's key, the directory of the saved calibration, which the configurator writes for every
+    // stage: the game of a stage whose play tracker names none, the panorama's (the stitched-only job, unit
+    // 31g), and the game where both name one, whatever a layer left in the play tracker's. A stitcher's key
+    // that is no name names none, and the play tracker's is asked then.
+    const auto stitched = [](const std::string& tracker, const std::string& stitcher) {
+      return YAML::Load(
+          "pipeline: {ds-playtracker: {enable: 0, private-properties: {" + tracker + "}}, hmstitcher: {" + stitcher +
+          "}}");
+    };
+    Expect(
+        RinkMapGameDirectory(stitched("", "config-file: /games/panorama")) == fs::path("/games/panorama"),
+        "a play tracker that names no game: the stitcher's");
+    Expect(
+        RinkMapGameDirectory(YAML::Load("pipeline: {hmstitcher: {config-file: /games/panorama}}")) ==
+            fs::path("/games/panorama"),
+        "no play tracker at all: the stitcher's");
+    Expect(
+        RinkMapGameDirectory(stitched("rink-camera-game-directory: /games/panorama", "config-file: /games/panorama")) ==
+            fs::path("/games/panorama"),
+        "both name one directory: that one");
+    Expect(
+        RinkMapGameDirectory(stitched("rink-camera-game-directory: /elsewhere", "config-file: /games/panorama")) ==
+            fs::path("/games/panorama"),
+        "a play tracker's key that a layer left on a stage whose play tracker is off: the stitcher's");
+    Expect(
+        RinkMapGameDirectory(stitched("rink-camera-game-directory: ''", "config-file: /games/panorama")) ==
+            fs::path("/games/panorama"),
+        "a play tracker's name of no letter: the stitcher's");
+    Expect(
+        RinkMapGameDirectory(stitched("rink-camera-game-directory: /games/reference", "config-file: ''")) ==
+            fs::path("/games/reference"),
+        "a stitcher's name of no letter: the play tracker's");
+    for (const char* none :
+         {"config-file: ''", "config-file: [/games/panorama]", "config-file: {a: b}", "config-file: ~", ""})
+      Expect(
+          !RinkMapGameDirectory(stitched("", none)),
+          std::string("a stitcher's key that is no name names no game: ") + none);
+    Expect(!RinkMapGameDirectory(YAML::Load("pipeline: {hmstitcher: 3}")), "nor does a stitcher that is no map");
+    // The load takes the stitcher's game as it takes the play tracker's.
+    {
+      Loads panorama;
+      YAML::Node document = stitched("", "config-file: /games/panorama");
+      document["output"]["rink-map"] = YAML::Load(kOn);
+      absl::StatusOr<std::shared_ptr<const ArchiveRinkMap>> loaded = absl::UnknownError("not asked");
+      const std::string quiet = Said([&] { loaded = LoadArchiveRinkMap(document, panorama.Load()); });
+      Expect(
+          loaded.ok() && *loaded && (*loaded)->map && panorama.asked == 1 &&
+              panorama.game == fs::path("/games/panorama") && quiet.empty(),
+          "the map of a stage whose stitcher alone names the game is loaded from that game, once: " + quiet);
+    }
   }
   // Settings that do not resolve are the resolver's to say.
   {
@@ -367,6 +417,7 @@ void TheInstall() {
     Stage stage;
     Expect(stage.Goes(GST_STATE_READY), "a bin without a map goes up");
     Expect(!stage.Marked() && stage.Flags() == 0 && stage.Probes() == 0, "and nothing is installed");
+    Expect(!ArchiveRinkMapOf(stage.Sinks().bin), "it keeps no map");
     Expect(InstallArchiveRinkMap(stage.Sinks().bin), "asked again by hand it has nothing to install");
   }
   // A map that could not be loaded is not kept: nothing is installed for it.
@@ -383,6 +434,7 @@ void TheInstall() {
     Expect(criticals == complaints, "and nothing is asked of no element");
     Expect(!KeepArchiveRinkMap(stage.Sinks().bin, nullptr, 0, {}), "nor is no launch's map kept");
     Expect(stage.Goes(GST_STATE_READY) && asked == 0, "a launch without a map installs nothing");
+    Expect(!ArchiveRinkMapOf(stage.Sinks().bin), "and keeps none");
   }
   // The application's own install, asked by the bin as it goes up: the pipeline's mark, the play tracker's
   // players bit, one probe behind the play tracker, and no element in any branch.
@@ -398,6 +450,7 @@ void TheInstall() {
           return hm::InstallOutputRinkMap(*app, configuration);
         });
     Expect(kept, "a launch's map is kept with its sinks' bin");
+    Expect(ArchiveRinkMapOf(stage.Sinks().bin) == map->map, "the bin keeps the launch's map for whoever draws it too");
     Expect(asked == 0 && !stage.Marked(), "nothing is installed before the bin goes up");
     const int elements = stage.Elements();
     g_object_set(stage.tracker, "preview-overlay-flags", 4u, nullptr);
@@ -456,7 +509,8 @@ void TheInstall() {
   }
   const int complaints = criticals;
   Expect(InstallArchiveRinkMap(nullptr), "no element has nothing to install");
-  Expect(criticals == complaints, "and GLib is asked nothing about no element");
+  Expect(!ArchiveRinkMapOf(nullptr), "and keeps no map");
+  Expect(criticals == complaints, "and neither asks GLib about no element");
 }
 } // namespace
 

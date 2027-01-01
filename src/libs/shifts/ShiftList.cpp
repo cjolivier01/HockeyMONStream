@@ -46,10 +46,11 @@ void CheckClock(const Clock& clock, Rules* rules) {
     for (size_t i = 0; i < names.size(); ++i) {
       const Node value = clock.input_start_times.Member(names[i]);
       // A member is named for a chapter, which a fault does not repeat.
-      rules->Require(IsFileName(names[i]), place, "must name each start by its chapter's file name");
-      rules->Require(
+      rules->Text(IsFileName(names[i]), place, names[i], "must name each start by its chapter's file name");
+      rules->Text(
           (value.IsNumber() && std::isfinite(value.real())) || (value.IsText() && IsLine(value.text(), 64)),
           place,
+          value.text(),
           "must give each start as a number or as a time's text");
     }
   }
@@ -80,8 +81,11 @@ void CheckSource(const Source& source, Rules* rules) {
   if (detected) {
     rules->File("source.database", source.database);
     rules->Require(IsIdentifier(source.run_id, 64), "source.run_id", "must be the run's identifier");
-    rules->Require(
-        source.started_utc.empty() || IsLine(source.started_utc, 32), "source.started_utc", "must be a time's text");
+    rules->Text(
+        source.started_utc.empty() || IsLine(source.started_utc, 32),
+        "source.started_utc",
+        source.started_utc,
+        "must be a time's text");
     rules->Require(source.sample_count.has_value(), "source.sample_count", "is missing");
     rules->Range("source.sample_count", source.sample_count, 0, kMaximumCount);
     rules->Require(
@@ -106,8 +110,8 @@ void CheckSource(const Source& source, Rules* rules) {
   if (source.generator) {
     const Generator& generator = *source.generator;
     const auto line = [&](const char* name, const std::string& text) {
-      rules->Require(
-          IsLine(text, 128), std::string("source.generator.") + name, "must be a line of at most 128 characters");
+      rules->Text(
+          IsLine(text, 128), std::string("source.generator.") + name, text, "must be a line of at most 128 characters");
     };
     line("revision", generator.revision);
     line("solver", generator.solver);
@@ -121,9 +125,10 @@ void CheckSource(const Source& source, Rules* rules) {
 }
 
 void CheckTeam(const std::string& place, const TeamReport& team, Rules* rules) {
-  rules->Require(
+  rules->Text(
       IsLine(team.decided_by, kMaximumWarningCharacters),
       place + ".decided_by",
+      team.decided_by,
       "must be a line of at most " + std::to_string(kMaximumWarningCharacters) + " characters");
   rules->Range(place + ".matched_numbers", team.matched_numbers, 0, static_cast<int64_t>(kMaximumReportedNumbers));
   if (team.sweater_rgb)
@@ -559,9 +564,10 @@ json::Node BuildClock(const Clock& clock) {
 absl::Status ValidateShiftList(const ShiftList& list) {
   Rules rules;
   rules.Stamp("created_utc", list.created_utc);
-  rules.Require(
+  rules.Text(
       !list.game_id.empty() && list.game_id.size() <= 255 && IsLine(list.game_id, 255),
       "game_id",
+      list.game_id,
       "must be the game's id: a line of at most 255 bytes");
   rules.Require(list.bounds == "stay" || list.bounds == "clip", "bounds", "must be stay or clip");
   CheckClock(list.clock, &rules);
@@ -646,9 +652,10 @@ absl::Status ValidateShiftList(const ShiftList& list) {
   }
   rules.Limit("warnings", list.warnings.size(), kMaximumWarnings);
   for (size_t i = 0; i < list.warnings.size(); ++i)
-    rules.Require(
+    rules.Text(
         !list.warnings[i].empty() && IsLine(list.warnings[i], kMaximumWarningCharacters),
         At("warnings", i),
+        list.warnings[i],
         "must be a line of at most " + std::to_string(kMaximumWarningCharacters) + " characters");
   return rules.status();
 }
