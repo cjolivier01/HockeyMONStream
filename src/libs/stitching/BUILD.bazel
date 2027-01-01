@@ -13,6 +13,10 @@ exports_files(["StitchingReframe.cpp"])
 # picture's rule to standing once there.
 exports_files(["ScoreboardSelector.cpp"])
 
+# The Python reference python_parity_test starts, as a file, for the test in //scripts that holds the Python
+# files which can load onnxruntime to switching its telemetry off first.
+exports_files(["CalibrationParityReference.py"])
+
 cc_library(
     name = "calibration_image_limits",
     hdrs = ["CalibrationImageLimits.h"],

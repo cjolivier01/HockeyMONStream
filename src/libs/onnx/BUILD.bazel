@@ -67,6 +67,12 @@ cc_test(
     deps = [":session"],
 )
 
+cc_test(
+    name = "telemetry_test",
+    srcs = ["OnnxTelemetryTest.cpp"],
+    deps = [":session"],
+)
+
 filegroup(
     name = "runtime_files",
     srcs = select({
