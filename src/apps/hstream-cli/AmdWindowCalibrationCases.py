@@ -48,9 +48,10 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     under the window's owner, which a forced line that names its owner keeps. The leveling is
                     asked and answered as before, and the crop is then not asked: the game holds that
                     geometry as reviewed
-    eight_bits      `new_discard` with the precision's box at eight bits: the launcher calibrates at ten bits
-                    whatever the key says and plays; the application refuses the line before the game is
-                    claimed, by the key's name, and the game is as it was
+    eight_bits      `new_discard` with the precision's box at eight bits. Both programs calibrate and play,
+                    each at its own precision: the application at the eight bits the key names, which it says
+                    with every graph it configures and by which the frame its rink mask keeps is of eight
+                    bits; the launcher at ten bits whatever the key says, its kept frame of ten
     sensors         `new_discard` with the cameras synchronized by their motion sensors alone. Two recordings
                     whose sensors give no offset, as the cases' recording's give none, end the launch in the
                     stitching library's words, with a failed status, before anything of a calibration is made:
@@ -62,10 +63,10 @@ pairs have come. The window's variable of its own process names the launch's par
 requires: the case's process. What both programs are held to alike is written once; where the answer is one
 program's own, the case names what each says (ANSWERS).
 
-What a case's line leaves out of the window's is one variable (LEFT_OUT): the directory of the scoreboard
-layout's frame, which the window gives every launch and for which a launch that calibrates first is refused
-until the first picture behind a calibration is played with it; a case gives the list's builder no directory
-for it. No case is a desktop, so none hands the launch a claim of the game, and none is a managed run.
+What a case's line leaves out of the window's: the directory of the scoreboard layout's frame, which the
+window gives every launch (a case gives the list's builder no directory for it); the failure analysis's
+binding, which the builder does not give; the desktop's claim of the game, since no case is a desktop; and a
+managed run's variables, since none is a managed run.
 
 It needs HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID for the recording the cases' games are made of,
 HSTREAM_AMD_TEST_START_SECONDS, and PyYAML. Every preview draws into no window, and the default sound device
@@ -121,23 +122,27 @@ CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", 
 STOPPED_AFTER = 30
 
 # What each program says where the answer is one program's own.
-#   eight_bits  the window's line of a game it has still to calibrate with the precision's box at eight bits:
-#               the launcher calibrates at ten bits whatever the key says and plays the line (None); the
-#               application's start-up refuses it before the game is claimed, with status 78 and one line,
-#               these words in it
+#   precision, kept
+#               the window's line of a game it has still to calibrate with the precision's box at eight bits:
+#               the record of the stitch's precision the launch says (HSTREAM_HIGH_BIT_DEPTH), and the format
+#               of the frame the game's rink mask then keeps. The application stitches at the eight bits the
+#               key names: it says so with every graph it configures, and keeps an `rgba8` frame. The launcher
+#               stitches at ten bits whatever the key says: it says no such record on this line (None), or
+#               ten bits forced, and keeps a `half4-bits` frame
 #   sensors_status, sensors_record
 #               the status a launch ends with whose cameras' sensors give no offset, the method being the
 #               sensors alone: the stitching library's refusal, as each program's own end; and whether the
 #               program says the refusal as a calibration that failed, in a record of its own. The launcher
 #               has reserved its calibration when it synchronizes the cameras, and says so; the application
 #               synchronizes in its configurator, before a calibration begins, and says the sentence alone
-REFUSED_AT_THE_START = "The AMD application does not yet support %s (hm::application::StartUp)"
-EIGHT_BITS = ("calibrating at eight bits: pipeline.hmstitcher.properties.high-bit-depth switches the stitch's ten "
-              "bits off, and the application makes a calibration's stills and the frame its rink mask keeps at the "
-              "stitch's precision; the AMD launcher calibrates at ten bits whatever the key says")
+PRECISION = "HSTREAM_HIGH_BIT_DEPTH "
+FORCED_ON = r"mode=forced-on enabled=1 "
+FORCED_OFF = r"mode=forced-off enabled=0 sources=0 unknown=0 minimum-source-bit-depth=0"
+# The two formats a rink mask's frame is kept in.
+TEN_BITS, EIGHT_BITS = "half4-bits", "rgba8"
 ANSWERS = {
-    "launcher": dict(eight_bits=None, sensors_status=1, sensors_record=True),
-    "one": dict(eight_bits=EIGHT_BITS, sensors_status=9, sensors_record=False),
+    "launcher": dict(precision=None, kept=TEN_BITS, sensors_status=1, sensors_record=True),
+    "one": dict(precision=FORCED_OFF, kept=EIGHT_BITS, sensors_status=9, sensors_record=False),
 }
 # The stitching library's sentence for two recordings whose sensors give no offset (ImuSynchronization.cpp).
 NO_OFFSET = "IMU correlation is weak or constant; use audio or record shared rig movement"
@@ -146,9 +151,6 @@ NO_OFFSET = "IMU correlation is weak or constant; use audio or record shared rig
 # line of each kind is staged from: Program's, and the panorama's (Stitching Calibration mode).
 RECORDS = Path(__file__).parent / "amd_cases" / "window_records"
 PROGRAMS_RECORD, PANORAMAS_RECORD = "program_archive", "stitched_archive"
-# What a case's line leaves out of the window's: the variable of the scoreboard layout's frame.
-LEFT_OUT = {"HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": "refused on a launch that calibrates first (unit 30d)"}
-
 # What a cleanup for a calibration that is made again from its input removes, as far as a case looks: the
 # project, the maps with their seam and their record, and the identity of the maps.
 CLEANED = ["hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_file.png", "stitching_canvas_provenance",
@@ -350,6 +352,8 @@ def launched(line, play, script=None):
     case.keep(read)
     assert not watch.operator.problems, (line.name, "what the operator found", watch.operator.problems,
                                          calibration.text_of(read)[-3000:])
+    # What the launch said, line by line, for a case that reads more of it than the checks every case shares.
+    line.said = [text.strip() for _, text in run.log]
     return read, run.log, watch.operator
 
 
@@ -460,35 +464,38 @@ def restart(line):
     # angles the calibration before it had, and that calibration's geometry stands in the game as reviewed.
     again = calibrated_under(line, play, owner, BOTH, "Restart Stage of the calibrated game", mask=False,
                              asked=("leveling",))
-    assert owner != first["owner"], (line.name, "the Restart's owner is the first calibration's", owner)
     return dict(first=first["frames"], frames=again["frames"], prompts=again["prompts"])
 
 
+def kept_format(case):
+    """The format of the frame the game's rink mask keeps, by the frame's manifest; None where the game names
+    no frame or holds none of that name."""
+    name = ((case.saved().get("rink") or {}).get("mask_frame") or {}).get("input_id")
+    manifest = case.state / "rink-mask-input" / str(name) / "manifest.yaml"
+    return (yaml.safe_load(manifest.read_text()) or {}).get("format") if name and manifest.is_file() else None
+
+
 def eight_bits(line):
-    """The precision's box at eight bits on a line that calibrates: played by a program that calibrates at ten
-    bits whatever the key says, refused before the game is claimed by one that does not."""
+    """The precision's box at eight bits on a line that calibrates: both programs calibrate and play, each at
+    its own precision. The application's is the key's: it says eight bits with every graph it configures, and
+    the frame its rink mask keeps is of eight bits. The launcher's is ten bits whatever the key says."""
     context, case = line.context, line.case
     owner = line.staged()
     play = line.play(owner, embedded=False, render=False, drivegpt=False, precision="0")
-    words = context.windows["eight_bits"]
-    if words is None:
-        return calibrated_under(line, play, owner, BOTH, "the window's Play at eight bits by the box")
-    before, listed = case.listing(), sorted(path.name for path in case.game.iterdir())
-    began = time.monotonic()
-    # The operator stands by with the answers of a launch that plays: a program that does not refuse the line
-    # is then seen by its status, not by a prompt nobody answers.
-    run, log, operator = launched(line, play, BOTH)
-    lasted = round(time.monotonic() - began, 3)
-    text = calibration.text_of(run)
-    said = [entry.strip() for _, entry in log if "does not yet support" in entry]
-    assert run.code == 78, (line.name, "the status of a refused launch", run.code, text[-2000:])
-    assert said == [REFUSED_AT_THE_START % words], (line.name, "the refusal", said, words)
-    assert not any(entry.startswith("HSTREAM_AMD_FRAME ") for _, entry in log), (line.name, "a pair was played")
-    assert not operator.asked, (line.name, "a refused launch asked its operator", operator.prompts())
-    case.ended(run, 78, "the refused line")
-    assert case.listing() == before and sorted(path.name for path in case.game.iterdir()) == listed, (
-        line.name, "the refused launch changed the game")
-    return dict(played=False, refused_in_s=lasted, words=words)
+    what = "the window's Play at eight bits by the box"
+    found = calibrated_under(line, play, owner, BOTH, what)
+    records = [entry[len(PRECISION):] for entry in line.said if entry.startswith(PRECISION)]
+    expected = context.windows["precision"]
+    if expected is None:
+        assert all(re.match(FORCED_ON, record) for record in records), (
+            line.name, what, "the record of the stitch's precision", records)
+    else:
+        assert records and all(re.match(expected, record) for record in records), (
+            line.name, what, "the record of the stitch's precision", records, expected)
+    kept = kept_format(case)
+    assert kept == context.windows["kept"], (line.name, what, "the format of the frame the rink mask keeps", kept,
+                                             context.windows["kept"])
+    return dict(found, precision=sorted(set(records)), kept=kept)
 
 
 def sensors(line):

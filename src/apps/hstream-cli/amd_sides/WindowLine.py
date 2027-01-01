@@ -110,7 +110,9 @@ WORDS = [
     Word("--options=pipeline.primary-gie.config-file=%1", 1, "Program, a changed detector", PLAYED,
          "named: the detector's file, unit 25", "pipeline.primary-gie.config-file"),
     Word("--options=pipeline.primary-gie.model-engine-file=%1", 1, "Program, a changed detector", PLAYED,
-         "named; NVIDIA's engine, which no AMD program reads: listed", "pipeline.primary-gie.model-engine-file"),
+         "named; NVIDIA's compiled detector: the application's parser of the detector's section resolves the "
+         "path, which the start-up asks of every line before the claim (unit 30i); no AMD side uses it: listed",
+         "pipeline.primary-gie.model-engine-file"),
     Word("--options=pipeline.primary-gie.tiled-inference.enable=%1", 1, "Program, always", PLAYED, "unit 25",
          "pipeline.primary-gie.tiled-inference.enable"),
     Word("--options=rink.tracking.cam_ignore_referees=%1", 1, "Program, always", PLAYED, "named: the camera",
@@ -621,7 +623,9 @@ MANAGED = (PLAYED, "unit 30b: a managed run whose calibration is made in passes 
                    "with a prompt asked, refused (unit 30f)")
 PREVIEWED = (PLAYED, "unit 30b: a calibration under a preview, where the graph is made again behind it")
 CALIBRATING_VARIABLES = {
-    "hm::stitching::failure::kBindingEnvironment": (PLAYED, "the shared configurator's context record"),
+    "hm::stitching::failure::kBindingEnvironment": (
+        OPEN, "the shared configurator's context record, as on a line that plays; no launch on a device has "
+              "calibrated with it, and no case sets it"),
     "HM_GAME_DIR": (PLAYED, "as on a line that plays"),
     "HM_CONFIG_ROOT": (PLAYED, "as on a line that plays"),
     "HM_OUTPUT_WORK_DIR": MANAGED,
@@ -643,8 +647,12 @@ CALIBRATING_VARIABLES = {
     "HSTREAM_UI_PREVIEW_RINK_MAP_POSITION": PREVIEWED,
     "HSTREAM_UI_PREVIEW_RINK_MAP_RUN": PREVIEWED,
     "HSTREAM_UI_PARENT_PID": (PLAYED, "as on a line that plays"),
-    "HSTREAM_GAME_OPERATION_GAME": (PLAYED, "the desktop's own claim; no case is a desktop, and none sets it"),
-    "HSTREAM_GAME_OPERATION_TOKEN": (PLAYED, "the desktop's own claim; no case is a desktop, and none sets it"),
+    "HSTREAM_GAME_OPERATION_GAME": (
+        OPEN, "the desktop's own claim, as on a line that plays; no launch on a device has calibrated under it: "
+              "no case is a desktop, and none sets it"),
+    "HSTREAM_GAME_OPERATION_TOKEN": (
+        OPEN, "the desktop's own claim, as on a line that plays; no launch on a device has calibrated under it: "
+              "no case is a desktop, and none sets it"),
     "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": (
         REFUSED, "unit 30d: refused on a launch that calibrates first, until the first picture behind a calibration "
                  "is played with it"),

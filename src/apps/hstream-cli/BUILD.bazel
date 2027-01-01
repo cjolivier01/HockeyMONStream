@@ -5076,11 +5076,12 @@ py_test(
 # The window's lines that calibrate, as cases (AmdWindowCalibrationCases.py), by the AMD launcher: the main
 # window's Play of a game it has still to calibrate, as a desktop that embeds no window writes it and under
 # the embedded windows, with the leveling and the crop asked and answered; Stitching Calibration mode of such
-# a game under the windows; Restart Stage of the calibrated game; and the Play with the precision's box at
-# eight bits, which the launcher calibrates at ten bits and the application refuses before the game is
-# claimed. Each line is built from the list of the window's words for a calibration the window has still to
-# make, on a game staged as a desktop left one for such a launch (the kept records, amd_cases/window_records),
-# and has no limit of time. A case can be named alone.
+# a game under the windows; Restart Stage of the calibrated game; the Play with the precision's box at eight
+# bits, which the application calibrates at eight bits and the launcher at ten; and the Play with the cameras
+# synchronized by their sensors alone, which ends in the stitching library's words for recordings whose
+# sensors give no offset. Each line is built from the list of the window's words for a calibration the window
+# has still to make, on a game staged as a desktop left one for such a launch (the kept records,
+# amd_cases/window_records), and has no limit of time. A case can be named alone.
 HSTREAM_AMD_WINDOW_CALIBRATION_SRCS = HSTREAM_AMD_PROMPT_SRCS + [
     "AmdPauseCommandCases.py",
     "AmdWindowCalibrationCases.py",

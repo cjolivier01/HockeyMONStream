@@ -217,11 +217,15 @@ def main():
                 expect(all("--stitching-calibration-only" in args for args, _ in lines[at:] if
                            "--force-reconfigure" in args), "%s: a forced line is the panorama's" % case)
         expect(len(module.CASES) == 6, "six cases")
-        # What a case found is each program's own where the table says so.
-        for role, played_it in (("launcher", True), ("one", False)):
+        # What a case found is each program's own where the table says so: both play the line at eight bits
+        # by the box, the application at eight bits and the launcher at ten.
+        for role, said in (("launcher", 0), ("one", 1)):
             got = found.get(("eight_bits", role)) or {}
-            expect(("frames" in got) == played_it and (got.get("played") is False) == (not played_it),
+            expect("frames" in got and got.get("prompts") == ["leveling", "crop"]
+                   and got.get("kept") == module.ANSWERS[role]["kept"] and len(got.get("precision") or ()) == said,
                    "eight_bits in the %s's role: %s" % (role, got))
+        expect(module.ANSWERS["one"]["kept"] != module.ANSWERS["launcher"]["kept"],
+               "the two programs keep the frame of a rink mask at eight bits by the box in two formats")
         for case, asked in (("new_discard", ["leveling", "crop"]), ("new_preview", ["leveling", "crop"]),
                             ("restart", ["leveling"])):
             for role in ("launcher", "one"):
@@ -276,8 +280,21 @@ def main():
                 ("directory_left", "new_discard", False, ("a prompt's directory is left",)),
                 # A preview under the window's channels says its first picture once.
                 ("retired_shows", "new_stitched", True, ("the preview's first picture",)),
-                # Eight bits by the box: each program's own answer, and a refused line changes nothing.
-                ("eight_bits_plays", "eight_bits", True, ("the status of a refused launch",)),
+                # Eight bits by the box: the line is played, and each program's precision is its own: what the
+                # application says of it with every graph, and the format of the frame the mask keeps.
+                ("eight_bits_refused", "eight_bits", True, ("the line was refused",)),
+                ("precision_unsaid", "eight_bits", True, ("the record of the stitch's precision",)),
+                ("precision_of_the_cameras", "eight_bits", True, ("the record of the stitch's precision",)),
+                ("precision_ignored", "eight_bits", True, ("the record of the stitch's precision",)),
+                ("launcher_at_eight", "eight_bits", False, ("the record of the stitch's precision",)),
+                ("kept_in_the_other_format", "eight_bits", True, ("the format of the frame the rink mask keeps",)),
+                ("kept_in_the_other_format", "eight_bits", False, ("the format of the frame the rink mask keeps",)),
+                ("kept_frame_missing", "eight_bits", True, ("the format of the frame the rink mask keeps",)),
+                # Where the first pair lies, and the calibration saved as complete.
+                ("first_pair_elsewhere", "new_discard", True, ("the first pair",)),
+                ("first_pair_elsewhere", "new_stitched", False, ("the first pair",)),
+                ("saved_pending", "new_discard", False, ("the saved state",)),
+                ("saved_pending", "new_preview", True, ("the saved state",)),
                 # The sensors alone: the library's sentence and the role's status, or a calibration that is
                 # synchronized by them and by nothing else.
                 ("sensors_silent", "sensors", False, ("the library's sentence",)),
@@ -289,6 +306,11 @@ def main():
                 ("sensors_record_twice", "sensors", True, ("the record of a calibration that failed",)),
                 ("sensors_calibrates", "sensors", False, ("synchronized by another method",)),
                 ("sensors_calibrates", "sensors", True, ("synchronized by another method",)),
+                # The launch that ends there leaves the game pending under the window's owner, without maps.
+                ("sensors_takes_the_owner", "sensors", False, ("no longer pending under the window's owner",)),
+                ("sensors_takes_the_owner", "sensors", True, ("no longer pending under the window's owner",)),
+                ("sensors_leaves_maps", "sensors", False, ("maps were made",)),
+                ("sensors_leaves_maps", "sensors", True, ("maps were made",)),
                 ("claim_left", "sensors", True, ("claimed",))):
             refused(fault, case, application, *named)
         # The tables are the start-up's own. An application whose table lacks a key the window's line names

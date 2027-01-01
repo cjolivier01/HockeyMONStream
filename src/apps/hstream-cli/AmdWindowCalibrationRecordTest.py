@@ -10,8 +10,12 @@ kept in its normal form with the state it is of (amd_cases/window_records/NAME.y
 (amd_sides/WindowLine.py) on games staged as a record's settings have them. This holds the records, the list
 and the builder to each other, and runs no program but the recorder:
 
-  - a record holds nothing of the session it was made in: no path, no host, no identity of a run, a claim or
-    a window, and no name in braces but the normal form's;
+  - a record holds nothing of the session it was made in, by the forms this test has for it: no path but one
+    that begins with a name in braces (so none from a file system's root or a home, and none that begins at a
+    directory's or an account's name), no host's nickname, no identity of a run, a claim or a window, no
+    recording's file name, no date, and no name in braces but the normal form's; the game behind `-g`, the
+    structural file behind `-c` and every camera's key in the settings are the normal form's names. A time
+    of day alone has no form here: a record holds positions in a recording as hours, minutes and seconds;
   - every word of a record's line is a word of the list, and the list's builder makes the record's line from
     the record's state, word for word, over the baseline and the record's settings;
   - every variable of a record is a variable of the list; the builder's environment for the state is the
@@ -62,11 +66,32 @@ NAMES = re.compile(r"\{(GAME|GAMES|CONFIGURATION|OUTPUT|RUN|OWNER|BINDING|CLAIM|
 FORBIDDEN = [
     (re.compile(r"(?<![}\w.])/[\w.]"), "a path from a file system's root"),
     (re.compile(r"~/"), "a path of a home"),
+    (re.compile(r"\.(mp4|mov|mkv|insv|lrv|360)\b", re.IGNORECASE), "a recording's file name"),
+    (re.compile(r"\b(19|20)\d\d-\d\d-\d\d\b"), "a date"),
     (re.compile(r"\b(ripper|rocky|monster|stubby|meshy|mini)\b"), "a host"),
     (re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"), "an identity"),
     (re.compile(r"\b[0-9a-f]{20,}\b"), "a token"),
     (re.compile(r"(window-id|preview-windows|PARENT_PID)[=:][^{\n]*\b\d{2,}"), "a window's or a process's number"),
 ]
+
+
+# A run of a path's characters that holds a slash.
+PATH = re.compile(r"[^\s'\"=:,\[\]]*/[^\s'\",\]]*")
+# The maps of a game's settings whose keys are its cameras' recordings.
+BY_CAMERA = ("input_cameras", "input_start_times")
+
+
+def cameras_keys(node):
+    """Every key of a map that is keyed by a camera's recording, wherever the settings hold one."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key in BY_CAMERA and isinstance(value, dict):
+                yield from (str(camera) for camera in value)
+            else:
+                yield from cameras_keys(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from cameras_keys(value)
 
 
 def merged(under, over):
@@ -118,7 +143,23 @@ def the_record(path, baseline, both_tables):
             expect(not form.search(line), "%s holds %s on line %d: %s" % (name, what, line_number, line.strip()[:120]))
         for braced in re.findall(r"\{[A-Z][A-Z 0-9]*\}", line):
             expect(NAMES.fullmatch(braced), "%s: %s is a name of the normal form" % (name, braced))
+        # A path begins with a name in braces: one that begins at a directory's or an account's name is the
+        # session's. (The head's comment names files of this repository.)
+        if not line.lstrip().startswith("#"):
+            for path in PATH.findall(line):
+                expect(path.startswith("{"), "%s holds a path that begins with no name in braces on line %d: %s" % (
+                    name, line_number, path[:120]))
     record = yaml.safe_load(text)
+    # The game and the structural file as the line names them, and every camera's key in the settings.
+    raw = record["words"]
+    expect(raw[raw.index("-g") + 1] == "{GAME}", "%s: the word behind -g is the game's name in braces: %s" % (
+        name, raw[raw.index("-g") + 1]))
+    expect(raw[raw.index("-c") + 1] == "{CONFIGURATION}/ds_hockey_app_config.yaml",
+           "%s: the word behind -c is the structural file of the configuration in braces: %s" % (
+               name, raw[raw.index("-c") + 1]))
+    keyed = list(cameras_keys(record["settings"]))
+    expect(keyed and all(re.fullmatch(r"\{(LEFT|RIGHT) [1-9]\}", key) for key in keyed),
+           "%s: every camera's key in the settings is a recording's name in braces: %s" % (name, keyed))
     # `before`, where a record has it, is what the game held beside its cameras' lists when the desktop opened
     # it: the switches its operator had moved.
     expect(sorted(set(record) - {"before"}) == ["settings", "state", "variables", "words"],
