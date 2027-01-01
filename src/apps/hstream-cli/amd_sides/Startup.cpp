@@ -1666,9 +1666,10 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // 30g plays both under outputs where the graph that calibrated is made again and where the calibration is
   // made in passes, and the second part of unit 30m under a preview alone on a kept graph: the stitched
   // monitor on the panorama's line, which is the desktop's calibration mode of a new game as shipped, and
-  // Program's preview. With an archive on the line, alone or beside a preview, and in a managed run each
-  // stays refused by its own name.
-  const bool archived_or_managed = archives || stitched_job || (manifest && *manifest);
+  // Program's preview. With an archive on the line, alone or beside a preview, and under a preview in a
+  // managed run each stays refused by its own name. (A managed run into the sink that discards has no output
+  // on its graph and is asked nothing here, as before.)
+  const bool archived_or_managed = archives || stitched_job || (renders && manifest && *manifest);
   if (const auto kept =
           hm::application::amd::ViewEditOrPromptOnAKeptGraph(*resolved, *seen, archived_or_managed, keeps))
     return *kept;

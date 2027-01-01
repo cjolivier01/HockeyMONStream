@@ -11313,6 +11313,16 @@ void TheViewFramedAgain(const fs::path& games) {
           with(preview_archive, {narrower, undrawn, first_frame}),
           FramedOnAKeptGraph(seen),
           "and in a managed run under a preview beside an archive");
+      // A managed run for the telemetry alone: refused under a preview, and into the sink that discards, where
+      // no output stands on the kept graph, opened as it was.
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      refused_for(
+          with(preview, {narrower, undrawn, first_frame}),
+          FramedOnAKeptGraph(seen),
+          "and in a managed run for the telemetry alone under a preview");
+      opened(
+          with(program, {narrower, undrawn, first_frame}),
+          "a view edit in a kept graph in a managed run for the telemetry alone, into the sink that discards");
       unsetenv("HSTREAM_JOB_MANIFEST");
       fs::remove(manifest);
     }
@@ -11426,6 +11436,15 @@ void TheViewFramedAgain(const fs::path& games) {
           with(preview_archive, {undrawn, desks, first_frame}),
           PromptedOnAKeptGraph(unsolved),
           "and in a managed run under a preview beside an archive");
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      refused_for(
+          with(preview, {undrawn, desks, first_frame}),
+          PromptedOnAKeptGraph(unsolved),
+          "and in a managed run for the telemetry alone under a preview");
+      opened(
+          with(program, {undrawn, desks, first_frame}),
+          "a calibration under its prompts in a kept graph in a managed run for the telemetry alone, into the sink "
+          "that discards");
       unsetenv("HSTREAM_JOB_MANIFEST");
       fs::remove(manifest);
     }
@@ -11486,6 +11505,12 @@ void TheViewFramedAgain(const fs::path& games) {
       std::ofstream(manifest) << "state: running\n";
       setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
       refused_for(with(archive, {undrawn}), layout, "and in a managed run into an archive");
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      refused_for(
+          with(preview, {undrawn}), layout, "and in a managed run for the telemetry alone under a preview");
+      opened(
+          with(program, {undrawn}),
+          "in a managed run for the telemetry alone into the sink that discards the variable is kept on a kept graph");
       unsetenv("HSTREAM_JOB_MANIFEST");
       fs::remove(manifest);
       unsetenv("HSTREAM_CALIBRATION_PENDING");

@@ -1172,8 +1172,8 @@ std::optional<std::string> ScaledWindowOnAKeptGraph(const ProgramLaunch& launch,
 //    GAME would be calibrated in the launch's own graph (WHY) and asked its operator's answer there, and the
 //    graph then goes on playing with its outputs"
 // A view framed again is said first: a view under its review is asked prompts too. `archived_or_managed`:
-// the line has an archive (the stitched-only job's among them) or the launch is a managed run; `kept` is
-// what TheCalibrationKeepsItsGraph answers for the launch. The prompts are the environment's, as
+// the line has an archive (the stitched-only job's among them) or shows a preview in a managed run; `kept`
+// is what TheCalibrationKeepsItsGraph answers for the launch. The prompts are the environment's, as
 // PromptedCalibrationNotOpened reads them (PromptLaunch.h, PromptsOf of what the launch makes).
 std::optional<std::string> ViewEditOrPromptOnAKeptGraph(
     const ProgramLaunch& launch,

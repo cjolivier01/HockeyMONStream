@@ -321,9 +321,9 @@ struct ScoreboardLine {
   // showed it draw and read no board: the selector's page at a kept graph's first picture under an output
   // no launch has played, and it is refused by name here.
   bool kept_under_outputs = false;
-  // That graph with an archive on the line, the stitched-only job's among them, or in a managed run: the
-  // layout's variable there is refused by name (LayoutFrameNotKept). Under a preview alone the variable is
-  // kept on a kept graph (unit 30m's second part).
+  // That graph with an archive on the line, the stitched-only job's among them, or under a preview in a
+  // managed run: the layout's variable there is refused by name (LayoutFrameNotKept). Under a preview alone
+  // the variable is kept on a kept graph (unit 30m's second part).
   bool kept_archived_or_managed = false;
 };
 
