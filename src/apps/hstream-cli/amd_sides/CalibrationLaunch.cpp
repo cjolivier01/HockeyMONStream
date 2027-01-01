@@ -243,25 +243,25 @@ std::optional<std::string> CalibrationNamesOutsideItsTable(
     const CalibratingLine& line,
     bool turns_alone) {
   // The desktop's main window's settings that are no calibration's stand in a table of their own
-  // (WindowCalibration.h), for the lines that window writes where they calibrate: Program's and the
-  // panorama's. A launch that only turns the saved output names the closed table's keys alone, and so does
-  // an exported job's line (unit 31j): no launch with the job's flag has calibrated with one of them named.
-  const bool windows = !line.materializes && !turns_alone && !line.job;
+  // (WindowCalibration.h), for the lines that window writes: Program's and the panorama's where they
+  // calibrate, the same where they only turn the saved output (Stitching Calibration mode with the Rotation
+  // control moved; unit 30n), and the recipe the window saves for an exported job (units 31j and 30n). A line
+  // that only retains a frame plan's frames is no line of the window's, and names the closed table's keys
+  // alone.
+  const bool windows = !line.materializes;
+  // A line of the window's has two tables, and the refusal names both.
+  const char* tables = windows ? " names only the settings its two tables open (kOpenCalibrationSettings, "
+                                 "kWindowCalibrationSettings)"
+                               : " names only the settings its table opens (kOpenCalibrationSettings)";
   for (const auto& [path, rank] : launch.configuration.ranks) {
     if (rank < kLaunchRank || CalibrationMayName(path) ||
         (windows && WindowCalibrationMayName(path, !line.calibration_only)))
       continue;
     if (turns_alone)
       return "turning the stitched output: the launch's options or overlay name " + path +
-          ", and a launch that turns the saved output of " + launch.game.filename().string() +
-          " names only the settings the calibration's table opens (kOpenCalibrationSettings)";
-    // A line of the window's has two tables, and the refusal names both; a line that only retains a frame
-    // plan's frames, and a job's, has the closed one alone.
+          ", and a launch that turns the saved output of " + launch.game.filename().string() + tables;
     return "calibrating: the launch's options or overlay name " + path + ", and a launch that calibrates " +
-        launch.game.filename().string() +
-        (windows ? " names only the settings its two tables open (kOpenCalibrationSettings, "
-                   "kWindowCalibrationSettings)"
-                 : " names only the settings its table opens (kOpenCalibrationSettings)");
+        launch.game.filename().string() + tables;
   }
   return std::nullopt;
 }
@@ -2332,19 +2332,24 @@ std::optional<std::string> CalibratingLaunchNotOpened(
     if (const auto unread = CalibrationValueDoesNotRead(launch, line))
       return unread;
   // The main window's settings of a launch that calibrates that are no calibration's: its constants at
-  // their one value, and each playing setting as the application reads it (WindowCalibration.h).
-  if (calibrates) {
+  // their one value, and each playing setting as the application reads it (WindowCalibration.h). A launch
+  // that only turns the saved output is asked them too (unit 30n): the configurator drops the saved mask,
+  // the still and the corners of such a launch before it reads the second group of its settings, the tone
+  // among them, so a value there that does not read would end the launch with the game written.
+  const bool turns_a_playback = turns_alone && !line.benchmark && !line.scan && !line.materializes;
+  if (calibrates || turns_a_playback) {
     if (const auto window = WindowCalibrationNotOpened(
             launch,
             !line.calibration_only,
             line.forced,
             /*stitched_archive=*/line.sinks.count("ENCODE_STITCHED_FILE") != 0,
             config_directory,
-            line.job))
+            line.job,
+            /*turns=*/!calibrates))
       return window;
   } else if (!line.benchmark && !line.scan && !line.materializes) {
     // Two of those settings are refused by the application's own parsers whatever the launch does, behind the
-    // claim: asked of a line that plays, and of one that only turns the saved output, too.
+    // claim: asked of a line that plays too.
     if (const auto parsers = ParsersRefuse(launch, !line.calibration_only, config_directory))
       return "a setting the application's parser refuses: " + *parsers;
   }

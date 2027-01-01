@@ -70,7 +70,8 @@ namespace hm::application::amd {
 // THE TABLE IS CLOSED for a launch the start-up sees calibrate (SeeCalibration), a forced one included, and
 // for one it sees turn the saved output, which writes its game as a calibration does (unit 30c):
 // every leaf of the launch's own rank, its options and its overlay, is one of these keys or, on a line of
-// the desktop's main window that calibrates, one of that window's table (WindowCalibration.h), or the launch is
+// the desktop's main window (one that calibrates, one that only turns the saved output, and the recipe of
+// the job the window exports), one of that window's table (WindowCalibration.h), or the launch is
 // refused by name before its game is claimed (CalibrationNamesOutsideItsTable). A launch that calibrates
 // writes its game before the application's parsers and the first AMD side read what its line named, and
 // what they make of a key cannot be mirrored here for whatever a line may hold: a section's switch or type
@@ -254,9 +255,11 @@ bool CalibrationMayName(const std::string& path);
 // options or overlay name KEY, ..." with the first key that is not. A line the desktop's main window writes,
 // Program's or the panorama's, may name the window's settings that are no calibration's as well, which stand
 // in a table of their own with the line each is written on (unit 30i; WindowCalibration.h,
-// kWindowCalibrationSettings). A line that only retains a frame plan's frames is none of the window's.
-// `turns_alone` says that the launch calibrates nothing and turns the saved output (unit 30c): "turning the
-// stitched output: ..." then, and the closed table alone: no launch of the window's line has only turned.
+// kWindowCalibrationSettings). A line that only retains a frame plan's frames is none of the window's, and
+// names the closed table's keys alone. `turns_alone` says that the launch calibrates nothing and turns the
+// saved output (unit 30c): "turning the stitched output: ..." then, with both tables too: the window's
+// Stitching Calibration mode with its Rotation control moved is such a line (unit 30n). An exported job's
+// line (`line.job`) has both tables as well: the recipe the window saves for a job names its settings.
 struct CalibratingLine;
 std::optional<std::string> CalibrationNamesOutsideItsTable(
     const ProgramLaunch& launch,
@@ -305,10 +308,11 @@ struct CalibratingLine {
   // The line asks for the source's pace (`--render-realtime`).
   bool paced = false;
   // The line is an exported job's (`--encode-job`, unit 31g). A job that calibrates and is opened (unit 31j)
-  // names the closed table's keys alone: no launch with the flag has calibrated with a setting of the
-  // window's table named, so that table is not opened for its line by name (CalibrationNamesOutsideItsTable),
-  // and its one constant, the sound's switch, is the closed table's there. What only refuses of the window's
-  // table is asked of a job's line as of any (WindowCalibration.h, WindowCalibrationNotOpened).
+  // may name the window's table's keys beside the closed table's (unit 30n): the recipe the desktop's main
+  // window saves for a job names the window's settings, and a job of that recipe has made its rink mask in
+  // passes of their own. The one key both tables hold, the sound's switch, is the closed table's there: 0 or
+  // 1 of the line's own word, so the window's constant is not asked of a job's line. Everything else of the
+  // window's table is asked of it as of any line (WindowCalibration.h, WindowCalibrationNotOpened).
   bool job = false;
 
   // A launch of Program makes the rink mask; one of the panorama alone where it is asked for it.
@@ -1447,7 +1451,10 @@ std::optional<std::string> SavedCalibrationBindsAnother(
 // calibrate, `calibrates`, or turn the saved output with nothing calibrated, `turns_alone`:
 // CalibrationNamesOutsideItsTable, and the values of its keys:
 // CalibrationValueDoesNotRead; the wider rule of a line that plays where it does neither:
-// CalibratingLineNamesMore; then the desktop's constants at their one value: DesktopConstantIsAnother; and
+// CalibratingLineNamesMore; then the main window's settings that are no calibration's, of a launch that
+// calibrates and of one that only turns the saved output: WindowCalibrationNotOpened, and of a line that
+// plays the two of them the application's parsers refuse: ParsersRefuse; then the desktop's constants at
+// their one value: DesktopConstantIsAnother; and
 // no sink and no source, whatever the line: LineNamesItsSinksOrSources), the
 // launcher's checks before its drop (LauncherTurnsDown), and what an AMD side would refuse of each pipeline
 // the launch can make, as the application shapes it (PipelinesOf of the launch, SidesRefuse), under "what an

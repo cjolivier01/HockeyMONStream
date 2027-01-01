@@ -301,7 +301,27 @@ GUARDS = [
     ("if (!calibration_only) {", 1),
     ("if (capture_telemetry) {", 1),
     ("if (!job_export) {", 1),
+    ('args << QString("--options=rink.scoreboard.%1=%2").arg(flip.key, flip.check->isChecked() ? "true" : "false");',
+     1),
+    ('const QString prefix = QString("--options=rink.scoreboard.teams.%1.").arg(hm::ui::kScoreboardSides[i]);', 1),
+    ('args << prefix + "name=" + scoreboard_teams_[i].name << prefix + "color=" + scoreboard_teams_[i].color', 1),
+    ('<< prefix + "icon=" + scoreboard_teams_[i].icon;', 1),
 ]
+# TWO WORDS OF THE SCOREBOARD NAME THEIR KEYS BY A PATTERN, and the keys each can name are these: a flip's, by
+# the control's own key (the window's two flips: `scoreboard_flips_`, declared in HStreamWindow.h with the keys
+# `flip_horizontal` and `flip_vertical`, whose full names stand in HStreamWindow.cpp once each, FLIP_NAMES),
+# and a side's three fields, by the side's name (hm::ui::kScoreboardSides of ScoreboardTeamsDialog.h: `home`
+# and `away`, the two the library's reader takes, scoreboard/Reading.cpp, ReadScoreboardTeams) and the three
+# strings the statements above write. The two headers are not read: the desktop's package gives a test of
+# this one its five sources alone. A flip or a side the window gained would be a key of neither of the
+# start-up's tables, and a line that calibrates with it would be refused by the key's name.
+PATTERN_KEYS = {
+    "--options=rink.scoreboard.%1=%2": ("rink.scoreboard.flip_horizontal", "rink.scoreboard.flip_vertical"),
+    "--options=rink.scoreboard.teams.%1.": tuple(
+        "rink.scoreboard.teams.%s.%s" % (side, field) for side in ("home", "away")
+        for field in ("name", "color", "icon")),
+}
+FLIP_NAMES = ['"rink.scoreboard.flip_horizontal",', '"rink.scoreboard.flip_vertical",']
 
 # WHEN A WORD IS SENT, as the window's own text. Every statement of pipelineArguments that a word stands under,
 # in the function's order: each `if`, `else` and `for` around a statement that writes the arguments, and
@@ -515,9 +535,8 @@ RESTART_VALUES = {
 # from, each under a rule of its own). A word of the first list, by its literal; the controls' words by the key
 # each names.
 CLOSED_TABLE, WINDOWS_TABLE = "kOpenCalibrationSettings", "kWindowCalibrationSettings"
-SCOREBOARDS = (REFUSED, "a line of no table: the window names the scoreboard's settings where the game's board is "
-                        "in use, and on a line that calibrates the start-up refuses the line for the first of them; "
-                        "the page behind a calibration is played on lines that name none (unit 30d)")
+SCOREBOARDS = (OPEN, WINDOWS_TABLE + ": a setting of the board the graph that plays draws and reads, read before "
+                     "the claim as the configurator's mapping reads it (unit 30n)")
 CALIBRATING = {
     "--output-label=": (OPEN, WINDOWS_TABLE + ": the parser makes the key output.label of the word, also where it "
                                               "has no text (TYPED_KEYS)"),
@@ -722,6 +741,21 @@ class Play:
         self.keep_timeline = None
         # The session's memory profile, where the operator chose one.
         self.memory_profile = None
+        # THE SCOREBOARD'S CONTROLS (unit 30n), each as the operator left it, or nothing for a control that
+        # was not touched: the window writes a word for a control whose value is not the saved one. The scale
+        # (a number), the flips (`flip_horizontal`, `flip_vertical`: a switch each), the position, the display
+        # (`real`, `generated`, `both`, `none`), the reading layout (a name, or an absolute path), the rate (a
+        # whole number), and the generated graphic's sides (`home`, `away`: each a name, a colour and a logo).
+        self.scoreboard_scale = None
+        self.flips = {}
+        self.scoreboard_position = None
+        self.display = None
+        self.layout = None
+        self.reading_rate = None
+        self.teams = {}
+        # The Rotation control, where the operator moved it: the stitched output's rotation in degrees, as
+        # the window writes it (`QString::arg` of a double).
+        self.rotation = None
         # A CALIBRATION THE WINDOW HAS STILL TO MAKE (unit 30i). The window plans it before it launches: it
         # makes the calibration's owner, publishes the game pending under it from the plan's stage and cleans
         # for that owner in its own process; the line then names the owner by a word and a variable. `pending`
@@ -829,6 +863,9 @@ def words(play, baseline):
         args.append("--ui-preview-active=" + (first if play.render else "none"))
     precision = play.precision or text(setting(baseline, "pipeline.hmstitcher.properties.high-bit-depth"))
     args.append("--options=pipeline.hmstitcher.properties.high-bit-depth=" + precision)
+    if play.rotation is not None:
+        # QString::arg of a double writes it as `%g` does.
+        args.append("--options=stitching.post_stitch_rotate_degrees=%g" % play.rotation)
     for key in ("stitching.canvas_renderer", "stitching.blend_mode"):
         args.append("--options=%s=%s" % (key, text(setting(baseline, key))))
     if play.memory_profile:
@@ -867,13 +904,46 @@ def words(play, baseline):
             args.append(private + "telemetry-game-id=" + play.game)
     args.append("--options=hstream_ui.job.capture_telemetry=" + text(play.capture_telemetry()))
     if not play.calibration_mode:
+        board = "--options=rink.scoreboard."
+        # The board's placement, each control where it is not the saved value (GOVERNING).
+        if play.scoreboard_scale is not None and float(play.scoreboard_scale) != float(
+                setting(baseline, "rink.scoreboard.scoreboard_scale")):
+            args.append(board + "scoreboard_scale=" + text(float(play.scoreboard_scale)))
+        for key in ("flip_horizontal", "flip_vertical"):
+            if key in play.flips and bool(play.flips[key]) != bool(setting(baseline, "rink.scoreboard." + key)):
+                args.append(board + "%s=%s" % (key, text(bool(play.flips[key]))))
+        if play.scoreboard_position is not None and play.scoreboard_position != (
+                setting(baseline, "rink.scoreboard.position") or "upper-left"):
+            args.append(board + "position=" + play.scoreboard_position)
+        display = play.display or setting(baseline, "rink.scoreboard.display")
+        if display != setting(baseline, "rink.scoreboard.display"):
+            args.append(board + "display=" + display)
+        saved_layout = setting(baseline, "rink.scoreboard.readings.layout") or ""
+        if play.layout is not None and play.layout != saved_layout:
+            # An absolute path goes as a local URI, whole, with the two characters an option's value cannot hold.
+            encoded = play.layout
+            if encoded.startswith("/"):
+                from urllib.parse import quote
+                encoded = "file://" + quote(encoded, safe="/")
+            args.append(board + "readings.layout=" + encoded)
+        if play.reading_rate is not None and int(play.reading_rate) != int(
+                setting(baseline, "rink.scoreboard.readings.per_second")):
+            args.append(board + "readings.per_second=%d" % int(play.reading_rate))
         # Keep timeline (DECIDED_BY: keeps_timeline, archives): a timeline is kept with a run's archives, so the
         # word is `false` on every Play without one of a game whose settings keep a timeline.
         saved = bool(setting(baseline, "rink.scoreboard.readings.record", False))
         box = saved if play.keep_timeline is None else play.keep_timeline
         keeps = box and any(sink.startswith("ENCODE_") for sink in sinks(play))
         if keeps != saved:
-            args.append("--options=rink.scoreboard.readings.record=" + text(keeps))
+            args.append(board + "readings.record=" + text(keeps))
+        if display in ("generated", "both"):
+            # The generated graphic's sides, each where it is not the saved one: its three words.
+            for side in ("home", "away"):
+                saved_side = setting(baseline, "rink.scoreboard.teams." + side)
+                chosen = dict(saved_side, **play.teams.get(side, {}))
+                if chosen != saved_side:
+                    args += [board + "teams.%s.%s=%s" % (side, field, chosen[field])
+                             for field in ("name", "color", "icon")]
     args.append("--options=pipeline.hmaudio.enable=1")
     return args
 

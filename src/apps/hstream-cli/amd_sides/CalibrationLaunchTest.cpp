@@ -611,15 +611,32 @@ void TheTurn(const fs::path& settings, const fs::path& configs, const YAML::Node
   Expect(
       !named({"pipeline.hmstitcher.post-stitch-rotate-degrees=1.5"}, true),
       "a turn names the rotation by the option's second setting");
-  // Which of the two stitchers a launch builds: a setting a line that plays may name, and none of the table.
+  // Which of the two stitchers a launch builds: a setting a line that plays may name, and none of either
+  // table. A launch that only turns has the window's table beside the closed one (unit 30n), and the refusal
+  // names both.
   const std::string built = "stitching.use_cuda_pano_n=true";
   Expect(
       named({turn, built}, true) ==
           std::string(
               "turning the stitched output: the launch's options or overlay name stitching.use_cuda_pano_n, and a "
-              "launch that turns the saved output of game names only the settings the calibration's table opens "
-              "(kOpenCalibrationSettings)"),
-      "a turn that names a setting outside the table: " + Said(named({turn, built}, true)));
+              "launch that turns the saved output of game names only the settings its two tables open "
+              "(kOpenCalibrationSettings, kWindowCalibrationSettings)"),
+      "a turn that names a setting outside the tables: " + Said(named({turn, built}, true)));
+  // The window's settings on a launch that only turns: Stitching Calibration mode with the Rotation control
+  // moved names the label, the pace, the tone and the sound's switch beside the rotation.
+  Expect(
+      !named(
+          {turn,
+           "output.label=",
+           "playback.realtime=false",
+           "video_out.tone.exposure=0",
+           "stitching.sync_method=audio",
+           "pipeline.hmstitcher.properties.high-bit-depth=auto",
+           "stitching.canvas_renderer=native",
+           "pipeline.hmaudio.enable=1"},
+          true),
+      "a turn that names the window's settings of both lines: " +
+          Said(named({turn, "output.label=", "playback.realtime=false", "pipeline.hmaudio.enable=1"}, true)));
   Expect(
       named({"stitching.stitch_rotate_degrees=1.5"}, false) ==
           std::string(
@@ -2268,8 +2285,9 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             "a job's line with the sound switched off goes on: " +
                 Said(calibrating({"pipeline.hmaudio.enable=0"}, a_job)));
       }
-      // The window's table is opened by name for a line that calibrates and not for a job's line: a job names
-      // the closed table's keys alone, and the refusal names the one table.
+      // The window's table is opened by name for a line that calibrates, and for a job's line too (unit 30n):
+      // the recipe the desktop's main window saves for a job names the window's settings. A key of neither
+      // table on a job's line is refused with both tables' names.
       {
         amd::CalibratingLine a_job = Program();
         a_job.job = true;
@@ -2279,11 +2297,18 @@ void TheSides(const fs::path& configs, const fs::path& root) {
             "a line that calibrates names a setting of the window's table: " +
                 Said(calibrating({key + "=0"}, Program())));
         Expect(
-            Said(calibrating({key + "=0"}, a_job)) ==
-                "calibrating: the launch's options or overlay name " + key +
-                    ", and a launch that calibrates game names only the settings its table opens "
-                    "(kOpenCalibrationSettings)",
-            "a job's line that names it: " + Said(calibrating({key + "=0"}, a_job)));
+            !calibrating({key + "=0"}, a_job), "a job's line that names it: " + Said(calibrating({key + "=0"}, a_job)));
+        Expect(
+            Said(calibrating({key + "=1.31"}, a_job)) ==
+                "calibrating with a setting that does not read: " + key + " must be from 0 through 1.3",
+            "a job's line with a tone that does not read: " + Said(calibrating({key + "=1.31"}, a_job)));
+        const std::string neither = "rink.camera.fixed_edge_rotation_angle";
+        Expect(
+            Said(calibrating({neither + "=1"}, a_job)) ==
+                "calibrating: the launch's options or overlay name " + neither +
+                    ", and a launch that calibrates game names only the settings its two tables open "
+                    "(kOpenCalibrationSettings, kWindowCalibrationSettings)",
+            "a job's line that names a key of neither table: " + Said(calibrating({neither + "=1"}, a_job)));
         Expect(
             !calibrating({"pipeline.hmaudio.enable=1"}, a_job),
             "a job's line with the sound's switch at 1: " + Said(calibrating({"pipeline.hmaudio.enable=1"}, a_job)));

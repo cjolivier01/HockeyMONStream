@@ -5438,25 +5438,64 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     opened(with({"--settings-overlay", (games.parent_path() / "rotating.yaml").string()}), "a rotation by an overlay");
     Expect(Listing(game) == listed, "a launch that turns is opened with the game as it was");
   }
-  // A launch that turns writes its game, so its options and its overlay name only the settings the
-  // calibration's table opens, the rotation's two keys among them, in the turn's own name.
-  // A label is a setting of the launch's own (`output.label`), which the table does not open.
-  refused_for(
-      with({"--options=stitching.post_stitch_rotate_degrees=-1.5", "--label=-f"}),
-      "turning the stitched output: the launch's options or overlay name output.label, and a launch that turns the "
-      "saved output of saved names only the settings the calibration's table opens (kOpenCalibrationSettings)",
-      "a turn under a label");
+  // A launch that turns writes its game, so its options and its overlay name only the settings its two
+  // tables open, in the turn's own name: the calibration's, the rotation's two keys among them, and the
+  // desktop's main window's of a line that writes its game (unit 30n: the window's Stitching Calibration
+  // mode with its Rotation control moved is such a line). A label is a setting of the launch's own
+  // (`output.label`) and a line of the window's table: the window names it on every line.
+  {
+    const std::string listed = Listing(game);
+    const std::string turn = "--options=stitching.post_stitch_rotate_degrees=1.5";
+    opened(with({"--options=stitching.post_stitch_rotate_degrees=-1.5", "--label=-f"}), "a turn under a label");
+    // The window's own words of that mode beside the rotation's: the label, the pace, the method and the
+    // precision as the launch resolves them without the line's words, the renderer, the tone and the sound.
+    opened(
+        with({turn,
+              "--output-label=",
+              "--options=playback.realtime=false",
+              "--options=stitching.sync_method=audio",
+              "--options=pipeline.hmstitcher.properties.high-bit-depth=auto",
+              "--options=stitching.canvas_renderer=native",
+              "--options=video_out.tone.shadow_lift_percent=0",
+              "--options=video_out.tone.lift_shadow_black_point=false",
+              "--options=video_out.tone.exposure=0",
+              "--options=pipeline.hmaudio.enable=1"}),
+        "a turn by the window's line of Stitching Calibration mode");
+    // Each is read before the claim as a launch that calibrates has it read, in a turn's words: the
+    // configurator drops the saved mask, the still and the corners of a launch that turns before it reads
+    // the tone.
+    refused_for(
+        with({turn, "--options=video_out.tone.exposure=9"}),
+        "turning the stitched output with a setting that does not read: video_out.tone.exposure must be from 0 "
+        "through 1.3",
+        "a turn whose line names a tone that does not read");
+    refused_for(
+        with({turn, "--options=pipeline.hmaudio.enable=0"}),
+        "a constant of the desktop's lines at another value: the launch's options or overlay name "
+        "pipeline.hmaudio.enable at 0, and a line names it at 1 alone",
+        "a turn whose line switches the sound off");
+    // The method its line names is the rule's of a line that plays: a launch that only turns keeps its
+    // calibration, and another method than the game's is refused as on a line that plays.
+    refused_for(
+        with({turn, "--options=stitching.sync_method=imu"}),
+        "synchronizing the cameras again: the launch's options or overlay name stitching.sync_method=imu, and the "
+        "settings of saved under the launch's own give audio; for another method than a game's cameras were "
+        "synchronized with the application's configurator can drop the game's saved camera roles and offsets and "
+        "synchronize the cameras again, which a line that plays does not",
+        "a turn whose line names another method");
+    Expect(Listing(game) == listed, "each with the game as it was");
+  }
   refused_for(
       with({"--options=stitching.post_stitch_rotate_degrees=1.5", "--options=stitching.use_cuda_pano_n=true"}),
       "turning the stitched output: the launch's options or overlay name stitching.use_cuda_pano_n, and a launch "
-      "that turns the saved output of saved names only the settings the calibration's table opens "
-      "(kOpenCalibrationSettings)",
+      "that turns the saved output of saved names only the settings its two tables open (kOpenCalibrationSettings, "
+      "kWindowCalibrationSettings)",
       "a turn that names a setting outside the table");
   refused_for(
       with({"--options=stitching.stitch_rotate_degrees=1.5"}),
       "turning the stitched output: the launch's options or overlay name stitching.stitch_rotate_degrees, and a "
-      "launch that turns the saved output of saved names only the settings the calibration's table opens "
-      "(kOpenCalibrationSettings)",
+      "launch that turns the saved output of saved names only the settings its two tables open "
+      "(kOpenCalibrationSettings, kWindowCalibrationSettings)",
       "a turn by another spelling than the option's two");
   opened(
       with({"--options=stitching.stitch_rotate_degrees=0"}),
@@ -11863,8 +11902,8 @@ void TheExportedJob(const fs::path& games) {
     // the closed table's: 0 or 1 of the line's own word, so a job that makes its mask with the sound switched
     // off goes on. On a line without the flag the window's table is asked too (unit 30i), and holds the
     // line's own word to 1, its one constant: switched off there it is that constant at another value. A job
-    // that calibrates and names another key is refused by the table, as its line without the flag is by its
-    // two.
+    // that calibrates and names a key of neither table is refused by its two tables (unit 30n), as its line
+    // without the flag is.
     const std::string sound_off =
         "a constant of the desktop's lines at another value: the launch's options or overlay name "
         "pipeline.hmaudio.enable at 0, and a line names it at 1 alone";
@@ -11886,8 +11925,8 @@ void TheExportedJob(const fs::path& games) {
     refused_for(
         outside,
         "calibrating: the launch's options or overlay name pipeline.hmaudio.source-id, and a launch that calibrates "
-        "saved names only the settings its table opens (kOpenCalibrationSettings)",
-        "a job that calibrates and names a key outside the closed table");
+        "saved names only the settings its two tables open (kOpenCalibrationSettings, kWindowCalibrationSettings)",
+        "a job that calibrates and names a key outside its two tables");
     // The switch is read of the line's own word. A game whose own settings spell it as a boolean, which the
     // launcher's resolver takes and the application's parser says and passes over, is calibrated as it was
     // before the key was a line of the table: the launch goes on, with the flag as without it, and the line's
@@ -11971,8 +12010,8 @@ void TheExportedJob(const fs::path& games) {
       opened(bare, "and the game's own settings switch it on again");
       fs::remove(account);
     }
-    // By the line's own word the key is outside the calibration's closed table, with the flag as without
-    // it; at nought the job's own question comes first.
+    // By the line's own word the key is outside both tables of a line that calibrates, with the flag as
+    // without it; at nought the job's own question comes first.
     {
       plays(false, board_off);
       std::vector<std::string> named = bare;
@@ -11981,17 +12020,13 @@ void TheExportedJob(const fs::path& games) {
           named,
           calibrates + "no saved rink mask" + makes_none,
           "a job whose own line switches the stitcher's mask off");
-      const std::string names =
+      const std::string outside =
           "calibrating: the launch's options or overlay name pipeline.hmstitcher.private-properties.calibrate-field-mask, "
-          "and a launch that calibrates saved names only the settings its ";
-      const std::string outside = names + "table opens (kOpenCalibrationSettings)";
-      refused_for(
-          flagless(named),
-          names + "two tables open (kOpenCalibrationSettings, kWindowCalibrationSettings)",
-          "and the same line without the flag: a key outside its two tables");
+          "and a launch that calibrates saved names only the settings its two tables open (kOpenCalibrationSettings, "
+          "kWindowCalibrationSettings)";
+      refused_for(flagless(named), outside, "and the same line without the flag: a key outside its two tables");
       named.back() = "--options=pipeline.hmstitcher.private-properties.calibrate-field-mask=1";
-      refused_for(
-          named, outside, "a job whose own line switches the stitcher's mask on: a key outside the closed table");
+      refused_for(named, outside, "a job whose own line switches the stitcher's mask on: a key outside its two tables");
     }
     // A job of the game that plays owes no mask, and the switch decides nothing of it.
     plays(true, board_off + stitcher(key, "0"));
@@ -12012,10 +12047,10 @@ void TheExportedJob(const fs::path& games) {
     plays(false, board_off);
   }
   // With the settings the main window writes on every line (unit 30i, WindowCalibration.h): the window's table
-  // opens them by name on a line the start-up sees calibrate, and not on a job's line. A job whose rink mask
-  // is made in passes is opened (unit 31j) and is asked the closed table alone for what its line names: a
-  // setting of the window's table there is a key outside its table, said with the one table's name. The same
-  // line without the flag is a managed run that calibrates, and goes on.
+  // opens them by name on a line the start-up sees calibrate, a job's line among them (unit 30n: the recipe
+  // the window saves for an exported job names the window's settings). A job whose rink mask is made in
+  // passes is opened (unit 31j) and goes on with them named, as the same line without the flag, a managed
+  // run that calibrates, does.
   {
     const std::vector<std::string> by_the_window =
         job("ENCODE_PROGRAM_4K_FILE",
@@ -12025,23 +12060,29 @@ void TheExportedJob(const fs::path& games) {
              "--options=stitching.canvas_renderer=native",
              "--options=video_out.tone.exposure=0",
              "--options=pipeline.hmaudio.enable=1"});
-    refused_for(
-        by_the_window,
-        "calibrating: the launch's options or overlay name pipeline.hmstitcher.properties.high-bit-depth, and a "
-        "launch that calibrates saved names only the settings its table opens (kOpenCalibrationSettings)",
-        "a job of a game without its rink mask, the window's settings on its line");
+    opened(by_the_window, "a job of a game without its rink mask, the window's settings on its line");
     opened(
         flagless(by_the_window),
         "and the same line without the flag: a managed run that calibrates, the window's settings on its line");
-    // One key the window's table alone has, the tone's: refused of a job by that key's name, and open to the
-    // same line without the flag.
+    // One key the window's table alone has, the tone's: open to a job's line and to the same line without the
+    // flag, and read of either before the claim as the application reads it behind the mask's passes.
     const std::vector<std::string> toned = job("ENCODE_PROGRAM_4K_FILE", {"--options=video_out.tone.exposure=0"});
-    refused_for(
-        toned,
-        "calibrating: the launch's options or overlay name video_out.tone.exposure, and a launch that calibrates "
-        "saved names only the settings its table opens (kOpenCalibrationSettings)",
-        "a job of a game without its rink mask whose line names the tone");
+    opened(toned, "a job of a game without its rink mask whose line names the tone");
     opened(flagless(toned), "and the same line without the flag: the tone is a key of the window's table");
+    const std::vector<std::string> mistoned = job("ENCODE_PROGRAM_4K_FILE", {"--options=video_out.tone.exposure=9"});
+    const std::string unread_tone =
+        "calibrating with a setting that does not read: video_out.tone.exposure must be from 0 through 1.3";
+    refused_for(
+        mistoned, unread_tone, "a job of a game without its rink mask whose line names a tone that does not read");
+    refused_for(flagless(mistoned), unread_tone, "and the same line without the flag, in the same sentence");
+    // The method and the precision are the window's table's own questions of a line that calibrates, asked
+    // of a job's line as of any: another method than the saved game's is refused by name.
+    refused_for(
+        job("ENCODE_PROGRAM_4K_FILE", {"--options=stitching.sync_method=imu"}),
+        "naming another synchronization method on a launch that keeps the cameras' offsets: the launch's options or "
+        "overlay name stitching.sync_method as imu and saved resolves audio without it: the application takes a "
+        "game's generated camera roles for expired where the method is not the one they were made with",
+        "a job of a game without its rink mask that names another method than the game's");
     // What only refuses of the window's table is asked of a job's line as of any. The path of the other
     // backend's compiled detector, which the application's parser refuses once the game is written, in the
     // game's own settings: a job that makes its mask is refused before the claim, in the parser's words, as
@@ -12200,8 +12241,8 @@ void TheExportedJob(const fs::path& games) {
     refused_for(
         turned,
         "turning the stitched output: the launch's options or overlay name pipeline.sink5.codec, and a launch that "
-        "turns the saved output of saved names only the settings the calibration's table opens "
-        "(kOpenCalibrationSettings)",
+        "turns the saved output of saved names only the settings its two tables open (kOpenCalibrationSettings, "
+        "kWindowCalibrationSettings)",
         "the stitched-only job that turns and names another key of its archive's sink");
   }
   // A job under the variable of the layout's editor is no line, either of them; the same line without the

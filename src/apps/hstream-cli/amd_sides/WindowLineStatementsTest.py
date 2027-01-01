@@ -227,6 +227,12 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
     for statement, count in window.GUARDS:
         expect(arguments.count(statement) == count,
                "the statement stands %d times in pipelineArguments: %s" % (count, statement))
+    # The keys a pattern's word can name: the flips' full names stand in the window's source, once each.
+    for name in window.FLIP_NAMES:
+        expect(main_window.count(name) == 1, "the window's source names the flip once: %s" % name)
+    expect(sorted(key for key in window.PATTERN_KEYS["--options=rink.scoreboard.%1=%2"])
+           == sorted(name.strip('",') for name in window.FLIP_NAMES),
+           "a flip's word names the two flips the source names")
 
     # When a word is sent: every statement a word stands under, and every declaration those read.
     stood_under = under(arguments)
@@ -531,6 +537,9 @@ def main(source, framing, analytics, replay, program_launch, calibration_launch,
                 continue
             known = [index for index, stem in enumerate(stems) if word.startswith(stem)
                      and (stem.endswith("=") or stem == word or not stem.startswith("--options="))]
+            # A word that names its key by a pattern (a flip's, a side's) is the pattern's word.
+            known += [index for index, listed_word in enumerate(window.WORDS)
+                      if word[len("--options="):].split("=", 1)[0] in window.PATTERN_KEYS.get(listed_word.literal, ())]
             switch = word.startswith("--options=") and any(
                 word.split("=")[1] in pair for pair in window.ANALYTICS_SWITCHES + [window.ANALYTICS_SIDE])
             replayed = any(word.startswith(literal) for literal in window.CONTROLS[2].literals)

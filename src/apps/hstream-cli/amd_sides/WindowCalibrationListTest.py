@@ -154,6 +154,17 @@ def main(windows_header, closed_header, baseline_file, parser_source):
         # A typed word the parser makes a key of is placed by that key.
         for key in window.PARSERS_KEYS.get(word.literal.rstrip("="), ()):
             placed[key] = window.CALIBRATING[word.literal]
+    # A word that names its key by a pattern is placed by each key the pattern can name (PATTERN_KEYS): a
+    # flip's two and a side's six, all the scoreboard's.
+    # (The group's word, `--options=%1`, is a whole group of settings and no key's pattern.)
+    patterned = {word.literal for word in words if word.key is None and word.literal.startswith("--options=")
+                 and "%" in word.literal.split("=", 2)[1] and not word.literal.startswith("--options=%")}
+    expect(patterned == set(window.PATTERN_KEYS),
+           "the words that name a key by a pattern are the list's: %s" % sorted(patterned ^ set(window.PATTERN_KEYS)))
+    for literal, keys in window.PATTERN_KEYS.items():
+        stem = literal[len("--options="):].split("%1")[0]
+        expect(keys and all(key.startswith(stem) for key in keys), "the keys of %s begin as the word does" % literal)
+        placed.update((key, window.CALIBRATING[literal]) for key in keys)
     placed.update((key, place) for key, place in window.CALIBRATING_CONTROLS.items() if not key.startswith("--"))
     for key, (kind, by) in sorted(placed.items()):
         if kind == window.OPEN:
@@ -198,7 +209,16 @@ def main(windows_header, closed_header, baseline_file, parser_source):
             "game", "/c.yaml", calibration_mode=True, paint=True, forced=True, **pending),
         "Restart Stage without a window": window.Play(
             "game", "/c.yaml", calibration_mode=True, embedded=False, render=False, forced=True, **pending),
+        # Every control of the scoreboard moved (unit 30n): the scale, the two flips, the position, the
+        # display, the layout, the rate and the generated graphic's two sides, with Keep timeline's word.
+        "Play of a game still to calibrate, the scoreboard's controls moved": window.Play(
+            "game", "/c.yaml", embedded=False, render=False, drivegpt=False, scoreboard_scale=1.25,
+            flips=dict(flip_horizontal=True, flip_vertical=True), scoreboard_position="upper-right",
+            display="both", layout="vallco", reading_rate=5,
+            teams=dict(home=dict(name="Sharks", color="#006D75"), away=dict(name="Ducks", color="#F47A38")),
+            **pending),
     }
+    moved = "Play of a game still to calibrate, the scoreboard's controls moved"
     # Restart Stage forces in Stitching Calibration mode alone: the builder makes no forced line of Program's.
     try:
         window.words(window.Play("game", "/c.yaml", forced=True, **pending), sided)
@@ -232,19 +252,25 @@ def main(windows_header, closed_header, baseline_file, parser_source):
                 continue
             (on_the_panorama if play.calibration_mode else on_program).add(key)
             kind, by = placed.get(key, (None, None))
-            expect(kind == window.OPEN or (kind == window.REFUSED and by == window.SCOREBOARDS[1]),
-                   "%s: %s is open on a line that calibrates, or the scoreboard's: %s" % (name, key, kind))
+            expect(kind == window.OPEN, "%s: %s is open on a line that calibrates: %s" % (name, key, kind))
         # Every key the line names by its own words, the parser's typed words among them, is a line of a table
-        # on that line, the scoreboard's apart: the start-up would refuse the line for the first that is not.
+        # on that line: the start-up would refuse the line for the first that is not.
         named = window.launch_keys(whole)
         expect("output.label" in named, "%s: the window's word of the label is the label's key" % name)
         (on_the_panorama if play.calibration_mode else on_program).update(
             key for key in named if key in window.PARSERS_KEYS["--output-label"])
-        boards = [key for key in named if placed.get(key) == window.SCOREBOARDS]
-        refused = tables.outside(both_tables, [key for key in named if key not in boards], not play.calibration_mode)
+        refused = tables.outside(both_tables, named, not play.calibration_mode)
         expect(refused is None, "%s: the tables hold every key the line names: %s is outside them" % (name, refused))
-        expect(boards in ([], ["rink.scoreboard.readings.record"]),
-               "%s: the scoreboard's keys on the line are Keep timeline's alone: %s" % (name, boards))
+        # The scoreboard's keys on the line: Keep timeline's alone where no control was moved, on a Play of
+        # Program without an archive; every key of the board where each was.
+        boards = sorted(key for key in named if key.startswith("rink.scoreboard."))
+        every = sorted(["rink.scoreboard.scoreboard_scale", "rink.scoreboard.position", "rink.scoreboard.display",
+                        "rink.scoreboard.readings.layout", "rink.scoreboard.readings.per_second",
+                        "rink.scoreboard.readings.record"]
+                       + [key for keys in window.PATTERN_KEYS.values() for key in keys])
+        expect(boards == every if name == moved else boards in ([], ["rink.scoreboard.readings.record"]),
+               "%s: the scoreboard's keys on the line: %s" % (name, boards))
+        expect(all(key in of_the_window for key in boards), "%s: each is a line of the window's table" % name)
         environment = window.environment(play, "/games", "/configs", 7, runtime_cache="/cache",
                                          layout_frames="/frames")
         expect(environment.get(window.LAYOUT_FRAMES) == "/frames",

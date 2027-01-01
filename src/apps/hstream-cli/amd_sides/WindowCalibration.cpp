@@ -19,6 +19,8 @@
 #include "hstream/src/libs/detection/TileInferenceConfig.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
+#include "hstream/src/libs/scoreboard/Reading.h"
+#include "hstream/src/libs/scoreboard/ScoreboardPlacement.h"
 #include "hstream/src/libs/stitching/CameraSourceStart.h"
 #include "hstream/src/libs/stitching/ImuSynchronization.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
@@ -46,6 +48,9 @@ constexpr char kDatabaseGame[] = "pipeline.ds-playtracker.private-properties.tel
 constexpr char kHomeIsDark[] = "game.home_is_dark";
 constexpr char kHomeIsDarkOfTheAnalytics[] = "pipeline.player-analytics.home-is-dark";
 constexpr char kRenderer[] = "stitching.canvas_renderer";
+// Where the scoreboard's settings stand: every key the window names of them is a leaf below this.
+constexpr char kScoreboard[] = "rink.scoreboard.";
+constexpr char kScoreboardScale[] = "rink.scoreboard.scoreboard_scale";
 
 // The switches of a drawing that the window names. A canonical one and the cropper's own are a YAML boolean,
 // as the configurator's mapping reads the canonical ones (Configurator::map_common_config_keys: `as<bool>`).
@@ -317,6 +322,77 @@ std::optional<std::string> ParsersRefuse(
   return std::nullopt;
 }
 
+std::optional<std::string> ScoreboardSettingsDoNotRead(const ProgramLaunch& launch) {
+  try {
+    const hm::config::ProgramConfiguration& resolved = launch.Restored();
+    // The readings', the display's and the sides' settings, by the library's reader, as the configurator
+    // asks it.
+    if (const auto readings = hm::scoreboard::ResolveReadingSettings(resolved.values); !readings.ok())
+      return std::string(readings.status().message());
+    // The scale: the highest of the canonical key and the cropper's six, the later among equals; the
+    // baseline's where that value is null.
+    YAML::Node scale;
+    int scale_rank = -1;
+    for (const char* path : hm::scoreboard::kScalePaths) {
+      const auto value = get_node(resolved.values, path);
+      if (!value || !value->IsDefined())
+        continue;
+      const int rank = RankOf(resolved, path);
+      if (rank >= scale_rank) {
+        scale.reset(YAML::Clone(*value));
+        scale_rank = rank;
+      }
+    }
+    if (scale.IsNull()) {
+      const auto baseline =
+          resolved.layers.empty() ? std::nullopt : get_node(resolved.layers.front(), kScoreboardScale);
+      if (!baseline || !baseline->IsDefined())
+        return std::string("Scoreboard scale reset requires its baseline value");
+      scale.reset(YAML::Clone(*baseline));
+    }
+    const char unscaled[] = "Scoreboard scale must be finite and positive";
+    if (!scale.IsScalar())
+      return std::string(unscaled);
+    try {
+      const double value = scale.as<double>();
+      if (!std::isfinite(value) || value <= 0)
+        return std::string(unscaled);
+    } catch (const YAML::Exception&) {
+      return std::string(unscaled);
+    }
+    // The position: each of the seven that stands at least as high as the ones before it.
+    int position_rank = -1;
+    for (const char* path : hm::scoreboard::kPositionPaths) {
+      const auto value = get_node(resolved.values, path);
+      if (!value || !value->IsDefined())
+        continue;
+      const int rank = RankOf(resolved, path);
+      if (rank < position_rank)
+        continue;
+      if (!value->IsNull() && (!value->IsScalar() || !hm::scoreboard::ParsePosition(value->Scalar())))
+        return std::string("Scoreboard position must be upper-left, upper-center or upper-right");
+      position_rank = rank;
+    }
+    // The two flips: the canonical key's value, or the baseline's where it is null.
+    for (const std::string axis : {"horizontal", "vertical"}) {
+      const std::string path = "rink.scoreboard.flip_" + axis;
+      auto value = get_node(resolved.values, path);
+      if ((!value || !value->IsDefined() || value->IsNull()) && !resolved.layers.empty())
+        value = get_node(resolved.layers.front(), path);
+      if (!value || !value->IsDefined() || !value->IsScalar())
+        return path + " requires a boolean";
+      try {
+        (void)value->as<bool>();
+      } catch (const YAML::Exception&) {
+        return path + " requires a boolean";
+      }
+    }
+  } catch (const std::exception& error) {
+    return std::string(error.what());
+  }
+  return std::nullopt;
+}
+
 std::optional<std::string> WindowSettingDoesNotRead(
     const ProgramLaunch& launch,
     bool program,
@@ -371,6 +447,16 @@ std::optional<std::string> WindowSettingDoesNotRead(
           return Unread("Two-tile inference requires primary-gie.batch-size=2");
       }
     }
+    // The scoreboard's settings, where Program's line names one: as the configurator's mapping reads them
+    // (ScoreboardSettingsDoNotRead). The mapping is among the first things the configurator completes a
+    // configuration with, ahead of what it writes of a calibration, so a value a layer under the line's gives
+    // ends the launch with nothing of its game written, but on a line that names another reference.
+    const auto& ranks = launch.configuration.ranks;
+    if (program && std::any_of(ranks.begin(), ranks.end(), [](const auto& named) {
+          return named.second >= kLaunchRank && named.first.rfind(kScoreboard, 0) == 0;
+        }))
+      if (const auto board = ScoreboardSettingsDoNotRead(launch))
+        return Unread(*board);
     // The other backend's compiled detector and the game's name in the play tracker's database, whichever
     // layer holds them, as the application's own parsers read them (ParsersRefuse).
     if (const auto refused = ParsersRefuse(launch, program, structural_directory))
@@ -557,26 +643,42 @@ std::optional<std::string> RendererNotOpened(const ProgramLaunch& launch) {
       ", and no launch of the one application has rendered a calibration with it";
 }
 
+namespace {
+// A refusal of a value that does not read, in the words of a launch that only turns the saved output: such a
+// launch calibrates nothing.
+std::optional<std::string> AsATurns(std::optional<std::string> refused, bool turns) {
+  constexpr std::string_view calibrating = "calibrating with a setting that does not read: ";
+  if (turns && refused && refused->rfind(calibrating, 0) == 0)
+    return "turning the stitched output with a setting that does not read: " + refused->substr(calibrating.size());
+  return refused;
+}
+} // namespace
+
 std::optional<std::string> WindowCalibrationNotOpened(
     const ProgramLaunch& launch,
     bool program,
     bool forced,
     bool stitched_archive,
     const std::filesystem::path& structural_directory,
-    bool job) {
+    bool job,
+    bool turns) {
   // The sound's switch on an exported job's line is the closed table's, 0 or 1 (unit 31j).
   if (!job)
     if (const auto constant = WindowConstantIsAnother(launch))
       return constant;
   if (const auto unread = WindowSettingDoesNotRead(launch, program, structural_directory))
-    return unread;
+    return AsATurns(unread, turns);
   if (const auto profile = MemoryProfileNotOpened(launch))
-    return profile;
-  if (const auto method = SynchronizationNotOpened(launch, forced))
-    return method;
-  if (const auto precision = PrecisionNotOpened(launch, stitched_archive))
-    return precision;
-  return RendererNotOpened(launch);
+    return AsATurns(profile, turns);
+  // A launch that only turns the saved output keeps its calibration: the method and the precision its line
+  // names are asked by the rule of a line that plays (WindowLine.h, WindowLineNotPlayed), behind this.
+  if (!turns) {
+    if (const auto method = SynchronizationNotOpened(launch, forced))
+      return method;
+    if (const auto precision = PrecisionNotOpened(launch, stitched_archive))
+      return precision;
+  }
+  return AsATurns(RendererNotOpened(launch), turns);
 }
 
 } // namespace hm::application::amd

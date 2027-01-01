@@ -4186,7 +4186,8 @@ cc_test(
         "$(location configurator.cpp)",
     ],
     copts = HSTREAM_CLI_COPTS,
-    # The configurator's source is read for the statements the tone's reader writes a second time.
+    # The configurator's source is read for the statements the tone's reader and the scoreboard's write a
+    # second time; the bundled scoreboard layouts stand beside the baseline, and the test takes one.
     data = [
         "configurator.cpp",
         "//configs:baseline.yaml",
@@ -4194,6 +4195,7 @@ cc_test(
         "//configs:config_infer_yolov8m_hockey_roles.yaml",
         "//configs:ds_hockey_app_config.yaml",
         "//configs:play_tracker_config.yaml",
+        "//configs:scoreboard_layouts",
     ],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
