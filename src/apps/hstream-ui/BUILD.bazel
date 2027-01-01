@@ -908,7 +908,12 @@ cc_library(
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
     visibility = ["//visibility:public"],
-    deps = [":highlight_plan", "//src/libs/recording", "@qt//:qt_core"],
+    deps = [
+        ":highlight_plan",
+        "//src/libs/recording",
+        "//src/libs/recording:published_archives",
+        "@qt//:qt_core",
+    ],
 )
 
 cc_library(
@@ -1018,7 +1023,12 @@ cc_library(
     hdrs = ["HighlightTracking.h"],
     copts = COMMON_COPTS,
     target_compatible_with = QT_UI_COMPATIBILITY,
-    deps = [":highlight_plan", "//src/libs/recording:recording", "@qt//:qt_core"],
+    deps = [
+        ":highlight_plan",
+        "//src/libs/recording:published_archives",
+        "//src/libs/recording:recording",
+        "@qt//:qt_core",
+    ],
 )
 
 cc_library(
@@ -1474,6 +1484,7 @@ cc_test(
         "//src/libs/common:gpu_memory_profile",
         "//src/libs/publication",
         "//src/libs/recording:recording",
+        "//src/libs/shifts:storage",
         "//src/libs/stitching:canvas_constraint_check",
         "//src/libs/stitching:player_frame_selection",
         "//src/libs/stitching:video_discovery",
