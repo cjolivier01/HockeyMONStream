@@ -23,8 +23,8 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 #include "hstream/src/libs/shifts/ShiftEvidence.h"
 #include "hstream/src/libs/shifts/ShiftList.h"
+#include "hstream/src/libs/shifts/ShiftNumbersRead.h"
 #include "hstream/src/libs/shifts/ShiftRoster.h"
-#include "hstream/src/libs/shifts/ShiftScan.h"
 #include "hstream/src/libs/shifts/ShiftScanSettings.h"
 #include "hstream/src/libs/shifts/ShiftSolver.h"
 #include "hstream/src/libs/shifts/ShiftStorage.h"
@@ -499,12 +499,13 @@ int Detect(const std::vector<std::string>& words) {
   std::optional<int64_t> run;
   if (const auto text = arguments.Value("--run"))
     run = RunNumber(*text);
-  // The scan, as `scan GAME` runs it: a game that holds the run's evidence already is not scanned again.
+  // The scan, as `scan GAME` runs it, in the program the tool starts for a scan: a game that holds the run's
+  // evidence already is not scanned again.
   std::vector<std::string> scan = {"--", game};
   for (const char* option : {"--run", "--work-dir", "--game-id"})
     if (const auto value = arguments.Value(option))
       scan.insert(scan.begin(), {option, *value});
-  if (const int scanned = Scan(scan); scanned != kDone)
+  if (const int scanned = RunScanProgram(scan); scanned != kDone)
     return scanned;
   // The solve needs a roster: without one the evidence says which numbers to type. The numbers that were
   // read are the scan's own last line, and `roster --suggest` prints them for a scan that ran earlier.

@@ -24,6 +24,7 @@
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/media/SyntheticMp4.h"
 #include "hstream/src/libs/shifts/ShiftColour.h"
+#include "hstream/src/libs/shifts/ShiftNumbersRead.h"
 #include "src/libs/shifts/testdata/ShiftScanGame.h"
 
 namespace {
@@ -1936,7 +1937,7 @@ void Games(const fs::path& root) {
   request.run = 9;
   found = FindGameScanSources(request, settings);
   Check(
-      absl::IsFailedPrecondition(found.status()) &&
+      absl::IsNotFound(found.status()) &&
           found.status().message() == game.string() + " has no telemetry database of run 9",
       "a run the game does not have: " + std::string(found.status().message()));
   request.run.reset();
@@ -1946,7 +1947,7 @@ void Games(const fs::path& root) {
   request.run = 4;
   found = FindGameScanSources(request, settings);
   Check(
-      absl::IsFailedPrecondition(found.status()) &&
+      absl::IsNotFound(found.status()) &&
           found.status().message() ==
               game.string() +
                   " holds no archive of run 4 with the label late that a scan reads (program_4k, program): "
@@ -2227,7 +2228,7 @@ void Games(const fs::path& root) {
   none.game_id = "empty";
   found = FindGameScanSources(none, settings);
   Check(
-      absl::IsFailedPrecondition(found.status()) &&
+      absl::IsNotFound(found.status()) &&
           found.status().message() ==
               (root / "empty").string() +
                   " has no telemetry database of a completed run of the game empty (--game-id names "

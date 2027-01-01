@@ -136,7 +136,8 @@ perf-rocm: private-amd-gstreamer private-amd-migraphx
 		//src/apps/hstream-cli:hstream-cli \
 		//src/apps/hstream-ui:hstream-ui \
 		//src/apps/hstream-ui:hstream-experiment-task \
-		//src/apps/hstream-shifts:hstream-shifts
+		//src/apps/hstream-shifts:hstream-shifts \
+		//src/apps/hstream-shifts:hstream-shifts-scan
 
 debug:
 	$(BAZEL) build --config=debug $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //...
@@ -239,8 +240,9 @@ hstream-web-job:
 	$(BAZEL) build --config=$(BUILD_CONFIG) $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/apps/hstream-ui:hstream-web-job
 
 # The shift-video tool needs no GPU. An AMD host, which has no package, gets it from perf-rocm.
+# It is two programs in one directory: the tool, and hstream-shifts-scan, which the tool starts for `scan`.
 hstream-shifts:
-	$(BAZEL) build --config=$(BUILD_CONFIG) $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/apps/hstream-shifts:hstream-shifts
+	$(BAZEL) build --config=$(BUILD_CONFIG) $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/apps/hstream-shifts:hstream-shifts //src/apps/hstream-shifts:hstream-shifts-scan
 
 yolo-custom-lib:
 	$(BAZEL) build --config=opt $(HOST_PLATFORM_FLAGS) $(HOST_CUDA_FLAGS) $(BAZEL_JOBS_FLAG) //src/libs/nvdsinfer_custom_impl_Yolo:nvdsinfer_custom_impl_Yolo
@@ -391,7 +393,7 @@ print_targets:
 		'hstream-cli   Build //src/apps/hstream-cli:hstream-cli.' \
 		'hstream-ui    Build //src/apps/hstream-ui:hstream-ui.' \
 		'hstream-web-job Build the headless native web workflow adapter.' \
-		'hstream-shifts Build the shift-video tool (finds the shifts of each player in a finished run; keeps rosters, shift lists and corrections; cuts a video for each player, and ranges out of an MP4 without decoding).' \
+		'hstream-shifts Build the shift-video tool (finds the shifts of each player in a finished run; keeps rosters, shift lists and corrections; cuts a video for each player, and ranges out of an MP4 without decoding), with hstream-shifts-scan, the program it starts for a scan.' \
 		'hstream-experiment-task Build the standalone native workflow task adapter.' \
 		'video-player   Build //src/apps/video-player:video-player.' \
 		'' \

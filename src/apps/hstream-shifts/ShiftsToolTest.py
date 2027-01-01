@@ -43,6 +43,14 @@ read pictures say SKIPPED on a host whose ffmpeg encodes no H.264, and on a buil
 software, where `scan` refuses every archive by name; what a scan refuses before it reads a picture is held
 on every host.
 
+The scan is a program of its own, hstream-shifts-scan, which the tool starts from beside its own file. Every
+scan here is started through the tool. Held beside that: the libraries the built tool names as needed, read
+from its file, hold neither the decoder nor the number reader's runtime; the program by itself is the
+command; the tool without the program refuses `scan` by the program's name; a stop sent to the tool alone
+reaches the program and the tool ends with the program's status; a tool that is killed takes its scan with
+it.
+And what `scan` says and leaves where the flush of the shift directory fails after its evidence has its name.
+
 `solve`, `detect` and `roster --suggest` have their lines of the usage here. What they do is held by
 ShiftsSolveToolTest.py, a test of its own, which makes its games with this file's.
 """
@@ -6135,6 +6143,63 @@ def tables(evidence):
     return rows
 
 
+def needed_libraries(program):
+    """The shared libraries a built program names as needed, read from the file's dynamic section."""
+    data = Path(program).read_bytes()
+    assert data[:6] == b"\x7fELF\x02\x01", f"{program} is no 64-bit little-endian program"
+    (table,) = struct.unpack_from("<Q", data, 0x20)
+    size, count = struct.unpack_from("<HH", data, 0x36)
+    # Each segment: its type, flags, place in the file, address, physical address, size in the file, in memory.
+    segments = [struct.unpack_from("<IIQQQQQ", data, table + index * size) for index in range(count)]
+
+    def in_file(address):
+        for kind, _, offset, start, _, length, _ in segments:
+            if kind == 1 and start <= address < start + length:
+                return offset + address - start
+        raise AssertionError(f"{program}: no segment of the file holds address {address}")
+
+    entries = [struct.unpack_from("<qQ", data, offset + at)
+               for kind, _, offset, _, _, length, _ in segments if kind == 2 for at in range(0, length, 16)]
+    (strings,) = {in_file(value) for tag, value in entries if tag == 5}
+    return [data[strings + value:data.index(b"\0", strings + value)].decode() for tag, value in entries if tag == 1]
+
+
+def loaded_libraries(program):
+    """Every shared library the system's loader maps when a program starts, by name: what the program names
+    as needed and what those name in turn. The loader lists them and does not start the program."""
+    listed = subprocess.run([str(program)], env={**os.environ, "LD_TRACE_LOADED_OBJECTS": "1"}, text=True,
+                            capture_output=True, timeout=60, stdin=subprocess.DEVNULL, check=False)
+    assert listed.returncode == 0 and " => " in listed.stdout, listed
+    return [os.path.basename(line.split()[0]) for line in listed.stdout.splitlines() if line.strip()]
+
+
+# What a scan loads and no other command is to: the decoder's libraries and the number reader's runtime.
+DECODER_OR_READER = re.compile(r"lib(avcodec|avformat|avutil|avfilter|avdevice|swscale|swresample|onnxruntime)")
+
+
+def program_of(process):
+    """The process of the program a running `hstream-shifts scan` started for the scan: its number, or None
+    where the tool has not started it yet or it has ended."""
+    for entry in os.listdir("/proc"):
+        if not entry.isdigit():
+            continue
+        try:
+            parent = int(Path(f"/proc/{entry}/stat").read_text().rsplit(")", 1)[1].split()[1])
+            if parent == process.pid and os.readlink(f"/proc/{entry}/exe").endswith("/hstream-shifts-scan"):
+                return int(entry)
+        except (OSError, IndexError, ValueError):
+            continue
+    return None
+
+
+def ended(pid):
+    """Whether a process has ended: it is gone, or it waits for whoever has to take its status."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
+    except OSError:
+        return True
+
+
 class Scans:
     """What the scan cases share: the stand-in reader's file, the made-up run's database, an archive of the
     drawn pictures where this host's ffmpeg encodes one, a directory for the scans' work and a home of the
@@ -6178,11 +6243,12 @@ class Scans:
             environment["HSTREAM_JOB_MANAGED_RUNTIME"] = "1" if managed is True else managed
         return environment
 
-    def run(self, *arguments, config=None, model=None, managed=False, **options):
+    def run(self, *arguments, config=None, model=None, managed=False, more=None, tool=None, **options):
+        """Runs the tool, or the program named as `tool`, with `more` added to a scan's environment."""
         options.setdefault("stdin", subprocess.DEVNULL)
-        return subprocess.run([str(self.games.tool), *map(str, arguments)],
-                              env=self.environment(config, model, managed), text=True, capture_output=True,
-                              timeout=120, **options)
+        return subprocess.run([str(tool or self.games.tool), *map(str, arguments)],
+                              env={**self.environment(config, model, managed), **(more or {})}, text=True,
+                              capture_output=True, timeout=120, **options)
 
     def start(self, *arguments, config=None, model=None, **options):
         options.setdefault("stdin", subprocess.DEVNULL)
@@ -6245,15 +6311,17 @@ def refused(result, *lines, status=REFUSED):
     assert said(result.stderr) == ["hstream-shifts scan: " + line for line in lines], result.stderr
 
 
-def finished(result, evidence, instants, looks, added, decoded=None, numbers="17:60", first=0, flagged=0):
-    """Holds what a scan that ended well said on its standard output, and gives the looks the gate kept.
+def finished(result, evidence, instants, looks, added, decoded=None, numbers="17:60", first=0, flagged=0,
+             status=DONE):
+    """Holds what a scan that published said on its standard output, and gives the looks the gate kept.
 
     `added` is how many instants this run of the command scanned, from instant `first` on, and `decoded` how
     many pictures it decoded for them: every one, unless said otherwise. A scan that only published scanned
-    none.
+    none. `status` is what the command ended with: done, unless a step after the evidence had its name failed.
     """
-    assert result.returncode == DONE, result
+    assert result.returncode == status, result
     steps, lines = progress(result.stdout)
+    assert lines, result
     telemetry = [step for step in steps if step[0] == "telemetry"]
     scan = [step for step in steps if step[0] == "scan"]
     assert steps == telemetry + scan, steps
@@ -6294,6 +6362,7 @@ def scans(games, maker, table):
     """`scan` on a made-up run: what it takes and refuses, an evidence file end to end, a scan that is
     stopped and gone on with, and what keeps it from publishing."""
     made = Scans(games, maker, table)
+    scan_program(made)
     scan_usage(made)
     scan_configuration(made)
     scan_sources(made)
@@ -6310,7 +6379,9 @@ def scans(games, maker, table):
     scan_places(made)
     scan_launches(made)
     scan_stopped(made)
+    scan_stops_through_the_tool(made)
     scan_publishing(made, whole)
+    scan_after_the_name(made, whole)
     scan_readers(made)
     scan_default_work(made, whole)
 
@@ -6423,8 +6494,9 @@ def scan_sources(made):
     """Which files a scan of a game reads, and what it refuses before it reads a picture."""
     games = made.games
     game = games.new()
+    # What a game does not hold is something missing, as a game without a list is for `list`.
     refused(made.scan(game), f"{game} has no telemetry database of a completed run of the game game-a (--game-id "
-            "names the game where the directory's name is not its id)")
+            "names the game where the directory's name is not its id)", status=MISSING)
     # A hand-written archive, 120 pictures at 30 a second with a key picture every ten, and its run.
     written(made.maker, "h264", game / SCAN_ARCHIVE)
     run = write_run(games.root / "run-120.db", games.schema, 120, rate=(30, 1))
@@ -6432,9 +6504,9 @@ def scan_sources(made):
     shutil.copyfile(run, game / "game-a_telemetry-4.db")
     refused(made.scan(game), f"{game} has 2 telemetry databases (runs 3, 4): name the run with --run N, or its "
             "files with --database and --archive")
-    refused(made.scan(game, "--run", "9"), f"{game} has no telemetry database of run 9")
+    refused(made.scan(game, "--run", "9"), f"{game} has no telemetry database of run 9", status=MISSING)
     refused(made.scan(game, "--run", "4"), f"{game} holds no archive of run 4 that a scan reads (program_4k, "
-            "program): --database FILE --archive FILE names a pair that is not named alike")
+            "program): --database FILE --archive FILE names a pair that is not named alike", status=MISSING)
     files = ("--database", game / "game-a_telemetry-4.db", "--archive", game / SCAN_ARCHIVE)
     refused(made.scan(game, *files), f"{SCAN_ARCHIVE} carries another label or number than game-a_telemetry-4.db, "
             "and no completed receipt of a managed run names both: nothing shows that it is that run's archive. "
@@ -6454,9 +6526,10 @@ def scan_sources(made):
     other = games.new("a-directory")
     shutil.copyfile(run, other / SCAN_DATABASE)
     refused(made.scan(other), f"{other} has no telemetry database of a completed run of the game a-directory "
-            "(--game-id names the game where the directory's name is not its id)")
+            "(--game-id names the game where the directory's name is not its id)", status=MISSING)
     refused(made.scan(other, "--game-id", "game-a"), f"{other} holds no archive of run 3 that a scan reads "
-            "(program_4k, program): --database FILE --archive FILE names a pair that is not named alike")
+            "(program_4k, program): --database FILE --archive FILE names a pair that is not named alike",
+            status=MISSING)
 
     # An archive that cannot be the run's: the run has more than eight pictures the archive lacks.
     game = games.new()
@@ -6696,22 +6769,24 @@ def scan_again(made, game, whole):
     assert result.returncode == DONE and result.stdout == (
         f"{evidence} is the evidence of this run, archive, reader and settings already: nothing was scanned. "
         "--restart scans the run anew\n"), result
-    said_only(result, scanning())
+    # That line is all: a command that scans nothing does not say that it scans.
+    said_only(result)
     after = evidence.stat()
     assert (before.st_ino, before.st_mtime_ns, before.st_size) == (after.st_ino, after.st_mtime_ns, after.st_size)
     assert made.kept(game) == [], made.kept(game)
     # A scan computes on a share of the CPUs it may use, and on all of them under a managed runtime: with a
     # hundredth of them that is one thread to read and one to decode, and under a managed runtime, on a host of
     # three CPUs or more, two that decode.
+    # Each on a game of its own, which the scan scans: the threads are in the line a scan says when it goes on.
     hundredth = made.baseline((("shifts", "scan", "cpu_fraction"), "0.01"))
-    result = made.scan(game, config=hundredth)
+    result = made.scan(made.game(), config=hundredth)
     assert result.returncode == DONE and said(result.stderr)[0].endswith(
         ": 60 key pictures, 1 thread reading and 1 decoding"), result.stderr
     if len(os.sched_getaffinity(0)) >= 3:
-        result = made.scan(game, config=hundredth, managed=True)
+        result = made.scan(made.game(), config=hundredth, managed=True)
         assert result.returncode == DONE and said(result.stderr)[0].endswith(" reading and 2 decoding"), result.stderr
     # A runtime is managed where its variable is 1: one whose variable is 0 computes on its share.
-    result = made.scan(game, config=hundredth, managed="0")
+    result = made.scan(made.game(), config=hundredth, managed="0")
     assert result.returncode == DONE and said(result.stderr)[0].endswith(
         ": 60 key pictures, 1 thread reading and 1 decoding"), result.stderr
     # The game's id is its directory's name, however the directory is written.
@@ -6739,11 +6814,12 @@ def scan_again(made, game, whole):
         assert evidence.stat().st_ino == before.st_ino, evidence
         assert sorted(os.listdir(directory)) == [f"{SCAN_RUN}.scanning"], os.listdir(directory)
         (directory / f"{SCAN_RUN}.scanning").unlink()
-    # A work directory that is not there is refused when the scan comes to its work.
-    result = made.run("scan", game, "--restart", "--work-dir", made.work / "no-such-directory")
-    assert result.returncode == REFUSED and progress(result.stdout)[1] == [], result
-    assert said(result.stderr)[-1] == (f"hstream-shifts scan: {made.work}/no-such-directory is not the full path of "
-                                       "a directory that is there"), result.stderr
+    # A work directory that is not there is refused before anything is read: no line of progress, and no
+    # other line, comes before its name. So is one that is not written in full.
+    for directory in (made.work / "no-such-directory", "work"):
+        refused(made.run("scan", game, "--restart", "--work-dir", directory),
+                f"{directory} is not the full path of a directory that is there")
+    assert evidence.stat().st_ino == before.st_ino and made.kept(game) == [], made.kept(game)
     # Asked for, the scan is made anew and gives the same evidence. What it takes away first is the run's work:
     # the files named by the run's id and the work's ending with something between them. A note of that run,
     # a name with nothing between the two, and the work of another run stay as they are.
@@ -6836,11 +6912,15 @@ def scan_launches(made):
                       launch=LAUNCH.replace("plot-player-tracking: 0", "plot-player-tracking: 1"))
     game = made.game(database=drawn)
     evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
-    result = made.scan(game)
-    assert result.returncode == REFUSED and result.stdout == "", result
-    (line,) = said(result.stderr)[1:]
-    assert line.startswith("hstream-shifts scan: the run drew into its own picture: ") and line.endswith(
-        ". Digits drawn there would be read as sweater numbers; --allow-drawn-picture scans the run all the same"), line
+    # The refusal is the one line, before the pass over the telemetry and before the scan says that it scans,
+    # also where the run is to be scanned anew.
+    for more in ((), ("--restart",)):
+        result = made.scan(game, *more)
+        assert result.returncode == REFUSED and result.stdout == "", result
+        (line,) = said(result.stderr)
+        assert line.startswith("hstream-shifts scan: the run drew into its own picture: ") and line.endswith(
+            ". Digits drawn there would be read as sweater numbers; --allow-drawn-picture scans the run all the "
+            "same"), line
     assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
     # The run's first 19 samples have no Program camera: the two instants before it have no place in the
     # picture, no picture is decoded for them, and their looks are stored unread.
@@ -6860,7 +6940,7 @@ def scan_launches(made):
     before = evidence.stat()
     result = made.scan(game)
     assert result.returncode == REFUSED and result.stdout == "", result
-    (line,) = said(result.stderr)[1:]
+    (line,) = said(result.stderr)
     assert line.startswith("hstream-shifts scan: the run drew into its own picture: "), line
     assert (evidence.stat().st_ino, evidence.stat().st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
     assert made.kept(game) == [], made.kept(game)
@@ -6914,8 +6994,9 @@ def stop_half_way(made, game, config, *more):
     size = (game / SCAN_ARCHIVE).stat().st_size
 
     def read_bytes():
+        # The archive is read by the program the tool started for the scan.
         try:
-            return int(re.search(r"rchar: (\d+)", Path(f"/proc/{process.pid}/io").read_text()).group(1))
+            return int(re.search(r"rchar: (\d+)", Path(f"/proc/{program_of(process)}/io").read_text()).group(1))
         except (OSError, AttributeError):
             return None
 
@@ -7145,6 +7226,236 @@ def scan_publishing(made, whole):
     owner.unlink()
     finished(made.scan(game), evidence, 60, 360, 0)
     assert tables(evidence) == whole and made.kept(game) == [], made.kept(game)
+
+
+def scan_program(made):
+    """The scan is a program of its own, hstream-shifts-scan, which the tool starts from beside its own file:
+    what each of the two loads, what the program says by itself, and the tool without it."""
+    tool = made.games.tool
+    program = tool.with_name("hstream-shifts-scan")
+    assert program.is_file(), f"{program} is not built beside the tool: the tool's data names it"
+    # The tool names neither the decoder nor the number reader's runtime as needed, and none of the libraries
+    # it does name brings one: it starts without them. The program that scans names both, so the names asked
+    # for here are the names this build gives them.
+    needed = needed_libraries(tool)
+    assert needed and not [name for name in needed if DECODER_OR_READER.match(name)], needed
+    loaded = loaded_libraries(tool)
+    assert not [name for name in loaded if DECODER_OR_READER.match(name)], loaded
+    assert set(needed) <= set(loaded), (needed, loaded)
+    scans = needed_libraries(program)
+    assert {"avcodec", "onnxruntime"} <= {found.group(1) for found in map(DECODER_OR_READER.match, scans) if found}, (
+        scans)
+
+    # Started by itself the program takes the command's words and is the command: its lines, its usage under
+    # the tool's name, its statuses.
+    game = made.games.new()
+    usage = f"Usage: hstream-shifts {SCAN} [--no-wait] [--follow-stdin]\n"
+    for arguments in (("--help",), (game, "-h")):
+        result = made.run(*arguments, tool=program)
+        assert (result.returncode, result.stdout, result.stderr) == (DONE, usage + SCAN_SUMMARY, ""), result
+    for arguments, text in (((), "scan takes a game directory"), ((game, "--fast"), "unknown option --fast"),
+                            (("scan", game), "scan takes a game directory")):
+        result = made.run(*arguments, tool=program)
+        assert (result.returncode, result.stdout) == (USAGE, ""), (arguments, result)
+        assert result.stderr == f"hstream-shifts scan: {text}\n" + usage, (arguments, result.stderr)
+    missing = (f"{game} has no telemetry database of a completed run of the game game-a (--game-id names the game "
+               "where the directory's name is not its id)")
+    refused(made.run(game, tool=program), missing, status=MISSING)
+    # Through the tool: the same line and the same status, which is the program's.
+    refused(made.run("scan", game), missing, status=MISSING)
+    assert sorted(os.listdir(game)) == ["notes.txt"], os.listdir(game)
+
+    # The tool without the program beside it: `scan` is refused by the program's name, with the status of
+    # something that is missing, and every other command is what it was. The tool looks beside its own file
+    # and nowhere else: the program stands on PATH here and is not taken from there.
+    alone = made.root / "alone"
+    alone.mkdir()
+    shutil.copy2(tool, alone / tool.name)
+    on_path = {"PATH": f"{program.parent}{os.pathsep}{os.environ.get('PATH', '')}"}
+    for arguments in (("scan", game), ("scan",), ("scan", game, "--fast")):
+        result = made.run(*arguments, tool=alone / tool.name, more=on_path)
+        assert (result.returncode, result.stdout) == (MISSING, ""), (arguments, result)
+        assert result.stderr == (f"hstream-shifts scan: {alone}/hstream-shifts-scan is not there: the scan is a "
+                                 "program of its own, which is built and installed beside hstream-shifts\n"), (
+                                     arguments, result.stderr)
+    result = made.run("scan", "--help", tool=alone / tool.name)
+    assert (result.returncode, result.stdout, result.stderr) == (DONE, usage + SCAN_SUMMARY, ""), result
+    result = made.run("list", game, tool=alone / tool.name)
+    assert result.returncode == MISSING and result.stderr.startswith("hstream-shifts list: "), result
+    # A file of the program's name that cannot be started is a failure, said with the system's reason.
+    (alone / program.name).write_text("no program\n")
+    result = made.run("scan", game, tool=alone / tool.name)
+    assert (result.returncode, result.stdout) == (FAILED, ""), result
+    assert result.stderr == (f"hstream-shifts scan: cannot start {alone}/hstream-shifts-scan: Permission denied\n"), (
+        result.stderr)
+    assert sorted(os.listdir(game)) == ["notes.txt"], os.listdir(game)
+
+    # What the tool hands the program and what it makes of the program's end, on every host: a script of the
+    # program's name stands in for it beside the copied tool.
+    def stands_in(script):
+        (alone / program.name).write_text("#!/bin/sh\n" + script)
+        (alone / program.name).chmod(0o755)
+
+    def begun():
+        """The copied tool's `scan`, started; the script that stands in has said that it started, and its
+        own process number."""
+        process = subprocess.Popen([str(alone / tool.name), "scan", "a"], env=made.environment(None, None), text=True,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        line = process.stdout.readline().split()
+        assert line[:1] == ["started"] and len(line) == 2, line
+        return process, int(line[1])
+
+    def gone(script):
+        """Holds that the script has ended, within half a minute; a script that has not is ended here."""
+        try:
+            wait_until(lambda: ended(script), "the program to end")
+        finally:
+            if not ended(script):
+                os.kill(script, signal.SIGKILL)
+
+    # The command's words, after the two switches every command takes as the command was given them; the
+    # tool's standard input and output; and the program's status, whatever it is. A word after `--` is the
+    # program's, though it reads as one of the tool's. Where the tool's starter ignores its children's ends,
+    # the program's status is the tool's all the same.
+    stands_in('printf "%s\\n" "$@"\ncat\nexit 7\n')
+    for ignoring in (None, lambda: signal.signal(signal.SIGCHLD, signal.SIG_IGN)):
+        result = made.run("scan", "a", "--no-wait", "b c", "--follow-stdin", "--", "--help", tool=alone / tool.name,
+                          stdin=None, input="what the tool was given to read\n", preexec_fn=ignoring)
+        assert (result.returncode, result.stderr) == (7, ""), result
+        assert result.stdout == "--follow-stdin\n--no-wait\na\nb c\n--\n--help\nwhat the tool was given to read\n", (
+            result.stdout)
+    result = made.run("scan", "a", tool=alone / tool.name)
+    assert (result.returncode, result.stdout, result.stderr) == (7, "a\n", ""), result
+    # A stop sent to the tool's process alone reaches the program, and the tool ends with the program's
+    # status and says nothing of its own.
+    stands_in("trap 'echo stopped; exit 42' TERM INT\necho started $$\nwhile :; do sleep 0.02; done\n")
+    for number in (signal.SIGTERM, signal.SIGINT):
+        process, script = begun()
+        process.send_signal(number)
+        try:
+            output, errors = process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            gone(script)
+            raise AssertionError(f"signal {number} to the tool did not end the program it started") from None
+        assert (process.returncode, output, errors) == (42, "stopped\n", ""), (number, process.returncode, errors)
+        gone(script)
+    # A tool that is killed passes nothing on: the system stops the program.
+    process, script = begun()
+    process.kill()
+    assert process.wait(timeout=30) == -signal.SIGKILL, process.returncode
+    gone(script)
+    assert process.stdout.read() == "stopped\n" and process.stderr.read() == "", process
+    process.stdout.close()
+    process.stderr.close()
+    # A program that a stop ended before it watched for one has written nothing: the tool says what a scan
+    # that was stopped there says. One that any other signal ended is a failure, said with the signal.
+    for number in ("TERM", "INT"):
+        stands_in(f"kill -{number} $$\n")
+        result = made.run("scan", "a", tool=alone / tool.name)
+        assert (result.returncode, result.stdout) == (STOPPED, ""), result
+        assert result.stderr == "hstream-shifts scan: stopped; nothing was written\n", result.stderr
+    stands_in("kill -KILL $$\n")
+    result = made.run("scan", "a", tool=alone / tool.name)
+    assert (result.returncode, result.stdout) == (FAILED, ""), result
+    assert result.stderr == "hstream-shifts scan: hstream-shifts-scan was ended by signal 9 (Killed)\n", result.stderr
+
+
+def scan_stops_through_the_tool(made):
+    """A stop that is sent to the tool alone is the scan's: the tool passes it on to the program it started and
+    ends with that program's status. And a tool that is killed, which can pass nothing on, takes its scan with
+    it."""
+    config = made.baseline((("shifts", "scan", "minimum_look_interval_ms"), "0"))
+
+    def started(game):
+        """A scan whose output goes into a pipe that takes no more: it waits at its first line of progress."""
+        read_end, write_end = full_pipe()
+        process = made.start("scan", game, "--work-dir", made.work_of(game), config=config, stdout=write_end)
+        os.close(write_end)
+        wait_until(lambda: any(line.startswith("hstream-shifts scan: scanning ") for line in peek(process)),
+                   "the scan to reach its long work")
+        return process, read_end, program_of(process)
+
+    # The scan is another process than the tool, the program beside the tool's own file, with the tool's
+    # standard input, output and error.
+    game = made.game()
+    process, read_end, program = started(game)
+    assert program not in (None, process.pid), program
+    assert os.readlink(f"/proc/{program}/exe") == str(made.games.tool.with_name("hstream-shifts-scan")), program
+    assert standard_descriptors(program) == standard_descriptors(process.pid), standard_descriptors(program)
+    # The signal goes to the tool's process alone, as a supervisor sends it; no terminal sends it to both.
+    process.send_signal(signal.SIGTERM)
+    drain(read_end)
+    errors = process.said.decode() + process.stderr.read()
+    assert process.wait(timeout=60) == STOPPED, (process.returncode, errors)
+    # The line is the program's, said once, and the program has ended before the tool has.
+    assert said(errors)[1:] == ["hstream-shifts scan: stopped; nothing was written"], errors
+    assert not Path(f"/proc/{program}").exists(), program
+    assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
+
+    # A tool that is killed: the system stops the program, which ends as a scan that is stopped ends.
+    game = made.game()
+    process, read_end, program = started(game)
+    assert program not in (None, process.pid), program
+    process.kill()
+    assert process.wait(timeout=30) == -signal.SIGKILL, process.returncode
+    # Both pipes end when the program has ended: it holds their other ends.
+    drain(read_end)
+    errors = process.said.decode() + process.stderr.read()
+    assert said(errors)[1:] == ["hstream-shifts scan: stopped; nothing was written"], errors
+    wait_until(lambda: ended(program), "the program to end after its tool was killed")
+    assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
+
+
+def scan_after_the_name(made, whole):
+    """A scan whose evidence has its name, where the step after that fails: the flush of the shift directory,
+    which is what makes the name last through a power cut. The evidence is published and the command says so,
+    lists it in the game's inventory, keeps its work and fails; the next scan publishes once more."""
+    def unflushed(game):
+        shim = slow(types.SimpleNamespace(directory=game / "_hockeymon" / "shifts"), directory_error=errno.EIO)
+        return made.scan(game, more={name: shim[name] for name in ("LD_PRELOAD", "HSTREAM_SLOW_FILES_IN",
+                                                                   "HSTREAM_DIRECTORY_FSYNC_ERROR")})
+
+    def left(game):
+        shifts = game / "_hockeymon" / "shifts"
+        return (f"hstream-shifts scan: {shifts}/shifts-3.evidence holds the whole evidence and has its name, but a "
+                f"step after that failed: cannot sync {shifts}: Input/output error. The file is left as it is")
+
+    def kept_too(game, line, and_more=""):
+        """The line's end: where the work is kept. Gives the work file."""
+        work = re.fullmatch(re.escape(left(game)) + and_more + r" \(the scan's work is kept too, in (%s/%s-[0-9a-f]{16}"
+                            r"\.evidence-work): scan again to publish it once more\)" % (
+                                re.escape(str(made.per_user(game))), SCAN_RUN), line)
+        assert work, line
+        return Path(work.group(1))
+
+    game = made.game()
+    evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
+    result = unflushed(game)
+    # Everything a scan that published says, and the failure's status.
+    finished(result, evidence, 60, 360, 60, status=FAILED)
+    assert len(said(result.stderr)) == 2 and re.fullmatch(scanning(), said(result.stderr)[0]), result.stderr
+    work = kept_too(game, said(result.stderr)[1])
+    assert tables(evidence) == whole and inventory(game) == list(SCANNED), inventory(game)
+    assert made.kept(game) == [work.name, f"{SCAN_RUN}.scanning"], made.kept(game)
+    # The next scan goes on with the work that was kept: it reads no picture, publishes once more and takes
+    # the work away.
+    before = evidence.stat().st_ino
+    result = made.scan(game)
+    finished(result, evidence, 60, 360, 0)
+    said_only(result, scanning())
+    assert evidence.stat().st_ino != before and tables(evidence) == whole and made.kept(game) == [], made.kept(game)
+
+    # Where the game's inventory cannot be refreshed either, both are said in the one line, and the evidence
+    # is there all the same.
+    game = made.game()
+    evidence = game / "_hockeymon" / "shifts" / "shifts-3.evidence"
+    (game / "_hockeymon" / ".manifest.lock").mkdir(parents=True)
+    result = unflushed(game)
+    finished(result, evidence, 60, 360, 60, status=FAILED)
+    assert len(said(result.stderr)) == 2, result.stderr
+    kept_too(game, said(result.stderr)[1], r"\. And the game's inventory could not be refreshed: [^()]+")
+    assert tables(evidence) == whole, evidence
 
 
 def scan_readers(made):

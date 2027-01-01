@@ -13,7 +13,9 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 
 // hstream-shifts, the command-line tool for shift videos. Each command is one source file; main.cpp
-// names them, reads what every command takes and watches for a stop.
+// names them, and Commands.cpp reads what every command takes, watches for a stop and runs the command.
+// The tool is two programs: hstream-shifts, and hstream-shifts-scan, which is the `scan` command alone
+// (ScanMain.cpp) and is started by the tool.
 namespace hm::shifts_tool {
 
 // One table of exit statuses for every command, so that a caller can tell "try again" from "wrong".
@@ -40,6 +42,9 @@ bool StopRequested();
 // Whether the command was started with --no-wait: where it would wait for another shift command's lock
 // on the game, it ends with kTryLater instead.
 bool NoWait();
+// Whether the command was started with --follow-stdin. A command that starts a program for its work hands
+// the switch on with its standard input, and does not read that input itself meanwhile.
+bool FollowsStdin();
 
 // A command line a command does not take. main prints the message and, under it, the command's synopsis.
 struct UsageError {
@@ -68,6 +73,19 @@ class Arguments {
   std::vector<std::string> flags_, plain_;
 };
 
+// A command: its name, its synopsis as the usage shows it after the tool's name, a line that says what it
+// does, and the function that is given its words.
+struct Command {
+  const char* name;
+  const char* synopsis;
+  const char* summary;
+  int (*run)(const std::vector<std::string>& arguments);
+};
+// Runs a command on a command line's words from `first` on: takes out what every command takes (--help,
+// --follow-stdin, --no-wait), watches for a stop, sees to the three standard descriptors and gives the
+// command the rest. The status is the command's; a UsageError is said with the command's synopsis.
+int RunCommand(const Command* command, const std::vector<std::string>& words, size_t first);
+
 // What more than one command asks.
 // The time it is, as a document writes when it was made: YYYY-MM-DDTHH:MM:SSZ.
 std::string NowUtc();
@@ -95,8 +113,21 @@ int Video(const std::vector<std::string>& arguments);
 int Roster(const std::vector<std::string>& arguments);
 // correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | ...) | correct GAME (--undo | --redo)
 int Correct(const std::vector<std::string>& arguments);
+
 // scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture] ...
+// The scan is a program of its own, hstream-shifts-scan: it decodes pictures and runs the number reader, and
+// the tool is to start without the libraries of either. `Scan` is the command, in that program.
+// `RunScanProgram` is the tool's `scan`: it starts that program, which stands beside the tool's own file, with
+// the command's words, this command's standard input, output and error and the stops it is sent, and ends
+// with the program's status; with kMissing, by name, where the program is not there.
+inline constexpr char kScanSynopsis[] =
+    "scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture]\n"
+    "      [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]";
+inline constexpr char kScanSummary[] =
+    "Reads the sweater numbers of a finished run from its Program archive and its telemetry into the game's "
+    "evidence file.";
 int Scan(const std::vector<std::string>& arguments);
+int RunScanProgram(const std::vector<std::string>& arguments);
 // solve GAME [--run N] ... | solve --evidence FILE --roster FILE --out FILE ...
 int Solve(const std::vector<std::string>& arguments);
 // detect GAME [--run N] ...: the scan, and then the solve where the game has a roster

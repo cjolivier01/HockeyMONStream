@@ -17,6 +17,7 @@ to a player's video.
 ```
 hstream-shifts scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]]
       [--allow-drawn-picture] [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]
+      [--no-wait] [--follow-stdin]
 ```
 
 A scan is one pass over what a finished run published: its telemetry database and one Program archive of
@@ -29,12 +30,41 @@ was on the ice: that is the solver's, which reads the evidence ("The solver", be
 part: `ShiftRun.*` (the pass over the telemetry), `ShiftLooks.*` (where a box lies in the picture, how fast
 it moves), `ShiftColour.*` (the colour of a sweater), `ShiftGate.*` (which looks are read), `ShiftOverlays.*`
 and `ShiftLaunch.*` (what the run drew into its own picture), `ShiftScanSettings.*` (the baseline's values
-and the threads) and `ShiftWorkDirectory.*` (where the work is written). The command is
-`src/apps/hstream-shifts/Scan.cpp`. None of it uses Qt or a GPU.
+and the threads), `ShiftWorkDirectory.*` (where the work is written) and `ShiftNumbersRead.*` (the numbers a
+scan lists when it ends). The command is `src/apps/hstream-shifts/Scan.cpp`. None of it uses Qt or a GPU.
 
 A scan needs a software decoder for the archive's codec, and the Jetson's libavcodec has hardware decoders
 alone. There `scan` ends with status 69 before its pass over the telemetry, and says that a scan reads
 published files and runs on a desktop that holds the game. `import`, `list` and `cut` work there.
+
+### A program of its own
+
+`hstream-shifts scan` does not scan in the tool's own process. A scan decodes pictures and runs the number
+reader, and no other command needs the libraries that takes: libavcodec and ONNX Runtime, with what those
+load in turn. So the scan is a second program, `hstream-shifts-scan` (`ScanMain.cpp`), built with the tool
+and standing beside it, and the tool's `scan` starts it (`ScanProgram.cpp`):
+
+- The tool looks for the program beside its own file, which it asks the system for. It does not search
+  `PATH` and does not go by the directory it was started in. Where the program is not there, `scan` ends
+  with status 69 and names the file it looked for; every other command is what it was.
+- The program gets the command's words, with `--no-wait` and `--follow-stdin` as the command was given
+  them, and the tool's standard input, output and error. Every line of a scan is the program's, and it is
+  the program that reads the standard input under `--follow-stdin`.
+- A stop that reaches the tool, SIGINT or SIGTERM, is sent on to the program: the scan says what it kept
+  and ends, and the tool ends with the program's status, as it does however the program ends. A terminal's
+  Ctrl-C reaches both by itself.
+- A tool that is killed can send nothing on: the system then stops the program, which ends as a scan that
+  is stopped ends, with its work kept.
+- A program that a signal ended, other than a stop before it had said a line, and a file of the program's
+  name that cannot be started fail the command with status 1 and a line that says which.
+
+Started by itself, `hstream-shifts-scan GAME ...` is the command: the same words, the same lines under the
+tool's name, the same statuses.
+
+On the desktop this page's figures were taken on, the tool names nine shared libraries as needed and the
+system's loader maps 18 objects to start it, in 2 ms; for the program it maps 131, in 21 ms. On the Jetson
+the board's libavcodec starts a thread when it is loaded, and a process that may start no thread ends
+there before its first line: with the scan in a program of its own, the tool starts in such a process too.
 
 ### Which files
 
@@ -145,11 +175,11 @@ archived in its database for them (`ShiftLaunch.*`).
 
 Refused by name, with status 65, before a picture is read:
 
-- a game without a telemetry database of a completed run, or with several and no `--run`;
+- a game with several telemetry databases and no `--run`;
 - a database that does not hold exactly one completed run, a run whose samples are not numbered from 1 or
   whose times do not rise, a run that was sought or reset or changed its source or its canvas;
-- no archive of the run among the kinds of `shifts.scan.routes`; files named by hand that nothing shows to be
-  of one run;
+- files named by hand that nothing shows to be of one run;
+- a `--work-dir` that is not the full path of a directory that is there, before anything is read;
 - an archive that cannot be the run's: too few or too many pictures, a picture whose time is not its
   sample's;
 - an archive whose stream may show its pictures in another order than it stores them;
@@ -161,8 +191,11 @@ Refused by name, with status 65, before a picture is read:
 - a run whose play cannot be estimated: no tracked box keeps its id for half a second, or nobody moves;
 - work of the same run that was begun under other conditions (below).
 
-With status 69: a build without a software decoder, a reader's model that cannot be had, a gate or play
-model the build does not hold, a named file that is not there. With status 78: a value of `shifts.scan` or
+With status 69, as something that is missing: what the game does not hold, which is a telemetry database
+of a completed run, the database of the run `--run` names, an archive of the run among the kinds of
+`shifts.scan.routes`, and a named file that is not there; a build without a software decoder; a reader's
+model that cannot be had; a gate or play model the build does not hold; the program `hstream-shifts-scan`
+where it does not stand beside the tool. With status 78: a value of `shifts.scan` or
 `shifts.play` that is missing from the baseline or is none, or `workflow.poll_interval_ms`, the time the
 owner check before publishing gives a game whose admission is busy; the tool has no fallback for any of
 them. With status 1, as a failure: an archive that is no MP4 or cannot be opened.
@@ -182,7 +215,9 @@ Warned of, on standard error, and scanned:
 
 A scan writes nothing into the game until it is through. Its work is one file on a local disk that stays:
 
-- `--work-dir DIR` is taken as given, with a warning where it lies on a network file system or in memory;
+- `--work-dir DIR` is taken as given, with a warning where it lies on a network file system or in memory.
+  It has to be the full path of a directory that is there, and a scan looks at that before it reads a file:
+  a mistyped directory is named at once, not after the pass over the telemetry;
 - else the first that qualifies of `$HOME/.hstream` and `/var/tmp`: a directory that is there, on a local
   disk (not NFS, SMB, FUSE, tmpfs or ramfs), with room for twice the evidence;
 - in it the per-user directory `hstream-shifts-<uid>-<host key>`, which has to be this user's alone;
@@ -213,11 +248,18 @@ look interval, the scanner's version, what the launch drew. Work is committed ev
   is until the new one is published.
 
 When the last instant is in, the scan publishes: it looks whether an operation owns the game, takes the
-shift lock, copies the work file into `_hockeymon/shifts/work/`, syncs it, renames it to its name and
-refreshes the game's inventory, where the evidence stands as saved state of the producer `shifts`. Then it
-removes the work. Where an operation owns the game, or another shift command holds the lock under
-`--no-wait`, the scan ends with status 75 and keeps its finished work; the next `scan` publishes it without
-reading a picture.
+shift lock, copies the work file into `_hockeymon/shifts/work/`, syncs it, renames it to its name, syncs the
+shift directory and refreshes the game's inventory, where the evidence stands as saved state of the producer
+`shifts`. Then it removes the work. Where an operation owns the game, or another shift command holds the
+lock under `--no-wait`, the scan ends with status 75 and keeps its finished work; the next `scan` publishes
+it without reading a picture.
+
+One step of that comes after the evidence has its name: the sync of the shift directory, which is what
+makes the name itself last through a power cut. Where it fails, the evidence stands in the game, whole, and
+is not taken back. The scan then says so (`... holds the whole evidence and has its name, but a step after
+that failed: ...`), refreshes the inventory all the same, prints what a scan that published prints, keeps its
+work beside it and ends with status 1. The next `scan` finds that work, publishes once more without reading
+a picture, and takes the work away.
 
 ### What a scan says
 
@@ -233,15 +275,19 @@ and, when it has published, how many instants and looks it stored and how many t
 file and its size, what this run of the command added and how long each stage took, the peak memory, and
 the numbers that were read most with the looks that read each: a look counts for the number its surer band
 read, where that read's confidence is at least `summary_confidence`, 0.65, and it is not marked. That list
-is what a roster is typed from. Warnings and refusals go to standard error.
+is what a roster is typed from. Warnings and refusals go to standard error, and so does one line before
+the pass over the telemetry, which says what the scan took: the archive, its kind and how it was paired, the
+database, the key pictures and the threads. It is said by a scan that goes on to the telemetry. A game that
+holds the scan's evidence already is answered in one line on standard output, and a launch that rules the
+scan out in one line of refusal: neither says that it scans.
 
 | Exit status | Meaning |
 | --- | --- |
 | 0 | the evidence is published; or the game holds this scan's evidence already |
-| 1 | it failed: a picture that does not decode, a file that cannot be read or written |
+| 1 | it failed: a picture that does not decode, a file that cannot be read or written, a step after the evidence had its name; or the program that scans was ended by a signal or cannot be started |
 | 64 | the command line is not one the tool takes |
 | 65 | refused by name (the list above) |
-| 69 | something is missing: a software decoder, the reader's model, a model the baseline names, a named file |
+| 69 | something is missing: the run's database or an archive of it in the game, a named file, a software decoder, the reader's model, a model the baseline names, the program `hstream-shifts-scan` |
 | 75 | try again later: an operation owns the game, another shift command holds its lock under `--no-wait`, another scan of the run is at work |
 | 78 | a value of the baseline is missing or is none |
 | 130 | it was stopped |
@@ -281,6 +327,12 @@ and its 4K Program copy, HEVC, 13.5 GB with 7,718 key pictures.
 | in all | 17 minutes of wall time, 7,321 s of CPU |
 | peak memory | 859 MB |
 | the evidence | 83 MB |
+
+Publishing is a copy of the evidence into the game, with one sync of the copy: 0.1 s onto the local disk
+above. Onto a network share, the desktop's home on a file server, over NFS, the same 83 MB were published in
+0.6 to 0.7 s, five times in a row, and in 1.5 s the first time, into a game directory that had no private
+state yet; the copy and its sync alone, by hand, took 0.6 s there. A scan says no line of progress for that
+step.
 
 Reading is the cost: ten milliseconds a band on those seven threads beside other work, where the reader
 alone on eight threads kept to one cache's cores reads a band in seven. Without the gate the same game has
@@ -368,7 +420,14 @@ Made-up data alone: no recording, no model's file.
   stands in for the reader's model: one standing player's sweater shows three stripes that the graph reads
   as 17. Each exit status, the evidence table by table, a scan stopped in its middle and gone on with, an
   owner, another scan at work, a reader's model that cannot be had; which of a run's archives is scanned
-  where it has two, and what makes a game's evidence another scan's. On a host whose ffmpeg encodes no H.264
+  where it has two, and what makes a game's evidence another scan's. Every scan is started through the tool.
+  The test reads the built tool's file for the libraries it names as needed and asks the loader for the ones
+  those bring: none is the decoder's or ONNX Runtime's, and the program's own list names both. It starts the
+  program by itself; copies the tool to a directory without the program, where `scan` ends with 69 by the
+  program's name though the program stands on `PATH`; sends a stop to the tool's process alone, which the
+  program answers; kills the tool, after which the program ends as a stopped scan; and fails the sync of
+  the shift directory after the evidence has its name, with the shim the cuts' cases use. On a host whose
+  ffmpeg encodes no H.264
   and on a build without a software decoder the scans that read pictures say SKIPPED, and so does the scan
   without `--work-dir` where the test's own directory is on no local disk, and the scan whose work directory
   lies in memory where `/dev/shm` is no memory file system that takes a file.

@@ -20,6 +20,7 @@
 #include <thread>
 #include <utility>
 
+#include "absl/strings/cord.h"
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/recording/PublishedArchives.h"
 #include "hstream/src/libs/recording/PublishedRecordings.h"
@@ -885,43 +886,6 @@ absl::Status RunScan(
   return writer.Commit();
 }
 
-std::vector<ReadNumber> NumbersRead(const Evidence& evidence, double minimum_confidence) {
-  // Each look's surer read: the larger confidence; of two as sure, the one that comes first.
-  std::map<std::string, int64_t> counted;
-  size_t at = 0;
-  while (at < evidence.reads.size()) {
-    const EvidenceRead& first = evidence.reads[at];
-    const EvidenceRead* surest = nullptr;
-    for (; at < evidence.reads.size() && evidence.reads[at].k == first.k && evidence.reads[at].ordinal == first.ordinal;
-         ++at) {
-      const EvidenceRead& read = evidence.reads[at];
-      if (read.overlay || read.text.empty())
-        continue;
-      if (surest == nullptr || read.confidence > surest->confidence)
-        surest = &read;
-    }
-    if (surest != nullptr && surest->confidence >= minimum_confidence)
-      ++counted[surest->text];
-  }
-  std::vector<ReadNumber> numbers;
-  for (const auto& [text, looks] : counted)
-    numbers.push_back({text, looks});
-  std::stable_sort(
-      numbers.begin(), numbers.end(), [](const ReadNumber& a, const ReadNumber& b) { return a.looks > b.looks; });
-  return numbers;
-}
-
-std::string NumbersSummary(const std::vector<ReadNumber>& numbers, size_t most) {
-  std::string said = "numbers read, with the looks that read each (" + std::to_string(numbers.size()) +
-      (numbers.size() == 1 ? " number" : " numbers");
-  if (numbers.size() > most)
-    said += ", the " + std::to_string(most) + " read most";
-  said += "):";
-  for (size_t i = 0; i < numbers.size() && i < most; ++i)
-    said += " " + numbers[i].text + ":" + std::to_string(numbers[i].looks);
-  return said;
-}
-
 absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& request, const ScanSettings& settings) {
   GameScanSources found;
   const fs::path& game = request.game;
@@ -980,7 +944,7 @@ absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& reque
     for (const auto& recording : recordings)
       databases.insert(recording.database_path);
     if (databases.empty())
-      return absl::FailedPreconditionError(
+      return absl::NotFoundError(
           request.run ? game.string() + " has no telemetry database of run " + std::to_string(*request.run)
                       : game.string() + " has no telemetry database of a completed run of the game " + request.game_id +
                   " (--game-id names the game where the directory's name is not its id)");
@@ -1006,7 +970,7 @@ absl::StatusOr<GameScanSources> FindGameScanSources(const GameScanRequest& reque
         if (archive.kind == route && archive.label == run->label && archive.generation == run->run)
           found.archives.push_back({game / archive.name, archive.kind, "name"});
     if (found.archives.empty())
-      return absl::FailedPreconditionError(
+      return absl::NotFoundError(
           game.string() + " holds no archive of run " + std::to_string(run->run) +
           (run->label.empty() ? std::string() : " with the label " + run->label) + " that a scan reads (" +
           Join(settings.routes, ", ") + "): --database FILE --archive FILE names a pair that is not named alike");
@@ -1041,6 +1005,7 @@ absl::Status PublishGameEvidence(
     const Waiting& waiting) {
   if (const absl::Status free = CheckGameIsFree(game, patience, waiting.cancelled); !free.ok())
     return free;
+  absl::Status published;
   {
     auto lock = ShiftLock::Take(game, waiting);
     if (!lock.ok())
@@ -1050,17 +1015,23 @@ absl::Status PublishGameEvidence(
     const fs::path directory = ShiftDirectory(game), work = directory / "work";
     if (::mkdir(work.c_str(), 0700) != 0 && errno != EEXIST)
       return absl::UnknownError("cannot make " + work.string() + ": " + std::strerror(errno));
-    if (const absl::Status published =
-            PublishEvidence(work_file, work / (evidence_name + ".tmp"), directory / evidence_name);
-        !published.ok())
+    published = PublishEvidence(work_file, work / (evidence_name + ".tmp"), directory / evidence_name);
+    // Evidence that has its name is published, whatever failed after that: the inventory is to list it.
+    if (!published.ok() && !PublishedUnflushed(published))
       return published;
   }
   // Once, when the command has written, and outside the lock: a refresh rescans all of the game's state.
-  if (const absl::Status refreshed = game_storage::RefreshManifest(game, "shifts"); !refreshed.ok())
-    return absl::UnknownError(
-        evidence_name +
-        " is published, but the game's inventory could not be refreshed: " + std::string(refreshed.message()));
-  return absl::OkStatus();
+  if (const absl::Status refreshed = game_storage::RefreshManifest(game, "shifts"); !refreshed.ok()) {
+    const std::string unlisted = "the game's inventory could not be refreshed: " + std::string(refreshed.message());
+    if (published.ok())
+      return absl::UnknownError(evidence_name + " is published, but " + unlisted);
+    // Both failed after the file had its name: the answer stays that of a published file, and says both.
+    absl::Status both(published.code(), std::string(published.message()) + ". And " + unlisted);
+    published.ForEachPayload(
+        [&](absl::string_view name, const absl::Cord& payload) { both.SetPayload(name, payload); });
+    return both;
+  }
+  return published;
 }
 
 } // namespace hm::shifts

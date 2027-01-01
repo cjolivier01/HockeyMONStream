@@ -15,7 +15,9 @@ document describes what exists of that, as nine commands of one tool:
 - `hstream-shifts correct` says of a shift that it is the player's, that it is
   not, or whose it is, one command a word, and takes a word back.
 - `hstream-shifts scan` reads the sweater numbers of a finished run into the
-  run's evidence file, which is what shifts are found from.
+  run's evidence file, which is what shifts are found from. The tool starts a
+  program of its own for it, `hstream-shifts-scan`, which stands beside the
+  tool.
 - `hstream-shifts solve` finds each player's shifts from that evidence and the
   game's roster, and writes them as the run's list.
 - `hstream-shifts detect` is the two in one: it scans a run and solves it.
@@ -2061,8 +2063,16 @@ make hstream-shifts
 bazel-bin/src/apps/hstream-shifts/hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt
 ```
 
+The tool is two programs. `hstream-shifts` is every command, and links no
+media library and no model runtime. `hstream-shifts-scan` is the scan, which
+needs both; `hstream-shifts scan` starts it from beside the tool's own file
+and ends with its status (`docs/shift-detection.md`, "A program of its own").
+`make hstream-shifts` builds the two into one directory, and whoever copies
+the tool elsewhere copies both: without the second, `scan` ends with status
+69 and names the file that is missing, and the other commands work.
+
 It is not in the packages yet. On an AMD host, for which no package is made,
-`make perf-rocm` builds it with the rest. `import`, `video`, `correct`, `scan`,
+`make perf-rocm` builds both with the rest. `import`, `video`, `correct`, `scan`,
 `solve`, `detect`, a `roster` that changes something or suggests, and `list`,
 but for its chapters, read the
 bundled `configs/baseline.yaml`, which a build in a checkout finds by itself.
