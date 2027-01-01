@@ -15,14 +15,27 @@ JOB_STAND_IN is a JSON document:
     pairs        how many pairs the recording holds
     application  true: the one application's role; false: the AMD launcher's
     pace         seconds between two pairs
-    fault        the one thing it does wrong, or nothing (the names are the branches below)
+    fault        the one thing it does wrong, or nothing (the names are the branches below); for the finalizer
+                 also `log_ends_late`, which is nothing wrong: see the finalizer, below
 
 The program. The launcher has no word for the job's flag: it says so and ends with status 1 before it opens a
 game; and its parser takes no archive on the panorama's line, which it says the same way. The one application
-refuses, at its start-up, a job with no manifest, a job under a browser's watch and a job whose game it would
-calibrate first, as under a prompt's variable: one line, status 78, and nothing of the game touched. Every other line it
-plays, with the flag as without; the panorama's line it plays as the stitched-only job alone: the job's flag,
-the stitched archive and no other sink, with no detector and no recording.
+refuses, at its start-up, a job with no manifest, a job under a browser's watch and a job that would be asked
+a calibration's prompt in its managed run: one line, status 78, and nothing of the game touched. Every other
+line it plays, with the flag as without; the panorama's line it plays as the stitched-only job alone: the
+job's flag, the stitched archive and no other sink, with no detector and no recording.
+
+A game that is short of its rink mask alone (the saved calibration pending from the mask's stage, the mask's
+file gone) has its mask made first, on Program's line, by both programs: the mask's stage is said, started and
+complete, the mask's file and the frame it was made from are written, and the calibration is complete under
+the owner it had; nothing of it is in an archive.
+
+A launch at a rotation (`--stitch-rotate-degrees`) that is not the one the game's saved output is of turns that
+output, by both programs: the saved rink mask, the stitched still and the scoreboard's corners go, and the
+settings name the turned output. Program's line then makes the turned output's mask first, as above; the
+panorama's line makes none and leaves the game without the three. An archive says the rotation its pictures
+are of. A line that hides the board (`pipeline.hmplaycropper.show-scoreboard=0`) draws and reads none and
+asks for no corners.
 
 A run claims the game while it plays and leaves what a playback writes. It begins at the line's start, or at the
 game's saved one (`playback.start_seconds`), with the first pair at or after it, and plays the line's limit or
@@ -36,7 +49,13 @@ the line names, and its last line says what the archive's frames carry: the play
 picture places; that the stitched archive of Program's line, which is taken before tracking, waits for tracks;
 and that the stitched-only job's, whose frames the application gives a snapshot of no player, has no tracks. An
 archive of Program's picture has the game's scoreboard drawn on it where the game saves corners that are not all
-nought. Where the line also names a reading layout the board is read, three readings a second, each printed
+nought. A game whose corners nobody has chosen (the key null) is answered at the run's first picture, on
+Program's line, by the run's environment, as the shared cropper answers it for both programs: a detached run
+(HSTREAM_PROGRAM_BATCH=1) asks nobody and saves nothing; with prompts disabled (HM_NO_SCOREBOARD=1) the four
+zeros are saved into the game; with neither the selector's page opens, announced on the run's standard error
+with its address, and the run waits for its operator: the corners the page's Save posts are saved into the
+game, and the board is drawn at them from the first pair on. Where the line also names a reading layout the
+board is read, three readings a second, each printed
 where the line asks for it; the application keeps their timeline, a first line that names the game and then the
 readings, and registers it as the run's `scoreboard`, and the launcher keeps none and says so. The run records
 where the line does not switch the recording off: a text that says the game, that it is complete, how it ended
@@ -48,16 +67,25 @@ launcher cancels, with status 143, nothing under an archive's name and the game 
 dies by the signal, and its claim and what it wrote of its archives stay.
 
 The finalizer admits a run in the game (a receipt that binds it, under the publication's lock), runs the program
-under the run's manifest in a process group of its own with what it prints kept in the working directory
+under the run's manifest in a process group of its own, which is terminated when the finalizer ends, with what
+it prints kept in the working directory
 (`pipeline.log`), hands an interrupt or a termination on to that group and then counts the run failed whatever
 the program returned, and publishes what an encoded run registered: each output under the game's name, its
 kind's, the run's label and the game's next number, a video with a sidecar, a recording and a scoreboard's
 timeline with none; then the working directory goes and the receipt says the run is complete.
+
+The working directory goes with the log in it, as hstream-finalize's does, so whoever reads the log by its name
+has what it read before that. With `log_ends_late` the finalizer writes the log itself and gives it what its
+program printed from its last pair's record on only when the working directory is gone, through the descriptor
+it kept: a reader that kept the log has its end, and a reader by the log's name never sees it. That is the
+order a run's end can take under any finalizer, made certain.
 """
 
+import ctypes
 from decimal import Decimal
 from fractions import Fraction
 import hashlib
+import http.server
 import json
 import math
 import os
@@ -67,6 +95,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -77,8 +106,8 @@ REFUSED = dict(
     watch="watching a batch run in a browser (--encode-job under HSTREAM_BATCH_PREVIEW_DIR): export the job "
           "without --watch-program",
     prompts="an encode job of a game that would be calibrated first: {} (the saved rink mask is not marked reviewed "
-            "and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review (rink.mask_frame.manually_reviewed)): a job plays "
-            "a saved calibration")
+            "and HSTREAM_RINK_MASK_PAINT_FLOW asks for its review (rink.mask_frame.manually_reviewed)): a job has "
+            "no operator to answer a calibration's prompt (HSTREAM_RINK_MASK_PAINT_FLOW)")
 # The archives a line may name: the sink, the name of its file, the kind its sidecar states, its sink's
 # number, its size, and what each program opens it at where nothing names a bitrate, in kbit/s.
 ARCHIVES = {
@@ -105,9 +134,28 @@ def normalized(label):
     return "_".join(part for part in re.split(r"[ _-]+", label) if part)
 
 
+def under_its_finalizer(ends_with_it):
+    """What the finalizer gives the program it starts (Publication.cpp), as Popen's `preexec_fn`: a process
+    group of its own, and the kernel's termination when the finalizer ends. A test that is killed has its
+    run's group ended (AmdProgramLifecycleTest.py, launched_apart), which is the script's and the
+    finalizer's and not the program's: with this a finalizer that is killed leaves no program playing. The
+    stand-in has one thread, which waits for the program."""
+    finalizer = os.getpid()
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+
+    def before_the_program():
+        os.setpgid(0, 0)
+        if ends_with_it:
+            prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+            if os.getppid() != finalizer:
+                os._exit(125)
+
+    return before_the_program
+
+
 def finalize(words):
     """The finalizer: a run admitted in the game, the program under its manifest, and the publication of what
-    an encoded run registered."""
+    an encoded run registered. The program ends when its finalizer does."""
     fault = json.loads(os.environ["JOB_STAND_IN"]).get("fault")
     separator = words.index("--")
     command, own = words[separator + 1:], words[:separator]
@@ -131,12 +179,15 @@ def finalize(words):
                              game_dir=str(game), game_id=game.name, work=str(work)))
     print("Encoding job; log: " + str(work / "pipeline.log"), flush=True)
     interrupted = []
+    # `log_ends_late`: the program's lines pass through the finalizer, and what it printed from its last
+    # pair's record on is kept back until the working directory is gone.
+    late, kept_back, end = fault == "log_ends_late", [], None
     with open(work / "pipeline.log", "w") as log:
         process = subprocess.Popen(
-            command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE if late else log, stderr=subprocess.STDOUT,
             env=dict(os.environ, HSTREAM_JOB_MANIFEST=str(manifest), HSTREAM_ARCHIVE_RUN_ID=run_id,
                      HSTREAM_RUNTIME_CACHE_DIR=str(work / "runtime")),
-            preexec_fn=lambda: os.setpgid(0, 0))
+            preexec_fn=under_its_finalizer(fault != "program_outlives_finalizer"))
 
         def hand_on(number, _frame):
             interrupted.append(number)
@@ -148,7 +199,26 @@ def finalize(words):
 
         signal.signal(signal.SIGINT, hand_on)
         signal.signal(signal.SIGTERM, hand_on)
+        if late:
+            end = os.fdopen(os.dup(log.fileno()), "w")
+            for line in process.stdout:
+                line = line.decode(errors="replace")
+                if line.startswith("HSTREAM_AMD_FRAME "):
+                    log.write("".join(kept_back))
+                    log.flush()
+                    kept_back = []
+                kept_back.append(line)
         code = process.wait()
+    try:
+        return published(fault, game, work, manifest, receipt_path, code, interrupted)
+    finally:
+        if late:
+            end.write("".join(kept_back))
+            end.close()
+
+
+def published(fault, game, work, manifest, receipt_path, code, interrupted):
+    """The finalizer behind its program's end: the run's record, and the publication of an encoded run."""
     code = code if code >= 0 else 128 - code
     run = read(manifest)
     outcome = 128 + interrupted[0] if interrupted and fault != "takes_the_programs_status" else code
@@ -215,11 +285,108 @@ def saved_corners(config):
     return json.loads(found.group(1)) if found else None
 
 
+def save_corners(config, corners):
+    """Saves the scoreboard's corners into the game, on the key's one line."""
+    text, written = re.subn(r"^(\s*perspective_polygon:).*$", lambda found: found.group(1) + " " + json.dumps(corners),
+                            config.read_text(), flags=re.M)
+    assert written == 1, "the game's settings hold the corners' key once"
+    config.write_text(text)
+
+
+def calibration_state(config):
+    """What the game's settings save of its calibration (`hstream_ui.stitching_calibration`), each value as
+    the text of its one line."""
+    lines = config.read_text().split("\n")
+    begins = next((index for index, line in enumerate(lines) if line.rstrip() == "  stitching_calibration:"), None)
+    state = {}
+    if begins is not None:
+        for line in lines[begins + 1:]:
+            if line.strip() and len(line) - len(line.lstrip()) <= 2:
+                break
+            found = re.match(r"^    ([A-Za-z_]+):\s*(\S.*)$", line)
+            if found:
+                state[found.group(1)] = found.group(2).strip()
+    return state
+
+
+def save_calibration_state(config, values):
+    """Writes values of the saved calibration's state, each on its key's one line under
+    `hstream_ui.stitching_calibration`; a key the state has not yet is written as its first."""
+    lines = config.read_text().split("\n")
+    begins = next(index for index, line in enumerate(lines) if line.rstrip() == "  stitching_calibration:")
+    ends = begins + 1
+    while ends < len(lines) and not (lines[ends].strip() and len(lines[ends]) - len(lines[ends].lstrip()) <= 2):
+        ends += 1
+    for key, value in values.items():
+        at = next((index for index in range(begins + 1, ends) if re.match(r"^    %s:" % re.escape(key), lines[index])),
+                  None)
+        if at is None:
+            lines.insert(begins + 1, "    %s: %s" % (key, value))
+            ends += 1
+        else:
+            lines[at] = "    %s: %s" % (key, value)
+    config.write_text("\n".join(lines))
+
+
+class Page:
+    """The selector's page: an address with a token, a draft, and the operator's Save."""
+
+    def __init__(self, draft):
+        self.token, self.saved, self.answered = os.urandom(32).hex(), None, threading.Event()
+        page = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *arguments):
+                pass
+
+            def reply(self, status, body=b"{}"):
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def asked(self):
+                path, _, query = self.path.partition("?")
+                return path if query == "token=" + page.token else None
+
+            def do_GET(self):
+                path = self.asked()
+                if path == "/initial":
+                    self.reply(200, json.dumps(dict(message="Select the four corners.", points=draft)).encode())
+                else:
+                    self.reply(404 if path else 403)
+
+            def do_POST(self):
+                path = self.asked()
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if not path or self.headers.get("Origin") != page.origin:
+                    self.reply(403)
+                elif path == "/save":
+                    page.saved = json.loads(body)["points"]
+                    self.reply(200)
+                    page.answered.set()
+                else:
+                    self.reply(404)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.origin = "http://127.0.0.1:%d" % self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, kwargs=dict(poll_interval=0.01), daemon=True).start()
+
+    def announce(self):
+        sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n  %s/?token=%s\n" % (
+            self.origin, self.token))
+        sys.stderr.flush()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
 def program(words):
     told = json.loads(os.environ["JOB_STAND_IN"])
     fault, application = told.get("fault"), told["application"]
     game, start, limit, sinks, options, label = None, None, None, None, {}, ""
-    job, stage = False, False
+    job, stage, rotation = False, False, Decimal(0)
     while words:
         word = words.pop(0)
         if word == "-g":
@@ -230,6 +397,8 @@ def program(words):
             limit = Fraction(word.split("=", 1)[1])
         elif word.startswith("--enable-sinks="):
             sinks = word.split("=", 1)[1]
+        elif word.startswith("--stitch-rotate-degrees="):
+            rotation = Decimal(word.split("=", 1)[1])
         elif word.startswith("--output-label="):
             label = word.split("=", 1)[1]
         elif word == "--encode-job":
@@ -292,6 +461,9 @@ def program(words):
         elif os.environ.get("HSTREAM_RINK_MASK_PAINT_FLOW") == "1" and "manually_reviewed: true" not in (
                 state / "config.yaml").read_text():
             what = REFUSED["prompts"].format(game)
+        elif fault == "refuses_the_mask_job" and calibration_state(state / "config.yaml").get(
+                "rink_mask_status") == "pending":
+            what = "an encode job of a game that would be calibrated first: %s (no saved rink mask)" % game
         if what:
             return refused(REFUSED_AT_THE_START % ("starting a launch" if fault == "refusal_other_words" else what), 78)
     if not manifest or (stage and not stitched_job and fault != "launcher_plays_the_panorama"):
@@ -336,6 +508,71 @@ def program(words):
         (state / "seam_file.png").write_text("another seam\n")
     if fault == "stranger":
         (state / "left-behind.txt").write_text("x\n")
+
+    # A launch at another rotation than the game's saved output turns it, by both programs: the saved rink mask,
+    # the stitched still and the scoreboard's corners go, and the settings name the turned output. Program's
+    # line then makes the turned output's mask, below; the panorama's line makes none.
+    saved_text = (state / "config.yaml").read_text()
+    named = re.search(r"^  stitched_output_generation: (.*)$", saved_text, re.M)
+    output = "unturned" if rotation == 0 else "turned by %s%s" % (
+        rotation, ", in its own words" if fault == "names_another_output" else "")
+    turns = named is not None and named.group(1) != output and fault != "does_not_turn"
+    if turns:
+        for gone in ("rink_mask_0.png", "s.png"):
+            if (state / gone).exists() and not (fault == "turn_keeps_the_mask" and gone == "rink_mask_0.png"):
+                (state / gone).unlink()
+        if fault != "turn_keeps_the_name":
+            saved_text = saved_text.replace(named.group(0), "  stitched_output_generation: " + output)
+        if fault != "turn_keeps_the_corners":
+            saved_text = re.sub(r"^(\s*perspective_polygon:).*$", r"\1 ~", saved_text, flags=re.M)
+        (state / "config.yaml").write_text(saved_text)
+        if stage and fault == "panorama_turn_says_a_stage":
+            print("HSTREAM_CALIBRATION stage=rink-mask status=started message=On the panorama's line", flush=True)
+
+    # A game short of its rink mask alone, on Program's line: the saved calibration is pending from the mask's
+    # stage and the mask's file is gone. Both programs make the mask before the graph that plays, in passes of
+    # their own that discard: the mask's stage, started and complete, the mask's file, the frame it was made
+    # from, and the calibration complete under the owner it had. The application then says that its playback
+    # has restarted; the launcher that it starts, and that it has.
+    saved = calibration_state(state / "config.yaml")
+    mask = state / "rink_mask_0.png"
+    owed = saved.get("rink_mask_status") == "pending" or turns
+    if not stage and owed and not mask.exists() and fault != "makes_no_mask":
+        record = "HSTREAM_CALIBRATION stage=%s status=%s message=%s"
+        if fault == "solves_too":
+            print(record % ("features", "started", "Finding features"), flush=True)
+            print(record % ("features", "complete", "Features are ready"), flush=True)
+        print(record % ("rink-mask", "started", "Preparing mask at recording time 1.000 seconds (-00:00:01)"), flush=True)
+        print(record % ("rink-mask", "started", "Looking for the ice surface in the stitched panorama"), flush=True)
+        if fault != "mask_not_written":
+            mask.write_text("the rink mask of %s%s\n" % (game, ", its own" if fault == "own_mask" else ""))
+        # A launch that makes the mask writes its second file and the stitched still again.
+        (state / "rink_mask_1.png").write_text("the rink mask of %s, its second file\n" % game)
+        (state / "s.png").write_text("the stitched still of %s\n" % game)
+        if fault == "mask_replaces_the_seam":
+            (state / "seam_file.png").write_text("another seam\n")
+        kept = state / "rink-mask-input" / hashlib.sha256(b"the mask's frame").hexdigest()
+        kept.mkdir(parents=True, exist_ok=True)
+        (kept / "manifest.yaml").write_text("the frame the mask was made from\n")
+        (kept / "input.tiff").write_text("a frame\n")
+        if fault == "replaces_the_maps":
+            (state / "mapping_0000_x.tif").write_text("another map\n")
+        marks = dict(status="complete", rink_mask_status="complete", artifacts_invalidated="false")
+        if fault == "leaves_the_mask_pending":
+            marks = {}
+        if fault == "another_owner":
+            marks["invalidation_id"] = "another-owner"
+        if saved.get("rink_mask_status") == "pending":
+            save_calibration_state(state / "config.yaml", marks)
+        print(record % ("rink-mask", "complete", "Ice surface calibration is ready"), flush=True)
+        if fault == "mask_twice":
+            print(record % ("rink-mask", "complete", "Ice surface calibration is ready"), flush=True)
+        if fault == "mask_started_again":
+            print(record % ("rink-mask", "started", "Once more"), flush=True)
+        print(record % ("calibration", "complete", "Stitching and ice mask preparation are complete"), flush=True)
+        if not application:
+            print(record % ("playback-restart", "started", "Starting playback"), flush=True)
+        print(record % ("playback-restart", "complete", "Playback restarted after ice mask preparation"), flush=True)
 
     # The detector: one entry of the cache the user configuration names, compiled by the run that misses it.
     # The panorama's line has no detector.
@@ -382,16 +619,55 @@ def program(words):
 
     # The game's scoreboard, on Program's line: drawn at the corners the game saves, where they are not all
     # nought, on an archive of Program's picture; and read there where the line names a layout.
-    corners = None if stage else saved_corners(state / "config.yaml")
+    config = state / "config.yaml"
+    corners = None if stage else saved_corners(config)
+    hidden = options.get("pipeline.hmplaycropper.show-scoreboard") == "0"
+    if hidden:
+        corners = None
+    if not stage and not hidden and corners is None and re.search(r"^\s*perspective_polygon:\s*~\s*$", config.read_text(), re.M):
+        # Corners nobody has chosen: the first picture is answered by the run's environment.
+        detached = os.environ.get("HSTREAM_PROGRAM_BATCH") == "1"
+        unasked = os.environ.get("HM_NO_SCOREBOARD") == "1"
+        asks = not detached and not unasked and fault != "plays_without_asking"
+        if (detached and fault == "asks_when_detached") or (unasked and fault == "asks_when_unasked"):
+            # A page that nobody was to be asked with: announced, and not waited for.
+            Page([]).announce()
+        # The cropper asks a detached run first: with both variables nobody is asked and nothing is saved.
+        if (unasked and not detached and fault != "saves_nothing_unasked") or (
+                detached and fault == "saves_when_detached"):
+            save_corners(config, [[0, 0]] * 4)
+            # The cropper reads back what the selection saved, and says so.
+            if fault != "silent_reload":
+                print("Scoreboard overlay disabled by config reload", flush=True)
+        if asks:
+            page = Page([[1, 1], [2, 1], [2, 2], [1, 2]] if fault == "page_draft_not_empty" else [])
+            page.announce()
+            # A page nobody answers: no row of the twin reaches this, because the cases' operator answers
+            # every page it is shown. The stand-in then ends as the selector's expiry ends a run.
+            if not page.answered.wait(told.get("page_wait", 20)):
+                print("hstream-cli: DEADLINE_EXCEEDED: Scoreboard selector capability expired", file=sys.stderr)
+                claim.unlink()
+                return 1
+            page.close()
+            corners = page.saved
+            if fault == "page_saves_other_corners":
+                corners = [[point[0] + 1, point[1]] for point in corners]
+            save_corners(config, corners)
+            if fault != "silent_reload":
+                print("Loaded scoreboard perspective polygon from config reload", flush=True)
+            if fault == "asks_twice":
+                Page([]).announce()
     board = bool(corners) and any(any(point) for point in corners)
     reads = board and "rink.scoreboard.readings.layout" in options
 
     def archive_text(kind, pictures, partial):
         _, bitrate = opened[kind]
-        return dict(kind=kind, frames=pictures - (1 if fault == "archive_short" and not partial else 0),
+        return dict(kind=kind, frames=pictures - (1 if fault == "archive_short" and not partial else 0) + (
+                        1 if fault == "pass_in_the_archive" and not partial else 0),
                     first_ns=times[0] + (1 if fault == "other_pictures" else 0), last_ns=times[pictures - 1],
                     bitrate=bitrate, sound=True, partial=partial, rink_map=panel(kind),
-                    board=board and kind != "stitched" and fault != "draws_no_board")
+                    board=board and kind != "stitched" and fault != "draws_no_board",
+                    rotation=str(Decimal(0) if fault in ("does_not_turn", "archive_unturned") else rotation))
 
     def register(kind, path):
         run = read(manifest)

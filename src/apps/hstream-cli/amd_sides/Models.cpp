@@ -9,8 +9,9 @@
 // has it: a pipeline that is built again is given the same element (PreparedDetector.h).
 // The low-memory profile keeps the detector in force: on AMD a detector's precision is its inference
 // file's own. The detection benchmark's two questions are answered (unit 31c, DetectionBenchmark.h of
-// this directory). No frame is sampled yet.
-// docs/gpu-backend-one-application-plan.md, units 22 to 25, 25b and 31c.
+// this directory). No frame is sampled yet. The release of what was prepared also lets go of a reader that
+// a source left and no source took (unit 29d, LentReader.h).
+// docs/gpu-backend-one-application-plan.md, units 22 to 25, 25b, 29d and 31c.
 #include "src/apps/hstream-cli/ModelPreparation.h"
 
 #include <utility>
@@ -18,6 +19,7 @@
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
 #include "src/apps/hstream-cli/amd_sides/DetectionBenchmark.h"
+#include "src/apps/hstream-cli/amd_sides/LentReader.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PanoramaCopy.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
@@ -255,6 +257,11 @@ void ReleasePreparedModels() {
   // the pass's end the one whose pipeline is gone. Its last reference frees the model. One that stands in
   // a bin stays kept for a pipeline that is made again (PreparedDetector.h).
   amd::ReleaseDetector();
+  // A reader that a source left and no source took (LentReader.h, unit 29d). At the application's first
+  // call the pipeline's sources are made and have taken what was lent, so nothing stands there. At a
+  // pass's end the pipeline that went has lent its reader, and no source of this pass follows: the reader
+  // ends here, so that none is held past a launch's end and none crosses from one pass to the next.
+  amd::EndLentReader();
 }
 
 absl::StatusOr<std::string> SelectedBenchmarkDetector(

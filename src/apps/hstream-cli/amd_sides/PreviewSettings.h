@@ -62,7 +62,7 @@
 //
 // What the run's first pair gives is not here: the cameras' colorimetry, which each output's surface is
 // tagged with, and the sound.
-// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
+// docs/gpu-backend-one-application-plan.md, units 28, 29b and 31h.
 namespace hm::application::amd {
 
 // The picture a channel shows. kMonitor (unit 29b) is the panorama as the render sink's own picture, on a
@@ -171,8 +171,13 @@ struct PreviewOutputSettings {
 // drawn into `window` (0: a window of the output's own, or none at all where the launch draws into none)
 // through `gl_context` (the display of a launch that draws into no window, or null).
 //
-// Invalid arguments: a picture or a rate that is none, and a picture the desktop's bounds do not hold
-// (hm::preview::NativePreviewSize's words).
+// `sized` is the size a launch asked the output's own window to have (unit 31h: the panorama's window,
+// scaled, as the configurator wrote it for the render sink): the preview is of that size, whatever the
+// desktop's bounds, as the AMD launcher's scaled window is. Without one the preview is the picture in its
+// own shape, as large as the desktop's bounds allow.
+//
+// Invalid arguments: a picture or a rate that is none, a picture the desktop's bounds do not hold
+// (hm::preview::NativePreviewSize's words), and a size that is none.
 absl::StatusOr<PreviewOutputSettings> ResolvePreviewOutput(
     const PreviewLaunch& launch,
     const PreviewChannelName& channel,
@@ -181,7 +186,8 @@ absl::StatusOr<PreviewOutputSettings> ResolvePreviewOutput(
     int rate_n,
     int rate_d,
     uintptr_t window,
-    GstContext* gl_context);
+    GstContext* gl_context,
+    const std::optional<std::pair<int, int>>& sized = std::nullopt);
 
 // The window a channel's preview is given. With the desktop's channels (`channels`, by their names): the
 // desktop's window for that channel, and nothing for a channel the desktop named no window for. Without

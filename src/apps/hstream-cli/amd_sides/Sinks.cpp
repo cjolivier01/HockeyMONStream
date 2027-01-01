@@ -49,7 +49,7 @@
 //
 // The run's last record has one line before it where the run's stitcher dropped pairs under a turn (unit
 // 30c): `HSTREAM_AMD_ROTATION status=dropped pairs=N`, as the AMD launcher says it.
-// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b, 30b, 30c, 31b and 31f.
+// docs/gpu-backend-one-application-plan.md, units 22, 24, 25, 26, 28, 29, 29b, 30b, 30c, 31b, 31f and 31h.
 #include "hstream/src/apps/apps-common/deepstream_sinks.h"
 
 #include <atomic>
@@ -85,6 +85,9 @@ using hm::application::amd::SayUnsupported;
 
 namespace {
 std::atomic<bool> realtime_render_playback{false};
+// What the application said of the render sink's video (set_local_render_video): kept for the one thing an
+// AMD side reads of it, whether the video is the panorama's own window (unit 31h).
+std::atomic<LocalRenderVideo> local_render_video{LocalRenderVideo::kConfigured};
 
 // The sinks of an instance with archives: what the launch gives them is read from the context the bin
 // belongs to, that context's resolved document and the launch's device. `open` is whether the graph's
@@ -139,6 +142,9 @@ absl::Status MakeArchiveSinksOfTheLaunch(
   // Which channel a render sink of this instance is: Program's, or on a stage whose stream is the panorama
   // the stitched monitor's (unit 29b).
   launch->render_sinks = RenderSinksChannel(context->config);
+  // The panorama's own window (unit 31h): the application says so where its line is the panorama's and
+  // names no window of a desktop's. The stitched monitor then has the size the render sink's section names.
+  launch->panoramas_window = local_render_video.load() == LocalRenderVideo::kCalibrationWindow;
   const auto node = hm::gpu::VaOutputPool::RenderNodeForDevice(launch->device.device);
   if (!node.ok())
     return node.status();
@@ -161,7 +167,9 @@ absl::Status MakeArchiveSinksOfTheLaunch(
 }
 } // namespace
 
-void set_local_render_video(LocalRenderVideo) {}
+void set_local_render_video(LocalRenderVideo mode) {
+  local_render_video = mode;
+}
 
 void set_render_playback_realtime(gboolean enabled, gboolean preparing_calibration) {
   realtime_render_playback = enabled && !preparing_calibration;
