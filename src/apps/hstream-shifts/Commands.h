@@ -50,6 +50,10 @@ bool StopRequested();
 // without this, and goes on where nobody reads them.
 absl::Status PrintCommandResult(std::string_view text, const std::string& what);
 
+// Whether a signal has asked the command to stop, without a look at the standard input: for a command that
+// hands its standard input to a program it starts, and leaves it unread.
+bool StopSignalled();
+
 // Whether the command was started with --no-wait: where it would wait for another shift command's lock
 // on the game, it ends with kTryLater instead.
 bool NoWait();

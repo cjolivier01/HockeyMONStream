@@ -50,7 +50,8 @@ The scan is a program of its own, hstream-shifts-scan, which the tool starts fro
 scan here is started through the tool. Held beside that: the libraries the built tool names as needed, read
 from its file, hold neither the decoder nor the number reader's runtime; the program by itself is the
 command; the tool without the program refuses `scan` by the program's name; a stop sent to the tool alone
-reaches the program and the tool ends with the program's status; a tool that is killed takes its scan with
+reaches the program and the tool ends with the program's status, and one that reaches the tool before it
+starts the program starts none; a tool that is killed takes its scan with
 it.
 And what `scan` says and leaves where the flush of the shift directory fails after its evidence has its name.
 """
@@ -7549,6 +7550,14 @@ def scan_program(made):
     for arguments in (("--help",), (game, "-h")):
         result = made.run(*arguments, tool=program)
         assert (result.returncode, result.stdout, result.stderr) == (DONE, usage + SCAN_SUMMARY, ""), result
+    # Its synopsis is a result, as the tool's is: it fails where it cannot be written.
+    for started in ((program, "--help"), (tool, "scan", "--help")):
+        with open("/dev/full", "wb") as full:
+            result = subprocess.run([str(word) for word in started], stdout=full, stderr=subprocess.PIPE, text=True,
+                                    stdin=subprocess.DEVNULL, env=made.environment(None, None), timeout=60)
+        assert (result.returncode, result.stderr) == (
+            FAILED, "hstream-shifts scan: cannot write the usage to the standard output: "
+            f"{os.strerror(errno.ENOSPC)}\n"), (started, result)
     for arguments, text in (((), "scan takes a game directory"), ((game, "--fast"), "unknown option --fast"),
                             (("scan", game), "scan takes a game directory")):
         result = made.run(*arguments, tool=program)
@@ -7655,6 +7664,29 @@ def scan_program(made):
     result = made.run("scan", "a", tool=alone / tool.name)
     assert (result.returncode, result.stdout) == (FAILED, ""), result
     assert result.stderr == "hstream-shifts scan: hstream-shifts-scan was ended by signal 9 (Killed)\n", result.stderr
+
+    # A stop that reaches the tool after it has set its answer to one and before it starts the program is the
+    # command's all the same: no program is started after it. The tool looks whether the program is there
+    # between the two; the shim makes that look wait, and the stop is sent into the wait.
+    stands_in("echo started\nexit 7\n")
+    assert SHIM.is_file(), f"{SHIM} is not built: the test's data names it"
+    slowed = {"LD_PRELOAD": str(SHIM), "HSTREAM_SLOW_ACCESS_OF": str(alone / program.name)}
+    for number in (signal.SIGTERM, signal.SIGINT):
+        process = subprocess.Popen([str(alone / tool.name), "scan", "a"], text=True, stdin=subprocess.DEVNULL,
+                                   env={**made.environment(None, None), **slowed, "HSTREAM_SLOW_ACCESS_MS": "60000"},
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            wait_until(lambda: handles(process.pid, number) and sleeps(process.pid), "the tool to look for the program")
+            process.send_signal(number)
+            output, errors = process.communicate(timeout=30)
+        finally:
+            if process.poll() is None:
+                process.kill()
+        assert (process.returncode, output, errors) == (
+            STOPPED, "", "hstream-shifts scan: stopped; nothing was written\n"), (number, process.returncode, errors)
+    # Without a stop the look ends and the program is started.
+    result = made.run("scan", "a", tool=alone / tool.name, more={**slowed, "HSTREAM_SLOW_ACCESS_MS": "200"})
+    assert (result.returncode, result.stdout, result.stderr) == (7, "started\n", ""), result
 
 
 def scan_stops_through_the_tool(made):

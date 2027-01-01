@@ -232,6 +232,10 @@ absl::Status PrintCommandResult(std::string_view text, const std::string& what) 
   return absl::OkStatus();
 }
 
+bool StopSignalled() {
+  return stop_signal != 0;
+}
+
 bool NoWait() {
   return no_wait;
 }
