@@ -2,14 +2,15 @@
 // what the AMD launcher's resolver refuses of the play tracker's rink-framing settings, each in the resolver's
 // words and for a launch that does not frame too, a game without a map's file in the words the launcher ends
 // such a launch with, where the reading stands among the others of Program's line, and that the words are
-// the ones the launcher's source, the configurator's and the map's own load have.
+// the ones the launcher's source, the configurator's and the map's own load have; and a framed launch that
+// makes its alignment again (unit 30b).
 //
 // The game is this test's own, of files that hold nothing: no media is read and no GPU is asked. Every
 // reading is held to writing nothing below the test's tree; the map's load, which takes the game's locks, is
 // asked once at the end, for its own sentence.
 //
 //   RinkFramingLaunchTest BASELINE APPLICATION CAMERA INFERENCE AmdPipelineApp.cpp configurator.cpp
-// docs/gpu-backend-one-application-plan.md, unit 31b.
+// docs/gpu-backend-one-application-plan.md, units 31b and 30b.
 #include <string>
 #include <vector>
 
@@ -164,6 +165,38 @@ void TestTheMap(const Tree& tree) {
   fs::remove(tree.root / "elsewhere.yaml");
 }
 
+// A framed launch that the start-up sees make its alignment (unit 30b): refused by the game's name and by why
+// the alignment is made, whatever the game holds in the map's place; a launch that frames nothing, and one
+// whose framing does not resolve, are not this question's.
+void TestANewAlignment(const Tree& tree) {
+  const auto over = [](const std::vector<std::string>& options, const std::string& why) {
+    return amd::RinkFramingOverANewAlignment(Resolved(options), why);
+  };
+  const auto words = [&](const std::string& why) {
+    return "a camera framed by the rink map on a launch that makes its alignment: the reviewed rink map of " +
+        tree.game.filename().string() + " is of the alignment the launch replaces (" + why +
+        "), and rink-aware framing could not start behind the calibration";
+  };
+  const std::string forced = "--force-reconfigure";
+  Expect(over({kFramed}, forced) == words(forced), "a framed launch that is forced: " + Text(over({kFramed}, forced)));
+  Expect(
+      over({kFramed, Setting("rink-camera-adaptive-zoom", "true")}, "no saved cameras") == words("no saved cameras"),
+      "with another adjustment, and why as it is given");
+  Expect(!over({}, forced), "a launch that frames nothing: " + Text(over({}, forced)));
+  Expect(!over({Setting("rink-camera-enable", "0")}, forced), "and one that names framing off");
+  const std::vector<std::string> unresolved{Setting("rink-camera-enable", "2")};
+  Expect(
+      !over(unresolved, forced),
+      "framing that does not resolve is the other question's: " + Text(over(unresolved, forced)));
+  Expect(Framing(unresolved).has_value(), "which refuses it");
+  // The map's file is not read: the answer is the same with one in its place.
+  const fs::path map = tree.state / "rink-map.yaml";
+  std::ofstream(map) << "not a map at all\n";
+  Expect(over({kFramed}, forced) == words(forced), "the same of a game that has a map's file");
+  Expect(!over({}, forced), "and nothing for a launch that frames nothing");
+  fs::remove(map);
+}
+
 void TestTheWords(const Tree& tree, char** sources) {
   // The launcher's sentence and the configurator's are one, around the load's reason for a missing file.
   const std::string launcher = Read(sources[0]), configurator = Read(sources[1]);
@@ -200,6 +233,7 @@ int main(int argc, char** argv) {
 
   TestTheSettings(tree);
   TestTheMap(tree);
+  TestANewAlignment(tree);
   Expect(Listing(tree.root) == before, "the readings left the test's tree as it was");
   TestTheWords(tree, argv + 5);
   std::error_code ignored;

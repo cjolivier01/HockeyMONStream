@@ -1,0 +1,334 @@
+"""The scoreboard's cases on a stand-in program: no GPU and no recording.
+
+AmdScoreboardCases.py is what says, on real hardware, what a launch does with a scoreboard: for the AMD
+launcher, and for the one application in its own role. This holds the cases themselves: to a program that
+plays and answers as each of the two does (AmdScoreboardStandIn.py), which every case of a role has to
+accept, and to the same program doing one thing wrong, which the case named beside each fault has to refuse,
+for the reason named. The board's own camera's two cases read a recording's colours, which no stand-in makes:
+they are written for a device, and held here to being the launcher's.
+"""
+
+import contextlib
+from fractions import Fraction
+import io
+import json
+import os
+from pathlib import Path
+import shlex
+import sys
+import tempfile
+
+import AmdScoreboardCases as cases
+
+RATE = Fraction(60000, 1001)
+# The stand-in's recording: the first pair a little after the start, and a pair every 3 ms.
+RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pace": 0.003}
+START = "3"
+CANVAS = (1200, 400)
+# The operator's long look is a third of a second here, and a run that has stopped answering is known in two.
+PACE = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=30)
+# The patience of a play that is to run out of it: several times what a program without a fault takes of
+# the same case, so that a play is refused for its fault and not for a slow host.
+STALLED = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=8)
+
+GAME = """game:
+  videos:
+    left: [a.mp4]
+    right: [b.mp4]
+rink:
+  scoreboard:
+    perspective_polygon: ~
+  mask_frame:
+    selection: "-00:00:01"
+  stitched_output_generation: "twin-output-v1\\nrotation:0\\noutput-size:1200x400\\n"
+"""
+
+
+def pictures(path):
+    return json.loads(Path(path).read_text())["frames"]
+
+
+def shown(path, references):
+    """Which reference each picture of a stand-in's archive shows: the one that has the same board there."""
+    known = {name: pictures(reference) for name, reference in references.items()}
+    states = []
+    for index, picture in enumerate(pictures(path)):
+        same = [name for name, frames in known.items() if frames[index]["board"] == picture["board"]]
+        states.append(same[0] if same else "?")
+    return states
+
+
+def squares(marked, plain):
+    """The least difference of the board's squares and the greatest of the others, as a stand-in's archives
+    say them: a board that is on every picture of one and on none of the other, and anything drawn elsewhere."""
+    pairs = list(zip(pictures(marked), pictures(plain)))
+    inside = 255 if all(one["board"] != other["board"] for one, other in pairs) else 0
+    outside = 255 if any(one["stray"] or other["stray"] for one, other in pairs) else 0
+    return inside, outside
+
+
+def panel(path):
+    drawn = all(picture["panel"] for picture in pictures(path))
+    return (1.0, 0.05) if drawn else (0.0, 0.0)
+
+
+def frame(directory):
+    return json.loads((directory / "frame.json").read_text()), (directory / "frame.png").read_bytes()
+
+
+def whole(path, count):
+    assert len(pictures(path)) == count, ("the archive's pictures", str(path), len(pictures(path)), count)
+
+
+READS = cases.Reads(
+    lambda path: len(pictures(path)),
+    lambda path: (json.loads(Path(path).read_text())["width"], json.loads(Path(path).read_text())["height"]),
+    whole, shown, squares, lambda one, other: 0 if pictures(one) == pictures(other) else 255, panel, frame)
+
+
+def program(directory, name, application, fault=None):
+    """A launcher for the stand-in in one role, with one fault or none."""
+    told = dict(RECORDING, application=application, fault=fault)
+    path = directory / name
+    path.write_text("#!/bin/sh\nSCOREBOARD_STAND_IN={} exec {} -B {} \"$@\"\n".format(
+        shlex.quote(json.dumps(told)), shlex.quote(sys.executable),
+        shlex.quote(str(Path(__file__).with_name("AmdScoreboardStandIn.py")))))
+    path.chmod(0o755)
+    return str(path)
+
+
+def main():
+    failures = []
+
+    def expect(condition, what):
+        if not condition:
+            failures.append(what)
+            print("FAILED: " + what, flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="scoreboard-case-") as scratch:
+        scratch = Path(scratch)
+        # A saved game as far as the cases read it: settings with the scoreboard's corners and the stitched
+        # output's name, the canvas, a snapshot of that size, an inventory, the two journals, artifacts.
+        game = scratch / "games" / "twin"
+        state = game / "_hockeymon"
+        state.mkdir(parents=True)
+        (state / "config.yaml").write_text(GAME)
+        (state / "stitching_canvas_provenance").write_text("canvas-width=%d\ncanvas-height=%d\n" % CANVAS)
+        (state / "s.png").write_bytes(cases.PNG + (13).to_bytes(4, "big") + b"IHDR" + CANVAS[0].to_bytes(4, "big") +
+                                      CANVAS[1].to_bytes(4, "big") + b"twin")
+        (state / "manifest.json").write_text("{}\n")
+        for name in (".hstream-rink-journal-v1", ".hstream-stitch-journal-v1"):
+            (state / name).write_bytes(b"")
+        for name in ("hm_project.pto", "mapping_0000_x.tif", "seam_file.png", "stitching_generation_id",
+                     "rink_mask_0.png"):
+            (state / name).write_text(name + "\n")
+        for name in ("a.mp4", "b.mp4"):
+            (game / name).write_bytes(b"")
+        os.environ["HM_GAME_DIR"] = str(scratch / "games")
+        for name in ("HSTREAM_AMD_TEST_MODEL_CACHE", "HSTREAM_AMD_TEST_LOGS"):
+            os.environ.pop(name, None)
+        programs = scratch / "programs"
+        programs.mkdir()
+        count = [0]
+
+        def play(case, application, fault=None, pace=PACE, launcher=False):
+            count[0] += 1
+            role = "one" if application else "launcher"
+            cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), application, fault)
+            # A launcher beside the one application: the stand-in in the launcher's role, with no fault.
+            beside = program(programs, "beside-%d" % count[0], False) if launcher else None
+            context = cases.Context(cli, application, "twin", START, scratch / ("run-%d" % count[0]), rate=RATE,
+                                    pace=pace, reads=READS, launcher=beside)
+            with contextlib.redirect_stdout(io.StringIO()):
+                return cases.play_case(context, case)
+
+        def accepted(case, application, what, fault=None, **more):
+            try:
+                with contextlib.redirect_stderr(io.StringIO()) as printed:
+                    return play(case, application, fault, **more)
+            except AssertionError as refused:
+                expect(False, "%s: %s is accepted: %s\n%s" % (
+                    what, case, str(refused)[:800], printed.getvalue()[-1500:]))
+            return {}
+
+        def refused(fault, case, application, *named, **more):
+            """The case refuses the program that has the fault, for what is named."""
+            role = "the one application" if application else "the launcher"
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    play(case, application, fault, **more)
+            except AssertionError as error:
+                said = str(error)
+                expect(all(word in said for word in named),
+                       "%s in %s's role: %s refuses it for %s: %s" % (fault, role, case, named, said[:500]))
+            else:
+                expect(False, "%s in %s's role: %s refuses it" % (fault, role, case))
+
+        # A program that plays and answers as each of the two does is accepted by every case of its role.
+        for case in cases.CASES:
+            accepted(case, False, "the launcher's role")
+        for case in cases.CASES:
+            accepted(case, True, "the one application's role")
+        expect(len(cases.CASES) == 31 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
+               "thirty-one cases, and the camera's two")
+        expect(cases.cases_of(True) == cases.CASES and cases.cases_of(False) == cases.CASES + cases.CAMERA_CASES,
+               "the launcher plays the camera's two where no case is named, and the one application does not")
+        # Beside the one application the launcher plays the same line, and the two are compared.
+        found = accepted("forms_discard", True, "the one application with a launcher beside it", launcher=True)
+        expect(found.get("control") is True, "forms_discard with a launcher beside it compares the two")
+        found = accepted("graphic_archive", True, "the one application with a launcher beside it", launcher=True)
+        expect(found.get("apart") == 0, "graphic_archive with a launcher beside it compares the two")
+        # What each role's cases say they found, where a role's answer shows in it.
+        expect(accepted("request_at_launch", False, "the launcher").get("pages") == 2 and
+               accepted("request_at_launch", True, "the one application").get("pages") == 1,
+               "a request at the launch: the launcher's two pages, the stand-in application's one")
+        refusal = accepted("reselect_setting", False, "the launcher").get("answer", "")
+        taken = accepted("reselect_setting", True, "the one application").get("answer", "")
+        expect(refusal.startswith("runtime command failed") and taken.startswith("runtime property"),
+               "a setting while the page is open: refused by the launcher, taken by the application once the page "
+               "is answered")
+
+        stopped = "the run stopped answering at step"
+        for fault, case, application, named in (
+                # A scoreboard in use on a line.
+                ("no_board", "saved_archive", False, ("the board's squares and the others",)),
+                ("no_board", "saved_archive", True, ("the board's squares and the others",)),
+                ("board_elsewhere", "saved_archive", True, ("the board's squares and the others",)),
+                ("stale_played", "saved_archive", False, ("the status",)),
+                ("zeros_other_way", "saved_archive", False, ("an overlay's zeros draw a board",)),
+                ("zeros_other_way", "saved_archive", True, ("an overlay's zeros over the game's corners",)),
+                ("scale_other_way", "hidden_scale", False, ("the status",)),
+                ("scale_other_way", "hidden_scale", True, ("the status",)),
+                ("scale_unsaid", "hidden_scale", True, ("the words",)),
+                ("scale_writes", "hidden_scale", True, ("the settings were written",)),
+                ("claim_left", "hidden_scale", True, ("claimed",)),
+                ("no_readings", "forms_discard", False, ("the readings of half a second",)),
+                ("no_readings", "forms_discard", True, ("the readings of half a second",)),
+                ("timeline_other_way", "forms_discard", True, ("the timeline's line",)),
+                ("timeline_other_way", "forms_discard", False, ("a timeline",)),
+                ("timeline_short", "forms_discard", True, ("the timeline is not the run's readings",)),
+                ("no_readings", "forms_preview", True, ("no reading beside a preview",)),
+                ("no_board", "forms_preview", False, ("the board beside a preview",)),
+                ("no_board", "forms_preview", True, ("the board beside a preview",)),
+                ("no_panel", "graphic_archive", False, ("the graphic's panel and its lettering",)),
+                ("no_panel", "graphic_archive", True, ("the graphic's panel and its lettering",)),
+                ("no_board", "graphic_archive", True, ("the graphic's panel and its lettering",)),
+                ("panorama_reads", "panorama_layout", False, ("a stitched playback said a reading",)),
+                ("panorama_reads", "panorama_layout", True, ("a stitched playback said a reading",)),
+                # The selector at the first picture and on request.
+                ("unattended_saves_nothing", "select_unattended", False, ("the zeros were not saved",)),
+                ("unattended_saves_nothing", "select_unattended", True, ("the zeros were not saved",)),
+                ("cancel_saves", "select_request", False, ("a cancelled selection saved",)),
+                ("cancel_saves", "select_request", True, ("a cancelled selection saved",)),
+                ("no_commit_record", "select_request", True, (stopped,)),
+                ("commit_other_output", "select_request", False, ("the committed record does not name",)),
+                ("commit_other_output", "select_request", True, ("the committed record does not name",)),
+                ("no_board", "select_request", True, ("the boards the archive shows",)),
+                ("pairs_before_page", "select_first", False, ("pairs were completed before the operator",)),
+                ("pairs_before_page", "select_first", True, ("pairs were completed before the operator",)),
+                ("no_snapshot", "select_first", True, ("the page's picture",)),
+                ("draft_outside", "select_first", False, ("the page's proposal",)),
+                ("end_runs_out", "select_first", True, ("the status",)),
+                ("capture_other_pair", "reselect_capture", False, ("the capture is not of the last pair",)),
+                ("capture_other_pair", "reselect_capture", True, ("the capture is not of the last pair",)),
+                ("pairs_while_open", "reselect_capture", True, ("a pair was completed while the page stood open",)),
+                ("pairs_while_open", "reselect_open", False, ("a pair was completed while the page stood",)),
+                ("pairs_while_open", "reselect_open", True, ("a pair was completed while the page stood",)),
+                ("setting_other_way", "reselect_setting", True, ("answered while the page stood open",)),
+                ("setting_taken_open", "reselect_setting", True, ("answered while the page stood open",)),
+                ("position_ignored", "reselect_replace", False, ("the boards the archive shows",)),
+                ("position_ignored", "reselect_replace", True, ("the boards the archive shows",)),
+                ("no_commit_record", "reselect_replace", False, (stopped,)),
+                ("commit_other_output", "reselect_replace", True, ("the committed record does not name",)),
+                ("request_twice_answered", "second_request", False, ("the two requests' answers",)),
+                ("request_twice_answered", "second_request", True, ("the two requests' answers",)),
+                ("stop_drops_pair", "stop_at_first", False, ("the pair that waited for the operator",)),
+                ("stop_drops_pair", "stop_page_archive", False, ("the pair that waited for the operator",)),
+                ("stop_drops_pair", "stop_page_archive", True, ("the pair that waited for the operator",)),
+                ("status", "stop_page_archive", True, ("the status",)),
+                ("end_runs_out", "wait_at_end", False, ("the status",)),
+                ("end_runs_out", "wait_at_end", True, ("the status",)),
+                ("save_taken_stale", "save_refused", False, ("the status",)),
+                ("save_taken_stale", "save_refused", True, ("the status",)),
+                ("request_twice_answered", "request_at_launch", True, ("the request's answer",)),
+                ("late_input", "request_at_launch", False, ("a request before the first picture",)),
+                ("first_picture_plays", "refused_first_picture", False, ("the status",)),
+                ("first_picture_plays", "refused_first_picture", True, ("the status",)),
+                ("refused_writes", "refused_first_picture", True, ("refused before the claim changed its game",)),
+                # The page behind a calibration.
+                ("restart_late", "after_calibration", False, ("the restart was not acknowledged",)),
+                ("restart_late", "after_calibration", True, ("the restart was not acknowledged",)),
+                ("corners_kept_forced", "after_calibration", False, (stopped,)),
+                ("corners_kept_forced", "after_calibration", True, (stopped,)),
+                # The picture a paused run keeps.
+                ("no_frame", "layout_discard", False, ("no picture was kept",)),
+                ("no_frame", "layout_preview", True, ("no picture was kept",)),
+                ("frame_short", "layout_archive", True, ("the picture's pixels",)),
+                ("frame_short", "layout_preview_archive", False, ("the picture's pixels",)),
+                ("layout_ignored", "layout_preview_discard", True, (stopped,)),
+                ("tones_board", "layout_panorama", True, ("the board under an exposure",)),
+                ("tones_board", "layout_panorama_preview", False, ("the board under an exposure",)),
+                ("no_frame", "layout_panorama", True, ("no picture was kept",)),
+                ("no_frame", "layout_panorama_preview", False, ("no picture was kept",)),
+                ("tones_board", "panorama_layout", False, ("the board under an exposure",)),
+                ("tones_board", "panorama_layout", True, ("the board under an exposure",)),
+                # What every launch is held to.
+                ("claim_left", "forms_discard", True, ("claimed",)),
+                ("claim_left", "select_declined", False, ("claimed",)),
+                ("leaves_a_process", "detached", False, ("a process is left",)),
+                ("leaves_a_process", "second_request", True, ("a process is left",)),
+                ("status", "panorama_layout", True, ("the status", "3")),
+                ("status", "reselect_open", False, ("the status", "3")),
+                ("miopen_error", "detached", True, ("MIOpen could not keep its kernels",)),
+                ("error_line", "forms_discard", False, ("an error",)),
+                ("gap", "second_request", False, ("the pairs do not count from nought",)),
+                ("gap", "forms_preview", True, ("the pairs do not count from nought",)),
+                ("wrong_last_record", "reselect_setting", False, ("the last record",)),
+                ("wrong_last_record", "layout_discard", True, ("the last record",)),
+                # The application's run plays on behind a pause that failed with its page open: it stands.
+                ("pause_page_plays_on", "layout_pause_page", True, ("the run stopped answering at step",))):
+            refused(fault, case, application, *named)
+        # A program that has stopped answering, or that asks an operator nobody stands in for, does not end:
+        # the case gives it its patience, here eight seconds, and refuses it.
+        stalled = (
+            ("unattended_asks", "select_unattended", False), ("unattended_asks", "select_unattended", True),
+            ("declined_asks_again", "select_declined", True), ("capture_late", "reselect_capture", False),
+            ("capture_late", "reselect_capture", True), ("seek_taken", "reselect_open", False),
+            ("seek_taken", "reselect_open", True), ("setting_other_way", "reselect_setting", False),
+            ("second_page", "second_request", False), ("second_page", "second_request", True),
+            ("stop_ignored_at_page", "stop_at_first", False), ("stop_ignored_at_page", "stop_at_first", True),
+            ("detached_asks", "detached", True), ("pause_page_wrong", "layout_pause_page", False),
+            ("pause_page_wrong", "layout_pause_page", True))
+        # A program without a fault ends well inside that patience, in each of those cases and roles.
+        for case, application in sorted({(case, application) for _, case, application in stalled}):
+            accepted(case, application, "a program without a fault, under the patience a stalled one runs out",
+                     pace=STALLED)
+        for fault, case, application in stalled:
+            refused(fault, case, application, "no end", pace=STALLED)
+        # Beside the one application: readings that are not the launcher's, and a picture that is not.
+        refused("readings_differ", "forms_discard", True, "the two programs' readings", launcher=True)
+        refused("board_elsewhere", "graphic_archive", True, "the two programs' pictures", launcher=True)
+
+        # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
+        accepted("forms_discard", False, "a setting that waits, in a run with no page", "setting_other_way")
+        accepted("select_request", True, "a timeline the launcher's way, in a run that reads nothing",
+                 "timeline_other_way")
+        accepted("reselect_open", True, "a capture that comes late, in a run with none", "capture_late")
+        accepted("layout_discard", False, "a restart said late, in a run that calibrates nothing", "restart_late")
+        # A case that is none, and the camera's two in the application's role.
+        for none, application, words in (("select_none", False, "no such case"), ("none", True, "no such case"),
+                                         ("camera_drawn", True, "the board's own camera"),
+                                         ("camera_read", True, "the board's own camera")):
+            try:
+                play(none, application)
+            except AssertionError as error:
+                expect(words in str(error), "%s: refused as %s: %s" % (none, words, error))
+            else:
+                expect(False, "%s: refused as %s" % (none, words))
+
+    print("%d cases played, %d failed expectations" % (count[0], len(failures)))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

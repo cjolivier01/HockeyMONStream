@@ -12,6 +12,8 @@ beside each fault has to refuse, for the reason named.
 
 A start holds one of the script's two sets of cases, as the script's own rules play one each: the recording
 cases, or with `--settings` unit 31b's seven (amd_rest_case_test and amd_rest_settings_case_test).
+
+AmdRestPreviewCaseTest.py holds the cases beside a preview with the same stand-in, by this file's `main`.
 """
 
 import contextlib
@@ -29,6 +31,8 @@ RATE = Fraction(60000, 1001)
 # The stand-in's recording, and its clock: a pair every 2 ms.
 RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pairs": 2400, "pace": 0.002}
 START = "3"
+# A case whose launch is told things while it plays is given a slower clock, so that its steps fit its pairs.
+PACES = {}
 
 
 def cases():
@@ -48,10 +52,12 @@ def schema():
     raise AssertionError("the telemetry schema is not among the test's data")
 
 
-def program(directory, name, application, structural, fault=None, mode=None):
+def program(directory, name, application, structural, fault=None, mode=None, pace=None):
     """A launcher for the stand-in in one role, with one fault or none; `mode` makes it the finalizer or the
-    plan's tool."""
+    plan's tool, and `pace` gives it another clock than the recording's."""
     told = dict(RECORDING, application=application, fault=fault, schema=schema(), structural=str(structural))
+    if pace is not None:
+        told["pace"] = pace
     path = directory / name
     path.write_text("#!/bin/sh\nREST_STAND_IN={} exec {} -B {} {}\"$@\"\n".format(
         shlex.quote(json.dumps(told)), shlex.quote(sys.executable),
@@ -125,8 +131,10 @@ def encoded_apart(one, other, kinds):
     return told
 
 
-def main(arguments):
-    module = cases()
+def main(arguments, beside=None):
+    """Holds the recording cases or unit 31b's; or, with `beside`, the cases of another file that are built
+    from them (AmdRestPreviewCaseTest.py): `beside.cases()` is that file's module and `beside.rows` plays them."""
+    module = beside.cases() if beside else cases()
     failures = []
     # The set this start holds. Every row below names its case, and a row of the other set is passed by.
     selected = module.SETTINGS_CASES if "--settings" in arguments else module.CASES
@@ -173,12 +181,14 @@ def main(arguments):
             count[0] += 1
             role = "one" if application else "launcher"
             tag = "%s-%s-%d" % (role, fault or finalizer_fault or launcher_fault or "plays", count[0])
-            cli = program(programs, tag, application, structural, fault)
+            pace = PACES.get(case)
+            cli = program(programs, tag, application, structural, fault, pace=pace)
             context = module.Context(
                 cli, application, "twin", START, scratch / ("run-%d" % count[0]), rate=RATE, patience=60,
                 archive=archive, structural=structural, compare=compare, map_measures=map_measures,
                 header_bitrate=header_bitrate, encoded_apart=encoded_apart, compiles=False,
-                launcher=program(programs, tag + "-launcher", False, structural, launcher_fault) if launcher else None,
+                launcher=program(programs, tag + "-launcher", False, structural, launcher_fault,
+                                 pace=pace) if launcher else None,
                 finalizer=program(programs, tag + "-finalizer", application, structural, finalizer_fault, "--finalize"),
                 plan=program(programs, tag + "-plan", application, structural, None, "--plan"))
             module.play_case(context, case)
@@ -205,6 +215,15 @@ def main(arguments):
                        "%s in %s's role: %s refuses it for %s: %s" % (fault, role, case, named, said[:600]))
             else:
                 expect(False, "%s in %s's role: %s refuses it" % (fault, role, case))
+
+        if beside:
+            beside.rows(module, accepted, refused, expect)
+            print("%d cases played" % count[0], flush=True)
+            if failures:
+                print("%d FAILED" % len(failures), flush=True)
+                return 1
+            print(beside.HOLDS, flush=True)
+            return 0
 
         # A program that records and replays as each of the two does is accepted by every case.
         for case in selected:

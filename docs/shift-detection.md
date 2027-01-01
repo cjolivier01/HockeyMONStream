@@ -668,9 +668,13 @@ archive, reader and settings give the same rows.
   among.
 - **What SQLite refuses.** An addition SQLite refuses is undone alone, the status carries SQLite's words, and
   the writer stands where it stood: a row a table rules out, a file another writer has locked, a directory
-  in which no journal can be made. Where SQLite gives up the whole transaction (a write that fails) or cannot
-  finish a commit, the writer no longer knows what is in the file: it says so and takes nothing more
-  (`...; open the work file again`), and the next `Open` answers what SQLite kept.
+  in which no journal can be made. A write that fails is another matter: with it SQLite can give up the
+  whole transaction, whichever call the statement was of (an instant, the tracks, a meta row, the file's
+  mark), and what was added since the last commit is then gone. Before it adds, sets, commits or completes
+  anything, the writer asks SQLite whether the transaction it began still stands. Where it does not, or
+  where a commit could not be finished, the writer no longer knows what is in the file: every later call
+  that adds, sets, commits or completes says so and does nothing (`...; open the work file again`), and the
+  next `Open` answers what SQLite kept.
 - **The binding.** `Open` takes what the scan is bound to as meta rows. A new file records them. A file that
   is there is continued only under the same ones, key for key and value for value; otherwise `Open` names the
   first key that differs, and never a value, and changes nothing.
@@ -700,7 +704,9 @@ by name:
   size, a stretch of play that is empty or begins before the one before it ends, periods not numbered from 1
   on.
 
-`ReadEvidenceMeta` returns the meta rows alone, under the same refusals.
+`ReadEvidenceMeta` returns the meta rows alone, under those of these refusals that need no other table: a
+file that is not there, its kind, its version, its journal mode, a journal beside it, a scan that did not
+complete it, and the limits on meta rows.
 
 | at most | a writer puts in, a reader takes |
 | --- | --- |
@@ -711,11 +717,18 @@ by name:
 | rows of the ten-a-second tracks | 8,388,608 |
 | stretches of play | 4,096 |
 | periods | 16 |
-| meta rows, a key's bytes, a value's bytes | 4,096, 128, 65,536 |
+| meta rows, the file's own three among them; a key's bytes; a value's bytes | 4,096; 128; 65,536 |
 | a reader's id and a band's name; a read's text | 32 bytes; 8 bytes |
 
 A game of an hour and a half has about 11,000 instants, 160,000 looks and 750,000 rows of the ten-a-second
 tracks. `EvidenceLimits` holds the numbers; a caller that names none gets these.
+
+The file's own three rows are meta rows like a scan's: a reader counts them and measures them. So a scan's
+rows, the keys of its binding and what it sets with `SetMeta`, are at most 4,093, and the keys of a binding,
+which the row `binding` lists a line each, are at most 65,536 bytes together. Before it makes a file, `Open`
+refuses a binding that is more, and limits without room for the file's own rows (three rows, a key of 8
+bytes, a value of 1 byte). `SetMeta` sets a row that is in again and refuses a new one past the scan's 4,093.
+A work file that holds more rows of its scan than the limits it is opened under take is not continued.
 
 ### What it costs
 
@@ -760,7 +773,15 @@ be opened to be synced. A disk that refuses is made of a directory that takes no
 file's size: an instant, the tracks, a meta row and the file's mark that SQLite cannot journal are not added
 and the writer goes on afterwards; a commit whose journal cannot be removed, and an instant whose journal
 cannot be written, leave a writer that takes nothing more, and the next writer finds what was committed
-before. Those cases need a user other than root and are not run for root. Two writers of one file: the second
+before. So do a meta row and the file's mark whose journal cannot be written while two instants stand added
+and not committed. After the row the writer takes no instant, no tracks, no row, no commit and no mark;
+after the mark it does not complete the file when it is asked again, and the file is neither read nor
+published. Either way the next writer finds the last commit. Those cases need a user other than root and
+are not run for root. A writer under small limits fills a file to their counts of instants, looks, reads,
+track rows, stretches, periods and meta rows, and the next writer and a reader under the same limits take
+it. A binding of as many keys as the limits have room for beside the file's own three rows, whose keys are
+together as long as a value may be, is taken, and one key or one byte more is not; limits without room for
+those three rows make no file. Two writers of one file: the second
 is told that the file is locked. A staging name that is a pipe with a slow reader, under a signal every
 millisecond: the copy's writes are interrupted and go on with what is left, the reader gets the work file's
 bytes, and the pipe, which cannot be synced, is removed and nothing is published. The test also counts the
@@ -793,8 +814,12 @@ numbers of the tracked boxes:
 Speeds over box heights need no calibration: nothing here is in pixels, and the count is taken against the
 run's own median.
 
-From those signals come the model's 48 inputs, all of them means and extremes over windows of 1 to 45
-seconds that look both ways, so the detector is a pass over a finished run:
+From those signals come the model's 48 inputs. 43 of them are means, differences of two means and extremes
+over windows of 1 to 45 seconds. Four belong to the set-up and reach further: the time to the next set-up is
+counted up to 90 s and the time since the last one up to 150 s, and the largest 3 s speed up to the next
+set-up and since the last one is taken over no more than that, or over 60 s where no set-up is in reach. One
+is a flag. The inputs look both ways, about a minute and a half ahead at the most, so the detector is a pass
+over a finished run:
 
 | group | inputs | what they are |
 | --- | --- | --- |
@@ -828,7 +853,11 @@ Then:
 
 ### The model
 
-Every number above except the inputs' own windows is the model's: `src/libs/shifts/models/play-v1.json`. It
+Of the numbers above, the model's are the grid's period, the fit, the set-up's three thresholds (1.5 s, 0.25
+and 0.6) and every number of steps 2, 3, 4 and 6: `src/libs/shifts/models/play-v1.json`. What defines a
+signal, an input or a stretch is code: the half second of a speed, 0.35 and 1.0, the inputs' windows and how
+far the set-up's inputs reach, the second over which a set-up's speed and still share are averaged, the two
+probabilities of step 1 and the hundredth of a second of step 5. The model's file
 holds the grid's period, the 48 input names, the fit (48 means, 48 scales, 48 coefficients, an intercept),
 the decoding numbers, the set-up's three thresholds, the period picker's numbers, and a note of how it was
 fitted. The file is embedded when the library is built; nothing is read from disk when it runs.
@@ -846,9 +875,11 @@ a fit on the other two.
 
 The model was fitted on one sample every 1001/10000 s. `SelectPlayGrid` takes that grid by time, not by
 count: after each sample taken, the sample nearest to one period later. In a run of 59.94 frames a second
-that is every sixth sample, and in a run of 29.97 every third, each exactly on its place. In a run of any
-other rate the nearest samples are taken, and the answer says so (`exact` is false, with how far the worst
-sample is off): 60.00 frames a second miss by a tenth of a millisecond a period, 25 by 19.9 ms.
+that is every sixth sample, and in a run of 29.97 every third, each exactly on its place. The same holds at
+any rate of which a whole number of frames is one period: in a run of 119.88 it is every twelfth sample.
+At a rate whose frames do not fall on the grid the nearest samples are taken, and the answer says so
+(`exact` is false, with how far the worst sample is off): 60.00 frames a second miss by a tenth of a
+millisecond a period, 25 by 19.9 ms.
 
 The model was fitted and measured on runs of 59.94 frames a second only. The answer's `step` is how many
 samples lie between two of the grid, and the model's `fitted_step` is 6: a run whose grid is exact by that
@@ -902,8 +933,12 @@ description of it:
   and Python's `round(x, 2)` for a stretch's two ends, which rounds the number the double really is (2.675 is
   2.67, 0.125 is 0.12).
 - The target is compiled with `-ffp-contract=off`, as the number reader is: a product fused into the sum
-  after it keeps digits the Python rounds away. On x86-64 the build has no such instruction to use; on the
-  Jetson and on ARM64 the option is what keeps the numbers the same.
+  after it keeps digits the Python rounds away. On x86-64 this build has no such instruction to use. For
+  ARM64, GCC 13.3 at `-O3` fuses eight products of the detector without the option, the gap's line and the
+  quantiles' interpolations among them, and none with it. Four rows of the arithmetic table (below) come out
+  otherwise where those products are fused: an x86-64 build of the target without the option and with
+  `-mfma` fuses eight products in the same two functions, and the test fails on those four rows. No build
+  without the option was run on ARM64.
 - So the eight signals and the 48 inputs are the program's **bit for bit**. The log-odds are not: numpy
   multiplies through a linear algebra library whose order of summing is its own, and has exponentials and
   logarithms of its own. They differed by at most 0.000000000002 on eight recorded games, and no stretch
@@ -922,7 +957,7 @@ boxes): 0.04 s for the signals and 0.14 s for the rest.
 
 - **the model**: each number of play-v1 by its value, the fit by a digest of its 145 numbers, an id the
   build lacks, and each member a model's text can lack or hold wrongly, by its name;
-- **the grid**: 59.94, 29.97, 60.00 and 25 frames a second, a tie, the run's last period, a hole;
+- **the grid**: 59.94, 29.97, 119.88, 60.00 and 25 frames a second, a tie, the run's last period, a hole;
 - **the signals** of made-up boxes: the quantiles numpy gives for four speeds, what is still and what is
   fast, the five samples between the two boxes of a speed, the time they may lie apart;
 - **the inputs** of made-up signals: on a ramp each input says which signal it is made from, how long its
@@ -936,8 +971,9 @@ boxes): 0.04 s for the signals and 0.14 s for the rest.
 - **the measured detector**: a made-up game of 13,340 samples and 158,417 boxes goes through the library and
   has to give the table the Python program wrote for it: 15 stretches and three periods to the hundredth of
   a second, and the digest of every signal and of every input of every sample;
-- **the arithmetic**: numbers on which numpy's sum, numpy's interpolation and Python's `sum` answer otherwise
-  than a simpler arithmetic, with their answers (below);
+- **the arithmetic**: numbers with numpy's and Python's answers. On all but four of the rows a simpler sum,
+  interpolation of a quantile, total or filling of a gap answers otherwise, and on four a product fused into
+  the sum after it does (below);
 - **corners and boundaries**: a run's first sample in the path, in the usual number of boxes and in a break's
   last seconds; a mean over one sample; a set-up near the run's start; a comparison at its own number (a
   speed of exactly 0.35 and of exactly 1, a set-up at its two thresholds, a stretch at exactly the guard's
@@ -969,12 +1005,23 @@ agree.
 The made-up game does not tell the program's arithmetic from a simpler one: its signals are rounded to single
 precision, and a sum that is off in its last place rounds to the same number nearly always.
 `testdata/play_arithmetic_cases.py` looks for the numbers that do tell, and writes them with what numpy and
-Python answer into `testdata/play_arithmetic_cases.inc`: 22 lists of numbers whose mean depends on the order
-numpy adds in (one after the other below eight, eight running sums up to 128, halves above), six pairs of
-speeds whose quartile, median or ninth decile depends on which end numpy interpolates from, and three runs
-whose number of periods depends on the last place of Python's compensated sum of the stretches' lengths. The
-script names the simpler ways it tells apart and stops if one of them is told apart by no row. It needs numpy
-and Python 3.12 or later, which is why no test runs it:
+Python answer into `testdata/play_arithmetic_cases.inc`, 35 rows:
+
+- 22 lists of numbers with their mean. On 18 of them another way to add that the script names gives another
+  mean than numpy's: one after the other, or numpy's eight running sums and its halves cut otherwise. The
+  four lists of fewer than eight numbers tell none of those ways apart: each adds so few one after the
+  other, as numpy does.
+- Eight pairs of speeds with their quartile, median and ninth decile. In six a quantile depends on which end
+  numpy interpolates from. In the last two the ninth decile is another single-precision number when the
+  interpolation's product is fused into the difference after it.
+- Three runs whose number of periods depends on the last place of Python's compensated sum of the stretches'
+  lengths.
+- Two gaps of a signal, each with one of the samples numpy's `interp` fills it with: the slope, then the slope
+  times the place, then the value before the gap added. Four other forms of that line, and the same line
+  with its product fused into the sum, give the sample another number in its last place.
+
+The script names the simpler ways it tells apart and stops if one of them is told apart by no row. It needs
+numpy and Python 3.12 or later, which is why no test runs it:
 
 ```
 python3 src/libs/shifts/testdata/play_arithmetic_cases.py > src/libs/shifts/testdata/play_arithmetic_cases.inc

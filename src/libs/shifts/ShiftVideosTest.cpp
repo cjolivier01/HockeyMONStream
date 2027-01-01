@@ -439,6 +439,8 @@ void Sidecars() {
       {"plan_sha256" + hash, [](VideoSidecar* s) { s->plan_sha256 = "abc"; }},
       {"archive.name" + file, [](VideoSidecar* s) { s->archive_name = "a/b.mp4"; }},
       {"archive.name" + file, [](VideoSidecar* s) { s->archive_name.clear(); }},
+      // A sidecar is JSON, as a list is: a name in another encoding than UTF-8 is said to be that.
+      {"archive.name must be UTF-8", [](VideoSidecar* s) { s->archive_name = "game-\xE9-program-3.mp4"; }},
       {"archive.size must be a whole number from 0 to 9007199254740992", [](VideoSidecar* s) { s->archive_size = -1; }},
       {"archive.size must be a whole number from 0 to 9007199254740992",
        [](VideoSidecar* s) { s->archive_size = (int64_t{1} << 53) + 1; }},
@@ -446,6 +448,7 @@ void Sidecars() {
       {"archive.start_time_ms" + day, [](VideoSidecar* s) { s->archive_start_time_ms = 86'400'001; }},
       {"archive.start_time_ms" + day, [](VideoSidecar* s) { s->archive_start_time_ms = -1; }},
       {"list.name" + file, [](VideoSidecar* s) { s->list_name = ".."; }},
+      {"list.name must be UTF-8", [](VideoSidecar* s) { s->list_name = "imported-\xC3.json"; }},
       {"list.sha256" + hash, [](VideoSidecar* s) { s->list_sha256 = std::string(64, 'G'); }},
       {"corrections_revision" + count, [](VideoSidecar* s) { s->corrections_revision = -1; }},
       {"ranges must hold from 1 to 4096 entries", [](VideoSidecar* s) { s->ranges.clear(); }},
@@ -477,6 +480,8 @@ void Sidecars() {
       {"clips[0].title" + line, [](VideoSidecar* s) { s->clips[0].title.clear(); }},
       {"clips[0].title" + line, [](VideoSidecar* s) { s->clips[0].title = "two\nlines"; }},
       {"clips[0].title" + line, [](VideoSidecar* s) { s->clips[0].title = std::string(256, 'x'); }},
+      // The middle point of a title as one byte of Latin-1, which is no UTF-8.
+      {"clips[0].title" + line, [](VideoSidecar* s) { s->clips[0].title = "Shift 4 of 14 \xB7 Period 1"; }},
   };
   for (const Fault& fault : faults) {
     VideoSidecar changed = sidecar;

@@ -4,18 +4,20 @@
 // it is written into the document, and the stitcher's output buffers as the AMD launcher has them, with
 // the workspace a layer chooses (unit 25b); the detector is compiled, kept for the builder of its bin and
 // written into the document (unit 25); and the graph's plugins are loaded. The compile is the launch's
-// `models` stage: a stop interrupts it, and a detector the AMD build cannot run ends the launch before a
+// `models` stage: a stop is seen before and behind it, and a detector AMD cannot run ends the launch before a
 // graph exists. The kept detector is let go when the application releases what was prepared and no bin
 // has it: a pipeline that is built again is given the same element (PreparedDetector.h).
 // The low-memory profile keeps the detector in force: on AMD a detector's precision is its inference
-// file's own. No frame is sampled yet.
-// docs/gpu-backend-one-application-plan.md, units 22 to 25 and 25b.
+// file's own. The detection benchmark's two questions are answered (unit 31c, DetectionBenchmark.h of
+// this directory). No frame is sampled yet.
+// docs/gpu-backend-one-application-plan.md, units 22 to 25, 25b and 31c.
 #include "src/apps/hstream-cli/ModelPreparation.h"
 
 #include <utility>
 
 #include "hstream/src/libs/program/AmdGraphPlugins.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
+#include "src/apps/hstream-cli/amd_sides/DetectionBenchmark.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PanoramaCopy.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
@@ -100,7 +102,7 @@ absl::Status hm::application::amd::models::OneDevice(const YAML::Node& pipeline,
       }
       if (!named || (section.by_its_flag && !On(entry.second["enable"])))
         continue;
-      // A section that names no device is read as device 0, as the application's parsers read it.
+      // A section that names no device is read as device 0; the application's parsers give it the global one if set.
       int own = 0;
       if (const YAML::Node id = entry.second["gpu-id"]; id.IsDefined() && !id.IsNull()) {
         try {
@@ -255,12 +257,21 @@ void ReleasePreparedModels() {
   amd::ReleaseDetector();
 }
 
-absl::StatusOr<std::string> SelectedBenchmarkDetector(const YAML::Node&, const std::filesystem::path&) {
-  return amd::Unsupported("hm::application::SelectedBenchmarkDetector", "the detection benchmark's detector");
+absl::StatusOr<std::string> SelectedBenchmarkDetector(
+    const YAML::Node& detector,
+    const std::filesystem::path& config_directory) {
+  // The words of the benchmark's record for the section's detector, read before the detector is prepared
+  // (DetectionBenchmark.h of this directory).
+  return amd::benchmark::SelectedDetector(detector, config_directory);
 }
 
-absl::Status ReportDetectionBenchmark(const YAML::Node&, const std::filesystem::path&, const std::string&) {
-  return amd::Unsupported("hm::application::ReportDetectionBenchmark", "the detection benchmark's record");
+absl::Status ReportDetectionBenchmark(
+    const YAML::Node& detector,
+    const std::filesystem::path& config_directory,
+    const std::string& selected) {
+  // The record, with the model the kept detector says it runs; from here on the launch counts its
+  // detections for the benchmark's last record.
+  return amd::benchmark::Report(detector, config_directory, selected);
 }
 
 absl::Status CheckDetectorDevice(const _AppCtx& app, std::set<unsigned>&) {

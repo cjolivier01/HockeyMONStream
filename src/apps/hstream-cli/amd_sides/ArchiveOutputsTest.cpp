@@ -5,16 +5,46 @@
 #include <fcntl.h>
 #include <gst/gst.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "src/apps/hstream-cli/amd_sides/ArchiveOutputs.h"
+
+// What the test's own fsync has seen: each descriptor that was flushed, and whether it was open then; and
+// one descriptor whose next flush fails.
+std::mutex flushes_mutex;
+std::vector<std::pair<int, bool>> flushes;
+int flush_that_fails = -1;
+
+// The C library's fsync is the program's own here, for every caller of the process, the sides' library
+// among them: it notes the call, fails where the test asked it to, as a file server does that could not
+// take what was written, and otherwise does what the library's does.
+extern "C" int fsync(int descriptor) {
+  bool fails = false;
+  {
+    std::lock_guard<std::mutex> lock(flushes_mutex);
+    flushes.emplace_back(descriptor, ::fcntl(descriptor, F_GETFD) != -1);
+    fails = descriptor == flush_that_fails;
+    if (fails)
+      flush_that_fails = -1;
+  }
+  if (fails) {
+    errno = EIO;
+    return -1;
+  }
+  return static_cast<int>(::syscall(SYS_fsync, descriptor));
+}
 
 namespace {
 namespace fs = std::filesystem;
@@ -102,14 +132,45 @@ void TestTheFile(const fs::path& scratch) {
     // What is written through the descriptor is the file's, and stays after the close.
     Expect(::write(file->descriptor(), "archive", 7) == 7, "bytes are written through it");
     const int descriptor = file->descriptor();
+    {
+      std::lock_guard<std::mutex> lock(flushes_mutex);
+      flushes.clear();
+    }
     Expect(file->Close().ok(), "the file is flushed and closed");
     Expect(file->descriptor() == -1 && ::fcntl(descriptor, F_GETFD) == -1, "its descriptor is closed");
+    {
+      std::lock_guard<std::mutex> lock(flushes_mutex);
+      Expect(
+          flushes == (std::vector<std::pair<int, bool>>{{descriptor, true}}),
+          "what was written is flushed once, through the descriptor while it is open, before the close: " +
+              std::to_string(flushes.size()) + " flushes");
+    }
     const absl::Status again = file->Close();
     Expect(
         absl::IsFailedPrecondition(again) &&
             again.message() == "The archive's file " + made.string() + " is closed already",
         "a second close is refused: " + again.ToString());
     Expect(fs::file_size(made) == 7 && Stat(made).st_ino == status.st_ino, "the bytes are in the very file");
+  }
+  // A flush that fails is data loss, said with the system's reason, and the file is closed all the same: on
+  // a file server the flush is where a write's error is said.
+  {
+    const fs::path lost = scratch / "flush-fails.mkv";
+    auto file = ArchiveFile::Open(lost);
+    Expect(file.ok(), "a file for the flush that fails: " + file.status().ToString());
+    if (!file.ok())
+      return;
+    const int descriptor = file->descriptor();
+    {
+      std::lock_guard<std::mutex> lock(flushes_mutex);
+      flush_that_fails = descriptor;
+    }
+    const absl::Status closed = file->Close();
+    Expect(
+        absl::IsDataLoss(closed) &&
+            closed.message() == "The archive's file " + lost.string() + " cannot be flushed: " + std::strerror(EIO),
+        "a flush that fails is data loss, with the system's reason: " + closed.ToString());
+    Expect(file->descriptor() == -1 && ::fcntl(descriptor, F_GETFD) == -1, "and the file is closed all the same");
   }
   // A file that holds something is not written over, and nothing of it changes.
   {
