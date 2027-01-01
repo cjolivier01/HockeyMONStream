@@ -1527,8 +1527,8 @@ away:
 
 What the roster says already is not written again, and the revision stays. A
 side that is typed for the first time is written, also where it is typed
-without players: the document gains the side, and `roster GAME` shows what it
-showed.
+without players: the document gains the side and its next revision, and
+`roster GAME` shows the sides it showed.
 
 The document is one JSON object, schema `hstream-shift-roster-v1`, 64 KiB at
 most:
