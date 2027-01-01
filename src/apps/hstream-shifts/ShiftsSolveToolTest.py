@@ -26,7 +26,8 @@ scans, prints what the evidence suggests and ends with the status of something m
 the roster typed; `detect` again, which finds the scan done and solves; then `list`, `correct` and `video` on
 the detected list; and a detection stopped while the real program scans. These cases say SKIPPED where the
 host cannot scan, as the scan's own do; on a build that decodes no picture `detect` is held to the scan's
-refusal there.
+refusal there. And on every build, with the real program: `detect` of a game whose name is not UTF-8 ends
+where its scan starts, with the scan's refusal, and leaves nothing.
 
 Every game, player and number is made up.
 """
@@ -1360,6 +1361,33 @@ def detect_program(made):
     solved_lines(result, "shifts-3.evidence", shifts / "shifts-3.json")
 
 
+def detect_of_a_run_no_list_can_state(scans):
+    """A game whose directory is named in another encoding than UTF-8, with a run that recorded the name as
+    its id: `detect` ends as `scan` does there, with the real program's refusal where its scan starts, before
+    a model is opened or a picture read, and with the status of something refused. It solves nothing and
+    leaves nothing: a list of that run could not be written."""
+    games = scans.games
+    drawn = games.new()
+    base.written(scans.maker, "h264", drawn / base.SCAN_ARCHIVE)
+    base.write_run(drawn / base.SCAN_DATABASE, games.schema, 120, rate=(30, 1))
+    latin = os.fsencode(games.new().parent) + b"/game-\xe9"
+    os.mkdir(latin)
+    with open(latin + b"/game-\xe9-program_4k_output-with-audio-3.mp4", "wb") as copy:
+        copy.write((drawn / base.SCAN_ARCHIVE).read_bytes())
+    shutil.copyfile(drawn / base.SCAN_DATABASE, latin + b"/game-\xe9_telemetry-3.db")
+    recorded = sqlite3.connect(os.fsdecode(latin + b"/game-\xe9_telemetry-3.db"))
+    recorded.execute("UPDATE runs SET game_id = CAST(? AS TEXT)", (b"game-\xe9",))
+    recorded.commit()
+    recorded.close()
+    held = sorted(os.listdir(latin))
+    result = subprocess.run([os.fsencode(games.tool), b"detect", latin, b"--work-dir",
+                             os.fsencode(scans.work_of(drawn))], env=scans.environment(None, None),
+                            capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        REFUSED, b"", b"hstream-shifts scan: a shift list cannot state this run: game_id must be UTF-8\n"), result
+    assert sorted(os.listdir(latin)) == held and scans.kept(drawn) == [], (os.listdir(latin), scans.kept(drawn))
+
+
 def detect_without_a_decoder(scans):
     """A build that decodes no picture in software: `detect` ends as `scan` does there, in the words of the
     real program and with the status of something missing, and solves nothing though the game has a roster."""
@@ -1565,6 +1593,7 @@ def main(tool, maker, baseline, schema, table, cases_script):
         detect_program(made)
 
         scans = base.Scans(games, maker, table)
+        detect_of_a_run_no_list_can_state(scans)
         if not base.scan_no_pictures(scans):
             detect_without_a_decoder(scans)
             print("SKIPPED: this build decodes no picture in software, so `scan` refuses every archive by name: "
