@@ -13,7 +13,7 @@
 #include "hstream/src/libs/common/BaselineConfig.h"
 
 // hstream-shifts, the command-line tool for shift videos. Each command is one source file; main.cpp
-// names them, reads what every command takes and watches for a stop.
+// names them, and Commands.cpp reads what every command takes, watches for a stop and runs the command.
 namespace hm::shifts_tool {
 
 // One table of exit statuses for every command, so that a caller can tell "try again" from "wrong".
@@ -67,6 +67,19 @@ class Arguments {
   std::vector<std::pair<std::string, std::string>> values_;
   std::vector<std::string> flags_, plain_;
 };
+
+// A command: its name, its synopsis as the usage shows it after the tool's name, a line that says what it
+// does, and the function that is given its words.
+struct Command {
+  const char* name;
+  const char* synopsis;
+  const char* summary;
+  int (*run)(const std::vector<std::string>& arguments);
+};
+// Runs a command on a command line's words from `first` on: takes out what every command takes (--help,
+// --follow-stdin, --no-wait), watches for a stop, sees to the three standard descriptors and gives the
+// command the rest. The status is the command's; a UsageError is said with the command's synopsis.
+int RunCommand(const Command* command, const std::vector<std::string>& words, size_t first);
 
 // What more than one command asks.
 // The time it is, as a document writes when it was made: YYYY-MM-DDTHH:MM:SSZ.
