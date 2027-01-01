@@ -25,6 +25,9 @@ the game's `shifts/`, which the inventory does not list; the game's root gains t
 second run writes nothing, and neither does `--dry-run`; which shifts a video holds, which archive it is cut
 from, what a person's statements take out of it, and each exit status the command can give.
 
+What `import`, `roster` and `correct` say and leave where the flush of the shift directory fails, which comes
+after a document has its name and which the shim fails.
+
 `roster`, `correct` and the views of `list` on the same made-up games: a roster typed, shown and copied; one
 correction of each verb through the list and through a video's sidecar, what `list` then shows, and every word
 undone until `list` prints its first bytes again; the shifts and candidates to review, a review file with its
@@ -363,6 +366,7 @@ def main(tool, maker, baseline, schema, part):
         import_usage(games)
         import_refusals(games)
         import_edges(games)
+        import_after_the_name(games)
         waits_and_owners(games)
         changed_source(tool, root, source)
         configuration(games)
@@ -1413,6 +1417,22 @@ def shifts_of(document):
             for player in document["players"]]
 
 
+def unflushed(games, game, *arguments):
+    """Runs the tool where a game's shift directory cannot be synchronized: the shim fails the flush of
+    `_hockeymon/shifts` itself, which is the step of a save that comes after a document has its name. Every
+    file is written as without it."""
+    environment = slow(types.SimpleNamespace(directory=game / "_hockeymon" / "shifts"), directory_error=errno.EIO)
+    environment["HM_CONFIG_ROOT"] = games.environment(None)["HM_CONFIG_ROOT"]
+    return subprocess.run([str(games.tool), *map(str, arguments)], env=environment, text=True, capture_output=True,
+                          timeout=60, stdin=subprocess.DEVNULL)
+
+
+def left_unflushed(document):
+    """What a command says of a document that has its name where the flush of its directory failed."""
+    return (f"{document} holds the whole document and has its name, but a step after that failed: cannot "
+            f"synchronize {document.parent}: Input/output error. The file is left as it is")
+
+
 def import_a_table(games):
     game = games.new()
     result = games.run("import", game, "--name", "first", games.table, "--format", "table", "--clock", "game")
@@ -2349,6 +2369,43 @@ def import_edges(games):
         f"hstream-shifts import: {large}: the list is larger than a shift list may be (4194304 bytes at most)\n"), (
             result.returncode, result.stderr[:300])
     assert (game / "_hockeymon" / "shifts" / "imported-a.json").read_text() == before
+
+
+def import_after_the_name(games):
+    """What `import` says and leaves where a step fails after its list has its name: the flush of the shift
+    directory, which is what makes the name last through a power cut."""
+    words = ("--name", "a", games.table, "--format", "table", "--clock", "game")
+    plain = games.new()
+    assert games.run("import", plain, *words).returncode == DONE
+    written = json.loads((plain / "_hockeymon" / "shifts" / "imported-a.json").read_text())
+
+    # The list is there, whole, and the game's inventory lists it: the command says so, and fails. What it
+    # leaves is what an import that does not fail leaves.
+    game = games.new()
+    path = game / "_hockeymon" / "shifts" / "imported-a.json"
+    result = unflushed(games, game, "import", game, *words)
+    assert result.returncode == FAILED and result.stdout == "", result
+    assert result.stderr == f"hstream-shifts import: {left_unflushed(path)}\n", result.stderr
+    document = json.loads(path.read_text())
+    assert {**document, "created_utc": ""} == {**written, "created_utc": ""}, document
+    assert tree(game) == tree(plain) and inventory(game) == inventory(plain), (tree(game), inventory(game))
+    assert ("_hockeymon/shifts/imported-a.json", "file", "saved-state", "shifts") in inventory(game), inventory(game)
+    # `list` reads it, and the same import again replaces it and ends well.
+    listed = games.run("list", game)
+    assert listed.returncode == DONE and listed.stdout.startswith("imported-a: game game-a, imported from a table, "), (
+        listed)
+    result = games.run("import", game, *words)
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+
+    # Where the inventory cannot be refreshed either, both are said, in one line: the list is there all the same.
+    game = games.new()
+    path = game / "_hockeymon" / "shifts" / "imported-a.json"
+    (game / "_hockeymon" / ".manifest.lock").mkdir(parents=True)
+    result = unflushed(games, game, "import", game, *words)
+    assert result.returncode == FAILED and result.stdout == "", result
+    assert result.stderr.startswith(f"hstream-shifts import: {left_unflushed(path)}. And the game's inventory could "
+                                    "not be refreshed: "), result.stderr
+    assert result.stderr.count("\n") == 1 and shifts_of(json.loads(path.read_text())) == shifts_of(written), result
 
 
 def waits_and_owners(games):
@@ -5343,9 +5400,38 @@ def correction_corners(games, maker):
     code, out, errors = correct("--video", first.name, "--confirm", "1", of=game)
     assert (code, errors) == (DONE, trust.replace("imported-first", "imported-second")), (code, out, errors)
 
+    # The corrections are saved and the flush of their directory fails after them: the step that makes their
+    # name last through a power cut. They are there, whole, and the inventory lists them: the command says so,
+    # says what its word did and what is left of the player, and fails.
+    path = game / "_hockeymon" / "shifts" / "corrections.json"
+    before = json.loads(path.read_text())
+    result = unflushed(games, game, "correct", game, "--player", "home:17", "--off", "00:05:20-00:05:22", "--clock",
+                       "game")
+    out, after = result.stdout.splitlines(), json.loads(path.read_text())
+    assert result.returncode == FAILED, result
+    assert result.stderr.splitlines()[-1] == f"hstream-shifts correct: {left_unflushed(path)}", result.stderr
+    assert out[:1] == ["home:17 not on the ice from 00:05:20.000 to 00:05:22.000 of the game, 2.000 s"], out
+    assert len(out) == 2 and out[1].startswith("home:17: "), out
+    assert after["revision"] == before["revision"] + 1, (before["revision"], after["revision"])
+    assert after["statements"][:-1] == before["statements"] and after["statements"][-1]["start_ms"] == 320000, after
+    assert tree(path.parent / "work") == [], tree(path.parent / "work")
+    listed = [row for row in inventory(game) if row[0].endswith("/corrections.json")]
+    assert listed == [("_hockeymon/shifts/corrections.json", "file", "saved-state", "shifts")], inventory(game)
+    # So with an undo: the word is taken back, and the command says which. Told no more than that it failed, a
+    # person takes back a second one.
+    result = unflushed(games, game, "correct", game, "--undo")
+    out = result.stdout.splitlines()
+    assert result.returncode == FAILED, result
+    assert out[:2] == [f"took back action {after['statements'][-1]['action']}, 1 statement:",
+                       "  home:17 not on the ice from 00:05:20.000 to 00:05:22.000"], out
+    assert result.stderr.splitlines()[-1] == f"hstream-shifts correct: {left_unflushed(path)}", result.stderr
+    undone = json.loads(path.read_text())
+    assert undone["statements"][-1]["void"] and undone["revision"] == after["revision"] + 1, undone
+    assert [statement.get("void", False) for statement in undone["statements"][:-1]] == [
+        statement.get("void", False) for statement in before["statements"]], "one action is taken back"
+
     # The corrections are saved and the game's inventory cannot be refreshed after them: said, and the status
     # is a failure, with the statement where it is and what is left of the player still printed.
-    path = game / "_hockeymon" / "shifts" / "corrections.json"
     count = len(json.loads(path.read_text())["statements"])
     (game / "_hockeymon" / ".manifest.lock").unlink()
     (game / "_hockeymon" / ".manifest.lock").mkdir()
@@ -5355,6 +5441,15 @@ def correction_corners(games, maker):
                                               "inventory could not be refreshed: "), errors
     assert out[0] == "home:17 not on the ice from 00:05:12.000 to 00:05:14.000 of the game, 2.000 s", out
     assert out[1].startswith("home:17: "), out
+    # Where the flush fails and the inventory cannot be refreshed, both are said, each in its line.
+    result = unflushed(games, game, "correct", game, "--player", "home:17", "--off", "00:05:30-00:05:32", "--clock",
+                       "game")
+    errors = result.stderr.splitlines()
+    assert result.returncode == FAILED and len(json.loads(path.read_text())["statements"]) == count + 2, result
+    assert errors[-2] == f"hstream-shifts correct: {left_unflushed(path)}", errors
+    assert errors[-1].startswith("hstream-shifts correct: the corrections are saved, but the game's inventory could "
+                                 "not be refreshed: "), errors
+    assert result.stdout.startswith("home:17 not on the ice from 00:05:30.000 to 00:05:32.000 of the game, "), result
     # The corrections cannot be written: a failure, and they are as they were.
     if os.geteuid() != 0:
         before = path.read_bytes()
@@ -5453,6 +5548,32 @@ def roster_corners(games):
     assert result.stderr.startswith("hstream-shifts roster: the roster is saved, but the game's inventory could not be "
                                     "refreshed: "), result.stderr
     assert json.loads(path.read_text())["revision"] == 2
+    # Where the flush of the roster's directory fails as well, after the roster has its name, both are said, each
+    # in its line, and the roster is the one that was typed.
+    result = unflushed(games, game, "roster", game, "--set", "home=8")
+    errors = result.stderr.splitlines()
+    assert result.returncode == FAILED and result.stdout == f"saved the roster as revision 3: {path}\n", result
+    assert errors[0] == f"hstream-shifts roster: {left_unflushed(path)}" and len(errors) == 2, errors
+    assert errors[1].startswith("hstream-shifts roster: the roster is saved, but the game's inventory could not be "
+                                "refreshed: "), errors
+    assert json.loads(path.read_text())["teams"]["home"] == {"players": [{"number": "8"}]}, path.read_text()
+
+    # The roster is saved and the flush of its directory fails after it: the step that makes its name last
+    # through a power cut. The roster is there, whole, and the inventory lists it: the command says so, prints
+    # what it saved, and fails. The same words again find that the roster says them already.
+    unsynced = games.new()
+    typed = unsynced / "_hockeymon" / "shifts" / "roster.json"
+    result = unflushed(games, unsynced, "roster", unsynced, "--set", "home=4,g31", "--own", "home", "--show")
+    assert result.returncode == FAILED, result
+    assert result.stderr == f"hstream-shifts roster: {left_unflushed(typed)}\n", result.stderr
+    assert result.stdout == (f"saved the roster as revision 1: {typed}\n"
+                             "roster revision 1, own side home\nhome: 4,g31\naway:\n"), result.stdout
+    assert json.loads(typed.read_text())["revision"] == 1 and tree(typed.parent) == [".lock", "roster.json", "work"], (
+        tree(typed.parent))
+    assert ("_hockeymon/shifts/roster.json", "file", "saved-state", "shifts") in inventory(unsynced), inventory(unsynced)
+    result = games.run("roster", unsynced, "--set", "home=4,g31", "--own", "home")
+    assert (result.returncode, result.stderr) == (DONE, ""), result
+    assert result.stdout == "the roster says that already: nothing is written\n", result.stdout
 
 
 def list_corners(games, maker):

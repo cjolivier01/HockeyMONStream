@@ -142,6 +142,7 @@ int Roster(const std::vector<std::string>& words) {
   if (const absl::Status free = shifts::CheckGameIsFree(game, *patience, waiting.cancelled); !free.ok())
     return Fail(free);
   shifts::Roster saved;
+  int status = kDone;
   {
     // The roster is read, changed and saved under the lock, so no other command's save lies between.
     auto lock = shifts::ShiftLock::Take(game, waiting);
@@ -177,13 +178,18 @@ int Roster(const std::vector<std::string>& words) {
     }
     if (StopRequested())
       return Fail(absl::CancelledError(""));
-    if (const absl::Status written = shifts::SaveRoster(lock->get(), game, *loaded, tree); !written.ok())
-      return Fail(written);
+    if (const absl::Status written = shifts::SaveRoster(lock->get(), game, *loaded, tree); !written.ok()) {
+      // A roster that has its name is saved, whatever failed after that: the command says what failed, goes
+      // on as after a save, and fails.
+      if (!shifts::SavedUnflushed(written))
+        return Fail(written);
+      Say(std::string(written.message()));
+      status = kFailed;
+    }
     // What was saved, read from the tree that was written.
     saved = *shifts::ParseRoster(*shifts::PrintRosterForSave(*loaded, tree));
   }
   // Once, when the command has written, and outside the lock: a refresh rescans all of the game's state.
-  int status = kDone;
   if (const absl::Status refreshed = game_storage::RefreshManifest(game, "shifts"); !refreshed.ok()) {
     Say("the roster is saved, but the game's inventory could not be refreshed: " + std::string(refreshed.message()));
     status = kFailed;
