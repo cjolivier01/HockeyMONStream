@@ -444,9 +444,10 @@ VideoLensMetadata parse_insta(const Bytes& data) {
   const bool dewarped = scalar(f, 43);
   result.stabilization = flow_state ? "FlowState" : "Off";
   if (flow_state && f.count(86)) {
+    constexpr std::array<const char*, 5> levels{" (unknown level)", " Standard", " High", " Low", " (level Off)"};
     const auto level = scalar(f, 86);
-    if (level >= 1 && level <= 3)
-      result.stabilization += std::array<const char*, 3>{" Standard", " High", " Low"}[level - 1];
+    if (level < levels.size())
+      result.stabilization += levels[level];
     else
       result.stabilization += " (level " + std::to_string(level) + ")";
   }

@@ -712,6 +712,10 @@ int main(int argc, char** argv) {
     };
     const auto standard = mega("standard.mp4", 107, 1);
     const auto low = mega("low.mp4", 107, 3);
+    const auto off = ReadVideoLensMetadata(mega("off.mp4", 107, 4));
+    expect(
+        off.ok() && off->stabilization == "FlowState (level Off)" && !off->unavailable_reason.empty(),
+        "An Off level must not override the camera's baked processing flags");
     const auto pair_mega = ResolveAutoInputLensForCameras({standard}, {low}, *selected);
     expect(
         !pair_mega.mismatch && !pair_mega.horizontal_fov_from_mp4 && !pair_mega.lens_from_mp4 &&
