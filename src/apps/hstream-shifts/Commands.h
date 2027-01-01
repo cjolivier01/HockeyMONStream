@@ -117,9 +117,10 @@ int Correct(const std::vector<std::string>& arguments);
 // scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture] ...
 // The scan is a program of its own, hstream-shifts-scan: it decodes pictures and runs the number reader, and
 // the tool is to start without the libraries of either. `Scan` is the command, in that program.
-// `RunScanProgram` is the tool's `scan`: it starts that program, which stands beside the tool's own file, with
-// the command's words, this command's standard input, output and error and the stops it is sent, and ends
-// with the program's status; with kMissing, by name, where the program is not there.
+// `RunScanProgram` is the tool's `scan` and the scan of its `detect`: it starts that program, which stands
+// beside the tool's own file, with the command's words, this command's standard input, output and error and
+// the stops it is sent, and ends with the program's status; with kMissing, by name, where the program is not
+// there.
 inline constexpr char kScanSynopsis[] =
     "scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture]\n"
     "      [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]";
@@ -130,7 +131,9 @@ int Scan(const std::vector<std::string>& arguments);
 int RunScanProgram(const std::vector<std::string>& arguments);
 // solve GAME [--run N] ... | solve --evidence FILE --roster FILE --out FILE ...
 int Solve(const std::vector<std::string>& arguments);
-// detect GAME [--run N] ...: the scan, and then the solve where the game has a roster
+// detect GAME [--run N] ...: the scan, through `RunScanProgram`, and then the solve in this process where the
+// game has a roster. It ends with the scan's status where that is not kDone, and with kStopped where a stop
+// is there when the scan has ended.
 int Detect(const std::vector<std::string>& arguments);
 
 // What `roster GAME --suggest` prints, and `detect` for a game without a roster: the numbers the evidence of

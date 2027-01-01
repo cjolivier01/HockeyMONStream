@@ -1,6 +1,7 @@
 // hstream-shifts solve, detect and what `roster --suggest` prints: from a run's evidence and the game's roster
-// to the run's shift list; the scan and then the solve in one command; and a roster from the evidence alone,
-// for a game nobody typed one for.
+// to the run's shift list; the scan and then the solve in one command, the scan in the program the tool
+// starts for one (ScanProgram.cpp) and the solve here; and a roster from the evidence alone, for a game
+// nobody typed one for. A solve and a suggestion start no program.
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/resource.h>
@@ -500,13 +501,21 @@ int Detect(const std::vector<std::string>& words) {
   if (const auto text = arguments.Value("--run"))
     run = RunNumber(*text);
   // The scan, as `scan GAME` runs it, in the program the tool starts for a scan: a game that holds the run's
-  // evidence already is not scanned again.
+  // evidence already is not scanned again. The scan is that program's process and the solve is this one's;
+  // a scan that does not end well ends the command with its status, a missing program among that.
   std::vector<std::string> scan = {"--", game};
   for (const char* option : {"--run", "--work-dir", "--game-id"})
     if (const auto value = arguments.Value(option))
       scan.insert(scan.begin(), {option, *value});
   if (const int scanned = RunScanProgram(scan); scanned != kDone)
     return scanned;
+  // A stop is the whole command's. One that came while the program ran was sent on to it, and a scan that
+  // was through by then ended well all the same; under --follow-stdin the program read the standard input,
+  // and this process reads it from here on. Nothing is suggested or solved after either.
+  if (StopRequested()) {
+    Say("detect", "stopped after the scan, whose evidence is in the game; no list was written");
+    return kStopped;
+  }
   // The solve needs a roster: without one the evidence says which numbers to type. The numbers that were
   // read are the scan's own last line, and `roster --suggest` prints them for a scan that ran earlier.
   const auto roster = shifts::LoadRoster(shifts::RosterPath(game));
