@@ -40,6 +40,7 @@
 #include "hstream/src/libs/media/TestMp4.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
+#include "hstream/src/libs/program/ProgramLaunchConfig.h"
 #include "hstream/src/libs/program/ProgramOutputRotation.h"
 #include "hstream/src/libs/program/SinkSchema.h"
 #include "hstream/src/libs/recording/TelemetryReplay.h"
@@ -55,6 +56,7 @@
 #include "hstream/src/libs/stitching/RinkMaskFrameTime.h"
 #include "hstream/src/libs/stitching/StitchFrameTimeOverride.h"
 #include "hstream/src/libs/stitching/StitchingAlgorithms.h"
+#include "hstream/src/libs/stitching/StitchingReframe.h"
 #include "hstream/src/libs/tracking/LookAheadCamera.h"
 #include "src/apps/hstream-cli/ChapterLengths.h"
 #include "src/apps/hstream-cli/DetectionBenchmark.h"
@@ -64,6 +66,7 @@
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ScanLaunch.h"
+#include "src/apps/hstream-cli/amd_sides/ViewEditLaunch.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 namespace {
@@ -2749,13 +2752,29 @@ void TheTools(const fs::path& root) {
 
 // What the start-up sees of the calibration a launch makes, and what of it is a later part's, is not
 // played yet, or is refused for how the two programs read it.
+// A maps' record that names the frame plan its alignment was solved from (`plan`, sixty-four hexadecimal
+// digits, or `none`), in the first form of the record that holds one: maps of the whole canvas, 2048 by 1024,
+// under no limit, as the fixture's own record has them.
+std::string RecordOfAPlan(const std::string& plan) {
+  return "version=10\nmax-output-width=0\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+         "source-canvas-height=1024\ncanvas-width=2048\ncanvas-height=1024\nmax-output-width-applied=0\n"
+         "max-canvas-dimension-applied=0\nmapping-backend=nona\nprojection=general-panini\n"
+         "projection-parameters=100,0,0\nprojection-auto-fov=1\nprojection-horizontal-fov=195\n"
+         "projection-auto-canvas=1\nprojection-auto-crop=0\ncamera-configuration=auto\n"
+         "camera-horizontal-fov=125\ncamera-vertical-fov=70\ncontrol-point-matcher=akaze-hamming\n"
+         "akaze-calibration-fingerprint=absent\nprojection-rotation-0=0\nprojection-rotation-1=0\n"
+         "projection-rotation-2=0\nprojection-crop-0=0\nprojection-crop-1=1\nprojection-crop-2=0\n"
+         "projection-crop-3=1\ncontrol-point-resolution=2k\ncalibration-frame-selection=" +
+      plan + "\ncalibration-frame-diagnostics=representative=0;pooled=0;accepted=10\n";
+}
+
 void TheSight(const fs::path& settings, const fs::path& state, const fs::path& home, const YAML::Node& saved) {
   // A reading as text: what is made, whether in the launch's own graph, and why.
   const auto told = [](const absl::StatusOr<amd::SeenCalibration>& seen) {
     if (!seen.ok())
       return "error: " + std::string(seen.status().message());
-    return std::string(seen->solves ? "solves " : "") + (seen->masks ? "masks " : "") +
-        (seen->in_its_own_graph ? "own " : "") + "[" + seen->why + "]";
+    return std::string(seen->solves ? "solves " : "") + (seen->reframes ? "reframes " : "") +
+        (seen->masks ? "masks " : "") + (seen->in_its_own_graph ? "own " : "") + "[" + seen->why + "]";
   };
   const auto see = [&](const std::vector<std::string>& options, const amd::CalibratingLine& line, bool asked = false) {
     const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
@@ -3433,43 +3452,59 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
       row(keeps({undrawn}, monitor, false), "nothing", "a forced panorama into the sink that discards");
     }
   }
-  // A view edit: the saved request, and a calibration pending from the stage that frames.
-  const std::string edit =
-      "calibrating: the saved stitching calibration of game is not complete (a view edit is pending)";
+  // A view edit (unit 30g). A saved request that does not read is refused by name, and a forced line plays
+  // no request: the configurator cancels it, and the launch is a forced solve's. A calibration pending from
+  // the stage that frames with no request is no launch's.
   {
     YAML::Node requested = YAML::Clone(saved);
     requested["hstream_ui"]["stitching_calibration"]["reframe"]["requested"] = true;
     write(requested);
-    row(later({}, Program(), false), edit, "a saved request to frame the alignment again");
-    row(later({undrawn}, forced(Panorama()), false), edit, "which a forced launch does not pass either");
+    row(later({}, Program(), false),
+        "calibrating a game whose view edit is pending: game saves a request to frame its alignment again "
+        "(hstream_ui.stitching_calibration.reframe), and the request does not read: Invalid or unsupported stitching "
+        "reframe intent",
+        "a saved request that does not read");
+    row(later({undrawn}, forced(Panorama()), false), "nothing", "which a forced launch cancels and does not play");
     write(stated("pending", "canvas", "pending"));
-    row(later({}, Program(), false), edit, "a calibration pending from the stage that frames");
+    row(later({}, Program(), false),
+        "calibrating: the saved stitching calibration of game is not complete (it is pending from the stage that "
+        "frames, with no request to frame its alignment again)",
+        "a calibration pending from the stage that frames, with no request");
     write(saved);
   }
-  // Another canvas width, by the account's settings: a view request where the alignment is kept, and the
-  // launch's own canvas where it is made.
+  // Another canvas width, by the account's settings. The fixture's calibration names no selection of its
+  // control points, so it was made with the old one, which is not the launch's: the configurator stages no
+  // view edit for it and the stitcher would solve. With the claim of the solve that made it, which names the
+  // selection, the configurator stages a view edit, for which the saved calibration has to be a source, the
+  // launch's settings ones the library frames, and a reframe's tools there.
   {
     const fs::path account = home / ".hstream" / "hstream.yaml";
     fs::create_directories(account.parent_path());
     std::ofstream(account) << "stitching: {max_output_width: 1024}\n";
+    const std::string solved =
+        " (the saved maps are of another canvas width): a choice of the solve is not the one the layers below the line "
+        "give (the control points' selection: the launch's quality-coverage, the layers' legacy), so the configurator "
+        "stages no view edit and the stitcher would make the alignment again from its input, under an owner it "
+        "reserves: a solve, not a view edit";
     row(later({}, Program(), false),
-        "calibrating: the AMD launcher would calibrate game before it plays Program (the saved maps are of another "
-        "canvas width)",
-        "a narrower canvas for Program");
+        "calibrating: the AMD launcher would calibrate game before it plays Program" + solved,
+        "a narrower canvas for Program, on a calibration made with another selection: a solve, not a view edit");
     row(later({}, Panorama(), false),
-        "calibrating: the AMD launcher would calibrate game before it plays its stitched panorama (the saved maps "
-        "are of another canvas width)",
+        "calibrating: the AMD launcher would calibrate game before it plays its stitched panorama" + solved,
         "and for the panorama");
     // A forced line makes the alignment again at the launch's width: its clean removes the saved output
     // first. A line whose reference is another time than the game's does not: the configurator publishes the
     // request to frame the saved alignment again beside the pending calibration, and the launch then solves,
-    // frames again, makes its mask and ends at the application's count of preparation passes.
+    // frames again, makes its mask and ends at the application's count of preparation passes. A line that
+    // names the game's own reference is asked as one that names none.
     row(later({undrawn}, forced(Program()), false), "nothing", "a forced line makes its alignment at that width");
-    for (const char* reference : {"00:00:05", "00:00:00"})
-      row(later({undrawn}, named(Program(), reference), false),
-          "calibrating: the AMD launcher would calibrate game before it plays Program (the saved maps are of "
-          "another canvas width)",
-          std::string("a line that names the reference ") + reference + " is refused for the width");
+    row(later({undrawn}, named(Program(), "00:00:05"), false),
+        "calibrating: the AMD launcher would calibrate game before it plays Program (the saved maps are of "
+        "another canvas width)",
+        "a line that names another reference is refused for the width");
+    row(later({undrawn}, named(Program(), "00:00:00"), false),
+        "calibrating: the AMD launcher would calibrate game before it plays Program" + solved,
+        "a line that names the game's own reference is refused as one that names none");
     // A forced line whose reference is another time is a line of another reference too: the forcing word
     // does not reach the pass that frames again. One that names the game's own reference is a forced line.
     row(later({undrawn}, named(forced(Program()), "00:00:05"), false),
@@ -3483,7 +3518,248 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
     row(later({undrawn}, named(forced(Program()), "00:00:00"), false),
         "nothing",
         "a forced line that names the game's own reference makes its alignment at that width");
+    // The same calibration with its claim: a view edit the configurator stages.
+    const std::string framed =
+        "calibrating for a view that is not the game's own: the saved alignment of game would be framed again (a view "
+        "edit the configurator stages: the saved maps are of other limits than the launch's), and ";
+    YAML::Node claimed = YAML::Clone(saved);
+    YAML::Node calibration = claimed["hstream_ui"]["stitching_calibration"];
+    calibration["backend_generation"] =
+        YAML::Load("{invalidation_id: solve, control_point_selection: quality-coverage}");
+    write(claimed);
+    row(later({}, Program(), false),
+        framed + "Reframe requires the saved positive control-point budget and frame count",
+        "a calibration that saves neither of its solve's two numbers is no source of a view edit");
+    calibration["control_points"] = 1500;
+    calibration["frame_count"] = 1;
+    write(claimed);
+    const char* tools[] = {"HM_PANO_MODIFY", "HM_PANO_TRAFO", "HM_NONA", "HM_ENBLEND"};
+    std::map<std::string, std::optional<std::string>> kept;
+    for (const char* tool : tools) {
+      const char* value = std::getenv(tool);
+      kept[tool] = value ? std::optional<std::string>(value) : std::nullopt;
+      setenv(tool, "/bin/sh", 1);
+    }
+    row(later({undrawn}, Program(), false),
+        "nothing",
+        "a view edit the configurator stages of a source, its tools there");
+    row(later({}, Panorama(), false), "nothing", "and on the panorama's line");
+    // A view framed again is a new stitched output, as a new alignment is: the corners the game has saved are
+    // retired, the four at nought among them, and a launch that draws or reads the board would find none at
+    // its first picture. Unit 30d plays that behind a new alignment; behind a view edit it is not played yet.
+    row(later({}, Program(), false),
+        "selecting the scoreboard's corners behind a view framed again: the launch draws or reads a scoreboard, and "
+        "Program of game would find no corners for it at its first picture once its view is framed again (a view "
+        "edit the configurator stages: the saved maps are of other limits than the launch's); no launch of the one "
+        "application has played a scoreboard without corners behind a view edit",
+        "a view edit of Program's line on a game whose board is switched off by its corners");
+    // A view edit on a launch that turns the saved output (unit 30c): the configurator leaves the turn to the
+    // request's passes, whose commit drops the saved output, and no launch of the one application has framed
+    // a view at another rotation than its saved output's.
+    {
+      const std::string turned =
+          "framing a saved alignment again on a launch that turns the saved output: game would be framed again (a "
+          "view edit the configurator stages: the saved maps are of other limits than the launch's), and the game's "
+          "record of the rotation its rink mask was made for is none and the launch's stitched output is rotated by "
+          "1.5; no launch of the one application has framed a view at another rotation than its saved output's";
+      row(later({undrawn, "stitching.post_stitch_rotate_degrees=1.5"}, Program(), false),
+          turned,
+          "a view edit on a launch that turns the saved output");
+      row(later({"stitching.post_stitch_rotate_degrees=1.5"}, Panorama(), false),
+          turned,
+          "and on the panorama's line");
+    }
+    // A camera framed by the rink map behind a view framed again: the reviewed map is of the view the launch
+    // replaces, and no load of it succeeds on such a launch. The panorama's line frames nothing.
+    {
+      YAML::Node framing = YAML::Clone(claimed);
+      framing["pipeline"]["ds-playtracker"]["private-properties"]["rink-camera-enable"] = 1;
+      write(framing);
+      row(later({undrawn}, Program(), false),
+          "a camera framed by the rink map on a launch that frames its alignment again: the reviewed rink map of "
+          "game is of the view the launch replaces (a view edit the configurator stages: the saved maps are of "
+          "other limits than the launch's), and rink-aware framing could not start behind the view edit",
+          "a view edit of a game whose settings frame the camera by the rink map");
+      row(later({}, Panorama(), false), "nothing", "and the panorama's line of that game, which frames nothing");
+      write(claimed);
+    }
+    // Under outputs a view edit is not played yet, in passes or in the launch's own graph.
+    const std::string under_outputs =
+        "framing a saved alignment again with an archive or a preview on the line: game would be framed again (a view "
+        "edit the configurator stages: the saved maps are of other limits than the launch's) before the launch that "
+        "writes or shows; no launch of the one application has framed a view under outputs";
+    row(later({}, Program({"ENCODE_FILE"}), true), under_outputs, "a view edit in passes, into an archive");
+    row(later({undrawn}, Program(), false, false, true),
+        "framing a saved alignment again in a managed run: game would be framed again (a view edit the configurator "
+        "stages: the saved maps are of other limits than the launch's) before the run that is published; no launch "
+        "of the one application has framed a view under a manifest",
+        "a view edit in a managed run");
+    row(later({first_frame}, Program({"RENDER"}), true),
+        under_outputs,
+        "and in the launch's own graph, under a preview");
+    row(later({first_frame, undrawn}, Program(), false),
+        "nothing",
+        "a view edit in the launch's own graph, into the sink that discards");
+    row(later({"telemetry.reuse.mode=tracks"}, Program(), false),
+        "a launch the application refuses once the game is claimed: Historical telemetry requires completed, "
+        "unchanged stitching calibration (game would be calibrated first: a view edit the configurator stages: the "
+        "saved maps are of other limits than the launch's)",
+        "a view edit before a recording's replay");
+    setenv("HM_PANO_MODIFY", "/no/such/tool", 1);
+    row(later({}, Program(), false),
+        "framing a saved alignment again without Hugin's tools: HM_PANO_MODIFY is not executable: /no/such/tool",
+        "a view edit the configurator stages where pano_modify is not there");
+    setenv("HM_PANO_MODIFY", "/bin/sh", 1);
+    // A file of the alignment that is missing: the configurator would stage the edit and fail at its source.
+    {
+      const fs::path seam = settings.parent_path() / "seam_file.png";
+      fs::rename(seam, seam.string() + ".away");
+      row(later({}, Program(), false),
+          framed + "its saved cameras or a file of that alignment are missing",
+          "a view edit the configurator stages of a calibration that has lost a file");
+      fs::rename(seam.string() + ".away", seam);
+    }
+    // A mapping the library does not frame.
+    {
+      YAML::Node other = YAML::Clone(claimed);
+      other["stitching"]["mapping_backend"] = "opencv-magsac";
+      write(other);
+      row(later({}, Program(), false),
+          framed + "Reframing requires an optimized NONA alignment; explicitly recalibrate to change the solver",
+          "a view edit the configurator stages under a mapping that has none");
+      write(claimed);
+    }
+    // The whole canvas: maps made under a limit, and a launch that names none.
     fs::remove(account);
+    {
+      const fs::path record = settings.parent_path() / hm::stitching::kStitchCanvasProvenanceArtifact;
+      std::string before;
+      {
+        std::ifstream read(record);
+        before.assign(std::istreambuf_iterator<char>(read), std::istreambuf_iterator<char>());
+      }
+      // Maps made under a limit that did not narrow them (2048 over a source canvas of 2048): the record
+      // names that limit, the launch names none, and the configurator frames again for the record's number
+      // alone. The canvas is the whole one already, so the launch is opened.
+      std::string limited = before;
+      const std::string none = "max-output-width=0\n";
+      const size_t at = limited.find(none);
+      Expect(at != std::string::npos, "the fixture's record names no width limit");
+      if (at != std::string::npos)
+        limited.replace(at, none.size(), "max-output-width=2048\n");
+      std::ofstream(record) << limited;
+      row(later({undrawn}, Program(), false),
+          "nothing",
+          "no width by the line over maps made under a limit that did not narrow them: a view edit, opened");
+      row(later({"stitching.max_output_width=2048", undrawn}, Program(), false),
+          "nothing",
+          "the maps' own width by the line, which the game's layers do not name: a view edit, opened");
+      row(later({"stitching.max_output_width=1536", undrawn}, Program(), false),
+          "nothing",
+          "another width by the line: opened");
+      setenv("HM_PANO_TRAFO", "/no/such/tool", 1);
+      row(later({"stitching.max_output_width=2048"}, Program(), false),
+          "framing a saved alignment again without Hugin's tools: HM_PANO_TRAFO is not executable: /no/such/tool",
+          "the maps' own width by the line where the in-process renderer's tool is not there");
+      setenv("HM_PANO_TRAFO", "/bin/sh", 1);
+      // Maps a limit narrowed (1024 of 2048), and a launch that names none: the whole canvas, framed again.
+      std::ofstream(record) << "version=2\nmax-output-width=1024\nmax-canvas-dimension=0\nsource-canvas-width=2048\n"
+                               "source-canvas-height=1024\ncanvas-width=1024\ncanvas-height=512\n"
+                               "max-output-width-applied=1\nmax-canvas-dimension-applied=0\n";
+      row(later({undrawn}, Program(), false), "nothing", "a view edit to no width limit, over maps a limit narrowed");
+      row(later({}, Panorama(), false), "nothing", "and on the panorama's line");
+      row(later({"stitching.max_output_width=1024", undrawn}, Program(), false),
+          "nothing",
+          "the narrowed maps' own width by the line: a view edit, opened");
+      row(later({"stitching.max_output_width=1536", undrawn}, Program(), false),
+          "nothing",
+          "another width than the narrowed maps': a view edit, opened");
+      std::ofstream(record) << before;
+      // An alignment that was solved from a frame plan is framed again only where the game keeps the plan's
+      // frames (ViewEditInputsNotRetained; amd_calibration_launch_test's rows of a solve's saved inputs hold
+      // the question on a plan the library made). Here the record names a plan and the game's settings
+      // none: the library's staging would refuse the source once the configurator has the game.
+      const std::vector<std::string> narrower{"stitching.max_output_width=1536", undrawn};
+      row(later(narrower, Program(), false), "nothing", "a view edit by the line's width, the record naming no plan");
+      std::ofstream(record) << RecordOfAPlan("none");
+      row(later(narrower, Program(), false), "nothing", "the same over a record of the form that names a plan");
+      std::ofstream(record) << RecordOfAPlan(std::string(64, 'a'));
+      {
+        const std::string said = later(narrower, Program(), false);
+        Expect(
+            said.rfind(
+                "calibrating for a view that is not the game's own: the saved alignment of game would be "
+                "framed again (a view edit the configurator stages: ",
+                0) == 0 &&
+                said.find("), and Player frame selection: invalid plan YAML: expected a map") != std::string::npos,
+            "a view edit the configurator stages of an alignment solved from a plan the game does not keep: " + said);
+      }
+      // A SAVED REQUEST that reads, pending under its owner, which asks for a width of 1536.
+      YAML::Node requested = YAML::Clone(claimed);
+      // The game's own settings name the width by then: the configurator writes the view it stages.
+      requested["stitching"]["max_output_width"] = 1536;
+      {
+        YAML::Node state_of = requested["hstream_ui"]["stitching_calibration"];
+        state_of["status"] = "pending";
+        state_of["stale_from"] = "canvas";
+        state_of["invalidation_id"] = "view";
+        YAML::Node request = state_of["reframe"];
+        request["version"] = 1;
+        request["source_generation"] = "generation";
+        request["source_owner"] = "solve";
+        request["desired_owner"] = "view";
+        request["source_diagnostics"] = "";
+        request["source_solver"]["matcher"] = "akaze-hamming";
+        request["source_view"]["projection"] = "general-panini";
+        request["source_backend_generation"]["invalidation_id"] = "solve";
+        request["desired_view"]["projection"] = "general-panini";
+        request["desired_view"]["max_output_width"] = 1536;
+        request["source_image_sha256"].push_back(std::string(64, 'b'));
+        request["source_image_sha256"].push_back(std::string(64, 'b'));
+      }
+      write(requested);
+      const std::string pending =
+          "calibrating a game whose view edit is pending: game saves a request to frame its "
+          "alignment again";
+      {
+        // The same record still names a plan: the library's validation of the request would refuse it.
+        const std::string said = later({undrawn}, Program(), false);
+        Expect(
+            said == pending + ", and Player frame selection: invalid plan YAML: expected a map",
+            "a saved request of an alignment solved from a plan the game does not keep: " + said);
+        row(later({undrawn}, forced(Program()), false),
+            "nothing",
+            "which a forced line, playing no request, is not asked");
+      }
+      std::ofstream(record) << before;
+      row(later({undrawn}, Program(), false), "nothing", "a saved request that reads, its alignment's files there");
+      // The request's own width by the line is the request's own line: opened. Another width is refused.
+      row(later(narrower, Program(), false), "nothing", "a saved request on a line that names the width it asks for");
+      row(later({"stitching.max_output_width=1024", undrawn}, Program(), false),
+          pending +
+              " (hstream_ui.stitching_calibration.reframe), and the launch's options or overlay name another canvas "
+              "width than the request's (stitching.max_output_width: 1024, the request's 1536), for which the "
+              "configurator would stage the request again: a saved request is played as it was saved",
+          "a saved request on a line that names another width");
+      // A file of the request's alignment that is not there.
+      {
+        const fs::path seam = settings.parent_path() / "seam_file.png";
+        fs::rename(seam, seam.string() + ".away");
+        row(later({undrawn}, Program(), false),
+            pending + ", and its saved cameras or a file of that alignment are missing",
+            "a saved request one file of whose alignment is not there");
+        row(later({undrawn}, forced(Program()), false), "nothing", "which a forced line is not asked either");
+        fs::rename(seam.string() + ".away", seam);
+      }
+      write(claimed);
+    }
+    for (const char* tool : tools) {
+      if (kept[tool])
+        setenv(tool, kept[tool]->c_str(), 1);
+      else
+        unsetenv(tool);
+    }
+    write(saved);
   }
   // The scoreboard is no later part's (unit 30d): a launch of Program that makes the alignment retires the
   // corners the game has saved, the four at nought among them, and what the launch then does at its first
@@ -3615,10 +3891,283 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
           "a limit of control points that is a word");
     }
   }
+  // A view edit (unit 30g): the saved alignment is framed again, with no stage of a solve; a mask is made
+  // where the line makes one, and the panorama's line, which makes none, frames in its own graph.
+  {
+    const std::string request = "a view edit is pending: the saved request to frame the alignment again";
+    YAML::Node requested = YAML::Clone(saved);
+    requested["hstream_ui"]["stitching_calibration"]["reframe"]["requested"] = true;
+    write(requested);
+    row(see({}, Program()), "reframes masks [" + request + "]", "a saved request on Program's line");
+    row(see({}, Panorama()), "reframes own [" + request + "]", "a saved request on the panorama's line");
+    row(see({}, Panorama(true)), "reframes masks [" + request + "]", "and on the panorama's line with its mask");
+    row(see({first_frame}, Program()),
+        "reframes masks own [" + request + "]",
+        "a saved request with a first-frame mask");
+    row(see({}, forced(Program())), "solves masks [--force-reconfigure]", "a forced line makes the alignment again");
+    // A view the configurator stages itself: the fixture's calibration with the claim of its solve, which
+    // names the control points' selection.
+    YAML::Node claimed = YAML::Clone(saved);
+    claimed["hstream_ui"]["stitching_calibration"]["backend_generation"] =
+        YAML::Load("{invalidation_id: solve, control_point_selection: quality-coverage}");
+    write(claimed);
+    row(see({}, Program()), "[]", "the layers' own view over maps of it: nothing is seen");
+    row(see({"stitching.max_output_width=2048"}, Program()),
+        "reframes masks [a view edit the configurator stages: the width limit: the launch's 2048, the layers' 0]",
+        "a width by the line that the layers do not name");
+    row(see({"stitching.max_output_width=2048"}, Panorama()),
+        "reframes own [a view edit the configurator stages: the width limit: the launch's 2048, the layers' 0]",
+        "the same on the panorama's line");
+    const fs::path account = home / ".hstream" / "hstream.yaml";
+    fs::create_directories(account.parent_path());
+    std::ofstream(account) << "stitching: {max_output_width: 1024}\n";
+    row(see({}, Program()),
+        "reframes masks [a view edit the configurator stages: the saved maps are of other limits than the launch's]",
+        "the account's width over maps of none");
+    row(see({"stitching.control_point_filtering.epipolar_ransac=true"}, Program()),
+        "solves masks [the saved maps are of another canvas width than the launch asks for]",
+        "with a filter that is not the layers' own: a solve, not a view edit");
+    // Without the claim the calibration was made with the old selection: a solve.
+    write(saved);
+    row(see({}, Program()),
+        "solves masks [the saved maps are of another canvas width than the launch asks for]",
+        "the account's width on a calibration made with another selection");
+    fs::remove(account);
+    // A width by the line that the maps fit: nothing is staged for another solve, and the maps are reused.
+    row(see({"stitching.max_output_width=2048"}, Program()),
+        "[]",
+        "a width by the line on such a calibration, which the maps fit: nothing is seen");
+    row(see({"stitching.max_output_width=1024"}, Program()),
+        "solves masks [the saved maps are of another canvas width than the launch asks for]",
+        "a narrower width by the line on such a calibration");
+  }
   write(saved);
 }
 
 } // namespace
+
+// A launch against the layers below its line (ViewEditLaunch.h, unit 30g), held row by row to the configurator's
+// own function: hm::stitching::PrepareStitchingReframeIntentLocked, asked as Configurator::complete_configuration
+// asks it of a calibration that is saved as complete: the layers below the line with the game's file over them,
+// the saved calibration's selection and the layers' own width, against the launch's document with its width,
+// under the game's two locks. The function says "no view edit" with `false`, and with its flag where the solve's
+// choices differ; where it goes on to stage one it holds the saved calibration to be a source of one, which
+// this fixture's metadata-only files are not, so "it stages" is `true` or a failure of that hold.
+void TheLayersBelowTheLine(
+    const fs::path& settings,
+    const fs::path& state,
+    const fs::path& home,
+    const YAML::Node& saved) {
+  const fs::path game = state.parent_path();
+  const fs::path record = state / hm::stitching::kStitchCanvasProvenanceArtifact;
+  const fs::path account = home / ".hstream" / "hstream.yaml";
+  std::string kept_record;
+  {
+    std::ifstream before(record);
+    kept_record.assign(std::istreambuf_iterator<char>(before), std::istreambuf_iterator<char>());
+  }
+  // The maps' record in the fixture's own form, for the width limit `width` the maps were made under: a
+  // limit below the source canvas's 2048 narrowed them, any other left them as they were.
+  const auto recorded = [&](int width) {
+    const bool narrowed = width > 0 && width < 2048;
+    std::ofstream(record) << "version=2\nmax-output-width=" << width
+                          << "\nmax-canvas-dimension=0\nsource-canvas-width=2048\nsource-canvas-height=1024\n"
+                             "canvas-width="
+                          << (narrowed ? width : 2048) << "\ncanvas-height=" << (narrowed ? width / 2 : 1024)
+                          << "\nmax-output-width-applied=" << (narrowed ? 1 : 0)
+                          << "\nmax-canvas-dimension-applied=0\n";
+  };
+  const auto made = [](amd::ViewOfALaunch view) -> std::string {
+    switch (view) {
+      case amd::ViewOfALaunch::kPlayed:
+        return "played";
+      case amd::ViewOfALaunch::kFramedAgain:
+        return "framed again";
+      case amd::ViewOfALaunch::kSolvedAgain:
+        return "solved again";
+      case amd::ViewOfALaunch::kOtherSolveSameMaps:
+        return "another solve, the same maps";
+    }
+    return "?";
+  };
+  // The fixture's calibration with the claim of the solve that made it, which names the control points'
+  // selection: a calibration that names none was made with the old one.
+  YAML::Node claimed = YAML::Clone(saved);
+  claimed["hstream_ui"]["stitching_calibration"]["backend_generation"] =
+      YAML::Load("{invalidation_id: solve, control_point_selection: quality-coverage}");
+  struct Row {
+    const char* what;
+    // What the game's settings name beside the fixture's, the account's settings, the line's options, the
+    // width limit the saved maps were made under, and what the configurator then makes of the launch.
+    const char* own;
+    const char* accounts;
+    std::vector<std::string> options;
+    int maps;
+    const char* expected;
+    bool claim = true;
+  };
+  const std::string on =
+      "stitching.control_point_filtering.epipolar_ransac=true,"
+      "stitching.control_point_filtering.homography_consistency=true";
+  const std::vector<Row> rows{
+      {"nothing named anywhere, maps of no limit", "{}", "", {}, 0, "played"},
+      {"a width by the line where no layer names one, the maps' own",
+       "{}",
+       "",
+       {"stitching.max_output_width=2048"},
+       2048,
+       "framed again"},
+      {"a width by the line where no layer names one, other maps",
+       "{}",
+       "",
+       {"stitching.max_output_width=1536"},
+       2048,
+       "framed again"},
+      {"no width by the line over maps made under one", "{}", "", {}, 2048, "framed again"},
+      {"the account's width, the launch's own, over maps of none",
+       "{}",
+       "stitching: {max_output_width: 1024}\n",
+       {},
+       0,
+       "framed again"},
+      {"the account's width over maps of it", "{}", "stitching: {max_output_width: 1024}\n", {}, 1024, "played"},
+      {"the game's own width, by the line too, over maps of it",
+       "{stitching: {max_output_width: 2048}}",
+       "",
+       {"stitching.max_output_width=2048"},
+       2048,
+       "played"},
+      {"the game's own width over other maps", "{stitching: {max_output_width: 2048}}", "", {}, 1024, "framed again"},
+      {"another width by the line than the game's own",
+       "{stitching: {max_output_width: 2048}}",
+       "",
+       {"stitching.max_output_width=1536"},
+       2048,
+       "framed again"},
+      {"the line's two filters where the layers give none, the maps' own width",
+       "{}",
+       "",
+       {on},
+       0,
+       "another solve, the same maps"},
+      {"the line's two filters and another width: a solve, not a view edit",
+       "{}",
+       "",
+       {on + ",stitching.max_output_width=1536"},
+       2048,
+       "solved again"},
+      {"the line's two filters where the game's own settings name them",
+       "{stitching: {control_point_filtering: {epipolar_ransac: true, homography_consistency: true}}}",
+       "",
+       {on + ",stitching.max_output_width=1536"},
+       2048,
+       "framed again"},
+      {"another matcher by the line",
+       "{}",
+       "",
+       {"stitching.control_point_matcher=superpoint-lightglue"},
+       0,
+       "another solve, the same maps"},
+      {"a filter a calibration generated into the game's settings, on a line that names none",
+       "{stitching: {control_point_filtering: {epipolar_ransac: true, homography_consistency: false}}, hstream_ui: "
+       "{generated_control_point_filtering: {generated: {epipolar_ransac: true, homography_consistency: false}}}}",
+       "",
+       {},
+       0,
+       "another solve, the same maps"},
+      {"a calibration that names no selection, and so was made with the old one",
+       "{}",
+       "",
+       {},
+       0,
+       "another solve, the same maps",
+       false},
+      {"the same with a width by the line over other maps",
+       "{}",
+       "",
+       {"stitching.max_output_width=1536"},
+       2048,
+       "solved again",
+       false},
+  };
+  for (const Row& row : rows) {
+    YAML::Node own = YAML::Clone(row.claim ? claimed : saved);
+    const YAML::Node more = YAML::Load(row.own);
+    for (const auto& section : more)
+      for (const auto& entry : section.second)
+        own[section.first.as<std::string>()][entry.first.as<std::string>()] = entry.second;
+    std::ofstream(settings) << own << '\n';
+    fs::create_directories(account.parent_path());
+    if (*row.accounts)
+      std::ofstream(account) << row.accounts;
+    else
+      fs::remove(account);
+    recorded(row.maps);
+    const std::string what = std::string("the layers below the line: ") + row.what;
+    const auto launch = amd::ResolveProgramLaunch(Launch("game", row.options));
+    if (!launch.ok()) {
+      Expect(false, what + ": unresolved: " + launch.status().ToString());
+      continue;
+    }
+    // The start-up's reading.
+    const amd::LaunchAgainstItsLayers compared = amd::CompareLaunchWithItsLayers(*launch);
+    hm::program::ProgramLaunchConfig as_the_launcher;
+    as_the_launcher.game = launch->game;
+    as_the_launcher.configuration = launch->configuration;
+    const auto canvas = hm::program::SavedProgramCanvasMatchesLaunch(as_the_launcher);
+    Expect(compared.read, what + ": the launch reads against its layers");
+    Expect(canvas.ok(), what + ": the maps' record reads: " + canvas.status().ToString());
+    if (!compared.read || !canvas.ok())
+      continue;
+    const std::string mine = made(amd::ViewTheConfiguratorMakes(compared, !*canvas));
+    Expect(mine == row.expected, what + ": the start-up reads " + mine + ", expected " + row.expected);
+    // The configurator's function, on the two documents the configurator gives it.
+    auto artifacts = hm::stitching::HuginProject::RecoverAndLock(game);
+    auto transaction = hm::stitching::GameConfigTransactionLock::Acquire(game);
+    Expect(artifacts.ok() && transaction.ok(), what + ": the game's two locks");
+    if (!artifacts.ok() || !transaction.ok())
+      continue;
+    const auto published = hm::stitching::HuginProject::ReadCanvasProvenanceLocked(game);
+    Expect(
+        published.ok() && published->has_value() && (**published).max_output_width == static_cast<size_t>(row.maps),
+        what + ": the maps' record reads as the library reads it");
+    YAML::Node latest = YAML::LoadFile(settings.string());
+    YAML::Node before = hm::config::MergeNodes(YAML::Clone(launch->lower), YAML::Clone(latest), false);
+    const auto selection = hm::stitching::read_saved_control_point_selection(latest);
+    Expect(selection.ok(), what + ": the saved calibration's selection reads");
+    if (!selection.ok())
+      continue;
+    before["stitching"]["control_point_selection"] = hm::stitching::ControlPointSelectionName(*selection);
+    before["stitching"]["max_output_width"] = compared.own_width;
+    YAML::Node desired = YAML::Clone(launch->Restored().values);
+    desired["stitching"]["max_output_width"] = compared.width;
+    bool another_solve = false;
+    const auto staged =
+        hm::stitching::PrepareStitchingReframeIntentLocked(game, before, desired, "a-view", latest, &another_solve);
+    const bool stages = !staged.ok() || *staged;
+    const std::string library = stages ? "framed again" : another_solve ? "another solve" : "played";
+    const std::string expected =
+        std::string(row.expected) == "solved again" || std::string(row.expected) == "another solve, the same maps"
+        ? "another solve"
+        : row.expected;
+    Expect(
+        library == expected,
+        what + ": the configurator's function says " + library +
+            (staged.ok() ? std::string() : " (" + std::string(staged.status().message()) + ")") + ", expected " +
+            expected);
+    // Where it goes on to stage, what stops it on this fixture is its hold on the source, never the documents.
+    if (!staged.ok())
+      Expect(
+          std::string(staged.status().message()).find("Cannot prepare stitching reframe") == std::string::npos &&
+              std::string(staged.status().message()).find("must be a map") == std::string::npos,
+          what +
+              ": the function was stopped by the source, not by a document: " + std::string(staged.status().message()));
+  }
+  // The game, its record and the account as they were.
+  std::ofstream(settings) << saved << '\n';
+  std::ofstream(record) << kept_record;
+  fs::remove(account);
+}
 
 // A choice of the calibration that is not the saved calibration's own (ChoiceIsNotTheSavedCalibrations): the
 // matcher and the control points' filtering of the launch against the claim of the saved state's owner, or,
@@ -5835,6 +6384,86 @@ void TheSavedSolveInputs(const fs::path& settings, const fs::path& game, const Y
         "a plan without its retained frames");
     fs::rename(aside, bundle);
   }
+  // A VIEW FRAMED AGAIN asks the plan's retained frames too (ViewEditInputsNotRetained): by the plan the
+  // maps' record names, in the library's words for each test of its staging.
+  {
+    const fs::path record = game / "_hockeymon" / hm::stitching::kStitchCanvasProvenanceArtifact;
+    std::string kept;
+    {
+      std::ifstream input(record);
+      kept.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    }
+    Expect(!kept.empty(), "the fixture's game has its maps' record");
+    const auto framed = [&]() -> std::string {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", {no_board}));
+      if (!launch.ok())
+        return "unresolved: " + launch.status().ToString();
+      return Said(asking::OfALaunch(*launch, "ViewEditInputsNotRetained", [&] {
+        return amd::ViewEditInputsNotRetained(*launch);
+      }));
+    };
+    write(with_plan(true));
+    row(framed(), "nothing", "a record that names no plan asks for no frames");
+    std::ofstream(record) << RecordOfAPlan("none");
+    row(framed(), "nothing", "nor does one of the form that names a plan, naming none");
+    std::ofstream(record) << RecordOfAPlan(plan.fingerprint);
+    row(framed(), "nothing", "the record's plan, which is the game's, with its retained frames");
+    write(with_plan(false));
+    row(framed(), "nothing", "and with no fingerprint beside the plan");
+    {
+      YAML::Node other = with_plan(true);
+      other["stitching"]["calibration_frame_inputs_fingerprint"] = std::string(64, 'a');
+      write(other);
+      row(framed(),
+          "Reframe retained input reference does not match the selected plan",
+          "a view edit where the fingerprint beside the plan is not the plan's");
+      other["stitching"].remove("calibration_frame_selection");
+      write(other);
+      row(framed(),
+          "Player frame selection: invalid plan YAML: expected a map",
+          "a view edit where the record names a plan and the game's settings none");
+    }
+    write(with_plan(true));
+    std::ofstream(record) << RecordOfAPlan(std::string(64, 'c'));
+    row(framed(), "Reframe selected input identity changed", "a view edit where the record's plan is not the game's");
+    std::ofstream(record) << RecordOfAPlan(plan.fingerprint);
+    const fs::path aside = game / "_hockeymon" / "player-frame-inputs-aside";
+    fs::rename(bundle, aside);
+    const std::string listed = Listing(game);
+    row(framed(),
+        "Reframe requires the complete retained selected PNG bundle",
+        "a view edit where the plan's frames are gone, their fingerprint named");
+    Expect(Listing(game) == listed, "and the question left the game as it was");
+    write(with_plan(false));
+    row(framed(),
+        "Reframe requires the complete retained selected PNG bundle",
+        "a view edit where the plan's frames are gone, no fingerprint named");
+    fs::rename(aside, bundle);
+    // A bundle that is there and does not load: a thumbnail of it was changed, and the store's inspection
+    // reads the thumbnails. The store's own words, and neither "nothing" nor the sentence of a bundle that
+    // is not there.
+    {
+      const fs::path thumbnail = bundle / "left_0.jpg";
+      std::string picture;
+      {
+        std::ifstream input(thumbnail, std::ios::binary);
+        picture.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+      }
+      Expect(!picture.empty(), "the bundle has its first thumbnail for the view edit's row: " + thumbnail.string());
+      if (!picture.empty()) {
+        fs::permissions(thumbnail, fs::perms::owner_write, fs::perm_options::add);
+        std::ofstream(thumbnail, std::ios::binary | std::ios::trunc) << "another picture";
+        write(with_plan(true));
+        const std::string said = framed();
+        Expect(
+            !said.empty() && said != "nothing" && said != "Reframe requires the complete retained selected PNG bundle",
+            "a view edit where a thumbnail of the plan's bundle was changed is the store's to refuse: " + said);
+        std::ofstream(thumbnail, std::ios::binary | std::ios::trunc) << picture;
+      }
+    }
+    std::ofstream(record) << kept;
+    write(with_plan(true));
+  }
   // A thumbnail of the bundle changed: the store's inspection reads the thumbnails.
   {
     const fs::path thumbnail = bundle / "left_0.jpg";
@@ -7071,6 +7700,7 @@ int main(int argc, char** argv) {
   TheTracker();
   TheLaunchersChecks(settings, saved);
   TheSight(settings, state, home, saved);
+  TheLayersBelowTheLine(settings, state, home, saved);
   TheTurn(settings, configs, saved);
   TheSavedOutput(settings, state, saved);
   ThePlansAndThePrompts(settings, saved);

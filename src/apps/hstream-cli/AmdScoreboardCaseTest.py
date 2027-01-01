@@ -21,15 +21,17 @@ import tempfile
 import AmdScoreboardCases as cases
 
 RATE = Fraction(60000, 1001)
-# The stand-in's recording: the first pair a little after the start, and a pair every 3 ms.
-RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pace": 0.003}
+# The stand-in's recording: the first pair a little after the start, and a pair every 3 ms. `late` is how long
+# a program whose fault is to end late behind a refusal takes: twice the time the cases give one here.
+RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pace": 0.003, "late": 2.0}
 START = "3"
 CANVAS = (1200, 400)
-# The operator's long look is a third of a second here, and a run that has stopped answering is known in two.
-PACE = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=30)
+# The operator's long look is a third of a second here, a run that has stopped answering is known in two, and
+# a run ends behind its cropper's refusal within one.
+PACE = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=30, ends=1.0)
 # The patience of a play that is to run out of it: several times what a program without a fault takes of
 # the same case, so that a play is refused for its fault and not for a slow host.
-STALLED = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=8)
+STALLED = cases.Pace(hold=0.3, look=0.05, settle=0.05, wait=0.3, patience=8, ends=1.0)
 
 GAME = """game:
   videos:
@@ -169,8 +171,8 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in cases.CASES:
             accepted(case, True, "the one application's role")
-        expect(len(cases.CASES) == 31 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
-               "thirty-one cases, and the camera's two")
+        expect(len(cases.CASES) == 39 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
+               "thirty-nine cases, and the camera's two")
         expect(cases.cases_of(True) == cases.CASES and cases.cases_of(False) == cases.CASES + cases.CAMERA_CASES,
                "the launcher plays the camera's two where no case is named, and the one application does not")
         # Beside the one application the launcher plays the same line, and the two are compared.
@@ -243,6 +245,10 @@ def main():
                 ("request_twice_answered", "second_request", False, ("the two requests' answers",)),
                 ("request_twice_answered", "second_request", True, ("the two requests' answers",)),
                 ("stop_drops_pair", "stop_at_first", False, ("the pair that waited for the operator",)),
+                ("stop_drops_pair", "stop_first_archive", False, ("the pair that waited for the operator",)),
+                ("commands_behind_page", "stop_first_archive", True, ("reads its commands before the page",)),
+                ("claim_left", "stop_first_archive", True, ("claimed",)),
+                ("status", "stop_first_archive", False, ("the status",)),
                 ("stop_drops_pair", "stop_page_archive", False, ("the pair that waited for the operator",)),
                 ("stop_drops_pair", "stop_page_archive", True, ("the pair that waited for the operator",)),
                 ("status", "stop_page_archive", True, ("the status",)),
@@ -250,16 +256,85 @@ def main():
                 ("end_runs_out", "wait_at_end", True, ("the status",)),
                 ("save_taken_stale", "save_refused", False, ("the status",)),
                 ("save_taken_stale", "save_refused", True, ("the status",)),
+                ("save_taken_stale", "save_refused_archive", False, ("the status",)),
+                ("save_taken_stale", "save_refused_archive", True, ("the status",)),
+                ("refusal_ends_late", "save_refused_archive", False, ("did not end behind its cropper's refusal",)),
+                ("refusal_ends_late", "save_refused_archive", True, ("did not end behind its cropper's refusal",)),
+                ("claim_left", "save_refused_archive", True, ("claimed",)),
                 ("request_twice_answered", "request_at_launch", True, ("the request's answer",)),
                 ("late_input", "request_at_launch", False, ("a request before the first picture",)),
                 ("first_picture_plays", "refused_first_picture", False, ("the status",)),
                 ("first_picture_plays", "refused_first_picture", True, ("the status",)),
                 ("refused_writes", "refused_first_picture", True, ("refused before the claim changed its game",)),
+                # A first picture's page under a preview.
+                ("pairs_before_page", "select_first_preview", False, ("pairs were completed before the operator",)),
+                ("pairs_before_page", "select_first_preview", True, ("pairs were completed before the operator",)),
+                ("ready_before_page", "select_first_preview", False, (stopped,)),
+                ("ready_before_page", "select_first_preview", True, (stopped,)),
+                ("commit_other_output", "select_first_preview", True, ("the committed record does not name",)),
                 # The page behind a calibration.
                 ("restart_late", "after_calibration", False, ("the restart was not acknowledged",)),
                 ("restart_late", "after_calibration", True, ("the restart was not acknowledged",)),
                 ("corners_kept_forced", "after_calibration", False, (stopped,)),
                 ("corners_kept_forced", "after_calibration", True, (stopped,)),
+                # The page where the line's own graph calibrates.
+                ("restart_late", "own_graph", False, ("the restart was not acknowledged",)),
+                ("restart_late", "own_graph", True, ("the restart was not acknowledged",)),
+                ("page_twice", "own_graph", False, ("the pages announced",)),
+                ("page_twice", "own_graph", True, ("the pages announced",)),
+                ("page_in_retiring", "own_graph", True, ("the restart was not acknowledged",)),
+                ("remade_other_way", "own_graph", False, ("the lines of a graph that is made again",)),
+                ("remade_other_way", "own_graph", True, ("the lines of a graph that is made again",)),
+                ("remade_backwards", "own_graph", True, ("the lines of a graph that is made again",)),
+                ("completion_ignored", "own_graph", False, ("the restart was not acknowledged",)),
+                ("completion_ignored", "own_graph", True, ("the restart was not acknowledged",)),
+                ("completion_other_way", "own_graph", False, ("the stages",)),
+                ("completion_other_way", "own_graph", True, ("the stages",)),
+                # The page in a graph the application keeps.
+                ("commit_other_output", "own_graph", False, ("the committed record does not name",)),
+                ("no_commit_record", "own_graph", True, ("expected one committed record",)),
+                ("pairs_before_page", "own_graph", False, ("a pair was completed before the page",)),
+                ("remade_late", "own_graph", True, ("where the graph is made again",)),
+                ("save_elsewhere", "own_graph", False, ("the corners saved",)),
+                ("restart_other_way", "own_graph", False, ("the restart's records",)),
+                ("restart_other_way", "own_graph", True, ("the restart's records",)),
+                ("completion_new_output", "own_graph", False, ("a completion asked changed the stitched output",)),
+                ("restart_late", "kept_graph", False, ("the restart was not acknowledged",)),
+                ("save_elsewhere", "kept_graph", True, ("the corners saved",)),
+                ("restart_late", "kept_graph", True, ("the restart was not acknowledged",)),
+                ("page_twice", "kept_graph", True, ("the pages announced",)),
+                ("kept_remade", "kept_graph", True, ("the lines of a graph that is made again",)),
+                ("kept_other_way", "kept_graph", False, ("a record of a graph that is kept",)),
+                ("kept_other_way", "kept_graph", True, ("the record of a graph that is kept",)),
+                # The page behind a calibration under a preview, alone and beside an archive.
+                ("ready_under_page", "calibration_preview", False,
+                 ("a first picture was shown before the page was answered",)),
+                ("ready_under_page", "calibration_preview", True,
+                 ("a first picture was shown before the page was answered",)),
+                ("ready_under_page", "calibration_preview_archive", True,
+                 ("a first picture was shown before the page was answered",)),
+                ("ready_under_page", "select_first_preview", False, (stopped,)),
+                ("ready_under_page", "select_first_preview", True, (stopped,)),
+                ("commit_other_output", "calibration_preview", True, ("the committed record does not name",)),
+                ("pairs_before_page", "calibration_preview", True, ("a pair was completed before the page",)),
+                ("completion_new_output", "calibration_preview", True,
+                 ("a completion asked changed the stitched output",)),
+                ("archive_twice", "calibration_preview_archive", False, ("the archives written",)),
+                ("archive_twice", "calibration_preview_archive", True, ("the archives written",)),
+                ("restart_late", "calibration_preview", False, ("the restart was not acknowledged",)),
+                ("restart_late", "calibration_preview", True, ("the restart was not acknowledged",)),
+                ("ready_before_page", "calibration_preview", False, ("a first picture was shown before the page",)),
+                ("ready_before_page", "calibration_preview", True, ("a first picture was shown before the page",)),
+                ("retiring_shown", "calibration_preview", True, ("the channels that said a first picture",)),
+                ("remade_other_way", "calibration_preview", False, ("the lines of a graph that is made again",)),
+                ("remade_other_way", "calibration_preview", True, ("the lines of a graph that is made again",)),
+                ("page_twice", "calibration_preview_archive", False, ("the pages announced",)),
+                ("retiring_archived", "calibration_preview_archive", True,
+                 ("the archive's pictures and the run's pairs",)),
+                ("runner_unheard", "calibration_preview_archive", False, ("the board behind a calibration",)),
+                ("no_board", "calibration_preview_archive", False, ("the board behind a calibration",)),
+                ("no_board", "calibration_preview_archive", True, ("the board behind a calibration",)),
+                ("completion_ignored", "calibration_preview_archive", True, ("the restart was not acknowledged",)),
                 # The picture a paused run keeps.
                 ("no_frame", "layout_discard", False, ("no picture was kept",)),
                 ("no_frame", "layout_preview", True, ("no picture was kept",)),
@@ -272,6 +347,15 @@ def main():
                 ("no_frame", "layout_panorama_preview", False, ("no picture was kept",)),
                 ("tones_board", "panorama_layout", False, ("the board under an exposure",)),
                 ("tones_board", "panorama_layout", True, ("the board under an exposure",)),
+                # A pause on a line that calibrates.
+                ("pause_solve_other_way", "layout_calibration", False, ("is prepared behind the calibration",)),
+                ("pause_solve_other_way", "layout_calibration", True, ("is prepared at once",)),
+                ("pause_words_other", "layout_calibration", False, ("what a pause during a solve keeps",)),
+                ("pause_words_other", "layout_calibration", True, ("what a pause during a solve keeps",)),
+                ("no_frame", "layout_calibration", False, ("no picture was kept",)),
+                ("frame_short", "layout_calibration", True, ("the picture's pixels",)),
+                ("remade_other_way", "layout_calibration", True, ("the lines of a graph that is made again",)),
+                ("completion_other_way", "layout_calibration", False, ("the stages of a completion",)),
                 # What every launch is held to.
                 ("claim_left", "forms_discard", True, ("claimed",)),
                 ("claim_left", "select_declined", False, ("claimed",)),
@@ -285,8 +369,10 @@ def main():
                 ("gap", "forms_preview", True, ("the pairs do not count from nought",)),
                 ("wrong_last_record", "reselect_setting", False, ("the last record",)),
                 ("wrong_last_record", "layout_discard", True, ("the last record",)),
-                # The application's run plays on behind a pause that failed with its page open: it stands.
-                ("pause_page_plays_on", "layout_pause_page", True, ("the run stopped answering at step",))):
+                # A run that stands paused behind its page, once the pause is resumed and the page answered:
+                # its limit's watch ends it short of its pairs.
+                ("pause_page_stands", "layout_pause_page", False, ("a run that plays on behind its pause",)),
+                ("pause_page_stands", "layout_pause_page", True, ("a run that plays on behind its pause",))):
             refused(fault, case, application, *named)
         # A program that has stopped answering, or that asks an operator nobody stands in for, does not end:
         # the case gives it its patience, here eight seconds, and refuses it.
@@ -297,8 +383,10 @@ def main():
             ("seek_taken", "reselect_open", True), ("setting_other_way", "reselect_setting", False),
             ("second_page", "second_request", False), ("second_page", "second_request", True),
             ("stop_ignored_at_page", "stop_at_first", False), ("stop_ignored_at_page", "stop_at_first", True),
-            ("detached_asks", "detached", True), ("pause_page_wrong", "layout_pause_page", False),
-            ("pause_page_wrong", "layout_pause_page", True))
+            ("stop_ignored_at_page", "stop_first_archive", False),
+            ("stop_ignored_at_page", "stop_first_archive", True),
+            ("detached_asks", "detached", True), ("pause_page_fails", "layout_pause_page", False),
+            ("pause_page_fails", "layout_pause_page", True))
         # A program without a fault ends well inside that patience, in each of those cases and roles.
         for case, application in sorted({(case, application) for _, case, application in stalled}):
             accepted(case, application, "a program without a fault, under the patience a stalled one runs out",
@@ -308,6 +396,12 @@ def main():
         # Beside the one application: readings that are not the launcher's, and a picture that is not.
         refused("readings_differ", "forms_discard", True, "the two programs' readings", launcher=True)
         refused("board_elsewhere", "graphic_archive", True, "the two programs' pictures", launcher=True)
+
+        # A Stop at a first picture's page into an archive: the one application's answer lets its run end
+        # without the pair that waited. The case takes that run, and holds that a run that says no pair left
+        # no archive.
+        found = accepted("stop_first_archive", True, "the one application's run that says no pair", "stop_drops_pair")
+        expect(found.get("frames") == 0, "stop_first_archive takes a run that says no pair and leaves no archive")
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("forms_discard", False, "a setting that waits, in a run with no page", "setting_other_way")
@@ -325,6 +419,12 @@ def main():
                 expect(words in str(error), "%s: refused as %s: %s" % (none, words, error))
             else:
                 expect(False, "%s: refused as %s" % (none, words))
+
+    # A test that is killed leaves no launch behind: a launch is a session of its own, and ends with the test
+    # that made it all the same (AmdProgramLifecycleTest.py, launched_apart).
+    left = cases.harness.left_by_a_killed_test(
+        Path(__file__).with_name("AmdScoreboardCases.py"), "cases.play(args, env, patience=120)")
+    expect(not left, "a launch whose test is killed ends with it: left %s" % left)
 
     print("%d cases played, %d failed expectations" % (count[0], len(failures)))
     return 1 if failures else 0

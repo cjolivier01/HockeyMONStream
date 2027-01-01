@@ -189,7 +189,7 @@ def main(arguments):
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
             accepted(case, True, "the one application held to the launcher", launcher=True)
-        expect(len(module.CASES) == 16, "sixteen cases")
+        expect(len(module.CASES) == 19, "nineteen cases")
 
         both = (False, True)
         status, claim, process = ("the finalizer's status",), ("claimed",), ("a process is left",)
@@ -259,6 +259,21 @@ def main(arguments):
                 ("timeline_other_lines", "board_read", (True,),
                  ("the timeline's lines are not the run's reading records",)),
                 ("timeline_no_first_line", "board_read", (True,), ("the timeline's first line",)),
+                # A game whose scoreboard's corners nobody has chosen, answered by the environment a run has.
+                # A detached run that opens a page, or saves; prompts disabled that save nothing, or open a
+                # page; and with neither: a draft that is not empty, other corners than the operator saved, a
+                # second page, and a run that asks nobody.
+                ("asks_when_detached", "corners_detached", both, ("the selector's page was opened",)),
+                ("saves_when_detached", "corners_detached", both, ("the corners the run left in the game",)),
+                ("saves_nothing_unasked", "corners_unasked", both, ("the corners the run left in the game",)),
+                ("asks_when_unasked", "corners_unasked", both, ("the selector's page was opened",)),
+                ("page_draft_not_empty", "corners_page", both, ("the page's draft",)),
+                ("page_saves_other_corners", "corners_page", both, ("the corners the run left in the game",)),
+                ("asks_twice", "corners_page", both, ("not announced once",)),
+                ("plays_without_asking", "corners_page", both, ("not announced once",)),
+                ("launcher_plays_the_job", "corners_detached", (False,), status),
+                ("refusal_other_words", "corners_unasked", (False,), ("the program's words",)),
+                ("refusal_claims", "corners_page", (False,), claim),
                 # A job that is stopped: each program's own answer.
                 ("launcher_completes", "terminated", (False,), ("the working archive",)),
                 ("cancel_keeps_claim", "terminated", (False,), ("the game's claim",)),
@@ -331,6 +346,24 @@ def main(arguments):
                 launcher_fault="launcher_keeps_timeline")
         refused(None, "board_read", True, "the launcher's words for the readings' timeline", launcher=True,
                 launcher_fault="launcher_silent_on_timeline")
+        # Corners nobody has chosen, beside the launcher: the control's own answer is held as the job's is,
+        # whichever of the two programs does it wrong; and at the page an archive without the board the
+        # operator's corners give it.
+        left = "the corners the run left in the game"
+        refused(None, "corners_detached", True, left, "the control, by the launcher", launcher=True,
+                launcher_fault="saves_when_detached")
+        refused("saves_when_detached", "corners_detached", True, left, "the job, by the one application",
+                launcher=True)
+        refused(None, "corners_unasked", True, left, "the control, by the launcher", launcher=True,
+                launcher_fault="saves_nothing_unasked")
+        refused("saves_nothing_unasked", "corners_unasked", True, left, "the job, by the one application",
+                launcher=True)
+        refused(None, "corners_page", True, "not announced once", "the control, by the launcher", launcher=True,
+                launcher_fault="plays_without_asking")
+        refused("plays_without_asking", "corners_page", True, "not announced once",
+                "the job, by the one application", launcher=True)
+        refused("draws_no_board", "corners_page", True, controls, "board", launcher=True)
+        refused(None, "corners_page", True, controls, "board", launcher=True, launcher_fault="draws_no_board")
 
         try:
             module.play_case(module.Context("/no/such/program", False, "twin", START, scratch / "none", rate=RATE),
@@ -358,6 +391,28 @@ def main(arguments):
                    "a game whose scoreboard is in use is refused by the case's own line: " + str(error)[:300])
         else:
             expect(False, "a game whose scoreboard is in use is refused by the cases")
+
+        # A test that is killed leaves no run behind: a run is a session of its own, and ends with the test
+        # that made it all the same (AmdProgramLifecycleTest.py, launched_apart). Under a finalizer the
+        # program has a group of its own and ends with its finalizer, as hstream-finalize's program does; a
+        # finalizer that gives its program no end leaves it.
+        left = module.lifecycle().left_by_a_killed_test(
+            Path(__file__).with_name("AmdJobCases.py"), "cases.run(args, env, 120)")
+        expect(not left, f"a run whose test is killed ends with it: left {left}")
+
+        def left_under(finalizer):
+            call = "\n".join([
+                "game = os.path.join(scratch, 'game')",
+                "os.makedirs(os.path.join(game, '_hockeymon'))",
+                "words = ['--game-dir', game, '--run-id', 'killed', '--']",
+                "cases.run([%r] + words + args, dict(env, HM_OUTPUT_WORK_DIR=os.path.join(scratch, 'work')), 120)"
+                % finalizer])
+            return module.lifecycle().left_by_a_killed_test(Path(__file__).with_name("AmdJobCases.py"), call)
+
+        left = left_under(program(programs, "killed-finalizer", False, None, "--finalize"))
+        expect(not left, f"a job whose test is killed leaves no program under its finalizer: left {left}")
+        left = left_under(program(programs, "killed-outlived", False, "program_outlives_finalizer", "--finalize"))
+        expect(len(left) == 1, f"a finalizer that gives its program no end leaves it when its test is killed: {left}")
         print("%d cases played" % count[0], flush=True)
 
     if failures:

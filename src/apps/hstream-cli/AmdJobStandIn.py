@@ -36,7 +36,13 @@ the line names, and its last line says what the archive's frames carry: the play
 picture places; that the stitched archive of Program's line, which is taken before tracking, waits for tracks;
 and that the stitched-only job's, whose frames the application gives a snapshot of no player, has no tracks. An
 archive of Program's picture has the game's scoreboard drawn on it where the game saves corners that are not all
-nought. Where the line also names a reading layout the board is read, three readings a second, each printed
+nought. A game whose corners nobody has chosen (the key null) is answered at the run's first picture, on
+Program's line, by the run's environment, as the shared cropper answers it for both programs: a detached run
+(HSTREAM_PROGRAM_BATCH=1) asks nobody and saves nothing; with prompts disabled (HM_NO_SCOREBOARD=1) the four
+zeros are saved into the game; with neither the selector's page opens, announced on the run's standard error
+with its address, and the run waits for its operator: the corners the page's Save posts are saved into the
+game, and the board is drawn at them from the first pair on. Where the line also names a reading layout the
+board is read, three readings a second, each printed
 where the line asks for it; the application keeps their timeline, a first line that names the game and then the
 readings, and registers it as the run's `scoreboard`, and the launcher keeps none and says so. The run records
 where the line does not switch the recording off: a text that says the game, that it is complete, how it ended
@@ -48,16 +54,19 @@ launcher cancels, with status 143, nothing under an archive's name and the game 
 dies by the signal, and its claim and what it wrote of its archives stay.
 
 The finalizer admits a run in the game (a receipt that binds it, under the publication's lock), runs the program
-under the run's manifest in a process group of its own with what it prints kept in the working directory
+under the run's manifest in a process group of its own, which is terminated when the finalizer ends, with what
+it prints kept in the working directory
 (`pipeline.log`), hands an interrupt or a termination on to that group and then counts the run failed whatever
 the program returned, and publishes what an encoded run registered: each output under the game's name, its
 kind's, the run's label and the game's next number, a video with a sidecar, a recording and a scoreboard's
 timeline with none; then the working directory goes and the receipt says the run is complete.
 """
 
+import ctypes
 from decimal import Decimal
 from fractions import Fraction
 import hashlib
+import http.server
 import json
 import math
 import os
@@ -67,6 +76,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
 
@@ -105,9 +115,28 @@ def normalized(label):
     return "_".join(part for part in re.split(r"[ _-]+", label) if part)
 
 
+def under_its_finalizer(ends_with_it):
+    """What the finalizer gives the program it starts (Publication.cpp), as Popen's `preexec_fn`: a process
+    group of its own, and the kernel's termination when the finalizer ends. A test that is killed has its
+    run's group ended (AmdProgramLifecycleTest.py, launched_apart), which is the script's and the
+    finalizer's and not the program's: with this a finalizer that is killed leaves no program playing. The
+    stand-in has one thread, which waits for the program."""
+    finalizer = os.getpid()
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+
+    def before_the_program():
+        os.setpgid(0, 0)
+        if ends_with_it:
+            prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+            if os.getppid() != finalizer:
+                os._exit(125)
+
+    return before_the_program
+
+
 def finalize(words):
     """The finalizer: a run admitted in the game, the program under its manifest, and the publication of what
-    an encoded run registered."""
+    an encoded run registered. The program ends when its finalizer does."""
     fault = json.loads(os.environ["JOB_STAND_IN"]).get("fault")
     separator = words.index("--")
     command, own = words[separator + 1:], words[:separator]
@@ -136,7 +165,7 @@ def finalize(words):
             command, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             env=dict(os.environ, HSTREAM_JOB_MANIFEST=str(manifest), HSTREAM_ARCHIVE_RUN_ID=run_id,
                      HSTREAM_RUNTIME_CACHE_DIR=str(work / "runtime")),
-            preexec_fn=lambda: os.setpgid(0, 0))
+            preexec_fn=under_its_finalizer(fault != "program_outlives_finalizer"))
 
         def hand_on(number, _frame):
             interrupted.append(number)
@@ -213,6 +242,68 @@ def saved_corners(config):
     where it saves none so."""
     found = re.search(r"^\s*perspective_polygon:\s*(\[.*\])\s*$", config.read_text(), re.M)
     return json.loads(found.group(1)) if found else None
+
+
+def save_corners(config, corners):
+    """Saves the scoreboard's corners into the game, on the key's one line."""
+    text, written = re.subn(r"^(\s*perspective_polygon:).*$", lambda found: found.group(1) + " " + json.dumps(corners),
+                            config.read_text(), flags=re.M)
+    assert written == 1, "the game's settings hold the corners' key once"
+    config.write_text(text)
+
+
+class Page:
+    """The selector's page: an address with a token, a draft, and the operator's Save."""
+
+    def __init__(self, draft):
+        self.token, self.saved, self.answered = os.urandom(32).hex(), None, threading.Event()
+        page = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *arguments):
+                pass
+
+            def reply(self, status, body=b"{}"):
+                self.send_response(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def asked(self):
+                path, _, query = self.path.partition("?")
+                return path if query == "token=" + page.token else None
+
+            def do_GET(self):
+                path = self.asked()
+                if path == "/initial":
+                    self.reply(200, json.dumps(dict(message="Select the four corners.", points=draft)).encode())
+                else:
+                    self.reply(404 if path else 403)
+
+            def do_POST(self):
+                path = self.asked()
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                if not path or self.headers.get("Origin") != page.origin:
+                    self.reply(403)
+                elif path == "/save":
+                    page.saved = json.loads(body)["points"]
+                    self.reply(200)
+                    page.answered.set()
+                else:
+                    self.reply(404)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.origin = "http://127.0.0.1:%d" % self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, kwargs=dict(poll_interval=0.01), daemon=True).start()
+
+    def announce(self):
+        sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n  %s/?token=%s\n" % (
+            self.origin, self.token))
+        sys.stderr.flush()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
 
 
 def program(words):
@@ -382,7 +473,36 @@ def program(words):
 
     # The game's scoreboard, on Program's line: drawn at the corners the game saves, where they are not all
     # nought, on an archive of Program's picture; and read there where the line names a layout.
-    corners = None if stage else saved_corners(state / "config.yaml")
+    config = state / "config.yaml"
+    corners = None if stage else saved_corners(config)
+    if not stage and corners is None and re.search(r"^\s*perspective_polygon:\s*~\s*$", config.read_text(), re.M):
+        # Corners nobody has chosen: the first picture is answered by the run's environment.
+        detached = os.environ.get("HSTREAM_PROGRAM_BATCH") == "1"
+        unasked = os.environ.get("HM_NO_SCOREBOARD") == "1"
+        asks = not detached and not unasked and fault != "plays_without_asking"
+        if (detached and fault == "asks_when_detached") or (unasked and fault == "asks_when_unasked"):
+            # A page that nobody was to be asked with: announced, and not waited for.
+            Page([]).announce()
+        # The cropper asks a detached run first: with both variables nobody is asked and nothing is saved.
+        if (unasked and not detached and fault != "saves_nothing_unasked") or (
+                detached and fault == "saves_when_detached"):
+            save_corners(config, [[0, 0]] * 4)
+        if asks:
+            page = Page([[1, 1], [2, 1], [2, 2], [1, 2]] if fault == "page_draft_not_empty" else [])
+            page.announce()
+            # A page nobody answers: no row of the twin reaches this, because the cases' operator answers
+            # every page it is shown. The stand-in then ends as the selector's expiry ends a run.
+            if not page.answered.wait(told.get("page_wait", 20)):
+                print("hstream-cli: DEADLINE_EXCEEDED: Scoreboard selector capability expired", file=sys.stderr)
+                claim.unlink()
+                return 1
+            page.close()
+            corners = page.saved
+            if fault == "page_saves_other_corners":
+                corners = [[point[0] + 1, point[1]] for point in corners]
+            save_corners(config, corners)
+            if fault == "asks_twice":
+                Page([]).announce()
     board = bool(corners) and any(any(point) for point in corners)
     reads = board and "rink.scoreboard.readings.layout" in options
 

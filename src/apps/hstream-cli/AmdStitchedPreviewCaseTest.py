@@ -6,6 +6,12 @@ source at normal speed, is paused and sought: for the AMD launcher, and for the 
 role. This holds the cases themselves: to a program that plays and answers as each of the two does
 (AmdStitchedPreviewStandIn.py), which every case has to accept in both roles, and to the same program doing one
 thing wrong, which the case named beside each fault has to refuse, for the reason named.
+
+The stand-in plays a second of video in sixty thousandths of a second where a device takes a second, so a
+launch whose commands follow one another's answers, and one whose keys have to fall between two ends, is read in
+step (AmdPauseCommandCases.py, play): the stand-in stands behind each line until its case has read it. Only a
+stand-in's launch is: the context this test makes says so, a program's does not, and rows below hold what each
+is sent.
 """
 
 import contextlib
@@ -25,6 +31,9 @@ CANVAS, CAMERAS = (12348, 3258), ((5312, 2988), (5312, 2986))
 RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pairs": 2400, "pace": 0.001,
              "canvas": list(CANVAS), "cameras": [list(camera) for camera in CAMERAS]}
 START = "3"
+# How late the operator of one row is with a launch's first command: more than twice the fifth of a second that
+# lies between the two ends of the stand-in's stream at the most.
+LATE = 0.5
 
 
 def cases():
@@ -48,6 +57,7 @@ def program(directory, name, application, fault=None, **more):
 
 def main():
     module = cases()
+    harness = module.lifecycle()
     failures = []
 
     def expect(condition, what):
@@ -80,12 +90,13 @@ def main():
         reads = module.Reads(canvas=lambda: CANVAS, camera=lambda: CAMERAS[0], second_camera=lambda: CAMERAS[1],
                              sound=lambda: (48000, Fraction(0)), mapping=None, packets=None)
 
-        def play(case, application, fault=None, **more):
+        def play(case, application, fault=None, in_step=True, **more):
             count[0] += 1
             role = "one" if application else "launcher"
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), application, fault, **more)
+            # The launches a case allows it for are read in step; `in_step` False is a program's context.
             context = module.stitched_context(cli, application, "twin", START, scratch / f"run-{count[0]}", rate=RATE,
-                                              patience=60, reads=reads)
+                                              patience=60, reads=reads, in_step=in_step)
             # The waits of the case that plays to the recording's end, short: the stand-in's recording ends
             # half a second on, and a run that has to be told to end is told after two seconds.
             context.pace = context.pace._replace(tail=0.5, end_wait=2.0)
@@ -138,6 +149,12 @@ def main():
                 ("ends_at_once", "stitched_key_pause_at_end", True, ("did not fall between two ends",)),
                 ("no_bin_lines", "stitched_key_pause_at_end", True, ("did not fall between two ends",)),
                 ("tracks", "stitched_key_pause_at_end", False, ("the last record of a stage without a tracker",)),
+                # A stand-in that takes no word of how far it is read, and plays on: both ends of a run that
+                # plays out have come before it takes a key, and a run that is sent the protocol is over
+                # before it takes a command.
+                ("out_of_step", "stitched_key_pause_at_end", True, ("did not fall between two ends",)),
+                ("out_of_step", "stitched_protocol", False, (stopped,)),
+                ("out_of_step", "stitched_protocol", True, (stopped,)),
                 # What each program says of the stage: the launcher's record of the monitor's size, missing or
                 # said by the application; the application's record of the stage, missing or said by the
                 # launcher; and a track observed on a stage without a tracker.
@@ -206,6 +223,16 @@ def main():
                 ("no_drawn_record", "stitched_realtime", True, ("the draws",)),
                 ("drawn_zero", "stitched_protocol", True, ("a channel that was shown drew nothing",)),
                 ("drawn_zero", "stitched_discard", False, ("the monitor beside the sink that discards",)),
+                # A monitor that stops drawing behind its first picture.
+                ("drawn_one", "stitched_window", False, ("the window drew fewer pictures than the run's pairs",)),
+                ("drawn_one", "stitched_window", True, ("the window drew fewer pictures than the run's pairs",)),
+                ("drawn_one", "stitched_key_pause_at_end", True,
+                 ("the window drew fewer pictures than the run's pairs",)),
+                # A monitor that draws three pictures it has no pair for.
+                ("drawn_three_more", "stitched_window", True,
+                 ("the window drew more than two pictures beyond the run's pairs",)),
+                ("drawn_three_more", "stitched_key_pause_at_end", False,
+                 ("the window drew more than two pictures beyond the run's pairs",)),
                 # A paced run that plays ahead of its source, and one whose sound's device refuses a resume.
                 ("plays_ahead", "stitched_realtime", False, ("the run played ahead of the source by",)),
                 ("plays_ahead", "stitched_realtime", True, ("the run played ahead of the source by",)),
@@ -270,6 +297,55 @@ def main():
         for application in (False, True):
             refused("jump_forward", "stitched_desktop_seeks", application,
                     "the jump back did not go back ten seconds", pairs=4800)
+
+        # Only a stand-in's launch is read in step, and only where its case allows it. What a launch found in
+        # its environment and in its input, kept by the stand-in: a launch made with a program's context is
+        # sent no word of how far it is read; a stand-in's is, each command behind the word for the line
+        # before the one that asked for it; and a stand-in's launch of a case that does not allow it is played
+        # as a program's. The case's verdict is not asked here: a run that is not read in step can be over
+        # before its commands are in. A stand-in that kept nothing is a failed expectation of the row that
+        # reads it.
+        def heard(case, in_step):
+            kept = scratch / ("heard-%d" % count[0])
+            with contextlib.suppress(AssertionError), contextlib.redirect_stderr(io.StringIO()):
+                play(case, True, in_step=in_step, input=str(kept))
+            return kept.read_text().splitlines() if kept.exists() else []
+
+        def marks(lines):
+            return [line for line in lines if line.startswith("#")]
+
+        in_step = module.commands().IN_STEP
+        plain = heard("stitched_protocol", False)
+        expect(plain[:1] == [in_step + "="] and not marks(plain),
+               f"a launch made with a program's context is sent no word of how far it is read: {plain[:6]}")
+        # The launch's own account says which of its lines asked for its first command: what that line made
+        # the case send stands in the launch's input behind the word that the line before it is read, and
+        # before the word that the line itself is. A play that says a line is read before it sends what the
+        # line asked for fails here: its stand-in is let go before the command is in.
+        with harness.late_operator(module.commands()) as launches:
+            marked = heard("stitched_protocol", True)
+        expect(marked[:1] == [in_step + "=1"] and marks(marked) and all(
+            line.startswith("#read ") for line in marks(marked)),
+               f"a stand-in's launch that its case allows is read in step: {marked[:6]}")
+        asked = next((launch.run.taken[launch.command][1] for launch in launches
+                      if launch.command is not None and len(launch.run.taken) > launch.command), 0)
+        before, behind = "#read %d" % (asked - 1) if asked > 1 else in_step + "=1", "#read %d" % asked
+        low = marked.index(before) if before in marked else len(marked)
+        high = marked.index(behind) if behind in marked else 0
+        expect(asked > 0 and low + 1 < high and not marks(marked[low + 1:high]),
+               f"what the launch's line {asked} asked for stands behind the word that line {asked - 1} is read "
+               f"and before the word that line {asked} is: {marked[:asked + 4]}")
+        other = heard("stitched_window", True)
+        expect(other[:1] == [in_step + "="] and not marks(other),
+               f"a stand-in's launch of a case that does not allow it is not read in step: {other[:6]}")
+        # A stand-in stands. The application's key `p`, which the first of the two ends is answered with, is
+        # sent LATE seconds after the line that said that end, which is longer than the stand-in's two ends
+        # are apart: the case accepts the run all the same, because the second end stood back until the key
+        # was in. A stand-in that does not stand has had both ends by then, in every launch the case tries,
+        # and the case refuses it.
+        with harness.late_operator(module.commands(), LATE):
+            accepted("stitched_key_pause_at_end", True,
+                     "a key that comes later than the stand-in's two ends are apart falls between them")
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
         accepted("stitched_window", False, "a mute that reaches no branch, in a run that is not muted",

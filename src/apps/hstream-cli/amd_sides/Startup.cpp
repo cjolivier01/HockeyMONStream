@@ -107,13 +107,20 @@
 //    saves the four zeros that switch the board off, or, detached, asks nobody: both are played. On a
 //    launch the start-up sees make its alignment, or turn the saved output (item 16), the question is asked
 //    of the launch without the corners the game has saved, which the configurator retires with the output
-//    they were chosen on. The page
-//    behind a calibration is played into the sink that discards; where such a launch writes an archive or
-//    shows a preview it is refused by name until a launch has played it. The picture
+//    they were chosen on. Where the launch's own layer names corners, which its overlay can, it is refused
+//    by name: the game's null stands over the account's settings and not over the line's, so behind a
+//    calibration's passes the configurator would hand the cropper the line's in the graph that plays, nobody
+//    would be asked, and the board would be drawn at corners nothing holds to the output the launch made
+//    (ScoreboardLaunch.h, CornersTheLaunchNames, has what the graph the line asks for would do). The page
+//    behind a calibration is played into the sink that discards, under a preview and under a preview
+//    beside an archive; where such a launch writes archives alone it is refused by name, and behind a turn
+//    of the saved output (item 16) it is refused by name under an archive or a preview: no launch has
+//    played either page. None of that is opened for a job (item 17): a job has no preview, and one of a game that
+//    would be calibrated or turned first is refused by the job's name ahead of this question. The picture
 //    a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) is kept on a line
-//    the start-up sees play, Program's or the panorama's, where the variable's value is an absolute path
-//    of a directory; any other value, and a launch the start-up sees calibrate or turn the saved output,
-//    are refused by name, and a
+//    the start-up sees play or calibrate, Program's or the panorama's, where the variable's value is an
+//    absolute path of a directory; any other value, every launch that turns the saved output
+//    (item 16) and every launch that frames a saved alignment again (unit 30g), are refused by name, and a
 //    benchmark's line, a player scan's and a materialization's with the variable are no line. The
 //    directory the readings' timeline is written to is
 //    asked on both lines. The record keeps whether the launch asks at its first picture (StartUpRecord.h),
@@ -198,20 +205,26 @@
 //    What the start-up sees of the calibration, by the game's files and its saved state (SeeCalibration),
 //    decides the rest: a solve is asked for Hugin's tools and for one number of frame pairs that both
 //    programs read alike, a calibration for the two variables a desktop sets. And what of a calibration is
-//    not played yet is refused by name: a view edit that is pending and saved maps of another canvas; a game
-//    that saves a frame plan, where the line names another reference or another count, or where the launch
-//    solves and the plan's frames are not retained; a calibration under a prompt's variable that has no owner
+//    not played yet is refused by name: a view edit under outputs, on a launch that turns the saved output,
+//    or before a scoreboard that would find no corners behind it, and one that is not the launch's to play
+//    (ViewEditLaunch.h); saved maps that do not fit a launch whose solve is not its layers'; a game that saves
+//    a frame plan, where the line names another reference or another count, or where the launch solves and
+//    the plan's frames are not retained; a calibration under a prompt's variable that has no owner
 //    (PromptLaunch.h), a saved ice mask that is not marked reviewed among them: under the review's variable
 //    the configurator makes such a mask again and the AMD launcher opens its review, so the start-up sees the
 //    launch calibrate, on either line with a mask; and a calibration that is asked a prompt in the line's own
 //    graph under an archive or a preview, or in a managed run (30g).
 //    No solve is opened that a changed choice asks for on a line that does not make the calibration again by
 //    its own word: a matcher, a filter or a selection's method of the control points that is not the saved
-//    calibration's own, read as the configurator resolves them, saved maps of another canvas, and a count
-//    that is not the one the configurator saves for a reference by the line are refused by name
-//    (ChoiceIsNotTheSavedCalibrations, CountIsNotTheSavedGames), because the
-//    configurator either refuses such a launch once the game is written or makes an alignment whose rink mask
-//    it cannot publish. A forced line makes the calibration again by the line's own word, with the launch's
+//    calibration's own, read as the configurator resolves them, and a count that is not the one the
+//    configurator saves for a reference by the line are refused by name (ChoiceIsNotTheSavedCalibrations,
+//    CountIsNotTheSavedGames), because the configurator either refuses such a launch once the game is
+//    written or makes an alignment whose rink mask it cannot publish. Saved maps of another canvas width
+//    are a view edit where the saved state is complete and the launch's solve is its layers' own, and a
+//    solve at the launch's width on a game that saves no state (unit 30g: SeenCalibration::reframes,
+//    solves_for_the_canvas); they stay refused by name where a choice of the solve is not the layers' own,
+//    where the alignment is made again for another reason than a forced line's word, and on a line of
+//    another reference. A forced line makes the calibration again by the line's own word, with the launch's
 //    choices and at its canvas width (unit 30e), under a new owner where it names none. One that names the
 //    saved calibration's owner is refused another choice than that owner's claim records, in the
 //    configurator's words. A line whose reference is another time than the game's, forced or not, makes
@@ -235,9 +248,11 @@
 //    alignment again on a game without an owner, and the new alignment's mask is refused its publication:
 //    that game is NOT left pending, it holds an alignment its saved output is not of, and every later launch
 //    that makes its mask ends the same way until one with `--force-reconfigure`; under an owner it ends in the
-//    claim's refusal with the game's settings written; and a view's choice makes the configurator publish a
-//    view edit, which leaves the game pending for a later part's graph (CalibrationLaunch.h,
-//    ChoiceIsNotTheSavedCalibrations). Also behind the claim: a section's own `config-file`; a value of a
+//    claim's refusal with the game's settings written; a view's choice that the game's own file holds
+//    another value for makes the configurator publish a view edit, which the start-up reads before the claim
+//    since unit 30g (ViewEditLaunch.h, CompareLaunchWithItsLayers), and one the file holds no value for is
+//    met as a solver's choice is (CalibrationLaunch.h, ChoiceIsNotTheSavedCalibrations). Also behind the
+//    claim: a section's own `config-file`; a value of a
 //    layer that the application's parser of a section does not take; the places of the reference frame and of
 //    the mask's frame in the recording of a new game, of a forced calibration and of other source starts,
 //    whose cameras are found or synchronized only then, a place past the shorter camera's length among them
@@ -283,10 +298,11 @@
 //    OutputsOnAGraphTheCalibrationKeeps); the AMD launcher calibrates such a line in passes and plays it. A
 //    recording's replay on a launch of Program that calibrates, in the application's own sentence: the
 //    application ends that launch once it holds the game, and the AMD launcher before it reserves a calibration,
-//    so it is no part's to open. And a camera framed by the rink map on a launch that makes its alignment:
-//    the map is of the alignment the launch replaces (RinkFramingLaunch.h). The panorama's line under a
-//    manifest stays no line but for the stitched-only job (item 17), and a managed run under the stitched
-//    monitor stays refused by name (item 10).
+//    so it is no part's to open. And a camera framed by the rink map on a launch that makes its alignment,
+//    or frames it again (unit 30g, asked with the view edit's other questions): the map is of the alignment,
+//    or of the view, that the launch replaces (RinkFramingLaunch.h). The panorama's line under a manifest
+//    stays no line but for the stitched-only job (item 17), and a managed run under the stitched monitor
+//    stays refused by name (item 10).
 // 13. The player scan's two lines go on (unit 31f, ScanLaunch.h). A scan's line is item 7's line into the
 //    sink that discards with the report, both numbers, the search's seconds and where the scan starts, which
 //    is said once: by `--start-time`, or by the desktop's pair of a calibration reference and Playback start.
@@ -374,9 +390,11 @@
 //      of the one application has measured and the AMD launcher's benchmark does.
 //    A scoreboard that is drawn or read at corners of the stitched output is asked as item 7 asks one of a
 //    launch that makes its alignment (unit 30d): without the corners, which the turn retires with the
-//    output they were chosen on, so that the cropper asks for them at its first picture. And the picture a
-//    paused run keeps for the layout's editor is refused by name on a launch that turns, as on one that
-//    calibrates: no launch has played either with the layout's variable.
+//    output they were chosen on, so that the cropper asks for them at its first picture. Under an archive
+//    or a preview that page is refused by name: no launch has played the page behind a turn. And the
+//    picture a paused run keeps for the layout's editor is refused by name on every launch that turns,
+//    Program's line that makes its mask again and the panorama's line that makes none: no launch has
+//    played a turn with the layout's variable.
 //    A rotation that was authorized while the game played, and neither published nor taken back, is read
 //    as the configurator's settling reads the saved settings (SeeAuthorization). One nobody holds, its
 //    process gone, is settled by the configurator when it loads the game, which gives back the corners the
@@ -408,8 +426,11 @@
 //    of it, the turn first (JobNotPlayedYet). A job under the variable of the layout's editor is no line.
 //    A job's scoreboard is its line's (item 7): a board drawn at saved corners and a board read with a
 //    layout are played, and a job that reads a board keeps the readings' timeline, which its run publishes.
-//    A job has nobody to choose a board's corners, and plays no scoreboard's camera: each is refused by the
-//    job's name (JobsScoreboardNotPlayed). The window's two settings on a job's line are item 15's.
+//    Corners nobody has chosen are answered as on the line without the flag (unit 31j): a detached run
+//    asks nobody, prompts disabled save the zeros, either with a layout in use is refused before the claim,
+//    and with neither the selector's page opens at the job's first picture. A job plays no scoreboard's
+//    camera, which is refused by the job's name (JobsScoreboardNotPlayed). The window's two settings on a
+//    job's line are item 15's.
 //    Every other refusal of a job is its line's own without the flag.
 //    The stitched-only job goes on too: the panorama's line into the stitched archive alone, in a managed
 //    run. The launcher's parser takes no archive on that line, so its reading is made of the line without
@@ -446,7 +467,7 @@
 //    of its rink mask at another precision is one the start-up sees make its mask, which is a job that
 //    calibrates and is refused by the job's name with why (JobNotPlayedYet).
 // docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 30b, 30c, 30d, 30h, 30k, 31b, 31c,
-// 31e, 31f and 31g.
+// 31e, 31f, 31g and 31j.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -1176,8 +1197,10 @@ std::optional<std::string> Playback(
   }
   // What the start-up sees of the calibration the launch makes (unit 30a): the application calibrates a
   // game that is new, pending, short of a file or of its mask, and one the line asks it to, into the sink
-  // that discards, into archives, under a preview and under the stitched monitor (unit 30b). What is a later
-  // part's of unit 30 is refused by name: a view edit, another canvas, a saved frame plan, a prompt. A
+  // that discards, into archives, under a preview and under the stitched monitor (unit 30b). What of a
+  // calibration is not played yet is refused by name (CalibrationOfALaterPart): a view edit or a prompt
+  // under outputs or in a managed run, saved maps that do not fit a launch whose solve is not its layers',
+  // a saved frame plan on a line of another count or reference or without its retained pictures. A
   // scoreboard that a calibration or a turn would leave without its corners is asked below, as a launch
   // without them (ScoreboardLaunch.h, unit 30d). And of the turn (unit 30c): whether the launch's rotation
   // is another than the one the game's saved output is of.
@@ -1289,15 +1312,17 @@ std::optional<std::string> Playback(
     if (const auto refused = hm::application::amd::scan::ScanNotRun(*resolved))
       return *refused;
   } else if (!launch.calibration_only) {
-    // A job's scoreboard (unit 31g, JobLaunch.h): a job has nobody to choose a board's corners and plays no
-    // scoreboard's camera, each refused by the job's name, ahead of the scoreboard's own question below,
-    // which opens the selector's page at a launch's first picture (unit 30d); a board drawn at saved corners
-    // and one read with a layout are played by a job as by every line into archives.
+    // A job's scoreboard (units 31g and 31j, JobLaunch.h): a job plays no scoreboard's camera, which is
+    // refused by the job's name, ahead of the scoreboard's own question below. Everything else of a job's
+    // scoreboard is that question's, as of the line without the flag (unit 30d): a board drawn at saved
+    // corners and one read with a layout are played, and what a launch without corners does at its first
+    // picture is answered by the environment the job runs in.
     if (job)
       if (const auto board = hm::application::amd::JobsScoreboardNotPlayed(*resolved))
         return *board;
     // A camera framed by the rink map on a launch that makes its alignment (unit 30b): the map is of the
-    // alignment the launch replaces, and no load of it succeeds behind the solve (RinkFramingLaunch.h).
+    // alignment the launch replaces, and no load of it succeeds behind the solve (RinkFramingLaunch.h). The
+    // same camera behind a view framed again was asked above, with the view edit's other questions.
     if (seen->solves)
       if (const auto framed = hm::application::amd::RinkFramingOverANewAlignment(*resolved, seen->why))
         return *framed;
@@ -1357,17 +1382,23 @@ std::optional<std::string> Playback(
     if (const auto refused = hm::application::amd::StitchedPreviewNotShown(*resolved))
       return *refused;
   // A scoreboard (unit 30d, ScoreboardLaunch.h), on both lines: a launch that would end at its first
-  // picture behind the claim, the selector's page behind a calibration under an archive or a preview, the
-  // picture a paused run keeps for the layout's editor, and the directory of the readings' timeline. A
-  // launch the start-up sees make its alignment, or turn the saved output (unit 30c), is asked without the
-  // corners the game has saved: the configurator retires them with the output they were chosen on, and
-  // Program then asks for them at its first picture. A player scan's graph (unit 31f) has no cropper
+  // picture behind the claim, the selector's page behind a calibration into archives alone and behind a
+  // turn of the saved output under an archive or a preview, the picture a paused run keeps for the layout's
+  // editor on a launch that turns the saved output or frames the saved alignment again, and the directory of
+  // the readings' timeline. A
+  // launch the start-up sees make its alignment, frame it again (unit 30g) or turn the saved output (unit
+  // 30c), is asked without the corners the game has saved: the configurator retires them with the output
+  // they were chosen on, and Program then asks for them at its first picture; behind a view framed again
+  // that Program is not played yet, and was refused above. A player scan's graph (unit 31f) has no cropper
   // either: it draws no board and asks for no corners, and is asked as the panorama's line is.
   const hm::application::amd::ScoreboardLine board{
       launch.calibration_only || scans,
       seen->Calibrates(),
-      seen->solves || seen->turns,
-      renders || archives || stitched_job};
+      seen->solves || seen->reframes || seen->turns,
+      (archives || stitched_job) && !renders,
+      seen->turns && (archives || renders || stitched_job),
+      seen->turns,
+      seen->reframes};
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the
@@ -1394,11 +1425,17 @@ std::optional<std::string> Playback(
     if (!materializes)
       if (const auto model = hm::application::amd::SolveMatcherModelMissing(resolved->Restored().values))
         return *model;
-    if (const auto unknown = hm::application::amd::SolveSwitchUnknown(resolved->Restored().values))
+  }
+  // The stitching library's four switches: a solve and a reframe both refuse a value they do not know where
+  // they begin, and by then the application has written the game: the calibration reserved, or the request
+  // staged under a new owner.
+  if (seen->solves || seen->reframes)
+    if (const auto unknown =
+            hm::application::amd::SolveSwitchUnknown(resolved->Restored().values, /*reframes=*/!seen->solves))
       return *unknown;
+  if (seen->solves)
     if (const auto counted = hm::application::amd::FrameCountReadTwoWays(*resolved))
       return *counted;
-  }
   // The two variables a desktop sets for a calibration, held to the settings as both programs hold them.
   if (seen->Calibrates())
     if (const auto variable = hm::application::amd::CalibrationVariablesConflict(*resolved))

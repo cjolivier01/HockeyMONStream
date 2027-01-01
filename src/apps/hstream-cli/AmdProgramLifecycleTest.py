@@ -14,6 +14,7 @@ solely an offline output verifier.
 from decimal import Decimal
 from fractions import Fraction
 import base64
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -34,8 +35,261 @@ import tempfile
 import termios
 import threading
 import time
+import types
 import urllib.error
 import urllib.request
+
+
+# The watch of a test process's launches (launched_apart), a program of its own. It reads, a line a launch, the
+# launch's process group and the time the kernel says the group's first process started at, and a line with a
+# dash in the time's place once the test has waited for that launch, which it then forgets, until the test's end
+# closes its input. Then it kills each group it still knows. A test that ends in order has waited for every
+# launch, and its watch kills nothing. It reads no list of processes: a number is signalled only as the group of
+# a launch it was told and the test never waited for, and only while the process of that number is there with
+# the start it was told. Where the process of that number has another start by then, it is another process;
+# where no process has the number, nothing says whose group it is: the watch signals nothing whose start it
+# cannot compare, so what a launch whose first process is gone left in its group stays.
+WATCH = r"""
+import os, signal, sys
+launches = {}
+for line in sys.stdin:
+    words = line.split()
+    if len(words) == 2 and words[0].isdigit() and words[1] == "-":
+        launches.pop(int(words[0]), None)
+    elif len(words) == 2 and words[0].isdigit() and words[1].isdigit():
+        launches[int(words[0])] = words[1]
+own = os.getpgrp()
+for group, started in launches.items():
+    if group <= 1 or group == own:
+        continue
+    try:
+        with open("/proc/%d/stat" % group) as stat:
+            same = stat.read().rsplit(")", 1)[1].split()[19] == started
+    except (OSError, IndexError):
+        same = False
+    if not same:
+        continue
+    try:
+        os.killpg(group, signal.SIGKILL)
+    except OSError:
+        pass
+"""
+
+
+def started_at(process):
+    """The time the kernel says a process started at, as its `stat` writes it: with its number, which process."""
+    with open("/proc/%d/stat" % process) as stat:
+        # The fields behind the command's name, which can hold blanks; the twentieth of them is the start.
+        return stat.read().rsplit(")", 1)[1].split()[19]
+
+
+class Apart(subprocess.Popen):
+    """A launch that its test's watch was told (launched_apart): once the test has waited for it, the watch is
+    told to forget it, since its number is then the kernel's to give to another process."""
+
+    forget = None
+
+    def poll(self):
+        return self._waited_for(super().poll())
+
+    def wait(self, timeout=None):
+        return self._waited_for(super().wait(timeout=timeout))
+
+    def _waited_for(self, code):
+        if code is not None and self.forget is not None:
+            forget, self.forget = self.forget, None
+            forget(self.pid)
+        return code
+
+
+def launched_apart(args, **words):
+    """A case's launch in a session of its own, which ends with the test that made it: `subprocess.Popen` with
+    `start_new_session`, and the launch told to the test process's watch.
+
+    A case reads what a launch left behind by the launch's session, and nothing that ends a test reaches another
+    session: a test that was killed (its rule's timeout, a job that is cut) left its launch playing, an archive
+    with no bound but a clip a day long, or an application that waits paused with its input closed. The watch
+    is one process for a test process, in a session of its own, with a pipe from the test: when the test's
+    process ends, in order or killed, alone or with its process group as a build tool kills a test at its
+    rule's time, the pipe closes and the watch kills the group of each launch the test has not waited for
+    whose first process is still there, a stopped one too. Two ends it does not see: a test that is stopped
+    has not ended, and a kill that reaches the watch's own session ends the watch with what it knew. Nothing
+    here depends on which thread makes a launch or on what else the test's threads do meanwhile: no code of
+    the test's runs between a launch's fork and its program. What a launch started in a group of its own ends
+    by the program's own handling of its parent's end, as hstream-finalize's program does. The launch is a
+    `subprocess.Popen` (Apart) in everything a case does with it.
+    """
+    state = sys.modules.get("amd_launch_watch")
+    if state is None:
+        # One for the process, under whatever names this file is loaded in it.
+        state = types.ModuleType("amd_launch_watch")
+        state.lock, state.watch = threading.Lock(), None
+        state = sys.modules.setdefault("amd_launch_watch", state)
+    with state.lock:
+        if state.watch is None or state.watch.poll() is not None:
+            state.watch = subprocess.Popen([sys.executable, "-I", "-c", WATCH], stdin=subprocess.PIPE,
+                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                           start_new_session=True)
+        process = Apart(args, start_new_session=True, **words)
+        try:
+            # The launch is this process's child, which nobody has waited for yet: the number is its own.
+            os.write(state.watch.stdin.fileno(), ("%d %s\n" % (process.pid, started_at(process.pid))).encode())
+        except OSError as error:
+            process.kill()
+            process.wait()
+            raise AssertionError(("a launch could not be told to its test's watch", str(error)))
+
+    def forget(group):
+        with state.lock:
+            try:
+                os.write(state.watch.stdin.fileno(), ("%d -\n" % group).encode())
+            except OSError:
+                # The watch is gone, and with it what it knew.
+                pass
+
+    process.forget = forget
+    return process
+
+
+def left_by_a_killed_test(cases, call, patience=60, stopped=False, group=False):
+    """For a twin's row: what is left of a launch whose test was killed, five seconds later: nothing.
+
+    A test of its own, a process that loads the cases' file `cases` and plays one launch by `call`, Python
+    source that is given the launch's arguments as `args`, an environment as `env` and an empty directory as
+    `scratch`; the program of `args` says its session and then waits a minute, or with `stopped` stops itself
+    for a minute. `call` may put a program between the test and that one, as a finalizer is. The test is
+    killed once the program is up: its process alone, or with `group` the process group it was started as the
+    first process of, which is how a build tool ends a test at its rule's time. Returns the numbers of the
+    processes of the launch's session that still run then. It signals nothing but the test it started and,
+    with `group`, what that test kept in its own group: a program that is left ends when its minute is over.
+
+    Where the row's own test did not come as far as its kill (it ended by itself, its program did not come up
+    within `patience` seconds or did not stop itself) the row was not played, and what is returned says so in
+    two entries of words: neither nothing nor one process, so a row fails for it whichever of the two it
+    expects, as an expectation with its reason and not as an error of the twin's own.
+    """
+    # A program that is left may still write there when the directory is removed.
+    with tempfile.TemporaryDirectory(prefix="killed-test-", ignore_cleanup_errors=True) as kept:
+        said, scratch = Path(kept) / "session", Path(kept) / "scratch"
+        scratch.mkdir()
+        program = [
+            "import os, signal, sys, time",
+            "open(sys.argv[1] + '.part', 'w').write(str(os.getsid(0)))",
+            "os.rename(sys.argv[1] + '.part', sys.argv[1])"]
+        if stopped:
+            # It stops itself, and a child of its own continues it when the minute is over, if it is still
+            # that child's parent: a stopped process waits for nothing else.
+            program += [
+                "me = os.getpid()",
+                "if os.fork() == 0:",
+                "    time.sleep(60)",
+                "    if os.getppid() == me:",
+                "        os.kill(me, signal.SIGCONT)",
+                "    os._exit(0)",
+                "os.kill(me, signal.SIGSTOP)"]
+        else:
+            program += ["time.sleep(60)"]
+        source = "\n".join([
+            "import importlib.util, os, sys",
+            "sys.path.insert(0, os.path.dirname(sys.argv[1]))",
+            "spec = importlib.util.spec_from_file_location('cases', sys.argv[1])",
+            "cases = importlib.util.module_from_spec(spec)",
+            "spec.loader.exec_module(cases)",
+            "args = [sys.executable, '-c', %r, sys.argv[2]]" % "\n".join(program),
+            "env = dict(os.environ)",
+            "scratch = sys.argv[3]",
+            call,
+        ])
+        test = subprocess.Popen([sys.executable, "-c", source, str(cases), str(said), str(scratch)],
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"),
+                                **(dict(process_group=0) if group else {}))
+
+        def running(state=None):
+            found = []
+            for entry in Path("/proc").iterdir():
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    # The fields behind the command's name, which can hold blanks: the state, then the parent,
+                    # the group and the session.
+                    fields = (entry / "stat").read_text().rsplit(")", 1)[1].split()
+                except (OSError, IndexError):
+                    continue
+                if fields[0] != "Z" and int(fields[3]) == session and state in (None, fields[0]):
+                    found.append(int(entry.name))
+            return sorted(found)
+
+        unplayed, session = None, None
+        try:
+            until = time.monotonic() + patience
+            while unplayed is None and not said.exists():
+                if test.poll() is not None:
+                    unplayed = "the test that plays the launch ended by itself, with status %d" % test.returncode
+                elif time.monotonic() >= until:
+                    unplayed = "the launch's program did not come up in %d s" % patience
+                else:
+                    time.sleep(0.02)
+            if unplayed is None:
+                session = int(said.read_text())
+            while stopped and unplayed is None and not running("T"):
+                if time.monotonic() >= until:
+                    unplayed = "the launch's program did not stop itself in %d s" % patience
+                else:
+                    time.sleep(0.02)
+        finally:
+            if group and test.returncode is None:
+                # The test is this process's child and was not waited for: the number is its own, and the
+                # group of that number is the one it was started as the first process of.
+                os.killpg(test.pid, signal.SIGKILL)
+            else:
+                test.kill()
+            test.wait()
+        if unplayed is not None:
+            return ["the row's own test was not played", unplayed]
+        until = time.monotonic() + 5
+        while running() and time.monotonic() < until:
+            time.sleep(0.05)
+        return running()
+
+
+@contextlib.contextmanager
+def late_operator(owner, late=0.0):
+    """For a twin's row: the launches that cases make through `owner.play`, with an operator of the row's own
+    before them, which sends the first command of each launch `late` seconds after the line that asked for it
+    was read, and keeps each launch's account.
+
+    `owner` is the module whose `play` the cases call by that name (AmdSeekCases.py for its own cases,
+    AmdPauseCommandCases.py for the cases that play through it). Yields a list that gains, a launch, the
+    launch's account as `run` and the place among its steps of the first that sends a command as `command`
+    (nothing where no step does): `run.taken[command]` then says how many of the launch's lines were read
+    when that command was sent. Nothing of a cases' file changes: the name is given back when the row is
+    through. A command that comes later than a stand-in's run lasts finds the run where the line that asked
+    for it left it only where the stand-in stands behind that line until the command is in, which is what a
+    launch that is read in step is for.
+    """
+    real, launches = owner.play, []
+
+    def play(args, env, steps=(), *rest, **more):
+        steps = list(steps)
+        command = next((place for place, (_, act) in enumerate(steps) if act is not None), None)
+        if command is not None and late:
+            when, act = steps[command]
+
+            def later(process, found):
+                time.sleep(late)
+                return act(process, found) if callable(act) else act
+
+            steps[command] = (when, later)
+        run = real(args, env, steps, *rest, **more)
+        launches.append(types.SimpleNamespace(run=run, command=command))
+        return run
+
+    owner.play = play
+    try:
+        yield launches
+    finally:
+        owner.play = real
 
 
 # A playback record's fields, in the order both AMD runners print them.
@@ -3677,9 +3931,9 @@ def stitched_playback(args, env, steps=(), patience=300):
     `act(process)` is called, once, in the order given. Returns the exit code, every line with the time it was
     read at, the time each step was taken at, and the processes the launch left behind: it is started in a
     session of its own, and whatever is still in that session when it has ended is one. A run that outlives
-    `patience` seconds is killed and fails."""
-    process = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, bufsize=1, start_new_session=True)
+    `patience` seconds is killed and fails. A launch ends with the test that made it (launched_apart)."""
+    process = launched_apart(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, bufsize=1)
     lines = queue.Queue()
 
     def read():
