@@ -419,15 +419,13 @@ bool ReadsALayout(const ProgramLaunch& launch) {
 // which the configurator does not take the saved output out of its document, over four real corners of the
 // launch's settings. The configurator writes those corners into the cropper's section of every graph it
 // configures from that document, whatever the board's use, and a graph made again is built from the same
-// document. Two readers take them from there beside the board itself, and each is refused by name, in the
-// words the same two have behind a view framed again in the launch's own graph but for what is made:
+// document. Two readers take them from there beside the board itself, and each is refused by name:
 //   - THE CROPPER'S LAYOUT PICTURE, on Program's line, where the scoreboard layout's variable is a request
 //     (its value begins with `/`; the desktop sets it for every launch): the cropper keeps the picture
 //     inside the corners it holds for the layout's editor (PlayCropperPriv, ObserveLayoutPanorama), so a
 //     pause of the process would keep the region the old corners enclose on the new output, and a layout
-//     saved at that pause would be read there. A launch of the one application has shown that picture
-//     behind a view framed again in a graph the application keeps; the hand-over is the same statement of
-//     the configurator for a new alignment.
+//     saved at that pause would be read there. The application without this refusal keeps that picture,
+//     launched so with the graph made again (the plan's section for unit 30d has the launch).
 //   - THE STITCHER'S UNTONED CORNERS, on either line, where a reading layout is in use and the stitch is in
 //     high bit depth: the configurator gives the stitcher those corners to leave untoned for the reader
 //     (Configurator::configure_source_bit_depth; Configurator::stitcher_leaves_scoreboard_untoned is a

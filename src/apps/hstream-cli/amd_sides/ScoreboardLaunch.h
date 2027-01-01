@@ -80,14 +80,13 @@
 //
 // The board's own drawing and reading are not the only readers of those corners: the configurator writes
 // them into the cropper's section whatever the board's use. Two more take them from there, and each is
-// refused by name under the same rule of what the configurator takes out first, in the words the same two
-// have behind a view framed again in the launch's own graph but for what is made:
+// refused by name under the same rule of what the configurator takes out first:
 //   - the cropper's picture for the layout's editor, on Program's line, where the scoreboard layout's
 //     variable is a request (the desktop sets it for every launch) and the board is neither drawn nor read:
 //     a pause of the process would keep the picture inside the old corners, on the new output ("the picture
 //     a paused run keeps for the scoreboard's layout behind a new alignment made in the launch's own graph:
-//     ..."). A launch of the one application has shown that picture behind a view framed again in a graph
-//     the application keeps; the hand-over is the same statement of the configurator.
+//     ..."). The application without this refusal keeps that picture, launched so with the graph made
+//     again (the plan's section for unit 30d has the launch).
 //   - the stitcher's untoned region, on either line, where a reading layout is in use, the board is read in
 //     the panorama and the stitch is in high bit depth: the configurator gives the stitcher the same
 //     corners, to leave untoned for the reader (Configurator::configure_source_bit_depth), and the stitcher
