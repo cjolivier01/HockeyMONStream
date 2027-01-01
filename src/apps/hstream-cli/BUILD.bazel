@@ -656,6 +656,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/KeptFrameFormat.h",
     "amd_sides/StitchPrecision.h",
     "amd_sides/ViewEditLaunch.h",
+    "amd_sides/RecordingLength.h",
     # A batch demux's later caps, handed on in a graph that calibrates and is kept (unit 30m).
     "amd_sides/LaterCaps.h",
 ]
@@ -5515,4 +5516,18 @@ py_test(
     ],
     main = "AmdViewEditCaseTest.py",
     imports = ["."],
+)
+
+# A saved recording's length, read as far as a question needs it (amd_sides/RecordingLength.h, unit 30j): over
+# a reader that counts, which chapters a need is answered from and in which order, where the bound decides
+# and where it does not, the whole length as the application's own sum gives it, and a thousand recordings
+# made from a fixed seed, each held to that sum. It needs no recording and no device.
+cc_test(
+    name = "amd_recording_length_test",
+    size = "small",
+    srcs = ["amd_sides/RecordingLengthTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
 )
