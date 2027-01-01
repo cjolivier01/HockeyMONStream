@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import shlex
+import subprocess
 import sys
 import tempfile
 
@@ -250,6 +251,25 @@ def main():
                 expect("no such case" in str(error), f"{none}: refused as no case: {error}")
             else:
                 expect(False, f"{none}: refused as no case")
+
+    # A launch that has ended when its case comes to stop it cannot stand still: the act says so as an
+    # expectation of the case, and the launch's own object has the status the act's wait took.
+    ended = subprocess.Popen([sys.executable, "-c", "raise SystemExit(7)"])
+    os.waitid(os.P_PID, ended.pid, os.WEXITED | os.WNOWAIT)
+    try:
+        module.stand_still(0)(ended, None)
+    except AssertionError as error:
+        expect("the launch had ended when it was to stand still" in str(error) and ended.poll() == 7,
+               f"a launch that has ended cannot stand still, and its status is kept: {error}, {ended.poll()}")
+    else:
+        expect(False, "a launch that has ended cannot stand still")
+    ended.wait()
+
+    # A test that is killed leaves no launch behind: a launch is a session of its own, and ends with the test
+    # that made it all the same (AmdProgramLifecycleTest.py, launched_apart).
+    left = module.lifecycle().left_by_a_killed_test(
+        Path(__file__).with_name("AmdPauseCommandCases.py"), "cases.play(args, env, patience=120)")
+    expect(not left, f"a launch whose test is killed ends with it: left {left}")
 
     print(f"{count[0]} cases played, {len(failures)} failed expectations")
     return 1 if failures else 0

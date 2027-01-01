@@ -27,7 +27,16 @@ STITCHED_STAND_IN is a JSON document:
     ends         [first, last]: seconds after the last pair of a run that plays to the recording's end at
                  which the first and the last branch of its sinks end ([0.02, 0.1] where this is not given)
     stop_wait    seconds a stop waits for the pipeline's end before the run fails (0.5 where not given)
+    input        a file: it keeps there what it found in its environment of a launch that is read in step,
+                 and every line of its input
     fault        the one thing it does wrong, or nothing (the names are the branches below)
+
+A launch that finds STAND_IN_READ_IN_STEP=1 in its environment is read in step (AmdPauseCommandCases.py, play):
+its input says how many of its lines its case has read (`#read N`), and the run stands behind each line it
+says until that line is read, so a command finds the run where the line that asked for it left it; the time
+in which the branches of a run that plays out end stands with it. With the fault `out_of_step` it takes no
+such word: it plays on, its run is over before it takes a line of its input, and so are both ends of a run
+that plays out before it takes a key.
 
 A pair K has the time phase_ns + K periods; a run plays the pairs from the first one at or after its start, and
 a bounded run ceil(length x rate) of them. A paced run reports a pair no sooner than a period after the one
@@ -73,17 +82,46 @@ import threading
 import time
 
 
+IN_STEP = "STAND_IN_READ_IN_STEP"
+# Whether the launch is read in step, the lines it has said, how many of them its case has read, whether its
+# input has ended, and how long the run has stood to be read.
+STEP = dict(on=False, said=0, read=0, closed=False, stood=0.0)
+
+
+def stand(text):
+    """In a launch that is read in step, the run stands behind what it has just said until its case has read
+    it, and has sent what it made the case send."""
+    STEP["said"] += text.count("\n") + 1
+    if STEP["on"]:
+        began = time.monotonic()
+        while STEP["read"] < STEP["said"] and not STEP["closed"]:
+            time.sleep(0.0002)
+        STEP["stood"] += time.monotonic() - began
+
+
+def clock():
+    """The run's own time: it stands while the run stands to be read."""
+    return time.monotonic() - STEP["stood"]
+
+
 def say(text):
     sys.stdout.write(text + "\n")
     sys.stdout.flush()
+    stand(text)
 
 
 def complain(text):
     print(text, file=sys.stderr, flush=True)
+    stand(text)
 
 
 def main():
     told = json.loads(os.environ["STITCHED_STAND_IN"])
+    STEP["on"] = os.environ.get(IN_STEP) == "1" and told.get("fault") != "out_of_step"
+    heard = open(told["input"], "a") if told.get("input") else None
+    if heard:
+        heard.write("%s=%s\n" % (IN_STEP, os.environ.get(IN_STEP, "")))
+        heard.flush()
     fault, application = told.get("fault") or "", told["application"]
     game, start, limit, sinks, options = None, Decimal(0), None, "", {}
     windows, active, realtime, stage, named_window, words = [], None, False, False, False, sys.argv[1:]
@@ -191,7 +229,16 @@ def main():
 
     def read():
         for line in sys.stdin:
-            lines.put(line.rstrip("\n"))
+            line = line.rstrip("\n")
+            if heard:
+                heard.write(line + "\n")
+                heard.flush()
+            if line.startswith("#read "):
+                # How many of the run's lines its case has read: the word of a launch that is read in step.
+                STEP["read"] = int(line.split()[1])
+            else:
+                lines.put(line)
+        STEP["closed"] = True
         lines.put(None)
 
     threading.Thread(target=read, daemon=True).start()
@@ -526,7 +573,7 @@ def main():
         elif played_first > 0:
             played_first -= 1
             time.sleep(pace)
-        else:
+        elif fault != "out_of_step":
             serve(run["due"])
         if run["stopping"]:
             if fault == "plays_on_after_stop":
@@ -552,10 +599,12 @@ def main():
         if fault == "ends_at_once":
             late = early
         times = [early + (late - early) * place / max(1, len(branches) - 1) for place in range(len(branches))]
-        began, ended, kept, waits, stop = time.monotonic(), [], set(), False, None
-        while time.monotonic() - began < 20:
+        # The branches end by the run's own time, which stands while the run stands to be read: a key that
+        # an end is answered with is in before the next end comes.
+        began, ended, kept, waits, stop = clock(), [], set(), False, None
+        while clock() - began < 20:
             for name, at in zip(branches, times):
-                if name not in ended and time.monotonic() - began >= at:
+                if name not in ended and clock() - began >= at:
                     ended.append(name)
                     kept.add(name)
                     bin_says("[msg 0x7f00] handling child %s message of type eos" % name)
@@ -566,8 +615,12 @@ def main():
                 # forgetting between two ends, and the case's reading has to tell the two apart.
                 bin_says("clearing EOS elements")
                 return True
-            if stop is not None and time.monotonic() >= stop:
+            if stop is not None and clock() >= stop:
                 return False
+            if fault == "out_of_step" and len(ended) < len(branches):
+                # It takes no key before both ends have come.
+                time.sleep(0.002)
+                continue
             try:
                 line = lines.get(timeout=0.005)
             except queue.Empty:
@@ -589,7 +642,7 @@ def main():
                         kept.add(name)
                         bin_says("[msg 0x7f00] handling child %s message of type eos" % name)
             if line == "q":
-                stop = time.monotonic() + told.get("stop_wait", 0.5)
+                stop = clock() + told.get("stop_wait", 0.5)
         return False
 
     lost = False
@@ -599,6 +652,12 @@ def main():
         if fault == "no_drawn_record" and name == "stitched":
             continue
         drawn = 0 if fault == "drawn_zero" and name == "stitched" else channels[name]["pictures"]
+        if fault == "drawn_one" and name == "stitched":
+            # A monitor that stops drawing behind its first picture.
+            drawn = 1
+        if fault == "drawn_three_more" and name == "stitched":
+            # A monitor that draws three pictures it has no pair for.
+            drawn += 3
         cleared = channels[name]["cleared"] + (fault == "window_cleared" and name == "stitched")
         say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=%d" % (name, drawn, cleared))
     if fault == "error_line":

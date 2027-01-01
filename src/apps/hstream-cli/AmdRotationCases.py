@@ -275,8 +275,10 @@ class Run:
     environment its launches are given, the second a launch starts at, and how a run's files are read."""
 
     def __init__(self, cli, application, desk_tool, source, start, directory, snapshot, reads=None, patience=900,
-                 quiet=None, launcher=None):
+                 quiet=None, launcher=None, marks=False):
         self.cli, self.application, self.desk_tool = cli, application, desk_tool
+        # Whether the program is a stand-in that takes the two marks of a mask (mask_stands, mask_may_end).
+        self.marks = marks
         # The AMD launcher, where it calibrates the application's game in the place of the program under test.
         self.launcher = launcher if application else None
         # Whether the game's calibration is saved under an owner: known once the game is calibrated.
@@ -344,6 +346,19 @@ class Run:
         assert "MIOpen Error" not in done.stdout, "MIOpen could not keep its kernels"
         self.code = done.returncode
         return done.stdout
+
+    def mask_stands(self):
+        """Ahead of a turn whose mask something has to land in (a seek, a pause, a capture, a stop, a newer
+        epoch): what goes before the turn's command, in the same text. A program makes its mask in the
+        model's seconds, which is long against a command, and is told nothing. A stand-in's mask is as
+        short as its test wants, and on a host that is busy beside the test a command came behind it: a
+        stand-in is told that its mask stands until it is told otherwise (mask_may_end), or stopped."""
+        return "#mask-stands\n" if self.marks else ""
+
+    def mask_may_end(self):
+        """Once what had to land in a mask has been answered: what a stand-in is told then, as a step's
+        command; nothing for a program."""
+        return "#mask-may-end" if self.marks else None
 
     def talk(self, args, steps, env=None, **more):
         """One launch that is talked to as the desktop talks to a run (AmdProgramLifecycleTest.dialogue): the
@@ -492,7 +507,7 @@ def turned(run):
     def turn(_):
         state["epoch"], authorized = desk.authorize(5, "a1")
         assert authorized, state
-        return "@set-properties " + EPOCH + state["epoch"]
+        return run.mask_stands() + "@set-properties " + EPOCH + state["epoch"]
 
     def committed(_):
         desk.ask("commit a1")
@@ -530,7 +545,7 @@ def turned(run):
         # another property and is paused, each answered while the worker works.
         (seek_pending % 4, "@set-properties hmstitcher0 exposure=0.1"),
         ("runtime property hmstitcher0 exposure=0.1", pause),
-        (prepared, None),
+        (prepared, run.mask_may_end()),
         # The mask is finished during the pause. The changed output's frames wait for the outputs, which
         # take none before the resume.
         (mask_published, turn_again),
@@ -701,7 +716,7 @@ def stopped(run):
 
     def turn(_):
         state["epoch"], _ = desk.authorize(11, "d1")
-        return "@set-properties " + EPOCH + state["epoch"]
+        return run.mask_stands() + "@set-properties " + EPOCH + state["epoch"]
 
     def stop(_):
         desk.ask("commit d1")
@@ -1130,7 +1145,7 @@ def dropped(run):
 
     def first(_):
         state["first"], _ = desk.authorize(23, "k1")
-        return "@set-properties " + EPOCH + state["first"]
+        return run.mask_stands() + "@set-properties " + EPOCH + state["first"]
 
     def committed(_):
         desk.ask("commit k1")
@@ -1148,7 +1163,7 @@ def dropped(run):
     def both(_):
         state["answered"] = time.monotonic()
         desk.ask("commit k2")
-        return None
+        return run.mask_may_end()
 
     steps = [
         ("HSTREAM_AMD_FRAME sequence=10 ", first),
@@ -1205,7 +1220,7 @@ def dropped_then_sought(run):
 
     def first(_):
         state["first"], _ = desk.authorize(1, "t1")
-        return "@set-properties " + EPOCH + state["first"]
+        return run.mask_stands() + "@set-properties " + EPOCH + state["first"]
 
     def committed(_):
         desk.ask("commit t1")
@@ -1217,7 +1232,7 @@ def dropped_then_sought(run):
 
     def both(_):
         desk.ask("commit t2")
-        return None
+        return run.mask_may_end()
 
     steps = [
         ("HSTREAM_AMD_FRAME sequence=10 ", first),
@@ -1467,7 +1482,7 @@ def end_deadline(run):
 
         def turn(_):
             state["epoch"], _ = desk.authorize(degrees, name)
-            return "@set-properties " + EPOCH + state["epoch"]
+            return run.mask_stands() + "@set-properties " + EPOCH + state["epoch"]
 
         def committed(_):
             desk.ask("commit " + name)
@@ -1589,7 +1604,7 @@ def captured(run, paused, to, name, picture):
     def turn(_):
         state["epoch"], authorized = desk.authorize("%g" % to, name)
         assert authorized, state
-        return "@set-properties " + EPOCH + state["epoch"]
+        return run.mask_stands() + "@set-properties " + EPOCH + state["epoch"]
 
     def committed(_):
         desk.ask("commit " + name)
@@ -1622,7 +1637,7 @@ def captured(run, paused, to, name, picture):
     if paused:
         steps += [
             ("HSTREAM_TIMING scope=calibration step=mask-readback ", "@process-pause 7"),
-            (prepared, None),
+            (prepared, run.mask_may_end()),
             # The mask is finished during the pause, and the changed output's first frame waits for the
             # outputs. Nothing the capture could wait for comes before the resume.
             (mask_published, capture),
@@ -1630,7 +1645,8 @@ def captured(run, paused, to, name, picture):
             ("HSTREAM_PROCESS_PAUSE status=resumed generation=7", None),
         ]
     else:
-        steps += [("HSTREAM_TIMING scope=calibration step=mask-readback ", capture), (answered, None)]
+        steps += [("HSTREAM_TIMING scope=calibration step=mask-readback ", capture),
+                  (answered, run.mask_may_end())]
     steps += [
         (lambda line: line.startswith("HSTREAM_AMD_FRAME ") and game.rotation() == to, None),
         (after_frames(5), "q"),
