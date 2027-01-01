@@ -905,7 +905,17 @@ def main():
                   [*PLAYBACK, "--stitch-rotate-degrees=1."],
                   [*PLAYBACK, "--stitch-rotate-degrees", "-1.5"],
                   [*PLAYBACK, "--stitch-rotate-degrees=1.5", "--stitch-rotate-degrees=1.5"],
-                  [*PLAYBACK, "-s", "-1"]):
+                  [*PLAYBACK, "-s", "-1"],
+                  # Four places where the reading's order decides (unit 31h): a benchmark without a duration
+                  # on a line that does not name its sources either is named for its duration; a question
+                  # that is given a value is a question; of two benchmarks' flags the first names the line;
+                  # and a letter neither table has takes the word behind it with it, so that neither is
+                  # named.
+                  ["-g", "game", "--enable-sinks=FAKE", "--benchmark-detection"],
+                  [*PLAYBACK, "--version=1"],
+                  ["-g", "game", "--enable-sources=URI-MULTIPLE", "--enable-sinks=FAKE", "--benchmark-detection",
+                   "--benchmark-stitching-only"],
+                  [*PLAYBACK, "-z", "stray"]):
         refused_at_the_start(words, game=complete)
     # Every option of the application's table that a playback's line may not hold, beside the playback. The
     # four of a line that calibrates are read further down (unit 30a).
@@ -972,27 +982,48 @@ def main():
     # A runner of the launcher's that the environment names chooses nothing here (unit 31h): the launch is
     # played and says one line, so it needs a device and is not made here. amd_playing_sides_test asks the
     # start-up for it, and the cases of a line's forms play it.
-    # The structural file a line names none of is the configuration directory's to the launcher and the
-    # runtime root's to the application: a configuration directory of the launch's own, with its own copy of
-    # the file, makes them two files, and the line is refused by the variable's name (unit 31h). (The lines
-    # refused for the calibration below are the same line with the one file both have.)
+    # A configuration root the environment names (unit 31h) is the program's own directory, or a view of it:
+    # every file under the root the program's own file of its name, and on a line that names no structural
+    # file, as these lines do, none of the program's files missing. A root whose two files are copies is
+    # refused by the first of them; a root that links the two and lacks the program's others, by the first of
+    # the program's files it lacks. (The lines refused for the calibration below are the same line with no
+    # root named. A view under a line that names the root's structural file goes on, and needs a device:
+    # amd_playing_sides_test asks the start-up for it, and the cases of a line's forms play it.)
     bundled = next((parent / "configs" for parent in Path(os.path.realpath(cli)).parents
                     if (parent / "configs" / "baseline.yaml").is_file()), None)
     expect(bundled is not None and (bundled / "ds_hockey_app_config.yaml").is_file(),
            f"the configuration's directory is found above the program: {bundled}")
     if bundled is not None:
+        # The program's own directory as the program names it, and its files in the order of their names.
+        own = Path(os.path.realpath(bundled))
+        files = sorted(os.path.relpath(os.path.join(place, name), own)
+                       for place, _, names in os.walk(own, followlinks=True) for name in names)
+        start_with = f"start the desktop or the launch with HM_CONFIG_ROOT={own}, this program's own directory"
+        two = ("baseline.yaml", "ds_hockey_app_config.yaml")
         other = Path(tempfile.mkdtemp(dir=root))
-        for name in ("baseline.yaml", "ds_hockey_app_config.yaml"):
+        for name in two:
             (other / name).write_bytes((bundled / name).read_bytes())
-        another_root = ("a configuration root whose ds_hockey_app_config.yaml is not this program's own "
-                        "(HM_CONFIG_ROOT)", "unset HM_CONFIG_ROOT, or name the root this program is installed with")
-        not_taken_at_the_start(PLAYBACK, *another_root, game=complete, HM_CONFIG_ROOT=str(other))
-        # And a root that links the program's own two files: the same file, read from beside another
-        # directory, where its relative references are other files or none.
+        not_taken_at_the_start(
+            PLAYBACK, "a configuration root whose baseline.yaml is another file than this program's own "
+            "(HM_CONFIG_ROOT)", start_with, game=complete, HM_CONFIG_ROOT=str(other))
         linked = Path(tempfile.mkdtemp(dir=root))
-        for name in ("baseline.yaml", "ds_hockey_app_config.yaml"):
+        for name in two:
             (linked / name).symlink_to(bundled / name)
-        not_taken_at_the_start(PLAYBACK, *another_root, game=complete, HM_CONFIG_ROOT=str(linked))
+        lacking = next(name for name in files if name not in two)
+        not_taken_at_the_start(
+            PLAYBACK, f"a configuration root without this program's {lacking}, on a line that names no structural "
+            "file (HM_CONFIG_ROOT)", "name the root's ds_hockey_app_config.yaml with --cfg-file, or " + start_with,
+            game=complete, HM_CONFIG_ROOT=str(linked))
+        # A link in the root that points at its own parent: the walk is bounded, and the root is refused by
+        # the link's name.
+        looped = Path(tempfile.mkdtemp(dir=root))
+        for name in two:
+            (looped / name).symlink_to(bundled / name)
+        (looped / "zz-again").symlink_to(looped, target_is_directory=True)
+        not_taken_at_the_start(
+            PLAYBACK, "a configuration root whose zz-again leads to a directory that was read before "
+            "(HM_CONFIG_ROOT)", start_with, game=complete, HM_CONFIG_ROOT=str(looped))
+        (looped / "zz-again").unlink()
 
     # The playback, on a game whose saved state the start-up does not open: refused by name, with the game
     # and everything else as it was and no claim taken. A game the application calibrates first (one that is

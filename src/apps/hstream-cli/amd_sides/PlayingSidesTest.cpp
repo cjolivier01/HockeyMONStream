@@ -4859,8 +4859,9 @@ std::optional<int> Start(std::vector<std::string> words) {
   return hm::application::StartUp(static_cast<int>(words.size()), pointers.data());
 }
 
-// Every entry below a game: its name, and for a file its size, its time and its bytes. Two listings are
-// equal where nothing was made, removed or written.
+// Every entry below a game: its name, for a directory its time, and for a file its size, its time and its
+// bytes. Two listings are equal where nothing was made, removed or written: a directory's time moves where
+// an entry of it was made or removed, so a claim that was taken and given back is seen by its directory.
 std::string Listing(const fs::path& game) {
   std::map<std::string, std::string> entries;
   std::error_code error;
@@ -4868,6 +4869,8 @@ std::string Listing(const fs::path& game) {
        !error && entry != end;
        entry.increment(error)) {
     std::string line = entry->is_symlink(error) ? "link" : entry->is_directory(error) ? "directory" : "file";
+    if (line == "directory")
+      line += " " + std::to_string(fs::last_write_time(entry->path(), error).time_since_epoch().count());
     if (line == "file") {
       std::ifstream input(entry->path(), std::ios::binary);
       const std::string bytes((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
@@ -7380,7 +7383,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   }
   // The structural file: the launcher's is the configuration's directory's, which HM_CONFIG_ROOT can name;
   // the application's is its runtime root's. As this test is built they are one file, and every line
-  // opened here says so. Where the variable names another directory they are two, and the line is refused.
+  // opened here says so. A directory the variable names is asked as a whole (unit 31h; TheLinesRemainingForms
+  // has the layouts): one whose files are copies is another root, by the first of its files.
   {
     const auto bundled = hm::baseline_config::resolve_root();
     Expect(bundled.ok(), "the configuration's directory is found");
@@ -7389,30 +7393,32 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     if (bundled.ok()) {
       for (const char* name : {"baseline.yaml", "ds_hockey_app_config.yaml"})
         fs::copy_file(*bundled / name, other / name, fs::copy_options::overwrite_existing);
-      const std::string another_root =
-          "a configuration root whose ds_hockey_app_config.yaml is not this program's own (HM_CONFIG_ROOT)";
-      const std::string name_this_root = "unset HM_CONFIG_ROOT, or name the root this program is installed with";
-      setenv("HM_CONFIG_ROOT", other.c_str(), 1);
-      not_taken(
-          playback,
-          another_root,
-          name_this_root,
-          "a configuration directory whose structural file is another file than the application's");
-      // The application's own directory, named: where the variable names the root, the root is that directory
-      // (unit 31h; TheLinesRemainingForms has the layouts a desktop's root and file stand in).
       const fs::path own =
           hm::pipeline_internal::select_runtime_paths(
               hm::pipeline_internal::running_executable_path(nullptr).value_or(fs::path()), fs::current_path())
               .root /
           "configs";
+      const std::string name_this_root =
+          "start the desktop or the launch with HM_CONFIG_ROOT=" + own.string() + ", this program's own directory";
+      setenv("HM_CONFIG_ROOT", other.c_str(), 1);
+      not_taken(
+          playback,
+          "a configuration root whose baseline.yaml is another file than this program's own (HM_CONFIG_ROOT)",
+          name_this_root,
+          "a configuration directory whose files are other files than the application's");
+      // The application's own directory, named.
       setenv("HM_CONFIG_ROOT", own.c_str(), 1);
       opened(playback, "the variable naming the directory both readers have");
-      // A directory that holds no configuration: the launcher's reader finds no structural file there.
+      // A directory that holds no configuration.
       const fs::path empty = games.parent_path() / "no-configs";
       fs::create_directories(empty);
       setenv("HM_CONFIG_ROOT", empty.c_str(), 1);
       Expect(!hm::baseline_config::resolve_root().ok(), "a directory without the baseline is no configuration");
-      not_taken(playback, another_root, name_this_root, "a configuration directory that holds no configuration");
+      not_taken(
+          playback,
+          "a configuration root without baseline.yaml (HM_CONFIG_ROOT)",
+          name_this_root,
+          "a configuration directory that holds no configuration");
       unsetenv("HM_CONFIG_ROOT");
     }
   }
@@ -10579,70 +10585,188 @@ void TheLinesRemainingForms(const fs::path& games) {
     unprepared();
   }
 
-  // THE STRUCTURAL FILE. Where HM_CONFIG_ROOT names the configuration's directory, that directory is the
-  // application's own, by the directory's identity: the launcher reads the structural file from the root it
-  // is named, and with it what the file refers to by a relative name, where the application reads those
-  // from beside its own file. Where nothing names it, the directory is found beside the program, by the
-  // files, and one file under two directories is one launch.
+  // THE CONFIGURATION'S ROOT (LaunchForms.h, ConfigurationRootAsked). Where HM_CONFIG_ROOT names the
+  // application's own directory, by the directory's identity, nothing more is asked and nothing is opened.
+  // A root that is another directory is taken where it is a view of the program's own: every file under it
+  // the program's own file of its name, and on a line that names no structural file none of the program's
+  // files missing. Where nothing names the directory it is found beside the program, by the files.
   {
     const auto bundled = hm::baseline_config::resolve_root();
     Expect(bundled.ok(), "the configuration's directory is found");
     if (bundled.ok()) {
-      const NotTakenWords another{
-          "a configuration root whose ds_hockey_app_config.yaml is not this program's own (HM_CONFIG_ROOT)",
-          "unset HM_CONFIG_ROOT, or name the root this program is installed with"};
-      // The application's own directory, and its structural file as the desktop names it (`-c`).
+      // The application's own directory, every file below it by its name, and what a walk of it opens and
+      // reads: its directories, and the entries in them.
       const fs::path own =
           hm::pipeline_internal::select_runtime_paths(
               hm::pipeline_internal::running_executable_path(nullptr).value_or(fs::path()), fs::current_path())
               .root /
           "configs";
+      std::vector<std::string> files;
+      size_t directories = 1, entries = 0;
+      for (fs::recursive_directory_iterator entry(own), end; entry != end; ++entry) {
+        ++entries;
+        if (entry->is_directory())
+          ++directories;
+        else
+          files.push_back(entry->path().lexically_relative(own).string());
+      }
+      std::sort(files.begin(), files.end());
+      Expect(
+          files.size() > 2 && files.front() != "baseline.yaml" && files.front() != "ds_hockey_app_config.yaml",
+          "the program's own directory holds more than the two files every launch reads: " +
+              std::to_string(files.size()) + " files in " + std::to_string(directories) + " directories");
+      std::cout << "the program's own configuration directory: " << directories << " directories, " << entries
+                << " entries, " << files.size() << " files" << std::endl;
+      const std::string start =
+          "start the desktop or the launch with HM_CONFIG_ROOT=" + own.string() + ", this program's own directory";
+      const auto root_is = [&](const std::string& what) {
+        return NotTakenWords{"a configuration root " + what + " (HM_CONFIG_ROOT)", start};
+      };
+      const auto root_lacks = [&](const std::string& file) {
+        return NotTakenWords{
+            "a configuration root without this program's " + file +
+                ", on a line that names no structural file (HM_CONFIG_ROOT)",
+            "name the root's ds_hockey_app_config.yaml with --cfg-file, or " + start};
+      };
+      // A root of links to these of the program's own files, its directories real.
+      const auto view = [&](const std::string& name, const std::vector<std::string>& of) {
+        const fs::path root = games.parent_path() / name;
+        fs::remove_all(root);
+        fs::create_directories(root);
+        for (const std::string& file : of) {
+          fs::create_directories((root / file).parent_path());
+          fs::create_symlink(own / file, root / file);
+        }
+        return root;
+      };
+      // The line with the structural file of this root named, as the desktop names the file of its own root.
+      const auto naming = [&](const std::vector<std::string>& line, const fs::path& root) {
+        return with(line, {"-c", (root / "ds_hockey_app_config.yaml").string()});
+      };
+      // What the question of the root cost the last start-up, or nothing where it was not asked.
+      const auto cost = [] {
+        const auto& asked = hm::application::amd::StartUpKept().root_asked;
+        return asked
+            ? std::to_string(asked->directories) + " directories, " + std::to_string(asked->entries) + " entries"
+            : std::string("not asked");
+      };
+      const auto costs = [&](size_t opened_directories, size_t read_entries) {
+        return std::to_string(opened_directories) + " directories, " + std::to_string(read_entries) + " entries";
+      };
       const std::vector<std::string> named_own{"-c", (own / "ds_hockey_app_config.yaml").string()};
-      // A root that links the program's own files: the same file, read from beside another directory. A
-      // program's runfiles are such a directory.
-      const fs::path linked = games.parent_path() / "linked-configs";
-      fs::remove_all(linked);
-      fs::create_directories(linked);
-      for (const char* name : {"baseline.yaml", "ds_hockey_app_config.yaml"})
-        fs::create_symlink(*bundled / name, linked / name);
-      setenv("HM_CONFIG_ROOT", linked.c_str(), 1);
-      for (const auto& line : {panorama, program})
-        not_taken(
-            line, another.what, another.write, "a configuration root that links the program's own structural file");
-      // A root whose structural file is a copy.
-      const fs::path copied = games.parent_path() / "copied-configs";
-      fs::remove_all(copied);
-      fs::create_directories(copied);
-      for (const char* name : {"baseline.yaml", "ds_hockey_app_config.yaml"})
-        fs::copy_file(*bundled / name, copied / name);
-      setenv("HM_CONFIG_ROOT", copied.c_str(), 1);
-      not_taken(panorama, another.what, another.write, "a configuration root whose structural file is a copy");
-      // THE DESKTOP'S PAIR. The main window always names the root to its runner, and computes it apart from
-      // the structural file it names: the file is the one of the tree the window runs from, and the root
-      // the first directory its own reader finds a baseline in. Each layout the two can stand in:
-      // an installation's, one directory for both: the line goes on, with the file named or without;
+
+      // WHAT A LAUNCH THAT PLAYS PAYS. No root named: the question is not asked. The program's own directory
+      // named, as an installation's desktop names it, and a link to it, as a desktop from a build tree names
+      // it: asked, and no directory opened.
+      unsetenv("HM_CONFIG_ROOT");
+      opened(panorama, "the configuration found beside the program");
+      Expect(cost() == "not asked", "without the variable the root is not asked: " + cost());
       setenv("HM_CONFIG_ROOT", own.c_str(), 1);
       opened(panorama, "the root this program has, named by the variable");
+      Expect(cost() == costs(0, 0), "the program's own directory opens nothing: " + cost());
       opened(with(panorama, named_own), "the desktop's pair where the root is the file's own directory");
       opened(with(program, named_own), "and on Program's line");
-      // a build tree's, where the root is a link to the directory the file stands in: one directory by
-      // identity, and the line goes on;
+      Expect(cost() == costs(0, 0), "nor with the structural file named: " + cost());
       const fs::path link = games.parent_path() / "configs-link";
       fs::remove(link);
       fs::create_directory_symlink(own, link);
       setenv("HM_CONFIG_ROOT", link.c_str(), 1);
       opened(panorama, "a root that is a link to this program's own directory");
       opened(with(panorama, named_own), "the desktop's pair where the root is a link to the file's directory");
-      // and a build tree's whose root is a directory of links, as the desktop's runfiles are: the same
-      // files under another directory. The line is refused by the variable's name, which is asked ahead of
-      // the file the line names: such a desktop is told of its root, and not that its file is another's.
+      Expect(cost() == costs(0, 0), "a link to the program's own directory opens nothing: " + cost());
+
+      // A WHOLE TREE OF LINKS to the program's own files: every line goes on. With its structural file
+      // named the root is walked once; without, the program's own directory as well.
+      const fs::path whole = view("whole-configs", files);
+      setenv("HM_CONFIG_ROOT", whole.c_str(), 1);
+      for (const auto& line : {panorama, program}) {
+        opened(naming(line, whole), "a whole tree of links, with its structural file named");
+        Expect(cost() == costs(directories, entries), "the walk of a whole tree of links: " + cost());
+        opened(line, "a whole tree of links, on a line that names no structural file");
+        Expect(
+            cost() == costs(2 * directories, 2 * entries), "and of the program's own directory beside it: " + cost());
+      }
+      // THE DESKTOP UNDER THE BUILD TOOL'S TEST RUNNER: its root is its runfiles' `configs`, links to a part
+      // of the program's files, and the structural file it names is the one of that directory. The line goes
+      // on. The same root on a line that names no structural file is refused by the first of the program's
+      // files it lacks: the application would look in its own directory first.
+      std::vector<std::string> but_the_first(files.begin() + 1, files.end());
+      const fs::path part = view("part-configs", but_the_first);
+      setenv("HM_CONFIG_ROOT", part.c_str(), 1);
+      for (const auto& line : {panorama, program}) {
+        opened(naming(line, part), "a view that lacks one of the program's files, with its structural file named");
+        const auto lacks = root_lacks(files.front());
+        not_taken(line, lacks.what, lacks.write, "the same view on a line that names no structural file");
+      }
+      // A view of the two files every launch reads, as a small runfiles tree holds: refused on a line that
+      // names no structural file, by the first file it lacks.
+      const fs::path linked = view("linked-configs", {"baseline.yaml", "ds_hockey_app_config.yaml"});
       setenv("HM_CONFIG_ROOT", linked.c_str(), 1);
-      for (const auto& line : {with(panorama, named_own), with(program, named_own)})
-        not_taken(line, another.what, another.write, "the desktop's pair where the root is a directory of links");
-      // Without the variable the configuration's directory is the one found beside the program, which in
-      // this test's tree is a directory of links to the program's files: one file, and the line goes on.
+      {
+        const auto lacks = root_lacks(files.front());
+        for (const auto& line : {panorama, program})
+          not_taken(line, lacks.what, lacks.write, "a configuration root that links the program's two files");
+      }
+      // A structural file the line names outside the root is the launch's own, under any root: the root is
+      // asked first and passes, and the file is then refused by its own name (unit 31a).
+      refused_for(
+          with(panorama, named_own),
+          "a structural file of the launch's own (--cfg-file " + named_own[1] +
+              "): the one application for AMD reads the bundled ds_hockey_app_config.yaml alone",
+          "the program's own file named under a root that is another directory");
+
+      // ONE FILE ANOTHER: a copy of the program's file is another file, whatever it holds; refused by that
+      // file's name, with the structural file named or not.
+      const fs::path another = view("another-configs", files);
+      fs::remove(another / "baseline.yaml");
+      fs::copy_file(own / "baseline.yaml", another / "baseline.yaml");
+      setenv("HM_CONFIG_ROOT", another.c_str(), 1);
+      {
+        const auto is = root_is("whose baseline.yaml is another file than this program's own");
+        not_taken(naming(panorama, another), is.what, is.write, "a tree of links with one file a copy");
+        not_taken(program, is.what, is.write, "the same on a line that names no structural file");
+      }
+      // A root whose files are all copies, and one that holds a file the program has not.
+      const fs::path copied = games.parent_path() / "copied-configs";
+      fs::remove_all(copied);
+      fs::create_directories(copied);
+      for (const char* name : {"baseline.yaml", "ds_hockey_app_config.yaml"})
+        fs::copy_file(own / name, copied / name);
+      setenv("HM_CONFIG_ROOT", copied.c_str(), 1);
+      {
+        const auto is = root_is("whose baseline.yaml is another file than this program's own");
+        not_taken(panorama, is.what, is.write, "a configuration root whose files are copies");
+      }
+      const fs::path more = view("more-configs", files);
+      std::ofstream(more / "my_infer.yaml") << "a file of the root's own\n";
+      setenv("HM_CONFIG_ROOT", more.c_str(), 1);
+      {
+        const auto is = root_is("whose my_infer.yaml is no file of this program's own configs");
+        not_taken(naming(panorama, more), is.what, is.write, "a root with a file the program's directory has not");
+      }
+      // THE WALK IS BOUNDED: a link that points at its own parent is refused by its name, before the claim.
+      const fs::path loop = view("loop-configs", files);
+      fs::create_directory_symlink(loop, loop / "zz-again");
+      setenv("HM_CONFIG_ROOT", loop.c_str(), 1);
+      {
+        const auto is = root_is("whose zz-again leads to a directory that was read before");
+        not_taken(naming(panorama, loop), is.what, is.write, "a root with a link that points at its own parent");
+        not_taken(program, is.what, is.write, "the same on Program's line");
+      }
+      // A root that is not there.
+      setenv("HM_CONFIG_ROOT", (games.parent_path() / "no-such-configs").c_str(), 1);
+      {
+        const auto is = root_is("that cannot be listed");
+        not_taken(panorama, is.what, is.write, "a root that is not there");
+      }
       unsetenv("HM_CONFIG_ROOT");
-      opened(panorama, "the configuration found beside the program");
+      for (const char* made :
+           {"whole-configs", "part-configs", "linked-configs", "another-configs", "copied-configs", "more-configs"})
+        fs::remove_all(games.parent_path() / made);
+      fs::remove(loop / "zz-again");
+      fs::remove_all(loop);
+      fs::remove(link);
+      opened(panorama, "the configuration found beside the program, again");
       // (A file the line names under a name the application does not read as YAML is the same file by another
       // name in the program's own directory, which no test can make beside the program:
       // amd_launch_forms_game_test has that question's rows.)
@@ -10752,6 +10876,20 @@ void TheLinesRemainingForms(const fs::path& games) {
         "the stitcher's own preview sink (pipeline.hmstitcher.ui-preview)",
         "take the key out of the settings: --stitching-calibration-only with --enable-sinks=RENDER shows the panorama",
         "the stitcher's own preview sink by the account's settings");
+  // Under the desktop's windows the application decides the stitcher's preview sink itself, whatever the
+  // settings hold: the same account's line with the desktop's channels goes on, on both lines.
+  unprepared();
+  opened(
+      into("RENDER", true, {"--ui-preview-windows=stitched:41943048,source0:41943049", "--ui-preview-active=stitched"}),
+      "the stitcher's own preview sink by the account's settings, under the desktop's windows");
+  unprepared();
+  opened(
+      into(
+          "RENDER",
+          false,
+          {"--ui-preview-windows=program:41943047,stitched:41943048,source0:41943049", "--ui-preview-active=program"}),
+      "and under the desktop's windows on Program's line");
+  unprepared();
   std::ofstream(account) << "pipeline:\n  hmstitcher:\n    ui-preview: 0\n";
   opened(panorama, "the stitcher's own preview sink switched off");
   fs::remove(account);
@@ -10865,6 +11003,29 @@ void TheLinesRemainingForms(const fs::path& games) {
       fs::remove(manifest);
     }
     Expect(Listing(cams) == listing, "the start-up made nothing of a game whose cameras it looked at");
+    // RECORDINGS THAT CANNOT BE LISTED: the start-up's own sentence, with the library's words. The account's
+    // settings name the scoreboard's own recordings in a form the recordings' discovery does not read. A
+    // forced line selects no saved role that was inferred, so its cameras' question lists nothing and is
+    // not met by it.
+    std::ofstream(account) << "rink:\n  scoreboard:\n    camera:\n      files:\n        - {a: recording}\n";
+    {
+      const std::string why = "the panorama of a game whose recordings cannot be listed";
+      std::optional<int> finished;
+      const std::string said = Says(why, [&] { finished = Start(panoramas); });
+      const std::string begins =
+          "The AMD application does not yet support a stitched playback whose recordings cannot be listed: Cannot "
+          "resolve scoreboard-only camera recordings: ";
+      const std::string ends = " (hm::application::StartUp)\n";
+      Expect(finished && *finished == 78, why + ": refused with 78");
+      Expect(
+          said.rfind(begins, 0) == 0 && said.size() > begins.size() + ends.size() &&
+              said.compare(said.size() - ends.size(), ends.size(), ends) == 0,
+          why + ": " + said);
+    }
+    opened(with(panoramas, {"--force-reconfigure"}), "a forced line of such a game, which is not asked its cameras");
+    opened(with(panoramas, {"-f"}), "and by the forced calibration's letter");
+    fs::remove(account);
+    Expect(Listing(cams) == listing, "nor of a game whose recordings it could not list");
 
     // WITH A RECORD THAT DESCRIBES THE LAUNCH the roles are kept.
     write_cams(true, true);
@@ -10872,6 +11033,22 @@ void TheLinesRemainingForms(const fs::path& games) {
     opened(programs, "Program of the game with a record that describes it");
     opened(detection, "the detection benchmark of the game with a record that describes it");
     opened(scan, "the player scan of the game with a record that describes it");
+    // AN OUTPUT SETTING THE LAUNCHER'S RESOLVER REFUSES (LaunchForms.h, PlaybackTimesRefused). The launcher's
+    // main asks that resolver of Program's line and of the panorama's, which are refused in its words; its
+    // scan and its benchmark do not ask it, so a scan's line and a detection benchmark's go on.
+    {
+      const std::string interval = "--options=runtime.amd.output.keyframe_interval=0";
+      opened(
+          with(detection, {interval}), "a detection benchmark with an output setting the launcher's resolver refuses");
+      opened(with(scan, {interval}), "a player scan with such a setting");
+      for (const auto& line : {programs, panoramas})
+        not_taken(
+            with(line, {interval}),
+            "settings the AMD launcher ends a launch for (Invalid Program output configuration: Output setting must "
+            "fit a positive integer: runtime.amd.output.keyframe_interval)",
+            "correct the setting that sentence names",
+            "the same setting on a line the launcher's main asks its resolver of");
+    }
     // THE RECORD AND THE LAYERS: the account names another synchronization method than the record, and no
     // word of the line names one. The application then synchronizes the cameras again once it holds the
     // game, and records the method: a line that plays goes on, the stitching benchmark too, which gathers
@@ -11039,13 +11216,15 @@ void TheJobsLineWithTheForms(const fs::path& games) {
     const auto bundled = hm::baseline_config::resolve_root();
     Expect(bundled.ok(), "the configuration's directory is found");
     if (bundled.ok()) {
+      // A root that links the two files every launch reads and lacks the program's others: a job's line
+      // names no structural file, so it is refused by the first file the root lacks, as its line is.
       const fs::path linked = games.parent_path() / "job-linked-configs";
       fs::remove_all(linked);
       fs::create_directories(linked);
       for (const char* name : {"baseline.yaml", "ds_hockey_app_config.yaml"})
         fs::create_symlink(*bundled / name, linked / name);
       setenv("HM_CONFIG_ROOT", linked.c_str(), 1);
-      the_forms(job("ENCODE_FILE"), "a job under a configuration root that links the program's own structural file");
+      the_forms(job("ENCODE_FILE"), "a job under a configuration root that links the program's two files");
       the_forms(stitched_only(), "the stitched-only job under such a root");
       unsetenv("HM_CONFIG_ROOT");
       fs::remove_all(linked);

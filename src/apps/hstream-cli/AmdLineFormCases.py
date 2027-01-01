@@ -11,7 +11,9 @@ others down. The one application refuses each before it claims a game, with stat
 
     The AMD application does not take WHAT: WRITE (hm::application::StartUp)
 
-and leaves the game as it was, to every path's kind, size, time and bytes. Three cases are no refusal:
+and leaves the game as it was, to every path's kind, size, time and bytes, a directory's time among them:
+a path that was made and removed again, as a claim that was taken and given back is, moves its directory's
+time. Four cases are no refusal:
 
     runner_variable   a launch under HSTREAM_AMD_PROGRAM_RUNNER, which chooses between the launcher's two
                       Program graphs: the launcher takes `streaming` and says so, takes `default` and says
@@ -22,23 +24,31 @@ and leaves the game as it was, to every path's kind, size, time and bytes. Three
     show_scaled       `--show --show-scaled=R` with R above nought on the panorama's line with the render
                       sink, as the desktop writes it: each program shows the panorama in a window of its own
                       rule's size, read here without a display, and half the ratio gives half the window
+    root_of_links     a configuration root (HM_CONFIG_ROOT) that is a view of the program's own directory, links
+                      to its files under directories of the root's own: both programs play under a view that
+                      lacks one of the program's files where the line names the root's structural file, as a
+                      desktop under the build tool's test runner does, and under a whole tree of links on a
+                      line that names none
 
-What each program answers for itself is one table (FORMS, and ANSWERS for the three): those are the
-differences between the two, and nothing else is. A form whose answer by the launcher is its parser's, and
-is not held to one status here, says so (`either`).
+What each program answers for itself is one table (FORMS, and ANSWERS for the cases that are no refusal):
+those are the differences between the two, and nothing else is. A form whose answer by the launcher is its
+parser's, and is not held to one status here, says so (`either`).
 
 A second group is what the application would end a launch for itself, once it has started or holds the game:
 a benchmark without a time limit, a clip that ends at or before the launch's start or outlasts its time limit,
 a pace given as 1 or 0, the video converter by an option, a configuration that is not completed, a memory
 profile that is none, two tiles with another batch size, the sample application's tiled display, and a
-configuration root that links the program's own structural file from another directory. The launcher plays
+configuration root that is no view of the program's own directory: one whose files are copies, and one
+that lacks a file of the program's on a line that names no structural file. The launcher plays
 most of these too; it ends a benchmark of its own without a duration and a clip that does not fit before it
-claims the game, in the words both programs say of a clip.
+claims the game, in the words both programs say of a clip. (A memory profile that is none, and a detector that
+passes frames by beside a preview and the sink that discards, it ends once it holds the game: the claim it takes
+and gives back moves the time of the game's state directory, which the listing sees.)
 
-Three of the forms the start-up refuses in words that stood before this unit (a structural file of the
-launch's own; a preview and the sink that discards beside a named telemetry directory or a detector's
-interval): those are held to the words that stand, wherever they are in the line. The other three things
-beside such a preview (a replay, a managed run, a framed camera) are AmdRestPreviewCases.py's.
+Two of the forms the start-up refuses in words that stood before this unit (a structural file of the
+launch's own; a preview and the sink that discards beside a detector's interval): those are held to the
+words that stand, wherever they are in the line. The other four things beside such a preview (a named
+telemetry directory, a replay, a managed run, a framed camera) are AmdRestPreviewCases.py's.
 
 It needs HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID for a saved, unrotated, calibrated game,
 HSTREAM_AMD_TEST_START_SECONDS, of a place with two seconds of recording behind it, Hugin's tools for the
@@ -164,26 +174,43 @@ def structural_file(cli):
     raise AssertionError(("no configuration directory", [str(place) for place in places[:6]]))
 
 
-# The two journals of a game's state, which a read of the game's settings under their locks can touch.
+# What a launch that the launcher's main ends may move of a game. Once it has read the game's settings: the
+# time of the two journals of the game's state, which a read of the settings under their locks touches. Once
+# it holds the game as well: the time of the state's directory, in which the claim it takes and gives back
+# is made and removed. No path more or less, and no file's size or bytes.
 JOURNALS = ("_hockeymon/.hstream-rink-journal-v1", "_hockeymon/.hstream-stitch-journal-v1")
+STATE = "_hockeymon"
 
 
-def but_for_journals(told):
-    """A listing without the time of the game's two journals."""
-    return {name: (entry[:2] + entry[3:] if name in JOURNALS and entry[0] == "file" else entry)
-            for name, entry in told.items()}
+def but_for_journals(told, claimed=False):
+    """A listing without the time of the game's two journals and, for a launch that held the game, of its
+    state's directory."""
+    def timeless(name, entry):
+        if name in JOURNALS and entry[0] == "file":
+            return entry[:2] + entry[3:]
+        if claimed and name == STATE and entry[0] == "directory":
+            return entry[:1]
+        return entry
+    return {name: timeless(name, entry) for name, entry in told.items()}
+
+
+def moved(before, after):
+    """The paths whose entries differ between two listings."""
+    return sorted(name for name in set(before) | set(after) if before.get(name) != after.get(name))
 
 
 def listing(game):
-    """Every path of a game: its kind, its size and its time, and for what a launch writes, its bytes."""
-    told = {}
+    """Every path of a game, the game's own directory among them: its kind and its time, a file's size and,
+    for what a launch writes, its bytes. A directory's time moves where an entry of it is made or removed, so
+    a path that was made and removed again is seen by its directory."""
+    told = {".": ("directory", game.lstat().st_mtime_ns)}
     for path in sorted(game.rglob("*")):
         status = path.lstat()
         name = str(path.relative_to(game))
         if path.is_symlink():
-            told[name] = ("link", os.readlink(path))
+            told[name] = ("link", os.readlink(path), status.st_mtime_ns)
         elif path.is_dir():
-            told[name] = ("directory",)
+            told[name] = ("directory", status.st_mtime_ns)
         else:
             small = status.st_size <= 8 << 20
             told[name] = ("file", status.st_size, status.st_mtime_ns,
@@ -280,9 +307,12 @@ class Case:
 #   ("ends",)                it ends with status 0: a benchmark of the launcher's own, which says no last record
 #   ("parser", WORDS)        the launcher's option parser turns the line down, status 1, with WORDS
 #   ("main", WORDS)          the launcher's main ends the launch, status 1, with WORDS, once it has read the
-#                            game's settings: nothing of the game changes but a journal's time. Its main ends so
-#                            a clip that does not fit, a memory profile it does not know and, on the runner a
-#                            line without the runner's variable gets, a detector that passes frames by
+#                            game's settings and before it claims the game: nothing of the game changes but a
+#                            journal's time. Its main ends so a clip that does not fit
+#   ("held", WORDS)          the same once it holds the game: the claim it takes and gives back moves the time
+#                            of the state's directory too. Its main ends so a memory profile it does not know
+#                            and, on the runner a line without the runner's variable gets, a detector that
+#                            passes frames by
 #   ("either",)              the launcher's parser reads the form in its own way: it plays or turns it down
 #   ("answers",)             the launcher's parser answers the word itself: its option table with status 0,
 #                            or that it knows no such option with status 1; it plays nothing
@@ -350,41 +380,68 @@ RINK_MAP = ("the output's rink map by settings that do not resolve (Invalid outp
             "pool-frames (2..32))")
 TIME_LIMIT = "write --time-limit=SECONDS"
 CLIP = "write a --clip-end-time behind the launch's start, and a --time-limit that covers the clip or none"
-ANOTHER_ROOT = ("named", "a configuration root whose ds_hockey_app_config.yaml is not this program's own "
-                         "(HM_CONFIG_ROOT)", "unset HM_CONFIG_ROOT, or name the root this program is installed with")
+STRUCTURAL = "ds_hockey_app_config.yaml"
+OWN_ROOT = "start the desktop or the launch with HM_CONFIG_ROOT=%s, this program's own directory"
 
 
 def another_structural_file(case):
     """A copy of the structural file under the case's own directory: a file of the launch's own."""
-    copy = case.root / "structural" / "ds_hockey_app_config.yaml"
+    copy = case.root / "structural" / STRUCTURAL
     copy.parent.mkdir(exist_ok=True)
     shutil.copyfile(case.context.structural, copy)
     return copy
 
 
+def own_configs(context):
+    """The program's own configuration directory, as the application names it: the real directory of the
+    structural file a launch that names none reads."""
+    return Path(os.path.realpath(context.structural.parent))
+
+
+def files_below(directory):
+    """Every file below a directory, by its name below it, in the order of the names."""
+    names = []
+    for place, _, files in os.walk(directory, followlinks=True):
+        names += [os.path.relpath(os.path.join(place, name), directory) for name in files]
+    return sorted(names)
+
+
 def another_root(case):
-    """A copy of the configuration's directory: another root, whose structural file is another file."""
+    """A copy of the configuration's directory: another root, every file of which is another file."""
     root = case.root / "configs"
     if not root.exists():
-        shutil.copytree(case.context.structural.parent, root)
+        shutil.copytree(own_configs(case.context), root)
     return root
 
 
-def linked_root(case):
-    """A directory with a copy of the configuration's files and, for the structural file, a link to the
-    program's own: the same file, read from another directory."""
-    root = case.root / "linked-configs"
+def root_of_links(case, name, lacking=()):
+    """A view of the program's own directory: a link to each of its files but those of `lacking`, under
+    directories of the root's own. A test's runfiles are such a root."""
+    own, root = own_configs(case.context), case.root / name
     if not root.exists():
-        root.mkdir()
-        structural = case.context.structural
-        for path in sorted(structural.parent.iterdir()):
-            if path.name == structural.name:
-                (root / path.name).symlink_to(path.resolve(strict=True))
-            elif path.is_dir():
-                shutil.copytree(path, root / path.name)
-            else:
-                shutil.copyfile(path, root / path.name)
+        for file in files_below(own):
+            if file not in lacking:
+                (root / file).parent.mkdir(parents=True, exist_ok=True)
+                (root / file).symlink_to(own / file)
     return root
+
+
+def root_is_none(what):
+    """The application's answer to a root that is no view of its own directory, by the first file of the
+    program's own directory."""
+    def answer(case):
+        own = own_configs(case.context)
+        return ("named", "a configuration root %s (HM_CONFIG_ROOT)" % (what % files_below(own)[0]), OWN_ROOT % own)
+    return answer
+
+
+def root_lacks_a_file(case):
+    """The application's answer to a root that lacks the first of its files, on a line that names no
+    structural file."""
+    own = own_configs(case.context)
+    return ("named", "a configuration root without this program's %s, on a line that names no structural file "
+                     "(HM_CONFIG_ROOT)" % files_below(own)[0],
+            "name the root's %s with --cfg-file, or %s" % (STRUCTURAL, OWN_ROOT % own))
 
 
 def clip_end(start, seconds=1):
@@ -414,7 +471,7 @@ def forms():
              ("plays",), ("stands", "a structural file of the launch's own (--cfg-file ")),
         Form("interval_beside_a_preview",
              lambda case: made(case.line("RENDER,FAKE", "--options=pipeline.primary-gie.interval=2"), env=OFFSCREEN),
-             ("main", "AMD Program currently requires pipeline.primary-gie.interval=0"), ("stands", INTERVAL)),
+             ("held", "AMD Program currently requires pipeline.primary-gie.interval=0"), ("stands", INTERVAL)),
         Form("croppers_map_for_its_crop",
              lambda case: made(case.line(), settings={"pipeline": {"hmplaycropper": {"properties": {"no-crop": 1}}}}),
              ("plays",),
@@ -435,10 +492,15 @@ def forms():
              ("named", "the stitcher's own preview sink (pipeline.hmstitcher.ui-preview)",
               "take the key out of the settings: --stitching-calibration-only with --enable-sinks=RENDER shows the "
               "panorama")),
+        # A configuration root that is no view of the program's own directory: a copy of it, named by its first
+        # file; and links to all of its files but the first, on a line that names no structural file. (The
+        # same links under a line that names the root's structural file are played: root_of_links.)
         Form("another_root", lambda case: made(case.line(), env={"HM_CONFIG_ROOT": str(another_root(case))}),
-             ("plays",), ANOTHER_ROOT),
-        Form("another_roots_link", lambda case: made(case.line(), env={"HM_CONFIG_ROOT": str(linked_root(case))}),
-             ("plays",), ANOTHER_ROOT),
+             ("plays",), root_is_none("whose %s is another file than this program's own")),
+        Form("another_roots_link",
+             lambda case: made(case.line(), env={"HM_CONFIG_ROOT": str(
+                 root_of_links(case, "part-configs", lacking=files_below(own_configs(case.context))[:1]))}),
+             ("plays",), root_lacks_a_file),
         # What the application ends a launch for itself. The launcher plays most of it, and ends a benchmark
         # without a duration and a clip that does not fit before it claims the game.
         Form("stitching_benchmark_without_a_limit",
@@ -473,7 +535,7 @@ def forms():
               "neither its cameras nor its calibration")),
         Form("memory_profile_that_is_none",
              lambda case: made(case.line("FAKE", "--options=runtime.gpu_memory_profile=tiny")),
-             ("main", "runtime.gpu_memory_profile must be auto, low, or standard (got 'tiny')"),
+             ("held", "runtime.gpu_memory_profile must be auto, low, or standard (got 'tiny')"),
              ("named", "a memory profile that is none (runtime.gpu_memory_profile must be auto, low, or standard "
                        "(got 'tiny'))", "write auto, low or standard")),
         Form("two_tiles_with_another_batch",
@@ -542,7 +604,9 @@ def form_case(context, form):
     before = listing(case.game)
     run = case.launch(launch["line"], env=launch["env"])
     answer = form.one if context.application else form.launcher
-    kind, tail = answer[0], run.text[-3000:]
+    if callable(answer):
+        answer = answer(case)
+    kind, tail, told = answer[0], run.text[-3000:], []
     played = bool(COMPLETE.search(run.text)) or "HSTREAM_AMD_FRAME " in run.text
     if kind == "plays":
         case.played(run)
@@ -553,18 +617,22 @@ def form_case(context, form):
         assert run.code == 1, (form.name, "the status of a line the parser turns down", run.code, tail)
         assert answer[1] in run.text, (form.name, "the parser's words", answer[1], tail)
         assert not played, (form.name, "a line the parser turned down played")
-        assert listing(case.game) == before, (form.name, "a line the parser turned down changed the game")
-    elif kind == "main":
+        after = listing(case.game)
+        assert after == before, (form.name, "a line the parser turned down changed the game", moved(before, after))
+    elif kind in ("main", "held"):
         assert run.code == 1, (form.name, "the status of a launch the launcher's main ends", run.code, tail)
         assert answer[1] in run.text, (form.name, "the main's words", answer[1], tail)
         assert not played, (form.name, "a launch the launcher's main ended played")
-        assert but_for_journals(listing(case.game)) == but_for_journals(before), (
-            form.name, "a launch the launcher's main ended changed the game")
+        after = listing(case.game)
+        told = moved(before, after)
+        assert but_for_journals(after, kind == "held") == but_for_journals(before, kind == "held"), (
+            form.name, "a launch the launcher's main ended changed the game", told)
     elif kind == "answers":
         assert run.code in (0, 1) and not played, (form.name, "the parser's own answer", run.code, tail)
         assert ("Usage:" in run.text) if run.code == 0 else ("Unknown option" in run.text), (
             form.name, "the option table, or an option nobody knows", run.code, tail)
-        assert listing(case.game) == before, (form.name, "a word the parser answered changed the game")
+        after = listing(case.game)
+        assert after == before, (form.name, "a word the parser answered changed the game", moved(before, after))
     elif kind == "either":
         assert run.code in (0, 1), (form.name, "the launcher's own reading of the form", run.code, tail)
         if run.code == 0:
@@ -585,9 +653,10 @@ def form_case(context, form):
             lines = run.text.splitlines()
             assert len(lines) == 1 and answer[1] in lines[0] and lines[0].endswith("(%s)" % START_UP), (
                 form.name, "the one line, in the words that stand", tail)
-        assert listing(case.game) == before, (form.name, "a refused launch changed the game")
+        after = listing(case.game)
+        assert after == before, (form.name, "a refused launch changed the game", moved(before, after))
     case.close()
-    return dict(case=form.name, role=context.role, answer=kind, status=run.code)
+    return dict(case=form.name, role=context.role, answer=kind, status=run.code, **({"moved": told} if told else {}))
 
 
 def runner_variable_case(context, name):
@@ -670,8 +739,27 @@ def show_scaled_case(context, name):
     return dict(case=name, role=context.role, whole=list(whole), half=list(half))
 
 
+def root_of_links_case(context, name):
+    """A configuration root that is a view of the program's own directory. Under links to all of the
+    program's files but the first, with the root's structural file named, as a desktop under the build
+    tool's test runner names its own: both programs play. Under a whole tree of links, on a line that names
+    no structural file: both play."""
+    case = Case(context, name)
+    own = own_configs(context)
+    files = files_below(own)
+    assert len(files) > 2 and STRUCTURAL in files[1:], (name, "the program's own directory", files[:6])
+    part = root_of_links(case, "part-configs", lacking=files[:1])
+    run = case.launch(case.line("FAKE", "-c", str(part / STRUCTURAL)), env={"HM_CONFIG_ROOT": str(part)})
+    case.played(run, " under a view with its structural file named")
+    whole = root_of_links(case, "whole-configs")
+    run = case.launch(case.line(), env={"HM_CONFIG_ROOT": str(whole)})
+    case.played(run, " under a whole tree of links")
+    case.close()
+    return dict(case=name, role=context.role, files=len(files), lacking=files[0])
+
+
 SPECIAL = {"runner_variable": runner_variable_case, "forced_letter": forced_letter_case,
-           "show_scaled": show_scaled_case}
+           "show_scaled": show_scaled_case, "root_of_links": root_of_links_case}
 CASES = list(SPECIAL) + [form.name for form in forms()]
 
 

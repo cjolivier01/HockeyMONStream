@@ -1,9 +1,12 @@
 // The forms of a launch's line that the one application for AMD does not take (LaunchForms.h): one table
 // of the words that are named, the kinds the two option tables do not read alike, the two sets of sinks,
 // the scaled window, three questions of the launch's settings, what the application ends a launch for
-// itself, and the structural file's directory and name.
+// itself, the configuration's root, and the structural file's name.
 // docs/gpu-backend-one-application-plan.md, unit 31h.
 #include "src/apps/hstream-cli/amd_sides/LaunchForms.h"
+
+#include <sys/stat.h>
+#include <sys/types.h>
 
 #include <algorithm>
 #include <cctype>
@@ -13,7 +16,9 @@
 #include <cstring>
 #include <exception>
 #include <limits>
+#include <map>
 #include <system_error>
+#include <utility>
 
 #include "hstream/src/gst-plugins/gst-rink-map/RinkMapOverlay.h"
 #include "hstream/src/libs/common/ConfigPath.h"
@@ -413,22 +418,131 @@ std::optional<std::string> RunnerVariableSaid(const char* value) {
       " is ignored: this program has one Program graph.";
 }
 
-NotTaken AnotherRootsStructuralFile() {
-  return {
-      "a configuration root whose ds_hockey_app_config.yaml is not this program's own (HM_CONFIG_ROOT)",
-      "unset HM_CONFIG_ROOT, or name the root this program is installed with"};
+namespace {
+// A file or a directory by its identity, behind whatever links lead to it.
+using Identity = std::pair<dev_t, ino_t>;
+
+// Why a directory could not be walked to its end.
+enum class Unread { kNothing, kListing, kEntry, kLoop, kTooMany };
+
+// A directory walked: every regular file below it, by its name below the directory, with its identity
+// behind its links; or why the walk stopped, and at which entry.
+struct Walked {
+  std::map<std::string, Identity> files;
+  Unread why = Unread::kNothing;
+  std::string at;
+};
+
+// Reads one directory into `walked`, its entries in the order of their names, and the directories below
+// it. A directory is read once, by its identity: a link that leads to one that was read is a loop, or a
+// second name for it, and ends the walk. False where the walk ended.
+bool ReadInto(
+    const std::filesystem::path& directory,
+    const std::string& below,
+    std::set<Identity>& read,
+    Walked& walked,
+    RootAsked& cost) {
+  const auto stopped = [&](Unread why, const std::string& at) {
+    walked.why = why;
+    walked.at = at;
+    return false;
+  };
+  struct stat is{};
+  if (::stat(directory.c_str(), &is) != 0 || !S_ISDIR(is.st_mode))
+    return stopped(below.empty() ? Unread::kListing : Unread::kEntry, below);
+  if (!read.emplace(is.st_dev, is.st_ino).second)
+    return stopped(Unread::kLoop, below);
+  std::vector<std::string> names;
+  std::error_code failed;
+  for (std::filesystem::directory_iterator entry(directory, failed), end; !failed && entry != end;
+       entry.increment(failed))
+    names.push_back(entry->path().filename().string());
+  if (failed)
+    return stopped(below.empty() ? Unread::kListing : Unread::kEntry, below);
+  ++cost.directories;
+  std::sort(names.begin(), names.end());
+  for (const std::string& name : names) {
+    const std::string entry = below.empty() ? name : below + "/" + name;
+    if (++cost.entries > kMostRootEntries)
+      return stopped(Unread::kTooMany, entry);
+    struct stat found{};
+    if (::stat((directory / name).c_str(), &found) != 0)
+      return stopped(Unread::kEntry, entry);
+    if (S_ISDIR(found.st_mode)) {
+      if (!ReadInto(directory / name, entry, read, walked, cost))
+        return false;
+    } else if (S_ISREG(found.st_mode)) {
+      walked.files.emplace(entry, Identity{found.st_dev, found.st_ino});
+    } else {
+      return stopped(Unread::kEntry, entry);
+    }
+  }
+  return true;
 }
 
-bool StructuralFileIsOneInOneDirectory(
-    const std::filesystem::path& launchers,
-    const std::filesystem::path& applications) {
+Walked Walk(const std::filesystem::path& directory, RootAsked& cost) {
+  Walked walked;
+  std::set<Identity> read;
+  ReadInto(directory, std::string(), read, walked, cost);
+  return walked;
+}
+} // namespace
+
+RootAsked ConfigurationRootAsked(
+    const std::filesystem::path& root,
+    const std::filesystem::path& applications,
+    bool names_structural_file) {
+  RootAsked asked;
+  // The program's own directory, by the directory's identity: nothing is opened.
   std::error_code failed;
-  const bool same_file = std::filesystem::equivalent(launchers, applications, failed);
-  if (failed || !same_file)
-    return false;
-  // A structural file's relative references are read from beside it: the two directories are one too.
-  const bool same_directory = std::filesystem::equivalent(launchers.parent_path(), applications.parent_path(), failed);
-  return same_directory && !failed;
+  if (std::filesystem::equivalent(root, applications, failed) && !failed)
+    return asked;
+  // What works for a launch by hand and for a desktop, which hands its own root to every runner and takes
+  // the variable first where it is started with it.
+  const std::string own =
+      "start the desktop or the launch with HM_CONFIG_ROOT=" + applications.string() + ", this program's own directory";
+  const auto refused = [&](const std::string& what, const std::string& write) {
+    asked.refused = NotTaken{"a configuration root " + what + " (HM_CONFIG_ROOT)", write};
+    return asked;
+  };
+  const Walked theirs = Walk(root, asked);
+  switch (theirs.why) {
+    case Unread::kNothing:
+      break;
+    case Unread::kListing:
+      return refused("that cannot be listed", own);
+    case Unread::kEntry:
+      return refused("whose " + theirs.at + " cannot be read", own);
+    case Unread::kLoop:
+      return refused("whose " + theirs.at + " leads to a directory that was read before", own);
+    case Unread::kTooMany:
+      return refused("of more than " + std::to_string(kMostRootEntries) + " entries", own);
+  }
+  // 1. Every file under the root is the program's own file of its name.
+  for (const auto& [name, identity] : theirs.files) {
+    struct stat ours{};
+    if (::stat((applications / name).c_str(), &ours) != 0 || !S_ISREG(ours.st_mode))
+      return refused("whose " + name + " is no file of this program's own configs", own);
+    if (Identity{ours.st_dev, ours.st_ino} != identity)
+      return refused("whose " + name + " is another file than this program's own", own);
+  }
+  // 2. The two files both readers read under the root.
+  for (const char* needed : {"baseline.yaml", "ds_hockey_app_config.yaml"})
+    if (theirs.files.count(needed) == 0)
+      return refused(std::string("without ") + needed, own);
+  // 3. A line that names no structural file: the application looks in its own directory first, so the root
+  //    lacks none of that directory's files.
+  if (!names_structural_file) {
+    const Walked ours = Walk(applications, asked);
+    if (ours.why != Unread::kNothing)
+      return refused("beside this program's own configs, which cannot be listed", own);
+    for (const auto& [name, identity] : ours.files)
+      if (theirs.files.count(name) == 0)
+        return refused(
+            "without this program's " + name + ", on a line that names no structural file",
+            "name the root's ds_hockey_app_config.yaml with --cfg-file, or " + own);
+  }
+  return asked;
 }
 
 std::optional<NotTaken> StructuralFileNameIsNoYaml(const std::vector<std::string>& named) {

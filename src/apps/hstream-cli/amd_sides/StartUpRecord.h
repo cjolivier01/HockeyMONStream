@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -33,6 +34,15 @@ struct StartUpRecord {
   // chooses between the launcher's two Program graphs and chooses nothing here. No value where it is not
   // set, or the launch did not go on.
   std::optional<std::string> runner;
+  // What the question of a configuration root the environment names cost (unit 31h, LaunchForms.h,
+  // ConfigurationRootAsked): the directories it opened and the entries it read in them. No value where
+  // the variable names no root, or the line is no playback's, so that nothing was asked; nought and nought
+  // where the root is the program's own directory.
+  struct RootAsked {
+    size_t directories = 0;
+    size_t entries = 0;
+  };
+  std::optional<RootAsked> root_asked;
 };
 
 // The record of the last start-up of this process.

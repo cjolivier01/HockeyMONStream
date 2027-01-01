@@ -21,14 +21,18 @@ for `streaming` and refuses a word that names no runner. `-f` calibrates the gam
 the panorama's line's alone, and its size is said in a record.
 
 The launcher ends two launches before it claims a game: a benchmark of its own without a duration, and a clip
-that ends at or before the launch's start or outlasts its time limit. The application's own stitching benchmark
-is no option of its table.
+that ends at or before the launch's start or outlasts its time limit. Two more it ends once it holds the game,
+and gives the game back: a memory profile it does not know and, on its default runner, a detector that passes
+frames by. The application's own stitching benchmark is no option of its table.
 
 The one application refuses each of those forms with one line and status 78, and reads nothing but the line,
 the environment and the settings for it. It also refuses what it would end a launch for itself: a benchmark
 without a time limit, a clip that does not fit, a pace given as 1 or 0, the video converter by an option, a
 configuration that is not completed, a memory profile that is none, two tiles with another batch size, and the
-sample application's tiled display on Program's line. It plays under the runner's variable and says one line;
+sample application's tiled display on Program's line. A configuration root the environment names it takes
+where the root is its own directory or a view of it: every file under the root its own file of that name,
+and on a line that names no structural file none of its own files missing. It plays under the runner's
+variable and says one line;
 it calibrates for `-f`; and it shows the panorama's scaled window, whose size it says where the window is
 captured: the size the picture is saved at, which is no more than 1600 by 900.
 
@@ -39,6 +43,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 
 import yaml
@@ -177,8 +182,83 @@ def settings():
     return (yaml.safe_load(Path(path).read_text()) or {}).get("values") or {} if path else {}
 
 
+def files_below(directory):
+    """Every file below a directory, by its name below it, with its identity behind its links. A directory
+    is read once, by its identity; what cannot be walked is the root's to be refused for."""
+    found, read = {}, set()
+
+    def into(place, below):
+        try:
+            status = os.stat(place)
+            names = sorted(os.listdir(place))
+        except OSError:
+            raise Refused("whose %s cannot be read" % below if below else "that cannot be listed")
+        if (status.st_dev, status.st_ino) in read:
+            raise Refused("whose %s leads to a directory that was read before" % below)
+        read.add((status.st_dev, status.st_ino))
+        for name in names:
+            entry = below + "/" + name if below else name
+            try:
+                status = os.stat(os.path.join(place, name))
+            except OSError:
+                raise Refused("whose %s cannot be read" % entry)
+            if stat.S_ISDIR(status.st_mode):
+                into(os.path.join(place, name), entry)
+            elif stat.S_ISREG(status.st_mode):
+                found[entry] = (status.st_dev, status.st_ino)
+            else:
+                raise Refused("whose %s cannot be read" % entry)
+
+    into(str(directory), "")
+    return found
+
+
+def root_asked(held):
+    """The one application's question of a configuration root the environment names: its own directory, or a
+    view of it. Every file under the root is the program's own file of that name; the two files both
+    readers read are there; and on a line that names no structural file the root lacks none of the program's
+    files."""
+    root = os.environ.get("HM_CONFIG_ROOT")
+    if not root or FAULT == "takes_any_root":
+        return
+    own = Path(os.path.realpath(Path(TOLD["structural"]).parent))
+    if os.path.isdir(root) and os.path.samefile(root, own):
+        return
+    start = "start the desktop or the launch with HM_CONFIG_ROOT=%s, this program's own directory" % own
+
+    def refused(what, write=start):
+        raise Refused("a configuration root %s (HM_CONFIG_ROOT)" % what, write)
+
+    if FAULT == "refuses_a_view":
+        refused("whose ds_hockey_app_config.yaml is not this program's own")
+    try:
+        theirs = files_below(root)
+    except Refused as unread:
+        refused(unread.args[0])
+    for name in sorted(theirs):
+        if not (own / name).is_file():
+            refused("whose %s is no file of this program's own configs" % name)
+        status = os.stat(own / name)
+        if (status.st_dev, status.st_ino) != theirs[name]:
+            refused("whose %s is another file than this program's own" % name)
+    for needed in ("baseline.yaml", "ds_hockey_app_config.yaml"):
+        if needed not in theirs:
+            refused("without " + needed)
+    if "cfg-file" not in held:
+        try:
+            ours = files_below(own)
+        except Refused:
+            refused("beside this program's own configs, which cannot be listed")
+        for name in sorted(ours):
+            if name not in theirs:
+                refused("without this program's %s, on a line that names no structural file" % name,
+                        "name the root's ds_hockey_app_config.yaml with --cfg-file, or " + start)
+
+
 def application_asks(held):
-    """What the one application refuses of a line it could read: its sinks, its window, its settings."""
+    """What the one application refuses of a line it could read: its configuration's root, its sinks, its
+    window, its settings."""
+    root_asked(held)
     sinks = set(held.get("enable-sinks", "").split(","))
     stage, values = bool(held.get("stitching-calibration-only")), settings()
     if not stage and "FAKE" in sinks and sinks & ARCHIVES:
@@ -197,10 +277,6 @@ def application_asks(held):
         if "RENDER" not in sinks:
             raise Refused("the panorama's scaled window without the render sink (--show-scaled)",
                           "write --enable-sinks=RENDER beside it")
-    root = os.environ.get("HM_CONFIG_ROOT")
-    if root and not Path(root).samefile(Path(TOLD["structural"]).parent):
-        raise Refused("a configuration root whose ds_hockey_app_config.yaml is not this program's own (HM_CONFIG_ROOT)",
-                      "unset HM_CONFIG_ROOT, or name the root this program is installed with")
     cropper = (values.get("pipeline") or {}).get("hmplaycropper") or {}
     for crop, names in ((True, ("no-crop", "no_crop")), (False, ("output-width", "output_width", "output-height",
                                                                 "output_height"))):
@@ -276,6 +352,12 @@ def refuse(line, game=None):
         say("AMD runtime: a note.")
     if FAULT == "touches_the_game" and game:
         (game / "_hockeymon" / "manifest.json").write_text("{}")
+    if FAULT == "claims_and_gives_back" and game:
+        # What a claim that was taken and given back leaves of a game: no path more or less and no file
+        # changed; the time of the directory the claim stood in.
+        claim = game / "_hockeymon" / "game-operation.yaml"
+        claim.write_text("owner: stand-in\n")
+        claim.unlink()
     say(line)
     sys.exit(1 if FAULT == "status_of_a_failure" else 78)
 
@@ -370,9 +452,11 @@ def main():
         say("hstream-cli: INVALID_ARGUMENT: A benchmark requires FAKE output and a finite video duration")
         return 1
     # What the launcher's main ends a launch for once it has read the game's settings, under the game's locks:
-    # a clip that does not fit, a memory profile it does not know, and on its default runner a detector that
-    # passes frames by. A journal's time changes, and nothing else of the game.
-    ended = None
+    # a clip that does not fit, before it claims the game; and a memory profile it does not know and, on its
+    # default runner, a detector that passes frames by, once it holds the game. A journal's time changes, and
+    # for a launch that held the game the time of the state's directory, in which the claim is made and
+    # removed; nothing else of the game.
+    ended, claimed = None, FAULT == "main_claims"
     clip = clip_refused(held)
     if clip and FAULT != "takes_any_clip":
         ended = ("INVALID_ARGUMENT", clip)
@@ -380,14 +464,18 @@ def main():
                  if "=" in option)
     profile = named.get("runtime.gpu_memory_profile")
     if ended is None and profile is not None and profile not in ("auto", "low", "standard"):
-        ended = ("INVALID_ARGUMENT", "runtime.gpu_memory_profile must be auto, low, or standard (got '%s')" % profile)
+        ended, claimed = ("INVALID_ARGUMENT", "runtime.gpu_memory_profile must be auto, low, or standard (got '%s')" %
+                          profile), True
     if ended is None and runner != "streaming" and named.get("pipeline.primary-gie.interval", "0") != "0" and (
             FAULT != "plays_any_interval"):
-        ended = ("UNIMPLEMENTED", "AMD Program currently requires pipeline.primary-gie.interval=0")
+        ended, claimed = ("UNIMPLEMENTED", "AMD Program currently requires pipeline.primary-gie.interval=0"), True
     if ended is not None:
         state = Path(os.environ["HM_GAME_DIR"]) / held["game-id"] / "_hockeymon"
         if state.is_dir():
             (state / ".hstream-rink-journal-v1").touch()
+            if claimed:
+                (state / "game-operation.yaml").write_text("owner: stand-in\n")
+                (state / "game-operation.yaml").unlink()
             if FAULT == "main_writes_the_settings" and (state / "config.yaml").exists():
                 (state / "config.yaml").write_text((state / "config.yaml").read_text() + "# written\n")
         say("hstream-cli: %s: %s" % ended)

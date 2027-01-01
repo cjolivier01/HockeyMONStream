@@ -18,8 +18,12 @@
 // the record is not there, or no longer describes what the launch has, the application removes the saved
 // roles, the offsets and the record once it holds the game and publishes the game's settings, then infers
 // the roles with the rink model, synchronizes the cameras by the method the launch's settings resolve, and
-// publishes what it found with a new record (hm::stitching::GatherCalibrationPlaylists). It then plays the
-// saved alignment with those cameras: whether a calibration is due was decided before.
+// publishes what it found with a new record (hm::stitching::GatherCalibrationPlaylists). Whether a
+// calibration is due was decided before that. So where the cameras found are the ones the saved alignment
+// was made with, the launch plays the saved alignment with them. Where they are other recordings, the
+// stitcher finds that when it loads the saved maps, by the recordings' names, and calibrates in the launch's
+// own graph, behind the claim: such a launch was asked none of the questions of a launch that calibrates,
+// and the start-up does not see it (read in the configurator and the stitcher; no launch was made for it).
 //
 // The AMD launcher reads no record and plays the saved roles and offsets. So for such a game the saved
 // cameras are not the launch's, and three things the start-up reads of them are another launch's:
@@ -35,8 +39,9 @@
 // Those three lines are refused by the game's name, with what to do instead. The stitching benchmark is
 // not: the application gathers its cameras without a writer (Configurator::prepare_stitching_benchmark), so
 // it infers and synchronizes in memory at every such launch, and writes nothing of the game. Every other
-// line goes on: the preparation is the one a new game's first start makes, before any graph, and no graph
-// of the launch calibrates for it.
+// line goes on: the preparation is the one a new game's first start makes, before any graph. No graph of
+// the launch calibrates for it where the cameras found are the saved ones; where they are others the
+// stitcher calibrates behind the claim, as said above.
 //
 // The question is the stitching library's own (hm::stitching::generated_camera_roles_expired), asked as the
 // gathering asks it: of the launch's resolved settings, of the roles they select, of the recordings the

@@ -258,7 +258,8 @@
 //    outside the calibration's), the selection's method and the blend. The preview's line also says `--show`,
 //    which the application takes for "every sink of a render type is on": a line says it only with `RENDER`
 //    among its sinks, as the launcher's parser has it, and is refused by name where the word would switch on
-//    a sink the line does not name (ShowSwitchesAnotherSink). `--show-scaled` stays no word of a line.
+//    a sink the line does not name (ShowSwitchesAnotherSink). `--show-scaled` is the word of the panorama's
+//    own window, on the panorama's line with the render sink, and is named on every other line (item 18).
 //    Three lines never calibrate. The stitching benchmark's (`--benchmark-stitching-only`) plays a saved
 //    calibration, and where the start-up sees its launch calibrate it is refused by the game's name; the
 //    configurator's own refusal of it, behind the claim and before it writes, stands behind that. The
@@ -298,11 +299,10 @@
 //    Program's line of the same game and for saved maps of another canvas; the application says that sentence
 //    only once its configurator has had the game. Its options may name what a line that plays may, the two
 //    keys the desktop puts there among it: the stitcher's show, and the control points' selection where it is
-//    the saved calibration's and no key below it. A stitched output that is turned is not scanned: a launch
-//    whose rotation resolves to anything but nought is refused in the sentence the launcher's admission has
-//    for it on Program's line, which the application itself plays at a rotation (item 16). That is asked
-//    ahead of what the start-up sees of the calibration, which a turn is part of: only a scan at nought of a
-//    game whose saved output is turned is told that its game would be calibrated first. Nor is a launch
+//    the saved calibration's and no key below it. A stitched output that is turned is scanned at the
+//    rotation the game's saved output is of (item 18). A scan at another rotation would turn that output
+//    (item 16), whose mask the configurator drops once the game is claimed: it is refused as a scan of a
+//    game that would be calibrated first is, by the game's name, with the two angles. Nor is a launch
 //    scanned in which a layer names one of three settings the two programs read in two places, the field
 //    mask's two ratios by the mask's own section and the detector's component by its section: each is refused
 //    by the key's name. A recording's selection is read and not replayed, and a launch without the model
@@ -316,14 +316,15 @@
 //    under a calibration's owner, is item 12's line of the panorama alone, with the stitcher's own
 //    preconditions asked first: the owner the stitcher reads from the environment is the line's, the
 //    calibration is pending under it, the game saves a frozen frame plan, and the line names the plan's
-//    count by one key and, where it names a reference, the plan's. The plan is a wrapped scan's, which
-//    names its clock: the stitcher captures one pair and reads such a plan's stills from the recordings,
-//    and that is the materialization a launch has run. A plan that names no clock, whose pairs the
-//    stitcher would take from the stream, is refused by name. For this line alone a game that saves a
+//    count by one key and, where it names a reference, the plan's. A plan that names its clock is a
+//    wrapped scan's: the stitcher captures one pair and reads such a plan's stills from the recordings. A
+//    plan that names no clock is a scan's from a start time: the stitcher takes its pairs from the stream
+//    as they pass, so the line is opened where its stream begins at the plan's anchor (item 18) and
+//    refused by name where it begins elsewhere. For this line alone a game that saves a
 //    frame plan without its retained frames is opened where the start-up sees the launch solve. It solves
 //    nothing, and it does not name the control points' selection: that key, which item 12's table has for
 //    a line that solves, is refused on it by name.
-// 14. Every other launch, one that items 6 to 13 and 15 to 17 do not open, is refused by name, before
+// 14. Every other launch, one that items 6 to 13 and 15 to 18 do not open, is refused by name, before
 //    diagnostics, before GStreamer and before a game is claimed: a launch that wrote a game's
 //    configuration and then ended at a refusal would leave the game
 //    changed for nothing. A refused launch writes nothing of a game. It is not that it writes nothing at
@@ -426,20 +427,23 @@
 //    time limit, a launch of no words (LineFormRefused, which is told how the two tables take a long option
 //    by KindOf: a word neither knows stays a launch nobody plays, in its own words). And in the reading of
 //    a playback's line: the sink that discards beside archives; a configuration root the environment
-//    names that is not the application's own directory, asked first; a structural file named as no YAML;
+//    names that is neither the application's own directory nor a view of it, asked first (every file
+//    under such a root is the program's own file of its name, and on a line that names no structural file
+//    the root lacks none of the program's: ConfigurationRootAsked); a structural file named as no YAML;
 //    and what the application would end the launch for itself once it has started or holds the game: a
 //    configuration that is not completed, a memory profile that is none, two tiles with another batch
 //    size, the video converter by an option, a start, a pace or a clip the launcher's main or the
 //    application does not read, the sample application's tiled display on Program's line, the cropper's
 //    own maps for its crop and its size, the output's rink map by settings that do not resolve on a line
 //    that is not Program's, and the stitcher's own preview sink.
-//    Four things the unit opens. `-f`, the forced calibration's letter, as a word of its own. The panorama's
+//    Five things the unit opens. `-f`, the forced calibration's letter, as a word of its own. The panorama's
 //    own window, scaled (`--show-scaled` with a ratio above nought on the panorama's line with the render
 //    sink, as the desktop writes it beside `--show`): the stitched monitor then has the size the
 //    configurator writes for the ratio (ArchiveLaunch.h), and every other line with the option is named. A
 //    launch under the launcher's runner variable: the application has one Program graph, plays, and says
-//    one line with the start-up's record. And a player scan of a turned output, at the rotation the game's
-//    saved output is of (ScanLaunch.h).
+//    one line with the start-up's record. A player scan of a turned output, at the rotation the game's
+//    saved output is of. And the materialization of a frame plan that names no scan clock, where the
+//    launch's stream begins at the plan's anchor (ScanLaunch.h).
 //    The cameras (CameraRoles.h): where the application would find a game's cameras again once it holds
 //    the game, because the roles the game saves were inferred and no record keeps them, a detection
 //    benchmark, a player scan and a materialization are refused by the game's name; every other line goes
@@ -974,29 +978,31 @@ std::optional<std::string> CompleteWithoutOwner(const hm::application::amd::Prog
   return std::nullopt;
 }
 
-// Whether the structural file a line that names none is given is one file for both readers. The launcher
-// takes `ds_hockey_app_config.yaml` of the configuration's directory (hm::baseline_config::resolve_root),
-// which HM_CONFIG_ROOT can name; the application takes `configs/ds_hockey_app_config.yaml` of its runtime
-// root (PipelineApp.cpp). In a tree as it is built or installed the two are one file.
-// The rule differs with the variable and without it (unit 31h, LaunchForms.h). A root the variable names is
-// a directory somebody chose: the launcher reads the structural file from it, and with it everything the
-// file refers to by a relative name, where the application reads those from beside its own file. So a named
-// root is held to be the application's own directory, by the directory's identity: a link to the program's
-// file from another directory is the same file and another launch. A root nothing names is found from the
-// program's own place, by the files: what is found there in a tree as it is built can be a view of the tree
-// made of links (a test's runfiles), in which every link stands for the program's own file. There the
-// file's identity is asked alone, and one file under two directories is one launch.
+// The application's own configuration directory: `configs` of its runtime root (PipelineApp.cpp), in a tree
+// as it is built or installed.
+std::filesystem::path ApplicationsConfigs() {
+  return hm::pipeline_internal::select_runtime_paths(
+             hm::pipeline_internal::running_executable_path(nullptr).value_or(std::filesystem::path()),
+             std::filesystem::current_path())
+             .root /
+      "configs";
+}
+
+// Whether the structural file a line that names none is given is one file for both readers, where nothing
+// names the configuration's directory. The launcher takes `ds_hockey_app_config.yaml` of that directory
+// (hm::baseline_config::resolve_root); the application takes `configs/ds_hockey_app_config.yaml` of its
+// runtime root (PipelineApp.cpp). In a tree as it is built or installed the two are one file: the directory
+// is found from the program's own place, by the files, and what is found there in a tree as it is built can
+// be a view of the tree made of links (a test's runfiles), in which every link stands for the program's own
+// file. So the file's identity is asked alone, and one file under two directories is one launch.
+// A root the environment names (HM_CONFIG_ROOT) is a directory somebody chose and is asked as a whole,
+// before this, where the reading of a playback begins (unit 31h, LaunchForms.h, ConfigurationRootAsked).
 bool OneStructuralFile() {
   const auto launchers = hm::baseline_config::resolve_root();
   if (!launchers.ok())
     return false;
-  const auto runtime = hm::pipeline_internal::select_runtime_paths(
-      hm::pipeline_internal::running_executable_path(nullptr).value_or(std::filesystem::path()),
-      std::filesystem::current_path());
   const std::filesystem::path theirs = *launchers / "ds_hockey_app_config.yaml";
-  const std::filesystem::path ours = runtime.root / "configs" / "ds_hockey_app_config.yaml";
-  if (const char* named = std::getenv("HM_CONFIG_ROOT"); named && *named)
-    return hm::application::amd::forms::StructuralFileIsOneInOneDirectory(theirs, ours);
+  const std::filesystem::path ours = ApplicationsConfigs() / "ds_hockey_app_config.yaml";
   std::error_code failed;
   const bool same = std::filesystem::equivalent(theirs, ours, failed);
   return same && !failed;
@@ -1047,15 +1053,28 @@ struct Said {
 std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::program::AmdPipelineOptions>& read) {
   if (!IsAPlaybackLine(argc, argv))
     return std::nullopt;
-  // A configuration root the environment names that is not the application's own directory (unit 31h),
-  // asked first: a structural file the line names is held to the root just below, so under such a root
-  // every line that names the program's own file, as the desktop's does, would be told that it names a file
-  // of its own. The desktop always names the root to its runner (HStreamWindow.cpp), and computes it apart
-  // from the file: in an installation both are one directory; in a build tree the root is the directory the
-  // baseline is found in first, usually a link to the source tree's, which is one directory; where it is a
-  // directory of links (the desktop's runfiles) it is another, and the line is refused by the variable's name.
-  if (const char* root = std::getenv("HM_CONFIG_ROOT"); root && *root && !OneStructuralFile())
-    return hm::application::amd::forms::AnotherRootsStructuralFile();
+  // A configuration root the environment names (unit 31h, LaunchForms.h), asked first and once: the
+  // application's own directory, by the directory's identity, or a view of it, every file under the root
+  // the program's own file of its name. A structural file the line names is held to the root just below,
+  // so the root is settled before it. The desktop always names the root to its runner (HStreamWindow.cpp),
+  // and computes it apart from the file: in an installation both are one directory; in a build tree the
+  // root is the directory the baseline is found in first, usually a link to the source tree's, which is one
+  // directory and costs nothing here; under the build tool's test runner it is the desktop's runfiles'
+  // `configs`, a directory of links to a part of the program's files, which is walked once. The record
+  // keeps what the question opened and read.
+  const bool named_root = [] {
+    const char* root = std::getenv("HM_CONFIG_ROOT");
+    return root && *root;
+  }();
+  if (named_root) {
+    const auto asked = hm::application::amd::forms::ConfigurationRootAsked(
+        std::getenv("HM_CONFIG_ROOT"),
+        ApplicationsConfigs(),
+        !hm::application::amd::StructuralFilesNamed(argc, argv).empty());
+    record.root_asked = hm::application::amd::StartUpRecord::RootAsked{asked.directories, asked.entries};
+    if (asked.refused)
+      return *asked.refused;
+  }
   // A structural file the line names is the one the launch reads anyway, or the line is refused by name:
   // another file, and two files, which the launcher's parser turns down (RecordingLaunch.h).
   if (const auto file =
@@ -1178,7 +1197,7 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // both readers and a limit is none for both; the structural file has to be one file for both. A root the
   // environment names was asked above; where nothing names the root and the two files differ, the launch is
   // no line.
-  if (!OneStructuralFile())
+  if (!named_root && !OneStructuralFile())
     return std::nullopt;
   // The game: a directory whose settings, where it has any, read. One without settings is a new game.
   if (const auto none = NoGameToRead(launch.game))

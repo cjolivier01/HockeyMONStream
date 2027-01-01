@@ -46,8 +46,21 @@ amd::ProgramLaunch Of(const std::string& game, const Words& options = {}) {
   return *launch;
 }
 
+// The name the gathering gives the rink model for a record (CalibrationPlaylists.cpp, recorded_rink_model,
+// which the library keeps to itself), said here with the library's own reader of the model's path and not
+// with the function under test: none for a model that is named by hand, the name of the store's file
+// otherwise, and none where that file is not there.
+std::string TheGatheringsName() {
+  const char* by_hand = std::getenv("HM_RINK_ONNX_MODEL");
+  if (by_hand && *by_hand)
+    return {};
+  const auto file = st::rink_model_path();
+  return file.ok() ? file->filename().string() : std::string();
+}
+
 // The stitching library's own answer for the same launch, asked with nothing left out: the roles its
-// settings select, every recording the game's directory holds, and the name the record gives the model.
+// settings select, every recording the game's directory holds, and the name the gathering gives the model.
+// Nothing of it comes from the functions under test.
 bool TheLibrarys(const amd::ProgramLaunch& launch, bool forced) {
   const YAML::Node& effective = launch.Restored().values;
   const auto selection = st::select_explicit_stitching_videos(effective, forced);
@@ -56,8 +69,7 @@ bool TheLibrarys(const amd::ProgramLaunch& launch, bool forced) {
     Expect(false, "the game's recordings are listed: " + recordings.status().ToString());
     return false;
   }
-  return st::generated_camera_roles_expired(
-      effective, selection, *recordings, launch.game, cameras::RecordedRinkModel());
+  return st::generated_camera_roles_expired(effective, selection, *recordings, launch.game, TheGatheringsName());
 }
 
 // What the question answers for a launch, held to the library's answer.
@@ -69,6 +81,9 @@ cameras::SavedRoles See(const std::string& game, const Words& options = {}, bool
     return {};
   Expect(
       seen->found_again == TheLibrarys(launch, forced), "the answer for " + game + " is the stitching library's own");
+  Expect(
+      cameras::RecordedRinkModel() == TheGatheringsName(),
+      "the model's name for " + game + " is the one the gathering gives it: " + cameras::RecordedRinkModel());
   Expect(seen->found_again == !seen->why.empty(), "roles that are found again have a reason, and kept ones none");
   return *seen;
 }
@@ -257,6 +272,35 @@ void TestCameraDirectories(const Tree& tree, const std::string& model) {
         refused &&
             refused->write == "unset HM_RINK_ONNX_MODEL: a model that is named by hand has no name a record can hold",
         "what to do instead is to take the variable out");
+  }
+  // The same with the file there, under the very name the game's record holds: the variable names the
+  // store's own file. The library's reader finds that file and would give its name, which is the record's;
+  // the gathering gives a model that is named by hand no name, so the roles are found again all the same.
+  {
+    const fs::path stores = fs::path(std::getenv("HM_NATIVE_MODEL_DIR")) / model;
+    setenv("HM_RINK_ONNX_MODEL", stores.c_str(), 1);
+    const auto found = st::rink_model_path();
+    Expect(
+        found.ok() && found->filename().string() == model,
+        "the library finds the model the variable names, under the record's name");
+    Expect(
+        cameras::RecordedRinkModel().empty(), "a model that is named by hand is given no name, its file there or not");
+    const auto seen = See("cams");
+    FoundAgain(
+        seen,
+        "the rink model is named by hand (HM_RINK_ONNX_MODEL), and a record of the cameras holds the name the models' "
+        "store gives it",
+        "a rink model named by hand whose file is the store's own, under the record's name");
+    Expect(seen.model_named_by_hand, "and the answer says that it is named by hand");
+    const auto refused = cameras::ReadsCamerasFoundAgain(seen, "cams", cameras::Reader::kDetectionBenchmark);
+    Expect(
+        refused &&
+            refused->what ==
+                "a detection benchmark of a game whose cameras the application would find again first (cams: the rink "
+                "model is named by hand (HM_RINK_ONNX_MODEL), and a record of the cameras holds the name the models' "
+                "store gives it)" &&
+            refused->write == "unset HM_RINK_ONNX_MODEL: a model that is named by hand has no name a record can hold",
+        "the reason and the advice of a model that is named by hand");
   }
   unsetenv("HM_RINK_ONNX_MODEL");
   const std::string models = std::getenv("HM_NATIVE_MODEL_DIR");

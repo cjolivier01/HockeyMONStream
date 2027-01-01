@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -113,15 +114,36 @@
 //   NVIDIA's tiler, and at 3 another graph than the one a launch of this program has played. On every other
 //   line the application switches it off itself.
 //
-// THE STRUCTURAL FILE, twice more. Where HM_CONFIG_ROOT names the configuration's directory, the file a
-// line that names none is given has to be one file IN ONE DIRECTORY for the two readers
-// (StructuralFileIsOneInOneDirectory): a structural file's relative references are read from beside it, so a
-// link to the bundled file from another directory is the same file and another launch. Where nothing names
-// the directory it is found beside the program, in a tree as it is built or installed, whose own views
-// hold links for the files (a test's runfiles): there the file's identity is asked alone, as before. And a
-// file a line names is held to a name the application reads as YAML (StructuralFileNameIsNoYaml): the
-// application takes a name that ends in neither `.yaml` nor `.yml` for a text file of the sample
-// application's.
+// THE CONFIGURATION'S ROOT (ConfigurationRootAsked). HM_CONFIG_ROOT names the configuration's directory to
+// both programs, and the desktop names it to every runner it starts. Where the variable names the program's
+// own directory, by the directory's identity (a link to it is that directory), nothing more is asked and no
+// directory is opened. A root that is another directory is taken where it is a view of the program's own:
+// 1. every file under the root, its directories walked and its links followed, is the program's own file of
+//    that name, by the file's identity behind its links. One that is another file, or that the program's
+//    own directory does not hold, is refused by that file's name;
+// 2. `baseline.yaml` and `ds_hockey_app_config.yaml` stand under the root, where both readers read them;
+// 3. on a line that names no structural file, every file of the program's own directory stands under the
+//    root too: one that is missing is refused by its name.
+// Why a view is enough, and why rule 3. A reference a setting holds by a relative name is looked up in a
+// list of directories (hm::config::ResolveReference): the start-up's reading of the launch, which is the
+// launcher's, begins that list with the root, twice; the application's configurator begins it with the
+// directory of the structural file as the line names it and then the root, and the sample parsers read what
+// is left relative beside the real structural file, which is the program's own directory. On a line that
+// names its structural file, which is held to the root's own (StructuralFileNotRead), the two lists are the
+// same directories, and rule 1 makes what the parsers read beside the real file the file the root has. So
+// the root may hold a part of the program's files, as a test's runfiles do. On a line that names none the
+// application looks in its own directory first: a name that directory has and the root lacks would be found
+// by the application and not by the start-up's reading, and rule 3 leaves no such name. A file that a view
+// lacks is otherwise a reference the start-up's reading does not resolve, and a refusal.
+// The walk is bounded: a directory is read once, by its identity, so a link that leads back to one is
+// refused by its name, as are an entry that cannot be read and a root of more entries than kMostRootEntries.
+// Where nothing names the directory it is found beside the program, in a tree as it is built or installed,
+// whose own views hold links for the files: there the structural file's identity is asked alone
+// (Startup.cpp, OneStructuralFile).
+//
+// THE STRUCTURAL FILE'S NAME. A file a line names is held to a name the application reads as YAML
+// (StructuralFileNameIsNoYaml): the application takes a name that ends in neither `.yaml` nor `.yml` for a
+// text file of the sample application's.
 // docs/gpu-backend-one-application-plan.md, unit 31h.
 namespace hm::application::amd::forms {
 
@@ -182,17 +204,28 @@ std::optional<NotTaken> StitchersPreviewSinkAsked(const ProgramLaunch& launch, b
 // `value` is the variable's text, null where it is not set.
 std::optional<std::string> RunnerVariableSaid(const char* value);
 
-// The words for a launch whose configuration root gives another structural file than the program's own
-// (HM_CONFIG_ROOT): the start-up's own test finds it (Startup.cpp, OneStructuralFile).
-NotTaken AnotherRootsStructuralFile();
+// The most entries a configuration root is read for. The program's own directory holds about a hundred.
+inline constexpr size_t kMostRootEntries = 2048;
 
-// Whether the structural file the launcher reads for a line that names none (`launchers`) and the one the
-// application reads (`applications`) are one file in one directory: the same file by its identity, and
-// the two directories the same by theirs. False where either cannot be asked. The start-up asks it where
-// HM_CONFIG_ROOT names the launcher's directory.
-bool StructuralFileIsOneInOneDirectory(
-    const std::filesystem::path& launchers,
-    const std::filesystem::path& applications);
+// What the question of a configuration root found, and what it cost.
+struct RootAsked {
+  // Why the root is none, or nothing where a line goes on under it.
+  std::optional<NotTaken> refused;
+  // The directories the question opened and the entries it read in them: nought and nought where the root
+  // is the program's own directory.
+  size_t directories = 0;
+  size_t entries = 0;
+};
+
+// Asks a configuration root the environment names (`root`, HM_CONFIG_ROOT) against the program's own
+// directory (`applications`), by the three rules above. `names_structural_file` says that the line names
+// its structural file, so that the application reads its references from that file's directory and rule 3
+// is not asked. Nothing is written, and no file's contents are read: a directory is listed, and a file is
+// asked for its identity.
+RootAsked ConfigurationRootAsked(
+    const std::filesystem::path& root,
+    const std::filesystem::path& applications,
+    bool names_structural_file);
 
 // A structural file a line names under a name the application does not read as YAML, or nothing: for a
 // line that names none, and for names that end in `.yaml` or `.yml`. `named` is the line's structural

@@ -18,7 +18,6 @@
 
 namespace {
 using hm::application::amd::ProgramLaunch;
-using hm::application::amd::forms::AnotherRootsStructuralFile;
 using hm::application::amd::forms::CropperMapsNamed;
 using hm::application::amd::forms::LineFormRefused;
 using hm::application::amd::forms::NotTaken;
@@ -423,6 +422,17 @@ void TestWhatTheTablesDoNotReadAlike() {
     Named({"--benchmark-detection"}, detection, "the detection benchmark with no duration");
     Named({"--benchmark-stitching-only"}, stitching, "the stitching benchmark with no duration");
     Named({"--start-time=00:00:10", "--benchmark-stitching-only"}, stitching, "with a start and no duration");
+    // A benchmark without a duration on a line that does not name its sources either: the duration is
+    // asked first, and the line is named for it.
+    {
+      const std::string said = Said(Refused({"-g", "game", "--enable-sinks=FAKE", "--benchmark-detection"}));
+      Expect(said == detection, "a benchmark with no duration and no sources: " + said);
+      const std::string limited =
+          Said(Refused({"-g", "game", "--enable-sinks=FAKE", "--benchmark-detection", "--time-limit=5"}));
+      Expect(
+          limited == "a line that does not name its sources: write --enable-sources=URI-MULTIPLE",
+          "the same line with its duration is named for its sources: " + limited);
+    }
     // The first of the two flags names the line where both stand: both tables turn such a line down.
     Named({"--benchmark-stitching-only", "--benchmark-detection"}, stitching, "both flags, the stitching one first");
     NotNamed(Line({"--clip-end-time=00:00:10"}), "a clip's end on a line that is no benchmark's");
@@ -859,15 +869,6 @@ void TestTheRunnersVariable() {
   }
 }
 
-void TestAnotherRoot() {
-  const std::string said = Said(AnotherRootsStructuralFile());
-  Expect(
-      said ==
-          "a configuration root whose ds_hockey_app_config.yaml is not this program's own (HM_CONFIG_ROOT): unset "
-          "HM_CONFIG_ROOT, or name the root this program is installed with",
-      "another root's structural file: " + said);
-}
-
 // No sentence of this file's names a word a unit opens, or the variable of the scoreboard's layout frame.
 void TestWhatNoSentenceHolds() {
   Expect(sentences.size() > 150, "the sentences the rows were given: " + std::to_string(sentences.size()));
@@ -915,7 +916,6 @@ int main() {
   TestTheRinkMapsSettings();
   TestTheStitchersPreviewSink();
   TestTheRunnersVariable();
-  TestAnotherRoot();
   TestWhatNoSentenceHolds();
   std::cout << checks << " checks, " << failures << " failed" << std::endl;
   return failures == 0 ? 0 : 1;

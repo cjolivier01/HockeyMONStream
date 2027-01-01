@@ -3,13 +3,18 @@
 // checks of a launch's output settings and of a clip, with the application's reading of the pace; the video
 // converter by an option; a configuration that is not completed; a memory profile that is none, by each of
 // the three places the configurator reads it from and not by the game's; two tiles with another batch size;
-// the sample application's tiled display; the structural file's directory and its name; that the game as it
-// is asked nothing of them; and that no reading makes anything.
+// the sample application's tiled display; the configuration's root, by the files under it, with what the
+// question opens; the structural file's name; that the game as it is asked nothing of them; and that no
+// reading makes anything.
 //
 // The game is this test's own, of files that hold nothing: no media is read and no GPU is asked.
 //
 //   LaunchFormsGameTest BASELINE APPLICATION CAMERA INFERENCE
 // docs/gpu-backend-one-application-plan.md, unit 31h.
+#include <sys/stat.h>
+
+#include <algorithm>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <vector>
@@ -382,75 +387,214 @@ void TestTheTiledDisplay() {
   Nothing(forms::TiledDisplaySwitchedOn(bare, true), "a document without the display's section");
 }
 
-void TestTheStructuralFile(const Tree& tree) {
-  const fs::path bundled = tree.configs / "ds_hockey_app_config.yaml";
-  Expect(forms::StructuralFileIsOneInOneDirectory(bundled, bundled), "the bundled file is itself");
-  // The same directory under another name.
-  const fs::path alias = tree.root / "configs-by-another-name";
-  fs::create_directory_symlink(tree.configs, alias);
-  Expect(
-      forms::StructuralFileIsOneInOneDirectory(bundled, alias / "ds_hockey_app_config.yaml"),
-      "the same file through a link to its directory is one file in one directory");
-  // A copy in another directory, and a link to the bundled file from another directory: the second is the
-  // same file, and its relative references would be read from beside the link.
-  const fs::path other = tree.root / "another-root";
-  fs::create_directories(other);
-  fs::copy_file(bundled, other / "copy.yaml");
-  Expect(!forms::StructuralFileIsOneInOneDirectory(bundled, other / "copy.yaml"), "a copy is another file");
-  fs::create_symlink(bundled, other / "ds_hockey_app_config.yaml");
-  Expect(fs::equivalent(bundled, other / "ds_hockey_app_config.yaml"), "a link to the bundled file is the same file");
-  Expect(
-      !forms::StructuralFileIsOneInOneDirectory(bundled, other / "ds_hockey_app_config.yaml"),
-      "a link to the bundled file from another directory is another launch");
-  Expect(
-      !forms::StructuralFileIsOneInOneDirectory(other / "ds_hockey_app_config.yaml", bundled),
-      "whichever of the two readers has the link");
-  // A link beside the file, under another name: one file in one directory.
-  fs::create_symlink("ds_hockey_app_config.yaml", tree.configs / "linked.yaml");
-  Expect(
-      forms::StructuralFileIsOneInOneDirectory(bundled, tree.configs / "linked.yaml"),
-      "a link beside the file is one file in one directory");
-  Expect(
-      !forms::StructuralFileIsOneInOneDirectory(bundled, tree.configs / "not-there.yaml"), "a file that is not there");
-  Expect(!forms::StructuralFileIsOneInOneDirectory(tree.root / "nowhere" / "x.yaml", bundled), "nor a directory");
-  fs::remove(tree.configs / "linked.yaml");
-  fs::remove_all(other);
-  fs::remove(alias);
+// The question of a configuration root, with what it cost.
+std::string Said(const forms::RootAsked& asked) {
+  return Said(asked.refused) + " [" + std::to_string(asked.directories) + " directories, " +
+      std::to_string(asked.entries) + " entries]";
+}
 
-  // THE DESKTOP'S PAIR. The main window names its runner the configuration's root (HM_CONFIG_ROOT) and the
-  // structural file (`-c`), and computes the two apart: the file is the one of the tree the window runs
-  // from, and the root the first directory its own reader finds a baseline in. The layouts the two stand in:
+void TestTheConfigurationsRoot(const Tree& tree) {
+  // THE PROGRAM'S OWN DIRECTORY, as this test makes one: files at its top, a directory below it and one
+  // below that.
   const fs::path layouts = tree.root / "layouts";
-  const auto file = [](const fs::path& directory) { return directory / "ds_hockey_app_config.yaml"; };
-  // an installation's, where both are one directory;
-  const fs::path installed = layouts / "opt" / "hstream" / "configs";
-  fs::create_directories(installed);
-  fs::copy_file(bundled, file(installed));
-  Expect(
-      forms::StructuralFileIsOneInOneDirectory(file(installed), file(installed)),
-      "an installation: the root and the file's directory are one directory");
-  // a build tree's, where the file is the source tree's and the root the execution root's `configs`, a link
-  // to the source tree's directory: one directory by identity;
-  const fs::path source = layouts / "source" / "configs";
-  fs::create_directories(source);
-  fs::copy_file(bundled, file(source));
-  const fs::path execution = layouts / "execroot";
-  fs::create_directories(execution);
-  fs::create_directory_symlink(source, execution / "configs");
-  Expect(
-      forms::StructuralFileIsOneInOneDirectory(file(execution / "configs"), file(source)),
-      "a build tree: a root that is a link to the source tree's directory is that directory");
-  // and a build tree's whose root is the desktop's runfiles' `configs`, a directory that holds a link for
-  // each file: the same file under another directory, which is another launch.
-  const fs::path runfiles = layouts / "desktop.runfiles" / "_main" / "configs";
-  fs::create_directories(runfiles);
-  fs::create_symlink(file(source), file(runfiles));
-  Expect(fs::equivalent(file(runfiles), file(source)), "a runfiles' link is the source tree's file");
-  Expect(
-      !forms::StructuralFileIsOneInOneDirectory(file(runfiles), file(source)),
-      "a build tree whose root is a directory of links: one file, two directories");
-  fs::remove_all(layouts);
+  const fs::path own = layouts / "source" / "configs";
+  const std::vector<std::string> files{
+      "BUILD.bazel",
+      "baseline.yaml",
+      "config_infer.yaml",
+      "ds_hockey_app_config.yaml",
+      "player-models/licenses/pose.txt",
+      "player-models/pose.json",
+      "scoreboard-layouts/arena.json"};
+  for (const std::string& file : files) {
+    fs::create_directories((own / file).parent_path());
+    std::ofstream(own / file) << "the program's " << file;
+  }
+  const std::string start =
+      "start the desktop or the launch with HM_CONFIG_ROOT=" + own.string() + ", this program's own directory";
+  const auto refused = [&](const std::string& what) {
+    return "a configuration root " + what + " (HM_CONFIG_ROOT): " + start;
+  };
+  const auto refused_without = [&](const std::string& file) {
+    return "a configuration root without this program's " + file +
+        ", on a line that names no structural file (HM_CONFIG_ROOT): name the root's ds_hockey_app_config.yaml "
+        "with --cfg-file, or " +
+        start;
+  };
+  // A root of links to these of the program's files, its directories real.
+  const auto view = [&](const std::string& name, const std::vector<std::string>& of) {
+    const fs::path root = layouts / name;
+    fs::remove_all(root);
+    fs::create_directories(root);
+    for (const std::string& file : of) {
+      fs::create_directories((root / file).parent_path());
+      fs::create_symlink(own / file, root / file);
+    }
+    return root;
+  };
+  const auto taken = [&](const fs::path& root, bool names, size_t directories, size_t entries, const std::string& why) {
+    const auto asked = forms::ConfigurationRootAsked(root, own, names);
+    Expect(!asked.refused && asked.directories == directories && asked.entries == entries, why + ": " + Said(asked));
+  };
+  const auto named = [&](const fs::path& root, bool names, const std::string& words, const std::string& why) {
+    const auto asked = forms::ConfigurationRootAsked(root, own, names);
+    Expect(asked.refused && Said(asked.refused) == words, why + ": " + Said(asked));
+  };
 
+  // WHAT A LAUNCH THAT PLAYS PAYS. The program's own directory, and a link to it, are that directory by its
+  // identity: nothing is opened, whatever the line names. An installation's root and a build tree's, whose
+  // root is the execution root's link to the source tree's directory, are these.
+  for (const bool names : {true, false}) {
+    taken(own, names, 0, 0, "the program's own directory opens nothing");
+    const fs::path link = layouts / "execroot-configs";
+    fs::remove(link);
+    fs::create_directory_symlink(own, link);
+    taken(link, names, 0, 0, "a link to the program's own directory is that directory");
+  }
+
+  // A WHOLE TREE OF LINKS to the program's own files goes on, on a line that names its structural file and
+  // on one that names none. The first reads the root: its four directories and ten entries. The second
+  // reads the program's own directory as well.
+  const fs::path whole = view("whole", files);
+  taken(whole, true, 4, 10, "a whole tree of links, on a line that names its structural file");
+  taken(whole, false, 8, 20, "a whole tree of links, on a line that names none");
+
+  // A VIEW: links to a part of the program's files, as a test's runfiles hold. It goes on where the line
+  // names its structural file, and is refused by the first of the program's files it lacks where the line
+  // names none.
+  const fs::path part = view("part", {"baseline.yaml", "ds_hockey_app_config.yaml", "player-models/pose.json"});
+  taken(part, true, 2, 4, "a view of a part of the program's files, on a line that names its structural file");
+  named(part, false, refused_without("BUILD.bazel"), "the same view on a line that names no structural file");
+  // The whole tree with one file missing, on each line.
+  {
+    std::vector<std::string> but_one = files;
+    but_one.erase(std::find(but_one.begin(), but_one.end(), "player-models/pose.json"));
+    const fs::path missing = view("missing", but_one);
+    taken(missing, true, 4, 9, "the tree with one file missing, on a line that names its structural file");
+    named(
+        missing,
+        false,
+        refused_without("player-models/pose.json"),
+        "the tree with one file missing, on a line without");
+  }
+
+  // ONE FILE ANOTHER: a copy of the program's file is another file, whatever it holds.
+  {
+    const fs::path another = view("another", files);
+    fs::remove(another / "config_infer.yaml");
+    fs::copy_file(own / "config_infer.yaml", another / "config_infer.yaml");
+    for (const bool names : {true, false})
+      named(
+          another,
+          names,
+          refused("whose config_infer.yaml is another file than this program's own"),
+          "the tree with one file a copy");
+    // And below a directory: named by its place below the root.
+    const fs::path below = view("another-below", files);
+    fs::remove(below / "player-models/licenses/pose.txt");
+    std::ofstream(below / "player-models/licenses/pose.txt") << "another text";
+    named(
+        below,
+        true,
+        refused("whose player-models/licenses/pose.txt is another file than this program's own"),
+        "a file that is another, two directories down");
+    // A hard link is the program's own file under another name: the same file by its identity.
+    const fs::path hard = view("hard", {"baseline.yaml"});
+    fs::create_hard_link(own / "ds_hockey_app_config.yaml", hard / "ds_hockey_app_config.yaml");
+    taken(hard, true, 1, 2, "a hard link to the program's own file is that file");
+  }
+  // A FILE THE PROGRAM HAS NOT, under a name of its own and under a link to a file of the program's.
+  {
+    const fs::path more = view("more", files);
+    std::ofstream(more / "my_infer.yaml") << "a file of the root's own";
+    named(
+        more,
+        true,
+        refused("whose my_infer.yaml is no file of this program's own configs"),
+        "a file of the root's own");
+    const fs::path renamed = view("renamed", files);
+    fs::create_symlink(own / "config_infer.yaml", renamed / "other_name.yaml");
+    named(
+        renamed,
+        true,
+        refused("whose other_name.yaml is no file of this program's own configs"),
+        "the program's own file under a name the program's directory has not");
+  }
+  // THE TWO FILES both readers read under the root.
+  named(
+      view("no-baseline", {"ds_hockey_app_config.yaml"}),
+      true,
+      refused("without baseline.yaml"),
+      "a root without the baseline");
+  named(
+      view("no-structural", {"baseline.yaml", "config_infer.yaml"}),
+      true,
+      refused("without ds_hockey_app_config.yaml"),
+      "a root without the structural file");
+  named(view("empty", {}), true, refused("without baseline.yaml"), "an empty root");
+
+  // A DIRECTORY OF THE ROOT THAT IS A LINK is walked as the directory it leads to: to the program's own
+  // directory of that name its files are the program's.
+  {
+    const fs::path linked = view("linked-directory", {"baseline.yaml", "ds_hockey_app_config.yaml"});
+    fs::create_directory_symlink(own / "player-models", linked / "player-models");
+    taken(linked, true, 3, 6, "a directory of the root that is a link to the program's own");
+  }
+
+  // THE WALK IS BOUNDED. A link that points at its own parent leads to a directory that was read before,
+  // and so does one that leads further up; a second link to one directory is refused the same way.
+  {
+    const fs::path loop = view("loop", files);
+    fs::create_directory_symlink(loop, loop / "again");
+    named(
+        loop,
+        true,
+        refused("whose again leads to a directory that was read before"),
+        "a link that points at its own parent");
+    const fs::path deeper = view("loop-below", files);
+    fs::create_directory_symlink(deeper, deeper / "player-models" / "up");
+    named(
+        deeper,
+        true,
+        refused("whose player-models/up leads to a directory that was read before"),
+        "a link below the root that leads back to it");
+    const fs::path twice = view("twice", {"baseline.yaml", "ds_hockey_app_config.yaml"});
+    fs::create_directory_symlink(own / "player-models", twice / "player-models");
+    fs::create_directory_symlink(own / "player-models", twice / "player-models-again");
+    named(
+        twice,
+        true,
+        refused("whose player-models-again leads to a directory that was read before"),
+        "two links to one directory");
+  }
+  // An entry that cannot be read: a link that leads nowhere, and what is neither a file nor a directory.
+  {
+    const fs::path dangling = view("dangling", files);
+    fs::create_symlink(dangling / "not-there.yaml", dangling / "gone.yaml");
+    named(dangling, true, refused("whose gone.yaml cannot be read"), "a link that leads nowhere");
+    const fs::path pipe = view("pipe", files);
+    Expect(mkfifo((pipe / "a-pipe").c_str(), 0600) == 0, "the test makes a pipe");
+    named(pipe, true, refused("whose a-pipe cannot be read"), "an entry that is neither a file nor a directory");
+  }
+  // A root that is no directory, and one that is not there.
+  named(own / "baseline.yaml", true, refused("that cannot be listed"), "a root that is a file");
+  named(layouts / "nowhere", true, refused("that cannot be listed"), "a root that is not there");
+  // More entries than the bound: the walk ends at the bound, whatever the entries are.
+  {
+    const fs::path many = view("many", {"baseline.yaml", "ds_hockey_app_config.yaml"});
+    for (size_t index = 0; index < forms::kMostRootEntries; ++index)
+      std::ofstream(many / ("zz-" + std::to_string(index)));
+    const auto asked = forms::ConfigurationRootAsked(many, own, true);
+    Expect(
+        asked.refused &&
+            Said(asked.refused) == refused("of more than " + std::to_string(forms::kMostRootEntries) + " entries") &&
+            asked.entries == forms::kMostRootEntries + 1,
+        "a root of more entries than the bound: " + Said(asked));
+  }
+  fs::remove_all(layouts);
+}
+
+void TestTheStructuralFilesName() {
   // The name of a file a line names: as the application tests it, by its end.
   const std::string leave = "): name the bundled ds_hockey_app_config.yaml by its own name, or leave the option out";
   const std::string name = "a structural file under a name the application does not read as YAML (--cfg-file ";
@@ -486,7 +630,8 @@ int main(int argc, char** argv) {
   TestTheConverterInAFile(tree);
   TestTheCompletionInALayer(tree);
   TestTheMemoryProfile(tree);
-  TestTheStructuralFile(tree);
+  TestTheConfigurationsRoot(tree);
+  TestTheStructuralFilesName();
   std::error_code ignored;
   fs::remove_all(tree.root, ignored);
   std::cout << checked << " checks, " << failures << " failed" << std::endl;

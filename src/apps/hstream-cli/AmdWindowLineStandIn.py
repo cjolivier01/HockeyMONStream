@@ -30,7 +30,8 @@ state: a Play of Program without an archive is told to keep no timeline where th
 other line is; a managed run that records names the database's directory twice, the manifest's own last; and
 a launch that is no managed run has a runtime cache.
 
-The one application's role. A line under a runner's name is refused as a launch. The scoreboard layout's
+The one application's role. A line under a runner's name is played, and says one line: the application has
+one Program graph, and the launcher's variable chooses nothing there. The scoreboard layout's
 variable, which the window sets for every native launch, is kept on a line that plays where its value is an
 absolute path of a directory, and refused by name at any other value. A line whose synchronization method is
 not the one the game's settings give without the line, and

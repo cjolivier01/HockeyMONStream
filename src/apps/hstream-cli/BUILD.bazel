@@ -5219,7 +5219,8 @@ cc_test(
 # checks of a launch's output settings and of a clip, with the application's reading of the pace; the video
 # converter by an option; a configuration that is not completed; a memory profile that is none, by each
 # place the configurator reads it from; two tiles with another batch size; the sample application's tiled
-# display; and the structural file's directory and name. No GPU is asked.
+# display; the configuration's root, by the files under it, with what the question opens and reads; and the
+# structural file's name. No GPU is asked.
 cc_test(
     name = "amd_launch_forms_game_test",
     size = "small",
@@ -5240,9 +5241,10 @@ cc_test(
 # Whether the application keeps the camera roles a game saves (amd_sides/CameraRoles.h), on games of the
 # test's own: a game of camera directories whose record describes it, and with each thing the record holds
 # changed in turn; roles the desktop chose; a forced line; games whose recordings stand in the root; a rink
-# model that is named by hand or is not on the host; every answer against the stitching library's own; what
-# a Stitching Experiments candidate is to the question, made by the experiments' own backend; and the words
-# for the three lines that read saved cameras. No GPU is asked.
+# model that is named by hand, its file there or not, or is not on the host; every answer against the
+# stitching library's own, asked with the name the gathering gives the model and not with the function under
+# test; what a Stitching Experiments candidate is to the question, made by the experiments' own backend; and
+# the words for the three lines that read saved cameras. No GPU is asked.
 cc_test(
     name = "amd_camera_roles_test",
     size = "small",
@@ -5267,8 +5269,8 @@ cc_test(
 # The cases of a line's remaining forms (AmdLineFormCases.py), by the AMD launcher: each form of a launch's
 # line that the one application does not take, launched once as a person could write it, with what the
 # launcher answers: it plays most, and its option parser turns the others down; a launch under its runner's
-# variable, the forced calibration's letter, and the panorama's scaled window. Every case plays a private copy
-# of a saved game.
+# variable, the forced calibration's letter, the panorama's scaled window, and a configuration root that is a
+# view of the program's own directory. Every case plays a private copy of a saved game.
 py_test(
     name = "amd_line_form_lifecycle_test",
     srcs = ["AmdLineFormCases.py"],
@@ -5284,8 +5286,8 @@ py_test(
 )
 
 # The same cases by the one application: `hstream-cli-one` refuses each form before it claims a game, with one
-# line that names the form and says what to write instead, and takes the three that are opened. What each
-# program answers for itself is the cases' own table.
+# line that names the form and says what to write instead, and takes the four that are no refusal. What
+# each program answers for itself is the cases' own table.
 py_test(
     name = "amd_line_form_one_test",
     srcs = ["AmdLineFormCases.py"],

@@ -1,7 +1,7 @@
 """The cases of a line's remaining forms on a stand-in program: no GPU, no game and no backend.
 
 AmdLineFormCases.py is what says, on real hardware, what each of the two AMD programs answers to a form of a
-launch's line that the one application does not take, and to the three it takes. This holds the cases
+launch's line that the one application does not take, and to the four it takes. This holds the cases
 themselves: to a program that answers each as each of the two does (AmdLineFormStandIn.py), which every case
 has to accept in both roles; to the same program doing one thing wrong, which the case named beside each
 fault has to refuse, for the reason named; and to a program that answers as the other role's does, which the
@@ -55,11 +55,16 @@ def game(directory):
 
 
 def configuration(directory):
-    """The configuration's directory as far as the cases find one: the baseline, and the structural file."""
+    """The configuration's directory as far as the cases find one: the baseline and the structural file, and
+    beside them what a program's own directory holds more: a file the tree is built with, a file a launch
+    names, and a directory of its own."""
     configs = directory / "tree" / "configs"
-    configs.mkdir(parents=True)
+    (configs / "scoreboard-layouts").mkdir(parents=True)
+    (configs / "BUILD.bazel").write_text("# the tree's own\n")
     (configs / "baseline.yaml").write_text("output: {}\n")
+    (configs / "config_infer.yaml").write_text("property: {}\n")
     (configs / "ds_hockey_app_config.yaml").write_text("pipeline: {}\n")
+    (configs / "scoreboard-layouts" / "arena.json").write_text("{}\n")
     return configs / "ds_hockey_app_config.yaml"
 
 
@@ -72,6 +77,12 @@ FAULTS = [
     ("says_more", True, "structural_file", "the one line, in the words that stand"),
     ("touches_the_game", True, "launchers_letter", "a refused launch changed the game"),
     ("touches_the_game", True, "croppers_map_for_its_crop", "a refused launch changed the game"),
+    ("claims_and_gives_back", True, "launchers_letter", "a refused launch changed the game"),
+    ("claims_and_gives_back", True, "structural_file", "a refused launch changed the game"),
+    ("claims_and_gives_back", True, "another_root", "a refused launch changed the game"),
+    ("takes_any_root", True, "another_root", "the status of a refused launch"),
+    ("takes_any_root", True, "another_roots_link", "the status of a refused launch"),
+    ("refuses_a_view", True, "root_of_links", "the status of a launch that plays"),
     ("status_of_a_failure", True, "no_sources", "the status of a refused launch"),
     ("status_of_a_failure", True, "interval_beside_a_preview", "the status of a refused launch"),
     ("no_line", True, "runner_variable", "the line of a variable that is ignored"),
@@ -98,6 +109,9 @@ FAULTS = [
     ("main_writes_the_settings", False, "clip_before_its_start", "a launch the launcher's main ended changed the game"),
     ("main_writes_the_settings", False, "memory_profile_that_is_none",
      "a launch the launcher's main ended changed the game"),
+    ("main_writes_the_settings", False, "interval_beside_a_preview",
+     "a launch the launcher's main ended changed the game"),
+    ("main_claims", False, "clip_before_its_start", "a launch the launcher's main ended changed the game"),
     ("plays_any_interval", False, "interval_beside_a_preview", "the status of a launch the launcher's main ends"),
     ("benchmarks_without_a_duration", False, "detection_benchmark_without_a_limit",
      "the status of a line the parser turns down"),
@@ -180,12 +194,13 @@ def main():
             failure = run(context(True), "no_such_case")
             if not failure or "no such case" not in failure:
                 failures.append("a name that is no case: %s" % failure)
-            # The list holds each case once, the three that are no refusal among them.
+            # The list holds each case once, the four that are no refusal among them.
             names = module.CASES
-            if len(set(names)) != len(names) or not {"runner_variable", "forced_letter", "show_scaled"} <= set(names):
+            if len(set(names)) != len(names) or not {"runner_variable", "forced_letter", "show_scaled",
+                                                       "root_of_links"} <= set(names):
                 failures.append("the cases' names: %s" % names)
-            if len(FAULTS) != 34:
-                failures.append("thirty-four faults: %d" % len(FAULTS))
+            if len(FAULTS) != 42:
+                failures.append("forty-two faults: %d" % len(FAULTS))
     finally:
         os.environ.clear()
         os.environ.update(saved)

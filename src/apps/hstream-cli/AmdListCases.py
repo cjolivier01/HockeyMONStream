@@ -300,7 +300,7 @@ class Case:
         env["HM_GAME_DIR"] = str(self.root)
         env["HM_OUTPUT_WORK_DIR"] = str(self.work)
         # The launcher is asked for the shared graph, which is the graph the one application plays; the
-        # application refuses a launch under a runner's name.
+        # application has that graph alone and is asked nothing.
         env.pop("HSTREAM_AMD_PROGRAM_RUNNER", None)
         if not self.context.application:
             env["HSTREAM_AMD_PROGRAM_RUNNER"] = "streaming"
