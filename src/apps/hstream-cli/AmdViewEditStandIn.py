@@ -31,20 +31,44 @@ alignment again at that width. A calibration writes the filters its line named i
 only where they are not the ones a game's file reads by itself (both on): so the launcher's own test line's
 are not written, and the game's own layers then give both off; the base's line's (both off) are written.
 
+A BOARD THAT IS DRAWN (a line that does not switch the scoreboard off, which every other line of the cases
+does). A calibration that makes a new view retires the corners the game's file holds, the four zeros among
+them, where it publishes the view: a solve, and a view framed again, whether the launch draws a board or not.
+A Program that draws one then finds none at its first picture and asks at the selector's page
+(AmdScoreboardStandIn.py's), behind its restart's record and ahead of every pair: the launch stands there
+until the page is answered, says the record of the selection, and plays. That is the launcher's whatever the
+corners were, since it calibrates in passes, and the application's where the view is framed in passes or the
+launch's settings held no four real points. Where the application frames the view in the graph the line asks
+for (a rink mask of the first frame) and the settings hold four real points, the cropper of that graph would
+be handed them at the launch and keep them: the application refuses that launch by name before it takes the
+game.
+
+A PAUSE UNDER THE SCOREBOARD LAYOUT'S VARIABLE (a launch that is sent commands: the calibration's stand-in
+plays it, and keeps the picture inside the corners the game's file holds). Behind a view framed again the
+file holds none, and the application's cropper, which was handed none at the launch, keeps a description
+with its own sentence and no picture (the views' `paused_layout`). A faulty program keeps nothing there,
+keeps a picture all the same, as a cropper that was handed the corners of the view the launch replaced would,
+or keeps another sentence. (The application refuses the launch that would hand its cropper such corners
+before it takes the game, with the board off too: no case of this file makes that launch.)
+
 `told` (VIEW_STAND_IN, JSON) is the prompts' stand-in's with `views`, the cases' own table for the role, and
 a `fault` of this file's or of the two below it.
 """
 
 import json
+import math
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import time
 import uuid
+import zlib
 
 import AmdCalibrationStandIn as base
 import AmdPromptStandIn as prompted
+import AmdScoreboardStandIn as scoreboard
 from AmdCalibrationStandIn import ALIGNMENT, MASK, Stopped, say
 
 OPTIMIZED = "autooptimiser_out.pto"
@@ -55,6 +79,42 @@ IDENTITY = "stitching_generation_id"
 # The width of this stand-in's whole canvas, about the reference game's: a width limit below it narrows the
 # maps, as each of the cases' limits does.
 SOURCE = 16556
+# The picture the selector's page shows, and the four zeros that switch a board off.
+STILL = "s.png"
+ZEROS = [[0, 0]] * 4
+# The application's refusal of a view framed in the launch's own graph over four real corners.
+OWN_GRAPH_CORNERS = (
+    "The AMD application does not yet support selecting the scoreboard's corners behind a view framed again in the "
+    "launch's own graph: %s would be framed again in the graph the launch asks for, and the cropper of that graph "
+    "is handed, at the launch, the corners the launch's settings hold for the view it replaces: it would ask "
+    "nobody, and draw or read the scoreboard at them; frame the view with a rink mask of a selected time, which is "
+    "made in passes, or from settings that hold no corners (hm::application::StartUp)")
+# What the launcher's own runner keeps at a pause over a game without corners, on Program's line: no case of
+# this file pauses the launcher (the window's cases do).
+LAUNCHERS_LAYOUT = "Select the scoreboard corners for this recording."
+
+
+class Selector:
+    """What the selector's page asks of the launch that opened it (AmdScoreboardStandIn.Page)."""
+
+    def __init__(self, launch):
+        self.launch, self.snapshot = launch, launch.state / STILL
+
+    def draft(self):
+        return dict(message="Review the corners, then save the selection.", points=[])
+
+    def take(self, points):
+        # The corners saved are the ones the operator chose. A faulty program saves none.
+        launch = self.launch
+        if launch.fault == "page_unsaved":
+            return True
+        saved = launch.saved()
+        saved.setdefault("rink", {}).setdefault("scoreboard", {})["perspective_polygon"] = points
+        launch.write(saved)
+        return True
+
+    def declined(self):
+        return None
 
 
 class Launch(prompted.Launch):
@@ -63,6 +123,123 @@ class Launch(prompted.Launch):
         self.views = told["views"]
         self.reframed = False
         self.cancelled = False
+        # The board is drawn unless the line switches it off. `handed`: a faulty application framed a view in
+        # the launch's own graph over four real corners, and its cropper keeps them.
+        self.board = self.options.get("pipeline.hmplaycropper.show-scoreboard") != "0"
+        self.handed = False
+
+    def corners(self, saved):
+        return ((saved.get("rink") or {}).get("scoreboard") or {}).get("perspective_polygon")
+
+    def retire(self, saved):
+        """A calibration that publishes a new view retires the corners the game's file holds with the output
+        they were chosen on, the four zeros among them: the key is left with no value. A faulty program
+        keeps the ones the file held."""
+        board = saved.setdefault("rink", {}).setdefault("scoreboard", {})
+        if self.fault != "view_keeps_corners" or "perspective_polygon" not in board:
+            board["perspective_polygon"] = None
+
+    def play_commanded(self, first):
+        """The calibration's stand-in's run that is sent commands, which says the pairs of its line's limit. A
+        graph the application keeps is not bounded by a count of pairs: it says some more, as its run that is
+        sent no command does. A faulty application says the limit's."""
+        own, stays = self.own_graph("solve")
+        if not (own and stays and self.application != (self.fault in ("kept_at_limit", "kept_past_limit"))):
+            return super().play_commanded(first)
+        limit = self.values.get("time-limit", "0.25")
+        pairs = math.ceil(float(limit) * 10**9 / base.PERIOD) + 7
+        self.values["time-limit"] = repr((pairs - 0.5) * base.PERIOD / 10**9)
+        try:
+            return super().play_commanded(first)
+        finally:
+            self.values["time-limit"] = limit
+
+    def keeps_for_the_layout(self, generation):
+        """What a pause of the process keeps for the scoreboard layout's editor, where the launch is given the
+        directory. Over corners the game's file holds, the calibration's stand-in's picture. Over none, which
+        is what a view framed again leaves of the file: a description with the sentence of the program's own
+        owner of the layout's picture, and no picture. A faulty program keeps nothing, keeps a picture all the
+        same, keeps another owner's sentence, or names another pause."""
+        directory = os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR")
+        held = self.corners(self.saved())
+        if not directory or (held and held != ZEROS):
+            return super().keeps_for_the_layout(generation)
+        if self.fault == "layout_keeps_nothing":
+            return None
+        # A description names the pause it is kept at; a faulty program names another.
+        described = dict(version=1, generation="7" if self.fault == "layout_other_number" else str(generation))
+        if self.fault == "layout_keeps_picture":
+            width, height = 200, 100
+            described.update(width=width, height=height, time_ns="0", flip_horizontal=False, flip_vertical=False,
+                             source="stitched")
+            header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+            chunk = b"IHDR" + header
+            (Path(directory) / "frame.png").write_bytes(
+                b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(header)) + chunk + struct.pack(">I", zlib.crc32(chunk)))
+        elif self.fault == "layout_other_sentence":
+            described["error"] = "Waiting for a current scoreboard frame."
+        else:
+            described["error"] = self.views["paused_layout"] or LAUNCHERS_LAYOUT
+        (Path(directory) / "frame.json").write_text(json.dumps(described))
+        return None
+
+    def board_asks(self, said, pair):
+        """The playback's first picture of a launch that draws its board, ahead of its channel's first picture
+        and of its first pair, whose record is `pair` where the launch shows no channel: where the game's file
+        holds no corners and somebody is there to ask, the selector's page, stood at until it is answered, and
+        the record of the selection. A faulty program asks nobody, or says that pair while the page stands.
+        Returns whether the pair was said here."""
+        saved = self.saved()
+        attended = os.environ.get("HM_NO_SCOREBOARD") != "1" and os.environ.get("HSTREAM_PROGRAM_BATCH") != "1"
+        if self.handed or self.corners(saved) or not attended or self.fault == "no_page":
+            return False
+        (self.state / STILL).write_bytes(scoreboard.snapshot(*scoreboard.CANVAS))
+        page = scoreboard.Page(Selector(self))
+        try:
+            sys.stdout.flush()
+            sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n"
+                             "  %s/?token=%s\n" % (page.origin, page.token))
+            sys.stderr.flush()
+            early = self.fault == "pair_at_page" and pair is not None
+            if early:
+                said(pair)
+            while page.answer is None:
+                # The launch's stop is looked for while the page stands.
+                self.wait()
+                time.sleep(0.005)
+        finally:
+            page.close()
+        identity = self.state / IDENTITY
+        said("Loaded scoreboard perspective polygon from config reload")
+        said("HSTREAM_SCOREBOARD_SELECTION status=committed generation=%s" % (
+            identity.read_text().strip() if identity.exists() else "none"))
+        return early
+
+    def played(self):
+        """The calibration's and the prompts' run, with the board's first picture ahead of the playback's
+        first pair."""
+        if not self.board:
+            return super().run()
+        said, asked = base.say, [False]
+
+        def say_with_the_page(text):
+            # The page stands ahead of the channel's first picture, where the launch shows one, and of the
+            # first pair. A faulty program shows its channel's picture first.
+            shown = text.startswith("HSTREAM_PREVIEW channel=") and " status=ready " in text
+            if shown and not asked[0] and self.fault != "ready_before_page":
+                asked[0] = True
+                self.board_asks(said, None)
+            if text.startswith("HSTREAM_AMD_FRAME ") and not asked[0]:
+                asked[0] = True
+                if self.board_asks(said, text):
+                    return None
+            return said(text)
+
+        base.say = say_with_the_page
+        try:
+            return super().run()
+        finally:
+            base.say = said
 
     def calibration(self, saved):
         return (saved.get("hstream_ui") or {}).get("stitching_calibration") or {}
@@ -193,9 +370,11 @@ class Launch(prompted.Launch):
         the solve with nothing made."""
         self.solving = True
         try:
-            return super().solve(saved, owner)
+            made = super().solve(saved, owner)
         finally:
             self.solving = False
+        self.retire(saved)
+        return made
 
     def record(self, stage, status, message):
         super().record(stage, status, message)
@@ -287,6 +466,7 @@ class Launch(prompted.Launch):
             calibration.pop("reframe")
         if self.fault != "width_unsaved":
             saved.setdefault("stitching", {})["max_output_width"] = int(width)
+        self.retire(saved)
         self.write(saved)
         return None
 
@@ -300,9 +480,18 @@ class Launch(prompted.Launch):
             calibration["artifacts_invalidated"] = False
             self.write(saved)
             self.cancelled = True
-            return super().run()
+            return self.played()
         if what not in ("reframe", "restage"):
-            return super().run()
+            return self.played()
+        # A view framed in the graph the line asks for, over four real corners: the cropper of that graph
+        # would be handed them at the launch. The application refuses the launch before it takes the game; a
+        # faulty one frames the view and plays at them, asking nobody.
+        held = self.corners(saved)
+        if self.application and self.board and self.own_graph("solve")[0] and held and held != ZEROS:
+            if self.fault != "own_corners_played":
+                say(OWN_GRAPH_CORNERS % self.game.name)
+                return 78
+            self.handed = True
         # The application plays a view edit with the scoreboard layout's variable, which the desktop sets on
         # every launch of the native runner. A faulty one refuses it there.
         frames = os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR")
@@ -356,7 +545,7 @@ class Launch(prompted.Launch):
         if self.application and own:
             say("HSTREAM_TIMING scope=calibration step=restart ms=0.0 detail=%s" % (
                 "kept" if stays and self.fault != "graph_rebuilt" else "rebuild"))
-        status = super().run()
+        status = self.played()
         if status == 0 and not self.makes_mask():
             # What the saved state says of a mask the line did not make: each program's own word.
             after = self.saved()

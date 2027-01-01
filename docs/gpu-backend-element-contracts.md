@@ -732,7 +732,13 @@ cameras, or one of whose chapters' files has changed since it was made, the
 new element's thread makes its own. The new source is held
 until the application has
 published the replacement, so that its first pair is the picture the seek
-completes on. NVIDIA also has a fallback that rebuilds
+completes on. A launch's first element can be given a reader too: one that
+a step of model preparation opened ahead of the pipeline and placed where
+that element begins (`amd_sides/ReaderAhead.h`). Its thread does not place
+such a reader again, because a placing leaves a reader in a state that
+depends on its time alone and nothing has read the reader since; what the
+source side guarantees to the graph is as above, and the first pair is the
+first pair at or after the start. NVIDIA also has a fallback that rebuilds
 the whole graph (`PipelineApp.cpp:10257`); AMD's equivalent is to stop with an
 error, as the next paragraph says, until a feature needs more.
 
