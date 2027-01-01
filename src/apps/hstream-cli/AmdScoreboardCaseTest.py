@@ -178,8 +178,8 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in cases.CASES:
             accepted(case, True, "the one application's role")
-        expect(len(cases.CASES) == 39 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
-               "thirty-nine cases, and the camera's two")
+        expect(len(cases.CASES) == 40 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
+               "forty cases, and the camera's two")
         expect(cases.cases_of(True) == cases.CASES and cases.cases_of(False) == cases.CASES + cases.CAMERA_CASES,
                "the launcher plays the camera's two where no case is named, and the one application does not")
         # Beside the one application the launcher plays the same line, and the two are compared.
@@ -337,6 +337,11 @@ def main():
                 ("restart_late", "calibration_preview", True, ("the restart was not acknowledged",)),
                 ("ready_before_page", "calibration_preview", False, ("a first picture was shown before the page",)),
                 ("ready_before_page", "calibration_preview", True, ("a first picture was shown before the page",)),
+                ("ready_before_page", "calibration_preview_paced", False,
+                 ("a first picture was shown before the page",)),
+                ("ready_before_page", "calibration_preview_paced", True,
+                 ("a first picture was shown before the page",)),
+                ("pairs_before_page", "calibration_preview_paced", True, ("a pair was completed before the page",)),
                 ("retiring_shown", "calibration_preview", True, ("the channels that said a first picture",)),
                 ("remade_other_way", "calibration_preview", False, ("the lines of a graph that is made again",)),
                 ("remade_other_way", "calibration_preview", True, ("the lines of a graph that is made again",)),

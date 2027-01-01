@@ -81,6 +81,7 @@ CASES = [
     "refused_first_picture", "select_first_preview",
     # The page behind a calibration.
     "after_calibration", "own_graph", "kept_graph", "calibration_preview", "calibration_preview_archive",
+    "calibration_preview_paced",
     # The picture a paused run keeps for the layout's editor.
     "layout_discard", "layout_preview", "layout_preview_discard", "layout_archive", "layout_preview_archive",
     "layout_panorama", "layout_panorama_preview", "layout_pause_page", "layout_calibration"]
@@ -1823,7 +1824,8 @@ def select_first_preview_case(context, name):
 
 
 # The sinks of each case of the page behind a calibration under outputs.
-UNDER = {"calibration_preview": "RENDER", "calibration_preview_archive": "RENDER,ENCODE_FILE"}
+UNDER = {"calibration_preview": "RENDER", "calibration_preview_archive": "RENDER,ENCODE_FILE",
+         "calibration_preview_paced": "RENDER"}
 
 
 def under_outputs_case(context, name):
@@ -1866,6 +1868,15 @@ def under_outputs_case(context, name):
         return archives_under(work)[0] if archived else None
 
     first = Case(context, name, bare=True)
+    if name == "calibration_preview_paced":
+        # The desktop's Play at normal speed (`--render-realtime`) of a new game: the passes are not paced, and
+        # the graph that then plays keeps the source's pace. One launch: the page once, behind the restart's
+        # record, and the channel's first picture once, behind the page's answer.
+        launch(first, "paced", "a new game, by passes, at the source's pace", SMALL, SOLVE + [MASK], [],
+               "--render-realtime")
+        assert len(first.pages) == 1, (name, "the pages", len(first.pages))
+        first.close()
+        return dict(pages=1, frames=found)
     launch(first, "passes", "a new game, by passes", SMALL, SOLVE + [MASK], [])
     generation = first.generation()
     first.set_corners(None)
