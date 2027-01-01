@@ -25265,8 +25265,10 @@ otherwise: ten cases on the RX 9060 XT (`archive_codecs`, `video_only`,
 every assertion is counted and none ends a case. Against the launcher, asked
 for the shared graph as the harness's own rule asks it, the copy holds each
 of the 189 assertions the ten cases reach. Against the one application,
-which is asked nothing in the environment because it refuses a line under a
-runner's name, the cases reach 173, and 17 do not hold. They are six answers
+which is asked nothing in the environment because it refused a line under a
+runner's name then (since
+[unit 31h](#unit-31h-the-lines-remaining-forms) it plays under one and says
+a line), the cases reach 173, and 17 do not hold. They are six answers
 of the launcher's that the application does not give:
 
 | The launcher | The one application | Where |
@@ -30594,7 +30596,10 @@ were not shown to read it alike or because no case plays it: `--show` and
 `--show-scaled`, which the launcher plays (the second at another size of the
 monitor), `--source-render-window-ids`, which the launcher's parser does not
 know, the desktop's channels beside `--render-window-id`, and a render sink
-beside both the sink that discards and an archive.
+beside both the sink that discards and an archive. (Since
+[unit 31h](#unit-31h-the-lines-remaining-forms) `--show-scaled` with a ratio
+above nought is a word of this line, and each of the others that is a form
+no unit opens is refused by its own name.)
 
 [Unit 28](#unit-28-preview)'s refusal of the line, `a stitched playback into
 a preview (the render sink with --stitching-calibration-only)`, is gone, and
@@ -37681,7 +37686,8 @@ too, since December 31, 2026, and stays refused on a launch that turns the
 saved output. A rotation:
 [unit 30c](#unit-30c-a-turned-output)'s. `--show-scaled`, the window's
 word where it embeds no preview in Stitching Calibration mode: a later
-unit's. Every line the start-up sees calibrate, with the calibration's
+unit's, [unit 31h](#unit-31h-the-lines-remaining-forms), which opens it.
+Every line the start-up sees calibrate, with the calibration's
 options, variables and the two keys on it, is the second half of this
 row's work, a unit of its own
 ([30i](#unit-30i-the-desktops-line-that-calibrates)).
@@ -44757,10 +44763,11 @@ refused that the application can play.
 of a seam's header or of an NVIDIA-only source, and no owner the launcher
 links. Every C++ source it adds or changes is a source of an AMD-only rule.
 Of what a CUDA build reads it changes the package's build file, by rules
-that are AMD-only but for one, and the scripts of twelve portable tests:
+that are AMD-only but for one, and the scripts of thirteen portable tests:
 `amd_line_form_case_test`, which is new, the player scan's twin, the test
-of the statements behind the window's list, and the nine twins of the six
-stand-ins of other units' cases. Those stand-ins answer a launch under the
+of the statements behind the window's list, and the ten twins of the seven
+stand-ins of other units' cases, the eight bits' among them, which master
+brought with this unit's last merge. Those stand-ins answer a launch under the
 launcher's runner variable as the one application now does: they play it
 and say its line. No case gives the application's role that variable, so no
 twin asks a stand-in for it, and none can fail for it; what the application
@@ -44776,7 +44783,7 @@ below has what was run.
 
 **The launcher keeps its bytes.** The unit changes no source the launcher
 compiles and no rule that builds it. Its ten files are the same bytes at
-master and at the head's code ("Measure").
+master and at the branch, at each place they were built ("Measure").
 
 **The second form of words.** `amd_sides/Refusal.h` has "The AMD
 application does not take WHAT: WRITE (FUNCTION)" beside "does not yet
@@ -45052,6 +45059,14 @@ expire. A rink model that is named by hand (`HM_RINK_ONNX_MODEL`) has no
 name a record can hold, and one that is not on the host has none either: the
 roles of such a game expire at every start, here as in the application.
 
+None of the three refused lines is a launch that frames a view again
+([unit 30g](#unit-30g-the-view-edit)) by the time the cameras' question is
+asked. A detection benchmark and a player scan of a game whose view edit is
+pending are told first that their game would be calibrated first ("a view
+edit is pending: the saved request to frame the alignment again"), and a
+materialization of such a game is the stitcher's own to refuse: it needs a
+pending one-pass selection. `amd_playing_sides_test` holds the three.
+
 <a id="unit-31h-a-jobs-line"></a>
 **A job's line.** [Unit 31g](#unit-31g-the-exported-job) made the job's
 flag, `--encode-job`, a word of Program's line into archives in a managed
@@ -45249,7 +45264,7 @@ which every test of the sides compiles, and the sources of
 `amd_sides_capture_test`, which names its own. Both are AMD-only rules'
 lists, and no CUDA rule gains a source.
 
-**Measure.** The branch holds master `7e48ddfb3`. The check ran at three
+**Measure.** The branch holds master `16f130d11`. The check ran at four
 places of the branch. "The head's code" in what follows is the second of
 them, `a56c1e421`:
 
@@ -45267,12 +45282,18 @@ them, `a56c1e421`:
   holds the forms' cases to every path's time, and adds rows and sentences.
   What was run there is under "At `17265ceca`" below; what is not named
   there was not run again.
+- `8e72fcb1c`, which merges master `16f130d11` by hand where the units meet
+  (the start-up and its rows, the launch test, the window's list, the build
+  file, a comment of the job's header, `AGENTS.md` and this plan), makes the
+  forms' cases' launch by the lifecycle harness's `launched_apart`, and adds
+  the rows of a pending view edit: what was run there is under "At
+  `8e72fcb1c`" below.
 
 *For NVIDIA, on x86-64.* No pair by hash was made: every C++ source the unit
 adds or changes is a source of an AMD-only rule, which a CUDA build leaves
 out. What a CUDA build reads of the unit is the package's build file, the
-scripts of twelve portable tests and a comment in each of six case scripts.
-Two things were done on `monster`. The target kinds under CUDA. At
+scripts of thirteen portable tests and a comment in each of six case
+scripts. Two things were done on `monster`. The target kinds under CUDA. At
 `36587b7b0`: of 1,603 rules a CUDA build has 1,316, one more than master
 `2b6b348d3`'s 1,315, which is `amd_line_form_case_test`; it leaves out 286
 as AMD-only, that master's 281 and the unit's five new rules, and 1 by a
@@ -45410,8 +45431,43 @@ the launcher compiles changes; the other portable tests, of whose case
 scripts five change in one comment each and nothing else; and the scan's
 case on the Radeon RX 9060 XT.
 
+*At `8e72fcb1c`.* Without a device, each test by hand as the build tool runs
+it, on the Radeon RX 9060 XT's host: `amd_playing_sides_test` 7,676 checks,
+`one_application_launch_test` 937 launches, `amd_calibration_launch_test`
+4,851, `amd_calibration_record_test` 287, `amd_sides_test` 385,
+`amd_sides_capture_test` 386, `amd_launch_forms_test` 554,
+`amd_launch_forms_game_test` 154, `amd_camera_roles_test` 208,
+`amd_scan_launch_test` 400, `amd_scan_graph_test` 122,
+`amd_prompt_launch_test` 258, `amd_preview_settings_test` 415,
+`amd_archive_launch_test` 601, `amd_job_launch_test` 185 and
+`amd_clean_only_one_test`, and of the portable tests
+`amd_line_form_case_test` 193 cases, `amd_player_scan_case_test` 86 cases,
+`amd_window_line_statements_test` 946 checks, `amd_window_line_case_test`
+143 cases, `amd_eight_bit_case_test` all its cases and
+`amd_launch_sessions_test`, which reads 83 Python files of the package for a
+launch started in a session of its own outside the lifecycle harness and
+finds none; none failed. The launcher's ten files at `8e72fcb1c` and at
+master `16f130d11`, in one root on that host: 10 of 10 the same bytes. The
+kinds: of 1,622 rules a ROCm build has 1,261 and leaves out 361 as
+NVIDIA-only, and a CUDA build has 1,321 and leaves out 300 as AMD-only and 1
+by a constraint of its own; no problem in either. The five portable tests
+whose scripts the merge changes or that read them (the forms' twin, the
+statements' test, the window line's twin, the eight bits' twin and the
+sessions' test), under the CUDA build by the build tool on `monster`, their
+results not taken from a cache: 5 of 5 pass; and on the Jetson by `python3`,
+each alone: `amd_line_form_case_test` 193 cases in 22 seconds,
+`amd_window_line_statements_test` 946 checks, `amd_window_line_case_test` in
+96 seconds, `amd_eight_bit_case_test` in 21 and `amd_launch_sessions_test`,
+none failed. The five case scripts whose comment the unit corrects are the
+same syntax trees as master's files at `16f130d11`. The cards did not play
+at the merge: the launcher's files are the same bytes, and the one
+application's start-up is held there by the rows above.
+
 **The logs.** Each count above is a line of a log of the unit's evidence,
-which is not in the repository. At `17265ceca`: `tests-ripper-a4-*.log`,
+which is not in the repository. At `8e72fcb1c`: `tests-ripper-turn-*.log`,
+`ripper-pair-t1.out`, `kinds-ripper-rocm-t1.log`,
+`kinds-monster-cuda-t1.log`, `cuda-tests-monster-t1.log` and, on the Jetson,
+`jetson-t1/results.tsv`. At `17265ceca`: `tests-ripper-a4-*.log`,
 `tests-rocky-rk-r10.log`, `cuda-tests-monster-a3.log`,
 `twins-stubby-a3.log`, and the forms' cases,
 `cases-rocky-r10-forms-one.log`, `cases-rocky-r10-forms-launcher.log`,
@@ -45427,7 +45483,8 @@ head's code, `cuda-tests-monster-m11*.log`; on the Jetson,
 the device-free tests before the merge of unit 31g, `tests-ripper-c2.log`,
 `tests-ripper-d1-*.log` and `tests-ripper-c9-twin.log`, and at the head's
 code `tests-ripper-w2.log`, `tests-ripper-w2-playing.log`,
-`tests-rocky-rk-m11.log`, `merge-rocky-m11.log` and `tests-ripper-t1-*.log`;
+`tests-rocky-rk-m11.log`, `merge-rocky-m11.log`, `twins-ripper-t1.out` and
+`tests-ripper-t1-a.log`, `-d.log` and `-job.log`;
 the scan's case, `cases-ripper-c1-s1.log` and `cases-ripper-c1-s2.log` with
 their launches' own output; the forms' cases,
 `cases-rocky-r6-forms-one.log`, `cases-rocky-r6-forms-launcher.log`,
@@ -45993,6 +46050,7 @@ there):
 | `amd_scoreboard_case_test` | 900 | 422 | 304 |
 | `amd_job_case_test` | 900 | 140 | 86 |
 | `amd_view_edit_case_test` | 300 | 63 | 42 |
+| `amd_line_form_case_test` | 300 | 22 | 12 |
 
 By the table's rule the exported job's twin has `timeout = "long"` now, in a
 commit of its own behind the merge (`95d9a6db4`): with the cases of [unit
@@ -46001,6 +46059,9 @@ seconds alone on the Jetson, where it took 98. It is the sixth rule that
 gets that time here. The window line's, the eight bits' and the scoreboard's
 twins had it from their own units, and the view edit's twin, at 63 seconds
 on the Jetson, keeps its rule's 300.
+The last row is [unit 31h](#unit-31h-the-lines-remaining-forms)'s twin, read
+at `8e72fcb1c`, that unit's merge of master: at 22 seconds alone on the
+Jetson it keeps its rule's 300.
 
 **A test that waited for the disk.** One time of that table was no pace of a
 test's: `amd_rest_case_test` took 807 seconds alone on `ripper` at master
