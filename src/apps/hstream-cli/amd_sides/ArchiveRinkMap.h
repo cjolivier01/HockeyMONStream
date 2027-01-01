@@ -25,7 +25,9 @@
 // The map is loaded once for a build of an instance's sinks, on the thread that builds the graph, where the
 // launcher loads its own: when the sinks are made, before anything flows. A map that cannot be loaded is no
 // error: the launch says so in one line and its archives are written without the map, as the launcher's and
-// NVIDIA's are.
+// NVIDIA's are. Where the same launch also draws the desktop's preview map, the preview's side takes this map
+// from the sinks' element and loads none of its own (ArchiveRinkMapOf, unit 31e), as the launcher hands its
+// archives' map to its preview: the launch loads the game's map once.
 //
 // The players on the map are the ones the play tracker freezes on each frame while its players bit is set.
 // The application's own second function, hm::InstallOutputRinkMap (OutputRinkMap.h), does what that takes:
@@ -58,10 +60,18 @@ using RinkMapLoad =
     std::function<absl::StatusOr<std::shared_ptr<const hm::stitching::PlaybackRinkMap>>(const std::filesystem::path&)>;
 
 // The directory of the launch's game as its resolved document names it: the one the configurator gives the
-// play tracker for the same map (`pipeline.ds-playtracker.private-properties.rink-camera-game-directory`).
-// The configurator gives it to a play tracker that is on, and every line that writes an archive has one: the
-// launcher's admission, which the start-up asks, refuses a Program line whose play tracker is off, and the
-// stitched playback's line writes no archive. Nothing where the document names none.
+// stitcher for the game's saved calibration (`pipeline.hmstitcher.config-file`). The configurator writes
+// that key over whatever a layer left there, for every pipeline that has the stitcher's section, with the
+// stitcher on or off (Configurator::setup_stitcher_and_masks: the assignment is a statement of that
+// section's own block, under no test of the stitcher), and the structural file has the section: in no
+// stage of a launch is the key a layer's. A document without the key is asked the one the configurator
+// gives the play tracker for the same map (`pipeline.ds-playtracker.private-properties.rink-camera-game-
+// directory`, Configurator::materialize_playtracker_config), which it writes from the same directory, in
+// the same function, but only for a play tracker that is on: on Program's line the two are one directory.
+// The panorama's stage switches the play tracker off, and writes an archive in the stitched-only job
+// (JobLaunch.h, unit 31g): there the play tracker's key is whatever a layer left in it, which is why the
+// stitcher's is asked first. Nothing where the document names neither. amd_playing_sides_test holds the
+// configurator's statements, and where the stitcher's stands.
 std::optional<std::filesystem::path> RinkMapGameDirectory(const YAML::Node& document);
 
 // The map for the archives of a launch whose resolved document is `document`. Where `output.rink-map` is off
@@ -86,9 +96,9 @@ using RinkMapInstall = std::function<absl::Status(const hm::rink_map::Configurat
 // of the stage holds the address.
 RinkMapInstall TheRinkMapInstall(const void* member);
 
-// Keeps the launch's map with the element of its sinks, for the install: with the element, and forgotten
-// with it. Nothing is kept for no element and for no map. `device` is the launch's. Says whether a map was
-// kept.
+// Keeps the launch's map with the element of its sinks, for the install and for whoever else draws the
+// game's map in the same launch: with the element, and forgotten with it. Nothing is kept for no element and
+// for no map. `device` is the launch's. Says whether a map was kept.
 bool KeepArchiveRinkMap(
     GstElement* sinks,
     const std::shared_ptr<const ArchiveRinkMap>& map,
@@ -99,5 +109,11 @@ bool KeepArchiveRinkMap(
 // a bin. True where there was nothing to install, where it was installed, and where it had been. False
 // where the install failed: the failure is an error of the element's, said here, and the bin does not go up.
 bool InstallArchiveRinkMap(GstElement* sinks);
+
+// The map that was kept with the element of an instance's sinks: for another drawer of the game's map in the
+// same launch, the desktop's preview map (Preview.cpp, unit 31e), which takes this one where there is one and
+// loads none of its own, as the AMD launcher hands its archives' map to its preview. Nothing for an element
+// that keeps none.
+std::shared_ptr<const hm::stitching::PlaybackRinkMap> ArchiveRinkMapOf(GstElement* sinks);
 
 } // namespace hm::application::amd

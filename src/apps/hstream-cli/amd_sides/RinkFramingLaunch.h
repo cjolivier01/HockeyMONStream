@@ -26,7 +26,10 @@
 // load that tells takes the calibration's and the configuration's locks and runs Hugin's tool, and neither
 // the launcher nor NVIDIA's application asks it before the game is claimed. The application's configurator
 // refuses such a launch after the claim, in the same words.
-// docs/gpu-backend-one-application-plan.md, unit 31b.
+//
+// One map that cannot be used is seen: the map of a game whose alignment the launch itself makes again
+// (unit 30b, RinkFramingOverANewAlignment).
+// docs/gpu-backend-one-application-plan.md, units 31b and 30b.
 namespace hm::application::amd {
 
 // The words the AMD launcher and the application's configurator end a framed launch with whose game's map
@@ -40,5 +43,23 @@ inline constexpr char kNoSavedRinkMap[] = "Save a reviewed rink map before using
 // not. "a Program launch the AMD launcher refuses: ..." with the resolver's words, or with the launcher's
 // sentence for a game whose map cannot be used where the launch frames and the game has no map's file.
 std::optional<std::string> RinkFramingNotPlayed(const ProgramLaunch& launch);
+
+// Why a resolved Program launch that the start-up sees make its alignment is not opened for its rink
+// framing; nothing where it frames no camera, and nothing where its framing does not resolve
+// (RinkFramingNotPlayed says that). `why` is why the alignment is made (CalibrationLaunch.h, SeenCalibration).
+//
+// A reviewed rink map is the map of one alignment: its file names the alignment's generation and the hash of
+// the project, the canvas record and the two stills it was fitted on, and its load takes it only for a game
+// of that generation and that hash whose saved state says complete (stitching/PlaybackRinkMap.cpp). A
+// launch that makes the alignment again leaves a game of another generation, so no load of the map succeeds
+// behind its solve: not the configurator's for the launch's own graph, once the passes are done, and not
+// the play tracker's. Before the solve the configurator loads the map once, before it removes or reserves
+// anything of the calibration (Configurator::complete_configuration): a line whose reference is another
+// time has published the game as pending by then (Configurator::reconcile_stitch_frame_time_override) and
+// ends there, with the game left pending and nothing made; any other launch that passes that load ends
+// behind a calibration it has made. The AMD launcher, on the graph of its that frames, calibrates such a
+// game and then ends at the same load.
+// "a camera framed by the rink map on a launch that makes its alignment: ..." with the game and `why`.
+std::optional<std::string> RinkFramingOverANewAlignment(const ProgramLaunch& launch, const std::string& why);
 
 } // namespace hm::application::amd

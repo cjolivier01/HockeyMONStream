@@ -263,6 +263,79 @@ game whose settings rotate the stitched output
 `--stitch-rotate-degrees`
 ([Saved post-stitch rotation](amd-gpu.md#saved-post-stitch-rotation)).
 
+## The shared graph on AMD
+
+Until the AMD launcher cutover a ROCm build has two programs: the launcher
+(`hstream-cli`), whose `benchmark-stitching` is the loop above, and the shared
+application (`hstream-cli-one`, a manual target that no package ships). The
+repeated-pair suite always runs the shared application. `--shared-graph` asks
+for it in the streaming suite too, and in the detection and decode drivers:
+
+```sh
+make benchmark-stitching GAME_ID=caha-golden-bears GPU_TYPE=amd BENCHMARK_ARGS=--shared-graph
+```
+
+The target then builds `hstream-cli-one`; with `--runner` the driver expects it
+beside that runner's `bazel-bin`, where the launcher is. On NVIDIA, whose
+program is the shared application already, the option changes no launch and
+no reading, and `cli_name` in `scripts/benchmark_stitching.py` is the one
+place the cutover changes. Every suite's `metadata.json` and `summary.json`
+have the option among their `settings`, as `shared_graph`.
+
+A streaming stitching case is then the application's unpaced stitched playback
+into the sink that discards: the line the repeated-pair suite gives that
+application, with `--stitching-calibration-only` in place of the repeat. The
+log is the application's and the runner reads it as it reads NVIDIA's: the one
+FPS column, `HSTREAM_PIPELINE_MODE mode=stitching-calibration-only`, the
+enabled stages (the two sources, the stitcher and the sink), `App run
+successful` and the stitcher's record. The application writes its rate line
+in pieces, and on AMD it says a frame record for every picture from another
+thread: now and then a record lands between the line's beginning and its
+rates, and the log has `**PERF:` on a line by itself, the record, and the
+rates on a line of their own. The runner reads those rates as the rate line
+they are (`RateLines`), and the run's log keeps the lines as they came. The
+source baseline is the
+[decode benchmark](decode-benchmark.md) for the run's seconds, counted by its
+own result lines: each camera's decoder by itself, with no conversion and no
+pairing, and the slower camera's rate. It decodes each camera from its first
+frame, whatever `--start-time` says, so it measures another stretch of the
+recording than the stitching cases play. The application builds no graph
+without a stitcher on AMD.
+
+A benchmark's launch says which card it runs on: the launcher's in every run,
+the shared application's where it repeats a pair or runs the detection
+benchmark (`HSTREAM_BENCHMARK_DEVICE`). A plain stitched playback says no such
+record, so a run without one is read by the host's one AMD display device: the
+report names it by its PCI identity and address and takes the busy counters
+from its directory in sysfs. On a host with no such device or with several,
+those runs are named `AMD GPU N` and have no busy counters, and the report
+says so.
+
+This is another graph than the launcher's benchmark: both cameras through VA
+decoding and conversion, the shared stitcher and the sink, where the launcher
+runs a loop of its own over raw pairs. The two programs' numbers are not
+comparable. A stitching case claims the suite's private copy of the game, as a
+playback does, and releases it when it ends.
+
+The application also takes its stitcher's workspace and the pools around its
+stitcher from the memory profile its configurator resolves for the card
+(`runtime.gpu_memory_profile`), where the launcher's loop has settings of its
+own. A card of at most 8 GiB gets the low profile: one buffer before the
+converter, no extra pool buffers and the compact workspace. The stitcher's
+output buffers are the launcher's count under either profile: where the
+profile lowered them, model preparation writes the launcher's count in its
+place and the case's log says so in one line. A case's log also says the
+profile where it is the low one (`GPU memory profile: low (GPU 0, N MiB)`);
+the suite names no profile, and its report does not say which one a run had.
+`runtime.gpu_memory_profile` in the account's settings names one for every
+case of a suite.
+
+Both programs read each camera's compressed packets ahead of its decoder
+(`playback.read_ahead`,
+[GPU throughput](gpu-throughput.md#buffering-recorded-files)), and the decode
+benchmark reads the same keys, so the source baseline has the read-ahead its
+suite's cases have. The drivers name no such key.
+
 To measure independent hardware decoders across one or more camera playlists,
 use the [decode benchmark](decode-benchmark.md). To measure the detector models
 and precisions on the stitched frames, use the

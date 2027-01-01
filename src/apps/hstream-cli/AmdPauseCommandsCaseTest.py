@@ -20,9 +20,11 @@ import tempfile
 
 RATE = Fraction(60000, 1001)
 # The stand-in's recording, and its clocks: a pair every 3 ms, an output that fails after 0.6 s without a
-# picture, a playback record every 50 ms in the application's role.
+# picture, a playback record every 50 ms in the application's role; at the recording's end the first branch of
+# its sinks ends 50 ms after the last pair and the last one 250 ms after it, and a stop waits half a second
+# for the pipeline's end.
 RECORDING = {"rate": [RATE.numerator, RATE.denominator], "phase_ns": 2020838, "pairs": 900, "pace": 0.003,
-             "timeout": 0.6, "interval": 0.05}
+             "timeout": 0.6, "interval": 0.05, "ends": [0.05, 0.25], "stop_wait": 0.5}
 START = "3"
 
 
@@ -71,7 +73,8 @@ def main():
             print("FAILED: " + what, flush=True)
 
     # The cases' waits, short: the long pause still outlasts the stand-in's output clock.
-    pace = module.Pace(quiet=0.3, long_stop=1.0, settle=0.3, key_quiet=0.3, acknowledge=0.4, patience=30)
+    pace = module.Pace(quiet=0.3, long_stop=1.0, settle=0.3, key_quiet=0.3, acknowledge=0.4, patience=30,
+                       tail=0.5, end_wait=2.0, tries=3)
     with tempfile.TemporaryDirectory(prefix="pause-commands-case-") as scratch:
         scratch = Path(scratch)
         # A saved game as far as the cases read it: settings, an inventory, the two journals, artifacts.
@@ -124,7 +127,7 @@ def main():
         for case in module.CASES:
             accepted(case, False, "the launcher's role")
             accepted(case, True, "the one application's role")
-        expect(len(module.CASES) == 15, "fifteen cases")
+        expect(len(module.CASES) == 17, "seventeen cases")
         # An application that reads its input before its first pair, as one does where the graph does not
         # wait for its first picture: the pause in the input at the launch holds the first picture.
         accepted("pause_before_first", True, "an application that reads its input before its first pair",
@@ -158,6 +161,22 @@ def main():
                 ("second_pause_late", "pause_twice", True, ("the run did not end at its stop",)),
                 ("key_plays_on", "key_pause", True, (paused,)),
                 ("key_refused", "key_pause", True, ("the key was refused",)),
+                # A stop behind the key's pause, with no resume between: the run ends well all the same.
+                ("key_plays_on", "key_pause_quit", True, (paused,)),
+                ("key_refused", "key_pause_quit", True, ("the key was refused",)),
+                ("key_stop_fails", "key_pause_quit", True, ("the status", "70")),
+                # The keys between two branches' ends. A bin that drops the end a branch says again never says
+                # its own: the run has to be told to end, and fails. Branches that end at once leave the keys
+                # nothing to fall between, and so does a run that does not say what its bin is given: the line
+                # with the sink that drops Program's pictures has to have had them there.
+                ("end_lost", "key_pause_at_end", True, ("'archives', \"the run did not end by the stream's end",)),
+                ("ends_at_once", "key_pause_at_end", True, ("'stitched', 'the keys did not fall between two ends",)),
+                ("no_bin_lines", "key_pause_at_end", True, ("'stitched', 'the keys did not fall between two ends",)),
+                ("key_refused_at_end", "key_pause_at_end", True, ("the key was refused",)),
+                ("copy_short", "key_pause_at_end", True, ("the archive's pictures", "stitched")),
+                ("fewer_pictures", "key_pause_at_end", False, ("the archive's pictures",)),
+                ("ends_early", "key_pause_at_end", False, ("the pairs to the recording's end",)),
+                ("ends_early", "key_pause_at_end", True, ("the pairs to the recording's end",)),
                 # What every launch is held to.
                 ("fewer_pictures", "pause_quit", False, ("the archive's pictures",)),
                 ("claim_left", "pause_quit", True, ("claimed",)),
@@ -212,6 +231,17 @@ def main():
         accepted("pause_quit", False, "one pair more, in a run with no bound", "one_more")
         accepted("pause_quit", True, "a clip's reason, in a run with no clip", "clip_reason")
         accepted("controls", True, "an output's clock that runs, in a run that is not stopped", "clock_runs")
+        accepted("key_pause", True, "a bin that drops an end said again, in a run that is stopped", "end_lost")
+        # The keys between two ends where the other branch ends before the pipeline plays again, and where it
+        # ends after that: the stand-in's last end 0.1 s and 0.6 s after its first, the key `r` 0.3 s after `p`.
+        accepted("key_pause_at_end", True, "the other branch whole while the pipeline waits", ends=[0.05, 0.15])
+        accepted("key_pause_at_end", True, "the other branch whole after the pipeline plays again", ends=[0.05, 0.65])
+        # Four archives that are whole in one moment: the keys fall between no two ends of that line in any of
+        # its three launches, which the case does not ask of it; the line with the sink that drops Program's
+        # pictures still has them there, and is still held to its end.
+        accepted("key_pause_at_end", True, "the four archives whole in one moment", ends_of_archives=[0.05, 0.05])
+        refused("end_lost", "key_pause_at_end", True, "'stitched', \"the run did not end by the stream's end",
+                ends_of_archives=[0.05, 0.05])
         # A case that is none.
         for none in ("pause_none", "none"):
             try:

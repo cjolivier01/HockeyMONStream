@@ -11,7 +11,10 @@
 // and what is handed back is a name no factory has. Two names are asked while a launch is configured and
 // are answered: the converter of a launch whose configuration names none, and the H.264 encoder of an
 // archive the configurator would write as H.264 (unit 26).
-// docs/gpu-backend-one-application-plan.md, units 22, 23, 25 and 26.
+//
+// The player scan's graph is what the shared scan asks of the context whose pipeline was just built
+// (unit 31f, ScanGraph.h).
+// docs/gpu-backend-one-application-plan.md, units 22, 23, 25, 26 and 31f.
 #include "src/apps/apps-common/FactoryTable.h"
 
 #include <filesystem>
@@ -29,6 +32,7 @@
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ReplayTracker.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
+#include "src/apps/hstream-cli/amd_sides/ScanGraph.h"
 #include "src/apps/hstream-cli/deepstream_app.h"
 
 using hm::application::amd::SayUnsupported;
@@ -162,7 +166,8 @@ gboolean create_tracking_bin(NvDsTrackerConfig* config, NvDsTrackerBin* bin) {
   return amd::Built(kFunction, kWhat, amd::BuildTrackerBin(config, launch->settings.tracker, *component, bin));
 }
 
-std::shared_ptr<hm::pipeline::PlayerFrameScanGraph> hm::pipeline::DeepStreamPlayerFrameScanGraph(AppCtx*) {
-  SayUnsupported("hm::pipeline::DeepStreamPlayerFrameScanGraph", "the player scan's graph");
-  return nullptr;
+std::shared_ptr<hm::pipeline::PlayerFrameScanGraph> hm::pipeline::DeepStreamPlayerFrameScanGraph(AppCtx* app) {
+  // The scan's graph over the context's pipeline, which is built by now (unit 31f, ScanGraph.h). Nothing
+  // for no context, for which the shared scan says that it has no pipeline.
+  return hm::application::amd::scan::GraphOf(app);
 }
