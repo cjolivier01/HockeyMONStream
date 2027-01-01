@@ -4336,7 +4336,7 @@ py_test(
 # camera framed by the rink map on a forced launch, and on a kept graph the stitched archive alone, Stitched's
 # channel and a camera's channel). The program built to capture the configurator's document is given too: the
 # case of the dialog's lines captures the preview's line with the word `--show` and without it.
-# The forty-eight cases do not fit one start of either rule within its fifteen minutes: by the application on
+# The forty-nine cases do not fit one start of either rule within its fifteen minutes: by the application on
 # the RX 9060 XT a case of a kept graph takes 34 to 91 seconds. They are played by name, in starts of six
 # cases or fewer.
 py_test(
@@ -5807,12 +5807,16 @@ cc_test(
 # again before a board that is drawn. In the launch's own graph: with no four real corners in the game's
 # file the selector's page, left open and answered, in the graph the application keeps and in the one it
 # makes again; with four, each program's own answer. In passes: the page into the sink that discards, into
-# the role's archives alone and under a preview. A case can be named alone.
+# the role's archives alone and under a preview. Since unit 30m's second part the application's launch of a
+# view framed again in the graph it keeps, under Program's preview, has the scoreboard layout's variable and
+# is paused once (the runner that sends the pause is the pause cases', AmdPauseCommandCases.py). A case can
+# be named alone.
 HSTREAM_AMD_VIEW_EDIT_SRCS = [
     "AmdViewEditCases.py",
     "AmdPromptCases.py",
     "AmdCalibrationCases.py",
     "AmdOnePassCalibrationTest.py",
+    "AmdPauseCommandCases.py",
     "AmdProgramLifecycleTest.py",
 ]
 
@@ -5876,6 +5880,7 @@ py_test(
         "AmdCalibrationCases.py",
         "AmdCalibrationStandIn.py",
         "AmdOnePassCalibrationTest.py",
+        "AmdPauseCommandCases.py",
         "AmdProgramLifecycleTest.py",
         "AmdPromptCases.py",
         "AmdPromptStandIn.py",

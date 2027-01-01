@@ -61,6 +61,46 @@ bool ValidPublicHost(const std::string& host) {
   return label_length > 0 && label_length <= 63 && !label_starts_with_hyphen && previous != '-';
 }
 
+// Corners as a document writes them, as their eight numbers: the cropper's own text ("x,y,x,y,x,y,x,y") and
+// the canonical key's four [x, y] points. Nothing for what is neither.
+using Corners = std::vector<double>;
+
+std::optional<Corners> CornersAsText(const std::optional<YAML::Node>& node) {
+  if (!node || !node->IsScalar())
+    return std::nullopt;
+  Corners corners;
+  const std::string text = node->Scalar();
+  for (size_t begin = 0; begin <= text.size();) {
+    const size_t end = std::min(text.find(',', begin), text.size());
+    const std::string number = text.substr(begin, end - begin);
+    char* rest = nullptr;
+    const double value = std::strtod(number.c_str(), &rest);
+    if (rest == number.c_str() || *rest != '\0')
+      return std::nullopt;
+    corners.push_back(value);
+    begin = end + 1;
+  }
+  return corners.size() == 8 ? std::optional<Corners>(corners) : std::nullopt;
+}
+
+std::optional<Corners> CornersAsPairs(const std::optional<YAML::Node>& node) {
+  if (!node || !node->IsSequence() || node->size() != 4)
+    return std::nullopt;
+  Corners corners;
+  for (const YAML::Node& point : *node) {
+    if (!point.IsSequence() || point.size() != 2)
+      return std::nullopt;
+    for (const YAML::Node& number : point)
+      corners.push_back(number.as<double>());
+  }
+  return corners;
+}
+
+// Corners a board is drawn at: not the four zeros, which switch it off.
+bool NotAllNought(const std::optional<Corners>& corners) {
+  return corners && !std::all_of(corners->begin(), corners->end(), [](double number) { return number == 0.0; });
+}
+
 // `game_holds_corners`: the game's own file holds corners as the cropper reads them there, once the line has
 // done with them what it does (a new alignment retires them).
 absl::StatusOr<ScoreboardUse> UseOf(const hm::config::ProgramConfiguration& configuration, bool game_holds_corners) {
@@ -124,40 +164,53 @@ absl::StatusOr<ScoreboardUse> ReadScoreboardUse(const ProgramLaunch& launch) {
   return UseOf(launch.configuration, GameHoldsCorners(launch));
 }
 
+bool ResolvesRealCorners(const ProgramLaunch& launch) {
+  try {
+    const hm::config::ProgramConfiguration& configuration = launch.configuration;
+    if (HasScoreboardCamera(configuration))
+      return false;
+    // The place the launch's layers give the corners from, by the selection of the launcher's resolver
+    // (hm::program::ResolveProgramScoreboardConfig): the canonical key, then the cropper's own, typed or in
+    // one of its two groups, under either spelling; the highest layer's, and within one layer the last of
+    // this order. That resolver is not asked: it answers nothing of a board that is neither drawn nor read
+    // unless asked as for the layout's capture, and it then refuses corners of a game that names no saved
+    // output, and a filter, a scale or a position it does not take, behind its reading of the corners. A
+    // refusal taken for no corners would open the launch these corners are asked for.
+    std::optional<YAML::Node> selected;
+    int rank = -1;
+    const auto offer = [&](const std::string& path) {
+      const auto value = get_node(configuration.values, path);
+      const auto found = configuration.ranks.find(path);
+      const int its = found == configuration.ranks.end() ? 0 : found->second;
+      if (value && its >= rank) {
+        // A handle of its own each time: an assignment to a handle that is held would give the launch's own
+        // document, at the place held, the content of the place offered.
+        selected.emplace(*value);
+        rank = its;
+      }
+    };
+    offer("rink.scoreboard.perspective_polygon");
+    for (const char* group : {"", "properties.", "private-properties."})
+      for (const char* name : {"scoreboard_perspective_polygon", "scoreboard-perspective-polygon"})
+        offer(std::string("pipeline.hmplaycropper.") + group + name);
+    if (!selected || selected->IsNull())
+      return false;
+    return NotAllNought(selected->IsScalar() ? CornersAsText(selected) : CornersAsPairs(selected));
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
+bool ReadsWithALayout(const ProgramLaunch& launch) {
+  try {
+    const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
+    return readings.ok() && !readings->profile.empty();
+  } catch (const std::exception&) {
+    return false;
+  }
+}
+
 std::optional<std::string> CornersTheLaunchNames(const ProgramLaunch& launch) {
-  using Corners = std::vector<double>;
-  const auto as_text = [](const std::optional<YAML::Node>& node) -> std::optional<Corners> {
-    if (!node || !node->IsScalar())
-      return std::nullopt;
-    Corners corners;
-    const std::string text = node->Scalar();
-    for (size_t begin = 0; begin <= text.size();) {
-      const size_t end = std::min(text.find(',', begin), text.size());
-      const std::string number = text.substr(begin, end - begin);
-      char* rest = nullptr;
-      const double value = std::strtod(number.c_str(), &rest);
-      if (rest == number.c_str() || *rest != '\0')
-        return std::nullopt;
-      corners.push_back(value);
-      begin = end + 1;
-    }
-    return corners.size() == 8 ? std::optional<Corners>(corners) : std::nullopt;
-  };
-  const auto as_pairs = [](const std::optional<YAML::Node>& node) -> std::optional<Corners> {
-    if (!node || !node->IsSequence() || node->size() != 4)
-      return std::nullopt;
-    Corners corners;
-    for (const YAML::Node& point : *node) {
-      if (!point.IsSequence() || point.size() != 2)
-        return std::nullopt;
-      for (const YAML::Node& number : point)
-        corners.push_back(number.as<double>());
-    }
-    return corners;
-  };
-  const auto drawn_at = [](const std::optional<Corners>& corners) {
-    return corners && !std::all_of(corners->begin(), corners->end(), [](double number) { return number == 0.0; });
-  };
   // The rank of the launch's own layer, which its options and its overlay share (hm::config::LeafRanks).
   constexpr int kLaunchRank = 3;
   const auto of_the_line = [&](const char* path) {
@@ -169,11 +222,11 @@ std::optional<std::string> CornersTheLaunchNames(const ProgramLaunch& launch) {
     static constexpr char kCanonical[] = "rink.scoreboard.perspective_polygon";
     // The cropper's own key of the launch's rank stands, whatever it holds, over a canonical key of any rank.
     if (of_the_line(kCroppers)) {
-      if (drawn_at(as_text(get_node(launch.configuration.values, kCroppers))))
+      if (NotAllNought(CornersAsText(get_node(launch.configuration.values, kCroppers))))
         return std::string(kCroppers);
       return std::nullopt;
     }
-    if (of_the_line(kCanonical) && drawn_at(as_pairs(get_node(launch.configuration.values, kCanonical))))
+    if (of_the_line(kCanonical) && NotAllNought(CornersAsPairs(get_node(launch.configuration.values, kCanonical))))
       return std::string(kCanonical);
   } catch (const std::exception&) {
     // Corners that do not read are the launcher's resolvers' to refuse.
@@ -299,7 +352,11 @@ std::optional<std::string> ReadLayoutFrameVariable() {
   return Variable(kLayoutFrameVariable);
 }
 
-std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool kept_under_outputs) {
+std::optional<std::string> LayoutFrameNotKept(
+    const std::optional<std::string>& variable,
+    bool kept_archived_or_managed,
+    bool kept_turned_under_a_preview,
+    bool kept_alignment_over_corners) {
   if (!variable)
     return std::nullopt;
   const std::string what =
@@ -309,9 +366,20 @@ std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& 
   std::error_code error;
   if (variable->empty() || variable->front() != '/' || !fs::is_directory(*variable, error))
     return what + ": its value is no absolute path of a directory";
-  if (kept_under_outputs)
-    return what + " on a launch that calibrates in a graph the application keeps, with an archive or a preview "
-                  "on it";
+  if (kept_archived_or_managed)
+    return what +
+        " on a launch that calibrates in a graph the application keeps, with an archive on it or in a "
+        "managed run: no launch has paused such a graph";
+  if (kept_turned_under_a_preview)
+    return what +
+        " on a launch that turns the saved output in a graph the application keeps, under a preview: no "
+        "launch has paused such a graph";
+  if (kept_alignment_over_corners)
+    return what +
+        " on a launch that makes its alignment in a graph the application keeps, under a preview, where the "
+        "launch's settings hold four real corners of its scoreboard: the cropper and the stitcher of that "
+        "graph may be handed corners of the output the launch replaces; which new alignments retire them "
+        "first is not asked here, and no launch has played one";
   return std::nullopt;
 }
 
@@ -445,7 +513,16 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     // A stitched playback reads no board, and the configurator resolves the reading settings of every line.
     return kApplications + std::string(readings.status().message());
   }
-  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.kept_under_outputs))
+  // A turn in a kept graph under an output is the line's two members together: the start-up fills each for
+  // its own question, the page's. A new alignment in a kept graph under a preview alone is three of them, and
+  // its corners are read where the variable is set.
+  const std::optional<std::string> variable = ReadLayoutFrameVariable();
+  const bool kept_under_a_preview = line.kept_under_outputs && !line.kept_archived_or_managed;
+  if (const auto frame = LayoutFrameNotKept(
+          variable,
+          line.kept_archived_or_managed,
+          line.kept_under_outputs && line.turns_under_outputs,
+          variable && kept_under_a_preview && line.solves && ResolvesRealCorners(launch)))
     return *frame;
   return TimelineDirectoryNotResolved(launch, hm::scoreboard::PausedLayoutFrame::Requested());
 }

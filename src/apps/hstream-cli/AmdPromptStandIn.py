@@ -7,7 +7,10 @@ environment says 1 it asks: the leveling and then the crop between a solve's pro
 review of the ice mask where a mask is made. Each prompt is a record that names a directory, and a wait there,
 with no deadline, for the answer's file; what the answer says is written into the game. Told one fault, it does
 that one thing wrong: the cases' own test (AmdPromptCaseTest.py) holds each case to refusing the fault named
-beside it.
+beside it. One word it can be told is no fault: with `fixed_notation` it writes the numbers of an answer's
+record in fixed notation with seventeen decimals, which is what a program's standard output has been seen to
+write behind a detector that was compiled earlier in the process. The numbers are the same, and a case reads
+them as numbers.
 
 The two roles differ as the cases' table says (AmdPromptCases.ANSWERS). The launcher reserves an owner for
 every calibration, reviews a saved mask that is not marked before it plays Program, and takes an interrupt and
@@ -91,6 +94,14 @@ class Launch(base.Launch):
         if self.terminated:
             raise Stopped(128 + signal.SIGTERM)
 
+    def written(self, value, fault):
+        """A number as the program writes it into the record of a prompt's answer: every digit it needs and
+        no more, or, in fixed notation (`fixed_notation`, which is no fault: a detector that was compiled
+        earlier in the process leaves its standard output so), with seventeen decimals. Under `fault` the
+        program writes another number than it was answered."""
+        value = float(value) + (0.001 if self.fault == fault else 0.0)
+        return "%.17f" % value if self.fault == "fixed_notation" else number(value)
+
     # The prompts.
     def directory(self, name):
         path = self.state / name
@@ -164,7 +175,7 @@ class Launch(base.Launch):
                     angles = [float(word) for word in words[1:]]
                     framing["rotation_degrees"] = angles
                     say("HSTREAM_RINK_LEVELING status=selected yaw=%s pitch=%s roll=%s" % tuple(
-                        number(angle) for angle in angles))
+                        self.written(angle, "record_other_angle") for angle in angles))
                 if self.fault != "leveling_stage_missing":
                     super().record("leveling", "complete", "done")
             if self.fault == "half_written":
@@ -177,7 +188,7 @@ class Launch(base.Launch):
                     framing["auto_crop"] = words[1] == "1"
                     framing["crop"] = [float(word) for word in words[2:]]
                 say("HSTREAM_PROJECTION_CROP status=selected auto=%s %s" % (
-                    words[1], " ".join(number(word) for word in words[2:])))
+                    words[1], " ".join(self.written(word, "record_other_edge") for word in words[2:])))
         finally:
             self.clear(staging)
 

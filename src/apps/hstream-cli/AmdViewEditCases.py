@@ -124,6 +124,8 @@ CASES = ["view_saved", "class_in_process", "class_tools", "class_crop", "class_l
          "view_width_managed", "view_own_managed", "view_own_managed_recording", "view_saved_managed",
          # And into archives alone, the desktop's Play with an export on and no preview.
          "view_width_managed_archives",
+         # A view edit in the graph that goes on playing, under a preview (unit 30m's second part).
+         "view_monitor_kept", "view_width_monitor_kept", "view_width_kept_preview",
          # A view framed in the graph the launch asks for, before a board that is drawn.
          "view_own_page", "view_own_zeros", "view_own_corners",
          # And a view framed in passes before such a board, on three sets of sinks.
@@ -191,16 +193,25 @@ TOOL_FAILED = "Command failed with exit code 1"
 #                corners, and asks at one page (`solves`); the application `refuses` before it claims the game,
 #                with a status and words: the cropper of the graph it would frame the view in is handed, at the
 #                launch, the corners of the view the launch replaces
+#   paused_layout what a pause of the process keeps for the scoreboard layout's editor behind a view framed again
+#                in the graph the application keeps, under Program's preview, the board off, on a game whose
+#                file holds no corners (view_width_kept_preview): the application's launch has the layout's
+#                variable, as a desktop gives every native launch, and is paused once in its playback; its
+#                cropper has no corners and keeps its own sentence, and no picture. Nothing for the launcher,
+#                whose launch of that case stays as it was played, with no variable and no pause: what the
+#                launcher's own runner keeps at a pause on Program's line under the variable is the window's
+#                case's to hold (AmdWindowCalibrationCases.py, kept_program).
 ANSWERS = {
     "launcher": dict(tool_fails=(1, True), mask_after="omitted", width=("solves",), width_same=("plays",),
                      width_unnamed=("solves",), width_again=("plays",), width_choice=("solves",), width_own=None,
-                     own_corners=("solves",)),
+                     own_corners=("solves",), paused_layout=None),
     "one": dict(tool_fails=(13, True), mask_after="pending", width=("reframes",), width_same=("reframes",),
                 width_unnamed=("reframes",), width_again=("plays",),
                 width_choice=("refuses", 78, "the saved maps are of another canvas width"),
                 width_own=("solves",),
                 own_corners=("refuses", 78, "selecting the scoreboard's corners behind a view framed again in the "
-                                            "launch's own graph")),
+                                            "launch's own graph"),
+                paused_layout="Select the four scoreboard corners first."),
 }
 
 
@@ -489,25 +500,26 @@ def under(case, run, what, frames, sinks, panorama=False):
     return names, calibration.shown(case, run, what, "stitched" if panorama else "program") if shows else None
 
 
-def play_saved(case, plan, what, panorama=False, extra_env=None, sinks=None, managed=False):
+def play_saved(case, plan, what, panorama=False, extra_env=None, sinks=None, managed=False, start=None):
     """One staged request played by the desktop's line, by the program under test: Program's line, which makes
     the rink mask, or the panorama's alone, which makes none; into the sink that discards, or with `sinks`
-    in its place; `managed`, as a managed run, which is what the desktop's Play with an export on is. Returns
-    what was found: the pairs, the canvas made, what the saved state says of the mask, what the launch
-    published, and with `sinks` its archives (a managed run's as it published them) and the pictures its
-    preview drew."""
+    in its place; `managed`, as a managed run, which is what the desktop's Play with an export on is; from
+    where every case begins, or from `start`. Returns what was found: the pairs, the canvas made, what the
+    saved state says of the mask, what the launch published, and with `sinks` its archives (a managed run's as
+    it published them) and the pictures its preview drew. The launch is kept as the case's `last_run`."""
     request = case.stage(plan)
     owner = request["desired_owner"]
     before, kept = case.published(), alignment(case.state / OPTIMIZED)
     unsolving, called = case.unsolving()
     env = case.desk_view(owner, **unsolving, **(extra_env or {}))
-    line = case.view_line("--clean-expected-invalidation-id=" + owner, panorama=panorama)
+    line = case.view_line("--clean-expected-invalidation-id=" + owner, panorama=panorama, start=start)
     if sinks:
         line, env = with_outputs(case, line, sinks, panorama, env)
     run_name = None
     if managed:
         line, run_name = case.managed(line)
     run = case.launch(line, env=env)
+    case.last_run, case.last_line = run, line
     frames = case.reframed(run, what, before, kept, owner, mask=not panorama)
     if managed:
         names = case.published_run(run_name, what, frames, sinks)
@@ -806,21 +818,32 @@ def observed(case, run):
     return "refuses" if run.code else "nothing"
 
 
-def launch_at(case, what, line, key, width, same_view=None, env=None, steps=()):
+def launch_at(case, what, line, key, width, same_view=None, env=None, steps=(), panorama=False, commanded=False):
     """One launch of `line`, whose width limit is `width` (0: it names none), on this case's game, which holds a
     calibration. `same_view` says that a reframe frames the view the game had (its maps are then the same bytes,
     written again); where it is not given, that is so where the line's width is the saved record's. What the
     launch made of it is read from its records and said first (a line `=== observed`), whatever it is; then it
     is held to the rules of what it made; and to the table's answer for `key` last. The launch's run is kept
-    as the case's `last_run`. `steps` are the launch's, for a case that stands beside it. Returns what was
-    found."""
+    as the case's `last_run`. `steps` are the launch's, for a case that stands beside it. `panorama` says that
+    the line is the panorama's, which makes no rink mask and tracks nobody. `commanded` says that the launch is
+    sent commands: it is made by the pause cases' runner, with its input open, `steps` are that runner's, and
+    what it sent and read is kept as the case's `last_sent`. Returns what was found."""
     answer_ = case.context.views[key]
     owner, maps = case.owner(), case.maps()
     before, listing = case.published(), case.listing()
     kept = alignment(case.state / OPTIMIZED) if (case.state / OPTIMIZED).is_file() else None
     width_before = case.provenance().get("max-output-width") if (case.state / PROVENANCE).is_file() else None
     began = time.monotonic()
-    run = case.launch(line, steps, env)
+    if commanded:
+        started = time.time()
+        sent = calibration.commands().play(line, case.environment(env), steps, case.context.patience)
+        run = calibration.Run(sent.code, [text for _, text in sent.log], sent.left)
+        # Each line behind the time it was read, as a launch of the prompts' cases keeps them.
+        case.times = ["%.6f %s" % (started + at, text) for at, text in sent.log]
+        case.keep(run)
+        case.line_played, case.last_sent = list(line), sent
+    else:
+        run = case.launch(line, steps, env)
     case.last_run = run
     did = observed(case, run)
     state = case.state_saved() or {}
@@ -841,7 +864,7 @@ def launch_at(case, what, line, key, width, same_view=None, env=None, steps=()):
     elif did == "reframes":
         # The view framed is the one the game had where the line's width is the maps' own: the maps are then
         # held to be written again by their times, and not by their bytes.
-        frames = case.reframed(run, what, before, kept, None,
+        frames = case.reframed(run, what, before, kept, None, mask=not panorama,
                                same_view=str(width) == width_before if same_view is None else same_view)
         untouched = [name for (name, was), (_, now) in zip(maps, case.maps()) if was == now]
         assert not untouched, (case.name, what, "the maps were not written again", untouched)
@@ -850,8 +873,8 @@ def launch_at(case, what, line, key, width, same_view=None, env=None, steps=()):
         assert found["width"] == str(width), (case.name, what, "the width the maps are of", found["width"])
     elif did == "solves":
         case.ended_well(run, what)
-        frames = case.played(run, what)
-        case.solved(run, what)
+        frames = case.played(run, what, tracks=not panorama)
+        case.solved(run, what, mask=not panorama)
         assert case.maps() != maps, (case.name, what, "the maps were not made again")
         assert bool(state.get("invalidation_id")) == bool(owner) and (not owner or state["invalidation_id"] != owner), (
             case.name, what, "the owner after the calibration", owner, state.get("invalidation_id"))
@@ -1267,6 +1290,123 @@ def view_monitor(case):
     playback, into no window here, and no file is written."""
     return saved_under(case, "a saved view edit on the panorama's line under the stitched monitor", "RENDER",
                        panorama=True)
+
+
+def kept_there(case, what, line, text, frames):
+    """What a launch from the recording's start that made its calibration in the graph its line asks for is held
+    to for that graph: the application says in its restart's own record that it kept the graph, and plays on in
+    it, so its pairs run past the line's limit; the launcher, which calibrates in passes, says no such record
+    and says the limit's pairs. Returns the limit, in pairs."""
+    limit = against_the_limit(case, what, line, text, frames)
+    said = re.findall(r"^HSTREAM_TIMING scope=calibration step=restart ms=\S+ detail=(\S+)$", text, re.M)
+    wanted = ["kept"] if case.context.answers["kept_count"] == "more" else []
+    assert said == wanted, (case.name, what, "the restart's own record of its graph", said, wanted)
+    return limit
+
+
+def view_monitor_kept(case):
+    """`view_monitor` from the recording's start: the desktop's Play of the stitched panorama of a game whose
+    view edit is saved, under its window, as the window writes it with its Playback start as shipped. The
+    panorama's line makes no mask, so the view is framed in the line's own graph; from the recording's start,
+    not paced, the application keeps that graph and goes on playing in it, with the stitched monitor on it,
+    whose first picture has the size of the canvas the view was framed to. The launcher frames in a pass of its
+    own and plays. No file is written."""
+    began = time.monotonic()
+    what = "a saved view edit on the panorama's line under the stitched monitor, in the graph that goes on playing"
+    found = play_saved(case, "width", what, panorama=True, sinks="RENDER", start="0")
+    limit = kept_there(case, what, case.last_line, text_of(case.last_run), found["frames"])
+    return dict(frames=found["frames"], limit=limit, canvas=found["canvas"], mask=found["mask"],
+                archives=found["archives"], drawn=found["drawn"], seconds=round(time.monotonic() - began, 1))
+
+
+def view_width_monitor_kept(case):
+    """Another canvas width by the panorama's line, from the recording's start, under the stitched monitor. The
+    application's configurator stages the view edit itself and its stitcher frames the saved alignment again in
+    the graph the line asks for, which the application keeps and goes on playing in, with the monitor on it;
+    the launcher makes the alignment again in passes of its own and plays. The monitor's first picture has the
+    size of the canvas at the new width. No file is written."""
+    case.based(start="0")
+    what = "another canvas width by the panorama's line, in the graph that goes on playing, under the monitor"
+    line, env = with_outputs(case, case.base_line("--stitching-calibration-only", start="0", width=1536), "RENDER",
+                             panorama=True)
+    found = launch_at(case, what, line, "width", 1536, env=env, panorama=True)
+    names, drew = under(case, case.last_run, what, found["frames"], "RENDER", panorama=True)
+    limit = kept_there(case, what, line, text_of(case.last_run), found["frames"])
+    return dict(frames=found["frames"], limit=limit, width=found["did"], canvas=found["canvas"], archives=names,
+                drawn=drew, seconds=found["seconds"])
+
+
+def view_width_kept_preview(case):
+    """`view_width_kept` under Program's preview: another canvas width by Program's line with a rink mask of the
+    first frame, from the recording's start. The application frames the saved alignment again and makes the
+    mask in the graph the line asks for, which it keeps and goes on playing in, with Program's preview on it;
+    the launcher solves in passes of its own and plays. Program is shown once. No file is written.
+
+    The application's launch has the scoreboard layout's variable at a directory of the case's own, as every
+    launch of the application's has in these cases and as a desktop gives every native launch
+    (AmdPromptCases.py, Case.launch), and this one is paused once, behind Program's first picture, as a
+    desktop pauses it: the command, the acknowledgment, the process stopped for a while, and the resume; the
+    run then plays to its end, which is its line's limit of two seconds, so that the pause falls well inside
+    the playback. The game's file holds no corners (the base's board is off and nobody chose any), so the
+    cropper of the kept graph was handed none: the pause keeps a description with the cropper's sentence, and
+    no picture. (Over four real corners the launch is refused before the game is claimed: the cropper would
+    keep the picture inside the corners of the view the launch replaces. CalibrationLaunch.h,
+    CornersOfTheViewReplaced.) Held of it beside the rest: the pause and its resume acknowledged, each once;
+    no pair said between the acknowledgment and the request of the resume; the pause the description names;
+    and the directory empty behind the run. The launcher's launch is as it was, a quarter of a second with no
+    variable and no pause (the table's `paused_layout`)."""
+    case.based(start="0", mask_time="auto")
+    what = "another canvas width by the line, in the graph that goes on playing, under Program's preview"
+    line, env = with_outputs(case, case.base_line(start="0", mask_time="auto", width=1536), "RENDER")
+    sentence = case.context.views["paused_layout"]
+    if sentence is None:
+        found = launch_at(case, what, line, "width", 1536, env=env)
+    else:
+        base, pace = calibration.commands(), case.context.pace
+        # The directory every launch of the application's is given, which is its user's alone.
+        kept = case.layout_frames()
+        line = ["-t=2" if word.startswith("-t=") else word for word in line]
+        assert line.count("-t=2") == 1, (case.name, what, "the line names its limit once", line)
+        seen = {}
+
+        def keeps(process, found):
+            seen["kept"] = calibration.kept_picture(kept)
+            for path in kept.iterdir():
+                path.unlink()
+            return base.stand_still(pace.still)(process, found)
+
+        def acknowledged(text):
+            # A pause the program says has failed is acknowledged by no line: the wait for one ends here.
+            assert not text.startswith("runtime process pause failed"), (
+                case.name, what, "the pause failed", text.strip())
+            return text == base.prepared(1)
+
+        steps = [("HSTREAM_PREVIEW channel=program status=ready ", "@process-pause 1"), (acknowledged, keeps),
+                 (base.After(pace.quiet), "@process-resume 1"), (base.resumed(1), None)]
+        found = launch_at(case, what, line, "width", 1536, env=dict(env, **{calibration.LAYOUT_FRAMES: str(kept)}),
+                          steps=steps, commanded=True)
+        sent, text = case.last_sent, text_of(case.last_run)
+        assert len(sent.taken) == len(steps), (case.name, what, "the run stopped answering at step", len(sent.taken),
+                                               text[-3000:])
+        assert "runtime process pause failed" not in text, (case.name, what, "the pause failed", text[-2000:])
+        told = [entry for entry in case.last_run.log if entry.startswith("HSTREAM_PROCESS_PAUSE ")]
+        assert told == [base.prepared(1), base.resumed(1)], (case.name, what, "the acknowledgments", told)
+        paused = [entry for _, entry in sent.log[sent.taken[1][1]:sent.taken[2][1]]
+                  if entry.startswith("HSTREAM_AMD_FRAME ")]
+        assert not paused, (case.name, what, "a pair was said while the process was paused", paused[:2])
+        files, described, size = seen["kept"]
+        assert files == ["frame.json"] and size is None and (described or {}).get("error") == sentence, (
+            case.name, what, "what the pause kept of a game without corners: the cropper's sentence and no picture",
+            files, described, size)
+        # A description names the pause it was kept at, by the number its command gave.
+        assert described.get("generation") == "1", (
+            case.name, what, "the pause the kept description names", described.get("generation"))
+        assert not sorted(kept.iterdir()), (case.name, what, "the launch kept more behind its pause",
+                                           sorted(path.name for path in kept.iterdir()))
+    names, drew = under(case, case.last_run, what, found["frames"], "RENDER")
+    limit = kept_there(case, what, line, text_of(case.last_run), found["frames"])
+    return dict(frames=found["frames"], limit=limit, width=found["did"], canvas=found["canvas"], archives=names,
+                drawn=drew, seconds=found["seconds"], kept=sentence)
 
 
 def view_width_outputs(case):
