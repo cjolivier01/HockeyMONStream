@@ -28,8 +28,8 @@
 // refuses such a launch after the claim, in the same words.
 //
 // One map that cannot be used is seen: the map of a game whose alignment the launch itself makes again
-// (unit 30b, RinkFramingOverANewAlignment).
-// docs/gpu-backend-one-application-plan.md, units 31b and 30b.
+// (unit 30b, RinkFramingOverANewAlignment) or frames again (unit 30g, RinkFramingOverAViewFramedAgain).
+// docs/gpu-backend-one-application-plan.md, units 31b, 30b and 30g.
 namespace hm::application::amd {
 
 // The words the AMD launcher and the application's configurator end a framed launch with whose game's map
@@ -61,5 +61,15 @@ std::optional<std::string> RinkFramingNotPlayed(const ProgramLaunch& launch);
 // game and then ends at the same load.
 // "a camera framed by the rink map on a launch that makes its alignment: ..." with the game and `why`.
 std::optional<std::string> RinkFramingOverANewAlignment(const ProgramLaunch& launch, const std::string& why);
+
+// The same of a launch that frames the saved alignment again (unit 30g: a view edit). A view framed again is
+// a game of another generation, another project and another canvas record, as a new alignment's is, and a
+// request to frame again that a game saves leaves its state pending, of which the load takes no map. So no
+// load of the map succeeds on such a launch: not the configurator's first, where the request is saved; not
+// the one behind the passes; and not the play tracker's. The AMD launcher, on the graph of its that frames,
+// frames the view again and then ends at its own load of the map (AmdPipelineApp.cpp, Run: the calibration,
+// then "Rink-aware framing cannot start: ..."). `why` is why the start-up sees the view framed again.
+// "a camera framed by the rink map on a launch that frames its alignment again: ..." with the game and `why`.
+std::optional<std::string> RinkFramingOverAViewFramedAgain(const ProgramLaunch& launch, const std::string& why);
 
 } // namespace hm::application::amd
