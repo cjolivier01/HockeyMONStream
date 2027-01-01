@@ -234,6 +234,10 @@ int Correct(const std::vector<std::string>& words) {
   waiting.told = [] { Say("waiting for another shift command that changes this game"); };
   if (const absl::Status free = shifts::CheckGameIsFree(game, settings->patience, waiting.cancelled); !free.ok())
     return Fail(free);
+  // Which list is asked before the lock as well: taking the lock makes the game's private state and its shift
+  // directory, and a command that is refused for the list leaves a game without them as it was.
+  if (const auto chosen = shifts::ChooseList(game, named, run); !chosen.ok())
+    return Fail(chosen.status());
   std::string said;
   std::vector<shifts::PlayerKey> players;
   shifts::ShiftList list;

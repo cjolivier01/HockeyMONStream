@@ -26,7 +26,8 @@ second run writes nothing, and neither does `--dry-run`; which shifts a video ho
 from, what a person's statements take out of it, and each exit status the command can give.
 
 What `import`, `roster` and `correct` say and leave where the flush of the shift directory fails, which comes
-after a document has its name and which the shim fails.
+after a document has its name and which the shim fails; and that a `roster` or a `correct` that is refused
+leaves a game without private state as it was.
 
 `roster`, `correct` and the views of `list` on the same made-up games: a roster typed, shown and copied; one
 correction of each verb through the list and through a video's sidecar, what `list` then shows, and every word
@@ -4122,9 +4123,14 @@ def rosters(games):
     assert result.returncode == REFUSED and result.stderr == (
         "hstream-shifts roster: this game's roster says no own side to copy the other game's own players to: say it "
         "with --own SIDE\n"), result
-    # A refused copy writes nothing, though the lock made the game's shift directory.
-    assert tree(fresh / "_hockeymon") == [".game-operation.lock", "shifts", "shifts/.lock"] or tree(
-        fresh / "_hockeymon") == ["shifts", "shifts/.lock"], tree(fresh / "_hockeymon")
+    # A copy that is refused leaves a game without private state as it was: the edit is tried before the shift
+    # lock is taken, which makes that state. So where the other roster is the one that says no own side.
+    assert tree(fresh) == ["notes.txt"], tree(fresh)
+    result = games.run("roster", fresh, "--copy-from", empty, "--own", "home")
+    assert result.returncode == REFUSED and result.stdout == "" and result.stderr == (
+        f"hstream-shifts roster: {empty}: the roster to copy from says no own side, so it does not say which of its "
+        "players are the owner's\n"), result
+    assert tree(fresh) == ["notes.txt"], tree(fresh)
 
     # What `roster` does not take.
     usage = f"Usage: hstream-shifts {ROSTER} [--no-wait] [--follow-stdin]\n"
@@ -4541,8 +4547,15 @@ def corrections(games):
     result = games.run("correct", absent, "--undo")
     assert result.returncode == MISSING and result.stderr == (
         f"hstream-shifts correct: {absent} is not a game directory\n"), result
-    # A game without a list has nothing to correct, and gains no corrections.
+    # A game without a list has nothing to correct. It gains no corrections, and where it had no private state
+    # it stays without: the list is asked for before the shift lock is taken, which makes that state.
     bare = games.new()
+    for words in ((*who, "--confirm", "1"), ("--undo",), ("--redo",), (*who, "--drop", "1", "--shifts", "imported-a"),
+                  ("--undo", "--run", "3")):
+        result = games.run("correct", bare, *words)
+        assert result.returncode == MISSING and result.stdout == "", (words, result)
+        assert result.stderr.startswith("hstream-shifts correct: the game has no "), (words, result.stderr)
+        assert tree(bare) == ["notes.txt"], (words, tree(bare))
     result = games.run("correct", bare, *who, "--confirm", "1")
     assert result.returncode == MISSING and result.stderr == "hstream-shifts correct: the game has no shift list\n"
     assert not (bare / "_hockeymon" / "shifts" / "corrections.json").exists()
