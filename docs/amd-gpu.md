@@ -4363,10 +4363,14 @@ turns the saved output as its line does. The stitched-only job plays the
 turned panorama and leaves the game without its rink mask, its stitched still
 and its scoreboard's corners; Program's job makes the turned output's mask in
 passes and plays, and since the turn retires the game's corners it is run
-detached, with `HM_NO_SCOREBOARD=1`, or with its board hidden by its recipe
-(`pipeline.hmplaycropper.show-scoreboard=0`): with a board in use and neither
-variable it would ask at a page behind the mask's passes, which is refused
-by name.
+with its board hidden by its recipe
+(`pipeline.hmplaycropper.show-scoreboard=0`): with a board in use it would
+come to its first picture without corners. With neither variable it would
+ask at a page behind the mask's passes, which is refused by name; run
+detached or with `HM_NO_SCOREBOARD=1` it is refused by the job's name,
+because no job has come to a first picture without corners behind a
+calibration. The same holds of a job whose mask is made in passes, of a game
+whose board has no corners.
 
 Refused by name before the game is claimed (`an encode job of a game that
 would be calibrated first`): a job that would calibrate while a prompt's

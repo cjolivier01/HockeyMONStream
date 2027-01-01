@@ -48535,10 +48535,13 @@ Such a job is opened: `JobNotPlayedYet` says nothing of a launch that makes
 its rink mask in passes of their own and nothing else of a calibration, with
 no prompt asked and the stitcher's own switch of the mask on. Where the
 game's board would be asked for, its corners chosen by nobody and neither
-variable set, the page would open behind the mask's passes, into archives
-alone: the scoreboard's own question refuses that launch ([unit
-30d](#unit-30d-the-scoreboards-selection)), with the flag as without it, and
-run detached or with prompts disabled the job goes on.
+variable set, the page would open behind the mask's passes, in a managed
+run: the scoreboard's own question refuses that launch ([unit
+30d](#unit-30d-the-scoreboards-selection)), with the flag as without it. Run
+detached or with prompts disabled such a job went on when this part was
+built, by rows, and no case played one; since that unit's third change it is
+refused by the job's name, until a job has come to a first picture without
+corners behind a calibration.
 
 **What stays refused of a job that calibrates.** By the job's name, each in a
 sentence of its own behind "an encode job of a game that would be calibrated
@@ -48692,8 +48695,10 @@ asked for at Program's first picture, by the environment the job runs in
 ([above](#unit-31j-corners)); where a page would open there, behind the
 mask's passes and under an archive, the launch is refused in the scoreboard's
 own sentence ([unit 30d](#unit-30d-the-scoreboards-selection)), with the flag
-as without it. So a job that turns is run detached, with prompts disabled, or
-with its board hidden by its recipe.
+as without it. Run detached or with prompts disabled, with such a board, the
+job is refused by its own name since that unit's third change: no job has
+come to a first picture without corners behind a turn. So a job that turns is
+run with its board hidden by its recipe.
 
 **The fault model.** By the one application on AMD, the exported job of a
 game whose scoreboard's corners nobody has chosen does at its first picture
@@ -48790,8 +48795,10 @@ them, refused by the key with the one table's name, and the same lines
 without the flag opened; a job over an engine's path that does not resolve in
 its game's settings refused in the parser's words, as its line is; the same
 job of a game whose board's corners nobody has chosen refused for its page
-behind the mask's passes, into archives alone, in the sentence of the same
-line without the flag, and opened where it runs detached; the sound's switch
+behind the mask's passes, in a managed run, in the sentence of the same
+line without the flag, and, run detached or with prompts disabled, refused by
+the job's name where the same line without the flag is opened; the sound's
+switch
 at a value that is neither 0 nor 1, and another key of the sound's section,
 refused as the closed table refuses them; a job under each of the three
 prompts' variables refused by the job's name, where its mask would be made in
@@ -48812,14 +48819,16 @@ either way, the line's own word for the key refused, and the same line
 without the flag opened as before; a job of a game whose view would be framed
 again, by a request its line stages, on both of a job's lines, and by a saved
 one, refused by the job's name among unit 30g's rows (`TheViewFramedAgain`);
-a job that turns opened, Program's with nobody to ask or with its board
-hidden, and the stitched-only job, with its archive's filter and bitrate
-named too; a filter that is none and a bitrate that is a text, nought,
+a job that turns opened, Program's with its board hidden, and the
+stitched-only job, with its archive's filter and bitrate named too; a filter
+that is none and a bitrate that is a text, nought,
 negative or past an int on the stitched-only job that turns, each refused
 with the game as it was, and a bitrate at nought on a line without the
 stitched archive opened; Program's job that turns with a board to ask for
 refused in the scoreboard's sentence of a page behind a turn, as the same
-line without the flag is; a job that turns with a mask of the first frame
+line without the flag is, and with nobody to ask refused by the job's name,
+where the same line without the flag is opened; a job that turns with a mask
+of the first frame
 refused by the job's name; and a job that turns and names another key of its
 archive's sink refused in the turn's own sentence.
 `amd_calibration_launch_test` holds the table's three lines, each key with
@@ -49369,9 +49378,11 @@ at the merge itself.
   was turned to, and an angle that six digits do not hold, which the turn's
   own question refuses, were not played by a job.
 - Program's job that turns was played with its board hidden by the recipe.
-  Run detached and with prompts disabled it is opened, by rows, and was not
-  played: the corners' cases play those two environments on a game that is
-  not turned.
+  Run detached and with prompts disabled, with a board to ask for, it was
+  opened by rows and was not played: the corners' cases play those two
+  environments on a game that is not turned. [Unit
+  30d](#unit-30d-the-scoreboards-selection)'s third change refuses such a job
+  by the job's name until one is played.
 - That nothing of a pass is in a job's archive is held by the archive's
   pictures being the launcher's control's, and by the count of pictures; no
   check reads a pass's own sinks on the card. `amd_calibration_launch_test`
