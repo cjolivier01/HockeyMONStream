@@ -57,6 +57,23 @@ cc_library(
     ],
 )
 
+# Where a point of the stitched canvas lies in a Program picture or in the stitched one, from what a
+# run recorded of its Program camera. The arithmetic alone: a caller reads the run's rows itself, as
+# the desktop's Highlights tracking does.
+cc_library(
+    name = "program_view",
+    hdrs = ["ProgramView.h"],
+    include_prefix = "hstream/src/libs/recording",
+    visibility = ["//visibility:public"],
+)
+
+cc_test(
+    name = "program_view_test",
+    size = "small",
+    srcs = ["ProgramViewTest.cpp"],
+    deps = [":program_view"],
+)
+
 cc_binary(
     name = "look_ahead_camera_plan",
     srcs = ["LookAheadCameraPlan.cpp"],
