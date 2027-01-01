@@ -1830,7 +1830,9 @@ void remove_mapping_outputs(const fs::path& directory) {
 absl::Status run_autooptimiser(
     const std::string& autooptimiser,
     const fs::path& directory,
-    const HuginProject::Options& options) {
+    const HuginProject::Options& options,
+    bool* collapsed) {
+  *collapsed = false;
   const auto& cameras = options.ordered_input_cameras;
   const auto& input_lens = options.input_lens;
   // Explicit optics still need an initial relative camera pose. Starting the
@@ -1907,6 +1909,7 @@ absl::Status run_autooptimiser(
     const auto& expected_lens = cameras ? (*cameras)[camera_fovs.size()].input_lens : input_lens;
     if (!std::isfinite(fov) || fov < expected_fov / 4.0 ||
         fov >= (expected_lens.projection == "rectilinear" ? 180.0 : 360.0) || fov > expected_fov * 4.0) {
+      *collapsed = std::isfinite(fov);
       return absl::FailedPreconditionError(
           "Degenerate Hugin camera " + std::to_string(camera_fovs.size()) + " horizontal FOV: " + std::to_string(fov) +
           " degrees (configured " + std::to_string(expected_fov) + " degrees)");
@@ -1915,7 +1918,27 @@ absl::Status run_autooptimiser(
   }
   if (camera_fovs.size() != 2)
     return absl::FailedPreconditionError("Optimized Hugin project must contain two camera images");
-  return HuginProject::ValidateLensCenters(optimized);
+  return HuginProject::ValidateLensCenters(optimized, collapsed);
+}
+
+// A narrow overlap need not constrain twelve independent lens variables. If
+// the full fit ran away, a centered rectilinear camera still lets the overlap
+// determine each focal length. Never reinterpret a prescribed lens or a
+// hand-edited set of correspondences as an automatic pinhole calibration.
+std::vector<FeatureMatch> pinhole_matches(
+    const fs::path& staging,
+    const HuginProject::Options& options,
+    const std::vector<FeatureMatch>& matches) {
+  if (!options.ordered_input_cameras || !options.manual_control_point_fingerprint.empty())
+    return {};
+  for (const auto& camera : *options.ordered_input_cameras) {
+    if (!camera.auto_fov.value_or(false) || !camera.auto_lens.value_or(false) || camera.input_lens != StitchInputLens{})
+      return {};
+  }
+  const auto sizes = HuginProject::ReadSourceImageSizes(staging);
+  if (!sizes)
+    return {};
+  return PinholeFitInliers(matches, {(*sizes)[0][0], (*sizes)[0][1]}, {(*sizes)[1][0], (*sizes)[1][1]});
 }
 
 absl::Status scale_optimized_canvas(
@@ -2731,7 +2754,9 @@ absl::Status publish_artifacts(
 
 } // namespace
 
-absl::Status HuginProject::ValidateLensCenters(const std::string& pto) {
+absl::Status HuginProject::ValidateLensCenters(const std::string& pto, bool* runaway) {
+  if (runaway)
+    *runaway = false;
   if (pto.empty() || pto.size() > kMaximumProjectBytes)
     return absl::FailedPreconditionError("Invalid or oversized calibrated Hugin project");
   std::vector<PtoFields> images;
@@ -2779,6 +2804,8 @@ absl::Status HuginProject::ValidateLensCenters(const std::string& pto) {
       // source image. Runaway d/e can collapse every ray despite a plausible
       // FOV and a tiny control-point RMS (observed e=19,950,752 on 4320px input).
       if (!offset || std::abs(*offset) > *size / 2) {
+        if (runaway && offset)
+          *runaway = true;
         return absl::FailedPreconditionError(
             "Degenerate Hugin camera " + std::to_string(camera) + " lens center " + axis.first + ": " +
             (offset ? std::to_string(*offset) + " pixels" : "invalid value or link") + " (image " + axis.second + "=" +
@@ -3745,7 +3772,24 @@ absl::Status HuginProject::ConfigureOnce(
     auto autooptimiser = executable("HM_AUTOOPTIMISER", "autooptimiser");
     if (!autooptimiser.ok())
       return autooptimiser.status();
-    status = run_autooptimiser(*autooptimiser, staging, options);
+    bool collapsed = false;
+    status = run_autooptimiser(*autooptimiser, staging, options, &collapsed);
+    if (collapsed) {
+      const auto inliers = pinhole_matches(staging, options, matches);
+      if (inliers.size() >= minimum_usable_matches) {
+        std::cerr << "Automatic lens fit collapsed. Retrying with fixed centers and independent horizontal FOVs using "
+                  << inliers.size() << " of " << matches.size() << " control points.\n";
+        // Always start from pto_gen, never the rejected offsets. Publish the
+        // exact project and control points that the successful solve used.
+        std::string retry;
+        HM_ASSIGN_OR_RETURN(retry, InsertControlPoints(*project, inliers, minimum_usable_matches));
+        HM_ASSIGN_OR_RETURN(retry, ApplyStitchInputCameras(retry, *options.ordered_input_cameras, LensFit::kPinhole));
+        HM_RETURN_IF_ERROR(write_file(staging / "hm_project.pto", retry));
+        if (!fs::remove(staging / "autooptimiser_out.pto", error))
+          return absl::InternalError("Unable to discard the rejected Hugin solution: " + error.message());
+        status = run_autooptimiser(*autooptimiser, staging, options, &collapsed);
+      }
+    }
     if (!status.ok())
       return status;
     if (options.alignment_complete)

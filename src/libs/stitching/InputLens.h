@@ -87,10 +87,14 @@ int StitchInputLensProjection(const StitchInputLens& lens);
 // the matches; fixed optics never disable alignment.
 absl::StatusOr<std::string> ApplyStitchInputLens(const std::string& pto, const StitchInputLens& lens);
 
+// The pinhole recovery fit varies only the focal lengths and camera poses.
+enum class LensFit { kConfigured, kPinhole };
+
 // Independent intrinsics are never linked between the source images. Every
 // camera retains its own FOV, distortion, center and optimization policy.
 absl::StatusOr<std::string> ApplyStitchInputCameras(
     const std::string& pto,
-    const std::array<StitchCameraOptics, 2>& cameras);
+    const std::array<StitchCameraOptics, 2>& cameras,
+    LensFit fit = LensFit::kConfigured);
 
 } // namespace hm::stitching

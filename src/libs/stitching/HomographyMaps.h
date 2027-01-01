@@ -25,6 +25,13 @@ struct HomographyMapResult {
   std::vector<unsigned char> inlier_mask;
 };
 
+// A pinhole panorama needs broad support for a single projective mapping.
+// Returns an empty set when the automatic matches cannot establish one.
+std::vector<FeatureMatch> PinholeFitInliers(
+    const std::vector<FeatureMatch>& matches,
+    cv::Size left_size,
+    cv::Size right_size);
+
 absl::StatusOr<HomographyMapResult> CreateOpenCvMappingFiles(
     const std::filesystem::path& directory,
     const cv::Mat& left_bgr,

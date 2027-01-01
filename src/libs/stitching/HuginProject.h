@@ -226,7 +226,7 @@ class HuginProject {
   // Hugin d/e are pixel offsets from the image center. Reject runaway solves
   // before accepting alignment or asking the operator to mark calibrated rays.
   // Missing offsets mean zero; linked offsets use the referenced image's pixels.
-  static absl::Status ValidateLensCenters(const std::string& pto);
+  static absl::Status ValidateLensCenters(const std::string& pto, bool* runaway = nullptr);
 
   static absl::StatusOr<std::string> InsertControlPoints(
       const std::string& pto,
