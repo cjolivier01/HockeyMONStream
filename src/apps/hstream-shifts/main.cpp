@@ -319,7 +319,8 @@ int main(int argc, char** argv) {
   sigemptyset(&action.sa_mask);
   sigaction(SIGINT, &action, nullptr);
   sigaction(SIGTERM, &action, nullptr);
-  // Whoever reads this command's output may go away; the command's result is its file and its status.
+  // Whoever reads this command's output may go away. A command whose result is a file goes on: its result is
+  // that file and its status. `list`, whose result is what it prints, fails with the write's error instead.
   std::signal(SIGPIPE, SIG_IGN);
   if (!OpenStandardDescriptors()) {
     complain("a standard descriptor is closed and /dev/null cannot be opened in its place");

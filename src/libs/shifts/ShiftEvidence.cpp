@@ -13,6 +13,7 @@
 #include <cstring>
 #include <exception>
 #include <fstream>
+#include <set>
 #include <utility>
 
 #include "absl/strings/str_cat.h"
@@ -69,6 +70,12 @@ uint64_t Unsigned(int64_t value) {
 bool Reserved(std::string_view key) {
   return key == evidence_key::kBinding || key == evidence_key::kTracks || key == evidence_key::kComplete;
 }
+// The file's own three meta rows: a reader counts and measures them like a scan's, so a writer leaves them
+// their places. The longest of their names, and a mark's "1".
+constexpr int64_t kOwnMetaRows = 3;
+constexpr size_t kOwnKeyBytes =
+    std::max({sizeof evidence_key::kBinding, sizeof evidence_key::kTracks, sizeof evidence_key::kComplete}) - 1;
+constexpr size_t kOwnValueBytes = 1;
 // What a caller may name a meta row and put into it.
 absl::Status CheckMetaRow(std::string_view key, std::string_view value, const EvidenceLimits& limits) {
   if (key.empty() || key.size() > limits.meta_key_bytes || key.find('\n') != std::string_view::npos ||
@@ -509,6 +516,8 @@ struct EvidenceWriter::State {
   EvidenceMeta binding;
   EvidenceLimits limits;
   int64_t instants = 0, looks = 0, reads = 0;
+  // The scan's meta rows that are in: its binding's keys and what it set.
+  std::set<std::string> rows;
   bool has_tracks = false, complete = false, in_transaction = false;
   // Set once SQLite failed in a way that leaves the open transaction unknown: the scan opens the file again.
   absl::Status broken;
@@ -530,6 +539,12 @@ struct EvidenceWriter::State {
       return absl::FailedPreconditionError(Named(file) + " is closed: nothing can be added to it");
     if (!broken.ok())
       return broken;
+    // A statement SQLite cannot finish for want of room, or of a disk that takes the write, can take the
+    // whole transaction with it, and SQLite says so only where it is asked: what was added since the last
+    // commit is then not in the file, whichever call lost it.
+    if (in_transaction && sqlite3_get_autocommit(db) != 0)
+      return absl::UnknownError(
+          Named(file) + ": SQLite gave up what was added since the last commit; open the work file again");
     if (complete)
       return absl::FailedPreconditionError(Named(file) + " is complete: nothing can be added to it");
     return absl::OkStatus();
@@ -573,14 +588,30 @@ absl::StatusOr<std::unique_ptr<EvidenceWriter>> EvidenceWriter::Open(
     const fs::path& work_file,
     const EvidenceMeta& binding,
     const EvidenceLimits& limits) {
-  if (static_cast<int64_t>(binding.size()) > limits.meta_rows)
-    return absl::InvalidArgumentError(absl::StrCat("A binding holds at most ", limits.meta_rows, " keys"));
+  // What a writer puts in a reader under the same limits has to take: the file's own three rows are meta
+  // rows too, and the row that lists the binding's keys is a value like any other.
+  if (limits.meta_rows < kOwnMetaRows || limits.meta_key_bytes < kOwnKeyBytes ||
+      limits.meta_value_bytes < kOwnValueBytes)
+    return absl::InvalidArgumentError(absl::StrCat(
+        "Evidence limits need room for a file's own meta rows: ",
+        kOwnMetaRows,
+        " rows, a key of ",
+        kOwnKeyBytes,
+        " bytes and a value of ",
+        kOwnValueBytes,
+        " byte"));
+  const int64_t most = limits.meta_rows - kOwnMetaRows; // of a scan's rows
+  if (static_cast<int64_t>(binding.size()) > most)
+    return absl::InvalidArgumentError(absl::StrCat("A binding holds at most ", most, " keys"));
   std::string keys;
   for (const auto& [key, value] : binding) {
     if (const auto status = CheckMetaRow(key, value, limits); !status.ok())
       return status;
     absl::StrAppend(&keys, key, "\n");
   }
+  if (keys.size() > limits.meta_value_bytes)
+    return absl::InvalidArgumentError(
+        absl::StrCat("A binding's keys hold at most ", limits.meta_value_bytes, " bytes, a line each"));
   auto state = std::make_unique<State>();
   state->file = work_file;
   state->binding = binding;
@@ -641,9 +672,11 @@ absl::StatusOr<std::unique_ptr<EvidenceWriter>> EvidenceWriter::Open(
     if (code = insert->Prepare(db, sql); code != SQLITE_OK)
       return SqliteStatus(db, code, name);
   if (pages == 0) {
-    for (const auto& [key, value] : binding)
+    for (const auto& [key, value] : binding) {
       if (const auto status = state->SetRow(key, value); !status.ok())
         return status;
+      state->rows.insert(key);
+    }
     if (const auto status = state->SetRow(evidence_key::kBinding, keys); !status.ok())
       return status;
     if (const auto status = Exec(db, "COMMIT", name); !status.ok())
@@ -681,6 +714,13 @@ absl::StatusOr<std::unique_ptr<EvidenceWriter>> EvidenceWriter::Open(
   for (const auto& [key, value] : binding)
     if (before.find(key) == before.end())
       return absl::FailedPreconditionError(absl::StrCat(name, " was made by a scan that was not bound to a ", key));
+  // The scan's rows that are in. The file's own three have their places whether they are written yet or not.
+  for (const auto& [key, value] : meta)
+    if (!Reserved(key))
+      state->rows.insert(key);
+  if (static_cast<int64_t>(state->rows.size()) > most)
+    return absl::FailedPreconditionError(
+        absl::StrCat(name, " holds ", state->rows.size(), " meta rows of its scan, and a writer takes at most ", most));
   int64_t last = -1;
   for (const auto& status :
        {QueryInteger(db, "SELECT count(*) FROM instants", name, &state->instants),
@@ -883,12 +923,21 @@ absl::Status EvidenceWriter::SetMeta(std::string_view key, std::string_view valu
     return status;
   if (const auto status = CheckMetaRow(key, value, state.limits); !status.ok())
     return status;
-  if (state.binding.find(std::string(key)) != state.binding.end())
+  const std::string name(key);
+  if (state.binding.find(name) != state.binding.end())
     return absl::InvalidArgumentError(
         absl::StrCat("The evidence key ", key, " is part of what the scan is bound to and cannot be set again"));
+  // A row that is in is set again in its place; a new one needs a place beside the file's own three.
+  const int64_t most = state.limits.meta_rows - kOwnMetaRows;
+  if (state.rows.find(name) == state.rows.end() && static_cast<int64_t>(state.rows.size()) >= most)
+    return absl::InvalidArgumentError(
+        absl::StrCat("The evidence key ", key, " is one meta row too many: a scan writes at most ", most));
   if (const auto status = state.Begin(); !status.ok())
     return status;
-  return state.SetRow(key, value);
+  if (const auto status = state.SetRow(key, value); !status.ok())
+    return status;
+  state.rows.insert(name);
+  return absl::OkStatus();
 }
 
 absl::Status EvidenceWriter::Commit() {

@@ -16,9 +16,10 @@
 //
 // The library is pure: plain arrays in, plain arrays out, no file, no database, no thread. It is a port of a
 // detector that was written and measured in Python with numpy, and it keeps that program's arithmetic step
-// for step (the order of every sum, the rounding of the per-sample signals to single precision, the
-// interpolation of quantiles), so that the two can be compared stretch for stretch. The target is compiled
-// with -ffp-contract=off for that: a product fused into the sum after it keeps digits the Python rounds away.
+// for step (the order of every sum of the signals and the inputs, the rounding of the per-sample signals to
+// single precision, the interpolation of quantiles and of gaps), so that the two can be compared stretch
+// for stretch. The target is compiled with -ffp-contract=off for that: a product fused into the sum after
+// it keeps digits the Python rounds away.
 namespace hm::shifts {
 
 // ---- The model: one JSON file under src/libs/shifts/models/, embedded when the library is built.
@@ -77,8 +78,11 @@ struct PlayGrid {
   // Indices into the run's samples, ascending. The first sample is the first of them.
   std::vector<size_t> samples;
   // Whether every sample taken lies on the model's grid. It does in a run of 59.94 frames a second (every
-  // sixth sample) and of 29.97 (every third). At any other rate the samples are the nearest ones and this
-  // is false: the detector was not measured on such a run, and whoever scans one says so.
+  // sixth sample), of 29.97 (every third) and of any other rate of which a whole number of frames is one
+  // period of the grid to within the model's `exact_within_ns`: 119.88 (every twelfth) is one. At a rate
+  // whose frames do not fall on the grid the samples are the nearest ones and this is false. An exact grid
+  // does not say that the detector was measured at the run's rate: `step` below does, and whoever scans a
+  // run of another rate says so.
   bool exact = true;
   // How far the worst sample lies from its place.
   int64_t largest_offset_ns = 0;

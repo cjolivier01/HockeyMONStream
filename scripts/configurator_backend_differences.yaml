@@ -74,9 +74,9 @@ differences:
     reason: >-
       Program's size, which the configurator writes into the cropper's section from the stitched canvas alone,
       on both sides: 5792 by 3258 for the reference game. NVIDIA renders Program at that size. AMD renders it
-      inside the box its own settings name (`runtime.amd.output`, 3840 by 2160 as shipped), which is what the
-      AMD launcher ships, so AMD's model preparation writes the configurator's size fitted inside that box,
-      in the configurator's shape (docs/gpu-backend-one-application-plan.md, unit 25).
+      at the size its own settings name (`runtime.amd.output`, 3840 by 2160 as shipped) whatever the canvas,
+      which is what the AMD launcher ships, so AMD's model preparation writes that size in the configurator's
+      place (docs/gpu-backend-one-application-plan.md, units 25 and 25d).
     cases: [standard-accepted, low-accepted]
     document: pipeline.hmplaycropper.output-*
     nvidia: {matches: '5792|3258'}

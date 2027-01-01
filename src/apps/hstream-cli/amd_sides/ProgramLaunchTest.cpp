@@ -3,6 +3,13 @@
 // and what the one application does not play, each by its name, held to the loader's own choice of a
 // launch's stages where the loader makes that choice.
 //
+// From unit 30a the start-up asks, of that reading, what holds whatever the calibration's state
+// (ProgramNotPlayedWhateverItsCalibration), and decides a calibration by CalibrationLaunch.h.
+// ProgramLaunchNotPlayed and SavedMapsAreOfAnotherCanvas are asked here as the reading of what the AMD
+// launcher would play of a line, and LaunchNamesTheCalibration as the rule of a line that only plays: where
+// a message below says what "the start-up says" of a game the launcher calibrates first, it is that
+// reading's answer.
+//
 // The game is this test's own, of files that hold nothing, as the loader's own test makes one: no media is
 // read and no GPU is asked. Given `--game ID [OPTION...]` and the environment of a launch, the comparison
 // is made on that game instead: a private copy of a real one, on a host that has it.
@@ -52,6 +59,7 @@
 #include "src/apps/hstream-cli/amd_sides/LauncherStitcher.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/ProgramSize.h"
+#include "src/apps/hstream-cli/amd_sides/TurnedLaunch.h"
 
 namespace {
 namespace fs = std::filesystem;
@@ -332,9 +340,13 @@ int main(int argc, char** argv) {
   for (const char* name : {"XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "HSTREAM_JOB_MANAGED_RUNTIME"})
     unsetenv(name);
 
-  // A game no launch has settings for.
+  // A game no launch has settings for is a new game (unit 30a): it resolves, from the layers below a game,
+  // with nothing saved, and nothing is made for it.
   auto none = amd::ResolveProgramLaunch(Launch("game"));
-  Expect(!none.ok(), "a game without saved settings does not resolve: " + none.status().ToString());
+  Expect(none.ok(), "a game without saved settings resolves as a new game: " + none.status().ToString());
+  Expect(
+      none.ok() && none->saved.IsMap() && none->saved.size() == 0 && none->game == games / "game",
+      "with nothing saved, under the games' root");
   Expect(!fs::exists(settings) && !fs::exists(home / ".hstream"), "and nothing was made for it");
 
   // A calibrated game as the loader's own test makes one: saved cameras, the alignment's files, the maps'
@@ -678,9 +690,20 @@ int main(int argc, char** argv) {
                 "analytics; disable pipeline.player-analytics.pose.enable"),
         "what the launcher's admission refuses is refused in its words: " + Said(said));
   }
-  // What the launcher's shared graph plays and the one application has not been shown to play yet: a
-  // rotated stitched output, whose row is below. The diagnostic drawings are played since unit 28, a
-  // detector's interval and a camera framed by the rink map since unit 31b.
+  // A Program launch with one of the stages that take the panorama switched off by a layer, the cropper
+  // among them, is one the launcher's admission refuses: no such launch goes on, so no stage of the one
+  // application has a part of Program's stages and not the rest. (The stage that only stitches has none of
+  // them, by its line: there the render sink is the stitched monitor, StitchedMonitor.h, unit 29b.)
+  for (const char* stage : {"hmplaycropper", "ds-playtracker", "ds-fieldmask", "tracker", "primary-gie"}) {
+    const std::string path = std::string("pipeline.") + stage + ".enable";
+    const auto said = said_of({path + "=0"});
+    Expect(
+        said == "what the AMD launcher's admission refuses: AMD Program currently requires " + path + "=1",
+        std::string("Program without ") + stage + " is refused in the admission's words: " + Said(said));
+  }
+  // What the launcher's shared graph plays, the one application plays: the diagnostic drawings since unit 28,
+  // a detector's interval and a camera framed by the rink map since unit 31b, and a rotated stitched output
+  // since unit 30c, whose row is below. A scoreboard in use is what it does not play yet.
   const std::string yet = "what the one application does not play yet: ";
   // A launch's diagnostic drawings are played (unit 28): each of the three canonical switches, and all of
   // them. What the launcher's own admission refuses of a cropper that draws is refused in its words.
@@ -760,22 +783,20 @@ int main(int argc, char** argv) {
   }
   {
     // A stitched output that is rotated, with its mask saved for that rotation: the launcher plays it on its
-    // shared graph.
+    // shared graph, and the one application plays it (unit 30c).
     const auto output =
         hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", 5., 2048, 1024);
     YAML::Node turned = YAML::Clone(saved);
     turned["rink"]["stitched_output_generation"] = output.ok() ? *output : std::string();
     Write(settings, turned);
     const auto said = said_of({"stitching.post_stitch_rotate_degrees=5"});
-    Expect(
-        said == yet + "AMD Program currently requires unrotated saved output geometry",
-        "a rotated output whose mask is saved for it: " + Said(said));
+    Expect(!said, "a rotated output whose mask is saved for it is played: " + Said(said));
     Write(settings, saved);
   }
   {
     // The archives of a launch the one application plays (unit 26): written, with the rink map on them too
-    // (unit 31b), which each archive's output draws; settings of the map that do not resolve are the
-    // resolver's own refusal.
+    // (unit 31b), which each archive's output draws. Settings of the map that the launcher's resolver refuses
+    // are refused of every line by the reading before this one, and this one does not read them.
     const std::set<std::string> program{"ENCODE_FILE"}, copy{"ENCODE_PROGRAM_4K_FILE"};
     const std::set<std::string> four{
         "ENCODE_FILE", "ENCODE_PROGRAM_4K_FILE", "ENCODE_PROGRAM_MOBILE_FILE", "ENCODE_STITCHED_FILE"};
@@ -789,12 +810,38 @@ int main(int argc, char** argv) {
     const auto mapped = written_of({"output.rink-map.enable=true"}, four);
     Expect(!mapped, "the archives of a launch with the rink map on them are written: " + Said(mapped));
     const auto unsized = written_of({"output.rink-map.size=huge"}, four);
+    Expect(!unsized, "the map's settings are not read by the archives' reading: " + Said(unsized));
+    // The rink map's settings (`output.rink-map`) in the reading every Program line passes: the launcher
+    // resolves them for every launch, whatever its sinks and with the map off too, and what its resolver
+    // refuses is refused in the launcher's words.
+    const std::string refuses = "a Program launch the AMD launcher refuses: ";
+    const std::string invalid = refuses + "Invalid output.rink-map size, position or pool-frames (2..32)";
+    const std::string on = "output.rink-map.enable=true";
+    for (const auto& [option, what] : std::initializer_list<std::pair<const char*, const char*>>{
+             {"output.rink-map.size=huge", "a size"},
+             {"output.rink-map.position=centre", "a position"},
+             {"output.rink-map.pool-frames=1", "a count of pool frames below two"},
+             {"output.rink-map.pool-frames=33", "a count of pool frames above thirty-two"}}) {
+      const std::string of = std::string(what) + " the map's resolver does not take";
+      Expect(said_of({on, option}) == invalid, of + ": " + Said(said_of({on, option})));
+      const auto off = said_of({"output.rink-map.enable=false", option});
+      Expect(off == invalid, of + ", with the map off: " + Said(off));
+      Expect(said_of({option}) == invalid, of + ", with the map not named: " + Said(said_of({option})));
+    }
+    const auto unconverted = said_of({"output.rink-map.enable=perhaps"});
     Expect(
-        unsized ==
-            std::string(
-                "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
-                "pool-frames (2..32)"),
-        "a rink map that does not resolve is refused in the resolver's words: " + Said(unsized));
+        unconverted && unconverted->rfind(refuses + "Missing or invalid output.rink-map settings: ", 0) == 0,
+        "a switch of the map that does not convert is the resolver's refusal: " + Said(unconverted));
+    for (const char* option :
+         {"output.rink-map.size=icon",
+          "output.rink-map.size=large",
+          "output.rink-map.position=lower-left",
+          "output.rink-map.pool-frames=2",
+          "output.rink-map.pool-frames=32"})
+      Expect(
+          !said_of({on, option}),
+          std::string("settings the map's resolver takes are played: ") + option + ": " + Said(said_of({on, option})));
+    Expect(!said_of({on}), "and the map on with the settings the baseline has: " + Said(said_of({on})));
 
     // The launcher's own bitrate, `runtime.amd.output.bitrate_kbps` (unit 31b): a line that names it is
     // written, and the number the launcher writes an archive at, where the key decides it, is kept for the
@@ -997,17 +1044,14 @@ int main(int argc, char** argv) {
   }
   {
     // A launch that draws or reads the scoreboard, in a game nobody has chosen the corners of: the launcher
-    // plays it, on the graph that has the selector; the one application has none yet.
+    // plays it, on the graph that has the selector, and so does the one application, whose cropper asks at
+    // the first picture (unit 30d). What such a launch would do there is the start-up's own question
+    // (ScoreboardLaunch.h), which amd_scoreboard_launch_test holds.
     YAML::Node unselected = YAML::Clone(saved);
     unselected["rink"]["scoreboard"].remove("perspective_polygon");
     Write(settings, unselected);
     const auto said = compared("a scoreboard without corners");
-    Expect(
-        said ==
-            std::string(
-                "selecting the scoreboard's corners: the launch draws or reads a scoreboard and game has "
-                "no saved corners"),
-        "a launch that needs the scoreboard's selector is named: " + Said(said));
+    Expect(said == plays, "a launch that needs the scoreboard's selector is played: " + Said(said));
     // A scoreboard camera whose switch is no boolean, in a launch that draws the board: the launcher's
     // reading of the scoreboard ends the launch, and this one says so in the launcher's words.
     const auto unread = said_of({"rink.scoreboard.camera.enabled=perhaps"});
@@ -1019,25 +1063,35 @@ int main(int argc, char** argv) {
     Write(settings, saved);
   }
   // The launch's rotation of the stitched output against the game's saved output, for either playback line:
-  // the application's configurator would drop the saved output of another rotation once the game is claimed.
+  // the application's configurator drops the saved output of another rotation once the game is claimed, and
+  // the start-up reads that turn before the claim (unit 30c, TurnedLaunch.h), whichever layer names the
+  // rotation. `record`: by the game's record of the rotation its mask was made for; `name`: by the saved
+  // output's own name; `keeps`: nothing is dropped.
   {
     const auto turned_of = [&](const std::vector<std::string>& options, const fs::path& overlay = {}) {
       const auto launch = amd::ResolveProgramLaunch(Launch("game", options, overlay));
-      return launch.ok() ? amd::LaunchTurnsTheSavedOutput(*launch)
-                         : std::optional<std::string>(launch.status().ToString());
+      if (!launch.ok())
+        return launch.status().ToString();
+      const auto seen = amd::turned::SeeTurn(*launch);
+      if (!seen.ok())
+        return "refused: " + std::string(seen.status().message());
+      const std::string at = " at " + amd::turned::Degrees(seen->angle.configured);
+      switch (seen->turn) {
+        case amd::turned::Turn::kKeeps:
+          return "keeps" + at;
+        case amd::turned::Turn::kDropsByRecord:
+          return "record" + at;
+        case amd::turned::Turn::kDropsByName:
+          return "name" + at + " from " + (seen->saved ? amd::turned::Degrees(*seen->saved) : std::string("none"));
+      }
+      return std::string("unknown");
     };
-    const auto turning = [](const std::string& angle, const std::string& why) {
-      return std::optional<std::string>(
-          "turning the stitched output: the launch's rotation is " + angle +
-          " degrees, and the saved rink mask and scoreboard corners of game would be dropped for it (" + why + ")");
-    };
-    const std::string record = "the game's record of the rotation its mask was made for is not of this rotation";
     const auto output_of = [](double degrees) {
       const auto name =
           hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", degrees, 2048, 1024);
       return name.ok() ? *name : std::string();
     };
-    Expect(!turned_of({}), "a launch that names no rotation, on a game that has none: " + Said(turned_of({})));
+    Expect(turned_of({}) == "keeps at 0", "a launch that names no rotation, on a game that has none: " + turned_of({}));
     // Whichever layer names it: an option, the two options the launcher's parser makes of its own rotation
     // option, an alias, the stitcher's own key, an overlay, the account's settings.
     for (const std::vector<std::string>& options : std::vector<std::vector<std::string>>{
@@ -1046,20 +1100,18 @@ int main(int argc, char** argv) {
              {"stitching.stitch_rotate_degrees=1.5"},
              {"pipeline.hmstitcher.post-stitch-rotate-degrees=1.5"}}) {
       const auto said = turned_of(options);
-      Expect(said == turning("1.5", record), "a rotation by " + options.front() + " is named: " + Said(said));
+      Expect(said == "record at 1.5", "a rotation by " + options.front() + " turns by the record: " + said);
     }
     const fs::path rotating = root / "rotating.yaml";
     Write(rotating, YAML::Load("stitching: {post_stitch_rotate_degrees: 1.5}"));
-    Expect(
-        turned_of({}, rotating) == turning("1.5", record),
-        "a rotation by an overlay is named: " + Said(turned_of({}, rotating)));
+    Expect(turned_of({}, rotating) == "record at 1.5", "a rotation by an overlay turns: " + turned_of({}, rotating));
     YAML::Node rotated_account = YAML::Clone(user);
     rotated_account["stitching"]["post_stitch_rotate_degrees"] = 1.5;
     Write(home / ".hstream" / "hstream.yaml", rotated_account);
+    Expect(turned_of({}) == "record at 1.5", "a rotation by the account's settings turns: " + turned_of({}));
     Expect(
-        turned_of({}) == turning("1.5", record),
-        "a rotation by the account's settings is named: " + Said(turned_of({})));
-    Expect(!turned_of({"stitching.post_stitch_rotate_degrees=0"}), "and an option that takes it back plays");
+        turned_of({"stitching.post_stitch_rotate_degrees=0"}) == "keeps at 0",
+        "and an option that takes it back plays");
     Write(home / ".hstream" / "hstream.yaml", user);
     // The record: a game whose mask was made for a rotation plays a launch of that rotation and no other.
     YAML::Node recorded = YAML::Clone(saved);
@@ -1067,51 +1119,49 @@ int main(int argc, char** argv) {
     recorded["rink"]["stitched_output_generation"] = output_of(1.5);
     Write(settings, recorded);
     Expect(
-        !turned_of({"stitching.post_stitch_rotate_degrees=1.5"}),
+        turned_of({"stitching.post_stitch_rotate_degrees=1.5"}) == "keeps at 1.5",
         "a launch of the rotation the game's record and its saved output are of: " +
-            Said(turned_of({"stitching.post_stitch_rotate_degrees=1.5"})));
-    Expect(turned_of({}) == turning("0", record), "an unrotated launch of that game is named: " + Said(turned_of({})));
-    // No record, and the game's own setting is a rotation: a launch that takes the rotation back is turned.
+            turned_of({"stitching.post_stitch_rotate_degrees=1.5"}));
+    Expect(turned_of({}) == "record at 0", "an unrotated launch of that game turns: " + turned_of({}));
+    // No record, and the game's own setting is a rotation: a launch that takes the rotation back turns.
     YAML::Node own = YAML::Clone(saved);
     own["stitching"]["post_stitch_rotate_degrees"] = 3;
     Write(settings, own);
     Expect(
-        turned_of({"stitching.post_stitch_rotate_degrees=0"}) == turning("0", record),
+        turned_of({"stitching.post_stitch_rotate_degrees=0"}) == "record at 0",
         "a launch without the rotation of a game whose own setting is one: " +
-            Said(turned_of({"stitching.post_stitch_rotate_degrees=0"})));
+            turned_of({"stitching.post_stitch_rotate_degrees=0"}));
     // A record that agrees and a saved output that does not: the output's own name decides.
     YAML::Node named = YAML::Clone(saved);
     named["stitching"]["generated_field_mask_post_stitch_rotate_degrees"] = 0;
     named["rink"]["stitched_output_generation"] = output_of(5.);
     Write(settings, named);
     Expect(
-        turned_of({}) == turning("0", "the saved output is rotated by 5 degrees"),
-        "a saved output of another rotation than its record's: " + Said(turned_of({})));
+        turned_of({}) == "name at 0 from 5", "a saved output of another rotation than its record's: " + turned_of({}));
     named["rink"]["stitched_output_generation"] = output_of(0.);
     Write(settings, named);
-    Expect(!turned_of({}), "a record and a saved output of the launch's rotation: " + Said(turned_of({})));
+    Expect(turned_of({}) == "keeps at 0", "a record and a saved output of the launch's rotation: " + turned_of({}));
     Write(settings, saved);
-    // A key of the stitcher's own that names another angle than the launch's: the launcher ends the launch.
+    // A key of the stitcher's own that names another angle than the launch's: the launcher's resolver ends
+    // the launch, and the reading says its words.
     const auto another = turned_of({"pipeline.hmstitcher.private-properties.post-stitch-rotate-degrees=2"});
     Expect(
-        another && another->rfind("a launch the AMD launcher refuses: ", 0) == 0,
-        "a stitcher's own key of another angle is refused in the launcher's words: " + Said(another));
+        another.rfind("refused: ", 0) == 0 && another.find("asks for another rotation") != std::string::npos,
+        "a stitcher's own key of another angle is refused in the launcher's words: " + another);
   }
-  // A scoreboard in use on Program's line, by the launcher's own resolvers: refused by its form until a unit
-  // plays it. The game's four corners at nought, with no reading layout, are no scoreboard.
+  // A scoreboard in use on Program's line, by the launcher's own resolvers (unit 30d): a reading layout in
+  // use and saved corners at which the board is drawn are played, each and both, on every line; units 25
+  // and 26 refused both but into archives. The board's own camera stays refused, with what the launcher
+  // itself refuses of a scoreboard.
   {
     fs::create_directories(configs / "scoreboard-layouts");
     fs::copy_file(
         fs::path(argv[1]).parent_path() / "scoreboard-layouts" / "vallco.json",
         configs / "scoreboard-layouts" / "vallco.json");
-    const std::string drawn = yet + "a scoreboard drawn at saved corners (rink.scoreboard.perspective_polygon)";
-    const std::string read = yet + "a scoreboard read with a layout (rink.scoreboard.readings.layout)";
     const std::string filmed = yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)";
     const std::string layout = "rink.scoreboard.readings.layout=vallco";
     Expect(!said_of({}), "four corners at nought and no layout: no scoreboard: " + Said(said_of({})));
-    // A reading layout in use is refused whatever the corners: the application makes its timeline's
-    // recorder for it.
-    Expect(said_of({layout}) == read, "a layout in use, at corners that are switched off: " + Said(said_of({layout})));
+    Expect(!said_of({layout}), "a layout in use, at corners that are switched off: " + Said(said_of({layout})));
     // Saved corners, with the output they were chosen on.
     const auto chosen_on =
         hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", 0., 2048, 1024);
@@ -1119,14 +1169,15 @@ int main(int argc, char** argv) {
     board["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[100, 50], [400, 50], [400, 150], [100, 150]]");
     board["rink"]["stitched_output_generation"] = chosen_on.ok() ? *chosen_on : std::string();
     Write(settings, board);
-    Expect(said_of({}) == drawn, "saved corners at which the board is drawn: " + Said(said_of({})));
-    Expect(said_of({layout}) == read, "saved corners read with a layout: " + Said(said_of({layout})));
-    Expect(
-        said_of({"rink.scoreboard.display=none", layout}) == read,
-        "a board that is hidden and read: " + Said(said_of({"rink.scoreboard.display=none", layout})));
-    // A board that is neither drawn nor read is none, whatever its corners.
-    for (const char* hidden : {"rink.scoreboard.display=none", "pipeline.hmplaycropper.show-scoreboard=0"})
+    Expect(!said_of({}), "saved corners at which the board is drawn: " + Said(said_of({})));
+    Expect(!said_of({layout}), "saved corners read with a layout: " + Said(said_of({layout})));
+    for (const char* hidden : {"rink.scoreboard.display=none", "pipeline.hmplaycropper.show-scoreboard=0"}) {
+      Expect(
+          !said_of({hidden, layout}),
+          std::string("a board that is read and not shown, with ") + hidden + ": " + Said(said_of({hidden, layout})));
+      // A board that is neither drawn nor read is none, whatever its corners.
       Expect(!said_of({hidden}), std::string("saved corners with ") + hidden + ": " + Said(said_of({hidden})));
+    }
     // Corners that name no output: the launcher's own refusal, in its words.
     board["rink"].remove("stitched_output_generation");
     Write(settings, board);
@@ -1154,56 +1205,6 @@ int main(int argc, char** argv) {
           std::string(option) + " is the launcher's own refusal: " + Said(said));
     }
   }
-  // A scoreboard in use on a line into archives (unit 26): a reading layout in use and saved corners at which
-  // the board is drawn are played there, each and both, and a run with an archive keeps the readings'
-  // timeline. Into the sink that discards both stay refused (the rows above), and the board's own camera
-  // stays refused on a line into archives too, with what the launcher itself refuses of a scoreboard.
-  {
-    const auto archived_of = [&](const std::vector<std::string>& options) {
-      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
-      return launch.ok() ? amd::ProgramLaunchNotPlayed(*launch, true)
-                         : std::optional<std::string>(launch.status().ToString());
-    };
-    const std::string layout = "rink.scoreboard.readings.layout=vallco";
-    const std::string filmed = yet + "a scoreboard from its own camera (rink.scoreboard.camera.enabled)";
-    Expect(!archived_of({}), "no scoreboard, into archives: " + Said(archived_of({})));
-    Expect(!archived_of({layout}), "a layout in use, into archives: " + Said(archived_of({layout})));
-    Expect(said_of({layout}).has_value(), "and into the sink that discards it is refused");
-    const auto chosen_on =
-        hm::stitching::stitched_output_generation_id("hstream-stitch-generation-v2\ntoken=4f\n", 0., 2048, 1024);
-    YAML::Node board = YAML::Clone(saved);
-    board["rink"]["scoreboard"]["perspective_polygon"] = YAML::Load("[[100, 50], [400, 50], [400, 150], [100, 150]]");
-    board["rink"]["stitched_output_generation"] = chosen_on.ok() ? *chosen_on : std::string();
-    Write(settings, board);
-    Expect(!archived_of({}), "saved corners at which the board is drawn, into archives: " + Said(archived_of({})));
-    Expect(said_of({}).has_value(), "and into the sink that discards they are refused");
-    Expect(!archived_of({layout}), "saved corners read with a layout, into archives: " + Said(archived_of({layout})));
-    Expect(
-        !archived_of({layout, "pipeline.hmplaycropper.show-scoreboard=0"}),
-        "a board that is read and not shown, into archives");
-    for (const std::vector<std::string>& options : std::vector<std::vector<std::string>>{
-             {"rink.scoreboard.camera.enabled=true"}, {"rink.scoreboard.camera.enabled=true", layout}}) {
-      const auto said = archived_of(options);
-      Expect(said == filmed, "the scoreboard's own camera, into archives, with " + options.back() + ": " + Said(said));
-    }
-    // What the launcher itself refuses of a scoreboard is refused into archives as into the other sink.
-    for (const char* option :
-         {"rink.scoreboard.readings.per_second=0", "rink.scoreboard.readings.layout=no-such-layout"}) {
-      const auto said = archived_of({option});
-      Expect(
-          said && said->rfind("a Program launch the AMD launcher refuses: ", 0) == 0,
-          std::string(option) + ", into archives, is the launcher's own refusal: " + Said(said));
-    }
-    board["rink"].remove("stitched_output_generation");
-    Write(settings, board);
-    Expect(
-        archived_of({}) ==
-            std::string(
-                "a Program launch the AMD launcher refuses: Scoreboard requires a saved output-generation "
-                "identity"),
-        "saved corners without the output they were chosen on, into archives: " + Said(archived_of({})));
-    Write(settings, saved);
-  }
   // Program's size: the launcher's, by its own resolver and the launch's layers, against the size the one
   // application's step gives from the resolved document, which has no layers (ProgramSize.h). Where they
   // are one size the line plays; where they are two, or the launcher ends the launch, it is refused by name.
@@ -1217,6 +1218,26 @@ int main(int argc, char** argv) {
       return (theirs.ok() ? std::to_string(theirs->width) + "x" + std::to_string(theirs->height) : "refused") + " | " +
           (mine.ok() ? std::to_string(mine->width) + "x" + std::to_string(mine->height) : "refused");
     };
+    // What the step itself writes for a launch (FitProgramSize, unit 25d): the box of the launch's resolved
+    // document in place of the configurator's size, whatever the canvas. Asked with the configurator's own
+    // size for a canvas whose Program is over the shipped box and is not 16 by 9 to the pixel (4200 high:
+    // 7466 by 4200) and for one under it (2000 high: 3554 by 2000), as `one and other`.
+    const auto stepped = [&](const std::vector<std::string>& options) -> std::string {
+      const auto launch = amd::ResolveProgramLaunch(Launch("game", options));
+      if (!launch.ok())
+        return launch.status().ToString();
+      std::string said;
+      for (const char* written :
+           {"output-width: \"7466\", output-height: \"4200\"", "output-width: \"3554\", output-height: \"2000\""}) {
+        YAML::Node pipeline = YAML::Load(std::string("hmplaycropper: {enable: 1, ") + written + "}");
+        const absl::Status status = amd::FitProgramSize(launch->configuration.values, pipeline);
+        const YAML::Node cropper = pipeline["hmplaycropper"];
+        said += std::string(said.empty() ? "" : " and ") +
+            (status.ok() ? cropper["output-width"].Scalar() + "x" + cropper["output-height"].Scalar()
+                         : std::string(status.message()));
+      }
+      return said;
+    };
     const auto configured = amd::ResolveProgramLaunch(Launch("game"));
     const YAML::Node output =
         configured.ok() ? configured->configuration.values["runtime"]["amd"]["output"] : YAML::Node();
@@ -1224,6 +1245,9 @@ int main(int argc, char** argv) {
     Expect(width > 0 && height > 0 && width * 9 == height * 16, "the baseline's Program size is 16 by 9");
     const std::string shipped = std::to_string(width) + "x" + std::to_string(height);
     Expect(sizes({}) == shipped + " | " + shipped, "a launch that names no size: " + sizes({}));
+    Expect(
+        stepped({}) == shipped + " and " + shipped,
+        "and the step writes that size on a canvas over the box and on one under it: " + stepped({}));
     struct Sized {
       std::vector<std::string> options;
       const char* size;
@@ -1241,6 +1265,11 @@ int main(int argc, char** argv) {
           sizes(sized.options) == both,
           sized.options.front() + ": the launcher's size and the step's: " + sizes(sized.options));
       Expect(!said_of(sized.options), sized.options.front() + ": the line plays: " + Said(said_of(sized.options)));
+      // A line that plays is sized by the step as the launcher sizes it, whatever the box's shape and
+      // whichever of the box and the canvas's Program is the larger.
+      Expect(
+          stepped(sized.options) == std::string(sized.size) + " and " + sized.size,
+          sized.options.front() + ": the step writes the launcher's size: " + stepped(sized.options));
     }
     // The layers say otherwise: the game's own two numbers under an option that names the configured size.
     // The launcher takes the option's; the document shows two numbers of `video_out`.
@@ -1342,53 +1371,73 @@ int main(int argc, char** argv) {
     write_canvas(false);
     Expect(!canvas_of(), "and with the record back");
   }
-  // A rotation the game's saved settings hold as authorized and unfinished, for either playback line: the
-  // application's configurator settles it when it loads the game, which publishes into it.
+  // A rotation the game's saved settings hold as authorized while the game played, for either playback line:
+  // the application's configurator settles one nobody holds when it loads the game, and the start-up reads
+  // it as that settling does (unit 30c, TurnedLaunch.h). `left`: nobody holds it; `live`: its process runs;
+  // `none`: the settings hold no authorization.
   {
     const auto authorized_of = [&](const YAML::Node& rink) {
       YAML::Node held = YAML::Clone(saved);
       held["rink"] = rink;
       Write(settings, held);
       const auto launch = amd::ResolveProgramLaunch(Launch("game"));
-      const auto said = launch.ok() ? amd::SavedRotationLeftAuthorized(*launch)
-                                    : std::optional<std::string>(launch.status().ToString());
+      std::string said;
+      if (!launch.ok()) {
+        said = launch.status().ToString();
+      } else if (const auto seen = amd::turned::SeeAuthorization(*launch); !seen.ok()) {
+        said = "refused: " + std::string(seen.status().message());
+      } else {
+        said = seen->state == amd::turned::Authorization::kNone
+            ? "none"
+            : std::string(seen->state == amd::turned::Authorization::kLive ? "live" : "left") + " by " + seen->key;
+      }
       Write(settings, saved);
       return said;
     };
-    const auto finishing = [](const std::string& what) {
-      return std::optional<std::string>(
-          "finishing a rotation of the stitched output: the saved settings of game hold " + what +
-          ", a rotation that was authorized while the game played and neither published nor taken back");
-    };
-    const auto resolved = amd::ResolveProgramLaunch(Launch("game"));
-    Expect(resolved.ok() && !amd::SavedRotationLeftAuthorized(*resolved), "a game whose `rink` holds no authorization");
     YAML::Node rink = YAML::Clone(saved["rink"]);
+    Expect(authorized_of(rink) == "none", "a game whose `rink` holds no authorization: " + authorized_of(rink));
     rink["stitched_output_pending_generation"] = "an-output";
     Expect(
-        authorized_of(rink) == finishing("rink.stitched_output_pending_generation"),
-        "a pending output's generation is named: " + Said(authorized_of(rink)));
-    rink.remove("stitched_output_pending_generation");
+        authorized_of(rink) == "left by rink.stitched_output_pending_generation",
+        "a pending output's generation alone is nobody's: " + authorized_of(rink));
     rink["stitched_output_pending_authorization_id"] = "an-authorization";
     Expect(
-        authorized_of(rink) == finishing("rink.stitched_output_pending_authorization_id"),
-        "a pending authorization is named: " + Said(authorized_of(rink)));
-    // Whatever the key holds: the configurator asks whether it is there.
+        authorized_of(rink) == "left by rink.stitched_output_pending_generation",
+        "an authorization that names no process is nobody's: " + authorized_of(rink));
+    // The corners it set aside are no part of that reading: the configurator gives them back when it settles
+    // the authorization, and the start-up reads the settings as they stand.
+    rink["stitched_output_pending_completed_scoreboard_polygon"] = YAML::Load("[[1, 2], [3, 4], [5, 6], [7, 8]]");
+    Expect(
+        authorized_of(rink) == "left by rink.stitched_output_pending_generation",
+        "the corners it set aside change nothing of the reading: " + authorized_of(rink));
+    rink.remove("stitched_output_pending_completed_scoreboard_polygon");
+    // What the settling ends a launch for, in its words: an authorization without its output, and a key
+    // that holds nothing.
+    rink.remove("stitched_output_pending_generation");
+    Expect(
+        authorized_of(rink) == "refused: Pending stitched-output generation must be a nonempty scalar",
+        "an authorization without its output's generation: " + authorized_of(rink));
+    rink["stitched_output_pending_generation"] = "an-output";
     rink["stitched_output_pending_authorization_id"] = YAML::Node(YAML::NodeType::Null);
     Expect(
-        authorized_of(rink) == finishing("rink.stitched_output_pending_authorization_id"),
-        "a key that holds nothing is one that is there: " + Said(authorized_of(rink)));
+        authorized_of(rink) == "refused: Pending stitched-output authorization ID must be a nonempty scalar",
+        "an authorization that holds nothing: " + authorized_of(rink));
     rink.remove("stitched_output_pending_authorization_id");
+    rink.remove("stitched_output_pending_generation");
     // Another key of the same family is no authorization: the record a published rotation leaves.
     rink["stitched_output_pending_scoreboard_polygon_invalidated"] = true;
-    Expect(!authorized_of(rink), "the record of corners a published rotation retired is no authorization");
     Expect(
-        authorized_of(YAML::Load("[a, list]")) == finishing("a `rink` that is no map"),
-        "a `rink` that is no map: " + Said(authorized_of(YAML::Load("[a, list]"))));
+        authorized_of(rink) == "none",
+        "the record of corners a published rotation retired is no authorization: " + authorized_of(rink));
+    Expect(
+        authorized_of(YAML::Load("[a, list]")) == "refused: Rink config must be a map",
+        "a `rink` that is no map: " + authorized_of(YAML::Load("[a, list]")));
     YAML::Node without = YAML::Clone(saved);
     without.remove("rink");
     Write(settings, without);
     const auto none = amd::ResolveProgramLaunch(Launch("game"));
-    Expect(none.ok() && !amd::SavedRotationLeftAuthorized(*none), "a game that has no `rink` holds none");
+    const auto seen = none.ok() ? amd::turned::SeeAuthorization(*none) : none.status();
+    Expect(seen.ok() && seen->state == amd::turned::Authorization::kNone, "a game that has no `rink` holds none");
     Write(settings, saved);
   }
   // What the options and the overlay name, for either playback line: no setting the stitching's calibration
@@ -1439,8 +1488,8 @@ int main(int argc, char** argv) {
           // into the game's settings.
           "stitching.rink_mask_frame_time=00:01:00",
           "stitching.rink_mask_frame_time=-1",
-          // The stitcher's bit depth.
-          "pipeline.hmstitcher.properties.high-bit-depth=0",
+          // The stitcher's bit depth by the controls' older key; the stitcher's own key is a line of the
+          // table (unit 30h).
           "hstream_ui.camera_controls.Use_10_Bit_Grading=0",
           // The calibration's state, and what else the solve is made from.
           "hstream_ui.stitching_calibration.status=pending",
@@ -1523,7 +1572,11 @@ int main(int argc, char** argv) {
         {"pipeline.hmstitcher.gpu-id", "1"},
         {"pipeline.hmstitcher.num-output-buffers", "2"},
         {"hstream_ui.job.capture_telemetry", "false"},
-        {"pipeline.hmstitcher.private-properties.emit-frame-pair-meta", "1"}};
+        {"pipeline.hmstitcher.private-properties.emit-frame-pair-meta", "1"},
+        // Unit 30h: the two settings the desktop's main window names on every line. This rule opens each for
+        // whatever it holds; what its value may be is the start-up's own question (WindowLine.h).
+        {"stitching.sync_method", "imu"},
+        {"pipeline.hmstitcher.properties.high-bit-depth", "0"}};
     std::set<std::string> opened;
     for (const amd::OpenSetting& open : amd::kOpenPlaybackSettings) {
       const std::string key = open.key;
@@ -1762,7 +1815,19 @@ int main(int argc, char** argv) {
         Quoted(Between(counted, "for (const char* path :", "if (explicit_value_rank(path) < 3)")),
         "the frame count's spellings",
         4);
-    refused_keys(Matches(configurator_source, "add_mode_candidate\\(\"([^\"]+)\","), "the bit depth's keys", 2);
+    {
+      // The bit depth's two keys, read where the configurator names them. The controls' older key is refused.
+      // The stitcher's own is a line of the table since unit 30h, which the desktop's main window names on
+      // every line: what it may hold is the start-up's own question (WindowLine.h).
+      const std::vector<std::string> depth = Matches(configurator_source, "add_mode_candidate\\(\"([^\"]+)\",");
+      Expect(
+          depth.size() == 2 && depth[0] == "pipeline.hmstitcher.properties.high-bit-depth",
+          "the bit depth's two keys are found in the source, the stitcher's own first");
+      if (depth.size() == 2) {
+        Expect(amd::PlaybackMayName(depth[0]), "the bit depth's key of the stitcher is a line of the table");
+        refused_keys({depth[1]}, "the bit depth's key of the controls", 1);
+      }
+    }
     const std::string widths =
         Between(configurator_source, "absl::Status Configurator::map_stitch_max_output_width()", "\n}\n");
     std::vector<std::string> width_keys = Matches(widths, "get_node\\(config_, \"([^\"]+)\"\\)");

@@ -102,18 +102,18 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/apps/apps-common/deepstream_tracker_bin.cpp` | Apache-2.0 | 127 | `apps/common/src/deepstream_tracker_bin.c` | 42% | 79% | 45% | Apache-2.0 |
 | `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | Apache-2.0 | 376 | `apps/common/src/deepstream-yaml/deepstream_source_yaml.cpp` | 40% | 87% | 43% | Apache-2.0 |
 | `src/libs/common/ApplicationPayload.cpp` | none recognised | 64 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 36% | 3% | 36% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_sinks.h` | Apache-2.0 | 311 | `apps/common/includes/deepstream_sinks.h` | 35% | 68% | 37% | Apache-2.0 |
 | `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | none recognised | 65 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_interface.hpp` | 35% | 56% | 39% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_sinks.h` | Apache-2.0 | 313 | `apps/common/includes/deepstream_sinks.h` | 34% | 66% | 36% | Apache-2.0 |
 | `src/libs/nvdstracker_bytetrack/Tracker.cpp` | none recognised | 82 | `libs/nvmultiobjecttracker/src/modules/NvMultiObjectTracker/nvtracker2.cpp` | 33% | 19% | 37% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_config_yaml.h` | Apache-2.0 | 97 | `apps/common/includes/deepstream_config_yaml.h` | 30% | 33% | 33% | Apache-2.0 |
 | `src/gst-plugins/gst-fieldmask/gstdsfieldmask.cpp` | LicenseRef-NvidiaProprietary | 499 | `gst-plugins/gst-dsexample/gstdsexample.cpp` | 30% | 13% | 34% | Apache-2.0 |
 | `src/apps/hstream-cli/deepstream_app_config_parser_yaml.cpp` | Apache-2.0 | 1,018 | `apps/sample_apps/deepstream-app/deepstream_app_config_parser_yaml.cpp` | 29% | 68% | 32% | Apache-2.0 |
 | `src/gst-plugins/gst-fieldmask/gstdsfieldmask.h` | none recognised | 81 | `gst-plugins/gst-dsexample-cuda/gstdsexample_cuda.h` | 28% | 25% | 35% | Apache-2.0 |
 | `src/gst-plugins/gst-playtracker/gstplaytracker.h` | none recognised | 130 | `gst-plugins/gst-dsexample/gstdsexample_optimized.h` | 28% | 21% | 35% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_sink_bin.cpp` | LicenseRef-NvidiaProprietary | 2,383 | `apps/common/src/deepstream_sink_bin.c` | 28% | 80% | 31% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_sink_bin.cpp` | LicenseRef-NvidiaProprietary | 2,386 | `apps/common/src/deepstream_sink_bin.c` | 28% | 80% | 31% | Apache-2.0 |
 | `src/gst-plugins/gst-videoprep/algorithm-base/CustomAlgorithmBase.h` | none recognised | 177 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 27% | 4% | 32% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_sources.h` | Apache-2.0 | 484 | `apps/common/includes/deepstream_sources.h` | 26% | 56% | 27% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_source_bin.cpp` | LicenseRef-NvidiaProprietary | 5,626 | `apps/common/src/deepstream_source_bin.c` | 23% | 90% | 25% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_sources.h` | Apache-2.0 | 486 | `apps/common/includes/deepstream_sources.h` | 26% | 56% | 27% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_source_bin.cpp` | LicenseRef-NvidiaProprietary | 5,630 | `apps/common/src/deepstream_source_bin.c` | 23% | 89% | 25% | Apache-2.0 |
 | `src/apps/hstream-cli/deepstream_app.h` | Apache-2.0 | 471 | `apps/sample_apps/deepstream-app/deepstream_app.h` | 18% | 42% | 19% | Apache-2.0 |
 | `src/gst-plugins/gst-playtracker/gstplaytracker.cpp` | none recognised | 438 | `gst-plugins/gst-dsexample/gstdsexample_optimized.cpp` | 18% | 6% | 28% | Apache-2.0 |
 | `src/gst-plugins/gst-videoprep/gstvideoprep.cpp` | none recognised | 2,250 | `gst-plugins/gst-nvdewarper/gstnvdewarper.cpp` | 17% | 28% | 19% | Apache-2.0 |
@@ -123,7 +123,7 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/libs/nvdsinfer_custom_impl_Yolo/nvdsparsebbox_Yolo.cpp` | MIT notice | 234 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 11% | 2% | 13% | Apache-2.0 |
 | `src/libs/nvdsinfer_custom_impl_Yolo/yoloPlugins.h` | MIT notice | 199 | `libs/ds3d/inference_custom_lib/ds3d_v2x_infer_custom_preprocess/pillars-scatter.h` | 11% | 17% | 20% | Apache-2.0 |
 | `src/apps/simple-pipeline/simple-rtsp.cpp` | none recognised | 538 | `apps/sample_apps/deepstream-testsr/deepstream_test_sr_app.c` | 10% | 9% | 21% | Apache-2.0 |
-| `src/apps/apps-common/deepstream_dsfieldmask.cpp` | Apache-2.0 | 804 | `apps/common/src/deepstream_dewarper_bin.c` | 9% | 59% | 16% | Apache-2.0 |
+| `src/apps/apps-common/deepstream_dsfieldmask.cpp` | Apache-2.0 | 818 | `apps/common/src/deepstream_dewarper_bin.c` | 9% | 59% | 16% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_hmstitcher_preview.cpp` | Apache-2.0 | 131 | `apps/common/src/deepstream_source_bin.c` | 9% | 1% | 18% | Apache-2.0 |
 | `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward.cu` | none recognised | 83 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 7% | 1% | 10% | Apache-2.0 |
 | `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_nc.cu` | none recognised | 83 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 7% | 1% | 9% | Apache-2.0 |
@@ -131,7 +131,7 @@ it. The run was refused unless it saw overlap for `gstdsfieldmask.cpp`, `customl
 | `src/apps/simple-pipeline/simple-rtmp.cpp` | none recognised | 610 | `apps/sample_apps/deepstream-test1/deepstream_test1_app.c` | 7% | 10% | 13% | Apache-2.0 |
 | `src/libs/nvdsinfer_custom_impl_Yolo/utils.cpp` | MIT notice | 138 | `apps/sample_apps/deepstream-3d-action-recognition/custom_sequence_preprocess/sequence_image_process.cpp` | 6% | 1% | 22% | Apache-2.0 |
 | `src/apps/dual-record/gopro_remote_bridge.cpp` | none recognised | 262 | `gst-plugins/gst-nvdsvideotemplate/ds-sparse4d/utils/tensor.h` | 6% | 1% | 12% | Apache-2.0 |
-| `src/apps/hstream-cli/DeepStreamApplicationPreview.cpp` | Apache-2.0 | 1,136 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 6% | 9% | 8% | Apache-2.0 |
+| `src/apps/hstream-cli/DeepStreamApplicationPreview.cpp` | Apache-2.0 | 1,142 | `apps/sample_apps/deepstream-app/deepstream_app_main.c` | 6% | 9% | 8% | Apache-2.0 |
 | `src/apps/dual-record/dual_record.cpp` | none recognised | 381 | `apps/sample_apps/deepstream-appsrc-cuda-test/deepstream_appsrc_cuda_test_app.c` | 5% | 3% | 9% | Apache-2.0 |
 | `src/libs/nvdsinfer_custom_impl_Yolo/yoloForward_v2.cu` | none recognised | 105 | `gst-plugins/gst-nvdspostprocess/postprocesslib_impl/post_processor_custom_impl.cpp` | 5% | 1% | 7% | Apache-2.0 |
 | `src/apps/apps-common/deepstream_hmaudio_bin.cpp` | Apache-2.0 | 964 | `apps/common/src/deepstream_dsanalytics.c` | 1% | 20% | 6% | Apache-2.0 |
@@ -437,10 +437,6 @@ releases, and each release is searched whole.
 | `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | 8.0.0 | `apps/apps-common/src/deepstream-yaml/deepstream_source_yaml.cpp` | 41% | LicenseRef-NvidiaProprietary | none | | |
 | `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | 9.1.1 | `apps/common/src/deepstream-yaml/deepstream_source_yaml.cpp` | 40% | Apache-2.0 | the same | | |
 | `src/apps/apps-common/deepstream-yaml/deepstream_source_yaml.cpp` | 9.2.0 | `apps/common/src/deepstream-yaml/deepstream_source_yaml.cpp` | 40% | Apache-2.0 | the same | | |
-| `src/apps/apps-common/deepstream_sinks.h` | 7.1.0 | `apps/apps-common/includes/deepstream_sinks.h` | 36% | LicenseRef-NvidiaProprietary | none | | |
-| `src/apps/apps-common/deepstream_sinks.h` | 8.0.0 | `apps/apps-common/includes/deepstream_sinks.h` | 35% | LicenseRef-NvidiaProprietary | none | | |
-| `src/apps/apps-common/deepstream_sinks.h` | 9.1.1 | `apps/common/includes/deepstream_sinks.h` | 35% | Apache-2.0 | the same | | |
-| `src/apps/apps-common/deepstream_sinks.h` | 9.2.0 | `apps/common/includes/deepstream_sinks.h` | 35% | Apache-2.0 | the same | | |
 | `src/libs/common/ApplicationPayload.cpp` | 7.1.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 36% | MIT | the same | | |
 | `src/libs/common/ApplicationPayload.cpp` | 8.0.0 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 36% | MIT | the same | | |
 | `src/libs/common/ApplicationPayload.cpp` | 9.1.1 | `gst-plugins/gst-nvdsvideotemplate/customlib_impl/customlib_impl.cpp` | 36% | Apache-2.0 | the same | | |
@@ -449,6 +445,10 @@ releases, and each release is searched whole.
 | `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | 8.0.0 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_interface.hpp` | 34% | MIT | the same | | |
 | `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | 9.1.1 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_interface.hpp` | 35% | Apache-2.0 | the same | | |
 | `src/gst-plugins/gst-videoprep/algorithm-base/hmcustomlib_interface.hpp` | 9.2.0 | `gst-plugins/gst-nvdsvideotemplate/includes/nvdscustomlib_interface.hpp` | 35% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_sinks.h` | 7.1.0 | `apps/apps-common/includes/deepstream_sinks.h` | 34% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_sinks.h` | 8.0.0 | `apps/apps-common/includes/deepstream_sinks.h` | 34% | LicenseRef-NvidiaProprietary | none | | |
+| `src/apps/apps-common/deepstream_sinks.h` | 9.1.1 | `apps/common/includes/deepstream_sinks.h` | 34% | Apache-2.0 | the same | | |
+| `src/apps/apps-common/deepstream_sinks.h` | 9.2.0 | `apps/common/includes/deepstream_sinks.h` | 34% | Apache-2.0 | the same | | |
 | `src/libs/nvdstracker_bytetrack/Tracker.cpp` | 7.1.0 | not listed | | | | | |
 | `src/libs/nvdstracker_bytetrack/Tracker.cpp` | 8.0.0 | not listed | | | | | |
 | `src/libs/nvdstracker_bytetrack/Tracker.cpp` | 9.1.1 | not listed | | | | | |

@@ -598,8 +598,8 @@ TABLE = pathlib.Path(__file__).with_name("configurator_backend_differences.yaml"
 TRACKER = ("  tracker:\n    ll-lib-file: /opt/nvidia/deepstream/deepstream/lib/libnvds_nvmultiobjecttracker.so\n"
            "    ll-config-file: /opt/nvidia/deepstream/deepstream/samples/configs/deepstream-app/config_tracker.yml\n")
 RUNTIME_FILE = "WORK/engines/094091b5e6568e39-fda3eb1996a63077-NVIDIA_GeForce_RTX_4090/config_infer_yolov8m_hockey_roles"
-# The cropper's section of a launch that plays Program: the configurator's size on NVIDIA, and on AMD that size
-# fitted inside AMD's Program box.
+# The cropper's section of a launch that plays Program: the configurator's size on NVIDIA, and on AMD the size
+# of AMD's Program box, which AMD's preparation writes in its place.
 CROPPER = "  hmplaycropper:\n    enable: 1\n    output-width: {}\n    output-height: {}\n"
 
 
@@ -686,7 +686,7 @@ class ReferenceTableTest(Reports):
              "(hm::application::PrepareModels)",
              "FAILED (no rule names it): status: nvidia OK | amd UNIMPLEMENTED: The AMD application does not yet "
              "support preparing the models of tracker.reid-enable (hm::application::PrepareModels)"),
-            # Program's size on AMD, fitted inside another box than the one the table names.
+            # Program's size on AMD, of another box than the one the table names.
             ("low-accepted", "document", "    output-width: 3840\n", "    output-width: 2560\n",
              "FAILED (no rule names it): document pipeline.hmplaycropper.output-width: nvidia 5792 | amd 2560"),
             # One record more.
