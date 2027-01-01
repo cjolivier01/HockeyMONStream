@@ -49,13 +49,12 @@ WORDS = [
          "unit 31a, where it is the configuration directory's own file"),
     Word("--enable-sinks=%1", 2, "always", PLAYED, "units 24, 26, 28, 29b, 31e"),
     Word("--show", 2, "Render on, or a window the desktop embeds", PLAYED,
-         "unit 30e, with the render sink among the line's sinks; the cases' lines leave it out"),
+         "unit 30e, with the render sink among the line's sinks"),
     Word("--show-scaled=%1", 1, "Stitching Calibration mode with Render on and no embedded window", PLAYED,
-         "unit 31h: the panorama's own window, of the size the configurator writes for the ratio; the cases' "
-         "lines leave it out"),
+         "unit 31h: the panorama's own window, of the size the configurator writes for the ratio"),
     Word("--options=%1", 1, "Stitching Calibration mode or a pending calibration: the constant group", PLAYED,
          "the mux's five: named, outside the calibration's settings; pipeline.hmstitcher.show: open at the "
-         "desktop's value by kOpenCalibrationSettings (unit 30e), and left out of the cases' lines"),
+         "desktop's value by kOpenCalibrationSettings (unit 30e)"),
     Word("--options=pipeline.hmstitcher.calibration-frame-count=%1", 1, "the same", OPEN,
          "kOpenCalibrationSettings (unit 30a)", "pipeline.hmstitcher.calibration-frame-count"),
     Word("--start-time=%1", 1, "always", PLAYED, "unit 24"),
@@ -64,13 +63,13 @@ WORDS = [
          "kOpenPlaybackSettings (unit 30h), where it is the method the launch resolves without it",
          "stitching.sync_method"),
     Word("--stitch-frame-time=%1", 1, "a reference that is not the default", PLAYED,
-         "unit 30a, where it is the saved calibration's; under the stitched monitor since unit 30b, where the "
-         "cases' stitched line leaves it out"),
+         "unit 30a, where it is the saved calibration's; under the stitched monitor since unit 30b"),
     Word("--ui-preview-windows=%1", 1, "a window the desktop embeds", PLAYED, "units 28, 29b"),
     Word("--ui-preview-active=%1", 1, "the same", PLAYED, "units 28, 29b"),
     Word("--options=pipeline.hmstitcher.properties.high-bit-depth=%1", 1, "always", OPEN,
-         "kOpenPlaybackSettings (unit 30h), where its mode is the one the launch resolves without it, or it "
-         "gives ten bits and no kept frame is of eight", "pipeline.hmstitcher.properties.high-bit-depth"),
+         "kOpenPlaybackSettings (unit 30h), where its mode is the one the launch resolves without it, or no "
+         "kept frame is of another precision than it gives, eight bits as ten (unit 30k)",
+         "pipeline.hmstitcher.properties.high-bit-depth"),
     Word("--options=stitching.post_stitch_rotate_degrees=%1", 1, "the Rotation control was moved", OPEN,
          "kOpenPlaybackSettings (unit 25); another angle than the saved output's: unit 30c",
          "stitching.post_stitch_rotate_degrees"),
@@ -381,12 +380,13 @@ Variable = namedtuple("Variable", "name inserted removed when plays by")
 # HStreamWindow::startPipeline, from the process's environment to the launch.
 VARIABLES = [
     Variable("hm::stitching::failure::kBindingEnvironment", 1, 1, "always: the failure analysis' binding", PLAYED,
-             "the shared configurator's context record"),
+             "the shared configurator's context record; no case sets it"),
     Variable("HM_GAME_DIR", 1, 0, "always", PLAYED, "unit 24"),
     Variable("HM_CONFIG_ROOT", 1, 0, "where the window has a configuration root", PLAYED,
              "unit 24, where it gives the program's own structural file"),
     Variable("HM_OUTPUT_WORK_DIR", 2, 0, "an archive or the DriveGPT database is asked for", PLAYED,
-             "a managed run: units 26, 31a, 31e"),
+             "a managed run: units 26, 31a, 31e; a case's supervisor, the finalizer, does not give it, and no "
+             "case sets it"),
     Variable("HSTREAM_ARCHIVE_RUN_ID", 1, 1, "the same", PLAYED, "a managed run: units 26, 31a, 31e"),
     Variable("HSTREAM_JOB_MANIFEST", 1, 1, "the same", PLAYED,
              "a managed run: units 26, 31a, 31e; on the stitched line refused by both programs"),
@@ -419,8 +419,7 @@ VARIABLES = [
              "unit 24; no case is a desktop, and none sets it"),
     Variable("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", 1, 1, "every launch of the native runner", PLAYED,
              "unit 30d, where its value is an absolute path of a directory, as the window's is: a pause of the "
-             "process then pauses the pipeline and keeps the picture for the layout's editor; the cases' lines "
-             "leave it out"),
+             "process then pauses the pipeline and keeps the picture for the layout's editor"),
 ]
 # What two more functions of the window do to that environment for the native runner, and what the desktop's
 # own main gives every process it starts.
@@ -473,15 +472,27 @@ RUNTIME_SETS = ['env.insert("HSTREAM_RUNTIME_CACHE_DIR", cache_root);']
 RUNTIME_PREPENDS = ["GST_PLUGIN_PATH", "LD_LIBRARY_PATH", "LD_LIBRARY_PATH"]
 RUNTIME_CACHE = "HSTREAM_RUNTIME_CACHE_DIR"
 
-# What the cases' lines leave out of a line the window writes, and the unit each is. `--show` and the group's
-# key are open since unit 30e, and the layout's variable is kept on a line that plays since unit 30d. The
-# cases were played without the three, and stay so until the window's whole line is played, which is a change
-# of its own. Each is a word, a key of the constant group, or a variable.
-HELD_BACK = {
-    "--show": "unit 30e",
-    GROUPS_CALIBRATION_KEY: "unit 30e",
-    "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": "unit 30d",
+# The variable the window names its own directory for the scoreboard layout's picture by.
+LAYOUT_FRAMES = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"
+
+# A typed word of the line that both option tables turn into a setting, with the statement of each parser that
+# does: the label's, which the window writes on every line, also with no text. A line names that setting as it
+# names an option's, and it is no setting of the calibration's: a line that plays is asked nothing of it.
+# (The rotation's word is the other such word; the window writes the rotation as an option.)
+TYPED_KEYS = {"--output-label=": "output.label"}
+TYPED_STATEMENTS = {
+    "AmdPipelineOptions.cpp":
+        'result.options.emplace_back("output.label=" + hm::output_label::Normalize(raw.output_label));',
+    "PipelineApp.cpp":
+        'pipeline_options_.push_back({{"output.label", hm::output_label::Normalize(output_label)}});',
 }
+# The start-up's own lists of the words a line may hold (amd_sides/Startup.cpp, IsAPlaybackLine, with the
+# recording's two of amd_sides/RecordingLaunch.h): the options that take a value, the flags that stand bare,
+# and the two letters the window writes, each with the option it is. A typed word the list calls played or
+# open on a line that plays is a word of these, and one it calls refused is a word of none.
+STARTUP_VALUES = ["kPlaybackValues", "kPreviewValues", "kCalibrationValues", "kRecordingValues", "kScaledWindow"]
+STARTUP_FLAGS = ["kPlaybackStage", "kPreviewPace", "kPreviewShow", "kCalibrationFlags", "kRecordingFlags"]
+STARTUP_LETTERS = {"-g": "game-id", "-c": "cfg-file"}
 
 
 class Play:
@@ -575,10 +586,10 @@ def sinks(play):
     return named
 
 
-def words(play, baseline, held_back=HELD_BACK):
+def words(play, baseline):
     """The words of the window's line for `play`, in the window's order, with every control at the value the
     `baseline` document gives it: the window loads its controls from the launch's settings, so an untouched
-    control names what the launch resolves without it. What `held_back` names is left out."""
+    control names what the launch resolves without it."""
     args = ["--output-label=" + play.label, "-g", play.game, "--enable-sources=URI-MULTIPLE"]
     if play.render and play.realtime:
         args.append("--render-realtime")
@@ -590,8 +601,7 @@ def words(play, baseline, held_back=HELD_BACK):
     if play.calibration_mode and play.render and not play.embedded:
         args.append("--show-scaled=" + CONSTANTS["kExternalStitchedPreviewRenderScale"])
     if play.calibration_mode:
-        group = [item for item in CONSTANT_GROUP.split(",") if item not in held_back]
-        args.append("--options=" + ",".join(group))
+        args.append("--options=" + CONSTANT_GROUP)
         args.append("--options=pipeline.hmstitcher.calibration-frame-count=%d" % play.frame_count)
     args.append("--start-time=" + play.start)
     args.append("--options=playback.realtime=" + text(play.render and play.realtime))
@@ -648,7 +658,7 @@ def words(play, baseline, held_back=HELD_BACK):
         if keeps != saved:
             args.append("--options=rink.scoreboard.readings.record=" + text(keeps))
     args.append("--options=pipeline.hmaudio.enable=1")
-    return [word for word in args if word not in held_back]
+    return args
 
 
 def started_words(play, run_directory):
@@ -660,12 +670,16 @@ def started_words(play, run_directory):
     return []
 
 
-def environment(play, games, configuration, parent, run=1, held_back=HELD_BACK, runtime_cache=None):
+def environment(play, games, configuration, parent, run=1, runtime_cache=None, layout_frames=None):
     """What the window gives the launch's process beside what it inherits, for `play`: the games' root, the
-    window's configuration root, the launching process's number, the window's count of its runs and, for a
-    launch that is no managed run, a runtime cache (`runtime_cache`, a directory). A managed run's four
-    variables, its runtime cache among them, are its supervisor's to give, and the desktop's claim of the game
-    is no case's."""
+    window's configuration root, the launching process's number, the window's count of its runs, the directory
+    of the window's own that a paused run keeps the scoreboard layout's picture in (`layout_frames`) and, for a
+    launch that is no managed run, a runtime cache (`runtime_cache`, a directory). Of a managed run's four
+    variables its supervisor gives three, the manifest, the run's number and the runtime cache: a case's
+    supervisor is the finalizer, which does not give the output root's (HM_OUTPUT_WORK_DIR), and neither does
+    this. Nor does this give the failure analysis' binding, which the window sets for every launch, or the
+    calibration's owner, which the window reserves in the game's settings before every Play and names in a
+    variable and by a word; and the desktop's claim of the game is no case's."""
     env = {
         "HM_GAME_DIR": str(games),
         "HM_CONFIG_ROOT": str(configuration),
@@ -684,5 +698,7 @@ def environment(play, games, configuration, parent, run=1, held_back=HELD_BACK, 
         env["HSTREAM_PROJECTION_CROP_FLOW"] = "1"
     if runtime_cache is not None and not play.managed():
         env[RUNTIME_CACHE] = str(runtime_cache)
+    if layout_frames is not None:
+        env[LAYOUT_FRAMES] = str(layout_frames)
     env.update(INHERITED)
-    return {name: value for name, value in env.items() if name not in held_back}
+    return env

@@ -61,6 +61,7 @@ amd_line_form_case_test plays every case against a stand-in program (AmdLineForm
 
 from collections import namedtuple
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -107,12 +108,23 @@ def not_taken(what, write):
     return "The AMD application does not take %s: %s (%s)\n" % (what, write, START_UP)
 
 
+def lifecycle():
+    """The lifecycle harness, whose helpers the cases share (AmdProgramLifecycleTest.py, beside this file)."""
+    if not hasattr(lifecycle, "module"):
+        spec = importlib.util.spec_from_file_location(
+            "lifecycle", Path(__file__).with_name("AmdProgramLifecycleTest.py"))
+        lifecycle.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lifecycle.module)
+    return lifecycle.module
+
+
 def play(args, env, patience, tell=()):
     """One launch in a session of its own: its status, what it printed, and the processes of its session that
     are left when it has ended. `tell` is (a line's beginning, text) pairs, each taken once in their order:
-    when a line begins so, the text is written to the launch's input."""
-    process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, bufsize=1, env=env, start_new_session=True)
+    when a line begins so, the text is written to the launch's input. A launch ends with the test that made
+    it (AmdProgramLifecycleTest.py, launched_apart)."""
+    process = lifecycle().launched_apart(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, text=True, bufsize=1, env=env)
     timer = threading.Timer(patience, lambda: os.killpg(process.pid, 9))
     timer.start()
     lines, told = [], list(tell)

@@ -192,6 +192,7 @@ def window_case(context, name):
         assert not sizes and set(draws) == {"stitched"}, (name, "the window's records", sizes, draws)
         assert draws["stitched"][0] > 0 and draws["stitched"][1] == 0, (
             name, "the window drew nothing or was cleared", draws)
+        cases.drew_its_pairs(name, run, "stitched")
         pairs = len(stretches[0])
         script = cases.Script()
         refused = said["windowless"]
@@ -213,6 +214,7 @@ def window_case(context, name):
         named = cases.draws_of(run)
         assert set(named) == {"stitched"} and named["stitched"][0] > 0 and named["stitched"][1] == 0, (
             name, "the named window drew nothing or was cleared", named)
+        cases.drew_its_pairs(name, run, "stitched")
         changed = case.close()
         print(json.dumps(dict(case=name, role=context.role, exit=run.code, pairs=pairs, draws=draws, named=named,
                               changed=changed)), flush=True)
@@ -269,6 +271,9 @@ def protocol_case(context, name):
     channel is shown under; `main` is the same window, and each program has its own answer (ANSWERS); the stage
     has no channel `program`, and each program refuses it in its own words; and the first camera's channel,
     which is hidden, has presented no picture.
+
+    A stand-in's launch is read in step (AmdPauseCommandCases.py, play): its run stands behind each answer
+    until the next command is in, so it does not reach its limit before the steps' last.
     """
     cases, base, harness = preview(), commands(), lifecycle()
     said, mine, reads = context.preview, context.stitched, context.reads
@@ -333,7 +338,7 @@ def protocol_case(context, name):
     script.wait(base.resumed(9))
     script.pairs(10, then="q")
     run = case.launch(case.line("RENDER", "-t=60", WINDOWS, *budget(), "--ui-preview-active=stitched", cases.SOUND),
-                      script.steps, env=cases.preview_environment(case))
+                      script.steps, env=cases.preview_environment(case), in_step=True)
     try:
         stretches = held(case, run, len(script.steps))
         answered = cases.answers_of(run)
@@ -540,6 +545,9 @@ def key_pause_at_end_case(context, name):
     is played again, `tries` times in all, and one of them has to have them between two ends. The launcher
     plays the monitor alone on this line and has no such keys: it is given them at its last pair, says of
     each one it still reads that it has no such command, and ends as it does without them.
+
+    A stand-in's launch is read in step (AmdPauseCommandCases.py, play): its two ends stand apart until the
+    key that the first of them is answered with is in.
     """
     cases, base = preview(), commands()
     case, pace = stitched_case(base)(context, name), context.pace
@@ -563,7 +571,8 @@ def key_pause_at_end_case(context, name):
             else:
                 steps = [(base.last_pair(end, context.period), "p"), (base.After(pace.key_quiet), "r")]
             run = case.launch(case.line("RENDER,FAKE", *budget(), cases.SOUND, start=start), steps,
-                              env=cases.preview_environment(case, base.BIN_LOG if application else None))
+                              env=cases.preview_environment(case, base.BIN_LOG if application else None),
+                              in_step=True)
             runs.append(run)
             text = base.text_of(run)
             assert not application or len(run.taken) < 3, (
@@ -577,6 +586,7 @@ def key_pause_at_end_case(context, name):
             draws = cases.draws_of(run)
             assert set(draws) == {"stitched"} and draws["stitched"][0] > 0 and draws["stitched"][1] == 0, (
                 name, "the monitor drew nothing or was cleared", draws)
+            cases.drew_its_pairs(name, run, "stitched")
             given = base.forgotten_between(run)
             if given or not application:
                 break
@@ -828,12 +838,14 @@ def play_case(context, name):
         raise AssertionError(("stitched preview", "no such case", name))
 
 
-def stitched_context(cli, application, game, start, directory, rate=None, patience=600, reads=None):
+def stitched_context(cli, application, game, start, directory, rate=None, patience=600, reads=None,
+                     in_step=False):
     """What the cases are played with: the preview cases' context, with what each program says of this stage
-    and how the second camera's picture is read."""
+    and how the second camera's picture is read. `in_step` is a stand-in's test's: its launches may be read
+    in step (AmdPauseCommandCases.py, play)."""
     cases, harness = preview(), lifecycle()
     context = cases.preview_context(cli, application, game, start, directory, rate=rate, patience=patience,
-                                    reads=reads)
+                                    reads=reads, in_step=in_step)
     context.stitched = ANSWERS[context.role]
     if not hasattr(context.reads, "second_camera"):
         theirs = context.reads

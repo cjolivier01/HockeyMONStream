@@ -12,7 +12,10 @@ What it holds of a game is what the cases read of one: the saved corners, which 
 game does; the stitched output's name; the stitched snapshot, which it serves on the selector's page; and
 the frame of the rink mask. The page is a real one, served over HTTP on the loopback address, with the
 selector's four requests. An archive is a text: for each picture which board it shows, whether the
-generated graphic's panel stands beside it, and whether anything is drawn elsewhere. The picture a paused
+generated graphic's panel stands beside it, and whether anything is drawn elsewhere. The launcher has two
+graphs and draws a board of another size on each: it plays Program on its shared graph where the launch asks
+for that graph by name (HSTREAM_AMD_PROGRAM_RUNNER=streaming) or needs the selector, and on its default
+runner otherwise, and an archive says which graph's board a picture shows. The picture a paused
 run keeps is a description and its grey levels, one byte a pixel.
 
 No GPU, no recording and no backend: amd_scoreboard_case_test starts it.
@@ -155,6 +158,7 @@ class Run:
         self.options, self.overlay, self.sinks, self.limit, self.start = {}, {}, set(), None, "0"
         self.panorama = "--stitching-calibration-only" in argv
         self.forced = "--force-reconfigure" in argv
+        self.paced = "--render-realtime" in argv
         words = iter(argv)
         for word in words:
             if word == "-g":
@@ -186,11 +190,14 @@ class Run:
         threading.Thread(target=self.read, daemon=True).start()
         # What the run is in the middle of.
         self.stopped = self.paused = self.attempted = self.playing = False
-        # A pause of the pipeline that did not arrive in its time, and a run that stands paused behind it.
+        # A fault: a pause with a page open whose run stands paused once the page is answered.
         self.pause_pending = self.stands = False
+        # Whether the application has said that it reads its commands.
+        self.commands_said = False
         self.requested = 0
         self.page = self.blocked = self.late_capture = None
-        self.restart_owed = self.ready_said = self.layout_said = self.editor = False
+        self.restart_owed = self.ready_said = self.layout_said = self.editor = self.calibrating = False
+        self.default_runner = False
         self.times, self.pictures, self.readings, self.due = [], [], [], None
 
     # The launch's settings: an option, then the overlay, then the game's own.
@@ -272,14 +279,26 @@ class Run:
     def calibrate(self):
         new = not self.config.exists()
         time_asked = self.options.get("stitching.rink_mask_frame_time")
-        mask_time = whole_time(time_asked) if time_asked else None
+        # A rink mask of the first frame is made in the graph the line asks for, and so is a completion the
+        # desktop asks for of a game that needs nothing: the line's own graph calibrates, where a mask of a
+        # selected time is made in passes of their own.
+        first_frame = time_asked == "auto"
+        mask_time = "auto" if first_frame else whole_time(time_asked) if time_asked else None
         solve = new or self.forced
         mask = solve or (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection"))
-        if not mask:
+        completion = (not mask and os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1" and
+                      self.fault != "completion_ignored")
+        if not mask and not completion:
             return
+        own_graph = first_frame or completion
+        # From the recording's beginning, and not paced, the application keeps the graph that calibrated and
+        # plays on in it; from anywhere else it retires that graph and makes it again.
+        kept = own_graph and Fraction(self.start) == 0 and not self.paced
         if solve:
             for stage in SOLVE:
                 say("HSTREAM_CALIBRATION stage=%s status=started\n" % stage)
+                if stage == "features":
+                    self.solving()
                 say("HSTREAM_CALIBRATION stage=%s status=complete\n" % stage)
             self.state.mkdir(parents=True, exist_ok=True)
             count = len(list(self.state.glob("solve-*"))) + 1
@@ -295,22 +314,75 @@ class Run:
                                               lambda found: found.group(1) + '"%s"' % output, self.config.read_text()))
             (self.state / "stitching_canvas_provenance").write_text("canvas-width=%d\ncanvas-height=%d\n" % CANVAS)
             self.snapshot.write_bytes(snapshot(*CANVAS))
-        say("HSTREAM_CALIBRATION stage=rink-mask status=started\n")
-        say("HSTREAM_CALIBRATION stage=rink-mask status=complete\n")
-        if mask_time:
-            self.config.write_text(re.sub(r'(?m)^(    selection: )".*"$',
-                                          lambda found: found.group(1) + '"%s"' % mask_time, self.config.read_text()))
+        if mask:
+            say("HSTREAM_CALIBRATION stage=rink-mask status=started\n")
+            say("HSTREAM_CALIBRATION stage=rink-mask status=complete\n")
+            if mask_time:
+                self.config.write_text(re.sub(r'(?m)^(    selection: )".*"$', lambda found: found.group(1) + '"%s"'
+                                              % mask_time, self.config.read_text()))
+        elif self.application != (self.fault == "completion_other_way"):
+            # Of a completion that makes nothing the application's line says the rink mask complete.
+            say("HSTREAM_CALIBRATION stage=rink-mask status=complete\n")
+        if completion and self.fault == "completion_new_output":
+            # A completion that makes nothing leaves the stitched output its name.
+            self.config.write_text(re.sub(r'(?m)^(  stitched_output_generation: )".*"$',
+                                          lambda found: found.group(1) + '"an output the completion made up"',
+                                          self.config.read_text()))
         self.saved = yaml.safe_load(self.config.read_text())
+        if own_graph and self.fault == "page_in_retiring":
+            # A selector's page in the graph that calibrated, gone again when that graph is retired.
+            sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n"
+                             "  http://127.0.0.1:9/?token=%s\n" % ("0" * 64))
+            sys.stderr.flush()
         say("HSTREAM_CALIBRATION stage=calibration status=complete\n")
+        remakes = own_graph and (not kept or self.fault == "kept_remade")
+        makes_again = remakes and self.application != (self.fault == "remade_other_way")
+        if makes_again and self.fault != "remade_late":
+            # The application retires the graph that calibrated and makes it again.
+            if self.fault == "retiring_shown" and "RENDER" in self.sinks:
+                # The graph that is retired shows a picture of its own.
+                say("HSTREAM_PREVIEW channel=program status=ready generation=2 message=First GPU frame presented "
+                    "resolution=1280x720\n")
+            if self.fault == "retiring_archived":
+                # The graph that is retired writes a picture into the launch's archive.
+                self.pictures.append(dict(board=None, panel=False, stray=False))
+            for line in ("Destroy pipeline\n", "Recreate pipeline\n")[::-1 if self.fault == "remade_backwards" else 1]:
+                say(line)
+        if kept and self.fault != "kept_remade" and self.application != (self.fault == "kept_other_way"):
+            # The application's record of its restart's time says that it kept the graph.
+            say("HSTREAM_TIMING scope=calibration step=restart ms=1.2 detail=kept\n")
+        # The launcher says that its playback starts; the application says the restart's completion alone.
+        starts = (not self.application) != (self.fault == "restart_other_way")
         if self.application and self.fault != "restart_late":
             # The application's pipeline plays under the sink that discards before a picture has come.
+            if starts:
+                say("HSTREAM_CALIBRATION stage=playback-restart status=started\n")
             say(RESTARTED)
+            if makes_again and self.fault == "remade_late":
+                # The graph is made again behind the restart's record.
+                say("Destroy pipeline\n")
+                say("Recreate pipeline\n")
         else:
-            # The launcher says that its playback starts, and that it has restarted when the selector opens
-            # or its first pair is there.
-            if not self.application:
+            # The launcher says that it has restarted when the selector opens or its first pair is there.
+            if starts:
                 say("HSTREAM_CALIBRATION stage=playback-restart status=started\n")
             self.restart_owed = True
+
+    def solving(self):
+        """The solve takes its time. The application reads its commands while a pass runs, a pause among them,
+        which it prepares at once; the launcher reads none while it calibrates, and what it is sent waits for
+        Program."""
+        ends = time.monotonic() + self.told.get("solve_pace", 0.15)
+        reads = self.application != (self.fault == "pause_solve_other_way")
+        self.calibrating = True
+        while time.monotonic() < ends or (reads and self.paused and not self.stopped):
+            if reads:
+                try:
+                    self.command(self.input.get_nowait(), False)
+                except queue.Empty:
+                    pass
+            time.sleep(0.002)
+        self.calibrating = False
 
     def restarted(self):
         if self.restart_owed:
@@ -330,7 +402,9 @@ class Run:
         """The page's Save: refused where the snapshot is no longer the one the page opened on."""
         if self.snapshot.stat().st_mtime_ns != self.opened_on and self.fault != "save_taken_stale":
             return False
-        harness.write_scoreboard_corners(self.config, points)
+        # The corners saved are the ones the operator chose.
+        elsewhere = [[2, 2], [8, 2], [8, 6], [2, 6]]
+        harness.write_scoreboard_corners(self.config, elsewhere if self.fault == "save_elsewhere" else points)
         return True
 
     def declined(self):
@@ -350,10 +424,20 @@ class Run:
         self.page = Page(self)
         if self.fault != "restart_late":
             self.restarted()
+        if self.fault == "ready_before_page" and "RENDER" in self.sinks and not self.ready_said:
+            self.ready_said = True
+            say("HSTREAM_PREVIEW channel=program status=ready generation=%d message=First GPU frame presented "
+                "resolution=1280x720\n" % (2 if self.application else 1))
         opened = time.monotonic()
-        sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n  %s/?token=%s\n" % (
-            self.page.origin, self.page.token))
+        for _ in range(2 if self.fault == "page_twice" else 1):
+            sys.stderr.write("Scoreboard corners are not configured. Open this private, expiring URL:\n"
+                             "  %s/?token=%s\n" % (self.page.origin, self.page.token))
         sys.stderr.flush()
+        if self.fault == "ready_under_page" and "RENDER" in self.sinks and not self.ready_said:
+            # The channel says its first picture while the page stands open, ahead of the operator's answer.
+            self.ready_said = True
+            say("HSTREAM_PREVIEW channel=program status=ready generation=%d message=First GPU frame presented "
+                "resolution=1280x720\n" % (2 if self.application else 1))
         while self.page.answer is None and not self.stopped:
             if self.fault == "pairs_while_open" and len(self.times) < 400:
                 self.emit()
@@ -362,6 +446,8 @@ class Run:
         answer, page, self.page = self.page.answer, self.page, None
         page.close()
         if answer == ("refused",):
+            if self.fault == "refusal_ends_late":
+                time.sleep(self.told.get("late", 3.0))
             self.fail(SNAPSHOT_CHANGED)
         if answer == ("save",):
             say("Loaded scoreboard perspective polygon from config reload\n")
@@ -379,15 +465,17 @@ class Run:
             self.capture(late)
         if self.fault == "end_runs_out" and time.monotonic() - opened > 0.2:
             self.fail("The source waited too long for its last pairs")
-        if self.pause_pending and self.fault != "pause_page_plays_on":
-            # The pause that failed completes now that the cropper hands its picture on, and nothing plays
-            # the pipeline again.
+        if self.pause_pending:
+            # The fault's run: the pause's change of state completes now that the cropper hands its picture
+            # on, and nothing plays the pipeline again.
             self.stands = True
 
     def cropper(self):
         """What the cropper does with a picture before it draws: a selection that was asked for, and the
         first picture of a game nobody chose corners for."""
         self.playing = True
+        if self.fault != "commands_behind_page":
+            self.reads_commands()
         if self.panorama:
             return
         again = self.fault == "second_page" and self.requested > 1
@@ -416,6 +504,12 @@ class Run:
         self.select()
 
     # The commands.
+
+    def reads_commands(self):
+        """The application's line where it begins to read its commands, once; the launcher says none."""
+        if self.application and not self.commands_said:
+            self.commands_said = True
+            say("\nRuntime commands:\n")
 
     def serve(self, open_page=False):
         """Reads what is in the input. The application reads none before its pipeline plays, and none while
@@ -482,17 +576,25 @@ class Run:
         return self.frames is not None
 
     def pause(self, generation, open_page):
-        fails = self.application != (self.fault == "pause_page_wrong")
-        if open_page and self.frames is not None and self.sinks == {"ENCODE_FILE"} and fails:
-            # The variable makes a pause first pause the pipeline, and an archive's sink waits for a picture
-            # the cropper holds: the pause does not arrive in its time, and the change of state stays
-            # pending.
+        at_page = open_page and self.frames is not None and self.sinks == {"ENCODE_FILE"}
+        if at_page and self.fault == "pause_page_fails":
+            # A fault: an archive's sink that waits for a picture the cropper holds. The variable makes a
+            # pause first pause the pipeline, the pause does not arrive in its time, and the program says so.
             sys.stderr.write("runtime process pause failed: paced pipeline did not quiesce\n")
             sys.stderr.flush()
-            self.pause_pending = True
             return
+        if at_page and self.fault == "pause_page_stands":
+            self.pause_pending = True
         self.paused = True
-        if self.keeps_frame() and self.corners() not in (None, ZEROS) and self.fault != "no_frame":
+        if self.keeps_frame() and (self.calibrating or self.corners() in (None, ZEROS)):
+            # No picture to keep, and a description that says why: a pass has no frame yet, and a cropper
+            # without corners has no board.
+            why = ("Waiting for a current scoreboard frame." if self.calibrating
+                   else "Select the scoreboard corners for this recording.")
+            if self.fault == "pause_words_other":
+                why = "No picture."
+            (self.frames / "frame.json").write_text(json.dumps(dict(version=1, generation=str(generation), error=why)))
+        elif self.keeps_frame() and self.corners() not in (None, ZEROS) and self.fault != "no_frame":
             width, height = 24, 12
             # A stitcher is given the board's corners where a layout is in use, and leaves them untoned: the
             # board then has the cameras' levels whatever the exposure. With no layout in use it has the
@@ -543,8 +645,10 @@ class Run:
         corners = self.corners()
         drawn = self.shows() and corners not in (None, ZEROS) and self.fault != "no_board"
         display = self.setting("rink.scoreboard.display") or "real"
+        # The launcher's default runner draws a board of its own size: no picture of the shared graph's.
+        graph = "default runner:" if self.default_runner else ""
         self.pictures.append(dict(
-            board="%s@%s" % (json.dumps(corners), self.position) if drawn else None,
+            board="%s%s@%s" % (graph, json.dumps(corners), self.position) if drawn else None,
             panel=drawn and display in ("both", "generated") and self.fault != "no_panel",
             stray=self.fault == "board_elsewhere"))
         if "RENDER" in self.sinks and not self.ready_said:
@@ -570,11 +674,15 @@ class Run:
     def finish(self):
         say("HSTREAM_AMD_COMPLETE frames=%d track-observations=%d\n" % (
             len(self.times) + (self.fault == "wrong_last_record"), 0 if self.panorama else 7 * len(self.times)))
-        if "ENCODE_FILE" in self.sinks:
+        if "ENCODE_FILE" in self.sinks and self.pictures:
+            # An archive's output opens at its first picture: a run that hands none on writes none.
             path = Path(self.options.get("video_out.output_video_path") or
                         Path(self.environment["HM_OUTPUT_WORK_DIR"]) / self.name / "program.mp4")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(dict(frames=self.pictures, width=3840, height=2160)))
+            if self.fault == "archive_twice":
+                # One launch writes one archive.
+                path.with_name("program-again.mp4").write_text(path.read_text())
         keeps = self.application != (self.fault == "timeline_other_way")
         if self.readings and keeps:
             directory = Path(self.environment["HM_OUTPUT_WORK_DIR"]) / self.name
@@ -617,6 +725,12 @@ class Run:
         if self.fault == "error_line":
             say("ERROR from element multi_src_bin: stand-in\n")
         self.calibrate()
+        # The launcher's two graphs, chosen once the game is calibrated: the shared graph where the launch
+        # asks for it by name or draws or reads a board without corners, which only that graph's cropper can
+        # ask for; its default runner otherwise. The application has the one graph.
+        named = self.environment.get("HSTREAM_AMD_PROGRAM_RUNNER") == "streaming" and self.fault != "runner_unheard"
+        self.default_runner = (not self.application and not self.panorama and not named and
+                               not (in_use and self.corners() is None))
         self.first = int(Fraction(self.start) * 10**9) + self.told.get("phase_ns", 0)
         pairs = None if self.limit is None else math.ceil(self.limit * self.rate)
         # A short run takes longer a pair, so that a case can talk to it before it has ended.
@@ -631,6 +745,7 @@ class Run:
             if self.stopped:
                 break
             self.cropper()
+            self.reads_commands()
             if self.stands and not self.stopped:
                 # A run that stands paused: its position does not move, and a timed run's watch ends it,
                 # here at once and in a program after a minute. The pair that waited comes out as it ends.

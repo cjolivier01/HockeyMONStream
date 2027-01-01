@@ -49,6 +49,7 @@
 #include "src/apps/hstream-cli/DeepStreamPlayerFrameScan.h"
 #include "src/apps/hstream-cli/ModelPreparation.h"
 #include "src/apps/hstream-cli/amd_sides/CalibrationRecord.h"
+#include "src/apps/hstream-cli/amd_sides/LentReader.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ResolvedDocument.h"
 #include "src/apps/hstream-cli/amd_sides/RunPause.h"
@@ -521,7 +522,15 @@ void ModelsPreviewAndGraph() {
       amd::ResolvedDocument().status().message() ==
           "The resolved document was asked for where no application holds one",
       "no application, no resolved document");
+  // The release of what model preparation kept also ends a reader that a source left and no source took
+  // (unit 29d, LentReader.h): one stands lent here, a stand-in that holds no reader.
+  {
+    hm::program::VaStereoLentReader lent;
+    lent.config.frame_offsets = {1.5, 0};
+    amd::LentReaderOfTheProcess().Put(std::move(lent));
+  }
   Silent("ReleasePreparedModels", [] { ReleasePreparedModels(); });
+  Expect(!amd::LentReaderOfTheProcess().Holds(), "the release of the prepared models ends a reader that stood lent");
   // The detection benchmark's two questions are answered (unit 31c; amd_detection_benchmark_test holds the
   // functions behind the two answers): asked of no section, each says what it could not read, on no
   // stream, and the second says no record.

@@ -160,6 +160,13 @@ COMPLETE_SETTINGS = ("game:\n"
 ALIGNMENT = ["hm_project.pto", "autooptimiser_out.pto", "mapping_0000.tif", "mapping_0000_x.tif",
              "mapping_0000_y.tif", "mapping_0001.tif", "mapping_0001_x.tif", "mapping_0001_y.tif", "left.png",
              "right.png", "stitching_canvas_provenance", "seam_file.png"]
+# What a refusal for saved maps of another canvas width says beside it where the launch's choices of the solve
+# are not the ones the layers below its line give (unit 30g, ViewEditLaunch.h): the test's games save a
+# calibration that names no selection of its control points, which is the old one's.
+OTHER_SOLVE = (": a choice of the solve is not the one the layers below the line give (the control points' "
+               "selection: the launch's quality-coverage, the layers' legacy), so the configurator stages no view "
+               "edit and the stitcher would make the alignment again from its input, under an owner it reserves: a "
+               "solve, not a view edit")
 # How a launch that names a setting of the calibration no line may name is refused, whichever of the two
 # rules refuses it (a launch the start-up sees calibrate, or one it sees play): the key in it.
 NAMES_A_SETTING = ("The AMD application does not yet support calibrating: the launch's options or overlay name "
@@ -210,8 +217,6 @@ JOB_MAP_UNRESOLVED = ("a stitched-only job whose rink map's settings do not reso
                       "position or pool-frames (2..32)")
 JOB_FILMED = ("an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled): "
               "the one application plays no scoreboard's camera yet")
-JOB_UNSELECTED = ("an encode job that would ask for its scoreboard's corners (--encode-job; the launch draws or reads "
-                  "a scoreboard and game has no saved corners): a job runs with nobody to choose them")
 JOB_CALIBRATES = "an encode job of a game that would be calibrated first: game (%s): a job plays a saved calibration"
 JOB_UNDER_A_PROMPT = JOB_CALIBRATES % ("the saved rink mask is not marked reviewed and HSTREAM_RINK_MASK_PAINT_FLOW "
                                        "asks for its review (rink.mask_frame.manually_reviewed)")
@@ -1045,14 +1050,18 @@ def main():
         expect(old in COMPLETE_SETTINGS, f"the test's settings have {old!r}")
         return COMPLETE_SETTINGS.replace(old, new)
 
-    # A calibration that says it is complete and names no owner; a view edit that is pending, which is a
-    # later part's of the unit; settings that do not read.
+    # A calibration that says it is complete and names no owner; a view edit whose request does not read, and
+    # a calibration left pending at the stage that frames with no request (unit 30g opens the request that
+    # is the launch's to play, which needs a device); settings that do not read.
     uncalibrated(complete_game(settings("    invalidation_id: 8829c680-ca2d-4a48-90ac-4c39669a597e\n", "")),
                  "no owner", "no owner")
-    uncalibrated(complete_game(COMPLETE_SETTINGS + "    reframe: {requested: true}\n"), "a view edit is pending",
-                 "a view edit that is pending")
+    unopened(complete_game(COMPLETE_SETTINGS + "    reframe: {requested: true}\n"),
+             "calibrating a game whose view edit is pending: game saves a request to frame its alignment again "
+             "(hstream_ui.stitching_calibration.reframe), and the request does not read: Invalid or unsupported "
+             "stitching reframe intent", "a saved request to frame the alignment again that does not read")
     uncalibrated(complete_game(settings("status: complete", "status: pending") + "    stale_from: canvas\n"),
-                 "a view edit is pending", "a calibration that is pending from its canvas")
+                 "it is pending from the stage that frames, with no request to frame its alignment again",
+                 "a calibration that is pending from its canvas, with no request")
     uncalibrated(complete_game("not: [a, map"), "settings that cannot be read", "settings that are no YAML")
     uncalibrated(complete_game(COMPLETE_SETTINGS + "# " + "x" * (5 << 20) + "\n"), "settings that cannot be read",
                  "settings of five megabytes")
@@ -1194,11 +1203,12 @@ def main():
                     "Program with a mask of the first frame, from the recording's beginning", program, **unserved)
     program_refused(["--options=stitching.rink_mask_frame_time=auto", "--start-time=1"], selector,
                     "the same from a second into the recording", program, **unserved)
-    # Saved maps of another canvas width than the launch asks for: the configurator would ask for the saved
-    # alignment to be framed again, which is a later part's of the unit.
+    # Saved maps of another canvas width than the launch asks for. The game's calibration names no selection
+    # of its control points, so it was made with the old one, which is not the launch's: the configurator
+    # stages no view edit for the width, and the stitcher would make the alignment again (unit 30g).
     program_refused(["--options=stitching.max_output_width=1024"],
-                    calibrating("the saved maps are of another canvas width"), "Program at another canvas width",
-                    program)
+                    calibrating("the saved maps are of another canvas width") + OTHER_SOLVE,
+                    "Program at another canvas width, on a calibration made with another selection", program)
     # A launch the launcher would play, and the one application too from unit 30d on: here with the page
     # it could not serve.
     program_refused([], selector, "Program that needs the scoreboard's selector", program, **unserved)
@@ -1364,13 +1374,13 @@ def main():
                     "a preview whose environment says neither 0 nor 1", switched_off, line=preview,
                     HSTREAM_AMD_PREVIEW_OFFSCREEN="2")
     program_refused([], selector, "a preview of a game without a rink mask", complete, line=preview, **unserved)
-    # With an operator to ask, the page behind a calibration under a preview or an archive is refused by
-    # name: behind a calibration the page is played into the sink that discards.
-    behind = ("selecting the scoreboard's corners behind a calibration, with an archive or a preview on the launch: "
-              "the launch draws or reads a scoreboard, and Program of game would ask for its corners at its first "
-              "picture once the game is calibrated")
-    program_refused([], behind, "a preview of a game without a rink mask, with an operator to ask", complete,
-                    line=preview)
+    # With an operator to ask, the page behind a calibration is played under a preview, as into
+    # the sink that discards: that launch goes on and needs a device, and no row launches it. Into archives
+    # alone the page stays refused by name, since no launch has played it: its rows are with the archives'
+    # below.
+    behind = ("selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or "
+              "reads a scoreboard, and Program of game would ask for its corners at its first picture once the game "
+              "is calibrated")
     # A render sink's own size, clock or lateness, named by a layer: the AMD preview has each by another
     # rule, and the launch is refused by name before the game is claimed, with everything as it was.
     for key, what in (("width", "size"), ("height", "size"), ("sync", "clock"), ("qos", "lateness")):
@@ -1740,13 +1750,16 @@ def main():
     # A rotation of the stitched output, for an archive's line as for Program's other one: a launch of
     # another rotation than the saved output's turns it, whichever sinks it names, and the board this game
     # switches off by its corners would be drawn once the turn has retired them, and its corners asked for
-    # behind the mask (unit 30d). With an archive on the line that page is refused by name before the game
-    # is claimed, as behind any calibration: no launch has played it.
+    # behind the mask (unit 30d). With an archive or a preview on the line that page is refused by name
+    # before the game is claimed, in the turn's own sentence: no launch has played the page behind a turn.
+    behind_turn = ("selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
+                   "preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask for "
+                   "its corners at its first picture once the turned output's rink mask is made")
     for sinks in (ARCHIVES, STITCHED, ARCHIVES + "," + STITCHED):
         program_refused(["--enable-sinks=" + sinks, "--options=stitching.post_stitch_rotate_degrees=1.5"],
-                        behind, f"Program into {sinks} turned by an option", switched_off,
+                        behind_turn, f"Program into {sinks} turned by an option", switched_off,
                         line=PROGRAM_OF)
-        program_refused(["--enable-sinks=" + sinks], behind,
+        program_refused(["--enable-sinks=" + sinks], behind_turn,
                         f"Program into {sinks} of a game whose mask was made for a rotation",
                         program_game(PROGRAM_SETTINGS +
                                      "  scoreboard: {perspective_polygon: [[0, 0], [0, 0], [0, 0], [0, 0]]}\n" +
@@ -1870,9 +1883,9 @@ def main():
                      superseded.format("the matcher loftr", "the matcher akaze-hamming"),
                      "another matcher than the claim's", claimed)
     # The four options of a line that calibrates (unit 30a). A reference that is no time and an owner that is
-    # not the saved calibration's are refused by name before anything is claimed; so is a calibration the
-    # line forces of a game whose view edit is pending, which is a later part's. (A line with one of the
-    # four that the start-up opens needs a device.)
+    # not the saved calibration's are refused by name before anything is claimed. (A line with one of the
+    # four that the start-up opens needs a device: a forced line of a game whose view edit is pending among
+    # them, which cancels the request; amd_playing_sides_test holds that it is opened.)
     for words in (["--stitch-frame-time", "x"], ["--stitch-frame-time=soon"]):
         playback_refused(words, "a calibration's reference that is no time (--stitch-frame-time " +
                          words[-1].split("=")[-1] + ")", "a reference that is no time: " + " ".join(words), complete)
@@ -1886,10 +1899,6 @@ def main():
     program_refused(["--clean-expected-invalidation-id=x", "--force-reconfigure"],
                     held.format("x", "has 8829c680-ca2d-4a48-90ac-4c39669a597e"),
                     "Program forced under an owner that is not the game's", switched_off)
-    playback_refused(["--force-reconfigure"],
-                     "calibrating: the saved stitching calibration of game is not complete (a view edit is pending)",
-                     "a forced calibration of a game whose view edit is pending",
-                     complete_game(COMPLETE_SETTINGS + "    reframe: {requested: true}\n"))
     # An archive or a preview on a graph that itself calibrates (unit 30b): a forced calibration with a mask
     # of the first frame makes its alignment and its mask in the graph that writes the archives. That launch
     # needs a device; with a setting no line may name beside it, it is refused for the setting.
@@ -2046,10 +2055,10 @@ def main():
     # again for it. Refused where the maps' record reads and is of another canvas, with everything as it was.
     narrower = {"~/.hstream/hstream.yaml": "stitching:\n  max_output_width: 1024\n"}
     playback_refused([], "calibrating: the AMD launcher would calibrate game before it plays its stitched panorama "
-                     "(the saved maps are of another canvas width)",
+                     "(the saved maps are of another canvas width)" + OTHER_SOLVE,
                      "a stitched playback at a narrower canvas by the account's settings",
                      dict(program_game(), **narrower))
-    program_refused([], calibrating("the saved maps are of another canvas width"),
+    program_refused([], calibrating("the saved maps are of another canvas width") + OTHER_SOLVE,
                     "Program at a narrower canvas by the account's settings", dict(switched_off, **narrower))
 
     # A rotation of the stitched output that the game's saved settings hold as authorized while the game
@@ -2423,16 +2432,24 @@ def main():
     # A cleanup's word beside the job's flag is no playback's line: the launcher's reading stays the one of
     # the line as it is, and the launch ends in the parser's words for the flag, as a cleanup that is none.
     turned_down(["-g", "game", "--clean", "--encode-job"], "INVALID_ARGUMENT: Unknown option --encode-job")
-    # A job's scoreboard (JobsScoreboardNotPlayed): a job plays no scoreboard's camera and has nobody to choose
-    # a board's corners, each by the job's name. A board that is drawn at saved corners is played by a job as
-    # by every line into archives: such a line goes on and needs a device, so here it also names a closed key,
-    # and the refusal names that key: the board is not what refuses the job.
+    # A job's scoreboard. A job plays no scoreboard's camera, by the job's name (JobsScoreboardNotPlayed).
+    # Corners nobody has chosen are the line's own question (unit 31j): a job is answered as the same line
+    # without the flag, by the environment it runs in. A job that asks, asks nobody or saves the zeros goes on
+    # and needs a device; here it is refused where the line is: under a page the selector could not serve,
+    # and with a layout in use and nobody to ask, each in the line's own sentence and not by the job's name.
+    # A board that is drawn at saved corners is played by a job as by every line into archives: such a line
+    # goes on and needs a device, so here it also names a closed key, and the refusal names that key: the
+    # board is not what refuses the job.
     job_refused([*job, "--options=rink.scoreboard.camera.enabled=true"], JOB_FILMED,
                 "a job with the scoreboard's own camera", running, **under)
     unselected = dict(program)
     unselected["~/run.yaml"] = running["~/run.yaml"]
-    job_refused(job, JOB_UNSELECTED, "a job of a game whose scoreboard's corners nobody has chosen", unselected,
-                **under)
+    job_refused(job, selector, "a job of a game whose scoreboard's corners nobody has chosen, under a page the "
+                "selector could not serve", unselected, **under, **unserved)
+    for variable in ("HM_NO_SCOREBOARD", "HSTREAM_PROGRAM_BATCH"):
+        job_refused([*job, "--options=rink.scoreboard.readings.layout=" + layout], unasked,
+                    f"a job that reads a board without corners, under {variable}", unselected, **under,
+                    **{variable: "1"})
     drawn_under = dict(drawn)
     drawn_under["~/run.yaml"] = running["~/run.yaml"]
     job_refused([*job, counted], naming("stitching.mapping_backend"),

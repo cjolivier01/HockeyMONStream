@@ -182,12 +182,16 @@ class More:
 
 Run = namedtuple("Run", "code log taken left")
 
+# What a launch that is read in step finds in its environment (play). Such a launch is a stand-in's: a twin
+# asks for it with its context, and a case allows it for a launch whose steps a late command would miss.
+IN_STEP = "STAND_IN_READ_IN_STEP"
+
 
 def text_of(run):
     return "".join(line for _, line in run.log)
 
 
-def play(args, env, steps=(), patience=300, first=None):
+def play(args, env, steps=(), patience=300, first=None, in_step=False):
     """One launch, read to its end.
 
     `steps` are (when, act) pairs, each taken once, in the order given. `when` is a number of frame records
@@ -197,13 +201,22 @@ def play(args, env, steps=(), patience=300, first=None):
     sent as a line, or a function of the process and of what `when` found, which may return such a text.
     `first` is written to the run's input before anything is read.
 
+    `in_step` is for a stand-in's launch alone: the launch is told in its environment that it is read in step
+    (IN_STEP), and behind each line the case has read, and behind what that line made it send, it is told how
+    many of its lines have been read (`#read N`). A stand-in stands behind each line it says until it is read,
+    so what a step's command finds of the run does not hang on how soon the case sends it. A program's launch
+    is never read in step: it has the environment and the input it had.
+
     Returns the exit code; every line with the time it was read at; for each step taken the time, the lines
     read by then and the frame records among them; and the processes the launch left behind: it is started
     in a session of its own, and whatever is still in that session when it has ended is one. A run that
-    outlives `patience` seconds is killed, and that fails.
+    outlives `patience` seconds is killed, and that fails. A launch ends with the test that made it
+    (AmdProgramLifecycleTest.py, launched_apart).
     """
-    process = subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                               text=True, bufsize=1, start_new_session=True)
+    if in_step:
+        env = dict(env, **{IN_STEP: "1"})
+    process = lifecycle().launched_apart(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         stderr=subprocess.STDOUT, text=True, bufsize=1)
     lines = queue.Queue()
 
     def read():
@@ -265,6 +278,8 @@ def play(args, env, steps=(), patience=300, first=None):
                 last, since = time.monotonic(), frames
                 if told:
                     say(told + "\n")
+            if in_step and line:
+                say("#read %d\n" % len(log))
         code = process.wait(timeout=60)
     finally:
         if process.poll() is None:
@@ -292,12 +307,13 @@ def telemetry_of(database):
 
 class Context:
     """What the cases are played with: the program and its role, the game, where to write, and how a run's
-    files are read. A stand-in's test gives its own readers, rate and patience."""
+    files are read. A stand-in's test gives its own readers, rate and patience, and says with `in_step` that
+    its launches may be read in step (play); a program's context never says so."""
 
     def __init__(self, cli, application, game, start, directory, rate=None, patience=600, reads=None,
-                 launcher=None):
+                 launcher=None, in_step=False):
         harness = lifecycle()
-        self.cli, self.application, self.launcher = cli, application, launcher
+        self.cli, self.application, self.launcher, self.in_step = cli, application, launcher, in_step
         self.role = "one" if application else "launcher"
         self.answers = ANSWERS[self.role]
         self.game, self.start, self.directory = game, start, Path(directory)
@@ -371,8 +387,10 @@ class Case:
             env["HSTREAM_AMD_PROGRAM_RUNNER"] = "streaming"
         return env
 
-    def launch(self, args, steps=(), first=None):
-        run = play(args, self.environment(), steps, self.context.patience, first)
+    def launch(self, args, steps=(), first=None, in_step=False):
+        """A launch of the case. With `in_step` the case allows a stand-in's launch to be read in step, which
+        it is where the context is a stand-in's test's; a program's launch is played as it was."""
+        run = play(args, self.environment(), steps, self.context.patience, first, in_step and self.context.in_step)
         self.keep(text_of(run))
         return run
 
@@ -518,6 +536,9 @@ def seek_discard_case(context, name):
     first is under way, and goes to that last place again for the third, which is as far forward as a seek
     goes there; its run ends where its position reaches the limit. Each run of pairs starts at the first pair
     at or after its place and goes on one period at a time, and one last record counts them all.
+
+    A stand-in's launch is read in step (play): each stretch stands at the pair its seek is sent at until the
+    seek is in, so a stand-in's short run does not run out before a seek that comes late.
     """
     case, answers = Case(context, name), context.answers
     limit = Decimal("1.5")
@@ -529,7 +550,7 @@ def seek_discard_case(context, name):
     # no seek while one is under way, and answers once it has seen the new place's first picture.
     moved = "HSTREAM_SEEK status=ok generation=%d " % (2 if answers["past"] == "refused" else 1)
     steps = [(twelfth(), "@seek 1600000000 1\n@seek 0 2"), (moved, None), (More(12), "@seek-relative 1000000000 3")]
-    run = case.launch(case.line("FAKE", *words), steps)
+    run = case.launch(case.line("FAKE", *words), steps, in_step=True)
     try:
         runs = case.held(run, steps=len(steps), timelines=3)
         assert len(answers_of(run)) == 3, (name, "the answers", answers_of(run))
@@ -591,7 +612,8 @@ def seek_discard_case(context, name):
 def seek_recording_case(context, name):
     """A run that records its telemetry holds one run from its start to its end, and does not seek: a seek
     sent after its second pair is refused in the program's words, the run goes on from where it was, and its
-    database is complete with every pair of its limit."""
+    database is complete with every pair of its limit. A stand-in's launch is read in step (play): its run
+    stands at its second pair until the seek is in."""
     case, answers = Case(context, name), context.answers
     limit = Decimal("0.5")
     recordings = context.directory / (name + "-" + context.role + "-recordings")
@@ -599,7 +621,7 @@ def seek_recording_case(context, name):
     refusal = answers["recording"] % 1
     steps = [(2, "@seek 50000000 1"), (refusal, None)]
     run = case.launch(case.line("FAKE", "-t=" + str(limit), settings + "telemetry-db-dir=" + str(recordings),
-                                settings + "telemetry-game-id=lifecycle-seek"), steps)
+                                settings + "telemetry-game-id=lifecycle-seek"), steps, in_step=True)
     try:
         runs = case.held(run, steps=len(steps), timelines=1, bounded=Fraction(limit))
         assert answers_of(run) == [refusal], (name, "the answers", answers_of(run))
@@ -686,14 +708,16 @@ def seek_clip_case(context, name):
 
 def seek_archive_case(context, name):
     """A run that writes an archive holds the run from its start to its end, and does not seek: a seek sent
-    after its second pair is refused in the program's words, and the archive holds every pair of the limit."""
+    after its second pair is refused in the program's words, and the archive holds every pair of the limit. A
+    stand-in's launch is read in step (play): its run stands at its second pair until the seek is in."""
     case, answers = Case(context, name), context.answers
     limit = Decimal("0.251")
     path = context.directory / (name + "-" + context.role + ".mp4")
     refusal = answers["archive"] % 1
     steps = [(2, "@seek 0 1"), (refusal, None)]
     run = case.launch(
-        case.line("ENCODE_FILE", "-t=" + str(limit), "--options=video_out.output_video_path=" + str(path)), steps)
+        case.line("ENCODE_FILE", "-t=" + str(limit), "--options=video_out.output_video_path=" + str(path)), steps,
+        in_step=True)
     try:
         runs = case.held(run, steps=len(steps), timelines=1, bounded=Fraction(limit))
         assert answers_of(run) == [refusal], (name, "the answers", answers_of(run))

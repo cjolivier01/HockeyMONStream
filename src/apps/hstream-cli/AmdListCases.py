@@ -242,11 +242,14 @@ def real_reads(game):
 
 class Context:
     """What the cases are played with: the program and its role, the game, where to write, the finalizer, and
-    how a run's files are read. A stand-in's test gives its own readers, rate and pace."""
+    how a run's files are read. A stand-in's test gives its own readers, rate and pace, and says with
+    `in_step` that its launches may be read in step (AmdPauseCommandCases.py, play); a program's context never
+    says so."""
 
-    def __init__(self, cli, application, game, start, directory, finalizer=None, rate=None, pace=PACE, reads=None):
+    def __init__(self, cli, application, game, start, directory, finalizer=None, rate=None, pace=PACE, reads=None,
+                 in_step=False):
         harness = lifecycle()
-        self.cli, self.application, self.finalizer = cli, application, finalizer
+        self.cli, self.application, self.finalizer, self.in_step = cli, application, finalizer, in_step
         self.role = "one" if application else "launcher"
         self.answers = ANSWERS[self.role]
         self.game, self.start, self.directory = game, start, Path(directory)
@@ -307,8 +310,11 @@ class Case:
         env.update(more or {})
         return env
 
-    def launch(self, args, steps=(), first=None, env=None):
-        run = launches().play(args, env or self.environment(), steps, self.context.pace.patience, first)
+    def launch(self, args, steps=(), first=None, env=None, in_step=False):
+        """A launch of the case. With `in_step` the case allows a stand-in's launch to be read in step, which
+        it is where the context is a stand-in's test's; a program's launch is played as it was."""
+        run = launches().play(args, env or self.environment(), steps, self.context.pace.patience, first,
+                              in_step and self.context.in_step)
         self.keep(text_of(run))
         return run
 
@@ -919,6 +925,9 @@ def archive_controls_case(context, name):
     reset, the pause and the resume alike. The commands leave the run whole: it ends in order with every
     pair of its limit, and its archive is as long as the limit, to within a picture. The launcher's playback
     records behind the reset carry its generation.
+
+    A stand-in's launch is read in step (AmdPauseCommandCases.py, play): its run stands behind each answer
+    until the next command is in, so its six tenths of a second do not run out under commands that come late.
     """
     case, answers = Case(context, name), context.answers
     turn = launches()
@@ -932,7 +941,7 @@ def archive_controls_case(context, name):
              (no_layers, "@process-pause 5"),
              (turn.prepared(5), "@process-resume 5"), (turn.resumed(5), None)]
     sinks, words, paths = case.archives(["program"])
-    run = case.launch(case.line(sinks, *words, "-t=.6"), steps)
+    run = case.launch(case.line(sinks, *words, "-t=.6"), steps, in_step=True)
     try:
         times = case.held(run, bounded=limit, steps=len(steps))
         _, streams = case.written(run, paths, len(times))

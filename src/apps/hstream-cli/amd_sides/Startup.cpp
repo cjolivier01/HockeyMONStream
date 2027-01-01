@@ -37,7 +37,7 @@
 //      configuration) and a limit (none);
 //    - the launcher's parser reads the line as a stitched playback into `FAKE` alone, with no window;
 //    - the process's environment asks for no managed run (but item 17's job); a runner of the launcher's
-//      that it names chooses nothing here (item 18); what it says of a calibration is item 12's;
+//      that it names chooses nothing here (item 19); what it says of a calibration is item 12's;
 //    - the game is a directory under the games' root whose settings, where it has any, read as a map,
 //      looked at without a lock and without creating anything. A saved calibration that says `complete`
 //      names its owner. A game the application calibrates first is calibrated (item 12).
@@ -107,13 +107,20 @@
 //    saves the four zeros that switch the board off, or, detached, asks nobody: both are played. On a
 //    launch the start-up sees make its alignment, or turn the saved output (item 16), the question is asked
 //    of the launch without the corners the game has saved, which the configurator retires with the output
-//    they were chosen on. The page
-//    behind a calibration is played into the sink that discards; where such a launch writes an archive or
-//    shows a preview it is refused by name until a launch has played it. The picture
+//    they were chosen on. Where the launch's own layer names corners, which its overlay can, it is refused
+//    by name: the game's null stands over the account's settings and not over the line's, so behind a
+//    calibration's passes the configurator would hand the cropper the line's in the graph that plays, nobody
+//    would be asked, and the board would be drawn at corners nothing holds to the output the launch made
+//    (ScoreboardLaunch.h, CornersTheLaunchNames, has what the graph the line asks for would do). The page
+//    behind a calibration is played into the sink that discards, under a preview and under a preview
+//    beside an archive; where such a launch writes archives alone it is refused by name, and behind a turn
+//    of the saved output (item 16) it is refused by name under an archive or a preview: no launch has
+//    played either page. None of that is opened for a job (item 17): a job has no preview, and one of a game that
+//    would be calibrated or turned first is refused by the job's name ahead of this question. The picture
 //    a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) is kept on a line
-//    the start-up sees play, Program's or the panorama's, where the variable's value is an absolute path
-//    of a directory; any other value, and a launch the start-up sees calibrate or turn the saved output,
-//    are refused by name, and a
+//    the start-up sees play or calibrate, Program's or the panorama's, where the variable's value is an
+//    absolute path of a directory; any other value, every launch that turns the saved output
+//    (item 16) and every launch that frames a saved alignment again (unit 30g), are refused by name, and a
 //    benchmark's line, a player scan's and a materialization's with the variable are no line. The
 //    directory the readings' timeline is written to is
 //    asked on both lines. The record keeps whether the launch asks at its first picture (StartUpRecord.h),
@@ -127,7 +134,8 @@
 //    run's: the application registers each archive and its supervisor publishes them. What the start-up
 //    cannot see meets the sinks' builder: what the application's own parse makes of a sink's settings (an
 //    encoder AMD has not, a size of its own), and a stitched archive whose stitch turns out not to be
-//    ten-bit.
+//    ten-bit where the cameras' depth is not known before the claim (item 18 refuses that archive wherever
+//    the stitch's precision is known here).
 // 9. Program of a saved game with a preview goes on (unit 28): Program's line with a render sink among its
 //    sinks, which is Program's preview: alone, with the sink that discards beside it, or with archives
 //    beside it, under items 7 and 8's rules. Four more options may stand on such a line, each read alike
@@ -197,20 +205,26 @@
 //    What the start-up sees of the calibration, by the game's files and its saved state (SeeCalibration),
 //    decides the rest: a solve is asked for Hugin's tools and for one number of frame pairs that both
 //    programs read alike, a calibration for the two variables a desktop sets. And what of a calibration is
-//    not played yet is refused by name: a view edit that is pending and saved maps of another canvas; a game
-//    that saves a frame plan, where the line names another reference or another count, or where the launch
-//    solves and the plan's frames are not retained; a calibration under a prompt's variable that has no owner
+//    not played yet is refused by name: a view edit under outputs, on a launch that turns the saved output,
+//    or before a scoreboard that would find no corners behind it, and one that is not the launch's to play
+//    (ViewEditLaunch.h); saved maps that do not fit a launch whose solve is not its layers'; a game that saves
+//    a frame plan, where the line names another reference or another count, or where the launch solves and
+//    the plan's frames are not retained; a calibration under a prompt's variable that has no owner
 //    (PromptLaunch.h), a saved ice mask that is not marked reviewed among them: under the review's variable
 //    the configurator makes such a mask again and the AMD launcher opens its review, so the start-up sees the
 //    launch calibrate, on either line with a mask; and a calibration that is asked a prompt in the line's own
 //    graph under an archive or a preview, or in a managed run (30g).
 //    No solve is opened that a changed choice asks for on a line that does not make the calibration again by
 //    its own word: a matcher, a filter or a selection's method of the control points that is not the saved
-//    calibration's own, read as the configurator resolves them, saved maps of another canvas, and a count
-//    that is not the one the configurator saves for a reference by the line are refused by name
-//    (ChoiceIsNotTheSavedCalibrations, CountIsNotTheSavedGames), because the
-//    configurator either refuses such a launch once the game is written or makes an alignment whose rink mask
-//    it cannot publish. A forced line makes the calibration again by the line's own word, with the launch's
+//    calibration's own, read as the configurator resolves them, and a count that is not the one the
+//    configurator saves for a reference by the line are refused by name (ChoiceIsNotTheSavedCalibrations,
+//    CountIsNotTheSavedGames), because the configurator either refuses such a launch once the game is
+//    written or makes an alignment whose rink mask it cannot publish. Saved maps of another canvas width
+//    are a view edit where the saved state is complete and the launch's solve is its layers' own, and a
+//    solve at the launch's width on a game that saves no state (unit 30g: SeenCalibration::reframes,
+//    solves_for_the_canvas); they stay refused by name where a choice of the solve is not the layers' own,
+//    where the alignment is made again for another reason than a forced line's word, and on a line of
+//    another reference. A forced line makes the calibration again by the line's own word, with the launch's
 //    choices and at its canvas width (unit 30e), under a new owner where it names none. One that names the
 //    saved calibration's owner is refused another choice than that owner's claim records, in the
 //    configurator's words. A line whose reference is another time than the game's, forced or not, makes
@@ -234,9 +248,11 @@
 //    alignment again on a game without an owner, and the new alignment's mask is refused its publication:
 //    that game is NOT left pending, it holds an alignment its saved output is not of, and every later launch
 //    that makes its mask ends the same way until one with `--force-reconfigure`; under an owner it ends in the
-//    claim's refusal with the game's settings written; and a view's choice makes the configurator publish a
-//    view edit, which leaves the game pending for a later part's graph (CalibrationLaunch.h,
-//    ChoiceIsNotTheSavedCalibrations). Also behind the claim: a section's own `config-file`; a value of a
+//    claim's refusal with the game's settings written; a view's choice that the game's own file holds
+//    another value for makes the configurator publish a view edit, which the start-up reads before the claim
+//    since unit 30g (ViewEditLaunch.h, CompareLaunchWithItsLayers), and one the file holds no value for is
+//    met as a solver's choice is (CalibrationLaunch.h, ChoiceIsNotTheSavedCalibrations). Also behind the
+//    claim: a section's own `config-file`; a value of a
 //    layer that the application's parser of a section does not take; the places of the reference frame and of
 //    the mask's frame in the recording of a new game, of a forced calibration and of other source starts,
 //    whose cameras are found or synchronized only then, a place past the shorter camera's length among them
@@ -259,7 +275,7 @@
 //    which the application takes for "every sink of a render type is on": a line says it only with `RENDER`
 //    among its sinks, as the launcher's parser has it, and is refused by name where the word would switch on
 //    a sink the line does not name (ShowSwitchesAnotherSink). `--show-scaled` is the word of the panorama's
-//    own window, on the panorama's line with the render sink, and is named on every other line (item 18).
+//    own window, on the panorama's line with the render sink, and is named on every other line (item 19).
 //    Three lines never calibrate. The stitching benchmark's (`--benchmark-stitching-only`) plays a saved
 //    calibration, and where the start-up sees its launch calibrate it is refused by the game's name; the
 //    configurator's own refusal of it, behind the claim and before it writes, stands behind that. The
@@ -283,10 +299,11 @@
 //    OutputsOnAGraphTheCalibrationKeeps); the AMD launcher calibrates such a line in passes and plays it. A
 //    recording's replay on a launch of Program that calibrates, in the application's own sentence: the
 //    application ends that launch once it holds the game, and the AMD launcher before it reserves a calibration,
-//    so it is no part's to open. And a camera framed by the rink map on a launch that makes its alignment:
-//    the map is of the alignment the launch replaces (RinkFramingLaunch.h). The panorama's line under a
-//    manifest stays no line but for the stitched-only job (item 17), and a managed run under the stitched
-//    monitor stays refused by name (item 10).
+//    so it is no part's to open. And a camera framed by the rink map on a launch that makes its alignment,
+//    or frames it again (unit 30g, asked with the view edit's other questions): the map is of the alignment,
+//    or of the view, that the launch replaces (RinkFramingLaunch.h). The panorama's line under a manifest
+//    stays no line but for the stitched-only job (item 17), and a managed run under the stitched monitor
+//    stays refused by name (item 10).
 // 13. The player scan's two lines go on (unit 31f, ScanLaunch.h). A scan's line is item 7's line into the
 //    sink that discards with the report, both numbers, the search's seconds and where the scan starts, which
 //    is said once: by `--start-time`, or by the desktop's pair of a calibration reference and Playback start.
@@ -300,7 +317,7 @@
 //    only once its configurator has had the game. Its options may name what a line that plays may, the two
 //    keys the desktop puts there among it: the stitcher's show, and the control points' selection where it is
 //    the saved calibration's and no key below it. A stitched output that is turned is scanned at the
-//    rotation the game's saved output is of (item 18). A scan at another rotation would turn that output
+//    rotation the game's saved output is of (item 19). A scan at another rotation would turn that output
 //    (item 16), whose mask the configurator drops once the game is claimed: it is refused as a scan of a
 //    game that would be calibrated first is, by the game's name, with the two angles. Nor is a launch
 //    scanned in which a layer names one of three settings the two programs read in two places, the field
@@ -319,12 +336,12 @@
 //    count by one key and, where it names a reference, the plan's. A plan that names its clock is a
 //    wrapped scan's: the stitcher captures one pair and reads such a plan's stills from the recordings. A
 //    plan that names no clock is a scan's from a start time: the stitcher takes its pairs from the stream
-//    as they pass, so the line is opened where its stream begins at the plan's anchor (item 18) and
+//    as they pass, so the line is opened where its stream begins at the plan's anchor (item 19) and
 //    refused by name where it begins elsewhere. For this line alone a game that saves a
 //    frame plan without its retained frames is opened where the start-up sees the launch solve. It solves
 //    nothing, and it does not name the control points' selection: that key, which item 12's table has for
 //    a line that solves, is refused on it by name.
-// 14. Every other launch, one that items 6 to 13 and 15 to 18 do not open, is refused by name, before
+// 14. Every other launch, one that items 6 to 13 and 15 to 19 do not open, is refused by name, before
 //    diagnostics, before GStreamer and before a game is claimed: a launch that wrote a game's
 //    configuration and then ended at a refusal would leave the game
 //    changed for nothing. A refused launch writes nothing of a game. It is not that it writes nothing at
@@ -342,11 +359,10 @@
 //    roles and offsets and synchronize its cameras again, and the line is refused by name. The stitcher's
 //    precision (`pipeline.hmstitcher.properties.high-bit-depth`): the mode the launch resolves without the
 //    line's word, which is what the window's own Play names, the window loading its control from the saved
-//    game. Where the mode is another, eight bits by the line's own word is refused by name on every line,
-//    forced or the cameras' own under `auto`: no launch of this application has stitched at eight bits. Ten
-//    bits by another mode's word is opened where nothing is compared (the panorama alone, a mask of the first
-//    frame, a game that names no kept frame) or the frame the game's rink mask keeps is of ten bits, and
-//    refused over a frame kept at eight, for which the configurator makes that mask again. Eight bits with
+//    game. Where the mode is another, the precision the word gives is opened where nothing is compared (the
+//    panorama alone, a mask of the first frame, a game that names no kept frame) or the frame the game's rink
+//    mask keeps is of that precision, eight bits as ten (unit 30k), and refused over a kept frame of the
+//    other precision, for which the configurator makes that mask again. Eight bits with
 //    the stitched archive on the line is refused in the sinks' own words first. Both keys are refused on a
 //    launch the start-up sees calibrate or turn the saved output (item 16), whose table is closed: the
 //    window's line that calibrates is a later
@@ -375,9 +391,11 @@
 //      of the one application has measured and the AMD launcher's benchmark does.
 //    A scoreboard that is drawn or read at corners of the stitched output is asked as item 7 asks one of a
 //    launch that makes its alignment (unit 30d): without the corners, which the turn retires with the
-//    output they were chosen on, so that the cropper asks for them at its first picture. And the picture a
-//    paused run keeps for the layout's editor is refused by name on a launch that turns, as on one that
-//    calibrates: no launch has played either with the layout's variable.
+//    output they were chosen on, so that the cropper asks for them at its first picture. Under an archive
+//    or a preview that page is refused by name: no launch has played the page behind a turn. And the
+//    picture a paused run keeps for the layout's editor is refused by name on every launch that turns,
+//    Program's line that makes its mask again and the panorama's line that makes none: no launch has
+//    played a turn with the layout's variable.
 //    A rotation that was authorized while the game played, and neither published nor taken back, is read
 //    as the configurator's settling reads the saved settings (SeeAuthorization). One nobody holds, its
 //    process gone, is settled by the configurator when it loads the game, which gives back the corners the
@@ -409,8 +427,11 @@
 //    of it, the turn first (JobNotPlayedYet). A job under the variable of the layout's editor is no line.
 //    A job's scoreboard is its line's (item 7): a board drawn at saved corners and a board read with a
 //    layout are played, and a job that reads a board keeps the readings' timeline, which its run publishes.
-//    A job has nobody to choose a board's corners, and plays no scoreboard's camera: each is refused by the
-//    job's name (JobsScoreboardNotPlayed). The window's two settings on a job's line are item 15's.
+//    Corners nobody has chosen are answered as on the line without the flag (unit 31j): a detached run
+//    asks nobody, prompts disabled save the zeros, either with a layout in use is refused before the claim,
+//    and with neither the selector's page opens at the job's first picture. A job plays no scoreboard's
+//    camera, which is refused by the job's name (JobsScoreboardNotPlayed). The window's two settings on a
+//    job's line are item 15's.
 //    Every other refusal of a job is its line's own without the flag.
 //    The stitched-only job goes on too: the panorama's line into the stitched archive alone, in a managed
 //    run. The launcher's parser takes no archive on that line, so its reading is made of the line without
@@ -419,7 +440,34 @@
 //    managed run owes: the outputs' settings and the rink map's, which the sinks' side resolves behind the
 //    claim, what the outputs do not write of the archive's sink, and the manifest's kind. Where a question
 //    asks whether a line writes or shows, the stitched-only job writes.
-// 18. The line's remaining forms (unit 31h, LaunchForms.h). What no unit of the plan opens is refused by its
+// 18. The stitch's precision, on every line (unit 30k, StitchPrecision.h). The configurator stitches at eight bits
+//    for eight-bit cameras under `auto`, for a game saved with the ten-bit box off and for a line that says so, and
+//    the application plays such a launch; the AMD launcher stitches at ten bits whatever a game says. The question is
+//    asked right behind what the launch calibrates. Two parts of it are asked of every line, a benchmark's too.
+//    Settings under the launch's own that name the stitcher's precision another way than the configurator's key
+//    (another spelling of the stitcher's typed property, which its bin and the sources' side read all the same, or
+//    one of the stitcher's two private names) are refused by name, so that the start-up and the sources' side read
+//    one precision of every launch that is opened. And a mode that names no mode is refused in the configurator's
+//    sentence: the configurator ends every launch on one, a launch that turns the saved output or calibrates with
+//    its game written by then. The rest is asked of every line but a benchmark's, which makes no mask. At eight
+//    bits with the stitched archive on the line the launch is refused in the sinks' side's words: that archive is
+//    the stitcher's ten-bit panorama's, and the sinks' side would refuse the first panorama once the game is
+//    claimed. Where the line makes a rink mask of a selected time (a player scan's makes none) the frame the game
+//    keeps of that mask is read from its manifest, under the launch's limits of a kept frame (KeptFrameFormat.h).
+//    A frame over those limits is refused by name: the configurator would not load it and would make the mask
+//    again under the same limits. A frame of another precision than the launch's (a game the launcher calibrated
+//    keeps a ten-bit frame whatever its cameras) is one the configurator makes the mask again for, replacing the
+//    kept frame: the launch is one the start-up sees make its mask, and item 12 opens and refuses it as such. The
+//    cameras' depth under `auto` is read from the saved chapters' headers, only where the stitched archive or a
+//    kept frame that reads hangs on it.
+//    Left as they were: a kept frame that does not read for another reason than its limits, and the line whose
+//    own word gives the precision another mode, which is item 15's.
+//    A job's line (item 17) is asked it as every line is, behind what the job's own words refuse
+//    (JobLineRefused) and before every other question of a job: the stitched-only job, whose one sink is the
+//    stitched archive, is refused at eight bits in the sentence above; and a job whose game keeps the frame
+//    of its rink mask at another precision is one the start-up sees make its mask, which is a job that
+//    calibrates and is refused by the job's name with why (JobNotPlayedYet).
+// 19. The line's remaining forms (unit 31h, LaunchForms.h). What no unit of the plan opens is refused by its
 //    own name, with what to write in its place, in a second form of words (Refusal.h): "does not take WHAT:
 //    WRITE". At the ending, for a line the start-up reads no playback of: a word of the AMD launcher's own
 //    or of the NVIDIA application's, a letter one of the two option tables does not have, a question among
@@ -448,8 +496,8 @@
 //    the game, because the roles the game saves were inferred and no record keeps them, a detection
 //    benchmark, a player scan and a materialization are refused by the game's name; every other line goes
 //    on, and the places of a calibration's frames are then not asked.
-// docs/gpu-backend-one-application-plan.md, units 22 to 28, 29b, 30a, 30b, 30c, 30d, 30e, 30h, 31a, 31b, 31c,
-// 31e, 31f, 31g and 31h.
+// docs/gpu-backend-one-application-plan.md, units 22 to 28, 29b, 30a, 30b, 30c, 30d, 30e, 30g, 30h, 30k, 31a, 31b,
+// 31c, 31e, 31f, 31g, 31h and 31j.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -515,6 +563,7 @@
 #include "src/apps/hstream-cli/amd_sides/ScoreboardLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/SettingsBesideAPreview.h"
 #include "src/apps/hstream-cli/amd_sides/StartUpRecord.h"
+#include "src/apps/hstream-cli/amd_sides/StitchPrecision.h"
 #include "src/apps/hstream-cli/amd_sides/StitchedLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/TurnedLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/WindowLine.h"
@@ -1311,8 +1360,10 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   }
   // What the start-up sees of the calibration the launch makes (unit 30a): the application calibrates a
   // game that is new, pending, short of a file or of its mask, and one the line asks it to, into the sink
-  // that discards, into archives, under a preview and under the stitched monitor (unit 30b). What is a later
-  // part's of unit 30 is refused by name: a view edit, another canvas, a saved frame plan, a prompt. A
+  // that discards, into archives, under a preview and under the stitched monitor (unit 30b). What of a
+  // calibration is not played yet is refused by name (CalibrationOfALaterPart): a view edit or a prompt
+  // under outputs or in a managed run, saved maps that do not fit a launch whose solve is not its layers',
+  // a saved frame plan on a line of another count or reference or without its retained pictures. A
   // scoreboard that a calibration or a turn would leave without its corners is asked below, as a launch
   // without them (ScoreboardLaunch.h, unit 30d). And of the turn (unit 30c): whether the launch's rotation
   // is another than the one the game's saved output is of.
@@ -1329,9 +1380,28 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
       scans,
       materializes,
       launch.realtime};
-  const auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
+  auto seen = hm::application::amd::SeeCalibration(*resolved, calibrating, completion_asked);
   if (!seen.ok())
     return std::string(line_is) + " whose settings do not resolve: " + std::string(seen.status().message());
+  // The stitch's precision (unit 30k), on every line: the configurator stitches at eight bits where the cameras are
+  // eight-bit under `auto`, where the game was saved with the ten-bit box off and where the line says so, and the
+  // application plays an eight-bit stitch. What of it is the start-up's (StitchPrecision.h): the switch under
+  // another name than the configurator's key, in a layer under the launch's own, is refused by name on every line, a
+  // benchmark's too: the stitcher's bin and the sources' side would read it, and the configurator would not. A mode
+  // that names no mode is refused on every line in the configurator's sentence, which the configurator would say
+  // once the game is claimed. The stitched archive is the ten-bit panorama's: at eight bits the sinks' side would
+  // refuse the first panorama, once the game is claimed, and the launch is refused here in those words. And where
+  // the game's rink mask is of a selected time, the frame it keeps is of the precision of the stitch that made it:
+  // the configurator makes the mask again, in passes of their own, for a kept frame of another precision than the
+  // launch's (a game the AMD launcher calibrated keeps a ten-bit frame whatever its cameras), and that pass replaces
+  // the kept frame and the mask's files. Such a launch is one the start-up sees make its mask, from here on: what
+  // follows opens of it what a launch that makes its mask is opened for, and refuses the rest by its own words. A
+  // kept frame over the limits the launch's settings give one is refused by name: the configurator would make the
+  // mask again for a frame it does not load, under the same limits. The one launch left to a later question is the
+  // line whose own word gives the precision another mode than the launch has without it: the window's rule, below,
+  // holds that word to the kept frame and refuses the launch by name.
+  if (const auto precision = hm::application::amd::PrecisionNotPlayed(*resolved, calibrating, &*seen))
+    return *precision;
   // A benchmark plays a saved calibration and makes none. The application's configurator ends the stitching
   // benchmark for a game whose calibration is not complete, once the game is claimed and before it writes
   // (Configurator::prepare_stitching_benchmark); it asks that of the stitching benchmark alone, and a
@@ -1406,15 +1476,17 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
     // than its sinks take, or not at all.
     if (const auto maps = hm::application::amd::forms::CropperMapsNamed(*resolved))
       return *maps;
-    // A job's scoreboard (unit 31g, JobLaunch.h): a job has nobody to choose a board's corners and plays no
-    // scoreboard's camera, each refused by the job's name, ahead of the scoreboard's own question below,
-    // which opens the selector's page at a launch's first picture (unit 30d); a board drawn at saved corners
-    // and one read with a layout are played by a job as by every line into archives.
+    // A job's scoreboard (units 31g and 31j, JobLaunch.h): a job plays no scoreboard's camera, which is
+    // refused by the job's name, ahead of the scoreboard's own question below. Everything else of a job's
+    // scoreboard is that question's, as of the line without the flag (unit 30d): a board drawn at saved
+    // corners and one read with a layout are played, and what a launch without corners does at its first
+    // picture is answered by the environment the job runs in.
     if (job)
       if (const auto board = hm::application::amd::JobsScoreboardNotPlayed(*resolved))
         return *board;
     // A camera framed by the rink map on a launch that makes its alignment (unit 30b): the map is of the
-    // alignment the launch replaces, and no load of it succeeds behind the solve (RinkFramingLaunch.h).
+    // alignment the launch replaces, and no load of it succeeds behind the solve (RinkFramingLaunch.h). The
+    // same camera behind a view framed again was asked above, with the view edit's other questions.
     if (seen->solves)
       if (const auto framed = hm::application::amd::RinkFramingOverANewAlignment(*resolved, seen->why))
         return *framed;
@@ -1481,17 +1553,23 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
     if (const auto refused = hm::application::amd::StitchedPreviewNotShown(*resolved))
       return *refused;
   // A scoreboard (unit 30d, ScoreboardLaunch.h), on both lines: a launch that would end at its first
-  // picture behind the claim, the selector's page behind a calibration under an archive or a preview, the
-  // picture a paused run keeps for the layout's editor, and the directory of the readings' timeline. A
-  // launch the start-up sees make its alignment, or turn the saved output (unit 30c), is asked without the
-  // corners the game has saved: the configurator retires them with the output they were chosen on, and
-  // Program then asks for them at its first picture. A player scan's graph (unit 31f) has no cropper
+  // picture behind the claim, the selector's page behind a calibration into archives alone and behind a
+  // turn of the saved output under an archive or a preview, the picture a paused run keeps for the layout's
+  // editor on a launch that turns the saved output or frames the saved alignment again, and the directory of
+  // the readings' timeline. A
+  // launch the start-up sees make its alignment, frame it again (unit 30g) or turn the saved output (unit
+  // 30c), is asked without the corners the game has saved: the configurator retires them with the output
+  // they were chosen on, and Program then asks for them at its first picture; behind a view framed again
+  // that Program is not played yet, and was refused above. A player scan's graph (unit 31f) has no cropper
   // either: it draws no board and asks for no corners, and is asked as the panorama's line is.
   const hm::application::amd::ScoreboardLine board{
       launch.calibration_only || scans,
       seen->Calibrates(),
-      seen->solves || seen->turns,
-      renders || archives || stitched_job};
+      seen->solves || seen->reframes || seen->turns,
+      (archives || stitched_job) && !renders,
+      seen->turns && (archives || renders || stitched_job),
+      seen->turns,
+      seen->reframes};
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the
@@ -1518,11 +1596,17 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
     if (!materializes)
       if (const auto model = hm::application::amd::SolveMatcherModelMissing(resolved->Restored().values))
         return *model;
-    if (const auto unknown = hm::application::amd::SolveSwitchUnknown(resolved->Restored().values))
+  }
+  // The stitching library's four switches: a solve and a reframe both refuse a value they do not know where
+  // they begin, and by then the application has written the game: the calibration reserved, or the request
+  // staged under a new owner.
+  if (seen->solves || seen->reframes)
+    if (const auto unknown =
+            hm::application::amd::SolveSwitchUnknown(resolved->Restored().values, /*reframes=*/!seen->solves))
       return *unknown;
+  if (seen->solves)
     if (const auto counted = hm::application::amd::FrameCountReadTwoWays(*resolved))
       return *counted;
-  }
   // The two variables a desktop sets for a calibration, held to the settings as both programs hold them.
   if (seen->Calibrates())
     if (const auto variable = hm::application::amd::CalibrationVariablesConflict(*resolved))
@@ -1540,10 +1624,12 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // The desktop's main window's line (unit 30h): the two settings of the calibration that the window names on
   // every line it writes are open on a line that plays where naming them changes nothing the configurator
   // decides. The cameras' synchronization method, where it is the method the launch resolves without the
-  // line's word; the stitcher's precision, where its mode is, or, where the operator moved it to ten bits,
-  // where no kept frame is of eight. Eight bits by the line's own word is refused (WindowLine.h). A launch
-  // the start-up sees calibrate, or turn the saved output with nothing calibrated (unit 30c), was refused
-  // for either just above, by its closed table.
+  // line's word; the stitcher's precision, where its mode is, or, where the operator moved it, where no kept
+  // frame is of another precision than the line gives (WindowLine.h): eight bits by the line's own word is
+  // held to the kept frame as ten is (unit 30k). A launch the start-up sees calibrate, or turn the saved
+  // output with nothing calibrated (unit 30c), was refused for either just above, by its closed table; the
+  // line at the game's own mode over a kept frame of another precision is such a launch (the precision's
+  // question, above).
   if (const auto window = hm::application::amd::WindowLineNotPlayed(*resolved, calibrating, *seen))
     return *window;
   // Behind what the line may name: this unit opens no solve that a changed choice asks for, a matcher or a

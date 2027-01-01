@@ -76,7 +76,7 @@
 // `pipeline.application.complete-configuration` off ("An encoding job requires a game and complete
 // configuration"), and a structural file that is the bundled one under a name that ends in neither `.yaml`
 // nor `.yml`, which the application's parser refuses of a job.
-// docs/gpu-backend-one-application-plan.md, unit 31g.
+// docs/gpu-backend-one-application-plan.md, units 31g and 31j.
 namespace hm::application::amd {
 
 // The job's flag by its long name: both the application's table and the exporter write it bare.
@@ -201,20 +201,33 @@ std::optional<std::string> JobNotPlayedYet(
 
 struct ProgramLaunch;
 
-// A job's scoreboard, on Program's line; the panorama's draws and reads none. A board that is drawn at saved
-// corners and a board that is read with a layout are played by a job as by every line into archives (unit
-// 26): the job's archives are its managed run's, and a job that reads a board keeps the readings' timeline,
-// which its run publishes as one file more. Two uses are not played, and each is refused by the job's name
-// for a resolved launch, by the start-up's reading of a launch's scoreboard (ScoreboardLaunch.h,
-// ReadScoreboardUse: what the cropper will find decides whether it asks); nothing for any other launch:
+// A job's scoreboard, on Program's line; the panorama's draws and reads none. A job's scoreboard is its
+// line's: what the start-up asks of a scoreboard on every line (ScoreboardLaunch.h, unit 30d) it asks of a
+// job, in the line's own words.
+//
+// A board that is drawn at saved corners and a board that is read with a layout are played by a job as by
+// every line into archives (unit 26): the job's archives are its managed run's, and a job that reads a
+// board keeps the readings' timeline, which its run publishes as one file more.
+//
+// Corners nobody has chosen (unit 31j). The shared cropper answers a first picture without corners by its
+// environment, and the exported script neither sets nor unsets the two variables it reads: a job runs with
+// its caller's.
+//   - A detached run (`HSTREAM_PROGRAM_BATCH=1`, which the cluster's stage that runs the exported script
+//     sets): nobody is asked and nothing is saved, and the job plays without a scoreboard.
+//   - Prompts disabled (`HM_NO_SCOREBOARD=1`): the four zeros that switch the scoreboard off are saved into
+//     the game, and the job plays without one.
+//   - Either of them with a reading layout in use: the run would end at its first picture, and the launch
+//     is refused before the claim in the cropper's sentence (FirstPictureEndsTheLaunch).
+//   - Neither: the selector's page opens at the job's first picture and the job waits for its operator for
+//     as long as the page lives, thirty minutes. Under a finalizer the page's address is a line of the run's
+//     log alone. That is the shared application's answer on both backends; an unattended job is run detached.
+// Each is the answer of the same line without the flag, and nothing here refuses one.
+//
+// One use is not played by a job, and is refused by the job's name for a resolved launch, by the start-up's
+// reading of a launch's scoreboard (ScoreboardLaunch.h, ReadScoreboardUse); nothing for any other launch:
 //
 //   "an encode job with a scoreboard from its own camera (--encode-job with rink.scoreboard.camera.enabled):
-//   the one application plays no scoreboard's camera yet";
-//
-//   "an encode job that would ask for its scoreboard's corners (--encode-job; the launch draws or reads a
-//   scoreboard and GAME has no saved corners): a job runs with nobody to choose them". The shared cropper
-//   opens the selector's page at the first picture of such a launch and waits for its operator, with no
-//   deadline, and a job runs under a finalizer.
+//   the one application plays no scoreboard's camera yet".
 //
 // Nothing where that reading refuses the launch's settings: that is the line's own question's to say, in
 // the launcher's words.

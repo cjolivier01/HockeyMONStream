@@ -198,6 +198,20 @@ def draws_of(run):
     return draws
 
 
+def drew_its_pairs(name, run, window):
+    """A window that is shown from its launch's first pair to its last drew every pair of the run's last
+    record, and at most two pictures more. A preview that stops drawing behind its first picture fails here;
+    "more than none" let it pass. The bound is the kept launches': in each of the 83 that these cases accepted,
+    on both Radeons and by both programs, the window drew its pairs and one picture more, or two. A run that
+    says no last record has no count to hold its draws to."""
+    last = [line for _, line in run.log if line.startswith("HSTREAM_AMD_COMPLETE ") and " frames=" in line]
+    if last:
+        pairs, pictures = int(last[-1].split(" frames=", 1)[1].split()[0]), draws_of(run)[window][0]
+        assert pictures >= pairs, (name, "the window drew fewer pictures than the run's pairs", window, pictures, pairs)
+        assert pictures <= pairs + 2, (
+            name, "the window drew more than two pictures beyond the run's pairs", window, pictures, pairs)
+
+
 def pair_time(line):
     return int(next(word[8:] for word in line.split() if word.startswith("time-ns=")))
 
@@ -312,6 +326,9 @@ def protocol_case(context, name):
     plays no sound, starts on Stitched with the three layers, so that Program keeps the pace without being
     shown, and takes the other case's steps from Program's first picture on; over its pairs it never plays
     more video than the time that passed.
+
+    A stand-in's launch of `preview_protocol` is read in step (AmdPauseCommandCases.py, play): its run stands
+    behind each answer until the next command is in, so it does not reach its limit before the steps' last.
     """
     base, harness, said, reads = commands(), lifecycle(), context.preview, context.reads
     case = base.Case(context, name)
@@ -418,7 +435,7 @@ def protocol_case(context, name):
                 script.steps, env=preview_environment(case, {"HSTREAM_UI_PREVIEW_OVERLAYS": "players,play,rink"}))
         else:
             run = case.launch(case.line("RENDER", *words, "--ui-preview-active=program", SOUND), script.steps,
-                              env=preview_environment(case))
+                              env=preview_environment(case), in_step=True)
         stretches = held(case, run, len(script.steps), timelines=2)
         # Every answer about a channel, in the order the run gave them, is one the steps waited for, and no
         # other: the channel, what it answered, and the request it answered under.
@@ -604,6 +621,7 @@ def window_case(context, name):
         assert not sizes and set(draws) == {"program"}, (name, "the window's records", sizes, draws)
         assert draws["program"][0] > 0 and draws["program"][1] == 0, (
             name, "the window drew nothing or was cleared", draws)
+        drew_its_pairs(name, run, "program")
         changed = case.close()
         print(json.dumps(dict(case=name, role=context.role, exit=run.code, pairs=sum(map(len, stretches)),
                               steps=len(script.steps), draws=draws, changed=changed)), flush=True)
@@ -674,6 +692,9 @@ def key_pause_at_end_case(context, name):
     for its bin to forget an end between two is played again, `tries` times in all, and one of them has to
     have them there. The launcher has no such keys: it is given them at its last pair, says of each one it
     still reads that it has no such command, and ends as it does without them.
+
+    A stand-in's launch is read in step (AmdPauseCommandCases.py, play): its two ends stand apart until the
+    key that the first of them is answered with is in.
     """
     base = commands()
     case, pace = base.Case(context, name), context.pace
@@ -690,7 +711,7 @@ def key_pause_at_end_case(context, name):
             else:
                 steps = [(base.last_pair(end, context.period), "p"), (base.After(pace.key_quiet), "r")]
             run = case.launch(case.line("RENDER,FAKE", *preview_words(), SOUND, start=start), steps,
-                              env=preview_environment(case, base.BIN_LOG if application else None))
+                              env=preview_environment(case, base.BIN_LOG if application else None), in_step=True)
             runs.append(run)
             text = base.text_of(run)
             assert not application or len(run.taken) < 3, (
@@ -704,6 +725,7 @@ def key_pause_at_end_case(context, name):
             draws = draws_of(run)
             assert set(draws) == {"program"} and draws["program"][0] > 0 and draws["program"][1] == 0, (
                 name, "the window drew nothing or was cleared", draws)
+            drew_its_pairs(name, run, "program")
             given = base.forgotten_between(run)
             if given or not application:
                 break
@@ -773,12 +795,12 @@ PAUSES = ["pause_quit", "pause_desktop_quit", "pause_sigint", "pause_long", "pau
 def pauses_beside_preview_case(context, name):
     """The archives' pause cases, each line with the render sink beside its archives.
 
-    A sinks' bin with a render sink differs from one without in one setting: none of its branches' sinks
-    waits for a picture at a change of state. The eight pause cases of a run into archives are each played
-    by their own function, as they are written, with a preview into no window beside the archives, which
-    plays the recorded sound to the device that plays nothing. What each holds, it holds here: the
-    acknowledgments, no pair while the run is paused, a run that goes on, no output opened while the run is
-    paused, the status, and every archive whole with as many pictures as pairs were reported.
+    No sink of a sinks' bin waits for a picture at a change of state, with a render sink or without; beside a
+    preview that keeps the source's pace that lets a pause arrive. The eight pause cases of a run into archives
+    are each played by their own function, as they are written, with a preview into no window beside the
+    archives, which plays the recorded sound to the device that plays nothing. What each holds, it holds here:
+    the acknowledgments, no pair while the run is paused, a run that goes on, no output opened while the run
+    is paused, the status, and every archive whole with as many pictures as pairs were reported.
     """
     base = commands()
 
@@ -1449,12 +1471,14 @@ def play_case(context, name):
         raise AssertionError(("preview", "no such case", name))
 
 
-def preview_context(cli, application, game, start, directory, rate=None, patience=600, archive=None, reads=None):
+def preview_context(cli, application, game, start, directory, rate=None, patience=600, archive=None, reads=None,
+                    in_step=False):
     """What the cases are played with: the pause and command cases' context, with what each program says
-    about a preview and how a game and a run's leavings are read."""
+    about a preview and how a game and a run's leavings are read. `in_step` is a stand-in's test's: its
+    launches may be read in step (AmdPauseCommandCases.py, play)."""
     base, harness = commands(), lifecycle()
     context = base.Context(cli, application, game, start, directory, rate=rate,
-                           pace=base.PACE._replace(patience=patience), archive=archive)
+                           pace=base.PACE._replace(patience=patience), archive=archive, in_step=in_step)
     context.preview = ANSWERS[context.role]
     context.reads = reads or Reads(
         canvas=lambda: harness.saved_canvas(game), camera=lambda: harness.camera_picture(game, "left"),
