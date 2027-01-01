@@ -114,11 +114,13 @@ where one is selected, the scoreboard proposal and the rink landmark model,
 in `hstream-cli` and its plugins, the desktop and `hstream-web-job`, and in
 their tests. With the process's first session the client made
 `~/.cache/Microsoft/DeveloperTools/.onnxruntime/` (under `XDG_CACHE_HOME`
-instead where that is set) with `deviceid`, a random identifier of the account
-on that computer, and `onnxruntime.db`, the events not sent yet; it left
-`.ses` in `TMPDIR`, or in `/tmp` without one, and 1.30.0 also left an empty
-`mat-debug-<pid>.log` there for each process, which nothing removes. Nine
-seconds later, and again at longer and longer intervals, it connected to
+instead where that is an absolute path) with `deviceid`, a random identifier
+of the account on that computer, and `onnxruntime.db`, the events not sent
+yet; it left `.ses` in `TMPDIR`, or in `/tmp` without one, and 1.30.0 also
+left a `mat-debug-<pid>.log` there for each process, which the client does not
+remove. That file is empty unless the client wrote an error into it, as when
+several processes used the store at once. Nine seconds later, and again at
+longer and longer intervals, it connected to
 `mobile.events.data.microsoft.com` over HTTPS, through `https_proxy` where one
 is set. The events of a process that ended sooner stayed in the store, and the
 runtime's source says the next run sends them. HStream's programs now start no
@@ -158,18 +160,38 @@ whichever copy of the runtime they load. The C library does not promise that a
 is at the load and the later look writes only when a caller has changed the
 variable in between. A plugin that carries the library into a program that
 does not link it writes when the plugin is loaded, whatever threads that
-program has by then. The scripts under `scripts/` that import the
-`onnxruntime` Python package set the variable before their first import from
-outside the standard library, because that package makes its client when it is
-imported, and `scripts/create_player_model_export_env.sh` sets it for its
-import check.
+program has by then.
+
+The `onnxruntime` Python package makes the same client when it is imported,
+and a script can load that package without naming it. In a model-preparation
+environment (Python 3.14, kornia 0.8.3, mmcv 2.2.0, the PyPI `onnxruntime`
+1.30.0) with the client left on, an import of `kornia` loaded it, because
+kornia 0.8.3 imports it for its LightGlue ONNX module, and so did an import of
+what imports kornia there: `lightglue`, and that environment's build of
+`mmcv` with `mmdet`, `mmpose`, `mmaction` and HockeyMON's
+`hmlib.segm.ice_rink` over it. `torchmetrics` 1.9.0 was read, not run: it
+imports the package where `librosa` and `requests` are installed too, and
+`pytorch_lightning` imports torchmetrics and `strhub` imports
+pytorch_lightning. So the scripts under `scripts/` that import `onnxruntime`
+or one of those packages set the variable before their first import from
+outside the standard library, `src/libs/stitching/CalibrationParityReference.py`
+does the same, and `scripts/create_player_model_export_env.sh` sets it on its
+two import checks. That is a list of what was seen or read in one environment:
+a package that loads the runtime and is not on it is not covered, nor is one
+that loads it later, inside a call. Other projects' scripts kept in this tree,
+the exporters under `utils/` and the scripts under `skills/deepstream/`, set
+nothing.
 
 `//src/libs/onnx:telemetry_test` makes a first session from memory and one
 from a file, each in a process started with `ORT_DISABLE_TELEMETRY=0`, a home
 and a `TMPDIR` of its own and a loopback listener named as the proxy, and
 fails on anything left in either directory and on anything that asks the
 listener within twelve seconds. `//scripts:onnxruntime_telemetry_test` reads
-the scripts.
+the Python and shell files directly under `scripts/` and that one file of
+`src/libs/stitching/`. It keeps the list of those packages, and fails for a
+script that imports one of them and does not set the variable first, and for a
+one-line Python command of a shell script that imports one without the
+variable on it.
 
 ## Moving existing files
 

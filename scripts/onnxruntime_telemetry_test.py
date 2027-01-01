@@ -1,10 +1,12 @@
-"""The scripts here that import onnxruntime switch its telemetry off first.
+"""The Python files here that load onnxruntime switch its telemetry off first.
 
 The interpreter's own onnxruntime package (1.30 and later) makes its event client when it is imported, and
 ORT_DISABLE_TELEMETRY=1 in the environment before that import leaves the client unmade
-(docs/user-storage.md). A script that imports the package therefore sets the variable itself, as a statement
-of its own module with nothing but standard-library imports before it, so that no import of the script's,
-direct or through another package, comes first. This reads the sources; it imports none of them.
+(docs/user-storage.md). A script loads the package by importing it, or by importing a package that imports
+it: LOADS_RUNTIME names the packages that can. A script that imports one of them therefore sets the variable
+itself, as a statement of its own module with nothing but standard-library imports before it, so that no
+import of the script's, direct or through another package, comes first. This reads the sources; it imports
+none of them, and it knows a package that loads the runtime by that list alone.
 """
 
 import ast
@@ -13,21 +15,57 @@ import sys
 import unittest
 from pathlib import Path
 
-# One line a script that imports onnxruntime.
+# The packages an import of which can load onnxruntime where it is installed. All but torchmetrics,
+# pytorch_lightning and strhub were seen to, in a model-preparation environment (Python 3.14, kornia 0.8.3,
+# mmcv 2.2.0, the PyPI onnxruntime 1.30.0) with the client left on and no network: the import left the
+# client's store under the home.
+#   kornia        0.8.3 imports onnxruntime for its LightGlue ONNX module
+#   lightglue     imports kornia
+#   mmcv          that environment's build imports kornia; mmdet, mmpose, mmaction and hmlib.segm.ice_rink
+#                 import mmcv
+#   torchmetrics  read, not run: 1.9.0 imports onnxruntime where librosa and requests are installed too;
+#                 pytorch_lightning 2.6.1 imports torchmetrics, and strhub imports pytorch_lightning
+# A package that is found to load it joins this list, and the files that import it the lists below.
+LOADS_RUNTIME = (
+    "onnxruntime",
+    "hmlib",
+    "kornia",
+    "lightglue",
+    "mmaction",
+    "mmcv",
+    "mmdet",
+    "mmpose",
+    "pytorch_lightning",
+    "strhub",
+    "torchmetrics",
+)
+
+# One line a script that imports one of them.
 SWITCHED = (
     "compare_hockey_appearance.py",
     "compare_superpoint_matcher_onnx.py",
+    "export_dedode_lightglue_onnx.py",
     "export_dinov2_appearance.py",
+    "export_hm_yolov8_onnx.py",
     "export_rink_landmarks_onnx.py",
     "export_scoreboard_model.py",
+    "prepare_player_jersey_fixture.py",
     "prepare_player_models.py",
+    "prepare_player_pose_fixture.py",
     "prepare_recording_int8.py",
     "quantize_detector_onnx.py",
     "quantize_detector_onnx_test.py",
 )
 
-# One line a shell script that runs a Python command which imports it.
-SWITCHED_COMMANDS = ("create_player_model_export_env.sh",)
+# One line a Python file of another directory that imports one of them, from the repository's root. This test
+# does not look for such files: it holds the ones named here.
+SWITCHED_ELSEWHERE = ("src/libs/stitching/CalibrationParityReference.py",)
+
+# One line a command of a shell script that runs Python with an import of one of them.
+SWITCHED_COMMANDS = (
+    "create_player_model_export_env.sh",
+    "create_player_model_export_env.sh",
+)
 
 SCRIPTS = Path(__file__).parent
 SWITCH = 'os.environ["ORT_DISABLE_TELEMETRY"] = "1"\n'
@@ -42,8 +80,17 @@ def imported_roots(node):
     return set()
 
 
-def imports_runtime(tree):
-    return any("onnxruntime" in imported_roots(node) for node in ast.walk(tree))
+def loads_runtime(tree):
+    """Whether an import statement anywhere in the tree names onnxruntime or a package that can load it."""
+    return any(imported_roots(node) & set(LOADS_RUNTIME) for node in ast.walk(tree))
+
+
+def command_loads_runtime(line):
+    """Whether a line of a shell script runs Python with an import statement that names one of them."""
+    if line.lstrip().startswith("#"):
+        return False
+    names = "|".join(re.escape(name) for name in LOADS_RUNTIME)
+    return bool(re.search(r"python.*\bimport\b[^;\n]*\b(?:%s)\b" % names, line))
 
 
 def is_switch(node):
@@ -81,24 +128,28 @@ def switched_first(source):
 
 
 class SwitchTest(unittest.TestCase):
-    def test_the_listed_scripts_are_the_ones_that_import_the_runtime(self):
-        importers = sorted(
-            path.name for path in SCRIPTS.glob("*.py") if imports_runtime(ast.parse(path.read_text()))
-        )
-        self.assertEqual(importers, sorted(SWITCHED))
+    def test_the_listed_scripts_are_the_ones_that_load_the_runtime(self):
+        loaders = sorted(path.name for path in SCRIPTS.glob("*.py") if loads_runtime(ast.parse(path.read_text())))
+        self.assertEqual(loaders, sorted(SWITCHED))
 
     def test_each_script_sets_the_switch_before_anything_but_the_standard_library(self):
         for name in SWITCHED:
             with self.subTest(script=name):
                 self.assertIsNone(switched_first((SCRIPTS / name).read_text()))
 
-    def test_a_shell_script_sets_the_switch_on_a_command_that_imports_the_runtime(self):
-        imports = re.compile(r"python.*\bimport\b[^;\n]*\bonnxruntime\b")
+    def test_a_listed_file_of_another_directory_loads_the_runtime_and_sets_the_switch_the_same_way(self):
+        for name in SWITCHED_ELSEWHERE:
+            with self.subTest(file=name):
+                source = (SCRIPTS.parent / name).read_text()
+                self.assertTrue(loads_runtime(ast.parse(source)))
+                self.assertIsNone(switched_first(source))
+
+    def test_a_shell_script_sets_the_switch_on_a_command_that_loads_the_runtime(self):
         commands = [
             (path.name, line.strip())
             for path in sorted(SCRIPTS.glob("*.sh"))
             for line in path.read_text().splitlines()
-            if imports.search(line) and not line.lstrip().startswith("#")
+            if command_loads_runtime(line)
         ]
         self.assertEqual([name for name, _ in commands], list(SWITCHED_COMMANDS))
         for name, command in commands:
@@ -108,11 +159,13 @@ class SwitchTest(unittest.TestCase):
     def test_what_the_check_takes(self):
         self.assertIsNone(switched_first('"""A script."""\nfrom __future__ import annotations\nimport os\n' + SWITCH))
         self.assertIsNone(switched_first("import os\nfrom pathlib import Path\n" + SWITCH + "import onnxruntime\n"))
+        self.assertIsNone(switched_first("import os\n" + SWITCH + "def main():\n    from mmdet.apis import x\n"))
 
     def test_what_the_check_refuses(self):
         refused = {
             "a package before the switch": "import os\nimport numpy\n" + SWITCH,
             "the runtime before the switch": "import os\nimport onnxruntime\n" + SWITCH,
+            "a package that loads the runtime before the switch": "import os\nimport kornia\n" + SWITCH,
             "a module of the scripts' own before the switch": "import os\nfrom scripts import quantizer\n" + SWITCH,
             "the switch inside a function": "import os\ndef main():\n    " + SWITCH,
             "a statement before the switch": "import os\nvalue = compute()\n" + SWITCH,
@@ -122,17 +175,38 @@ class SwitchTest(unittest.TestCase):
             ),
             "another variable": 'import os\nos.environ["ORT_TELEMETRY"] = "1"\n',
             "no switch": "import os\nimport onnxruntime\n",
+            "no switch before a package that loads the runtime": "def main():\n    from mmdet.apis import x\n",
         }
         for what, source in refused.items():
             with self.subTest(what=what):
                 self.assertIsNotNone(switched_first(source))
 
     def test_an_import_inside_a_function_or_of_a_submodule_counts(self):
-        self.assertTrue(imports_runtime(ast.parse("def run():\n    import onnxruntime as ort\n")))
-        self.assertTrue(imports_runtime(ast.parse("from onnxruntime.quantization import quantize_static\n")))
+        self.assertTrue(loads_runtime(ast.parse("def run():\n    import onnxruntime as ort\n")))
+        self.assertTrue(loads_runtime(ast.parse("from onnxruntime.quantization import quantize_static\n")))
         guarded = "try:\n    import cv2, onnxruntime\nexcept ImportError:\n    pass\n"
-        self.assertTrue(imports_runtime(ast.parse(guarded)))
-        self.assertFalse(imports_runtime(ast.parse("import onnx\nfrom . import onnxruntime\nname = 'onnxruntime'\n")))
+        self.assertTrue(loads_runtime(ast.parse(guarded)))
+        self.assertFalse(loads_runtime(ast.parse("import onnx\nfrom . import onnxruntime\nname = 'onnxruntime'\n")))
+
+    def test_an_import_of_a_package_that_loads_the_runtime_counts(self):
+        for package in LOADS_RUNTIME:
+            with self.subTest(package=package):
+                self.assertTrue(loads_runtime(ast.parse("import %s\n" % package)))
+        self.assertTrue(loads_runtime(ast.parse("import kornia.feature as KF\n")))
+        self.assertTrue(loads_runtime(ast.parse("def main():\n    from mmdet.apis import init_detector\n")))
+        self.assertTrue(loads_runtime(ast.parse("def main():\n    from strhub.data.module import Module\n")))
+        quiet = "import numpy\nimport torch\nimport mmengine\nfrom transformers import AutoModel\nname = 'kornia'\n"
+        self.assertFalse(loads_runtime(ast.parse(quiet)))
+        self.assertFalse(loads_runtime(ast.parse("import kornia_rs\nimport mmcv_lite\nfrom . import mmdet\n")))
+
+    def test_what_counts_as_a_command_that_loads_the_runtime(self):
+        self.assertTrue(command_loads_runtime("python3 -c 'import onnxruntime'"))
+        self.assertTrue(command_loads_runtime('"$base_python" -c \'import torch, torchvision, mmcv; print(mmcv)\''))
+        self.assertTrue(command_loads_runtime('ORT_DISABLE_TELEMETRY=1 "$env/bin/python" -c "import kornia"'))
+        self.assertFalse(command_loads_runtime("python3 -c 'import yaml'"))
+        self.assertFalse(command_loads_runtime("python3 -c 'import torch; print(\"kornia\")'"))
+        self.assertFalse(command_loads_runtime("# python3 -c 'import onnxruntime'"))
+        self.assertFalse(command_loads_runtime("pip install onnxruntime"))
 
 
 if __name__ == "__main__":

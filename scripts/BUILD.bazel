@@ -330,7 +330,9 @@ py_test(
     main = "quantize_detector_onnx_test.py",
 )
 
-# docs/user-storage.md: a script that imports onnxruntime switches its telemetry off first.
+# docs/user-storage.md: a script that imports onnxruntime, or a package that can load it, switches its
+# telemetry off first. The test reads the scripts of this directory and the one Python file elsewhere that
+# it names.
 py_test(
     name = "onnxruntime_telemetry_test",
     size = "small",
@@ -338,7 +340,7 @@ py_test(
     data = glob(
         ["*.py", "*.sh"],
         exclude = ["onnxruntime_telemetry_test.py"],
-    ),
+    ) + ["//src/libs/stitching:CalibrationParityReference.py"],
 )
 
 py_test(
