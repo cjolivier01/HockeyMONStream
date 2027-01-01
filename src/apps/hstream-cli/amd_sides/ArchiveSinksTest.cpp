@@ -15,6 +15,7 @@
 #include <sys/resource.h>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -378,10 +379,20 @@ struct Asked {
   std::atomic<int> ends_begun{0};
   // What happened, in order: `pair`, `end`.
   std::vector<std::string> log;
+  // Told each time a pair is said.
+  std::condition_variable pair_said;
 
   size_t Pairs() {
     std::lock_guard<std::mutex> lock(mutex);
     return pairs.size();
+  }
+  // Waits for the saying of so many pairs itself, and by no pace of this host: a host that is busy beside
+  // the test can use up any time a wait by the clock is given. The two minutes only end a run in which the
+  // pairs never come. True where exactly so many are said.
+  bool PairsSaid(size_t count) {
+    std::unique_lock<std::mutex> lock(mutex);
+    pair_said.wait_for(lock, std::chrono::minutes(2), [&] { return pairs.size() >= count; });
+    return pairs.size() == count;
   }
   int Ends() {
     std::lock_guard<std::mutex> lock(mutex);
@@ -581,6 +592,7 @@ struct Graph {
         std::lock_guard<std::mutex> lock(asked->mutex);
         asked->pairs.emplace_back(sequence, timestamp);
         asked->log.push_back("pair");
+        asked->pair_said.notify_all();
       };
       outputs.end_out = [asked = asked] {
         ++asked->ends_begun;
@@ -1801,7 +1813,7 @@ void TestASeek() {
     if (!graph.made.ok() || !graph.Play())
       return;
     graph.Push(graph.program, 0);
-    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out of both outputs");
+    Expect(graph.asked->PairsSaid(1), "a pair is out of both outputs");
     graph.At(kPreview).Set([&] { graph.At(kPreview).seek_answer = absl::DeadlineExceededError("the window"); });
     graph.At(kProgram).Set([&] { graph.At(kProgram).seek_answer = absl::AbortedError("its file"); });
     const absl::Status both = BeginArchiveSinksSeek(graph.bin->bin, 101);
@@ -3515,7 +3527,7 @@ void TestAPausedProcess() {
       return;
     graph.Push(graph.program, 0);
     graph.Push(graph.panorama, 0);
-    Expect(Until([&] { return graph.asked->Pairs() == 1; }), "a pair is out of both outputs");
+    Expect(graph.asked->PairsSaid(1), "a pair is out of both outputs");
     graph.At(kProgram).Set([&] { graph.At(kProgram).hold_finish = true; });
     graph.End(graph.program);
     Expect(Until([&] { return FinishesOf(graph, kProgram) == 1; }), "Program's output is being finished");

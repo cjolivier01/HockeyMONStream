@@ -7474,7 +7474,12 @@ the graph far ahead of, and is captured as it plays. `amd_preview_capture_test`
 and `streaming_preview_capture_test` run
 either CLI on a real recording, offscreen: they decode the frames each receipt
 names on the CPU, put them through the game's saved maps and the receipt's
-crop, and require the captured image to be those frames and no neighbour's.
+crop, and require the captured image to be those frames and no neighbour's,
+with their levels and their colours: the comparison is made a channel at a
+time, each channel has to fit the frames' with a gain between 0.95 and 1.05
+and an offset within eight levels of 255, and each two channels' difference
+has to follow theirs. `amd_preview_capture_picture_test` holds that
+comparison to pictures it makes, without a device.
 Their case `paced`, which is not among the default cases, does the same for a
 Program preview at normal speed without sound. The launches of one run of
 either test share a state directory inside the test's temporary directory,
