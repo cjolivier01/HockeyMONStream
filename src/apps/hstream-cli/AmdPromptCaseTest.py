@@ -195,7 +195,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}) or (case in HOLDING and not leases):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 21, "twenty-one cases")
+        expect(len(module.CASES) == 22, "twenty-two cases")
         expect(module.NOT_PLAYED == {"launcher": module.NOT_PLAYED["launcher"]} and
                list(module.NOT_PLAYED["launcher"]) == ["restart_edit"], "one case is not played by one role")
         refused(None, "restart_edit", False, "not played by this program")
@@ -317,6 +317,23 @@ def main():
                 ("channel_silent", "monitor_own_graph", True, ("the channels that said a first picture",)),
                 ("channel_silent", "monitor_own_graph", False, ("the channels that said a first picture",)),
                 ("preview_archives", "monitor_own_graph", True, ("an archive was written",)),
+                # The same from the recording's start, in the graph that goes on playing (unit 30m's second
+                # part): the prompts, the channel behind them at its picture's size, the application's own
+                # record that it kept its graph, and the pairs as each program counts a kept graph's.
+                ("leveling_unasked", "monitor_kept_graph", True, ("the stages",)),
+                ("crop_unasked", "monitor_kept_graph", False, ("the prompts' records",)),
+                ("paint_unasked", "monitor_kept_graph", True, ("the prompts' records",)),
+                ("strokes_lost", "monitor_kept_graph", False, ("the mask's strokes",)),
+                ("channel_silent", "monitor_kept_graph", True, ("the channels that said a first picture",)),
+                ("shows_early", "monitor_kept_graph", True, ("the channels that said a first picture",)),
+                ("picture_unfitted", "monitor_kept_graph", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "monitor_kept_graph", False, ("the size of the channel's first picture",)),
+                ("preview_archives", "monitor_kept_graph", False, ("an archive was written",)),
+                ("graph_rebuilt", "monitor_kept_graph", True, ("the restart's own record of its graph",)),
+                ("graph_unsaid", "monitor_kept_graph", True, ("the restart's own record of its graph",)),
+                ("kept_at_limit", "monitor_kept_graph", True, ("the pairs against the line's limit",)),
+                ("kept_past_limit", "monitor_kept_graph", False, ("the pairs against the line's limit",)),
+                ("directory_left", "monitor_kept_graph", True, ("a prompt's directory is left",)),
                 # A managed run for the telemetry alone under the prompts.
                 ("finalizer:receipt_open", "desk_telemetry_managed", True, ("the run's receipt",)),
                 ("finalizer:telemetry_unpublished", "desk_telemetry_managed", False, ("the telemetry published",)),

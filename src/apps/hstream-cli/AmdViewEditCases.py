@@ -106,7 +106,9 @@ CASES = ["view_saved", "class_in_process", "class_tools", "class_crop", "class_l
          # A view edit in a managed run, which is what a desktop's Play with an export on is.
          "view_width_managed", "view_own_managed", "view_own_managed_recording", "view_saved_managed",
          # And into archives alone, the desktop's Play with an export on and no preview.
-         "view_width_managed_archives"]
+         "view_width_managed_archives",
+         # A view edit in the graph that goes on playing, under a preview (unit 30m's second part).
+         "view_monitor_kept", "view_width_monitor_kept", "view_width_kept_preview"]
 
 # The cases a role does not play, each with why. Named by hand such a case fails with that sentence.
 NOT_PLAYED = {
@@ -390,25 +392,26 @@ def under(case, run, what, frames, sinks, panorama=False):
     return names, calibration.shown(case, run, what, "stitched" if panorama else "program") if shows else None
 
 
-def play_saved(case, plan, what, panorama=False, extra_env=None, sinks=None, managed=False):
+def play_saved(case, plan, what, panorama=False, extra_env=None, sinks=None, managed=False, start=None):
     """One staged request played by the desktop's line, by the program under test: Program's line, which makes
     the rink mask, or the panorama's alone, which makes none; into the sink that discards, or with `sinks`
-    in its place; `managed`, as a managed run, which is what the desktop's Play with an export on is. Returns
-    what was found: the pairs, the canvas made, what the saved state says of the mask, what the launch
-    published, and with `sinks` its archives (a managed run's as it published them) and the pictures its
-    preview drew."""
+    in its place; `managed`, as a managed run, which is what the desktop's Play with an export on is; from
+    where every case begins, or from `start`. Returns what was found: the pairs, the canvas made, what the
+    saved state says of the mask, what the launch published, and with `sinks` its archives (a managed run's as
+    it published them) and the pictures its preview drew. The launch is kept as the case's `last_run`."""
     request = case.stage(plan)
     owner = request["desired_owner"]
     before, kept = case.published(), alignment(case.state / OPTIMIZED)
     unsolving, called = case.unsolving()
     env = case.desk_view(owner, **unsolving, **(extra_env or {}))
-    line = case.view_line("--clean-expected-invalidation-id=" + owner, panorama=panorama)
+    line = case.view_line("--clean-expected-invalidation-id=" + owner, panorama=panorama, start=start)
     if sinks:
         line, env = with_outputs(case, line, sinks, panorama, env)
     run_name = None
     if managed:
         line, run_name = case.managed(line)
     run = case.launch(line, env=env)
+    case.last_run, case.last_line = run, line
     frames = case.reframed(run, what, before, kept, owner, mask=not panorama)
     if managed:
         names = case.published_run(run_name, what, frames, sinks)
@@ -707,13 +710,14 @@ def observed(case, run):
     return "refuses" if run.code else "nothing"
 
 
-def launch_at(case, what, line, key, width, same_view=None, env=None):
+def launch_at(case, what, line, key, width, same_view=None, env=None, panorama=False):
     """One launch of `line`, whose width limit is `width` (0: it names none), on this case's game, which holds a
     calibration. `same_view` says that a reframe frames the view the game had (its maps are then the same bytes,
     written again); where it is not given, that is so where the line's width is the saved record's. What the
     launch made of it is read from its records and said first (a line `=== observed`), whatever it is; then it
     is held to the rules of what it made; and to the table's answer for `key` last. The launch's run is kept
-    as the case's `last_run`. Returns what was found."""
+    as the case's `last_run`. `panorama` says that the line is the panorama's, which makes no rink mask and
+    tracks nobody. Returns what was found."""
     answer_ = case.context.views[key]
     owner, maps = case.owner(), case.maps()
     before, listing = case.published(), case.listing()
@@ -741,7 +745,7 @@ def launch_at(case, what, line, key, width, same_view=None, env=None):
     elif did == "reframes":
         # The view framed is the one the game had where the line's width is the maps' own: the maps are then
         # held to be written again by their times, and not by their bytes.
-        frames = case.reframed(run, what, before, kept, None,
+        frames = case.reframed(run, what, before, kept, None, mask=not panorama,
                                same_view=str(width) == width_before if same_view is None else same_view)
         untouched = [name for (name, was), (_, now) in zip(maps, case.maps()) if was == now]
         assert not untouched, (case.name, what, "the maps were not written again", untouched)
@@ -750,8 +754,8 @@ def launch_at(case, what, line, key, width, same_view=None, env=None):
         assert found["width"] == str(width), (case.name, what, "the width the maps are of", found["width"])
     elif did == "solves":
         case.ended_well(run, what)
-        frames = case.played(run, what)
-        case.solved(run, what)
+        frames = case.played(run, what, tracks=not panorama)
+        case.solved(run, what, mask=not panorama)
         assert case.maps() != maps, (case.name, what, "the maps were not made again")
         assert bool(state.get("invalidation_id")) == bool(owner) and (not owner or state["invalidation_id"] != owner), (
             case.name, what, "the owner after the calibration", owner, state.get("invalidation_id"))
@@ -985,6 +989,65 @@ def view_monitor(case):
     playback, into no window here, and no file is written."""
     return saved_under(case, "a saved view edit on the panorama's line under the stitched monitor", "RENDER",
                        panorama=True)
+
+
+def kept_there(case, what, line, text, frames):
+    """What a launch from the recording's start that made its calibration in the graph its line asks for is held
+    to for that graph: the application says in its restart's own record that it kept the graph, and plays on in
+    it, so its pairs run past the line's limit; the launcher, which calibrates in passes, says no such record
+    and says the limit's pairs. Returns the limit, in pairs."""
+    limit = against_the_limit(case, what, line, text, frames)
+    said = re.findall(r"^HSTREAM_TIMING scope=calibration step=restart ms=\S+ detail=(\S+)$", text, re.M)
+    wanted = ["kept"] if case.context.answers["kept_count"] == "more" else []
+    assert said == wanted, (case.name, what, "the restart's own record of its graph", said, wanted)
+    return limit
+
+
+def view_monitor_kept(case):
+    """`view_monitor` from the recording's start: the desktop's Play of the stitched panorama of a game whose
+    view edit is saved, under its window, as the window writes it with its Playback start as shipped. The
+    panorama's line makes no mask, so the view is framed in the line's own graph; from the recording's start,
+    not paced, the application keeps that graph and goes on playing in it, with the stitched monitor on it,
+    whose first picture has the size of the canvas the view was framed to. The launcher frames in a pass of its
+    own and plays. No file is written."""
+    began = time.monotonic()
+    what = "a saved view edit on the panorama's line under the stitched monitor, in the graph that goes on playing"
+    found = play_saved(case, "width", what, panorama=True, sinks="RENDER", start="0")
+    limit = kept_there(case, what, case.last_line, text_of(case.last_run), found["frames"])
+    return dict(frames=found["frames"], limit=limit, canvas=found["canvas"], mask=found["mask"],
+                archives=found["archives"], drawn=found["drawn"], seconds=round(time.monotonic() - began, 1))
+
+
+def view_width_monitor_kept(case):
+    """Another canvas width by the panorama's line, from the recording's start, under the stitched monitor. The
+    application's configurator stages the view edit itself and its stitcher frames the saved alignment again in
+    the graph the line asks for, which the application keeps and goes on playing in, with the monitor on it;
+    the launcher makes the alignment again in passes of its own and plays. The monitor's first picture has the
+    size of the canvas at the new width. No file is written."""
+    case.based(start="0")
+    what = "another canvas width by the panorama's line, in the graph that goes on playing, under the monitor"
+    line, env = with_outputs(case, case.base_line("--stitching-calibration-only", start="0", width=1536), "RENDER",
+                             panorama=True)
+    found = launch_at(case, what, line, "width", 1536, env=env, panorama=True)
+    names, drew = under(case, case.last_run, what, found["frames"], "RENDER", panorama=True)
+    limit = kept_there(case, what, line, text_of(case.last_run), found["frames"])
+    return dict(frames=found["frames"], limit=limit, width=found["did"], canvas=found["canvas"], archives=names,
+                drawn=drew, seconds=found["seconds"])
+
+
+def view_width_kept_preview(case):
+    """`view_width_kept` under Program's preview: another canvas width by Program's line with a rink mask of the
+    first frame, from the recording's start. The application frames the saved alignment again and makes the
+    mask in the graph the line asks for, which it keeps and goes on playing in, with Program's preview on it;
+    the launcher solves in passes of its own and plays. Program is shown once. No file is written."""
+    case.based(start="0", mask_time="auto")
+    what = "another canvas width by the line, in the graph that goes on playing, under Program's preview"
+    line, env = with_outputs(case, case.base_line(start="0", mask_time="auto", width=1536), "RENDER")
+    found = launch_at(case, what, line, "width", 1536, env=env)
+    names, drew = under(case, case.last_run, what, found["frames"], "RENDER")
+    limit = kept_there(case, what, line, text_of(case.last_run), found["frames"])
+    return dict(frames=found["frames"], limit=limit, width=found["did"], canvas=found["canvas"], archives=names,
+                drawn=drew, seconds=found["seconds"])
 
 
 def view_width_outputs(case):

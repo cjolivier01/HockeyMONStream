@@ -37,11 +37,8 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     switched off: the panorama's line with the group and the count; the alignment is made
                     in the launch's own graph, which is made again behind it, and the stitched picture plays.
                     The case is of a start behind the recording's beginning, and refuses another: from the
-                    beginning, not paced, the application keeps the graph it calibrates in, and it refuses
-                    this line there for the scoreboard layout's variable, which is not kept on a kept graph
-                    under an output (the monitor on such a graph is played without the variable: the
-                    calibration's cases), where the launcher calibrates in passes and plays it; no case
-                    here plays that
+                    beginning, not paced, the application keeps the graph it calibrates in, which is another
+                    launch (`kept_stitched`)
     restart         Restart Stage, which the window forces for a run in Stitching Calibration mode alone. A
                     game calibrated in that mode by a desktop that embeds no window, with Render off (the
                     panorama's line into the sink that discards, the leveling and the crop asked and
@@ -60,6 +57,37 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     no prompt is asked, no pair is played, and the game stays pending under the window's
                     owner. Recordings whose sensors give one are calibrated and played, synchronized by them
 
+Three cases play the window's lines FROM THE RECORDING'S BEGINNING, whatever start the cases are given, as the
+window writes them with its Playback start as shipped: there, not paced, the application makes the calibration
+in the graph the line asks for and goes on playing in that graph, with the launch's preview on it, where the
+launcher calibrates in passes and plays. Both dialogs are on, as shipped, and each is answered while the
+preview's channel stands selected with no picture yet: its first picture comes behind the last prompt.
+
+    kept_stitched   Stitching Calibration mode of a game the window has still to calibrate, under the embedded
+                    windows: the window's own launch of a new game as shipped. The leveling and the crop are
+                    asked and answered; the process is paused while the solve runs and again while the
+                    panorama plays, each time as the desktop pauses it: the command, the acknowledgment, the
+                    process stopped for a while, and the resume. With the scoreboard layout's variable, which
+                    the window gives every launch, the application asks its pipeline to wait before it
+                    acknowledges. Where a pause sent during a solve lands is each program's own (`place`):
+                    the application prepares it at once, in the graph that still calibrates; the launcher
+                    reads no command while it calibrates and prepares it behind the calibration. Each pause
+                    keeps a description alone for the layout's editor, which says in the program's own words
+                    why there is no picture (`stitched`): no frame yet, or no corners, which a game has none
+                    of behind a calibration that made its output. No pair is said between a pause's
+                    acknowledgment and the request of its resume. The window's `q` then ends the launch
+    kept_restart    the same mode without a pause, and Restart Stage there: the game is published pending under
+                    a new owner as the window's plan of a Restart publishes it, cleaned for that owner, and
+                    calibrated again by the window's forced line under the stitched monitor. The leveling is
+                    asked again and the crop is not: the game holds that geometry as reviewed
+    kept_program    Play of such a game whose rink mask is of the first frame, a choice the window saves in
+                    the game's settings, under the embedded windows with Render on, the DriveGPT database off
+                    and the ice mask's review on: the window's Program line. A mask of the first frame is made
+                    in the graph the line asks for, so the application keeps that graph with Program's preview
+                    on it. The leveling, the crop and the ice mask's review are asked and answered, and the
+                    launch is paused as `kept_stitched` is; what each pause keeps is the program's own
+                    (`program`)
+
 A launch has no limit of time, as the window's has none: a case stops it with the window's own `q` once its
 pairs have come. The window's variable of its own process names the launch's parent, as either program
 requires: the case's process. What both programs are held to alike is written once; where the answer is one
@@ -68,8 +96,8 @@ program's own, the case names what each says (ANSWERS).
 What a case's line leaves out of the window's: the failure analysis's binding, which the builder does not
 give; the desktop's claim of the game, since no case is a desktop; and a managed run's variables, since none
 is a managed run. The directory of the scoreboard layout's frame, which the window gives every launch, is one
-of the case's own, and every launch has to leave it empty: a paused run alone keeps a picture there, and no
-case pauses its launch.
+of the case's own, and every launch that is not paused has to leave it empty: a paused run alone keeps
+something there, and the cases that pause theirs (`kept_stitched`, `kept_program`) hold what.
 
 It needs HM_GAME_DIR and HSTREAM_AMD_TEST_GAME_ID for the recording the cases' games are made of,
 HSTREAM_AMD_TEST_START_SECONDS, and PyYAML. Every preview draws into no window, and the default sound device
@@ -95,7 +123,7 @@ import yaml
 
 import AmdCalibrationCases as calibration
 import AmdPromptCases as prompts
-from AmdPromptCases import CROP, CROPPED, LEVEL, LEVELED, Operator
+from AmdPromptCases import CROP, CROPPED, LEVEL, LEVELED, Operator, STROKE
 
 
 def module(name, directory=""):
@@ -118,7 +146,8 @@ def launches():
     return module("AmdPauseCommandCases")
 
 
-CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", "sensors"]
+CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", "sensors", "kept_stitched",
+         "kept_restart", "kept_program"]
 
 # How many pairs a launch has reported, after its preview's first picture where it shows one, when it is told
 # to stop.
@@ -138,14 +167,32 @@ STOPPED_AFTER = 30
 #               program says the refusal as a calibration that failed, in a record of its own. The launcher
 #               has reserved its calibration when it synchronizes the cameras, and says so; the application
 #               synchronizes in its configurator, before a calibration begins, and says the sentence alone
+#   paused      a launch from the recording's beginning, paused while its solve runs and again while it plays,
+#               with the scoreboard layout's variable. `place`: where the pause sent during the solve is
+#               prepared. The application reads its commands while its graph calibrates and prepares the
+#               pause at once, ahead of the calibration's end; the launcher reads none while it calibrates
+#               and prepares it behind the calibration's completion, ahead of its restart's record and of the
+#               first pair. `stitched` and `program`: the words of the description each pause keeps, the one
+#               during the solve and the one in the playback, on the panorama's line and on Program's. On
+#               the panorama's line the picture is the stitcher's by both programs, whose panorama is the
+#               shared graph's: it has no frame before a first picture, and no corners for its output
+#               behind one. On Program's line the application's picture is its cropper's, which has no frame
+#               while the graph calibrates and no corners in the playback, in a sentence of its own; the
+#               launcher's is its own runner's, which finds no corners for the recording wherever it is asked
 PRECISION = "HSTREAM_HIGH_BIT_DEPTH "
 FORCED_ON = r"mode=forced-on enabled=1 "
 FORCED_OFF = r"mode=forced-off enabled=0 sources=0 unknown=0 minimum-source-bit-depth=0"
 # The two formats a rink mask's frame is kept in.
 TEN_BITS, EIGHT_BITS = "half4-bits", "rgba8"
+NO_FRAME = "Waiting for a current scoreboard frame."
+NO_CORNERS = "Select the scoreboard corners for this recording."
+OF_THE_OUTPUT = "Select the scoreboard corners for the current stitched output."
 ANSWERS = {
-    "launcher": dict(precision=None, kept=TEN_BITS, sensors_status=1, sensors_record=True),
-    "one": dict(precision=FORCED_OFF, kept=EIGHT_BITS, sensors_status=9, sensors_record=False),
+    "launcher": dict(precision=None, kept=TEN_BITS, sensors_status=1, sensors_record=True,
+                     paused=dict(place="behind", stitched=(NO_FRAME, OF_THE_OUTPUT), program=(NO_CORNERS, NO_CORNERS))),
+    "one": dict(precision=FORCED_OFF, kept=EIGHT_BITS, sensors_status=9, sensors_record=False,
+                paused=dict(place="at once", stitched=(NO_FRAME, OF_THE_OUTPUT),
+                            program=(NO_FRAME, "Select the four scoreboard corners first."))),
 }
 # The stitching library's sentence for two recordings whose sensors give no offset (ImuSynchronization.cpp).
 NO_OFFSET = "IMU correlation is weak or constant; use audio or record shared rig movement"
@@ -279,7 +326,9 @@ class Line:
         ui = settings.get("hstream_ui") or {}
         switched.setdefault("crop_dialog", bool(ui.get("show_crop_dialog", True)))
         switched.setdefault("leveling_dialog", bool(ui.get("show_leveling_dialog", True)))
-        return window.Play(self.case.game.name, str(self.structural), start=window_time(self.context.start),
+        # The start is the cases' own, unless the case names another (`start`, as the window writes one).
+        switched.setdefault("start", window_time(self.context.start))
+        return window.Play(self.case.game.name, str(self.structural),
                            pending=stage, owner=owner, control_points=self.points, frame_count=self.count,
                            **switched)
 
@@ -484,6 +533,233 @@ def restart(line):
     again = calibrated_under(line, play, owner, BOTH, "Restart Stage of the calibrated game", mask=False,
                              asked=("leveling",))
     return dict(first=first["frames"], frames=again["frames"], prompts=again["prompts"])
+
+
+# THE LINES FROM THE RECORDING'S BEGINNING (unit 30m's second part): the window's Playback start as shipped,
+# written as the window writes it, and the game's settings with it.
+BEGINNING = "00:00:00"
+AT_THE_BEGINNING = dict(playback=dict(start_seconds=0))
+# A rink mask of the first frame, as the window saves the choice in the game's settings.
+FIRST_FRAME = dict(stitching=dict(rink_mask_frame_time="auto"))
+# Where a solve says that its features are being found: the first pause is sent there. And how many pairs
+# behind the shown channel's first picture the second one is sent.
+FEATURES = "HSTREAM_CALIBRATION stage=features status=started"
+COMPLETE = "HSTREAM_CALIBRATION stage=calibration status=complete"
+RESTARTED = "HSTREAM_CALIBRATION stage=playback-restart status=complete"
+PAUSED_AFTER = 12
+THREE = dict(leveling=[LEVEL], crop=[CROP], paint=[STROKE])
+
+
+def kept_there(line):
+    """What the directory of the layout's variable holds now: the files' names, and the description where
+    there is one."""
+    names = sorted(path.name for path in line.layout_frames.iterdir())
+    described = json.loads((line.layout_frames / "frame.json").read_text()) if "frame.json" in names else None
+    return names, described
+
+
+def played_from_the_beginning(line, play, run, log, what):
+    """`played` for a launch from the recording's beginning, where the application goes on playing in the graph
+    that calibrated: not refused, told to stop, ended well with no failed record; the records of a
+    calibration's end and of the playback behind it the program's own; no pair before the calibration is
+    complete; the pairs counted from nought with none left out, each a period behind the one before, whatever
+    pause lay between two; the pair they begin with the program's own (the calibration's cases' `kept_from`:
+    the recording's first, or the last pair the stitcher took for the calibration); the application's record
+    that it kept its graph, said once, and no such record by the launcher; the shown channel's first picture
+    said once; and the calibration saved as complete. Returns the pairs."""
+    case, context, name = line.case, line.context, line.name
+    text = calibration.text_of(run)
+    tail = text[-3000:]
+    assert "does not yet support" not in text, (name, what, "the line was refused", tail)
+    case.ended_well(run, what)
+    assert "ERROR from" not in text and "Internal data stream error" not in text, (name, what, "an error", tail)
+    records = re.findall(r"^HSTREAM_CALIBRATION stage=(calibration|playback-restart) status=(\S+)", text, re.M)
+    assert records == context.answers["restart"], (name, what, "the restart's records", records)
+    first = text.find("HSTREAM_AMD_FRAME ")
+    complete = text.index(COMPLETE)
+    assert first > complete, (name, what, "a pair was reported before the calibration was complete")
+    lines = [entry.strip() for _, entry in log]
+    pairs = [dict(word.split("=", 1) for word in entry.split()[1:]) for entry in lines
+             if entry.startswith("HSTREAM_AMD_FRAME ")]
+    frames = [(int(pair["sequence"]), int(pair["time-ns"])) for pair in pairs]
+    assert len(frames) >= STOPPED_AFTER and [sequence for sequence, _ in frames] == list(range(len(frames))), (
+        name, what, "the pairs", frames[:5], len(frames), tail)
+    periods = sorted({later - earlier for (_, earlier), (_, later) in zip(frames, frames[1:])})
+    assert periods and periods[0] > 0 and periods[-1] - periods[0] <= 1, (
+        name, what, "a period between two pairs", periods)
+    begins = frames[0][1] // periods[0]
+    wanted = {"first": 0, "last taken": line.count - 1}[context.answers["kept_from"]]
+    assert begins == wanted and frames[0][1] - begins * periods[0] < periods[0], (
+        name, what, "the pair the records begin with", begins, wanted, frames[0])
+    kept = re.findall(r"^HSTREAM_TIMING scope=calibration step=restart ms=\S+ detail=(\S+)$", text, re.M)
+    assert kept == (["kept"] if context.answers["kept_count"] == "more" else []), (
+        name, what, "the restart's own record of its graph", kept)
+    channel = shown_channel(play)
+    ready = re.findall(r"^HSTREAM_PREVIEW channel=(\S+) status=ready ", text, re.M)
+    assert ready == ([channel] if channel else []), (name, what, "the preview's first picture", ready, channel)
+    assert not re.search(r"^HSTREAM_PREVIEW channel=\S+ status=failed ", text, re.M), (name, what, "a channel failed")
+    last = [entry for entry in lines if entry.startswith("HSTREAM_AMD_COMPLETE ")]
+    counted = "HSTREAM_AMD_COMPLETE frames=%d " % len(frames)
+    assert len(last) <= 1 and all(entry.startswith(counted) for entry in last), (
+        name, what, "the last record", last, len(frames))
+    state = case.state_saved()
+    assert state and state["status"] == "complete", (name, what, "the saved state", state)
+    return len(frames)
+
+
+def calibrated_there(line, play, owner, script, run, log, operator, what, mask, asked):
+    """What a launch from the recording's beginning that made the alignment under the window's owner is held
+    to beside its pairs: the solve's stages and the prompts asked, each once and answered; the shown channel's
+    first picture behind the last prompt, at the size its picture has; what the answers made of the game; the
+    owner, and the solve's pairs. Returns what it found."""
+    case = line.case
+    frames = played_from_the_beginning(line, play, run, log, what)
+    case.solved_under(run, what, leveling=bool(script.get("leveling")), mask=mask)
+    replies = [(prompt, script[prompt][0]) for prompt in asked if script.get(prompt)]
+    case.answered(run, operator, replies, what)
+    case.nothing_left(operator, what)
+    case.leveled(what, angles=LEVELED if script.get("leveling") else None, crop=CROPPED if script.get("crop") else None)
+    if script.get("paint"):
+        case.reviewed(what, strokes=True)
+    channel = shown_channel(play)
+    drew = calibration.shown(case, run, what, channel)
+    text = calibration.text_of(run)
+    asked_at = [found.start() for found in
+                re.finditer(r"^HSTREAM_(?:RINK_LEVELING|PROJECTION_CROP|RINK_MASK_PAINT) status=ready ", text, re.M)]
+    first = text.index("HSTREAM_PREVIEW channel=%s status=ready " % channel)
+    assert asked_at and first > asked_at[-1], (
+        case.name, what, "the channel's first picture stands behind the prompts", first, asked_at)
+    assert case.owner() == owner, (case.name, what, "the window's owner was replaced", owner, case.owner())
+    record = case.record()
+    accepted = record.get("calibration-frame-diagnostics", "").partition("accepted=")[2]
+    assert len(accepted.split(",")) == line.count, (case.name, what, "the solve's pairs", record, line.count)
+    if mask:
+        frame = case.saved()["rink"]["mask_frame"]
+        assert frame["selection"] == "auto", (case.name, what, "the mask's frame", frame)
+    else:
+        assert not (case.state / "rink_mask_0.png").exists(), (case.name, what, "a mask was made")
+    assert not case.archives(), (case.name, what, "an archive was written", case.archives())
+    return dict(frames=frames, prompts=operator.prompts(), drawn=drew, owner=owner)
+
+
+def paused_twice(line, play, owner, script, what, mask):
+    """One launch of the window's line from the recording's beginning, its prompts answered as `script` says,
+    paused while its solve runs and again while it plays, and stopped by the window's `q`. A pause is the
+    desktop's: the command, the acknowledgment, the process stopped for a while, and the resume once the
+    process has gone on for a moment. Where the pause sent during the solve is prepared is each program's own,
+    and so is the order of the launch's steps: the application prepares it at once and is asked its prompts
+    behind its resume; the launcher is asked its prompts first and prepares it behind the calibration. Held
+    beside what `calibrated_there` holds: every step taken; the four acknowledgments, each once and in their
+    order; the place of the first; what each pause kept in the layout's directory, a description alone in the
+    program's own words, and nothing there at the end; and no pair between a pause's acknowledgment and the
+    request of its resume. Returns what it found."""
+    case, context, base = line.case, line.context, launches()
+    pace, answers = context.pace, context.windows["paused"]
+    words = answers["stitched" if play.calibration_mode else "program"]
+    asked = [prompt for prompt in ("leveling", "crop", "paint") if script.get(prompt)]
+    operator = Operator(case, script)
+    seen = {}
+
+    def keeps(tag):
+        def act(process, found):
+            seen[tag] = kept_there(line)
+            for path in line.layout_frames.iterdir():
+                path.unlink()
+            return base.stand_still(pace.still)(process, found)
+        return act
+
+    def pause(generation, tag):
+        return [(base.prepared(generation), keeps(tag)), (base.After(pace.quiet), "@process-resume %d" % generation),
+                (base.resumed(generation), None)]
+
+    prompted = [(operator.sees, lambda process, _found: operator.acts(process))] * len(asked)
+    solving = pause(1, "solving")
+    steps = ([(FEATURES, "@process-pause 1")] + (solving + prompted if answers["place"] == "at once" else
+                                                 prompted + solving) +
+             [("HSTREAM_PREVIEW channel=%s status=ready " % shown_channel(play), None),
+              (base.More(PAUSED_AFTER), "@process-pause 2")] + pause(2, "playing") +
+             [(base.More(STOPPED_AFTER), "q")])
+    began = time.time()
+    # A stand-in's launch is read in step, where its test says so: a program's never is.
+    run = base.play(line.words(play), line.environment(play), steps, context.patience,
+                    in_step=getattr(context, "in_step", False))
+    read = calibration.Run(run.code, [text for _, text in run.log], run.left)
+    case.times = ["%.6f %s" % (began + when, text) for when, text in run.log]
+    case.keep(read)
+    line.said = [text.strip() for _, text in run.log]
+    text = calibration.text_of(read)
+    assert "does not yet support" not in text, (line.name, what, "the line was refused", text[-3000:])
+    assert not operator.problems, (line.name, what, "what the operator found", operator.problems, text[-3000:])
+    assert len(run.taken) == len(steps), (line.name, what, "the launch stopped answering at step", len(run.taken),
+                                          len(steps), text[-3000:])
+    assert "runtime process pause failed" not in text, (line.name, what, "a pause failed", text[-2000:])
+    found = calibrated_there(line, play, owner, script, read, run.log, operator, what, mask, asked)
+    lines = [entry for _, entry in run.log]
+    told = [entry for entry in lines if entry.startswith("HSTREAM_PROCESS_PAUSE ")]
+    assert told == [base.prepared(1), base.resumed(1), base.prepared(2), base.resumed(2)], (
+        line.name, what, "the acknowledgments", told)
+    at = lines.index(base.prepared(1))
+    completed = next(index for index, entry in enumerate(lines) if entry.startswith(COMPLETE))
+    restarted = next(index for index, entry in enumerate(lines) if entry.startswith(RESTARTED))
+    pairs = [index for index, entry in enumerate(lines) if entry.startswith("HSTREAM_AMD_FRAME ")]
+    if answers["place"] == "behind":
+        assert completed < at < restarted, (line.name, what, "a pause sent during a solve is prepared behind the "
+                                            "calibration", completed, at, restarted)
+    else:
+        assert at < completed, (line.name, what, "a pause sent during a solve is prepared at once", at, completed)
+    assert at < pairs[0] < lines.index(base.prepared(2)), (
+        line.name, what, "the second pause lies in the playback, the first ahead of it", at, pairs[0])
+    for tag, expected in zip(("solving", "playing"), words):
+        names, described = seen[tag]
+        assert names == ["frame.json"] and described.get("error") == expected and "source" not in described, (
+            line.name, what, "what the pause kept, " + tag, names, described, expected)
+    for generation in (1, 2):
+        # From the acknowledgment to the step that asks for the resume: the lines read between the two.
+        stopped = next(index for index, (when, _) in enumerate(steps) if when == base.prepared(generation))
+        between = [entry for _, entry in run.log[run.taken[stopped][1]:run.taken[stopped + 1][1]]
+                   if entry.startswith("HSTREAM_AMD_FRAME ")]
+        assert not between, (line.name, what, "a pair was said while the process was paused", generation, between[:2])
+    nothing_kept(line, what + ", behind its pauses")
+    return dict(found, place=answers["place"], kept=[seen["solving"][1]["error"], seen["playing"][1]["error"]])
+
+
+def kept_stitched(line):
+    owner = line.staged(more=AT_THE_BEGINNING, record=PANORAMAS_RECORD)
+    play = line.play(owner, calibration_mode=True, start=BEGINNING)
+    return paused_twice(line, play, owner, BOTH, "Stitching Calibration mode of a game still to calibrate, from the "
+                        "recording's beginning, paused twice", mask=False)
+
+
+def there(line, play, owner, script, what, mask, asked):
+    """One launch of the window's line from the recording's beginning that is not paused, stopped by the
+    window's `q`: `launched`, held to what `calibrated_there` holds."""
+    run, log, operator = launched(line, play, script)
+    return calibrated_there(line, play, owner, script, run, log, operator, what, mask, asked)
+
+
+def kept_restart(line):
+    """Stitching Calibration mode of a new game under the stitched monitor from the recording's beginning, and
+    Restart Stage there: the window's plan of a Restart, its cleanup, and its forced line."""
+    under_the_monitor = dict(calibration_mode=True, start=BEGINNING)
+    owner = line.staged(more=AT_THE_BEGINNING, record=PANORAMAS_RECORD)
+    first = there(line, line.play(owner, **under_the_monitor), owner, BOTH,
+                  "Stitching Calibration mode of a game still to calibrate, from the recording's beginning",
+                  mask=False, asked=("leveling", "crop"))
+    owner = line.staged(more=AT_THE_BEGINNING, record=PANORAMAS_RECORD, restart=True)
+    play = line.play(owner, forced=True, **under_the_monitor)
+    line.cleaned(owner, play)
+    # The leveling is answered as before, and the crop is then not asked: the game holds that geometry as
+    # reviewed.
+    again = there(line, play, owner, BOTH, "Restart Stage of the calibrated game, under the stitched monitor",
+                  mask=False, asked=("leveling",))
+    return dict(first=first["frames"], frames=again["frames"], prompts=again["prompts"], drawn=again["drawn"])
+
+
+def kept_program(line):
+    owner = line.staged(more=merged(AT_THE_BEGINNING, FIRST_FRAME))
+    play = line.play(owner, drivegpt=False, paint=True, start=BEGINNING)
+    return paused_twice(line, play, owner, THREE, "the window's Play of a game still to calibrate with a rink mask "
+                        "of the first frame, from the recording's beginning, paused twice", mask=True)
 
 
 def kept_format(case):

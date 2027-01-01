@@ -123,14 +123,17 @@ def main():
 
         module.launches().play = recorded
 
-        def play(case, application, fault=None, told=tables):
+        def play(case, application, fault=None, told=tables, patience=60):
             count[0] += 1
             role = "one" if application else "launcher"
             cli = program(programs, "%s-%s-%d" % (role, fault or "plays", count[0]), answers_of(role), application,
                           told, module.ANSWERS[role], fault)
+            # A stand-in's pauses are short, and its launches that are sent commands are read in step.
             context = module.prompts.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
-                                             str(snapshot), patience=60)
+                                             str(snapshot), patience=patience,
+                                             pace=calibration.Pace(still=0.2, quiet=0.2, settle=0.2, key_quiet=0.3))
             context.windows = module.ANSWERS[context.role]
+            context.in_step = True
             with contextlib.redirect_stdout(io.StringIO()):
                 return module.play_case(context, case)
 
@@ -141,10 +144,10 @@ def main():
                 expect(False, "%s: %s is accepted: %s" % (what, case, str(refused)[:1500]))
             return None
 
-        def refused(fault, case, application, *named):
+        def refused(fault, case, application, *named, patience=60):
             role = "the one application" if application else "the launcher"
             try:
-                play(case, application, fault)
+                play(case, application, fault, patience=patience)
             except AssertionError as error:
                 said = str(error)
                 expect(all(word in said for word in named),
@@ -169,7 +172,7 @@ def main():
                 # launches: the game, the word, the owner the forced line names, and the structural file.
                 cleaners = [(args[1:], env) for args, env in lines[at:] if "--clean" in args]
                 expect(["--clean" in args for args, _ in lines[at:]] == (
-                    [False, True, False] if case == "restart" else [False]),
+                    [False, True, False] if case in ("restart", "kept_restart") else [False]),
                        "%s: the cleaner's line stands between the two launches of a Restart alone" % case)
                 # Every launch carries the scoreboard layout's variable as the window sets it: a directory of
                 # the case's own, which the launch leaves empty.
@@ -219,12 +222,27 @@ def main():
                     expect(["--options=stitching.sync_method=imu" in args for args, _ in lines[at:]] == [True],
                            "sensors: the line names the sensors as the method")
                 forced = ["--force-reconfigure" in args for args, _ in lines[at:]]
-                expect(forced == ([False, True] if case == "restart" else [False]),
+                expect(forced == ([False, True] if case in ("restart", "kept_restart") else [False]),
                        "%s: Restart Stage's word on the forced line alone: %s" % (case, forced))
+                # The cases of a graph the application keeps play from the recording's beginning, whatever
+                # start the cases are given, under the embedded windows, with both dialogs on: the panorama's
+                # line under the stitched monitor, or Program's under its preview with the ice mask's review.
+                if case.startswith("kept_"):
+                    for args, env in lines[at:]:
+                        panorama = "--stitching-calibration-only" in args
+                        shown = "--ui-preview-active=" + ("stitched" if panorama else "program")
+                        expect("--start-time=00:00:00" in args and "--enable-sinks=RENDER" in args and shown in args
+                               and "--render-realtime" not in args and "--options=playback.realtime=false" in args
+                               and env.get("HSTREAM_RINK_LEVELING_FLOW") == "1"
+                               and env.get("HSTREAM_PROJECTION_CROP_FLOW") == "1"
+                               and (env.get("HSTREAM_RINK_MASK_PAINT_FLOW") == "1") == (case == "kept_program")
+                               and panorama == (case != "kept_program"),
+                               "%s: the window's line from the recording's beginning, not paced, under its "
+                               "preview, with its dialogs on: %s" % (case, args))
                 # Restart Stage forces in Stitching Calibration mode alone.
                 expect(all("--stitching-calibration-only" in args for args, _ in lines[at:] if
                            "--force-reconfigure" in args), "%s: a forced line is the panorama's" % case)
-        expect(len(module.CASES) == 6, "six cases")
+        expect(len(module.CASES) == 9, "nine cases")
         # What a case found is each program's own where the table says so: both play the line at eight bits
         # by the box, the application at eight bits and the launcher at ten.
         for role, said in (("launcher", 0), ("one", 1)):
@@ -235,7 +253,8 @@ def main():
         expect(module.ANSWERS["one"]["kept"] != module.ANSWERS["launcher"]["kept"],
                "the two programs keep the frame of a rink mask at eight bits by the box in two formats")
         for case, asked in (("new_discard", ["leveling", "crop"]), ("new_preview", ["leveling", "crop"]),
-                            ("restart", ["leveling"])):
+                            ("restart", ["leveling"]), ("kept_stitched", ["leveling", "crop"]),
+                            ("kept_restart", ["leveling"]), ("kept_program", ["leveling", "crop", "paint"])):
             for role in ("launcher", "one"):
                 expect((found.get((case, role)) or {}).get("prompts") == asked,
                        "%s in the %s's role was asked %s: %s" % (case, role, asked, found.get((case, role))))
@@ -246,6 +265,17 @@ def main():
             expect(got.get("synchronized") is None and got.get("status") == module.ANSWERS[role]["sensors_status"]
                    and module.NO_OFFSET in (got.get("said") or ""),
                    "sensors in the %s's role ends in the library's words: %s" % (role, got))
+
+        # A launch that is paused twice: where the pause sent during the solve is prepared, and what each
+        # pause keeps, are each program's own.
+        for case, line in (("kept_stitched", "stitched"), ("kept_program", "program")):
+            for role in ("launcher", "one"):
+                got, paused = found.get((case, role)) or {}, module.ANSWERS[role]["paused"]
+                expect(got.get("place") == paused["place"] and got.get("kept") == list(paused[line]),
+                       "%s in the %s's role: the pause's place and what each pause kept: %s" % (case, role, got))
+        expect(module.ANSWERS["one"]["paused"]["place"] == "at once"
+               and module.ANSWERS["launcher"]["paused"]["place"] == "behind",
+               "the application prepares a pause sent during a solve at once, the launcher behind the calibration")
 
         for fault, case, application, named in (
                 # What every launch is held to.
@@ -326,8 +356,58 @@ def main():
                 ("sensors_takes_the_owner", "sensors", True, ("no longer pending under the window's owner",)),
                 ("sensors_leaves_maps", "sensors", False, ("maps were made",)),
                 ("sensors_leaves_maps", "sensors", True, ("maps were made",)),
-                ("claim_left", "sensors", True, ("claimed",))):
+                ("claim_left", "sensors", True, ("claimed",)),
+                # FROM THE RECORDING'S BEGINNING. The pairs begin with the program's own pair, and the
+                # application says that it kept its graph.
+                ("kept_from_first", "kept_stitched", True, ("the pair the records begin with",)),
+                ("kept_from_last", "kept_stitched", False, ("the pair the records begin with",)),
+                ("kept_from_first", "kept_program", True, ("the pair the records begin with",)),
+                ("first_pair_elsewhere", "kept_restart", False, ("the pair the records begin with",)),
+                ("graph_unsaid", "kept_stitched", True, ("the restart's own record of its graph",)),
+                ("graph_rebuilt", "kept_restart", True, ("the restart's own record of its graph",)),
+                ("graph_rebuilt", "kept_program", True, ("the restart's own record of its graph",)),
+                # The line is taken with the layout's variable and with its prompts, and is played.
+                ("layout_refused", "kept_stitched", True, ("the line was refused",)),
+                ("layout_refused", "kept_restart", True, ("the line was refused",)),
+                ("layout_refused", "kept_program", True, ("the line was refused",)),
+                ("layout_frame_kept", "kept_restart", True, ("kept a picture for the layout",)),
+                ("crop_unasked", "kept_restart", True, ("the prompts' records",)),
+                ("crop_always", "kept_restart", True, ("the prompts' records",)),
+                ("answer_ignored", "kept_restart", False, ("the leveling's angles in the game",)),
+                ("one_pair", "kept_restart", False, ("the solve's pairs",)),
+                ("restart_owner_replaced", "kept_restart", True, ("the window's owner was replaced",)),
+                ("saved_pending", "kept_stitched", False, ("the saved state",)),
+                ("fewer_pairs", "kept_program", True, ("the last record",)),
+                # The shown channel says its first picture once, behind the last prompt, at its picture's size,
+                # and draws it.
+                ("shows_early", "kept_restart", True, ("the preview's first picture",)),
+                ("picture_unfitted", "kept_stitched", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "kept_program", False, ("the size of the channel's first picture",)),
+                ("no_draw", "kept_restart", True, ("the pictures the channel drew",)),
+                ("budget_unsaid", "kept_program", True, ("the budget of one preview",)),
+                # A rink mask of the first frame by the game's own settings is made, and no other.
+                ("mask_time_of_the_line", "kept_program", False, ("the mask's frame",)),
+                ("unmarked", "kept_program", True, ("reviewed",)),
+                # The pauses: acknowledged, each once; nothing said of a pause that failed; what each keeps;
+                # and no pair while the process is paused.
+                ("pause_fails", "kept_stitched", True, ("a pause failed",)),
+                ("pause_fails", "kept_program", False, ("a pause failed",)),
+                ("resume_twice", "kept_stitched", False, ("the acknowledgments",)),
+                ("resume_twice", "kept_program", True, ("the acknowledgments",)),
+                ("pause_keeps_nothing", "kept_stitched", True, ("what the pause kept",)),
+                ("pause_keeps_nothing", "kept_program", False, ("what the pause kept",)),
+                ("pause_other_words", "kept_stitched", True, ("what the pause kept",)),
+                ("pause_other_words", "kept_stitched", False, ("what the pause kept",)),
+                ("pause_other_words", "kept_program", True, ("what the pause kept",)),
+                ("pause_names_a_source", "kept_stitched", False, ("what the pause kept",)),
+                ("pause_keeps_a_picture", "kept_program", True, ("what the pause kept",)),
+                ("pause_says_pairs", "kept_stitched", True, ("a pair was said while the process was paused",)),
+                ("pause_says_pairs", "kept_program", False, ("a pair was said while the process was paused",))):
             refused(fault, case, application, *named)
+        # A pause sent during a solve that is prepared in the other program's place: the case's steps are the
+        # role's own, and the launch stops answering them.
+        for application in (False, True):
+            refused("pause_other_place", "kept_stitched", application, "no end", patience=8)
         # The tables are the start-up's own. An application whose table lacks a key the window's line names
         # refuses the line for it before it takes the game, and every case that calibrates fails on that: the
         # label's key, which the parser makes of a word the window writes on every line; a key of both lines;

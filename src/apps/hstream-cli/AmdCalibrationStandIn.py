@@ -64,7 +64,14 @@ Commands. A launch whose input is a pipe is sent commands, as a desktop sends th
 pace: a seek begins another run of pairs at the first pair at or after its place, and the channel shown says
 its first picture again; a pause of the process is acknowledged, and no pair is said until its resume, which
 is acknowledged too; the key `p` makes the application wait until `r` and is refused by the launcher, which
-has no such key; `q` ends the run.
+has no such key; `q` ends the run. Where the launch's environment names a directory for the scoreboard
+layout's picture (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) and the game's settings hold the scoreboard's corners,
+a pause keeps there, before it is acknowledged, a description and a picture: the source `stitched`, the
+pause's number, and a size that the picture's own header names too.
+
+The application says in its restart's own record what became of a graph it calibrated in
+(`HSTREAM_TIMING scope=calibration step=restart ms=N detail=kept`, or `rebuild`); of passes of their own it
+says none, and the launcher, which calibrates in passes, says none.
 
 CALIBRATION_STAND_IN is JSON: `application` (true: the one application's role), `fault` (a name or null),
 `pace` (seconds between two records), `answers` (the role's row of the cases' table).
@@ -78,9 +85,11 @@ from pathlib import Path
 import select
 import signal
 import stat
+import struct
 import sys
 import time
 import uuid
+import zlib
 
 import yaml
 
@@ -714,6 +723,31 @@ class Launch:
         opens it."""
         return stat.S_ISFIFO(os.fstat(0).st_mode)
 
+    def keeps_for_the_layout(self, generation):
+        """What a pause of the process keeps for the scoreboard layout's editor, where the launch is given the
+        directory and the game has the board's corners: a description, and the picture inside the corners. A
+        faulty program keeps a description that says why there is no picture, and none; a picture of another
+        size than its description says; another source's; or nothing."""
+        directory = os.environ.get("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR")
+        corners = ((self.saved().get("rink") or {}).get("scoreboard") or {}).get("perspective_polygon")
+        if not directory or not corners or self.fault == "layout_keeps_nothing":
+            return
+        described = dict(version=1, generation=str(generation))
+        if self.fault == "layout_no_picture":
+            described["error"] = "Waiting for a current scoreboard frame."
+        else:
+            width, height = 200, 100
+            described.update(width=width, height=height, time_ns="0", flip_horizontal=False, flip_vertical=False,
+                             source="program" if self.fault == "layout_other_source" else "stitched")
+            if self.fault == "layout_other_size":
+                width += 2
+            # A picture as far as a case reads one: its signature, and a first chunk that names its size.
+            header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+            chunk = b"IHDR" + header
+            (Path(directory) / "frame.png").write_bytes(
+                b"\x89PNG\r\n\x1a\n" + struct.pack(">I", len(header)) + chunk + struct.pack(">I", zlib.crc32(chunk)))
+        (Path(directory) / "frame.json").write_text(json.dumps(described))
+
     def play_commanded(self, first):
         """A run that is sent commands: its pairs from the pair `first` on, at a pace, to the line's limit,
         and each command taken when its line has ended. Returns the pairs it said. A faulty program refuses
@@ -752,6 +786,7 @@ class Launch:
                         self.first_picture()
                 elif words[0] == "@process-pause":
                     paused, leaks = True, self.fault == "pause_says_pairs"
+                    self.keeps_for_the_layout(words[1])
                     say("HSTREAM_PROCESS_PAUSE status=prepared generation=%s" % words[1])
                 elif words[0] == "@process-resume":
                     paused = False
@@ -986,6 +1021,15 @@ class Launch:
                     say("HSTREAM_CALIBRATION stage=playback-restart status=failed message=Playback did not start")
                     say("hstream-cli: ABORTED: " + changed)
                     return 1
+                # The application says in its restart's own record what became of a graph it calibrated in:
+                # `kept` where it goes on playing in it, `rebuild` where it made the graph again. Of passes of
+                # their own it says no such record, and the launcher, which calibrates in passes, says none. A
+                # faulty application says nothing of it, or that it made again a graph it keeps. (A view
+                # framed again says the record where it frames: AmdViewEditStandIn.py.)
+                own, stays = self.own_graph(what)
+                if self.application and own and not getattr(self, "reframed", False) and self.fault != "graph_unsaid":
+                    say("HSTREAM_TIMING scope=calibration step=restart ms=0.0 detail=%s" % (
+                        "kept" if stays and self.fault != "graph_rebuilt" else "rebuild"))
                 if self.fault == "restart_twice":
                     self.record("playback-restart", "complete", "Playback restarted")
                 self.record("playback-restart", "complete", "Playback restarted")

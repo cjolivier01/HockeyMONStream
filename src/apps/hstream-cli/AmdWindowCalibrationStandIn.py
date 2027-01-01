@@ -21,7 +21,24 @@ what the window's line adds to a line of those cases:
     library's words for recordings whose sensors give no offset, which this program's recordings are, with
     the status of its role (`windows`), before anything of a calibration is made; either program;
   - the window gives every launch a directory of its own for the picture a paused run keeps for the
-    scoreboard's layout, and either program takes a line that calibrates with it and keeps nothing there;
+    scoreboard's layout, and either program takes a line that calibrates with it and keeps nothing there
+    unless it is paused;
+  - a launch with no limit of time takes a pause of the process, as a desktop sends one, while it calibrates
+    and while it plays: the pause is acknowledged, nothing is said until its resume, and the resume is
+    acknowledged. Where a pause that is sent while the launch calibrates is prepared is the role's own
+    (`windows`, `paused`): the application reads its commands while its graph calibrates and prepares the
+    pause at once; the launcher reads none until its calibration is complete and prepares it there, ahead of
+    its restart's record. With the layout's variable a pause keeps a description alone in the variable's
+    directory, which says in the role's words why there is no picture: the one for a pause ahead of the
+    shown channel's first picture, the other behind it, by the line (the panorama's, or Program's);
+  - a game's own settings name the time of its rink mask where the line does not: a mask of the first frame
+    by the game's settings is made in the graph the line asks for, as one by the line's option is;
+  - a launch whose line starts at the recording's beginning and is not paced is one whose graph the
+    application keeps: its pairs begin with the last pair its stitcher took for the calibration, as the
+    calibration's stand-in has it, whatever the window's start is written as;
+  - a launch that is read in step (STAND_IN_READ_IN_STEP=1, AmdPauseCommandCases.play) stands behind each
+    line it says until its case has read it, and has sent what the line made it send: its input then says how
+    many of its lines have been read (`#read N`);
   - the window's forced line names its owner, and where the game is pending under that owner from the input
     stage, as the window's plan of a Restart leaves it, the calibration is made under that owner: by either
     program;
@@ -42,8 +59,10 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import select
+import queue
 import sys
+import threading
+import time
 import uuid
 
 import AmdCalibrationStandIn as base
@@ -85,10 +104,52 @@ def seconds_of(start):
     return repr(int(hours) * 3600 + int(minutes) * 60 + float(seconds))
 
 
-def told_to_stop():
-    """Whether the launch's input holds the window's `q`."""
-    ready, _, _ = select.select([sys.stdin], [], [], 0)
-    return bool(ready) and sys.stdin.readline().strip() in ("q", "")
+# The variable a launch that is read in step finds (AmdPauseCommandCases.py, IN_STEP).
+IN_STEP = "STAND_IN_READ_IN_STEP"
+
+
+class Input:
+    """The input of a launch with no limit of time, read on a thread of its own: the commands its case sends,
+    in their order, and, for a launch that is read in step, how many of the launch's lines its case has read."""
+
+    def __init__(self):
+        self.commands, self.read, self.closed = queue.Queue(), 0, False
+        threading.Thread(target=self.take, daemon=True).start()
+
+    def take(self):
+        for line in sys.stdin:
+            line = line.strip()
+            if line.startswith("#read "):
+                self.read = int(line.split()[1])
+            elif line:
+                self.commands.put(line)
+        self.closed = True
+        self.commands.put("q")
+
+    def next(self, wait=0.0):
+        """The next command, or nothing where none has come within `wait` seconds. An input that has ended
+        says the window's `q`."""
+        try:
+            return self.commands.get(timeout=wait) if wait else self.commands.get_nowait()
+        except queue.Empty:
+            return None
+
+
+class Standing:
+    """The output of a launch that is read in step: behind each line it has said, the launch stands until its
+    case has read that line."""
+
+    def __init__(self, output, read):
+        self.output, self.read, self.said = output, read, 0
+
+    def write(self, text):
+        self.said += text.count("\n")
+        return self.output.write(text)
+
+    def flush(self):
+        self.output.flush()
+        while self.read.read < self.said and not self.read.closed:
+            time.sleep(0.0002)
 
 
 class Launch(prompts.Launch):
@@ -97,6 +158,87 @@ class Launch(prompts.Launch):
         self.words = list(arguments)
         self.values["start-time"] = seconds_of(self.values.get("start-time", "0"))
         self.unlimited = "time-limit" not in self.values
+        # The input of a launch with no limit of time (run), whether the launch's calibration has been said
+        # complete, whether its restart's first record has been reached, and whether the channel it shows has
+        # said its first picture.
+        self.input = None
+        self.calibrated = self.restarting = self.shown = False
+        # The application reads its commands while its graph calibrates; the launcher reads none until its
+        # calibration is complete. A faulty program has the other's place.
+        self.reads_while_it_calibrates = self.application != (self.fault == "pause_other_place")
+
+    def commanded(self):
+        # A launch with no limit of time reads its input itself (run): the calibration's stand-in, which
+        # plays a limited run's commands, reads none of it.
+        return not self.unlimited and super().commanded()
+
+    def mask_time(self):
+        # The line's own word for the mask's time, else the game's own settings' where they name the first
+        # frame. A faulty program reads the line alone.
+        if "stitching.rink_mask_frame_time" not in self.options and self.fault != "mask_time_of_the_line":
+            if (self.saved().get("stitching") or {}).get("rink_mask_frame_time") == "auto":
+                return "auto"
+        return super().mask_time()
+
+    # A pause of the process, in a launch with no limit of time.
+    def kept_for_the_layout(self, generation):
+        """What a pause keeps in the directory the layout's variable names: a description alone, with the
+        role's words for why there is no picture. A faulty program keeps nothing, keeps the other place's
+        words, keeps a picture nobody could have, or names a source."""
+        directory = os.environ.get(window.LAYOUT_FRAMES)
+        if not directory or self.fault == "pause_keeps_nothing":
+            return
+        words = self.told["windows"]["paused"]["stitched" if "stitching-calibration-only" in self.flags else "program"]
+        playing = self.shown != (self.fault == "pause_other_words")
+        described = dict(version=1, generation=str(generation), error=words[1 if playing else 0])
+        if self.fault == "pause_names_a_source":
+            described["source"] = "stitched"
+        if self.fault == "pause_keeps_a_picture":
+            (Path(directory) / "frame.png").write_text("a picture nobody could have\n")
+        (Path(directory) / "frame.json").write_text(json.dumps(described))
+
+    def pause(self, generation):
+        """A pause of the process: acknowledged, and nothing more is done until its resume, which is
+        acknowledged too. A faulty program says that the pause failed, or acknowledges a resume twice."""
+        if self.fault == "pause_fails":
+            base.say("runtime process pause failed: paced pipeline did not quiesce")
+        self.kept_for_the_layout(generation)
+        base.say("HSTREAM_PROCESS_PAUSE status=prepared generation=%s" % generation)
+        while True:
+            line = self.input.next(0.005)
+            if line == "q":
+                raise base.Stopped(0)
+            if line and line.split()[0] == "@process-resume":
+                break
+        for _ in range(2 if self.fault == "resume_twice" else 1):
+            base.say("HSTREAM_PROCESS_PAUSE status=resumed generation=%s" % line.split()[1])
+
+    def serve(self):
+        """The commands the launch's input holds now, taken: a pause of the process. Whatever else a case
+        sends while a launch calibrates is not this stand-in's to play."""
+        while self.input is not None:
+            line = self.input.next()
+            if line is None:
+                return
+            if line.split()[0] == "@process-pause":
+                self.pause(line.split()[1])
+            elif line == "q":
+                raise base.Stopped(0)
+
+    def wait(self):
+        super().wait()
+        if self.reads_while_it_calibrates and not self.calibrated:
+            self.serve()
+
+    def record(self, stage, status, message):
+        if stage == "playback-restart" and not self.restarting:
+            # Behind the calibration's completion and ahead of the restart's first record: a pause that was
+            # sent while the launch calibrated, and that its program did not read there, is prepared here.
+            self.restarting = True
+            self.serve()
+        if (stage, status) == ("calibration", "complete"):
+            self.calibrated = True
+        super().record(stage, status, message)
 
     def clean(self):
         """The cleaner's line for an owner. Returns the status."""
@@ -226,25 +368,57 @@ class Launch(prompts.Launch):
         if not self.unlimited:
             return super().run()
         # A launch with no limit of time plays until it is told to stop: the pairs behind the first ones are
-        # said here, one a pace, and the last record counts them all.
+        # said here, one a pace, and the last record counts them all. Its input is read on a thread of its own;
+        # a launch that is read in step stands behind each line it says.
+        self.input = Input()
+        output = sys.stdout
+        if os.environ.get(IN_STEP) == "1" and self.fault != "out_of_step":
+            sys.stdout = Standing(output, self.input)
         said = base.say
         pairs = [0]
+        # The pair the launch's records begin with, counted from the pair at the window's start: the
+        # calibration's stand-in's own, which is the last pair a kept graph's stitcher took.
+        begins = [None]
         start_ns = int(float(self.values["start-time"]) * 10**9)
 
         def pair(sequence):
             # A pair lies where the launch plays from: the window's start, and a period a pair behind it. A
             # faulty program plays from a second later.
             elsewhere = 10**9 if self.fault == "first_pair_elsewhere" else 0
-            said("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (sequence, start_ns + elsewhere + sequence * 16683333))
+            said("HSTREAM_AMD_FRAME sequence=%d time-ns=%d" % (
+                sequence, start_ns + elsewhere + ((begins[0] or 0) + sequence) * 16683333))
 
         def say(text):
             if text.startswith("HSTREAM_AMD_FRAME "):
                 pairs[0] += 1
-                return pair(int(text.split("sequence=")[1].split()[0]))
+                sequence = int(text.split("sequence=")[1].split()[0])
+                if begins[0] is None:
+                    begins[0] = int(text.split("time-ns=")[1].split()[0]) // base.PERIOD - sequence
+                return pair(sequence)
+            if text.startswith("HSTREAM_PREVIEW channel=") and " status=ready " in text:
+                self.shown = True
             if text.startswith("HSTREAM_AMD_COMPLETE "):
                 if self.fault == "ends_by_itself":
                     return said(text)
-                while not told_to_stop():
+                # Whatever the launch made, it plays from here on, and this loop takes its commands.
+                self.calibrated = True
+                paused = None
+                while True:
+                    line = self.input.next(0.005 if paused else 0.0)
+                    if line == "q":
+                        break
+                    if line and line.split()[0] == "@process-pause":
+                        paused = line.split()[1]
+                        if self.fault == "pause_fails":
+                            said("runtime process pause failed: paced pipeline did not quiesce")
+                        self.kept_for_the_layout(paused)
+                        said("HSTREAM_PROCESS_PAUSE status=prepared generation=%s" % paused)
+                    elif line and line.split()[0] == "@process-resume":
+                        paused = None
+                        for _ in range(2 if self.fault == "resume_twice" else 1):
+                            said("HSTREAM_PROCESS_PAUSE status=resumed generation=%s" % line.split()[1])
+                    if paused and self.fault != "pause_says_pairs":
+                        continue
                     pair(pairs[0])
                     pairs[0] += 1
                     self.wait()
@@ -257,6 +431,7 @@ class Launch(prompts.Launch):
             status = super().run()
         finally:
             base.say = said
+            sys.stdout = output
         if self.fault == "saved_pending" and status == 0:
             # A faulty program plays and leaves the calibration it made as pending.
             saved = self.saved()

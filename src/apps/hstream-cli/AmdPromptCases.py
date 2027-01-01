@@ -56,7 +56,8 @@ from AmdProgramLifecycleTest import telemetry_run
 LAYOUT_FRAMES = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"
 
 CASES = ["desk_calibration", "desk_outputs", "desk_one_pass", "desk_kept", "desk_panorama", "outputs_one_pass",
-         "monitor_panorama", "monitor_own_graph", "desk_managed", "desk_managed_archives", "desk_telemetry_managed",
+         "monitor_panorama", "monitor_own_graph", "monitor_kept_graph", "desk_managed", "desk_managed_archives",
+         "desk_telemetry_managed",
          "desk_managed_recording", "one_pass_managed", "prompt_stop",
          "prompt_terminate", "prompt_no_owner", "review", "prompt_held", "other_reference", "stale_prompted",
          "restart_edit"]
@@ -1022,17 +1023,43 @@ def monitor_own_graph(case):
     retires that graph with its output closed and makes it again for the playback; the launcher calibrates in
     passes of its own. The stitched channel says its first picture once, behind the last prompt. No archive is
     written."""
-    owner, maps = case.desk_game()
-    what = "the panorama's calibration under its prompts in the line's own graph, under the stitched monitor"
+    return under_the_monitor(case, None, "the panorama's calibration under its prompts in the line's own graph, "
+                             "under the stitched monitor")
+
+
+def monitor_kept_graph(case):
+    """That Play from the recording's start: the application keeps the graph it calibrates in and goes on
+    playing in it, with the stitched monitor on it. Every prompt is asked in that graph, the ice mask's review
+    among them, while the monitor's channel stands selected and has no picture yet; its first picture comes
+    once, behind the last prompt, at the size of the canvas the answers gave. The launcher calibrates in passes
+    of its own and plays. The application says that it kept its graph, and how many pairs a launch says against
+    its line's limit is each program's own, as on every kept graph."""
+    return under_the_monitor(case, "0", "the panorama's calibration under its prompts in the graph that goes on "
+                             "playing, under the stitched monitor")
+
+
+def under_the_monitor(case, start, what):
+    """The panorama's line with its rink mask of the first frame under the stitched monitor, of a game a desktop
+    has still to calibrate, from `start` (nothing: where every case begins; "0": the recording's start, where
+    the application keeps its graph)."""
+    owner, maps = case.desk_game(start)
     replies = [("leveling", LEVEL), ("crop", CROP), ("paint", STROKE)]
     line = with_sinks(case.line("--stitching-calibration-only", "--stitching-calibration-with-ice-mask",
                                 "--clean-expected-invalidation-id=" + owner,
                                 "--options=stitching.rink_mask_frame_time=auto", calibration.SOUND,
-                                *calibration.MONITORS), "RENDER")
+                                *calibration.MONITORS, start=start), "RENDER")
     run, operator = case.prompted(line, dict(leveling=[LEVEL], crop=[CROP], paint=[STROKE]),
                                   calibration.unseen(case, case.desk(owner)))
     case.ended_well(run, what)
     frames = case.played(run, what, tracks=False)
+    if start == "0":
+        # The application says in its restart's own record that it kept the graph that calibrated; the
+        # launcher, which calibrates in passes, says no such record. And the pairs against the line's limit
+        # are each program's own.
+        said = re.findall(r"^HSTREAM_TIMING scope=calibration step=restart ms=\S+ detail=(\S+)$", text_of(run), re.M)
+        wanted = ["kept"] if case.context.answers["kept_count"] == "more" else []
+        assert said == wanted, (case.name, what, "the restart's own record of its graph", said, wanted)
+        calibration.against_the_limit(case, what, line, run, frames)
     case.solved_under(run, what)
     case.answered(run, operator, replies, what)
     case.nothing_left(operator, what)
