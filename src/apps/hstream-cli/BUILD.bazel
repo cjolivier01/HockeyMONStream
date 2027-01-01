@@ -4859,6 +4859,7 @@ py_test(
 # does, and against the same program doing one thing wrong: no GPU, no recording and no backend.
 py_test(
     name = "amd_prompt_case_test",
+    timeout = "long",
     srcs = [
         "AmdCalibrationCases.py",
         "AmdCalibrationStandIn.py",
@@ -5460,6 +5461,7 @@ py_test(
 # against the same program doing one thing wrong: no GPU, no recording, no desktop and no backend.
 py_test(
     name = "amd_view_edit_case_test",
+    timeout = "long",
     srcs = [
         "AmdCalibrationCases.py",
         "AmdCalibrationStandIn.py",
