@@ -1453,8 +1453,8 @@ def main():
     # which the desktop's Play into archives of a new game is where the window embeds no preview.
     under_manifest = ("selecting the scoreboard's corners behind a calibration in a managed run: the launch draws "
                       "or reads a scoreboard, and Program of game would ask for its corners at its first picture "
-                      "once the game is calibrated; no launch of the one application has played that page under a "
-                      "manifest but under a preview behind a calibration made in passes")
+                      "once the game is calibrated; the launch has no preview, and no launch of the one "
+                      "application has played that page under a manifest without one")
     run_of = dict(complete)
     run_of["~/run.yaml"] = "state: running\ntelemetry_only: false\n"
     program_refused(["--enable-sinks=ENCODE_FILE"], under_manifest,

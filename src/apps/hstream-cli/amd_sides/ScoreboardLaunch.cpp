@@ -428,12 +428,17 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
       // alone, into the sink that discards alone, or behind a calibration made in the graph the launch asks
       // for. Behind a calibration the page is played on every set of sinks a launch that is no managed run
       // may have: into the sink that discards, under a preview, beside an archive and into archives alone.
+      // The sentence says which of the two it refuses: a launch with no preview, or one that calibrates in
+      // the graph it asks for.
       if (line.managed && !(line.preview && line.in_passes))
         return "selecting the scoreboard's corners behind " + made +
             " in a managed run: the launch draws or reads a scoreboard, and Program of " + game +
             " would ask for its corners at its first picture " + once +
-            "; no launch of the one application has played that page under a manifest but under a preview "
-            "behind a calibration made in passes";
+            (line.preview
+                 ? "; the launch calibrates in the graph it asks for, and no launch of the one application has "
+                   "played that page under a manifest behind such a calibration"
+                 : "; the launch has no preview, and no launch of the one application has played that page under a "
+                   "manifest without one");
     }
   } else if (const auto readings = hm::scoreboard::ResolveReadingSettings(launch.configuration.values);
              !readings.ok()) {

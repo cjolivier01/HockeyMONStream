@@ -6216,8 +6216,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       const std::string under_manifest =
           "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
           "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
-          "calibrated; no launch of the one application has played that page under a manifest but under a preview "
-          "behind a calibration made in passes";
+          "calibrated; the launch has no preview, and no launch of the one application has played that page "
+          "under a manifest without one";
       refused_for(job, under_manifest, "a managed run of this game into the Program archive, which is no job");
       // A manifest's variable that names nothing is no managed run: the same line is opened, and asks at its
       // first picture.
@@ -6240,7 +6240,12 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         shown.push_back("--options=stitching.rink_mask_frame_time=auto");
         shown.push_back("--start-time=1");
         refused_for(
-            shown, under_manifest, "a managed run under a preview whose mask is made in the launch's own graph");
+            shown,
+            "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
+            "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
+            "calibrated; the launch calibrates in the graph it asks for, and no launch of the one application has "
+            "played that page under a manifest behind such a calibration",
+            "a managed run under a preview whose mask is made in the launch's own graph");
       }
       job.push_back("--encode-job");
       refused_for(job, under_manifest, "the same line as an exported job: refused for its page, as its line is");
@@ -11663,8 +11668,8 @@ void TheViewFramedAgain(const fs::path& games) {
     const std::string under_manifest =
         "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
         "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
-        "calibrated; no launch of the one application has played that page under a manifest but under a preview "
-        "behind a calibration made in passes";
+        "calibrated; the launch has no preview, and no launch of the one application has played that page "
+        "under a manifest without one";
     opened(
         with(archive, {narrower}), "a view edit into an archive alone before a scoreboard that asks for its corners");
     const PreviewEnvironmentKept kept;
@@ -13116,8 +13121,8 @@ void TheExportedJob(const fs::path& games) {
     const std::string behind_passes =
         "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
         "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
-        "calibrated; no launch of the one application has played that page under a manifest but under a preview "
-        "behind a calibration made in passes";
+        "calibrated; the launch has no preview, and no launch of the one application has played that page "
+        "under a manifest without one";
     refused_for(bare, behind_passes, "a job of a game without its rink mask whose board's corners nobody has chosen");
     refused_for(flagless(bare), behind_passes, "and the same line without the flag, in the same sentence");
     for (const char* unattended : {"HSTREAM_PROGRAM_BATCH", "HM_NO_SCOREBOARD"}) {

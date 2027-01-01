@@ -45,11 +45,15 @@ UNSELECTED = ("Scoreboard readings require saved scoreboard corners. Select the 
               "disabled.")
 BIND_HOST = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"
 # The page behind a calibration in a managed run, which the one application plays under a preview behind a
-# calibration made in passes and on no other managed run.
+# calibration made in passes and on no other managed run: the sentence, and what it says of a launch with no
+# preview and of one that calibrates in the graph it asks for.
 MANAGED_PAGE = ("selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or "
                 "reads a scoreboard, and Program of %s would ask for its corners at its first picture once the game "
-                "is calibrated; no launch of the one application has played that page under a manifest but under a "
-                "preview behind a calibration made in passes")
+                "is calibrated; %s")
+MANAGED_WITHOUT_PREVIEW = ("the launch has no preview, and no launch of the one application has played that page "
+                           "under a manifest without one")
+MANAGED_IN_ITS_GRAPH = ("the launch calibrates in the graph it asks for, and no launch of the one application has "
+                        "played that page under a manifest behind such a calibration")
 SNAPSHOT_CHANGED = ("Stitched snapshot changed while the scoreboard selector was open; reopen it on the current "
                     "canvas")
 RESTARTED = "HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted\n"
@@ -822,7 +826,8 @@ class Run:
                 if self.fault == "managed_refusal_writes":
                     # A faulty application writes the game before it refuses the launch.
                     harness.write_scoreboard_corners(self.config, ZEROS)
-                self.refuse(MANAGED_PAGE % self.name)
+                self.refuse(MANAGED_PAGE % (
+                    self.name, MANAGED_IN_ITS_GRAPH if "RENDER" in self.sinks else MANAGED_WITHOUT_PREVIEW))
         # A faulty application refuses the layout's variable on a launch that turns the saved output.
         if self.application and self.turns() and self.frames is not None and self.fault == "turn_refused":
             self.refuse("the picture a paused run keeps for the scoreboard's layout "

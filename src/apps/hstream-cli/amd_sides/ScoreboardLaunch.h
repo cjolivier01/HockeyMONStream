@@ -362,9 +362,10 @@ struct ScoreboardLine {
 // with an archive or a preview on the launch: ..."), which no launch has played (unit 30m); the selector's
 // page behind a calibration in a managed run ("selecting the scoreboard's corners behind a calibration in a
 // managed run: ..."), but where the line has the render sink and the calibration is made in passes, which
-// unit 30n's launches play: behind a calibration the page is played on every set of sinks of a launch that
-// is no managed run, where the graph that calibrated is made again or the calibration is made in passes;
-// the layout's variable; and the
+// unit 30n's launches play; the sentence ends with which of the two it refuses, a launch with no preview or
+// one that calibrates in the graph it asks for: behind a calibration the page is played on every set of
+// sinks of a launch that is no managed run, where the graph that calibrated is made again or the
+// calibration is made in passes; the layout's variable; and the
 // timeline's directory. The panorama's line has no cropper, draws no board and opens no selector, and the
 // configurator reads its reading settings all the same: reading settings that do not resolve ("a launch the
 // application refuses once the game is claimed: ..."), the layout's variable, and the timeline's directory.

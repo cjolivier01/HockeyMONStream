@@ -868,11 +868,17 @@ void TheWholeQuestion() {
   // first picture as any launch, and one that asks nobody owes no page.
   amd::ScoreboardLine managed = plays, managed_mask = calibrates, managed_solve = solves;
   managed.managed = managed_mask.managed = managed_solve.managed = true;
-  const std::string under_manifest =
+  const std::string page_in_a_run =
       "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
       "scoreboard, and Program of game would ask for its corners at its first picture once the game is "
-      "calibrated; no launch of the one application has played that page under a manifest but under a preview "
-      "behind a calibration made in passes";
+      "calibrated; ";
+  // The sentence says which launch it refuses: one with no preview, or one that calibrates in its own graph.
+  const std::string under_manifest = page_in_a_run +
+      "the launch has no preview, and no launch of the one application has played that page under a manifest "
+      "without one";
+  const std::string in_its_own_graph = page_in_a_run +
+      "the launch calibrates in the graph it asks for, and no launch of the one application has played that page "
+      "under a manifest behind such a calibration";
   Expect(
       Whole({kShown}, managed_solve) == under_manifest,
       "a solve in a managed run retires the corners: " + Text(Whole({kShown}, managed_solve)));
@@ -885,8 +891,9 @@ void TheWholeQuestion() {
   managed_passes.in_passes = true;
   managed_played.preview = managed_played.in_passes = true;
   Expect(
-      Whole({kShown}, managed_shown) == under_manifest,
-      "a managed run under a preview whose calibration is made in the graph the launch asks for");
+      Whole({kShown}, managed_shown) == in_its_own_graph,
+      "a managed run under a preview whose calibration is made in the graph the launch asks for: " +
+          Text(Whole({kShown}, managed_shown)));
   Expect(
       Whole({kShown}, managed_passes) == under_manifest,
       "a managed run with no preview whose calibration is made in passes");
@@ -966,8 +973,8 @@ void TheWholeQuestion() {
       Whole({kShown}, managed_turn) ==
           "selecting the scoreboard's corners behind a turn of the saved output in a managed run: the launch draws "
           "or reads a scoreboard, and Program of game would ask for its corners at its first picture once the "
-          "turned output's rink mask is made; no launch of the one application has played that page under a "
-          "manifest but under a preview behind a calibration made in passes",
+          "turned output's rink mask is made; the launch has no preview, and no launch of the one application has "
+          "played that page under a manifest without one",
       "a managed run that turns into no output: " + Text(Whole({kShown}, managed_turn)));
   // Behind a turn of the saved output (unit 30c) no launch has played the page: where the launch writes an
   // archive or shows a preview it is refused by name, in the turn's own sentence, whichever the sinks. Into
