@@ -301,7 +301,7 @@ std::optional<std::string> ReadLayoutFrameVariable() {
 std::optional<std::string> LayoutFrameNotKept(
     const std::optional<std::string>& variable,
     bool turns,
-    bool kept_under_outputs) {
+    bool kept_archived_or_managed) {
   if (!variable)
     return std::nullopt;
   const std::string what =
@@ -313,9 +313,10 @@ std::optional<std::string> LayoutFrameNotKept(
     return what + ": its value is no absolute path of a directory";
   if (turns)
     return what + " on a launch that turns the saved output";
-  if (kept_under_outputs)
-    return what + " on a launch that calibrates in a graph the application keeps, with an archive or a preview "
-                  "on it";
+  if (kept_archived_or_managed)
+    return what + " on a launch that calibrates in a graph the application keeps, with an archive on it or in a "
+                  "managed run: under an archive alone the pipeline does not play before its first picture, so a "
+                  "pause of the process there is not the pipeline's, and no launch has paused such a graph";
   return std::nullopt;
 }
 
@@ -420,7 +421,7 @@ std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch
     // A stitched playback reads no board, and the configurator resolves the reading settings of every line.
     return kApplications + std::string(readings.status().message());
   }
-  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.turns, line.kept_under_outputs))
+  if (const auto frame = LayoutFrameNotKept(ReadLayoutFrameVariable(), line.turns, line.kept_archived_or_managed))
     return *frame;
   return TimelineDirectoryNotResolved(launch, hm::scoreboard::PausedLayoutFrame::Requested());
 }

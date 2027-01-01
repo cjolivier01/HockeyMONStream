@@ -3760,10 +3760,12 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         row(scaled(false, false), "nothing", "neither");
       }
     }
-    // A view framed again, and a calibration that is asked a prompt, under an output on a kept graph (unit 30m,
-    // ViewEditOrPromptOnAKeptGraph): each is refused by its own name there, and nothing is said of any other
-    // launch. The second part of unit 30g plays both under outputs where the graph is made again. What the
-    // launch makes is what the start-up saw of it, a reading made up here; the prompts are the environment's.
+    // A view framed again, and a calibration that is asked a prompt, on a kept graph with an archive on the line
+    // or in a managed run (unit 30m, ViewEditOrPromptOnAKeptGraph): each is refused by its own name there, and
+    // nothing is said of any other launch. The second part of unit 30g plays both under outputs where the graph
+    // is made again, and the second part of unit 30m on a kept graph under a preview alone, for which the
+    // start-up asks with the second word false. What the launch makes is what the start-up saw of it, a reading
+    // made up here; the prompts are the environment's.
     {
       const auto launch = amd::ResolveProgramLaunch(Launch("game", {undrawn}));
       Expect(launch.ok(), "the launch of the rows of a view or a prompt on a kept graph resolves");
@@ -3774,11 +3776,11 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         amd::SeenCalibration masked;
         masked.masks = masked.in_its_own_graph = true;
         masked.why = "no saved rink mask";
-        const auto on_a_kept_graph = [&](const amd::SeenCalibration& seen, bool writes_or_shows, bool kept) {
-          return amd::ViewEditOrPromptOnAKeptGraph(*launch, seen, writes_or_shows, kept).value_or("nothing");
+        const auto on_a_kept_graph = [&](const amd::SeenCalibration& seen, bool archived_or_managed, bool kept) {
+          return amd::ViewEditOrPromptOnAKeptGraph(*launch, seen, archived_or_managed, kept).value_or("nothing");
         };
         const std::string outputs =
-            " in a graph the application keeps, with an archive or a preview on it: game would be ";
+            " in a graph the application keeps, with an archive on it or in a managed run: game would be ";
         const std::string view = "framing a saved alignment again" + outputs +
             "framed again (a view edit) in the launch's own graph, which then goes on playing with its outputs";
         const std::string prompt = "calibrating with a prompt" + outputs +
@@ -3787,15 +3789,19 @@ void TheSight(const fs::path& settings, const fs::path& state, const fs::path& h
         for (const char* variable :
              {"HSTREAM_RINK_LEVELING_FLOW", "HSTREAM_PROJECTION_CROP_FLOW", "HSTREAM_RINK_MASK_PAINT_FLOW"})
           unsetenv(variable);
-        row(on_a_kept_graph(framed, true, true), view, "a view framed again under an output, on a kept graph");
-        row(on_a_kept_graph(framed, false, true), "nothing", "a view framed again on a kept graph, no output on it");
-        row(on_a_kept_graph(framed, true, false), "nothing", "a view framed again under an output, made again");
+        row(on_a_kept_graph(framed, true, true), view, "a view framed again with an archive, on a kept graph");
+        row(on_a_kept_graph(framed, false, true),
+            "nothing",
+            "a view framed again on a kept graph with no archive and no manifest: a preview alone, or no output");
+        row(on_a_kept_graph(framed, true, false), "nothing", "a view framed again with an archive, made again");
         // A calibration that is asked no prompt: the outputs of its kept graph are that graph's own.
-        row(on_a_kept_graph(masked, true, true), "nothing", "a mask made under an output on a kept graph, no prompt");
+        row(on_a_kept_graph(masked, true, true), "nothing", "a mask made with an archive on a kept graph, no prompt");
         // The ice mask's review, which a launch that makes a mask is asked where the variable is 1.
         setenv("HSTREAM_RINK_MASK_PAINT_FLOW", "1", 1);
-        row(on_a_kept_graph(masked, true, true), prompt, "a mask under its review, under an output on a kept graph");
-        row(on_a_kept_graph(masked, false, true), "nothing", "a mask under its review on a kept graph, no output");
+        row(on_a_kept_graph(masked, true, true), prompt, "a mask under its review, with an archive on a kept graph");
+        row(on_a_kept_graph(masked, false, true),
+            "nothing",
+            "a mask under its review on a kept graph with no archive and no manifest: a preview alone, or no output");
         row(on_a_kept_graph(masked, true, false), "nothing", "a mask under its review, the graph made again");
         row(on_a_kept_graph(framed, true, true), view, "a view framed again is said ahead of a prompt");
         // A variable that asks for nothing, and a launch that makes nothing the variable's prompt is asked of.

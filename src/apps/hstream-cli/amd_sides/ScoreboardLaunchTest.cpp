@@ -480,19 +480,22 @@ void TheVariable() {
       "a directory, on a launch that turns the saved output: " +
           Text(amd::LayoutFrameNotKept(directory.string(), true)));
   Expect(amd::LayoutFrameNotKept("frames", true) == no_path, "the value is asked first");
-  // A launch that calibrates in a graph the application keeps, with an archive or a preview on it (unit 30m),
-  // is refused it too, in a sentence of its own: no launch has played the pause that keeps the picture on a
-  // graph that calibrated and has the launch's outputs on it. A turn is said first.
+  // A launch that calibrates in a graph the application keeps, with an archive on the line or in a managed
+  // run (unit 30m), is refused it too, in a sentence of its own, which says why: no launch has played the
+  // pause that keeps the picture on such a graph. Under a preview alone the start-up does not ask so (that
+  // unit's second part). A turn is said first.
   const std::string on_a_kept_graph =
-      what + " on a launch that calibrates in a graph the application keeps, with an archive or a preview on it";
+      what + " on a launch that calibrates in a graph the application keeps, with an archive on it or in a managed "
+             "run: under an archive alone the pipeline does not play before its first picture, so a pause of the "
+             "process there is not the pipeline's, and no launch has paused such a graph";
   Expect(
       amd::LayoutFrameNotKept(directory.string(), false, true) == on_a_kept_graph,
-      "a directory, on a kept graph under an output: " +
+      "a directory, on a kept graph with an archive or in a managed run: " +
           Text(amd::LayoutFrameNotKept(directory.string(), false, true)));
   Expect(
       amd::LayoutFrameNotKept(directory.string(), true, true) == what + " on a launch that turns the saved output",
-      "a turn is said ahead of a kept graph under an output");
-  Expect(!amd::LayoutFrameNotKept(std::nullopt, false, true), "no variable, on a kept graph under an output");
+      "a turn is said ahead of a kept graph with an archive");
+  Expect(!amd::LayoutFrameNotKept(std::nullopt, false, true), "no variable, on a kept graph with an archive");
   Expect(amd::LayoutFrameNotKept("frames", false, true) == no_path, "the value is asked first there too");
   // As the variable is set.
   ClearEnvironment();
@@ -1061,20 +1064,34 @@ void TheWholeQuestion() {
   Expect(
       !Whole({kShown}, reframed_panorama),
       "on the panorama's line that frames a view again: " + Text(Whole({kShown}, reframed_panorama)));
-  // A launch that calibrates in a graph the application keeps, with an archive or a preview on it (unit 30m):
-  // refused by name on either line, in a sentence of its own. The graph into the sink that discards, and the
-  // graph that is made again, keep the variable: those are the lines `calibrates` and `solves`.
+  // A launch that calibrates in a graph the application keeps, with an archive on the line or in a managed
+  // run (unit 30m): refused by name on either line, in a sentence of its own. The graph into the sink that
+  // discards, and the graph that is made again, keep the variable: those are the lines `calibrates` and
+  // `solves`. So does a kept graph under a preview alone (that unit's second part), which the line says by
+  // the page's member alone: the stitched monitor on the panorama's line, Program's preview on Program's,
+  // whose board is off here, since a board in use without corners is the page's question.
   amd::ScoreboardLine kept_program = calibrates, kept_panorama = panorama;
-  kept_program.kept_under_outputs = true;
-  kept_panorama.calibrates = kept_panorama.kept_under_outputs = true;
+  kept_program.kept_under_outputs = kept_program.kept_archived_or_managed = true;
+  kept_panorama.calibrates = kept_panorama.kept_under_outputs = kept_panorama.kept_archived_or_managed = true;
   for (const amd::ScoreboardLine& line : {kept_program, kept_panorama}) {
     said = Whole({kShown}, line);
     Expect(
-        said == frame + " on a launch that calibrates in a graph the application keeps, with an archive or a "
-                        "preview on it",
-        std::string("on a kept graph under an output, ") +
+        said == frame + " on a launch that calibrates in a graph the application keeps, with an archive on it or in "
+                        "a managed run: under an archive alone the pipeline does not play before its first picture, "
+                        "so a pause of the process there is not the pipeline's, and no launch has paused such a graph",
+        std::string("on a kept graph with an archive or in a managed run, ") +
             (line.calibration_only ? "the panorama's line: " : "Program's line: ") + Text(said));
   }
+  amd::ScoreboardLine shown_program = calibrates, shown_panorama = panorama;
+  shown_program.kept_under_outputs = true;
+  shown_panorama.calibrates = shown_panorama.kept_under_outputs = true;
+  Expect(
+      !Whole({kShown}, shown_panorama),
+      "on a kept graph under the stitched monitor the variable is kept: " + Text(Whole({kShown}, shown_panorama)));
+  Expect(
+      !Whole({kHidden}, shown_program),
+      "on a kept graph under Program's preview, the board off, the variable is kept: " +
+          Text(Whole({kHidden}, shown_program)));
   Expect(!Whole({kShown}, calibrates), "a line that calibrates and is no kept graph under an output keeps it");
   Set(kVariable, "frames");
   for (const amd::ScoreboardLine& line : {plays, panorama, calibrates}) {

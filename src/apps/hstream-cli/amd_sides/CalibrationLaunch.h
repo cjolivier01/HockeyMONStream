@@ -1111,10 +1111,12 @@ absl::StatusOr<YAML::Node> ReferenceAsConfigured(const ProgramLaunch& launch);
 // The outputs of a kept graph are that graph's own since unit 30m, and nothing is refused for them here: the
 // question unit 30b asked of them (OutputsOnAGraphTheCalibrationKeeps) is gone. Five things of a kept graph
 // are still refused by name, each by a question of its own, because no launch has played them: under an
-// output the scoreboard's page at such a graph's first picture and the layout's variable on it
-// (ScoreboardLaunch.h, ScoreboardLine::kept_under_outputs), a view framed again and a calibration that is
-// asked a prompt (ViewEditOrPromptOnAKeptGraph, below), and the panorama's own window, scaled
-// (ScaledWindowOnAKeptGraph, below). This says which graph they are asked of.
+// output the scoreboard's page at such a graph's first picture (ScoreboardLaunch.h,
+// ScoreboardLine::kept_under_outputs); with an archive on the line or in a managed run the layout's variable
+// (ScoreboardLine::kept_archived_or_managed), a view framed again and a calibration that is asked a prompt
+// (ViewEditOrPromptOnAKeptGraph, below); and the panorama's own window, scaled (ScaledWindowOnAKeptGraph,
+// below). Under a preview alone, which is the stitched monitor on the panorama's line and Program's preview on
+// Program's, the second part of unit 30m plays the three. This says which graph they are asked of.
 //
 // The three facts are read as the application reads them (PipelineApp.cpp):
 //   - the pace: the line's `--render-realtime`, or `playback.realtime` of the launch's settings where it
@@ -1149,28 +1151,34 @@ bool TheCalibrationKeepsItsGraph(
 std::optional<std::string> ScaledWindowOnAKeptGraph(const ProgramLaunch& launch, bool scaled, bool kept);
 
 // Why a launch that frames a saved alignment again, or that calibrates while a prompt's variable asks for
-// its prompt, is not opened with an archive or a preview on a graph the application keeps, as the words of a
-// refusal; nothing for any other launch.
+// its prompt, is not opened on a graph the application keeps with an archive on the line or in a managed
+// run, as the words of a refusal; nothing for any other launch.
 //
 // The second part of unit 30g plays both under outputs where the graph that calibrated is retired and made
 // again, and where the calibration is made in passes: the view is framed, or the operator answers, while no
-// output of the launch is open. On a kept graph the outputs open at the first picture behind the calibration
-// and the graph goes on playing. No launch has framed a view again or answered a prompt in such a graph
-// under an output; into the sink that discards both are played (the view edit's case `view_width_kept`, the
-// prompts' `desk_kept`). Until unit 30m the refusal of every output on a kept graph answered both.
-//   "framing a saved alignment again in a graph the application keeps, with an archive or a preview on it:
-//    GAME would be framed again (WHY) in the launch's own graph, which then goes on playing with its outputs"
-//   "calibrating with a prompt in a graph the application keeps, with an archive or a preview on it: GAME
-//    would be calibrated in the launch's own graph (WHY) and asked its operator's answer there, and the graph
-//    then goes on playing with its outputs"
-// A view framed again is said first: a view under its review is asked prompts too. `writes_or_shows`: the
-// line has an archive or a render sink, the stitched monitor and the panorama's own window among them;
-// `kept` is what TheCalibrationKeepsItsGraph answers for the launch. The prompts are the environment's, as
+// output of the launch is open. On a kept graph the outputs are the graph's own from its start and the graph
+// goes on playing. Into the sink that discards both are played there (the view edit's case
+// `view_width_kept`, the prompts' `desk_kept`), and under a preview alone since the second part of unit 30m:
+// on the panorama's line under the stitched monitor (the window's line of a new game in its calibration
+// mode, and its Restart Stage; the prompts' `monitor_kept_graph`; the view edit's `view_monitor_kept`) and
+// on Program's line under its preview (the window's `kept_program`, the view edit's
+// `view_width_kept_preview`). The operator answers, or the view is framed, while the shown channel has no
+// picture yet; its first picture stands behind the last prompt. No launch has framed a view again or
+// answered a prompt in a kept graph that writes an archive, alone or beside a preview, or in a managed run:
+//   "framing a saved alignment again in a graph the application keeps, with an archive on it or in a managed
+//    run: GAME would be framed again (WHY) in the launch's own graph, which then goes on playing with its
+//    outputs"
+//   "calibrating with a prompt in a graph the application keeps, with an archive on it or in a managed run:
+//    GAME would be calibrated in the launch's own graph (WHY) and asked its operator's answer there, and the
+//    graph then goes on playing with its outputs"
+// A view framed again is said first: a view under its review is asked prompts too. `archived_or_managed`:
+// the line has an archive (the stitched-only job's among them) or the launch is a managed run; `kept` is
+// what TheCalibrationKeepsItsGraph answers for the launch. The prompts are the environment's, as
 // PromptedCalibrationNotOpened reads them (PromptLaunch.h, PromptsOf of what the launch makes).
 std::optional<std::string> ViewEditOrPromptOnAKeptGraph(
     const ProgramLaunch& launch,
     const SeenCalibration& seen,
-    bool writes_or_shows,
+    bool archived_or_managed,
     bool kept);
 
 // Why a launch the start-up sees calibrate is not opened for a frame its calibration is made from, as the

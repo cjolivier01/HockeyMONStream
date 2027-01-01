@@ -5523,18 +5523,23 @@ void WriteGame(const fs::path& game, const std::string& settings) {
 // as both option tables read it, and Program's lines. A game the application would calibrate first is
 // calibrated (unit 30a): the line goes on. Every other line is refused as a launch, and what of a
 // calibration is a later part's of that unit is refused by name.
-// The start-up's words for a view framed again, and for a calibration that is asked a prompt, with an archive
-// or a preview on a graph that calibrates and that the application keeps (unit 30m), of the game these rows
-// have.
+// The start-up's words for a view framed again, and for a calibration that is asked a prompt, in a graph that
+// calibrates and that the application keeps, with an archive on the line or in a managed run (unit 30m), of
+// the game these rows have.
 std::string FramedOnAKeptGraph(const std::string& why) {
-  return "framing a saved alignment again in a graph the application keeps, with an archive or a preview on it: "
-         "saved would be framed again (" +
+  return "framing a saved alignment again in a graph the application keeps, with an archive on it or in a managed "
+         "run: saved would be framed again (" +
       why + ") in the launch's own graph, which then goes on playing with its outputs";
 }
 std::string PromptedOnAKeptGraph(const std::string& why) {
-  return "calibrating with a prompt in a graph the application keeps, with an archive or a preview on it: saved "
-         "would be calibrated in the launch's own graph (" +
+  return "calibrating with a prompt in a graph the application keeps, with an archive on it or in a managed run: "
+         "saved would be calibrated in the launch's own graph (" +
       why + ") and asked its operator's answer there, and the graph then goes on playing with its outputs";
+}
+// And for the panorama's own window, scaled, on such a graph.
+std::string ScaledOnAKeptGraph() {
+  return "the panorama's own window, scaled (--show-scaled), on a launch that calibrates in a graph the application "
+         "keeps: saved would be calibrated in the launch's own graph, with the scaled window on it";
 }
 
 // What a launch with a preview that goes on is given for GStreamer's GL, and the variable that says a preview
@@ -6065,19 +6070,26 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
         Expect(asks_at_first_picture(), "which asks at its first picture, in the graph that is kept");
       }
       // The layout's variable on the same graph, with the board switched off so that no page is asked: kept
-      // into the sink that discards, and refused by name under a preview, where the pause that keeps the
-      // picture would be a pause of the graph that calibrated with the launch's outputs on it.
+      // into the sink that discards and, since unit 30m's second part, under a preview alone, where the pause
+      // that keeps the picture is a pause of the graph that calibrated, which plays before its first picture;
+      // refused by name with an archive on the line, alone or beside the preview.
       {
         const fs::path kept_frames = games.parent_path() / "kept-graph-layout-frames";
         fs::create_directories(kept_frames);
         setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", kept_frames.c_str(), 1);
         std::vector<std::string> boardless = first;
         boardless.push_back("--options=pipeline.hmplaycropper.show-scoreboard=0");
-        refused_for(
-            boardless,
-            "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
-            "launch that calibrates in a graph the application keeps, with an archive or a preview on it",
-            "the layout's variable on a kept graph under a preview, its board switched off");
+        opened(boardless, "the layout's variable on a kept graph under a preview, its board switched off");
+        for (const char* sinks : {"RENDER,ENCODE_FILE", "ENCODE_FILE"}) {
+          boardless[boardless.size() - 3] = std::string("--enable-sinks=") + sinks;
+          refused_for(
+              boardless,
+              "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on "
+              "a launch that calibrates in a graph the application keeps, with an archive on it or in a managed "
+              "run: under an archive alone the pipeline does not play before its first picture, so a pause of the "
+              "process there is not the pipeline's, and no launch has paused such a graph",
+              std::string("the layout's variable on a kept graph with an archive, its board switched off: ") + sinks);
+        }
         boardless[boardless.size() - 3] = "--enable-sinks=FAKE";
         opened(boardless, "the layout's variable on a kept graph into the sink that discards");
         boardless[boardless.size() - 3] = "--enable-sinks=RENDER";
@@ -8116,10 +8128,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       // The window's table opens them. At the baseline's settings the window names the recording's beginning
       // and no pace, so the application keeps the graph with the monitor on it, and the line goes on (unit
       // 30m; the calibration's case `kept_monitor` plays a completion under the monitor, without the window's
-      // settings). The window also gives every launch the scoreboard layout's variable: with it the line from
-      // the beginning is refused by name, as every kept graph under an output is, and the window's own launch
-      // of this line stays refused so. From a later start the graph is made again and the line goes on, with
-      // the variable too.
+      // settings). The window also gives every launch the scoreboard layout's variable: with it the line goes
+      // on from the beginning too, since that unit's second part, which plays the window's own launch of this
+      // line paused while it calibrates and again while it plays (the window's case `kept_stitched`), and a
+      // paused kept graph that keeps a picture (the calibration's `kept_layout_picture`). From a later start
+      // the graph is made again and the line goes on, with the variable too.
       {
         const auto by_the_window = [&](const char* start) {
           return stitched_into(
@@ -8147,11 +8160,11 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
           const fs::path frames = games.parent_path() / "kept-monitor-layout-frames";
           fs::create_directories(frames);
           setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
-          refused_for(
+          draws(
               by_the_window("--start-time=00:00:00"),
-              "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on "
-              "a launch that calibrates in a graph the application keeps, with an archive or a preview on it",
+              "egl - -",
               "the window's stitched line with a completion asked, from the beginning, under the layout's variable");
+          unprepared();
           draws(
               by_the_window("--start-time=00:01:00"),
               "egl - -",
@@ -11218,24 +11231,29 @@ void TheViewFramedAgain(const fs::path& games) {
     fs::remove(manifest);
     unsetenv("HSTREAM_JOB_MANIFEST");
   }
-  // ON A GRAPH THE APPLICATION KEEPS an output stays refused, of a view edit and of a calibration that is asked
-  // a prompt, each by its own name (unit 30m, ViewEditOrPromptOnAKeptGraph): with a mask of the first frame,
-  // or on the panorama's line, which makes none, from the recording's beginning and not paced, the view is
-  // framed, or the prompt asked, in the graph the line asks for, which then goes on playing. No launch has
-  // framed a view again or been asked a prompt in a kept graph under an output: the cases play both into the
-  // sink that discards (view_width_kept, desk_kept). From a later start the graph is made again and the
-  // launch goes on. Until unit 30m the refusal of every output on a kept graph answered these launches; that
-  // unit plays a kept graph's outputs and keeps these two refused. The rows hold each way to a view edit (the
-  // request the configurator stages from the line's width, a saved request by the desktop's line, a saved
-  // request under its review) and a calibration under its prompts, under an archive, under a preview, on the
-  // panorama's line under the stitched monitor and under the panorama's own window, scaled, where the view's
-  // or the prompt's sentence is said ahead of the scaled window's.
+  // ON A GRAPH THE APPLICATION KEEPS a view edit and a calibration that is asked a prompt go on under a preview
+  // alone, and stay refused with an archive on the line or in a managed run, each by its own name (unit 30m,
+  // ViewEditOrPromptOnAKeptGraph): with a mask of the first frame, or on the panorama's line, which makes
+  // none, from the recording's beginning and not paced, the view is framed, or the prompt asked, in the graph
+  // the line asks for, which then goes on playing. The cases play both there into the sink that discards
+  // (view_width_kept, desk_kept) and, since that unit's second part, under a preview alone: the stitched
+  // monitor on the panorama's line (the window's kept_stitched and kept_restart, monitor_kept_graph,
+  // view_monitor_kept) and Program's preview (the window's kept_program, view_width_kept_preview). No launch
+  // has framed a view again or been asked a prompt in a kept graph that writes an archive, alone or beside a
+  // preview, or in a managed run. From a later start the graph is made again and the launch goes on. The rows
+  // hold each way to a view edit (the request the configurator stages from the line's width, a saved request
+  // by the desktop's line, a saved request under its review) and a calibration under its prompts: under an
+  // archive, under a preview beside an archive and in a managed run, refused; under Program's preview and on
+  // the panorama's line under the stitched monitor, opened; and under the panorama's own window, scaled,
+  // refused for that window.
   {
     const std::string first_frame = "--options=stitching.rink_mask_frame_time=auto";
     const std::vector<std::string> archive{
         "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_FILE"};
     const std::vector<std::string> preview{
         "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER"};
+    const std::vector<std::string> preview_archive{
+        "p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=RENDER,ENCODE_FILE"};
     const std::vector<std::string> monitor{
         "p",
         "-g",
@@ -11270,12 +11288,20 @@ void TheViewFramedAgain(const fs::path& games) {
         with(archive, {narrower, undrawn, first_frame}),
         FramedOnAKeptGraph(seen),
         "a view edit under an archive, in a graph the application keeps");
-    refused_for(with(preview, {narrower, undrawn, first_frame}), FramedOnAKeptGraph(seen), "and under a preview");
     refused_for(
-        with(monitor, {narrower}),
+        with(preview_archive, {narrower, undrawn, first_frame}),
         FramedOnAKeptGraph(seen),
-        "and on the panorama's line under the stitched monitor");
-    refused_for(with(scaled, {narrower}), FramedOnAKeptGraph(seen), "and under the panorama's own window, scaled");
+        "and under a preview beside an archive");
+    unprepared();
+    opened(
+        with(preview, {narrower, undrawn, first_frame}),
+        "under Program's preview alone the view edit goes on, in a graph the application keeps");
+    unprepared();
+    opened(with(monitor, {narrower}), "and on the panorama's line under the stitched monitor");
+    refused_for(
+        with(scaled, {narrower}),
+        ScaledOnAKeptGraph(),
+        "under the panorama's own window, scaled, the view edit is refused for the window");
     {
       std::ofstream(manifest) << "state: running\n";
       setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
@@ -11283,6 +11309,10 @@ void TheViewFramedAgain(const fs::path& games) {
           with(archive, {narrower, undrawn, first_frame}),
           FramedOnAKeptGraph(seen),
           "and in a managed run into an archive");
+      refused_for(
+          with(preview_archive, {narrower, undrawn, first_frame}),
+          FramedOnAKeptGraph(seen),
+          "and in a managed run under a preview beside an archive");
       unsetenv("HSTREAM_JOB_MANIFEST");
       fs::remove(manifest);
     }
@@ -11314,11 +11344,16 @@ void TheViewFramedAgain(const fs::path& games) {
         with(archive, {undrawn, views, first_frame}),
         FramedOnAKeptGraph(pending),
         "a saved request under an archive, in a graph the application keeps");
-    refused_for(with(preview, {undrawn, views, first_frame}), FramedOnAKeptGraph(pending), "and under a preview");
     refused_for(
-        with(monitor, {views}),
+        with(preview_archive, {undrawn, views, first_frame}),
         FramedOnAKeptGraph(pending),
-        "and on the panorama's line under the stitched monitor");
+        "and under a preview beside an archive");
+    unprepared();
+    opened(
+        with(preview, {undrawn, views, first_frame}),
+        "under Program's preview alone the saved request goes on, in a graph the application keeps");
+    unprepared();
+    opened(with(monitor, {views}), "and on the panorama's line under the stitched monitor");
     opened(
         with(archive, {undrawn, views, first_frame, "--start-time=60"}),
         "from a minute in, the saved request under an archive goes on");
@@ -11333,11 +11368,16 @@ void TheViewFramedAgain(const fs::path& games) {
         with(archive, {undrawn, views, first_frame}),
         FramedOnAKeptGraph(pending),
         "a view under its review under an archive, in a graph the application keeps");
-    refused_for(with(preview, {undrawn, views, first_frame}), FramedOnAKeptGraph(pending), "and under a preview");
     refused_for(
-        with(monitor, {views}),
+        with(preview_archive, {undrawn, views, first_frame}),
         FramedOnAKeptGraph(pending),
-        "and on the panorama's line under the stitched monitor");
+        "and under a preview beside an archive");
+    unprepared();
+    opened(
+        with(preview, {undrawn, views, first_frame}),
+        "under Program's preview alone the view under its review goes on, in a graph the application keeps");
+    unprepared();
+    opened(with(monitor, {views}), "and on the panorama's line under the stitched monitor");
     opened(
         with(archive, {undrawn, views, first_frame, "--start-time=60"}),
         "from a minute in, the view under its review goes on under an archive");
@@ -11361,12 +11401,20 @@ void TheViewFramedAgain(const fs::path& games) {
         with(archive, {undrawn, desks, first_frame}),
         PromptedOnAKeptGraph(unsolved),
         "a calibration under its prompts under an archive, in a graph the application keeps");
-    refused_for(with(preview, {undrawn, desks, first_frame}), PromptedOnAKeptGraph(unsolved), "and under a preview");
     refused_for(
-        with(monitor, {desks}),
+        with(preview_archive, {undrawn, desks, first_frame}),
         PromptedOnAKeptGraph(unsolved),
-        "and on the panorama's line under the stitched monitor");
-    refused_for(with(scaled, {desks}), PromptedOnAKeptGraph(unsolved), "and under the panorama's own window, scaled");
+        "and under a preview beside an archive");
+    unprepared();
+    opened(
+        with(preview, {undrawn, desks, first_frame}),
+        "under Program's preview alone the calibration under its prompts goes on, in a graph the application keeps");
+    unprepared();
+    opened(with(monitor, {desks}), "and on the panorama's line under the stitched monitor");
+    refused_for(
+        with(scaled, {desks}),
+        ScaledOnAKeptGraph(),
+        "under the panorama's own window, scaled, the calibration under its prompts is refused for the window");
     {
       std::ofstream(manifest) << "state: running\n";
       setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
@@ -11374,6 +11422,10 @@ void TheViewFramedAgain(const fs::path& games) {
           with(archive, {undrawn, desks, first_frame}),
           PromptedOnAKeptGraph(unsolved),
           "and in a managed run into an archive");
+      refused_for(
+          with(preview_archive, {undrawn, desks, first_frame}),
+          PromptedOnAKeptGraph(unsolved),
+          "and in a managed run under a preview beside an archive");
       unsetenv("HSTREAM_JOB_MANIFEST");
       fs::remove(manifest);
     }
@@ -11397,12 +11449,48 @@ void TheViewFramedAgain(const fs::path& games) {
         with(archive, {"--force-reconfigure", undrawn, first_frame}),
         PromptedOnAKeptGraph("--force-reconfigure"),
         "a forced line under the leveling's variable with an archive, in a graph the application keeps");
+    unprepared();
+    opened(
+        with(monitor, {"--force-reconfigure"}),
+        "a forced line under the leveling's variable on the panorama's line under the stitched monitor goes on");
     opened(
         with(archive, {"--force-reconfigure", undrawn, first_frame, "--start-time=1"}),
         "from a second in, the prompted calibration under an archive goes on");
     unsetenv("HSTREAM_RINK_LEVELING_FLOW");
     unsetenv("HM_NONA");
     unsetenv("HM_ENBLEND");
+    // THE LAYOUT'S VARIABLE on a kept graph (unit 30m): a completion a desktop asks for, which is said in the
+    // graph the line asks for. Kept under a preview alone, since that unit's second part, whose cases pause
+    // such a launch while it calibrates and while it plays (the window's kept_stitched and kept_program) and
+    // keep a picture of one (kept_layout_picture); refused with an archive on the line and in a managed run,
+    // in the variable's own sentence, which says why.
+    {
+      const fs::path frames = games.parent_path() / "kept-graph-layout-frames";
+      fs::create_directories(frames);
+      setenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR", frames.c_str(), 1);
+      setenv("HSTREAM_CALIBRATION_PENDING", "1", 1);
+      const std::string layout =
+          "the picture a paused run keeps for the scoreboard's layout (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR) on a "
+          "launch that calibrates in a graph the application keeps, with an archive on it or in a managed run: "
+          "under an archive alone the pipeline does not play before its first picture, so a pause of the process "
+          "there is not the pipeline's, and no launch has paused such a graph";
+      refused_for(with(archive, {undrawn}), layout, "the layout's variable on a kept graph under an archive");
+      refused_for(with(preview_archive, {undrawn}), layout, "and under a preview beside an archive");
+      unprepared();
+      opened(with(preview, {undrawn}), "under Program's preview alone the variable is kept on a kept graph");
+      unprepared();
+      opened(monitor, "and on the panorama's line under the stitched monitor");
+      opened(
+          with(archive, {undrawn, "--start-time=60"}),
+          "from a minute in, where the graph is made again, the variable is kept under an archive");
+      std::ofstream(manifest) << "state: running\n";
+      setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
+      refused_for(with(archive, {undrawn}), layout, "and in a managed run into an archive");
+      unsetenv("HSTREAM_JOB_MANIFEST");
+      fs::remove(manifest);
+      unsetenv("HSTREAM_CALIBRATION_PENDING");
+      unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
+    }
   }
   // EACH REFUSAL OF A VIEW FRAMED AGAIN, by name.
   refused_for(

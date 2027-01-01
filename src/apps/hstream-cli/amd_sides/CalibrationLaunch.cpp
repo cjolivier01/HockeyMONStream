@@ -1798,12 +1798,12 @@ std::optional<std::string> ScaledWindowOnAKeptGraph(const ProgramLaunch& launch,
 std::optional<std::string> ViewEditOrPromptOnAKeptGraph(
     const ProgramLaunch& launch,
     const SeenCalibration& seen,
-    bool writes_or_shows,
+    bool archived_or_managed,
     bool kept) {
-  if (!kept || !writes_or_shows)
+  if (!kept || !archived_or_managed)
     return std::nullopt;
   const std::string name = launch.game.filename().string();
-  const char* outputs = ", with an archive or a preview on it: ";
+  const char* outputs = ", with an archive on it or in a managed run: ";
   if (seen.reframes)
     return std::string("framing a saved alignment again in a graph the application keeps") + outputs + name +
         " would be framed again (" + seen.why +

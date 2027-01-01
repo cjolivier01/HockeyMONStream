@@ -130,7 +130,8 @@
 //    the start-up sees play or calibrate, Program's or the panorama's, a view framed again among them
 //    (unit 30g), where the variable's value is an absolute path of a directory; any other value, every
 //    launch that turns the saved output (item 16) and a launch that calibrates in a graph the application
-//    keeps, with an archive or a preview on it (unit 30m), are refused by name, and a benchmark's line, a
+//    keeps, with an archive on the line or in a managed run (unit 30m; under a preview alone such a launch
+//    keeps the picture: that unit's second part), are refused by name, and a benchmark's line, a
 //    player scan's and a materialization's with the variable are no line. The
 //    directory the readings' timeline is written to is
 //    asked on both lines. The record keeps whether the launch asks at its first picture (StartUpRecord.h),
@@ -227,9 +228,10 @@
 //    start-up sees the launch calibrate, on either line with a mask. A view edit and a calibration that is
 //    asked a prompt are played under outputs and in a managed run too (unit 30g's second part): nothing is
 //    asked of them here for the line's archives, its preview or its manifest. Where the application keeps
-//    the graph that calibrates, an archive or a preview on it stays refused for both, each by its own name
-//    (unit 30m, ViewEditOrPromptOnAKeptGraph): no launch has played either in a graph that goes on playing
-//    under an output.
+//    the graph that calibrates, both are played under a preview alone (unit 30m's second part: the stitched
+//    monitor, Program's preview), and with an archive on the line or in a managed run each stays refused by
+//    its own name (ViewEditOrPromptOnAKeptGraph): no launch has played either in a graph that goes on
+//    playing there.
 //    No solve is opened that a changed choice asks for on a line that does not make the calibration again by
 //    its own word: a matcher, a filter or a selection's method of the control points that is not the saved
 //    calibration's own, read as the configurator resolves them, and a count that is not the one the
@@ -1655,17 +1657,20 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
       return *refused;
   // Whether the application keeps the graph this launch calibrates in (unit 30m, CalibrationLaunch.h). The
   // outputs of such a graph are its own and nothing is refused for them; what no launch has played on a
-  // kept graph is refused by name, each by its own question: under an output a view framed again and a
-  // calibration that is asked a prompt, and the panorama's own window, scaled, here, and the scoreboard's
-  // page and the layout's variable under an output, below.
+  // kept graph is refused by name, each by its own question: with an archive on the line or in a managed
+  // run a view framed again and a calibration that is asked a prompt, and the panorama's own window, scaled,
+  // here, and the scoreboard's page under an output and the layout's variable with an archive or in a
+  // managed run, below.
   const bool keeps = hm::application::amd::TheCalibrationKeepsItsGraph(*resolved, calibrating, *seen);
-  // A view framed again, and a calibration that is asked a prompt, with an archive or a preview on a kept
-  // graph. The second part of unit 30g plays both under outputs where the graph that calibrated is made
-  // again and where the calibration is made in passes, and left them on a kept graph to the refusal of
-  // every output there, which unit 30m took out: each is refused here by its own name, ahead of the scaled
-  // window's sentence.
-  if (const auto kept = hm::application::amd::ViewEditOrPromptOnAKeptGraph(
-          *resolved, *seen, renders || archives || stitched_job, keeps))
+  // A view framed again, and a calibration that is asked a prompt, on a kept graph. The second part of unit
+  // 30g plays both under outputs where the graph that calibrated is made again and where the calibration is
+  // made in passes, and the second part of unit 30m under a preview alone on a kept graph: the stitched
+  // monitor on the panorama's line, which is the desktop's calibration mode of a new game as shipped, and
+  // Program's preview. With an archive on the line, alone or beside a preview, and in a managed run each
+  // stays refused by its own name.
+  const bool archived_or_managed = archives || stitched_job || (manifest && *manifest);
+  if (const auto kept =
+          hm::application::amd::ViewEditOrPromptOnAKeptGraph(*resolved, *seen, archived_or_managed, keeps))
     return *kept;
   // The panorama's own window, scaled (unit 31h), on a kept graph. Unit 31h's launches of the window play a
   // game that needs nothing made, and unit 30m's launches of a kept graph's monitor name no ratio. On a
@@ -1677,8 +1682,8 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // picture behind the claim, the selector's page behind a calibration into archives alone, behind a
   // turn of the saved output under an archive or a preview and on a graph the application keeps under an
   // archive or a preview (unit 30m), the picture a paused run keeps for the layout's editor on a launch that
-  // turns the saved output or calibrates in a kept graph under an output, and the directory of the readings'
-  // timeline. A
+  // turns the saved output or calibrates in a kept graph with an archive on the line or in a managed run,
+  // and the directory of the readings' timeline. A
   // launch the start-up sees make its alignment, frame it again (unit 30g) or turn the saved output (unit
   // 30c), is asked without the corners the game has saved: the configurator retires them with the output
   // they were chosen on, and Program then asks for them at its first picture; behind a view framed again
@@ -1686,8 +1691,10 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // either: it draws no board and asks for no corners, and is asked as the panorama's line is. Three
   // members are the board's own camera's (unit 31i, ScoreboardCameraLaunch.h): whether the launch writes an
   // archive or shows a preview, where the line says it plays from, and whether the launch frames a saved
-  // alignment again, behind which no launch has played a camera. The last is the kept graph's (unit 30m):
-  // whether the launch calibrates in a graph the application keeps, with an archive or a preview on it.
+  // alignment again, behind which no launch has played a camera. The last two are the kept graph's (unit
+  // 30m): whether the launch calibrates in a graph the application keeps with an archive or a preview on it,
+  // which the page is asked by, and whether it does with an archive on it or in a managed run, which the
+  // layout's variable is asked by.
   // The line is filled by name, member by member: all but one of its members are truth values, and a value
   // given by position can land in another member unseen.
   hm::application::amd::ScoreboardLine board;
@@ -1701,6 +1708,7 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   board.start_ns = launch.start;
   board.reframes = seen->reframes;
   board.kept_under_outputs = keeps && (archives || renders || stitched_job);
+  board.kept_archived_or_managed = keeps && archived_or_managed;
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the

@@ -252,15 +252,21 @@ std::optional<std::string> ReadLayoutFrameVariable();
 // sees the launch turn the saved output (unit 30c), whether Program's line then makes the mask again for the
 // turned output or the panorama's line plays it without one: no launch has played a turn with the variable,
 // and it is refused. A launch that frames a saved alignment again (unit 30g) is asked nothing more.
-// `kept_under_outputs`: the start-up sees the launch calibrate in a graph the application keeps, with an
-// archive or a preview on the launch (unit 30m, ScoreboardLine::kept_under_outputs): the pause that keeps
-// the picture would be a pause of the graph that calibrated, with the launch's outputs open on it, and no
-// launch has played one; refused in a sentence of its own. Where the line's own graph calibrates and is
-// made again, and behind a calibration's passes, the variable is kept, as into the sink that discards.
+// `kept_archived_or_managed`: the start-up sees the launch calibrate in a graph the application keeps, with
+// an archive on the line or in a managed run (unit 30m, ScoreboardLine::kept_archived_or_managed): refused in
+// a sentence of its own, which says why. Under the variable a pause of the process asks each pipeline that
+// plays to wait before the process is stopped (PipelineApp.cpp). A kept graph under a preview plays before
+// its first picture, because no sink of a bin with a render sink waits for one, and the pause is the
+// pipeline's while the graph still calibrates: the second part of unit 30m plays that pause and the one in
+// the playback behind it, under the stitched monitor and under Program's preview. Under an archive alone the
+// archive's sink waits for its first picture, the pipeline has not come to play while the graph calibrates
+// and the application passes it over; no launch has paused such a graph, nor one in a managed run. Where the
+// line's own graph calibrates and is made again, and behind a calibration's passes, the variable is kept, as
+// into the sink that discards.
 std::optional<std::string> LayoutFrameNotKept(
     const std::optional<std::string>& variable,
     bool turns,
-    bool kept_under_outputs = false);
+    bool kept_archived_or_managed = false);
 
 // Why the directory a launch's readings' timeline is written to does not resolve, as the words of a
 // refusal; nothing where it resolves and where the launch keeps none. The configurator resolves it once the
@@ -312,9 +318,13 @@ struct ScoreboardLine {
   // The start-up sees the launch calibrate in the graph it asks for, which the application keeps and goes
   // on playing in (CalibrationLaunch.h, TheCalibrationKeepsItsGraph), and the launch writes an archive or
   // shows a preview. The outputs of such a graph are that graph's own since unit 30m, and the launches that
-  // showed it draw and read no board: the selector's page at a kept graph's first picture under an output,
-  // and the layout's variable on such a graph, no launch has played, and each is refused by name here.
+  // showed it draw and read no board: the selector's page at a kept graph's first picture under an output
+  // no launch has played, and it is refused by name here.
   bool kept_under_outputs = false;
+  // That graph with an archive on the line, the stitched-only job's among them, or in a managed run: the
+  // layout's variable there is refused by name (LayoutFrameNotKept). Under a preview alone the variable is
+  // kept on a kept graph (unit 30m's second part).
+  bool kept_archived_or_managed = false;
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
