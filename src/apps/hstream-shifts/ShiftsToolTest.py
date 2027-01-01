@@ -40,7 +40,8 @@ candidates, and the videos of the roster's own side; each exit status the comman
 ffmpeg encodes from pictures drawn here, in which one standing player's sweater shows three stripes, and a
 graph of three nodes that stands in for the reader's model and reads those stripes as a number
 (//src/libs/shifts:number_reader_stand_ins). What `scan` takes and refuses, its evidence file table by table,
-a scan stopped in its middle and gone on with, and what keeps a finished scan out of the game. The scans that
+a scan stopped in its middle and gone on with, and what keeps a finished scan out of the game; a run whose
+names no shift list can state is refused where the scan starts. The scans that
 read pictures say SKIPPED on a host whose ffmpeg encodes no H.264, and on a build that decodes none in
 software, where `scan` refuses every archive by name; what a scan refuses before it reads a picture is held
 on every host.
@@ -6882,6 +6883,48 @@ def scan_sources(made):
     assert result.returncode == REFUSED and result.stdout == "" and "--game-start" in result.stderr, result
     assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
 
+
+    # A run whose list could not be written. A solve copies the game's id and the names of the run's two files
+    # into the list, and a list's texts are UTF-8: the scan refuses where it starts, by the list's own rule,
+    # before a model is opened or a picture read, and leaves nothing.
+    game = games.new()
+    written(made.maker, "h264", game / SCAN_ARCHIVE)
+    shutil.copyfile(run, game / SCAN_DATABASE)
+    place = os.fsencode(game)
+
+    def scan_of(*words):
+        result = subprocess.run([os.fsencode(games.tool), b"scan", place, *words, b"--work-dir",
+                                 os.fsencode(made.work_of(game))], env=made.environment(None, None),
+                                capture_output=True, timeout=120, stdin=subprocess.DEVNULL)
+        return result.returncode, result.stdout, result.stderr
+
+    def no_list(rule):
+        return REFUSED, b"", b"hstream-shifts scan: a shift list cannot state this run: " + rule + b"\n"
+
+    # A database a person names, in another encoding than UTF-8.
+    database = place + b"/game-\xe9_telemetry-3.db"
+    shutil.copyfile(run, database)
+    assert scan_of(b"--database", database, b"--archive", os.fsencode(game / SCAN_ARCHIVE),
+                   b"--pairing-asserted") == no_list(b"source.database must be UTF-8")
+    os.unlink(database)
+    # A game whose directory is named in that encoding, and whose run recorded the name as its id: the
+    # archive and the database are named for the game, so all three are no text, and the id is said first.
+    # (An archive is taken only where it is named for its game, and what a name holds beside the game's id
+    # is ASCII by the name's grammar: //src/libs/shifts:shift_evidence_test holds the archive's rule alone.)
+    latin = os.fsencode(games.new().parent) + b"/game-\xe9"
+    os.mkdir(latin)
+    with open(latin + b"/game-\xe9-program_4k_output-with-audio-3.mp4", "wb") as copy:
+        copy.write((game / SCAN_ARCHIVE).read_bytes())
+    shutil.copyfile(run, latin + b"/game-\xe9_telemetry-3.db")
+    recorded = sqlite3.connect(os.fsdecode(latin + b"/game-\xe9_telemetry-3.db"))
+    recorded.execute("UPDATE runs SET game_id = CAST(? AS TEXT)", (b"game-\xe9",))
+    recorded.commit()
+    recorded.close()
+    place = latin
+    assert scan_of() == no_list(b"game_id must be UTF-8")
+    assert sorted(os.listdir(latin)) == [b"game-\xe9-program_4k_output-with-audio-3.mp4",
+                                         b"game-\xe9_telemetry-3.db"], os.listdir(latin)
+    assert not (game / "_hockeymon").exists() and made.kept(game) == [], made.kept(game)
 
 def scan_no_pictures(made):
     """A scan of an archive whose bytes are no pictures. Says whether this build decodes pictures at all."""

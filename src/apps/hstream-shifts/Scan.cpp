@@ -313,6 +313,15 @@ int Scan(const std::vector<std::string>& words) {
   }
   if (!archive)
     return ExitStatusOf(refused) == kDone ? kRefused : ExitStatusOf(refused);
+  // A list of this run states the game's id as the run recorded it and the two files' names, and a list's
+  // texts keep a list's rules. A run whose list could not be written is refused here, before a model is
+  // fetched and a picture read, and not after the scan and the solve.
+  if (const absl::Status named = shifts::CheckEvidenceNames(
+          {{shifts::evidence_key::kGameId, (*run)->header().game_id},
+           {shifts::evidence_key::kDatabaseName, sources->database.filename().string()},
+           {shifts::evidence_key::kArchiveName, scanned.archive.filename().string()}});
+      !named.ok())
+    return Fail(named);
   scanned.game_id = request.game_id;
   scanned.database = sources->database;
   scanned.origin = sources->origin;
@@ -344,6 +353,9 @@ int Scan(const std::vector<std::string>& words) {
   const auto bound = shifts::ScanBinding(scanned, (*run)->header(), *archive, *settings, *play, opened->model.sha256);
   if (!bound.ok())
     return Fail(bound.status());
+  // The same of everything the scan is bound to, the cameras' chapters of the run's launch among it.
+  if (const absl::Status named = shifts::CheckEvidenceNames(*bound); !named.ok())
+    return Fail(named);
   // A game that holds this scan's evidence already has nothing to scan: the same run, archive, reader and
   // settings give the same file. A scan of the same that was begun since, with --restart, goes on all the
   // same: its work is kept to be gone on with.
