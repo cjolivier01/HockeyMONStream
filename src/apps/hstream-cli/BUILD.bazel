@@ -647,6 +647,7 @@ HSTREAM_AMD_SIDES_SRCS = glob(
     "amd_sides/PreviewRinkMasks.h",
     "amd_sides/TurnedOutput.h",
     "amd_sides/LentReader.h",
+    "amd_sides/ReaderAhead.h",
     "amd_sides/PromptLaunch.h",
     "amd_sides/GatedPairs.h",
     "amd_sides/ScanGraph.h",
@@ -829,7 +830,11 @@ cc_test(
 
 # How an AMD side reads the launch's resolved document, and what model preparation makes of one: with
 # contexts whose configurator has loaded the baseline and a game of the test's, and with the
-# application's parsers of a source's, a sink's and the stitcher's section. No launch and no GPU.
+# application's parsers of a source's, a sink's and the stitcher's section. And the recording's reader that
+# model preparation begins ahead (unit 24c): what the pipeline's document says of it against the
+# application's parse and as the configurator's own functions write it, its place, and the step among the
+# steps with stand-in makers and a stand-in of GStreamer's VA plugin. No launch and no GPU: the test's
+# process opens no device's file, which its last row holds.
 cc_test(
     name = "amd_resolved_document_test",
     size = "small",
@@ -839,7 +844,9 @@ cc_test(
     data = ["//configs:baseline.yaml"],
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
-    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+    # The cameras' test files: two recorded cameras whose headers a reader begun ahead is planned from
+    # (unit 24c).
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS + ["//src/libs/gpu/vaapi:va_camera_test_file"],
 )
 
 # The built program, launched in trees of the test's own: the questions it answers, each of the
@@ -5697,7 +5704,8 @@ py_test(
 # The slot of a lent reader (amd_sides/LentReader.h), with things in the place of readers: what is put stays
 # until it is taken, replaced or let go; what leaves without being handed on ends on the thread that made it
 # leave, with the slot's lock free; four threads at once, every thing told by its name; and the process's
-# slot. No device and no reader.
+# slot. And the note of a giving (GivenNote, unit 24c), with holders in the place of elements. No device and
+# no reader.
 cc_test(
     name = "amd_lent_reader_test",
     size = "small",
@@ -5706,6 +5714,61 @@ cc_test(
     tags = ["amd-only"],
     target_compatible_with = AMD_ONLY,
     deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# A making that runs ahead (amd_sides/ReaderAhead.h, unit 24c), with things in the place of readers: what a
+# making makes goes to the slot; the wait for it and its bound; each way a making ends and what becomes of
+# what it made; the wake of a call that asks for no stop; the thread's signals, and those of a shared pool's
+# thread that the making asks for; the process's own making; and the process's end: with its making in a
+# call, with one that never returns, which the watchdog ends as it ends one that does not end at a wait's
+# bound or at a release, and that the process's object is made where the first making begins or a reader is
+# first given; and the end of what a process holds of a reader, in its order, with things. No device and no
+# reader.
+cc_test(
+    name = "amd_reader_ahead_test",
+    size = "small",
+    srcs = ["amd_sides/ReaderAheadTest.cpp"] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    copts = HSTREAM_CLI_COPTS,
+    tags = ["amd-only"],
+    target_compatible_with = AMD_ONLY,
+    deps = [":amd_sides", ":player_frame_scan"] + HSTREAM_CLI_ONE_DEPS,
+)
+
+# The reader begun beside the detector's preparation, on a device (unit 24c): model preparation compiles a
+# small model through the launch's model cache while the process's thread opens two synthetic cameras and
+# places them; the first source takes that reader where it stands and plays the pairs of a source that
+# opened its own; the model cache names one compiled program with a reader begun and without, in this
+# process and in copies of it; a stop and a release keep nothing; copies that end with the thread in its
+# opening end by 0; and copies whose first source is given the reader and never starts leave no chapter
+# open, released or not. Contexts as the application holds them; no launch. It needs an AMD GPU and the
+# private VA runtime, under whose launcher it is run with LD_LIBRARY_PATH and GST_PLUGIN_PATH_1_0 handed
+# on, as `make test-amd-video` runs its tests.
+cc_test(
+    name = "amd_reader_ahead_graph_test",
+    srcs = [
+        "amd_sides/ProgramBinsTestDevice.h",
+        "amd_sides/ProgramBinsTestGraph.h",
+        "amd_sides/ReaderAheadGraphTest.cpp",
+        "configurator.cpp",
+    ] + HSTREAM_AMD_SIDES_TEST_SRCS,
+    args = ["$(location //configs:config_infer_yolov8_hockey_fp16.yaml)"],
+    copts = HSTREAM_CLI_COPTS,
+    data = [
+        "//configs:baseline.yaml",
+        "//configs:config_infer_yolov8_hockey_fp16.yaml",
+    ],
+    linkopts = ["-ltiff"],
+    tags = ["manual", "gpu", "local", "amd-only"],
+    timeout = "long",
+    target_compatible_with = AMD_ONLY,
+    deps = [
+        ":amd_sides",
+        ":player_frame_scan",
+        "//src/libs/gpu:runtime",
+    ] + HSTREAM_CLI_ONE_DEPS + [
+        "//src/libs/gpu/vaapi:va_camera_test_file",
+        "//src/libs/program:va_stereo_source_element",
+    ],
 )
 
 # A view edit by the one application for AMD (docs/gpu-backend-one-application-plan.md, unit 30g). Its source
