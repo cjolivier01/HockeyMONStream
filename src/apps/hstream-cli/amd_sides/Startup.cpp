@@ -197,8 +197,9 @@
 //    its drop, and each side's rule for each pipeline the launch can make, as the application shapes it
 //    (CalibrationLaunch.h, CalibratingLaunchNotOpened). The start-up does not mirror the configurator
 //    and the parsers for whatever a line may hold: for a launch it SEES calibrate, a forced one included,
-//    every setting the line's options and overlay name is a key of one closed table, and any other is refused
-//    by its name (kOpenCalibrationSettings); and the value of each of the table's keys is read as the
+//    every setting the line's options and overlay name is a key of a closed table, and any other is refused
+//    by its name (kOpenCalibrationSettings; on the desktop's main window's two lines the window's own table
+//    stands beside it, item 20); and the value of each of the table's keys is read as the
 //    application reads it, so that a filter, a reference or a count that does not read, or a map where a
 //    section's parser reads a text, ends the launch here and not behind the game's writes
 //    (CalibrationValueDoesNotRead).
@@ -208,8 +209,9 @@
 //    not played yet is refused by name: a view edit under outputs, on a launch that turns the saved output,
 //    or before a scoreboard that would find no corners behind it, and one that is not the launch's to play
 //    (ViewEditLaunch.h); saved maps that do not fit a launch whose solve is not its layers'; a game that saves
-//    a frame plan, where the line names another reference or another count, or where the launch solves and
-//    the plan's frames are not retained; a calibration under a prompt's variable that has no owner
+//    a frame plan, where the line names another reference or another count, or where the launch solves,
+//    the plan's frames are not retained and the plan records no clock of a scan that wrapped (item 20 has
+//    the plan that does); a calibration under a prompt's variable that has no owner
 //    (PromptLaunch.h), a saved ice mask that is not marked reviewed among them: under the review's variable
 //    the configurator makes such a mask again and the AMD launcher opens its review, so the start-up sees the
 //    launch calibrate, on either line with a mask; and a calibration that is asked a prompt in the line's own
@@ -266,7 +268,8 @@
 //    from: manual control points, a frame plan with its retained frames. The stitcher reads them from the
 //    game's own file where it starts, once the game is written, so its preconditions are asked here first,
 //    with the stitching library's readers and in the stitcher's words (SavedSolveInputsRefused); a plan
-//    without its retained frames stays refused by name, and so do manual control points on a line whose
+//    without its retained frames is opened where it records the clock of a scan that wrapped (item 20) and
+//    stays refused by name where it names none, and so do manual control points on a line whose
 //    reference is another time than the game's, for which the configurator keeps matches that belong to the
 //    reference they were edited at. The dialog's two lines are a candidate's solve and
 //    its preview. Both name the desktop's six constants, which are open at the one value the desktop's
@@ -337,11 +340,12 @@
 //    wrapped scan's: the stitcher captures one pair and reads such a plan's stills from the recordings. A
 //    plan that names no clock is a scan's from a start time: the stitcher takes its pairs from the stream
 //    as they pass, so the line is opened where its stream begins at the plan's anchor (item 19) and
-//    refused by name where it begins elsewhere. For this line alone a game that saves a
-//    frame plan without its retained frames is opened where the start-up sees the launch solve. It solves
-//    nothing, and it does not name the control points' selection: that key, which item 12's table has for
-//    a line that solves, is refused on it by name.
-// 14. Every other launch, one that items 6 to 13 and 15 to 19 do not open, is refused by name, before
+//    refused by name where it begins elsewhere. For this line a game that saves a frame
+//    plan without its retained frames is opened where the start-up sees the launch solve; a line that
+//    solves is opened for such a game under item 20's rule. It solves nothing, and it does not name the
+//    control points' selection: that key, which item 12's table has for a line that solves, is refused on
+//    it by name.
+// 14. Every other launch, one that items 6 to 13 and 15 to 20 do not open, is refused by name, before
 //    diagnostics, before GStreamer and before a game is claimed: a launch that wrote a game's
 //    configuration and then ended at a refusal would leave the game
 //    changed for nothing. A refused launch writes nothing of a game. It is not that it writes nothing at
@@ -363,13 +367,12 @@
 //    panorama alone, a mask of the first frame, a game that names no kept frame) or the frame the game's rink
 //    mask keeps is of that precision, eight bits as ten (unit 30k), and refused over a kept frame of the
 //    other precision, for which the configurator makes that mask again. Eight bits with
-//    the stitched archive on the line is refused in the sinks' own words first. Both keys are refused on a
-//    launch the start-up sees calibrate or turn the saved output (item 16), whose table is closed: the
-//    window's line that calibrates is a later
-//    part's (30i). The AMD launcher reads neither key on a line that plays: it synchronizes nothing there and
-//    stitches at ten bits whatever the line says. What else the window's line holds is the items' above;
-//    amd_sides/WindowLine.py lists it word by word, held to the window's source, in the places it reads, by a
-//    test.
+//    the stitched archive on the line is refused in the sinks' own words first. On a launch the start-up
+//    sees calibrate both keys are asked by item 20's rules; on one it sees turn the saved output with
+//    nothing calibrated (item 16) both are refused, by the closed table. The AMD launcher reads neither key
+//    on a line that plays: it synchronizes nothing there and stitches at ten bits whatever the line says.
+//    What else the window's line holds is the items' above; amd_sides/WindowLine.py lists it word by word,
+//    held to the window's source, in the places it reads, by a test.
 // 16. A launch that turns the saved output goes on (unit 30c, TurnedLaunch.h): one whose rotation of the
 //    stitched output is not the one the game's saved rink mask, stitched still and scoreboard corners are
 //    of. The application's configurator drops them once the game is claimed, as on NVIDIA, by its record
@@ -496,8 +499,43 @@
 //    the game, because the roles the game saves were inferred and no record keeps them, a detection
 //    benchmark, a player scan and a materialization are refused by the game's name; every other line goes
 //    on, and the places of a calibration's frames are then not asked.
-// docs/gpu-backend-one-application-plan.md, units 22 to 28, 29b, 30a, 30b, 30c, 30d, 30e, 30g, 30h, 30k, 31a, 31b,
-// 31c, 31e, 31f, 31g, 31h and 31j.
+// 20. The desktop's main window's line, where it calibrates (unit 30i, WindowCalibration.h). The window
+//    writes its settings on every line, whether the game has still to be calibrated or not, and item 12's
+//    table is closed. A second table holds the window's settings that are no calibration's, for the lines the
+//    window writes, Program's and the panorama's; a line that only retains a frame plan's frames is none of
+//    them. A constant is open at the one value the window's source writes (the sound, switched on). A playing
+//    setting, which no pass of a calibration reads, is open at every value the application's own reader
+//    takes, and is read before the game is claimed, because the configurator reads some of them only once it
+//    has written the game: the outputs' label, the pace, the tone, the camera's and the tracking's, the
+//    detector's tiling with the batch's size it needs, the drawings, and the session's memory profile by its
+//    three words. Two of them the application's own parsers refuse whatever the launch does, and those are
+//    asked of every line this call opens for Program or for the panorama, whichever layer holds the value: a
+//    path of the other backend's compiled detector that the detector's parser does not resolve, and a name of
+//    the game in the play tracker's database that the private properties' parser refuses, where the launch
+//    records nothing (ParsersRefuse). Three settings a calibration is made from have a rule each. The
+//    cameras' synchronization method: where the launch synchronizes them, each of the three, of which a
+//    launch has calibrated by the sound and by the automatic method, and the one launch by the sensors alone
+//    ended in the stitching library's refusal for its recordings; where it keeps their offsets, the method
+//    the launch resolves without the line's word. The stitch's precision: each mode, eight bits as ten, by
+//    item 18's question of every line; left to this table is the stitched archive on a launch that calibrates
+//    a game that saves no cameras yet, under the automatic mode, which item 18 leaves to the sinks' side
+//    behind the claim: the chapters are found in the game's directory as the configurator will find them, and
+//    one whose header says fewer than ten bits refuses the launch here, in the sinks' side's words. And the
+//    renderer of the calibration's maps, each of the two. A camera framed by the rink map is item 12's
+//    question (RinkFramingLaunch.h).
+//    A solve from a saved frame plan without its retained frames is the Stitching Experiments dialog's own
+//    first solve of a candidate whose frames a player scan selected. Where the plan records the wrapped
+//    scan's clock, the stitcher plans the plan's stills as inputs it reads from the recordings where the
+//    solve wants them, and that planning is asked before the game is claimed, with the stitching library's
+//    own function (CalibrationLaunch.h, SavedSolveInputsRefused). Another clock is refused in the stitcher's
+//    words; a plan that names no clock stays refused by name. A still's decode cannot be asked: one that
+//    fails ends the launch once the game is written.
+//    A launch that only turns the saved output (item 16) names the closed table's keys alone: no launch of
+//    the window's line has turned an output and calibrated nothing. An exported job that calibrates (item 17)
+//    is refused by the job's name before either table is asked: what this table opens is not opened for a
+//    job's line.
+// docs/gpu-backend-one-application-plan.md, units 22 to 28, 29b, 30a, 30b, 30c, 30d, 30e, 30g, 30h, 30i, 30k, 31a,
+// 31b, 31c, 31e, 31f, 31g, 31h and 31j.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>
@@ -1626,10 +1664,11 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // decides. The cameras' synchronization method, where it is the method the launch resolves without the
   // line's word; the stitcher's precision, where its mode is, or, where the operator moved it, where no kept
   // frame is of another precision than the line gives (WindowLine.h): eight bits by the line's own word is
-  // held to the kept frame as ten is (unit 30k). A launch the start-up sees calibrate, or turn the saved
-  // output with nothing calibrated (unit 30c), was refused for either just above, by its closed table; the
-  // line at the game's own mode over a kept frame of another precision is such a launch (the precision's
-  // question, above).
+  // held to the kept frame as ten is (unit 30k). A launch the start-up sees calibrate was asked for both
+  // just above, by the window's table of such a line (unit 30i, WindowCalibration.h), the line at the game's
+  // own mode over a kept frame of another precision among them (the precision's question, above); one it
+  // sees turn the saved output with nothing calibrated (unit 30c) was refused for either, by its closed
+  // table.
   if (const auto window = hm::application::amd::WindowLineNotPlayed(*resolved, calibrating, *seen))
     return *window;
   // Behind what the line may name: this unit opens no solve that a changed choice asks for, a matcher or a
@@ -1670,10 +1709,13 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
     if (const auto found = hm::application::amd::cameras::ReadsCamerasFoundAgain(*cameras, launch.game, reader))
       return *found;
   }
-  // Where the calibration's frames are in the recording, for a game whose cameras are saved: the one
-  // question that opens the recording's chapters, so the last of them. It counts the frames behind the saved
-  // offsets, so it is not asked where the cameras are found again: the launch then synchronizes them anew,
-  // as it does for other source starts.
+  // Where the calibration's frames are in the recording, for a game whose cameras are saved: the question
+  // that opens the recording's chapters, so the last of them. Two questions before it read a chapter's
+  // header and no more of it: the precision's of every line, under `auto` where the stitched archive or a
+  // kept frame hangs on the cameras' depth (unit 30k), and the window's table's, for the stitched archive on
+  // a game that saves no cameras yet (unit 30i). It counts the frames behind the saved offsets, so it is not
+  // asked where the cameras are found again: the launch then synchronizes them anew, as it does for other
+  // source starts.
   if (!cameras->found_again)
     if (const auto outside = hm::application::amd::CalibrationFrameOutsideRecording(*resolved, calibrating, *seen))
       return *outside;
