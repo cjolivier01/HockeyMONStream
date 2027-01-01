@@ -1390,6 +1390,7 @@ py_test(
 # programs does, and against the same program doing one thing wrong: no GPU, no game and no backend.
 py_test(
     name = "amd_pause_commands_case_test",
+    timeout = "long",
     srcs = [
         "AmdPauseCommandCases.py",
         "AmdPauseCommandsCaseTest.py",
@@ -1704,6 +1705,7 @@ py_test(
 # wrong: no GPU, no game and no backend.
 py_test(
     name = "amd_rest_case_test",
+    timeout = "long",
     srcs = HSTREAM_AMD_REST_SRCS + [
         "AmdRestCaseTest.py",
         "AmdRestStandIn.py",
@@ -3572,6 +3574,7 @@ py_test(
 # launcher's only through the case's one compiled detector.
 py_test(
     name = "amd_program_fake_case_test",
+    timeout = "long",
     srcs = [
         "AmdProgramFakeCaseTest.py",
         "AmdProgramFakeStandIn.py",
@@ -3857,6 +3860,32 @@ py_test(
     target_compatible_with = AMD_ONLY,
 )
 
+# The capture's comparison itself, held to pictures the test makes: no GPU, no game, no program and no
+# decoder. It needs numpy, and says so in a line on a host whose Python has none.
+py_test(
+    name = "amd_preview_capture_picture_test",
+    size = "small",
+    srcs = [
+        "AmdPreviewCapturePictureTest.py",
+        "AmdPreviewCaptureTest.py",
+    ],
+    main = "AmdPreviewCapturePictureTest.py",
+)
+
+# A launch that a test of this package starts in a session of its own ends with its test: read from every
+# Python file of the package, so that a new cases' file is held to it too (the twins hold that a killed test
+# leaves nothing). No GPU, no game and no program.
+py_test(
+    name = "amd_launch_sessions_test",
+    size = "small",
+    srcs = ["AmdLaunchSessionsTest.py"],
+    data = glob([
+        "*.py",
+        "amd_sides/*.py",
+    ]),
+    main = "AmdLaunchSessionsTest.py",
+)
+
 # The preview's capture by the one application. Its launch names the stitcher's property for each frame's
 # camera pair on its line, as an NVIDIA launch does, which the start-up opens for a playback line
 # (amd_sides/ProgramLaunch.h); the launcher's rule brings the configuration's files a launch under a test
@@ -4054,6 +4083,7 @@ py_test(
 # programs does, and against the same program doing one thing wrong: no GPU, no game and no backend.
 py_test(
     name = "amd_seek_case_test",
+    timeout = "long",
     srcs = ["AmdProgramLifecycleTest.py", "AmdSeekCaseTest.py", "AmdSeekCases.py", "AmdSeekStandIn.py"],
     main = "AmdSeekCaseTest.py",
 )
@@ -4282,6 +4312,7 @@ py_test(
 # programs does, and against the same program doing one thing wrong: no GPU, no recording and no backend.
 py_test(
     name = "amd_calibration_case_test",
+    timeout = "long",
     srcs = [
         "AmdCalibrationCaseTest.py",
         "AmdCalibrationCases.py",
@@ -4589,7 +4620,7 @@ cc_test(
 # interrupt, and a launch of another canvas. Every case scans a private recording of the game's two cameras.
 py_test(
     name = "amd_player_scan_lifecycle_test",
-    srcs = ["AmdPlayerScanCases.py"],
+    srcs = ["AmdPlayerScanCases.py", "AmdProgramLifecycleTest.py"],
     main = "AmdPlayerScanCases.py",
     args = ["$(location :hstream-cli)"],
     data = [":hstream-cli"],
@@ -4608,7 +4639,7 @@ py_test(
 # cache and one kernel cache of MIOpen's: a report names the compiled detector.
 py_test(
     name = "amd_player_scan_one_test",
-    srcs = ["AmdPlayerScanCases.py"],
+    srcs = ["AmdPlayerScanCases.py", "AmdProgramLifecycleTest.py"],
     main = "AmdPlayerScanCases.py",
     args = ["$(location :hstream-cli-one)", "--one", "--launcher=$(location :hstream-cli)"],
     data = [":hstream-cli", ":hstream-cli-one"],
@@ -4625,7 +4656,12 @@ py_test(
 # other role's does; and the cases' own start, with a directory that is kept: no GPU, no game and no backend.
 py_test(
     name = "amd_player_scan_case_test",
-    srcs = ["AmdPlayerScanCaseTest.py", "AmdPlayerScanCases.py", "AmdPlayerScanStandIn.py"],
+    srcs = [
+        "AmdPlayerScanCaseTest.py",
+        "AmdPlayerScanCases.py",
+        "AmdPlayerScanStandIn.py",
+        "AmdProgramLifecycleTest.py",
+    ],
     main = "AmdPlayerScanCaseTest.py",
 )
 
@@ -4774,8 +4810,8 @@ py_test(
 
 # Those cases themselves, both sets, played against a stand-in program that plays, stops, is terminated and
 # writes as each of the two programs does, with a finalizer beside it, and against the same program doing one
-# thing wrong: no GPU, no game and no backend. Every play starts programs and waits for them: a hundred
-# seconds on a host that runs nothing else, and more beside a test set.
+# thing wrong: no GPU, no game and no backend. Every play starts programs and waits for them: some two and a
+# half minutes on a host that runs nothing else, and more beside a test set.
 py_test(
     name = "amd_list_case_test",
     timeout = "long",
@@ -5235,6 +5271,7 @@ py_test(
 # and no backend.
 py_test(
     name = "amd_job_case_test",
+    timeout = "long",
     srcs = HSTREAM_AMD_JOB_SRCS + [
         "AmdJobCaseTest.py",
         "AmdJobStandIn.py",

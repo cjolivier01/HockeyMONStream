@@ -295,6 +295,10 @@ def main():
                 ("failed_on_stop", "stopped", True, ("a failed record",)),
                 ("failed_on_stop", "owner_stopped", False, ("a failed record",)),
                 ("no_cancel_word", "owner_stopped", True, ("the stop is not said",)),
+                # A launch whose claim is gone when the owner's stop is to be recorded: the case says so, and
+                # its test does not end in an error of its own.
+                ("claim_gone", "owner_stopped", False, ("the game's claim was gone when the stop was to be recorded",)),
+                ("claim_gone", "owner_stopped", True, ("the game's claim was gone when the stop was to be recorded",)),
                 # A stale game is each program's own answer: the other program's is refused.
                 ("stale_other", "stale", False, ("stale",)),
                 ("stale_other", "stale", True, ("stale",)),
@@ -525,6 +529,12 @@ def main():
                 expect("no such case" in str(error), "%s: refused as no case: %s" % (none, error))
             else:
                 expect(False, "%s: refused as no case" % none)
+
+    # A test that is killed leaves no launch behind: a launch is a session of its own, and ends with the test
+    # that made it all the same (AmdProgramLifecycleTest.py, launched_apart).
+    left = module.left_by_a_killed_test(
+        Path(__file__).with_name("AmdCalibrationCases.py"), "cases.play(args, env, patience=120)")
+    expect(not left, "a launch whose test is killed ends with it: left %s" % left)
 
     print("%d cases played, %d failed expectations" % (count[0], len(failures)))
     return 1 if failures else 0

@@ -812,6 +812,9 @@ class Launch:
         if self.fault == "miopen_error":
             say("MIOpen Error: unable to open database file")
         self.take()
+        if self.fault == "claim_gone":
+            # A calibration that says its records with the game given back already.
+            self.claim.unlink()
         try:
             # A graph the application keeps is built before its calibration, and its Rink layer asks for no
             # mask there. A faulty application's asks the game at the build, where the mask is the one the

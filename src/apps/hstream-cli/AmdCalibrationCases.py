@@ -55,7 +55,7 @@ import uuid
 import yaml
 
 from AmdOnePassCalibrationTest import check_db_restart_edit, launch, request_owner_stop, set_saved_scalar
-from AmdProgramLifecycleTest import clean_environment
+from AmdProgramLifecycleTest import clean_environment, launched_apart, left_by_a_killed_test
 
 CASES = ["fresh", "pending", "stale", "missing_file", "mask_only", "retimed", "stopped", "owner_stopped",
          "restart", "kept", "kept_four", "restart_edit", "completed", "forced", "reference", "owner", "with_mask",
@@ -303,9 +303,10 @@ def play(args, env, steps=(), patience=900):
     is a text a line begins with, or a function of a line that returns something true for it; `act` is called
     with the process. Returns the exit code, every line, and the processes the launch left behind: it is
     started in a session of its own, and whatever still runs in that session when it has ended is one. A run
-    that outlives `patience` seconds is killed, and that fails."""
-    process = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                               stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True)
+    that outlives `patience` seconds is killed, and that fails. A launch ends with the test that made it
+    (AmdProgramLifecycleTest.py, launched_apart)."""
+    process = launched_apart(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, bufsize=1)
     lines = queue.Queue()
 
     def read():
@@ -830,7 +831,13 @@ def stopped_at_first_record(case, by_owner):
     of the owner's, where no signal came, ends both with 1."""
     def stop(process):
         if by_owner:
-            request_owner_stop(case.game)
+            try:
+                request_owner_stop(case.game)
+            except FileNotFoundError:
+                # The game's claim is gone: the launch ended, or gave the game back, before its stop could be
+                # recorded with its owner. That is an expectation of the case, not an error of its test.
+                raise AssertionError((case.name, "the game's claim was gone when the stop was to be recorded with "
+                                      "its owner", str(case.game))) from None
         else:
             process.send_signal(signal.SIGINT)
 

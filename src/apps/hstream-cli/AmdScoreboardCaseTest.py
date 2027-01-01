@@ -347,6 +347,12 @@ def main():
             else:
                 expect(False, "%s: refused as %s" % (none, words))
 
+    # A test that is killed leaves no launch behind: a launch is a session of its own, and ends with the test
+    # that made it all the same (AmdProgramLifecycleTest.py, launched_apart).
+    left = cases.harness.left_by_a_killed_test(
+        Path(__file__).with_name("AmdScoreboardCases.py"), "cases.play(args, env, patience=120)")
+    expect(not left, "a launch whose test is killed ends with it: left %s" % left)
+
     print("%d cases played, %d failed expectations" % (count[0], len(failures)))
     return 1 if failures else 0
 
