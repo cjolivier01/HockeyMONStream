@@ -477,9 +477,9 @@ absl::StatusOr<SolveResult> SolveToList(
                 result.suggested_side + " has no player, and a number both sides wear cannot be placed"
                                  : "the roster lists no player of " + result.suggested_side + ": its " +
                 Counted(static_cast<int64_t>(result.suggested.size()), "number is", "numbers are") +
-                " what the evidence shows on the other sweaters, a goalie's among them as a skater's. `roster "
-                "--set " +
-                result.suggested_side + "=LIST` says who played");
+                " what the evidence shows on the other sweaters, a goalie's among them as a skater's. A solve "
+                "with " +
+                result.suggested_side + " on the roster takes the roster's numbers instead");
   }
   SolverRoster teams;
   teams.a = sides->home.team;
@@ -667,7 +667,9 @@ absl::StatusOr<SolveResult> SolveToList(
   }
   result.unnamed = static_cast<int64_t>(list.unnamed.size());
 
-  // What a person has to know of this list, each one line.
+  // What a person has to know of this list, each one line. A list is a document, and a window and a page show
+  // its warnings to a person who has no terminal: a warning says what is so and names no command and no
+  // option. How a command answers one is the tool's to say (Solve.cpp).
   if (!front.fitted())
     list.warnings.push_back(
         "the two sides' sweaters could not be told apart by colour: too few looks read a number only one side's "
@@ -679,7 +681,7 @@ absl::StatusOr<SolveResult> SolveToList(
           std::string(SideName(team)) + ": " +
           Counted(static_cast<int64_t>(side.unreadable.size()), "player wears", "players wear") +
           " no number a reader reads and " + (side.unreadable.size() == 1 ? "has" : "have") +
-          " no shift here: `correct --same-as` or `--on` gives one");
+          " no shift here: only a person's correction gives one");
   }
   if (vote.decoders.size() < kSolverDecoders) {
     std::string had;

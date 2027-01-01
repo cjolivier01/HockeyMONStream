@@ -43,6 +43,7 @@ import sys
 import tempfile
 import traceback
 
+
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -908,11 +909,30 @@ def a_side_nobody_typed(made):
     assert re.fullmatch(r"away: 10 skaters, \d+ shifts; fewer than five named in \d+\.\d% of the play; nobody on the "
                         r"roster, its numbers taken from the evidence: " + AWAY, lines[2]), lines[2]
     warning = ("warning: the roster lists no player of away: its 10 numbers are what the evidence shows on the other "
-               "sweaters, a goalie's among them as a skater's. `roster --set away=LIST` says who played")
-    assert lines[3] == warning and len(lines) == 5, lines
+               "sweaters, a goalie's among them as a skater's. A solve with away on the roster takes the roster's "
+               "numbers instead")
+    # The list's warning says what is so and names no command: a window and a page show it. The tool, which
+    # is at a terminal, adds how a command answers it.
+    answer = f"`hstream-shifts roster {game} --set away=LIST` says who played for away"
+    assert lines[3:5] == [warning, answer] and len(lines) == 6, lines
     document = json.loads((shifts / "shifts-3.json").read_text())
     assert numbers(document, "away") == away and numbers(document, "home") == home, document["players"]
     assert document["warnings"] == [warning[len("warning: "):]], document["warnings"]
+    assert not [text for text in document["warnings"] if "`" in text or "--" in text], document["warnings"]
+    # `list` prints the list's warnings as the list has them.
+    result = made.games.run("list", game)
+    assert result.returncode == DONE and warning + "\n" in result.stdout and answer not in result.stdout, result
+    # A player whose sweater shows no number: the list says that he has no shift, and the tool how a command
+    # gives him one. Solved by its files, the tool names no game.
+    out = made.root / "unread.json"
+    unread = made.roster(home=HOME + ",u1")
+    result = made.games.run("solve", "--evidence", made.long, "--roster", unread, "--out", out)
+    assert result.returncode == DONE and result.stderr == "", result
+    _, lines = progress(result.stdout)
+    stored = "home: 1 player wears no number a reader reads and has no shift here: only a person's correction gives one"
+    assert lines[3:5] == ["warning: " + stored, "`hstream-shifts correct GAME --player SIDE:NUMBER --same-as "
+                          "SIDE:NUMBER`, or `--on A-B`, gives a player without a number a shift"], lines
+    assert json.loads(out.read_text())["warnings"] == [stored], out.read_text()[-600:]
     assert all(player["shifts"] for player in document["players"]), "every player of both sides has a shift"
     # `list` shows the warning, and has no roster's side to check away against.
     result = made.games.run("list", game)
@@ -1333,7 +1353,9 @@ def detect_end_to_end(made, scans):
                         "cannot be placed"), lines[4]
     assert lines[5] == ("warning: the two sides' sweaters could not be told apart by colour: too few looks read a "
                         "number only one side's roster lists. A number both sides wear cannot be placed"), lines[5]
-    assert len(lines) == 7, lines
+    # Under the warnings, how a command answers the first of them.
+    assert lines[6] == f"`hstream-shifts roster {game} --set away=LIST` says who played for away", lines[6]
+    assert len(lines) == 8, lines
     assert (evidence.stat().st_ino, evidence.stat().st_mtime_ns) == (before.st_ino, before.st_mtime_ns)
     document = json.loads((shifts / "shifts-3.json").read_text())
     # The run begins at 171 s of the game and lasts a quarter of a minute: one shift of the standing player

@@ -1614,7 +1614,7 @@ void TheListsOfOtherGames() {
     Expect(
         Warns(
             list,
-            "home: 2 players wear no number a reader reads and have no shift here: `correct --same-as` or `--on` "
+            "home: 2 players wear no number a reader reads and have no shift here: only a person's correction "
             "gives one"),
         "one_digit_number: the list says that two players cannot be read");
     Expect(list.warnings.size() == 1, "one_digit_number: and nothing else");
@@ -1830,7 +1830,8 @@ void ASideNobodyTyped() {
         Warns(
             result.list,
             "the roster lists no player of away: its 10 numbers are what the evidence shows on the other "
-            "sweaters, a goalie's among them as a skater's. `roster --set away=LIST` says who played"),
+            "sweaters, a goalie's among them as a skater's. A solve with away on the roster takes the roster's "
+            "numbers instead"),
         "The list says where away's numbers come from");
     Expect(result.list.warnings.size() == 1 && result.shifts >= 70, "And is a list like any other");
     Expect(ValidateShiftList(result.list).ok(), "A list");
@@ -1926,7 +1927,8 @@ void ASideNobodyTyped() {
         one.list.warnings.size() >= 1 &&
             one.list.warnings[0] ==
                 "the roster lists no player of away: its 1 number is what the evidence shows on the other sweaters, "
-                "a goalie's among them as a skater's. `roster --set away=LIST` says who played",
+                "a goalie's among them as a skater's. A solve with away on the roster takes the roster's numbers "
+                "instead",
         "The list says so of one number");
     Expect(PlayerOf(one.list, "away", "21") != nullptr && one.shifts == 0, "He is listed; nothing tracks him here");
     Expect(
@@ -2013,6 +2015,22 @@ void WhatASolveRefuses() {
             absl::StatusCode::kInvalidArgument,
             std::string("The evidence does not state its ") + key),
         std::string("An evidence without ") + key);
+  }
+  // No sentence a solve stores in a list names a command or an option: a list is shown where nobody types.
+  {
+    Evidence between = Scanned("same_twice");
+    between.meta["allowed.drawn_picture"] = "1";
+    SolveRequest window = Request();
+    window.from_ms = 300000;
+    const SolveResult warned = Take(
+        SolveToList(between, RosterOf("11,12,13,14,15,16,17,18,19,21,u1", ""), baseline, model, window),
+        "a list with many warnings");
+    Expect(warned.list.warnings.size() >= 3, "A list with several warnings");
+    for (const std::string& warning : warned.list.warnings)
+      Expect(
+          warning.find('`') == std::string::npos && warning.find("--") == std::string::npos &&
+              warning.find("hstream-shifts") == std::string::npos,
+          "A warning names no command and no option: " + warning);
   }
   // The origin: the evidence's, or a person's word.
   {

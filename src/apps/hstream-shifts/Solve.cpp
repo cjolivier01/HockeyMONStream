@@ -405,6 +405,18 @@ int Solve(const std::vector<std::string>& words) {
   said += SideLine(list, "home", *solved) + SideLine(list, "away", *solved);
   for (const std::string& warning : list.warnings)
     said += "warning: " + warning + "\n";
+  // How a command answers two of those warnings. The list itself names no command: it is shown in a window
+  // and on a page as well.
+  const std::string of_game = by_files ? std::string("GAME") : game.string();
+  if (!solved->suggested_side.empty())
+    said += "`hstream-shifts roster " + of_game + " --set " + solved->suggested_side + "=LIST` says who played for " +
+        solved->suggested_side + "\n";
+  for (const shifts::Player& player : list.players)
+    if (!player.number.empty() && player.number[0] == 'u') {
+      said += "`hstream-shifts correct " + of_game +
+          " --player SIDE:NUMBER --same-as SIDE:NUMBER`, or `--on A-B`, gives a player without a number a shift\n";
+      break;
+    }
   said += "reading the evidence took " + OneDecimal(std::chrono::duration<double>(solving - began).count()) +
       " s, the solve " + OneDecimal(std::chrono::duration<double>(solved_at - solving).count()) + " s; peak memory " +
       OneDecimal(PeakResidentMegabytes()) + " MB\n";
