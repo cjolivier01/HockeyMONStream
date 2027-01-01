@@ -2935,9 +2935,9 @@ the alignment, or of the view, that the launch replaces. A managed run of
 the panorama's line stays no line: it writes no archive and records nothing.
 A scoreboard whose saved corners a new alignment retires is played into the
 sink that discards: the page comes behind the calibration
-([below](#a-scoreboard-in-the-one-application)), and under a preview too;
-into archives alone that page stays refused by name, and so does a
-scoreboard that would find no corners behind a view framed again. A launch
+([below](#a-scoreboard-in-the-one-application)), under a preview and into
+archives alone; in a managed run that page stays refused by name, and so does
+a scoreboard that would find no corners behind a view framed again. A launch
 at another rotation of the stitched output than the saved mask's goes on
 from unit 30c on ([a turned output in the one
 application](#a-turned-output-in-the-one-application)), and its scoreboard
@@ -3692,9 +3692,10 @@ own layer names are not the game's, which the turn retires, and a board
 drawn or read at them is refused by name ("drawing a scoreboard at corners of
 the output a turn leaves: ..."). With the layout's
 variable
-(`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) every launch that turns the saved
-output is refused by name, Program's line, which makes its mask again, as the
-panorama's line, which makes none.
+(`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) a launch that turns the saved output
+is opened, Program's line, which makes its mask again, as the panorama's
+line, which makes none: until corners are chosen on the turned output a pause
+of the process keeps a description that says so, and no picture.
 
 A rotation that was authorized while the game played and neither published
 nor taken back, whose process is gone, is settled by the configurator when
@@ -3885,10 +3886,18 @@ desktop asks for) the application makes that graph again once its stitcher
 says the calibration complete, and the page is the cropper's of the graph
 that replaces it; from the recording's beginning, where the launch is not
 paced, it keeps the graph and that graph's own cropper asks. Both programs
-ask once in each. Into archives alone the page behind
-a calibration stays refused by name, and behind a turn of the saved output it
+ask once in each, into the sink that discards, under a preview and into
+archives alone. In a managed run the page behind a calibration is refused by
+name, whatever the run's sinks, and behind a turn of the saved output it
 stays refused wherever the launch writes an archive or shows a preview: no
-launch has played either page. The
+launch has played either page. Program's line into the stitched archive
+alone, of a game that is calibrated first, is each program's own: the
+application calibrates, asks and writes the panorama's file, and the launcher
+refuses the line as written, because its own choice of graph there has no
+stitched archive. An exported job whose board has no corners behind its
+mask's passes or a turn, run detached or with prompts disabled, is refused by
+the job's name: no launch with the job's flag has come to a first picture
+without corners behind a calibration. The
 start-up also reads
 what the application's configurator
 reads of the camera's settings on every line in no handler, the camera's
@@ -3952,9 +3961,9 @@ stricter one: it follows no link and wants the user's own directory with no
 bit for anybody else, so a launch whose variable names a link, another user's
 directory or one that others may enter is opened, pauses, and keeps no frame. A
 launch the start-up sees calibrate is opened with the variable, which the
-desktop sets for every native launch, and so is one that frames a saved
-alignment again ("A view edit in the one application", above); every launch
-that turns the saved output is refused, and a
+desktop sets for every native launch, and so are one that frames a saved
+alignment again ("A view edit in the one application", above) and one that
+turns the saved output; a
 benchmark's line, a player scan's and a
 materialization's with the variable are no line.
 
