@@ -42433,7 +42433,9 @@ an archive without the board, each by either program.
 <a id="unit-31j-measure"></a>
 **Measure.** At `66619007d`, on master `7e48ddfb3`. The unit's commits:
 `6d5000ca1`, the start-up's question and its rows; `66619007d`, the three
-cases, their stand-in and the twin's rows; and the documents.
+cases, their stand-in and the twin's rows; `52cfddc10`, after the measure,
+the stand-in asking a detached run first where both variables are set, and
+comments; and the documents.
 
 *Without a device*, under ROCm on `rocky`, each test by hand in a container
 that reaches no GPU. The package builds whole. Of its 111 test rules that are
@@ -42501,6 +42503,55 @@ before. No launch printed a `MIOpen Error` line, no claim was left, and the
 game the rules copy from was the same 26 files by hash before and after every
 hold.
 
+*The merge.* The merge of master `a6564cb58`, which holds [unit
+30h](#unit-30h-the-desktops-line-that-plays)'s follow-up and [unit
+30k](#unit-30k-eight-bits), is `183a4da5b`, by hand in two files. In
+`amd_sides/Startup.cpp` the closing citation of the head comment names
+master's units and this one, and the long paragraph of `AGENTS.md` was joined
+by sentences: master's, with this unit's two. This document, `docs/amd-gpu.md`
+and `amd_playing_sides_test` git joined. The merged tree differs from master
+in the eleven paths in which the unit differed from its base.
+
+What the merge changes of a job's launch, by its diff: questions before the
+claim, and nothing behind it. Unit 30k's question of the stitch's precision
+stands right behind what the start-up sees of the calibration, on every line,
+a job's too. Of a launch that stitches at the precision of the frame its
+game's rink mask keeps, with that frame under the launch's limits of one, it
+answers nothing. Unit 30k's rows of `amd_playing_sides_test` hold that for a
+job: a job into the 4K copy and the stitched-only job are opened at ten bits
+over a frame kept at ten, and a job of a game that keeps its frame at another
+precision is refused by the job's name, as a job of a game that would be
+calibrated first. The three cases' game is of the first kind, by its files:
+its cameras are HEVC Main 10, its rink mask keeps a ten-bit frame
+(`half4-bits`) of 321,838,272 bytes as pixels and 105,483,218 as a file, under
+the baseline's limits of a kept frame (2,147,483,648 and 2,214,592,512), and
+the cases' lines name no precision. So no case was played on the merged tree:
+the three were played at `66619007d`, before that question stood in the
+start-up.
+
+On that merged tree, without a device, under ROCm on `ripper`, each test by
+hand in a container that reaches no GPU. The package builds whole. Of its 114
+test rules that are neither manual nor NVIDIA's, 60 name a source the unit
+changes: the 57, `amd_window_line_statements_test`, which reads
+`amd_sides/Startup.cpp` since unit 30h's follow-up, and unit 30k's two tests
+of the sides, `amd_kept_frame_format_test` and `amd_stitch_precision_test`.
+Every one passes. Among them `amd_playing_sides_test`, 6,497 checks;
+`amd_job_launch_test`, 185; `amd_sides_test`, 383, and
+`amd_sides_capture_test`, 384; `amd_window_line_statements_test`, 946;
+`one_application_launch_test`, 917 launches of the built program and no failed
+expectation; and `amd_job_case_test`, 207 cases. The other 54 rules were not
+run. The target kinds under ROCm there: 1,608 rules, 1,247 in a ROCm build and
+361 left out as NVIDIA-only, no problem. The launcher's ten files, built at
+master `a6564cb58` and on the merged tree in one output root and copied after
+each build: the same bytes by SHA-256 at both, and at neither had the build
+tool anything of the two programs to make again. On `monster`, by the build
+tool in a CUDA build at the merge commit: `amd_job_case_test` passed, 207
+cases, and `amd_window_line_statements_test` passed, 946 checks. On the Jetson
+by `python3`, contained and without a display: the statements' test on the
+merged tree's files, 946 checks and none failed, and `amd_job_case_test` on
+its three files as the merged tree has them, by hash: 207 cases, every
+expectation holds.
+
 *The logs.* The tests without a device: `tests-rocky-rk1a.log` and
 `tests-rocky-rk1b.log`, and `tests-ripper-k1.log`. The CUDA build:
 `test-monster-cuda-k1.log`. The Jetson: `twin-stubby-k2.log`. The launcher's
@@ -42509,7 +42560,13 @@ files: `pair-rocky-k1.txt` with the two lists
 cases: `cards-k1.txt` says each hold in a line, `rule-ripper-k1-N-PIECE.log`
 has each hold's account with the cases' own lines, and
 `rule-ripper-k1-N-PIECE-launch-*` what each launch printed and each
-comparison's lines.
+comparison's lines. The merged tree: `lanes-t1.txt` says each job in a line;
+the tests are in `tests-ripper-t1-u.log`, `tests-ripper-t1-r1.log` and
+`tests-ripper-t1-r2.log`, the kinds in `kinds-ripper-rocm-t1.log`, the
+launcher's files in `kp-ripper-t1.txt` with `shipped-ripper-rocm-t1-base.sha`
+and `shipped-ripper-rocm-t1-head.sha`, the CUDA build in
+`test-monster-cuda-a1.log`, and the Jetson's two runs in
+`statements-stubby-a1.log` and `twin-stubby-a1.log`.
 
 **What no check holds.**
 
@@ -42555,9 +42612,14 @@ comparison's lines.
 - Sixteen of the nineteen cases were not played on the Radeon at this commit.
   Their games have saved corners or the board off, so the start-up asks their
   launches what it asked before; the twin plays all nineteen.
+- No case was played on the merged tree, where [unit
+  30k](#unit-30k-eight-bits)'s question of the precision stands in the
+  start-up. That it answers nothing of the three cases' launches is read from
+  the game's files and held by that unit's rows, not played (the merge,
+  above).
 - The other units' case sets and hardware tests were not run against this
-  start-up, and 51 rules of the package's set, which name no source the unit
-  changes, were not run.
+  start-up, and the rules of the package's set that name no source the unit
+  changes were not run: 51 at the unit's own head and 54 on the merged tree.
 
 **Not done here.** The unit's two other jobs, each refused by the job's name
 ([unit 31g](#unit-31g-the-exported-job) has the words) until a launch by both
