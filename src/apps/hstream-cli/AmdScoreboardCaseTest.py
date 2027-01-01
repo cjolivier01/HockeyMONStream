@@ -178,8 +178,8 @@ def main():
             accepted(case, False, "the launcher's role")
         for case in cases.CASES:
             accepted(case, True, "the one application's role")
-        expect(len(cases.CASES) == 40 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
-               "forty cases, and the camera's two")
+        expect(len(cases.CASES) == 41 and cases.CAMERA_CASES == ["camera_drawn", "camera_read"],
+               "forty-one cases, and the camera's two")
         expect(cases.cases_of(True) == cases.CASES and cases.cases_of(False) == cases.CASES + cases.CAMERA_CASES,
                "the launcher plays the camera's two where no case is named, and the one application does not")
         # Beside the one application the launcher plays the same line, and the two are compared.
@@ -333,6 +333,14 @@ def main():
                  ("a completion asked changed the stitched output",)),
                 ("archive_twice", "calibration_preview_archive", False, ("the archives written",)),
                 ("archive_twice", "calibration_preview_archive", True, ("the archives written",)),
+                ("archive_twice", "calibration_archive", False, ("the archives written",)),
+                ("archive_twice", "calibration_archive", True, ("the archives written",)),
+                ("pairs_before_page", "calibration_archive", True, ("a pair was completed before the page",)),
+                ("no_board", "calibration_archive", False, ("the board behind a calibration",)),
+                ("no_board", "calibration_archive", True, ("the board behind a calibration",)),
+                ("restart_late", "calibration_archive", True, ("the restart was not acknowledged",)),
+                ("stitched_unwritten", "calibration_archive", False, ("the archives written",)),
+                ("stitched_unwritten", "calibration_archive", True, ("the archives written",)),
                 ("restart_late", "calibration_preview", False, ("the restart was not acknowledged",)),
                 ("restart_late", "calibration_preview", True, ("the restart was not acknowledged",)),
                 ("ready_before_page", "calibration_preview", False, ("a first picture was shown before the page",)),

@@ -81,7 +81,7 @@ CASES = [
     "refused_first_picture", "select_first_preview",
     # The page behind a calibration.
     "after_calibration", "own_graph", "kept_graph", "calibration_preview", "calibration_preview_archive",
-    "calibration_preview_paced",
+    "calibration_preview_paced", "calibration_archive",
     # The picture a paused run keeps for the layout's editor.
     "layout_discard", "layout_preview", "layout_preview_discard", "layout_archive", "layout_preview_archive",
     "layout_panorama", "layout_panorama_preview", "layout_pause_page", "layout_calibration"]
@@ -1826,11 +1826,11 @@ def select_first_preview_case(context, name):
 
 # The sinks of each case of the page behind a calibration under outputs.
 UNDER = {"calibration_preview": "RENDER", "calibration_preview_archive": "RENDER,ENCODE_FILE",
-         "calibration_preview_paced": "RENDER"}
+         "calibration_preview_paced": "RENDER", "calibration_archive": "ENCODE_FILE"}
 
 
 def under_outputs_case(context, name):
-    """The page behind a calibration under a preview, alone or beside an archive.
+    """The page behind a calibration under a preview, alone or beside an archive, and into an archive alone.
 
     Under the desktop's channels, drawn into no window, its sound played to a device that plays nothing, on
     games of the two cameras alone whose board is drawn. A new game with a rink mask of a selected time:
@@ -1850,22 +1850,29 @@ def under_outputs_case(context, name):
     on its default runner, which tracks otherwise (its last record says other track observations) and draws
     a board of another size. So the launcher is asked for its shared graph by name for the two, as it is
     for every launch of the cases that plays; the application has the one graph and is asked nothing.
+
+    Into an archive alone (`calibration_archive`) the same three launches have no channel: the line names no
+    window and no sound device, the page opens behind the restart's record all the same, and the archive is
+    the one output. A fourth launch, of a third new game, writes the stitched archive alone.
     """
     sinks, reads = UNDER[name], context.reads
-    archived = "ENCODE_FILE" in sinks
+    archived, shown = "ENCODE_FILE" in sinks, "RENDER" in sinks
     remade = context.answers["remade"]
     found = {}
+    # Under a preview: the desktop's channels, and the sound played to a device that plays nothing.
+    windows = [*WINDOWS, UNHEARD] if shown else []
 
     def beneath(case, tag, env=None):
         # A launch's output goes below a directory of its own, where its archive is the one video file.
         work = case.directory / "output" / tag
-        return work, case.preview_environment(dict(env or {}, HM_OUTPUT_WORK_DIR=str(work)))
+        environment = dict(env or {}, HM_OUTPUT_WORK_DIR=str(work))
+        return work, case.preview_environment(environment) if shown else environment
 
     def launch(case, tag, what, chosen, stages, made, *more, env=None):
         work, environment = beneath(case, tag, env)
-        line = case.calibrating(*WINDOWS, UNHEARD, *more, sinks=sinks)
+        line = case.calibrating(*windows, *more, sinks=sinks)
         _, found[tag] = asked_behind(case, what, chosen, line, stages, made, env=environment,
-                                     channel="program", archive=work if archived else None)
+                                     channel="program" if shown else None, archive=work if archived else None)
         return archives_under(work)[0] if archived else None
 
     first = Case(context, name, bare=True)
@@ -1888,7 +1895,7 @@ def under_outputs_case(context, name):
     if archived:
         def reference(tag, scoreboard):
             work, environment = beneath(first, tag, COMPLETION)
-            line = first.calibrating(*WINDOWS, UNHEARD, sinks=sinks, scoreboard=scoreboard)
+            line = first.calibrating(*windows, sinks=sinks, scoreboard=scoreboard)
             run = first.launch(line, env=environment)
             first.ended(run, 0)
             first.no_page(run, "a completion asked of a game with corners")
@@ -1905,6 +1912,17 @@ def under_outputs_case(context, name):
     launch(second, "own", "a mask of the first frame on a new game", SMALL, SOLVE + [MASK], remade, FIRST_FRAME)
     assert len(second.pages) == 1, (name, "the pages", len(second.pages))
     second.close()
+    if name == "calibration_archive":
+        # Program's line with the stitched archive alone: the cropper's pictures go to a sink that drops
+        # them, the page opens at the first of them all the same, and the one file is the panorama's.
+        third = Case(context, name + "_stitched", bare=True)
+        work, environment = beneath(third, "stitched")
+        _, found["stitched"] = asked_behind(
+            third, "a new game, by passes, into the stitched archive alone", SMALL,
+            third.calibrating(sinks="ENCODE_STITCHED_FILE"), SOLVE + [MASK], [], env=environment, archive=work)
+        assert len(third.pages) == 1, (name, "the pages", len(third.pages))
+        third.close()
+        return dict(pages=4, frames=found)
     return dict(pages=3, frames=found)
 
 

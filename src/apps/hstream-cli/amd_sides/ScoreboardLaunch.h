@@ -21,14 +21,12 @@
 // Everything else of a selection is played: an attended launch opens the page; with nobody to ask and no
 // layout the cropper saves the four zeros that switch the scoreboard off (`HM_NO_SCOREBOARD=1`) or asks
 // nobody and saves nothing (a detached run). The page behind a calibration is played into the sink that
-// discards, under a preview and under a preview beside an archive: where the calibration is
+// discards, under a preview, beside an archive and into archives alone: where the calibration is
 // made in passes of their own the page is the playing graph's, and where the line's own graph calibrates
 // the application makes that graph again and the page is the cropper's of the graph that replaces it, or,
-// from the recording's beginning and not paced, keeps it, and that graph's own cropper asks. Two
-// pages stay refused by name, because no launch has played either: the page behind a calibration of a
-// launch that writes archives alone (an archive's sink waits for no picture since unit 26d, which was what
-// stood in that page's way); and, where the launch writes an archive or shows a preview, the page behind a
-// turn of the saved output (unit 30c).
+// from the recording's beginning and not paced, keeps it, and that graph's own cropper asks. One
+// page stays refused by name, because no launch has played it: where the launch writes an archive or shows
+// a preview, the page behind a turn of the saved output (unit 30c).
 //
 // One state the start-up does not read as the application does: a game under a saved owner whose settings
 // name a stitched output and corners and whose six mapping files are gone, launched with a rink mask of the
@@ -269,8 +267,6 @@ struct ScoreboardLine {
   // (unit 30c): the corners the game has saved are retired with the output they were chosen on, and the
   // launch is asked as one without them.
   bool retires_corners = false;
-  // The launch writes archives and shows no preview.
-  bool archives_alone = false;
   // The start-up sees the launch turn the saved output (unit 30c), and the launch writes an archive or shows
   // a preview.
   bool turns_under_outputs = false;
@@ -291,10 +287,8 @@ struct ScoreboardLine {
 // (CornersTheLaunchNames); a launch that would end at its first picture; the selector's page behind
 // a turn of the saved output where the launch writes an archive or shows a preview ("selecting the
 // scoreboard's corners behind a turn of the saved output, with an archive or a preview on the launch: ..."),
-// which no launch has played; the selector's page behind
-// a calibration where the launch writes archives alone ("selecting the scoreboard's corners behind a
-// calibration, into archives alone: ..."), which no launch has played either: behind a calibration
-// the page is played into the sink that discards and under a preview; the layout's variable; and
+// which no launch has played: behind any other calibration the page is played on every set of sinks; the
+// layout's variable; and
 // the timeline's directory. The panorama's line has no cropper, draws no board and opens no selector, and
 // the configurator reads its reading settings all the same: reading settings that do not resolve ("a launch
 // the application refuses once the game is claimed: ..."), the layout's variable, and the timeline's

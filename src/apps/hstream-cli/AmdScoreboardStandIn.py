@@ -697,6 +697,12 @@ class Run:
             if self.fault == "archive_twice":
                 # One launch writes one archive.
                 path.with_name("program-again.mp4").write_text(path.read_text())
+        if "ENCODE_STITCHED_FILE" in self.sinks and self.times and self.fault != "stitched_unwritten":
+            # The stitched archive stands beside the cropper: it holds a picture for every pair.
+            path = Path(self.environment["HM_OUTPUT_WORK_DIR"]) / self.name / "stitched.mp4"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(dict(
+                frames=[dict(board=None, panel=False, stray=False) for _ in self.times], width=2048, height=1024)))
         keeps = self.application != (self.fault == "timeline_other_way")
         if self.readings and keeps:
             directory = Path(self.environment["HM_OUTPUT_WORK_DIR"]) / self.name

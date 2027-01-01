@@ -821,40 +821,20 @@ void TheWholeQuestion() {
   ClearEnvironment();
   Expect(!Whole({kShown, layout_option}, solves), "a solve, attended: the page behind the calibration");
 
-  // The page behind a calibration is played into the sink that discards and under a preview, alone or beside
-  // an archive: those are one line here, whatever the sinks. Where the launch writes archives
-  // alone it is refused by name: no launch has played that page.
-  amd::ScoreboardLine written = plays, written_mask = calibrates, written_solve = solves;
-  written.archives_alone = written_mask.archives_alone = written_solve.archives_alone = true;
-  const std::string behind =
-      "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or reads a "
-      "scoreboard, and Program of game would ask for its corners at its first picture once the game is calibrated";
-  Expect(!Whole({kShown, layout_option}, written), "saved corners, into archives alone, on a line that plays");
-  Expect(!Whole({kShown, layout_option}, written_mask), "a mask alone keeps the corners, into archives alone too");
-  Expect(
-      Whole({kShown}, written_solve) == behind,
-      "a solve retires them, into archives alone: " + Text(Whole({kShown}, written_solve)));
-  Expect(Whole({kHidden, layout_option}, written_solve) == behind, "the same for a board that is read");
-  Expect(!Whole({kHidden}, written_solve), "a solve into archives alone, of a launch without a board");
-  Set("HM_NO_SCOREBOARD", "1");
-  Expect(!Whole({kShown}, written_solve), "a solve into archives alone with nobody to ask: the zeros, and no page");
-  ClearEnvironment();
-  Set("HSTREAM_PROGRAM_BATCH", "1");
-  Expect(!Whole({kShown}, written_solve), "a detached run: nobody is asked");
-  ClearEnvironment();
+  // The page behind a calibration is played on every set of sinks the launch may have (into the sink that
+  // discards, under a preview, beside an archive and into archives alone): those are one line here, and the
+  // line of a scoreboard has no word for the sinks of such a launch.
+  Expect(!Whole({kShown}, solves), "a solve retires the corners: the page behind it, whatever the sinks");
+  Expect(!Whole({kHidden, layout_option}, solves), "the same for a board that is read");
   SaveCorners("~");
-  Expect(
-      !Whole({kShown}, written),
-      "no corners, into archives alone, on a line that plays: the page at the first picture");
-  Expect(Whole({kShown}, written_mask) == behind, "no corners, behind a mask alone, into archives alone");
-  Expect(!Whole({kShown}, calibrates), "and into the sink that discards: the page behind the mask");
+  Expect(!Whole({kShown}, plays), "no corners, on a line that plays: the page at the first picture");
+  Expect(!Whole({kShown}, calibrates), "no corners, behind a mask alone: the page behind the mask");
   SaveCorners(kCorners);
   // Behind a turn of the saved output (unit 30c) no launch has played the page: where the launch writes an
   // archive or shows a preview it is refused by name, in the turn's own sentence, whichever the sinks. Into
   // the sink that discards a turn is the line `solves` above.
-  amd::ScoreboardLine turned = solves, turned_archives = solves;
+  amd::ScoreboardLine turned = solves;
   turned.turns_under_outputs = true;
-  turned_archives.turns_under_outputs = turned_archives.archives_alone = true;
   const std::string behind_turn =
       "selecting the scoreboard's corners behind a turn of the saved output, with an archive or a preview on the "
       "launch: the launch draws or reads a scoreboard, and Program of game would ask for its corners at its first "
@@ -863,7 +843,6 @@ void TheWholeQuestion() {
       Whole({kShown}, turned) == behind_turn,
       "a turn retires them, under an archive or a preview: " + Text(Whole({kShown}, turned)));
   Expect(Whole({kHidden, layout_option}, turned) == behind_turn, "the same for a board that is read");
-  Expect(Whole({kShown}, turned_archives) == behind_turn, "and into archives alone, in the turn's sentence");
   Expect(!Whole({kHidden}, turned), "a turn under an output, of a launch without a board");
   Set("HM_NO_SCOREBOARD", "1");
   Expect(!Whole({kShown}, turned), "a turn under an output with nobody to ask: the zeros, and no page");
@@ -903,9 +882,6 @@ void TheWholeQuestion() {
   Expect(!Whole({kHidden}, solves, other), "a board that is neither drawn nor read is drawn nowhere");
   Expect(!Whole({kShown}, calibrates, other), "a mask alone retires no corners: the overlay's are the launch's");
   Expect(!Whole({kShown}, plays, other), "and on a line that plays they are the launch's too");
-  Expect(
-      Whole({kShown}, written_solve, other) == left("a new alignment", canonical, "the new alignment"),
-      "into archives alone, in the corners' sentence and not the page's");
   // Where the first picture's refusal would be said too, the corners' is: a layout in use with nobody to ask
   // ends a launch without corners at its first picture, and the launch is refused for its own layer's corners
   // ahead of that.
@@ -972,11 +948,9 @@ void TheWholeQuestion() {
   // The layout's variable.
   Set(kVariable, frames.c_str());
   Expect(!Whole({kShown}) && !Whole({kShown}, panorama), "a directory, on both lines that play");
-  // A launch that calibrates is opened with it too: a mask alone, a solve, and each into
-  // archives alone, where saved corners leave no page to refuse.
+  // A launch that calibrates is opened with it too: a mask alone and a solve.
   Expect(!Whole({kShown}, calibrates), "on a launch that calibrates: " + Text(Whole({kShown}, calibrates)));
   Expect(!Whole({kShown}, solves), "on a launch that solves: " + Text(Whole({kShown}, solves)));
-  Expect(!Whole({kShown}, written_mask), "on a launch that calibrates into archives alone");
   said = Whole({kShown}, turned_panorama);
   Expect(
       said == frame + " on a launch that turns the saved output",

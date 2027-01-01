@@ -112,10 +112,10 @@
 //    calibration's passes the configurator would hand the cropper the line's in the graph that plays, nobody
 //    would be asked, and the board would be drawn at corners nothing holds to the output the launch made
 //    (ScoreboardLaunch.h, CornersTheLaunchNames, has what the graph the line asks for would do). The page
-//    behind a calibration is played into the sink that discards, under a preview and under a preview
-//    beside an archive; where such a launch writes archives alone it is refused by name, and behind a turn
-//    of the saved output (item 16) it is refused by name under an archive or a preview: no launch has
-//    played either page. None of that is opened for a job (item 17): a job has no preview, and one of a game that
+//    behind a calibration is played into the sink that discards, under a preview, beside an archive and
+//    into archives alone; behind a turn of the saved output (item 16) it is refused by name under an
+//    archive or a preview: no launch has played that page. None of that is opened for a job (item 17): a
+//    job has no preview, and one of a game that
 //    would be calibrated or turned first is refused by the job's name ahead of this question. The picture
 //    a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) is kept on a line
 //    the start-up sees play or calibrate, Program's or the panorama's, where the variable's value is an
@@ -1553,10 +1553,9 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
     if (const auto refused = hm::application::amd::StitchedPreviewNotShown(*resolved))
       return *refused;
   // A scoreboard (unit 30d, ScoreboardLaunch.h), on both lines: a launch that would end at its first
-  // picture behind the claim, the selector's page behind a calibration into archives alone and behind a
-  // turn of the saved output under an archive or a preview, the picture a paused run keeps for the layout's
-  // editor on a launch that turns the saved output or frames the saved alignment again, and the directory of
-  // the readings' timeline. A
+  // picture behind the claim, the selector's page behind a turn of the saved output under an archive or a
+  // preview, the picture a paused run keeps for the layout's editor on a launch that turns the saved output
+  // or frames the saved alignment again, and the directory of the readings' timeline. A
   // launch the start-up sees make its alignment, frame it again (unit 30g) or turn the saved output (unit
   // 30c), is asked without the corners the game has saved: the configurator retires them with the output
   // they were chosen on, and Program then asks for them at its first picture; behind a view framed again
@@ -1566,7 +1565,6 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
       launch.calibration_only || scans,
       seen->Calibrates(),
       seen->solves || seen->reframes || seen->turns,
-      (archives || stitched_job) && !renders,
       seen->turns && (archives || renders || stitched_job),
       seen->turns,
       seen->reframes};

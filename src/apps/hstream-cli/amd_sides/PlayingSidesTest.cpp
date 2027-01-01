@@ -5656,12 +5656,8 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   // The game has no rink mask, which the application makes (unit 30a). It has no scoreboard's corners
   // either and the launch draws the board: the shared cropper asks for them at Program's first picture,
   // behind the mask, and the launch goes on (unit 30d). The record keeps that it asks, for the selection's
-  // watch. Under a preview, alone or beside an archive or the sink that discards, the page behind a
-  // calibration is played too. Where the launch writes archives alone it is refused by name: no launch
-  // has played that page.
-  const std::string selecting =
-      "selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or reads a "
-      "scoreboard, and Program of saved would ask for its corners at its first picture once the game is calibrated";
+  // watch. Under a preview, alone or beside an archive or the sink that discards, and into archives alone,
+  // the page behind a calibration is played too.
   const auto first_picture = [](const std::string& sentence) {
     return "a launch that would end at its first picture: the launch draws or reads a scoreboard, saved has no "
            "corners for it, and the scoreboard's selection would end there (" +
@@ -5674,7 +5670,7 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     opened(unselected, "Program of a game that has neither a rink mask nor corners: the page behind the mask");
     Expect(asks_at_first_picture(), "and the record keeps that the launch asks at its first picture");
     // The same launch by its sinks: under a preview the page behind the mask is played, alone,
-    // beside the sink that discards and beside an archive; into archives alone it is refused by name.
+    // beside the sink that discards and beside an archive; and into archives alone.
     {
       const PreviewEnvironmentKept kept;
       setenv("HSTREAM_AMD_PREVIEW_OFFSCREEN", "1", 1);
@@ -5706,19 +5702,21 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
     for (const char* sinks : {"ENCODE_FILE", "ENCODE_FILE,ENCODE_PROGRAM_4K_FILE", "ENCODE_STITCHED_FILE"}) {
       std::vector<std::string> archived = unselected;
       archived.back() = std::string("--enable-sinks=") + sinks;
-      refused_for(archived, selecting, std::string("the page behind the mask into archives alone: ") + sinks);
+      opened(archived, std::string("the page behind the mask into archives alone: ") + sinks);
+      Expect(asks_at_first_picture(), std::string("which asks at its first picture: ") + sinks);
     }
     // None of these launches is an exported job's (unit 31g, JobLaunch.h). A job's sinks are file encoders
     // alone, so it has no preview to ask under; and a job of this game, which would be calibrated first, is
     // refused by the job's name ahead of the scoreboard's question, where the same line without the flag
-    // is refused for its page into archives alone.
+    // is a managed run's and goes on to its page.
     {
       const fs::path manifest = games.parent_path() / "page-job-run.yaml";
       std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
       setenv("HSTREAM_JOB_MANIFEST", manifest.c_str(), 1);
       std::vector<std::string> job = unselected;
       job.back() = "--enable-sinks=ENCODE_FILE";
-      refused_for(job, selecting, "a managed run of this game into the Program archive, which is no job");
+      opened(job, "a managed run of this game into the Program archive, which is no job");
+      Expect(asks_at_first_picture(), "which asks at its first picture, behind the mask");
       job.push_back("--encode-job");
       refused_for(
           job,
@@ -7348,10 +7346,9 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       std::vector<std::string> again = archived;
       again.push_back("--force-reconfigure");
       // A new alignment retires the corners the game has saved, the four at nought among them, and Program
-      // would then ask for them under its archives: the page behind a calibration is played into the sink
-      // that discards and under a preview, and not into archives alone.
-      refused_for(
-          again, selecting, "a forced launch into archives, of a game whose board is switched off by its corners");
+      // then asks for them under its archives: the page behind a calibration is played into archives alone
+      // as into the sink that discards and under a preview.
+      opened(again, "a forced launch into archives, of a game whose board is switched off by its corners");
       // The same launch with corners by its overlay: a new alignment retires the game's own, the configurator
       // would hand the cropper the overlay's in the graph that plays, and the board would be drawn at corners
       // of the output the launch left. Refused in the corners' sentence, ahead of the page's.
@@ -7413,15 +7410,18 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
   }
   // Program into its archives (unit 26): the Program archive, the 4K copy, the mobile copy and the stitched
   // archive, any of them and no other sink, are Program's line as well. The game here has no rink mask and
-  // no scoreboard's corners, and the launch draws the board, so each is refused for the selector's page
-  // behind the mask's calibration, under its archives: the line was read as Program's.
+  // no scoreboard's corners, and the launch draws the board, so each goes on to the selector's page behind
+  // the mask's calibration, under its archives: the line was read as Program's, and the record says that it
+  // asks at its first picture.
   const auto program_of = [&](const std::string& sinks, const std::string& why) {
-    std::optional<int> finished;
-    const std::string said = Says(why, [&] {
+    std::optional<int> finished = 1;
+    Silent(why, [&] {
       finished = Start({"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=" + sinks});
     });
-    Expect(finished && *finished == 78, why + ": refused with 78");
-    Expect(said == Refusal("hm::application::StartUp", selecting.c_str()), why + " is Program's line: " + said);
+    Expect(!finished, why + ": the launch goes on");
+    Expect(
+        hm::application::amd::StartUpKept().asks_at_first_picture,
+        why + " is Program's line: it asks at its first picture");
   };
   program_of("ENCODE_FILE", "Program into its archive");
   program_of("ENCODE_PROGRAM_4K_FILE", "Program into the 4K copy");
@@ -8366,11 +8366,10 @@ void TheLaunchTheStartUpOpens(const fs::path& games) {
       no_manifest,
       "a calibration left pending for Program into an archive, under a managed run");
   unsetenv("HSTREAM_JOB_MANIFEST");
-  // Without the managed run the same line goes on to Program's own questions: the launch draws the board,
-  // the game has no corners, and the page would come behind the calibration, under the archive.
-  refused_for(
+  // Without the managed run the same line goes on to Program's own questions and is opened: the launch
+  // draws the board, the game has no corners, and the page comes behind the calibration, under the archive.
+  opened(
       {"p", "-g", "saved", "--enable-sources=URI-MULTIPLE", "--enable-sinks=ENCODE_PROGRAM_4K_FILE"},
-      selecting,
       "a calibration left pending for Program into an archive is Program's line");
   unsetenv("HSTREAM_CALIBRATION_PENDING");
   // The calibration's owner in the environment is the launcher's fence; the application takes the owner
