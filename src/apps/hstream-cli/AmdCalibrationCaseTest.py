@@ -31,6 +31,15 @@ def cases():
     return module
 
 
+def stand_in():
+    """The stand-in's own file, for the sizes it says: the test's baseline and its `ffprobe` are made of them."""
+    spec = importlib.util.spec_from_file_location(
+        "calibration_stand_in", Path(__file__).with_name("AmdCalibrationStandIn.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def program(directory, name, answers, application, fault=None):
     """A launcher for the stand-in in one role, with one fault or none."""
     told = dict(application=application, fault=fault, pace=0.01, answers=answers)
@@ -67,9 +76,16 @@ def main():
         configs = scratch / "configs"
         configs.mkdir()
         (configs / "config_infer_yolov8_hockey.yaml").write_text("property:\n  interval: 0\n")
-        # And the structural file the dialog's lines name, found beside the baseline.
-        for name in ("baseline.yaml", "ds_hockey_app_config.yaml"):
-            (configs / name).write_text("{}\n")
+        # And the structural file the dialog's lines name, found beside the baseline, which holds what the
+        # cases read of it: the limits a preview's picture is fitted by and Program's size, as the stand-in
+        # has them.
+        sizes = stand_in()
+        (configs / "ds_hockey_app_config.yaml").write_text("{}\n")
+        (configs / "baseline.yaml").write_text(json.dumps(dict(
+            desktop_preview=dict(max_width=sizes.SIDE, max_height=sizes.SIDE, max_gpu_bytes=sizes.ORDINARY,
+                                 low_memory_max_gpu_bytes=sizes.BUDGET),
+            runtime=dict(amd=dict(output_pool_frames=sizes.POOL,
+                                  output=dict(width=sizes.PROGRAM[0], height=sizes.PROGRAM[1]))))) + "\n")
         tools = scratch / "tools"
         tools.mkdir()
         ffmpeg = tools / "ffmpeg"
@@ -98,9 +114,15 @@ def main():
         editor.write_text("#!/bin/sh\nexec {} -B {} \"$@\"\n".format(
             shlex.quote(sys.executable), shlex.quote(str(edits))))
         editor.chmod(0o755)
-        # And an `ffprobe` that reads how many pictures the stand-in's archive says it holds.
+        # And an `ffprobe` that reads how many pictures the stand-in's archive says it holds, where it is asked
+        # to count them, and says the size of the stand-in's camera of any other file.
         ffprobe = tools / "ffprobe"
-        ffprobe.write_text('#!/bin/sh\nfor last; do :; done\nsed -n "s/ pictures$//p" "$last"\n')
+        ffprobe.write_text(
+            '#!/bin/sh\nfor last; do :; done\n'
+            'case " $* " in\n'
+            '  *" -count_frames "*) sed -n "s/ pictures$//p" "$last" ;;\n'
+            '  *) echo \'{"streams": [{"width": %d, "height": %d}]}\' ;;\n'
+            'esac\n' % sizes.CAMERA)
         ffprobe.chmod(0o755)
         os.environ["HM_CONFIG_ROOT"] = str(configs)
         os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH", "")
@@ -111,7 +133,8 @@ def main():
         count = [0]
 
         # What the stand-in reads of a role's answers; its records of a restart are its role's.
-        read = ("state", "stale", "pending_owner", "interrupted", "mask_only", "forced_owner", "completed",
+        read = ("state", "stale", "pending_owner", "interrupted", "interrupted_own", "mask_only", "forced_owner",
+                "completed",
                 "reference_edit", "past_end", "choice_edit", "reference_count", "maps_gone", "reference_choice",
                 "reference_width", "unmasked", "shown", "archives", "layers", "replay", "framed")
 
@@ -128,9 +151,11 @@ def main():
             launcher = program(programs, "premise-%d" % count[0], answers_of("launcher"), False) if application else None
             # And the program built to capture the configurator's document: the stand-in itself, which
             # captures where it is given the place for the document.
+            # The case that sends a run commands waits as long as it has to here, which is not long.
             context = module.Context(cli, application, source, START, scratch / ("run-%d" % count[0]),
                                      str(snapshot), patience=60, launcher=launcher,
-                                     capture=cli if application else None, editor=str(editor))
+                                     capture=cli if application else None, editor=str(editor),
+                                     pace=module.Pace(still=0.2, quiet=0.2, settle=0.2, key_quiet=0.3))
             with contextlib.redirect_stdout(io.StringIO()):
                 module.play_case(context, case)
 
@@ -153,18 +178,22 @@ def main():
 
         # A program that calibrates and plays as each of the two does is accepted by every case its role
         # plays. One case is not the application's: what it says of a game edited while its playback restarts
-        # is not written. One is not the launcher's, whose own runner takes no framed camera. Each says so for
-        # that role.
+        # is not written. Four are not the launcher's, whose own runner takes no framed camera, writes no
+        # stitched archive and shows no channel of Stitched's or of a camera's on Program's line. Each says
+        # so for that role.
         for case in module.CASES:
             if case not in module.NOT_PLAYED["launcher"]:
                 accepted(case, False, "the launcher's role")
             if case not in module.NOT_PLAYED["one"]:
                 accepted(case, True, "the one application's role")
         expect({role: list(cases) for role, cases in module.NOT_PLAYED.items()} ==
-               {"one": ["restart_edit"], "launcher": ["framed_refused"]}, "one case is not played by each role")
+               {"one": ["restart_edit"],
+                "launcher": ["framed_refused", "kept_stitched", "kept_channels", "kept_camera"]},
+               "the cases a role does not play")
         refused(None, "restart_edit", True, "not played by this program")
-        refused(None, "framed_refused", False, "not played by this program")
-        expect(len(module.CASES) == 35, "thirty-five cases")
+        for case in module.NOT_PLAYED["launcher"]:
+            refused(None, case, False, "not played by this program")
+        expect(len(module.CASES) == 48, "forty-eight cases")
         # The case that solves from an edited match set needs the program that makes one, and says so.
         count[0] += 1
         bare = module.Context(program(programs, "one-bare", answers_of("one"), True), True, source, START,
@@ -418,12 +447,197 @@ def main():
                 ("replay_claims", "replay_refused", True, ("the launch changed the game",)),
                 # A framed camera over a new alignment: an application that calibrates it.
                 ("framed_opens", "framed_refused", True, ("the status", "0")),
-                # An output on a graph the application would keep: the application refuses it and the
-                # launcher plays it; an application that plays it, and a launcher that refuses it.
-                ("kept_other", "kept_outputs", True, ("the status", "0")),
-                ("kept_other", "monitor_kept", True, ("the status", "0")),
-                ("kept_other", "kept_outputs", False, ("the status", "78")),
-                ("kept_other", "monitor_kept", False, ("the status", "78"))):
+                # An output on a graph the application keeps is played by both programs, whatever is made in
+                # that graph (unit 30m): a program that refuses such a line, as the application did before.
+                ("kept_outputs_refused", "kept_outputs", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_outputs", False, ("the status", "78")),
+                ("kept_outputs_refused", "monitor_kept", True, ("the status", "78")),
+                ("kept_outputs_refused", "monitor_kept", False, ("the status", "78")),
+                ("kept_outputs_refused", "monitor_kept_plain", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_stitched", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_program", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_preview", False, ("the status", "78")),
+                ("kept_outputs_refused", "kept_channels", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_camera", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_commands", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_completed", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_owed", True, ("the status", "78")),
+                ("kept_outputs_refused", "kept_monitor", True, ("the status", "78")),
+                # What the outputs of a graph that plays are held to holds on a kept graph whose alignment
+                # the launch makes: each archive of the line, whole; the channel shown, and no other output.
+                ("archive_missing", "kept_program", False, ("the archives written",)),
+                ("archive_missing", "kept_outputs", True, ("the archives written",)),
+                ("stitched_missing", "kept_stitched", True, ("the archives written",)),
+                ("stitched_missing", "kept_outputs", True, ("the archives written",)),
+                ("archive_short", "kept_stitched", True, ("the pictures of",)),
+                ("archive_short", "kept_program", True, ("the pictures of",)),
+                ("preview_archives", "kept_preview", True, ("the archives written",)),
+                ("monitor_archives", "monitor_kept_plain", True, ("an archive was written",)),
+                ("no_draw", "kept_preview", True, ("the pictures the channel drew",)),
+                ("no_draw", "kept_channels", True, ("the pictures the channel drew",)),
+                ("no_draw", "kept_camera", True, ("the pictures the channel drew",)),
+                # Stitched's channel stands behind the play tracker, whose caps keep the cameras' size when
+                # the stitcher sizes its canvas: an application whose channel goes by those caps fails at its
+                # first picture, and its run goes on and ends well without the channel. A camera's channel
+                # is held the same way, and says no mask.
+                ("channel_fails", "kept_channels", True, ("the channels that said a first picture",)),
+                ("channel_fails", "kept_camera", True, ("the channels that said a first picture",)),
+                ("layer_camera", "kept_camera", True, ("a mask is said for a camera's channel",)),
+                ("no_draw", "monitor_kept_plain", True, ("the pictures the channel drew",)),
+                ("layer_unloaded", "kept_outputs", True, ("the Rink layer's mask",)),
+                ("layer_unloaded", "kept_preview", True, ("the Rink layer's mask",)),
+                ("layer_unloaded", "kept_channels", True, ("the Rink layer's mask",)),
+                # The Rink layer of a graph the application keeps asks for no mask where the graph is built,
+                # which is before its calibration: an application whose layer reads the game there says of
+                # the mask the launch is about to make again that it cannot be read.
+                ("layer_early", "kept_outputs", True, ("the Rink layer says a mask it could not read",)),
+                ("layer_early", "kept_owed", True, ("the Rink layer says a mask it could not read",)),
+                ("layer_early", "kept_preview", True, ("the Rink layer says a mask it could not read",)),
+                ("layer_early", "kept_channels", True, ("the Rink layer says a mask it could not read",)),
+                # What every calibration is held to holds there too, and the pairs are counted as each
+                # program counts a kept graph's.
+                ("missing_stage", "kept_stitched", True, ("the stages",)),
+                ("stage_twice", "kept_program", True, ("a stage completed more than once", "features")),
+                ("restart_twice", "kept_preview", True, ("the restart's records",)),
+                ("tracks_in_panorama", "monitor_kept_plain", True, ("the track observations",)),
+                ("kept_at_limit", "kept_outputs", True, ("the pairs against the line's limit",)),
+                ("kept_at_limit", "monitor_kept", True, ("the pairs against the line's limit",)),
+                ("kept_at_limit", "kept_stitched", True, ("the pairs against the line's limit",)),
+                ("kept_past_limit", "kept_program", False, ("the pairs against the line's limit",)),
+                ("kept_past_limit", "monitor_kept_plain", False, ("the pairs against the line's limit",)),
+                # A kept graph that is sent commands behind its first picture: a seek that is refused, one
+                # that begins no run of pairs, one that lands on another pair, and one behind which the
+                # monitor does not say its first picture again; a pair inside the process's pause; an
+                # application that refuses the key, and a launcher that says nothing of it.
+                ("seek_refused", "kept_commands", True, ("the run stopped answering at step",)),
+                ("seek_no_timeline", "kept_commands", True, ("the run's timelines",)),
+                ("seek_no_timeline", "kept_commands", False, ("the run's timelines",)),
+                ("seek_elsewhere", "kept_commands", True, ("the seek landed on another pair",)),
+                ("seek_unshown", "kept_commands", False, ("the run stopped answering at step",)),
+                ("pause_says_pairs", "kept_commands", True, ("a pair was said while the process was paused",)),
+                ("pause_says_pairs", "kept_commands", False, ("a pair was said while the process was paused",)),
+                ("key_refused", "kept_commands", True, ("a pair was said while the pipeline waited",)),
+                ("key_unsaid", "kept_commands", False, ("the run stopped answering at step",)),
+                ("missing_stage", "kept_commands", True, ("the stages",)),
+                ("monitor_archives", "kept_commands", False, ("an archive was written",)),
+                ("no_draw", "kept_commands", True, ("the pictures the channel drew",)),
+                ("last_twice", "kept_commands", True, ("the last record, once",)),
+                # What the outputs of a graph that plays are held to holds on the kept one.
+                ("archive_missing", "kept_completed", False, ("the archives written",)),
+                ("stitched_missing", "kept_owed", True, ("the archives written",)),
+                ("archive_short", "kept_owed", False, ("the pictures of",)),
+                ("layer_unloaded", "kept_completed", True, ("the Rink layer's mask",)),
+                ("no_draw", "kept_monitor", True, ("the pictures the channel drew",)),
+                ("monitor_archives", "kept_monitor", False, ("an archive was written",)),
+                ("completion_masks", "kept_completed", True, ("the launch replaced the mask",)),
+                ("completion_masks", "kept_monitor", False, ("the launch replaced the mask",)),
+                ("completed_other", "kept_completed", False, ("the stages of a completion",)),
+                ("tracks_in_panorama", "kept_monitor", True, ("the track observations",)),
+                # And its pairs are counted as each program counts a kept graph's: the application more than
+                # the line's limit, the launcher the limit's.
+                ("kept_at_limit", "kept_completed", True, ("the pairs against the line's limit",)),
+                ("kept_at_limit", "kept_monitor", True, ("the pairs against the line's limit",)),
+                ("kept_past_limit", "kept_owed", False, ("the pairs against the line's limit",)),
+                # The sizes (unit 30m). A shown channel says its first picture at the size a preview shows
+                # its picture at: Program's, the launch's own canvas or a camera's, fitted to the budget of
+                # one preview; the launcher's own runner shows Program's at its own size. A program whose
+                # channel says the cameras' size, as one that went by a play tracker's caps behind a
+                # stitcher that sized its canvas late would, is refused on every line that shows a channel.
+                ("picture_unfitted", "kept_channels", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "kept_camera", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "kept_preview", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "kept_preview", False, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "kept_outputs", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "kept_owed", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "kept_completed", False, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "monitor_kept", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "monitor_kept", False, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "monitor_kept_plain", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "kept_commands", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "kept_commands", False, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "kept_monitor", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "kept_monitor", False, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "restart_outputs", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "completed_outputs", False, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "monitor", True, ("the size of the channel's first picture",)),
+                ("picture_unfitted", "monitor", False, ("the size of the channel's first picture",)),
+                # The application says the budget its previews are fitted to: one that says none is refused.
+                ("budget_unsaid", "kept_preview", True, ("the budget of one preview",)),
+                ("budget_unsaid", "kept_channels", True, ("the budget of one preview",)),
+                ("budget_unsaid", "monitor_kept", True, ("the budget of one preview",)),
+                # Each archive says the size it is encoded at: Program's, and the launch's own canvas with
+                # each side rounded down to an even number. A stitched archive at the cameras' size, as one
+                # that went by the caps a stitcher said before it sized its canvas would, and Program's at
+                # another size than Program's.
+                ("stitched_unfitted", "kept_stitched", True, ("the sizes of the archives",)),
+                ("stitched_unfitted", "kept_outputs", True, ("the sizes of the archives",)),
+                ("stitched_unfitted", "kept_owed", True, ("the sizes of the archives",)),
+                ("stitched_unfitted", "kept_completed", True, ("the sizes of the archives",)),
+                ("stitched_unfitted", "restart_outputs", True, ("the sizes of the archives",)),
+                ("stitched_unfitted", "completed_outputs", True, ("the sizes of the archives",)),
+                ("program_unfitted", "kept_program", True, ("the sizes of the archives",)),
+                ("program_unfitted", "kept_program", False, ("the sizes of the archives",)),
+                ("program_unfitted", "kept_outputs", False, ("the sizes of the archives",)),
+                ("program_unfitted", "kept_owed", True, ("the sizes of the archives",)),
+                # A launch's stitcher says one canvas: the size its stitched outputs are held to.
+                ("canvas_resized", "kept_stitched", True, ("the stitcher's line of its canvas's size",)),
+                ("canvas_resized", "kept_channels", True, ("the stitcher's line of its canvas's size",)),
+                ("canvas_resized", "monitor_kept", False, ("the stitcher's line of its canvas's size",)),
+                ("canvas_resized", "kept_monitor", True, ("the stitcher's line of its canvas's size",)),
+                # The Rink layer's mask is said once, the process's resume is acknowledged once, and the
+                # panorama's line without its mask leaves no mask's file.
+                ("layer_twice", "kept_outputs", True, ("the Rink layer's mask",)),
+                ("layer_twice", "kept_channels", True, ("the Rink layer's mask",)),
+                ("layer_twice", "kept_owed", True, ("the Rink layer's mask",)),
+                ("layer_twice", "completed_outputs", True, ("the Rink layer's mask",)),
+                ("resume_twice", "kept_commands", True, ("the acknowledgments",)),
+                ("resume_twice", "kept_commands", False, ("the acknowledgments",)),
+                ("mask_left", "monitor_kept_plain", True, ("a mask was made",)),
+                ("mask_left", "monitor_kept_plain", False, ("a mask was made",)),
+                ("mask_left", "kept_commands", True, ("a mask was made",)),
+                ("mask_left", "kept_commands", False, ("a mask was made",)),
+                # What the cases of a mask alone and of a mask's selection hold, held on a kept graph too.
+                ("retime_ignored", "kept_preview", True, ("-00:00:01",)),
+                ("retime_ignored", "kept_stitched", True, ("-00:00:01",)),
+                ("retime_ignored", "kept_owed", False, ("-00:00:01",)),
+                ("mask_solves", "kept_owed", True, ("the stages of a mask alone",)),
+                ("mask_replaces_maps", "kept_owed", True, ("the launch replaced the maps",)),
+                # A forced line of a calibrated game with every output on its kept graph: the calibration
+                # made again, and the outputs as a new game's launch has them.
+                ("kept_outputs_refused", "kept_forced", True, ("the status", "78")),
+                ("maps_kept", "kept_forced", True, ("the maps were not made again",)),
+                ("maps_kept", "kept_forced", False, ("the maps were not made again",)),
+                ("forced_keeps", "kept_forced", False, ("the owner was kept",)),
+                ("forced_owns", "kept_forced", True, ("an owner",)),
+                ("stitched_missing", "kept_forced", True, ("the archives written",)),
+                ("stitched_unfitted", "kept_forced", True, ("the sizes of the archives",)),
+                ("picture_unfitted", "kept_forced", True, ("the size of the channel's first picture",)),
+                ("layer_early", "kept_forced", True, ("the Rink layer says a mask it could not read",)),
+                ("kept_at_limit", "kept_forced", True, ("the pairs against the line's limit",)),
+                ("kept_past_limit", "kept_forced", False, ("the pairs against the line's limit",)),
+                # A stop inside the calibration of a launch with outputs on its line: what a stopped
+                # calibration is held to, no archive's file and no channel's first picture, and the same line
+                # launched again.
+                ("stop_status", "kept_stopped", False, ("the status", "0")),
+                ("stop_other", "kept_stopped", True, ("the status", "1")),
+                ("stop_other", "kept_stopped", False, ("the status", "1")),
+                ("failed_on_stop", "kept_stopped", True, ("a failed record",)),
+                ("no_cancel_word", "kept_stopped", True, ("the stop is not said",)),
+                ("claim_left", "kept_stopped", True, ("claimed",)),
+                ("stopped_archive", "kept_stopped", True, ("an archive was left",)),
+                ("stopped_archive", "kept_stopped", False, ("an archive was left",)),
+                ("shows_early", "kept_stopped", True, ("a channel said a first picture",)),
+                ("shows_early", "kept_outputs", True, ("the channels that said a first picture",)),
+                ("stitched_missing", "kept_stopped", True, ("the archives written",)),
+                ("kept_outputs_refused", "kept_stopped", True, ("the launch ended before a record",)),
+                # The panorama into the sink that discards on a kept graph: the calibration made once, the
+                # pairs as each program counts a kept graph's, no track and no archive.
+                ("missing_stage", "kept_panorama", True, ("the stages",)),
+                ("mask_twice", "kept_panorama", False, ("a stage completed more than once", "rink-mask")),
+                ("kept_at_limit", "kept_panorama", True, ("the pairs against the line's limit",)),
+                ("kept_past_limit", "kept_panorama", False, ("the pairs against the line's limit",)),
+                ("tracks_in_panorama", "kept_panorama", True, ("the track observations",)),
+                ("archive_written", "kept_panorama", False, ("an archive was written",))):
             refused(fault, case, application, *named)
 
         # A fault leaves the cases it has no part in alone: the refusals above are the fault's.
