@@ -41,12 +41,7 @@ const Command kCommands[] = {
      "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N]",
      "Says of a shift that it is the player's, is not, or is another's, or when he was on the ice; or takes that back.",
      Correct},
-    {"scan",
-     "scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture]\n"
-     "      [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]",
-     "Reads the sweater numbers of a finished run from its Program archive and its telemetry into the game's "
-     "evidence file.",
-     Scan},
+    {"scan", kScanSynopsis, kScanSummary, RunScanProgram},
 };
 
 void PrintUsage(std::ostream& out) {

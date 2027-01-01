@@ -207,6 +207,10 @@ bool NoWait() {
   return no_wait;
 }
 
+bool FollowsStdin() {
+  return follow_stdin;
+}
+
 int ExitStatusOf(const absl::Status& status) {
   switch (status.code()) {
     case absl::StatusCode::kCancelled:

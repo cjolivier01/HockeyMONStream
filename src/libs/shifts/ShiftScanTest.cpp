@@ -24,6 +24,7 @@
 #include "hstream/src/libs/common/GameStorage.h"
 #include "hstream/src/libs/media/SyntheticMp4.h"
 #include "hstream/src/libs/shifts/ShiftColour.h"
+#include "hstream/src/libs/shifts/ShiftNumbersRead.h"
 #include "src/libs/shifts/testdata/ShiftScanGame.h"
 
 namespace {

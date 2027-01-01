@@ -1,5 +1,6 @@
 // hstream-shifts scan: reads the sweater numbers of a finished run from one of its Program archives and its
-// telemetry database into the game's evidence file.
+// telemetry database into the game's evidence file. The command is the program hstream-shifts-scan
+// (ScanMain.cpp), which the tool starts (ScanProgram.cpp).
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/file.h>
@@ -25,6 +26,7 @@
 #include "hstream/src/libs/shifts/ReaderCpus.h"
 #include "hstream/src/libs/shifts/ShiftEvidence.h"
 #include "hstream/src/libs/shifts/ShiftJson.h"
+#include "hstream/src/libs/shifts/ShiftNumbersRead.h"
 #include "hstream/src/libs/shifts/ShiftRun.h"
 #include "hstream/src/libs/shifts/ShiftScan.h"
 #include "hstream/src/libs/shifts/ShiftScanSettings.h"
