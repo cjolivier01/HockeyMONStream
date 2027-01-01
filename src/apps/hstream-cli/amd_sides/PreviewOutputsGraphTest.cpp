@@ -3,11 +3,15 @@
 // until they are selected on the application's route owner, shown, answered `ready` at their own sizes,
 // layered with the Rink layer's mask, captured with their picture's camera pair, paused and held, switched
 // off, and ended with their streams; and Program's, lent to its channel: paced, with a camera's recorded
-// sound to a device that plays nothing, muted and heard, captured, and ended. Every preview draws into no
-// window. Synthetic pictures; no game and no camera.
+// sound to a device that plays nothing, muted and heard, captured, and ended; and the stitched monitor's
+// (unit 29b), the render sink's output of a launch that only stitches, lent to its channel as Program's is:
+// the whole panorama under the name `stitched` on the application's route owner, answered `ready` at its
+// own size, captured with its camera pair, layered with the Rink layer's mask, paced with a camera's
+// recorded sound, muted and heard, and ended. Every preview draws into no window. Synthetic pictures; no
+// game and no camera.
 // Run it on AMD hardware: `bazelisk test --config=opt --config=rocm
 // //src/apps/hstream-cli:amd_preview_outputs_graph_test`.
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
 #include <gst/gst.h>
 #include <gstnvdsmeta.h>
 #include <nvbufsurface.h>
@@ -536,6 +540,165 @@ void ProgramChannel(GstContext* display, bool paced) {
   output->reset();
   Expect(records.Take().empty(), kind + ": a window without channels says no record of a channel's");
 }
+
+// The stitched monitor's channel (unit 29b): the render sink's channel of a launch that only stitches. Its
+// element is filled as a branch of the sinks' bin is, and its output, the launcher's stitched monitor, is
+// opened by the test as the bin will open it, lent to the channel and taken back. Under the desktop's
+// channels it is `stitched` on the application's route owner.
+void StitchedMonitorChannel(GstContext* display, bool paced) {
+  const std::string kind = paced ? "the paced stitched monitor with sound" : "the stitched monitor";
+  const PreviewChannelName name{PreviewPicture::kMonitor, 0};
+  const int rate_n = paced ? 60000 : 25, rate_d = paced ? 1001 : 1;
+  hm::media::test::Directory directory;
+  const auto chapter = directory.path / "camera.mp4";
+  if (paced)
+    hm::media::test::Chapter(chapter, "red", "0");
+  Records records;
+  const std::string mask_file = "/games/g/_hockeymon/rink_mask_0.png";
+  PreviewChannelParts parts;
+  parts.channel = name;
+  parts.pending_events = 16;
+  parts.say = records.Say();
+  parts.rink_mask = [&] {
+    PreviewRinkMask mask;
+    auto image = std::make_shared<hm::gpu_preview::RinkMaskImage>();
+    image->width = image->canvas_width = 768;
+    image->height = image->canvas_height = 384;
+    image->alpha.assign(static_cast<size_t>(768) * 384, 255);
+    mask.image = image;
+    mask.file = mask_file;
+    mask.generation = "turned";
+    mask.authorization = "by-this";
+    return mask;
+  };
+  GstElement* element = NewProgramPreviewChannel("sink_sub_bin0", std::move(parts));
+  Expect(element != nullptr, kind + ": the channel's element");
+  if (!element)
+    return;
+  GstElement* queue = gst_element_factory_make("queue", "sink_sub_bin_queue0");
+  GstElement* handoff = hm::program::NewProgramHandoffSink(16);
+  gst_bin_add_many(GST_BIN(element), queue, handoff, nullptr);
+  GstPad* entry = gst_element_get_static_pad(queue, "sink");
+  Expect(
+      gst_element_link(queue, handoff) && gst_element_add_pad(element, gst_ghost_pad_new("sink", entry)),
+      kind + ": the branch is filled");
+  gst_object_unref(entry);
+  Feed feed(element);
+
+  // Its picture is the panorama, shown within the launch's bounds; its pace and its waits are Program's.
+  const auto settings = ResolvePreviewOutput(Launch(paced), name, 768, 384, rate_n, rate_d, 0, display);
+  Expect(settings.ok(), kind + ": its settings: " + settings.status().ToString());
+  if (!settings.ok())
+    return;
+  Expect(settings->sink.realtime == paced, kind + ": it keeps the pace where the launch does");
+  std::optional<PreviewSound> sound;
+  if (paced) {
+    sound.emplace();
+    sound->track.bounds = {5 * GST_SECOND, 1024 * 1024, 4096, 4096, 192000};
+    sound->track.chapters = {chapter};
+    sound->track.source_offset = 12500;
+    sound->device = "hstream_null";
+    sound->muted = false;
+    sound->paced = hm::gst::PacedPlaybackSettings{16683, 4170, 0, 64, 3 * GST_SECOND, 1, 16384, 2, 3 * GST_SECOND};
+  }
+  std::atomic<int> taken{0};
+  const PreviewPictureTaken of_the_channel = PreviewChannelPictures(element);
+  auto output = OpenPreviewOutput(
+      *settings, Clock(), sound, std::nullopt, handoff, [&](uint64_t sequence, GstClockTime timestamp) {
+        of_the_channel(sequence, timestamp);
+        ++taken;
+      });
+  Expect(output.ok(), kind + ": its output opens: " + output.status().ToString());
+  if (!output.ok())
+    return;
+  // The desktop's channels: the launch's own selection is `stitched`, shown from its first picture and
+  // armed again by the application once its graph plays.
+  RouteOwner owner;
+  owner.initialize_selection("stitched", 1);
+  Expect(owner.register_route("stitched", PreviewChannelRoute(element)), kind + ": its route is taken as stitched");
+  ShowPreviewChannelFromTheStart(element, owner.operation_generation());
+  owner.reconcile_selection();
+  Expect(
+      owner.select_current("stitched", 2, {}).status == RouteOwner::Status::kActivated,
+      kind + ": the launch's channel is armed again");
+  LendPreviewOutput(element, output->get());
+  Expect(PreviewChannelSize(element) == std::make_optional(std::make_pair(384, 192)), kind + ": its preview's size");
+  feed.Play(768, 384, rate_n, rate_d);
+  int pushed = 0;
+  const auto push = [&] {
+    const GstClockTime pts = gst_util_uint64_scale(pushed, GST_SECOND * rate_d, rate_n);
+    const bool went = feed.Push(Frame(pts, 768, 384, "turned", "by-this", true));
+    ++pushed;
+    return went && Until([&] { return taken == pushed; });
+  };
+  // The window draws: a paced one once the picture's own sound has come. `ready` is said once, under the
+  // request that armed the channel, by the name `stitched` and at the preview's size.
+  bool ready = false;
+  for (int tries = 0; tries < 60 && !ready; ++tries) {
+    Expect(push(), kind + ": it takes its pictures");
+    ready = Until([&] { return !LookAtPreviewChannel(element); }, 400);
+  }
+  Expect(ready, kind + ": the window draws a picture");
+  Expect(
+      records.Take() == std::vector<std::string>{Ready("stitched", 2, "384x192")},
+      kind + ": and says ready once, as stitched, under its request, at its preview's size");
+
+  // A capture: the monitor's picture, of the shown selection, with the camera pair its frame names.
+  const auto captured = CapturePreviewChannel(element, hm::gpu_preview::kMaximumPresentedFrameCaptureBytes);
+  Expect(captured.ok(), kind + ": a capture: " + captured.status().ToString());
+  if (captured.ok())
+    Expect(
+        captured->width == 384 && captured->height == 192 && captured->identified && captured->request == 2 &&
+            captured->metadata && captured->metadata->pair,
+        kind + ": the monitor's picture, under its request, with its camera pair");
+
+  // The Rink layer: the mask is the output's the frames name, and the monitor says that it has it when it
+  // has tinted a picture, by the name `stitched`.
+  {
+    std::lock_guard<std::mutex> lock(said_mutex);
+    said.clear();
+  }
+  const auto previous = g_set_print_handler(Say);
+  g_object_set(element, "show-player-tracking", TRUE, "show-play-tracking", TRUE, "show-rink-mask", TRUE, nullptr);
+  gboolean rink = FALSE;
+  g_object_get(element, "show-rink-mask", &rink, nullptr);
+  Expect(rink == TRUE, kind + ": the layers took");
+  const std::string loaded = "HSTREAM_PREVIEW_OVERLAY channel=stitched rink-mask=" + mask_file + " status=loaded";
+  bool tinted = false;
+  for (int tries = 0; tries < 60 && !tinted; ++tries) {
+    Expect(push(), kind + ": a layered monitor takes its pictures");
+    tinted = Until([&] { return Said(loaded); }, 200);
+  }
+  g_set_print_handler(previous);
+  Expect(tinted, kind + ": the monitor says that it has the Rink layer's mask");
+  g_object_set(element, "show-player-tracking", FALSE, "show-play-tracking", FALSE, "show-rink-mask", FALSE, nullptr);
+
+  // The mute: the sound of a monitor that plays one; the output's own refusal of one that plays none.
+  const absl::Status muted = MutePreviewChannel(element, true);
+  if (paced) {
+    Expect(muted.ok(), kind + ": the sound is muted: " + muted.ToString());
+    Expect(MutePreviewChannel(element, false).ok(), kind + ": and heard again");
+  } else {
+    Expect(!muted.ok(), kind + ": a monitor without sound has none to mute");
+  }
+  // Program is no channel of such a launch: asked for, the monitor is switched off and says so by name.
+  Expect(
+      owner.select_current("program", 3, {}).status == RouteOwner::Status::kUnavailable,
+      kind + ": Program is no channel beside it");
+  Expect(
+      records.Take() == std::vector<std::string>{Deactivated("stitched", 3)},
+      kind + ": the monitor says it is switched off, as stitched");
+
+  // The stream ends in order: the output finishes, is taken back, and what it drew stays with the channel.
+  feed.End();
+  const absl::Status finished = (*output)->Finish();
+  Expect(finished.ok(), kind + ": the output finishes: " + finished.ToString());
+  TakeBackPreviewOutput(element, output->get(), true);
+  const auto draws = PreviewChannelDrawn(element);
+  Expect(draws && draws->pictures > 0, kind + ": what its window drew is kept");
+  output->reset();
+  owner.forget_routes();
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -577,6 +740,8 @@ int main(int argc, char** argv) {
       HiddenChannel((*display)->context(), false);
       ProgramChannel((*display)->context(), false);
       ProgramChannel((*display)->context(), true);
+      StitchedMonitorChannel((*display)->context(), false);
+      StitchedMonitorChannel((*display)->context(), true);
       return 0;
     });
     std::cout << checks << " checks, " << failures << " failed" << std::endl;

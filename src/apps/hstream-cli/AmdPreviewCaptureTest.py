@@ -10,7 +10,7 @@ the camera frames the receipt names are decoded here on the CPU, with the frames
 through the game's saved maps and the receipt's crop, and compared with the captured image. The picture must
 be the named frames', and no neighbour's. Video readback here is solely an offline output verifier.
 
-Cases, taken from the command line after the runner, or by default both, and with --one `program` alone:
+Cases, taken from the command line after the runner, or by default both:
   program      Program, and with --streaming also Stitched and the first camera; a seek with a capture
                straight behind it; a paused capture; the channels the runner refuses. Then a second launch
                without the desktop's channels, whose one preview is always shown: request zero.
@@ -25,6 +25,12 @@ Cases, taken from the command line after the runner, or by default both, and wit
                and a window without the desktop's channels gives `main` a picture with no identity and no
                receipt, as the NVIDIA application's render sink does, and has no channel named `program`.
   calibration  --stitching-calibration-only: Stitched as the main channel, and a seek.
+               With --one the stitched playback's window is the one application's stitched monitor, and the
+               answers that are its own are Program's above: the frames' pairs named by the launch, the
+               launch's own channel under request 2, a channel without a preview refused without a reason,
+               and a capture behind a seek early on the new timeline. One more: `main` is the render sink's
+               picture here too, under the desktop's channels, with no identity and no receipt: such a
+               launch has no channel `program` for `main` to name.
   paced        Not run by default. Program at normal speed (--render-realtime, no sound), launched without the
                desktop's channels and looked at four times a second as it plays. A paced preview's pictures
                wait in its sink for their time, or come late: each picture kept must be the frames its
@@ -675,48 +681,77 @@ def paced_case(cli, game, start, directory, streaming, verifier, report_only):
     judge_noted(verifier, report_only)
 
 
-def calibration_case(cli, game, start, directory, verifier, report_only):
+def calibration_case(cli, game, start, directory, verifier, report_only, one=False):
     """Calibration playback: the panorama is the main channel, as the desktop's Stitching Calibration shows it."""
+    # The one application answers its launch's own channel under request 2, names the frames' pairs, and
+    # refuses a channel it has no preview of without a reason, as on Program.
+    more = 1 if one else 0
+    named_by_the_launch = [FRAME_PAIRS] if one else []
+    no_channel = "" if one else NO_CHANNEL
+    shown = 1 + more
     run = launch(cli, game, start, directory,
                  ["--stitching-calibration-only", "--ui-preview-windows=stitched:1002,source0:1003",
-                  "--ui-preview-active=stitched"])
+                  "--ui-preview-active=stitched"] + named_by_the_launch)
     try:
-        run.wait("HSTREAM_PREVIEW channel=stitched status=ready generation=1 ")
+        run.wait("HSTREAM_PREVIEW channel=stitched status=ready generation=%d " % shown)
         def note(answer, what):
             verifier.noted.append({"what": what, "answer": answer, "camera_frame": None,
                                    "file": str(Path(answer["path"]).relative_to(directory.parent))})
 
-        first = identity(run.capture("stitched", directory / "calibration.png"), "stitched", 1, "Stitched")
+        first = identity(run.capture("stitched", directory / "calibration.png"), "stitched", shown, "Stitched")
         receipt(first, "Stitched", pair=True, crop=False)
         note(first, "calibration-stitched")
-        identity(run.capture("main", directory / "calibration-main.png"), "main", 1, "main")
-        refused(run.capture("program", directory / "calibration-program.png"), NO_CHANNEL, "Program in calibration")
+        if one:
+            # `main` is the render sink's picture to the application, which has no channel `program` here to
+            # name it: the monitor's picture, reduced by the application's own saving of a preview's frame to
+            # fit 1600 by 900, with no identity and no receipt. No run has a window, and no size is held.
+            plain = run.capture("main", directory / "calibration-main.png")
+            assert "refused" not in plain and "generation" not in plain and "receipt" not in plain, (
+                "the stitched monitor by the name main", plain)
+            assert plain["width"] > 0 and plain["height"] > 0 and Path(plain["path"]).stat().st_size > 0, (
+                "the stitched monitor by the name main", plain)
+        else:
+            identity(run.capture("main", directory / "calibration-main.png"), "main", 1, "main")
+        refused(run.capture("program", directory / "calibration-program.png"), no_channel, "Program in calibration")
         refused(run.capture("source0", directory / "calibration-hidden.png"), ABSENT, "a hidden camera")
         # Paused, as the desktop's seek check captures it: the same picture twice.
         run.say("@process-pause 8")
         run.wait("HSTREAM_PROCESS_PAUSE status=prepared generation=8")
-        identity(run.capture("stitched", directory / "calibration-pausing.png"), "stitched", 1, "pausing")
+        identity(run.capture("stitched", directory / "calibration-pausing.png"), "stitched", shown, "pausing")
         time.sleep(1)
-        paused = identity(run.capture("stitched", directory / "calibration-paused.png"), "stitched", 1, "paused")
-        again = identity(run.capture("stitched", directory / "calibration-paused-again.png"), "stitched", 1, "paused")
+        paused = identity(
+            run.capture("stitched", directory / "calibration-paused.png"), "stitched", shown, "paused")
+        again = identity(
+            run.capture("stitched", directory / "calibration-paused-again.png"), "stitched", shown, "paused")
         cost = same_paused(paused, again, "Stitched")
         note(paused, "calibration-paused")
         run.say("@process-resume 8")
         run.wait("HSTREAM_PROCESS_PAUSE status=resumed generation=8")
+        # The seeks, as on Program: the one application takes no command while a seek replaces its sources and
+        # answers the seek once it has seen the new place's first picture, so its capture is of a picture early
+        # on the new timeline, and the next seek is sent behind the answer.
+        behind = []
         for request, seconds in ((2, 10), (3, 12)):
             what = "after the seek to %d s" % seconds
             sought = run.capture("stitched", directory / ("calibration-after-seek-%d.png" % seconds),
                                  before=["@seek %d %d" % (seconds * 10**9, request)])
-            assert any("HSTREAM_SEEK status=ok generation=%d " % request in line for line in run.log), (
-                what, "the seek was not taken")
-            identity(sought, "stitched", 1, what)
+            taken = "HSTREAM_SEEK status=ok generation=%d " % request
+            if one and not any(taken in line for line in run.log):
+                run.wait(taken)
+            assert any(taken in line for line in run.log), (what, "the seek was not taken")
+            identity(sought, "stitched", shown, what)
             receipt(sought, what, pair=True, crop=False)
-            assert sought["pts"] == 0, (what, "the capture is not the new timeline's first picture", sought)
-            placed(sought, start, seconds * 10**9, what)
+            if one:
+                assert 0 <= sought["pts"] < 10**9, (what, "the capture is not early on the new timeline", sought)
+            else:
+                assert sought["pts"] == 0, (what, "the capture is not the new timeline's first picture", sought)
+            behind.append(sought["pts"])
+            placed(sought, start, seconds * 10**9 + sought["pts"], what)
             note(sought, "calibration-after-seek-%d" % seconds)
         code = run.finish()
         assert code == 0, ("the run did not end well", code, "".join(run.log[-30:]))
-        print(json.dumps(dict(case="calibration", exit=code, paused_capture=cost)), flush=True)
+        print(json.dumps(dict(case="calibration", one=one, exit=code, capture_behind_seek_ns=behind,
+                              paused_capture=cost)), flush=True)
         judge_noted(verifier, report_only)
     except BaseException:
         print("".join(run.log), file=sys.stderr)
@@ -739,10 +774,7 @@ if __name__ == "__main__":
     # The one application plays the shared graph, and has its channels.
     one = "--one" in sys.argv[2:]
     streaming = one or "--streaming" in sys.argv[2:]
-    # The one application opens no stitched playback into a window yet: without a case named it plays
-    # `program` alone.
-    cases = [arg for arg in sys.argv[2:] if arg not in ("--streaming", "--one")] or (
-        ["program"] if one else ["program", "calibration"])
+    cases = [arg for arg in sys.argv[2:] if arg not in ("--streaming", "--one")] or ["program", "calibration"]
     keep = os.environ.get("HSTREAM_AMD_CAPTURE_KEEP")
     # The numbers are printed either way. With this set, a picture that is not its frames' does not fail the
     # run: for a first look at a new game or a new host.
@@ -757,7 +789,7 @@ if __name__ == "__main__":
                 if case == "program":
                     program_case(cli, game, start, directory, streaming, verifier, report_only, one)
                 elif case == "calibration":
-                    calibration_case(cli, game, start, directory, verifier, report_only)
+                    calibration_case(cli, game, start, directory, verifier, report_only, one)
                 elif case == "paced":
                     paced_case(cli, game, start, directory, streaming, verifier, report_only)
                 else:

@@ -2,7 +2,7 @@
 // stand-in elements: where the tees stand and what they are linked to, a second camera at the first's tee,
 // that pictures reach what stood behind a tap and each channel, what a failed attachment leaves, and the
 // channels that stand in a graph. The channels are real, with stand-ins for their outputs. No device.
-// docs/gpu-backend-one-application-plan.md, unit 28.
+// docs/gpu-backend-one-application-plan.md, units 28 and 29b.
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 
@@ -340,6 +340,11 @@ void TestTheThreeChannels() {
   }
   Expect(!StandingPreviewChannel(graph.pipeline, Camera(2)), "a third camera's does not");
   Expect(!StandingPreviewChannel(graph.pipeline, {PreviewPicture::kProgram, 0}), "Program's is not attached here");
+  // Nor is the stitched monitor's (unit 29b), which has Stitched's name: Stitched's own channel stands in
+  // this graph, and is not the monitor's.
+  Expect(
+      !StandingPreviewChannel(graph.pipeline, {PreviewPicture::kMonitor, 0}),
+      "the stitched monitor's is not attached here, with Stitched's own standing under the same name");
 
   // Pictures reach what stood behind each tap, and every channel; the stream ends for all.
   graph.Play(12);
@@ -551,6 +556,22 @@ void TestWhatAFailedAttachmentLeaves() {
       Expect(
           !StandingPreviewChannel(graph.pipeline, {PreviewPicture::kProgram, 0}),
           "Program's channel is not one that stands here, whatever its element is called");
+    }
+    // The stitched monitor's channel (unit 29b) under the name a whole Stitched channel has: not found.
+    PreviewChannelParts monitors;
+    monitors.channel = {PreviewPicture::kMonitor, 0};
+    monitors.pending_events = 4;
+    monitors.say = [](const std::string&) {};
+    GstElement* monitor = NewProgramPreviewChannel("stitched_gpu_preview_sink", std::move(monitors));
+    Expect(monitor != nullptr, "the stitched monitor's channel is made");
+    if (monitor) {
+      // The camera's channel that stood under Stitched's name goes first: a bin holds a name once.
+      gst_bin_remove(GST_BIN(graph.pipeline), cameras_under_stitched);
+      gst_bin_add(GST_BIN(graph.pipeline), monitor);
+      Expect(
+          !StandingPreviewChannel(graph.pipeline, {PreviewPicture::kMonitor, 0}) &&
+              !StandingPreviewChannel(graph.pipeline, kStitched),
+          "the monitor's channel is not one that stands here, for itself or for Stitched's");
     }
   }
   Expect(refusals == 0, "and GStreamer was asked nothing that it refuses: " + std::to_string(refusals.load()));
