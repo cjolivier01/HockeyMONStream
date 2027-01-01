@@ -195,7 +195,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}) or (case in HOLDING and not leases):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 20, "twenty cases")
+        expect(len(module.CASES) == 21, "twenty-one cases")
         expect(module.NOT_PLAYED == {"launcher": module.NOT_PLAYED["launcher"]} and
                list(module.NOT_PLAYED["launcher"]) == ["restart_edit"], "one case is not played by one role")
         refused(None, "restart_edit", False, "not played by this program")
@@ -322,6 +322,24 @@ def main():
                 ("finalizer:telemetry_unpublished", "desk_telemetry_managed", False, ("the telemetry published",)),
                 ("finalizer:work_left", "desk_telemetry_managed", True, ("the run's working directory is left",)),
                 ("paint_unasked", "desk_telemetry_managed", False, ("the prompts' records",)),
+                # The telemetry's run holds its database to the run it played: one run, complete, a sample for
+                # each pair, the first at the first pair.
+                ("telemetry_failed", "desk_telemetry_managed", True, ("what the database says of its run",)),
+                ("telemetry_late", "desk_telemetry_managed", False,
+                 ("the database's samples against the pairs the run said",)),
+                # The desktop's default export: the archive and the telemetry in one managed run. The database is
+                # published once, under the archive's number, and holds the run that played.
+                ("finalizer:receipt_open", "desk_managed_recording", True, ("the run's receipt",)),
+                ("archive_short", "desk_managed_recording", False, ("the pictures of the published",)),
+                ("finalizer:telemetry_unpublished", "desk_managed_recording", True,
+                 ("the databases the run published",)),
+                ("finalizer:telemetry_twice", "desk_managed_recording", False, ("the databases the run published",)),
+                ("telemetry_retired_run", "desk_managed_recording", True, ("the database holds one run",)),
+                ("telemetry_failed", "desk_managed_recording", False, ("what the database says of its run",)),
+                ("telemetry_short", "desk_managed_recording", True, ("what the database says of its run",)),
+                ("telemetry_late", "desk_managed_recording", True,
+                 ("the database's samples against the pairs the run said",)),
+                ("paint_unasked", "desk_managed_recording", False, ("the prompts' records",)),
                 # The scoreboard layout's variable, which the application's launches carry: left empty.
                 ("layout_frame_kept", "desk_calibration", True, ("the scoreboard layout's directory is left empty",)),
                 # And that managed run into an archive alone.

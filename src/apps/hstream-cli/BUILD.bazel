@@ -4818,9 +4818,9 @@ cc_test(
 # playback restarts is the calibration's case (amd_calibration_cases_test restart_edit). Since unit 30g's
 # second part also the prompts asked in the graph that plays, under outputs: a first-frame mask in one pass
 # with an archive and a preview, the panorama in its own graph under the stitched monitor, and the desktop's
-# Play in a managed run (with an archive and a preview, into an archive alone, for the telemetry alone, and
-# in one pass). A managed case runs its line through the finalizer, which the two rules name
-# (`--finalizer=PATH`). A case can be named alone.
+# Play in a managed run (with an archive and a preview, into an archive alone, for the telemetry alone, with
+# the telemetry beside the archive, and in one pass). A managed case runs its line through the finalizer,
+# which the two rules name (`--finalizer=PATH`). A case can be named alone.
 HSTREAM_AMD_PROMPT_SRCS = [
     "AmdPromptCases.py",
     "AmdCalibrationCases.py",
@@ -5442,9 +5442,9 @@ cc_test(
 # which the application's run compares what it published with. Since the unit's second part also a view
 # edit under outputs: a saved request with both archives, an archive alone, a preview alone, under the
 # stitched monitor and in a managed run; another width by the line with outputs and in a managed run (with a
-# preview, into archives alone, and from a calibration of the case's own); the stop and the failing tool
-# with outputs; and a view under its review with outputs. A managed case runs its line through the
-# finalizer, which the two rules name (`--finalizer=PATH`). A case can be named alone.
+# preview, into archives alone, in the launch's own graph, and there with the telemetry on); the stop and
+# the failing tool with outputs; and a view under its review with outputs. A managed case runs its line
+# through the finalizer, which the two rules name (`--finalizer=PATH`). A case can be named alone.
 HSTREAM_AMD_VIEW_EDIT_SRCS = [
     "AmdViewEditCases.py",
     "AmdPromptCases.py",

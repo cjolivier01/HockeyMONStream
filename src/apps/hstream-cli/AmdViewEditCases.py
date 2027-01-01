@@ -104,7 +104,7 @@ CASES = ["view_saved", "class_in_process", "class_tools", "class_crop", "class_l
          "view_saved_outputs", "view_saved_archive", "view_saved_preview", "view_monitor", "view_width_outputs",
          "view_stop_outputs", "view_tool_fails_outputs", "view_review_outputs",
          # A view edit in a managed run, which is what a desktop's Play with an export on is.
-         "view_width_managed", "view_own_managed", "view_saved_managed",
+         "view_width_managed", "view_own_managed", "view_own_managed_recording", "view_saved_managed",
          # And into archives alone, the desktop's Play with an export on and no preview.
          "view_width_managed_archives"]
 
@@ -1034,8 +1034,8 @@ def view_width_managed(case):
 
 def view_width_managed_archives(case):
     """The same into the role's archives alone, which is the desktop's Play with an export on and no preview:
-    no channel is shown, and the run publishes one file for each archive. An archive's sink waits for no
-    picture at a change of state (unit 26d), so a pass that prepares with its outputs closed can be retired."""
+    no channel is shown, and the run publishes one file for each archive. A pass that prepares has one sink that
+    discards, whatever the line's sinks are, and an archive's own sink stands in the launch's last graph alone."""
     return width_managed(case, "another canvas width by the line, in a managed run into archives alone",
                          case.context.answers["archives"])
 
@@ -1060,16 +1060,36 @@ def view_own_managed(case):
     frame, on a launch that begins after the recording's start, as a managed run. The application frames the
     saved alignment again in the graph the line asks for, retires it with every output closed and makes it
     again for the playback, which the run publishes; the launcher solves in passes of its own."""
+    return own_managed(case, "another canvas width by the line, in a graph that is made again, in a managed run")
+
+
+def view_own_managed_recording(case):
+    """That managed run with the telemetry on, as the desktop's export has it wherever its recording's box is
+    on, which the baseline's settings make its first state. The graph the application frames in is Program's
+    own, with a play tracker that opens the run's database: the application stops that play tracker when it
+    retires the graph and retires what it opened, and the graph it makes again records the playback. The
+    launcher solves in passes, which track nothing. Either publishes its archives and one database under one
+    number: one run in it, complete, with a sample for each pair the run said, the first at the first pair."""
+    return own_managed(case, "another canvas width by the line, in a graph that is made again, in a managed run "
+                       "that records", records=True)
+
+
+def own_managed(case, what, records=False):
+    """Another canvas width by the line with a rink mask of the first frame, on a launch that begins after the
+    recording's start, as a managed run with the role's archives and a preview on the line; with `records` the
+    line has the telemetry on. Returns what was found."""
     case.based(mask_time="auto")
-    what = "another canvas width by the line, in a graph that is made again, in a managed run"
     sinks = case.context.answers["archives"] + ",RENDER"
-    line, env = with_outputs(case, case.base_line(mask_time="auto", width=1536), sinks)
+    recording = ["--options=telemetry.enabled=1", "--options=hstream_ui.job.capture_telemetry=true"] if records else []
+    line, env = with_outputs(case, case.base_line(*recording, mask_time="auto", width=1536), sinks)
     command, managed = case.managed(line)
     found = launch_at(case, what, command, "width", 1536, env=env)
     published = case.published_run(managed, what, found["frames"], sinks)
+    database = case.published_database(managed, what, case.last_run, found["frames"]) if records else None
     drew = calibration.shown(case, case.last_run, what, "program")
-    return dict(frames=found["frames"], width=found["did"], canvas=found["canvas"], published=published,
+    told = dict(frames=found["frames"], width=found["did"], canvas=found["canvas"], published=published,
                 drawn=drew, seconds=found["seconds"])
+    return dict(told, database=database) if records else told
 
 
 def make_base(context, directory, whole=False):

@@ -35,6 +35,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -49,13 +50,14 @@ import yaml
 import AmdCalibrationCases as calibration
 from AmdCalibrationCases import MASK, SOLVE, pictures, play, text_of, unplayed, with_sinks
 from AmdOnePassCalibrationTest import set_saved_scalar
+from AmdProgramLifecycleTest import telemetry_run
 
 # The directory the desktop names for the scoreboard layout's frames on every launch of the native runner.
 LAYOUT_FRAMES = "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR"
 
 CASES = ["desk_calibration", "desk_outputs", "desk_one_pass", "desk_kept", "desk_panorama", "outputs_one_pass",
          "monitor_panorama", "monitor_own_graph", "desk_managed", "desk_managed_archives", "desk_telemetry_managed",
-         "one_pass_managed", "prompt_stop",
+         "desk_managed_recording", "one_pass_managed", "prompt_stop",
          "prompt_terminate", "prompt_no_owner", "review", "prompt_held", "other_reference", "stale_prompted",
          "restart_edit"]
 
@@ -529,6 +531,51 @@ class Case(calibration.Case):
             self.name, what, "what the game's directory gained", sorted(path.name for path in gained))
         return named["telemetry"].name
 
+    def recorded(self, database, what, run, frames):
+        """What a published database of the play tracker holds of `run`, whose pairs were `frames`: one run,
+        complete at the stream's end, with a sample for each pair the run said, at that pair's time from the
+        first, and Program's camera with some of them. So nothing of a graph the launch retired for its
+        calibration is in it: such a graph says no pair. Returns how many rows each of its tables holds and its
+        configuration events by kind, which is what the two programs' databases of one launch are compared by."""
+        try:
+            (_, complete, outcome, counted), samples, _, cameras, _ = telemetry_run(database)
+        except AssertionError as error:
+            raise AssertionError((self.name, what, "the database holds one run, whole", str(error)[:600]))
+        assert (complete, outcome, counted) == (1, "end-of-stream", frames), (
+            self.name, what, "what the database says of its run", complete, outcome, counted, frames)
+        said = [int(moment) for moment in
+                re.findall(r"^HSTREAM_AMD_FRAME sequence=\d+ time-ns=(\d+)", text_of(run), re.M)]
+        assert len(said) == frames and samples == [moment - said[0] for moment in said], (
+            self.name, what, "the database's samples against the pairs the run said", samples[:4], said[:4],
+            len(samples), len(said))
+        assert 0 < cameras <= frames, (self.name, what, "Program's camera in the database", cameras, frames)
+        connection = sqlite3.connect("file:%s?mode=ro" % database, uri=True)
+        try:
+            tables = [row[0] for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+            rows = {table: connection.execute('SELECT count(*) FROM "%s"' % table).fetchone()[0] for table in tables}
+            events = dict(connection.execute("SELECT kind, count(*) FROM config_events GROUP BY kind ORDER BY kind"))
+        finally:
+            connection.close()
+        return dict(rows=rows, events=events)
+
+    def published_database(self, managed, what, run, frames):
+        """The play tracker's database that a managed run which records published beside its archives: one,
+        under the archives' number, holding the run as `recorded` says. Returns its name with what `recorded`
+        found."""
+        receipt = yaml.safe_load((self.state / ("hstream-job-" + managed + ".yaml")).read_text())
+        found = [Path(item["destination"]) for item in receipt.get("artifacts") or []
+                 if item.get("kind") == "telemetry"]
+        assert len(found) == 1 and found[0].is_file(), (
+            self.name, what, "the databases the run published", [path.name for path in found])
+        number = re.fullmatch(re.escape(self.game.name) + r"_telemetry-(\d+)\.db", found[0].name)
+        videos = {match.group(1) for match in (
+            re.fullmatch(r".*_output-with-audio-(\d+)\.mp4", Path(item["destination"]).name)
+            for item in receipt.get("artifacts") or []) if match}
+        assert number and videos <= {number.group(1)}, (
+            self.name, what, "the database's number against its archives'", found[0].name, sorted(videos))
+        return dict(name=found[0].name, **self.recorded(found[0], what, run, frames))
+
     def previewed(self, run, what, channel="program"):
         """A preview with none of the desktop's channels on the line drew its pictures: where the role's program
         says such a count at the run's end (the application's preview, into no window), it is more than none.
@@ -737,24 +784,37 @@ def desk_managed(case):
 
 
 def desk_managed_archives(case):
-    """The same into Program's archive alone, which is the desktop's Play with an export on and no preview. An
-    archive's sink waits for no picture at a change of state (unit 26d), so the passes that calibrate with
-    their outputs closed can be retired."""
+    """The same into Program's archive alone, which is the desktop's Play with an export on and no preview. The
+    passes that calibrate have one sink that discards, whatever the line's sinks are, and the archive's own sink
+    stands in the launch's last graph alone."""
     return desk_managed_under(case, "the desktop's calibration under its prompts in a managed run into an archive",
                               "ENCODE_FILE")
 
 
-def desk_managed_under(case, what, sinks):
+def desk_managed_recording(case):
+    """The desktop's default export of a game it has still to calibrate: the recording's box on beside
+    Program's archive, which the baseline's settings make its first state, and its dialogs on. That managed run
+    with the telemetry on: the calibration is made under its prompts in passes of their own, which track
+    nothing, and the launch's own graph writes the archive and records. The run publishes the archive and the
+    play tracker's database under one number: one run in it, complete, with a sample for each pair the run
+    said, the first at the first pair."""
+    return desk_managed_under(case, "the desktop's calibration under its prompts in a managed run that records",
+                              "RENDER,ENCODE_FILE", records=True)
+
+
+def desk_managed_under(case, what, sinks, records=False):
     """A game the desktop has still to calibrate, calibrated under its prompts as a managed run with `sinks` on
-    the line, and what the run published."""
+    the line, and what the run published. With `records` the line has the telemetry on, as the desktop's export
+    has it wherever its recording's box is on, and the run publishes the play tracker's database too."""
     owner, maps = case.desk_game()
     devices = case.root / "asound.conf"
     devices.parent.mkdir(parents=True, exist_ok=True)
     devices.write_text("</usr/share/alsa/alsa.conf>\n"
                        "pcm.hstream_null { type linear slave { pcm null format S16_LE } }\n")
+    recording = ["--options=telemetry.enabled=1", "--options=hstream_ui.job.capture_telemetry=true"] if records else []
     command, managed = case.managed(with_sinks(
         case.line("--clean-expected-invalidation-id=" + owner,
-                  "--options=pipeline.hmaudio.alsa-dest-device=hstream_null"), sinks))
+                  "--options=pipeline.hmaudio.alsa-dest-device=hstream_null", *recording), sinks))
     run, operator = case.prompted(command, dict(leveling=[SKIP], crop=[WHOLE], paint=[KEEP]),
                                   case.desk(owner, HSTREAM_AMD_PREVIEW_OFFSCREEN="1", ALSA_CONFIG_PATH=str(devices)))
     case.ended_well(run, what)
@@ -764,16 +824,19 @@ def desk_managed_under(case, what, sinks):
     case.nothing_left(operator, what)
     case.reviewed(what)
     published = case.published_run(managed, what, frames, sinks)
+    database = case.published_database(managed, what, run, frames) if records else None
     assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
     drew = case.previewed(run, what) if "RENDER" in sinks.split(",") else None
-    return dict(frames=frames, published=published, drawn=drew)
+    found = dict(frames=frames, published=published, drawn=drew)
+    return dict(found, database=database) if records else found
 
 
 def desk_telemetry_managed(case):
     """The desktop's default Play of a game it has still to calibrate, with its database on and its dialogs on:
     the window makes a managed run for the telemetry alone where it records and no export is on. The
     calibration is made under its prompts in the passes of that run, into the sink that discards, and the run
-    publishes the play tracker's database and nothing else."""
+    publishes the play tracker's database and nothing else: one run in it, complete, with a sample for each
+    pair the run said."""
     owner, maps = case.desk_game()
     what = "the desktop's calibration under its prompts in a managed run for the telemetry alone"
     command, managed = case.managed(
@@ -787,8 +850,9 @@ def desk_telemetry_managed(case):
     case.nothing_left(operator, what)
     case.reviewed(what)
     published = case.published_telemetry(managed, what)
+    database = case.recorded(case.game / published, what, run, frames)
     assert case.owner() == owner and case.maps() != maps, (case.name, "the owner or the maps", owner, case.owner())
-    return dict(frames=frames, published=published)
+    return dict(frames=frames, published=published, database=database)
 
 
 def one_pass(case, start, what):

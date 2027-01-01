@@ -372,6 +372,8 @@ def main():
     told = json.loads(os.environ["VIEW_STAND_IN"])
     launch = Launch(sys.argv[1:], told)
     status = launch.run()
+    if status == 0:
+        prompted.recorded(launch)
     prompted.kept_frame(launch)
     return status
 

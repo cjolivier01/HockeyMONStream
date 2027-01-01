@@ -36,6 +36,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -429,10 +430,11 @@ def finalize(words):
     """A finalizer as far as the cases read one (`--finalize --game-dir GAME --work-root ROOT --run-id ID --
     PROGRAM ...`): a working directory of the run's own below the root, the program under a manifest's
     variable with what it prints kept in the run's log, and, where the program ended well, every archive it
-    wrote moved into the game under a published name with its sidecar beside it, a receipt in the game's
-    state that names them and says complete, and the publication's lock beside the receipt; then the working
-    directory is gone, the log with it, at once. The program is told to write below the run's directory,
-    which a real program reads from the manifest. FINALIZER_FAULT names one thing it does wrong."""
+    wrote moved into the game under a published name with its sidecar beside it, the play tracker's database
+    where the program recorded one, under the archives' number, a receipt in the game's state that names them
+    and says complete, and the publication's lock beside the receipt; then the working directory is gone, the
+    log with it, at once. The program is told to write below the run's directory, which a real program reads
+    from the manifest. FINALIZER_FAULT names one thing it does wrong."""
     fault = os.environ.get("FINALIZER_FAULT", "")
     game = Path(words[words.index("--game-dir") + 1])
     run = words[words.index("--run-id") + 1]
@@ -465,11 +467,17 @@ def finalize(words):
             sidecar.write_text("{}\n")
             artifacts += [dict(kind=kind, destination=str(destination)),
                           dict(kind="sidecar", video_kind=kind, destination=str(sidecar))]
-    # A run for the telemetry alone publishes the play tracker's database and nothing else.
-    if "--telemetry-only" in words[:words.index("--")] and fault != "telemetry_unpublished":
-        database = game / ("%s_telemetry-1.db" % game.name)
-        database.write_text("a database\n")
-        artifacts.append(dict(kind="telemetry", destination=str(database)))
+    # The play tracker's database, where the program recorded one: published once, under the archives'
+    # number. A run for the telemetry alone publishes it and nothing else. A faulty finalizer publishes none,
+    # or a second copy under the next number.
+    for path in sorted(work.rglob("*.db")):
+        if fault == "telemetry_unpublished":
+            continue
+        for number in (1, 2) if fault == "telemetry_twice" else (1,):
+            database = game / ("%s_telemetry-%d.db" % (game.name, number))
+            say("Preparing " + database.name)
+            shutil.copyfile(str(path), str(database))
+            artifacts.append(dict(kind="telemetry", destination=str(database)))
     if fault == "game_debris":
         (game / ".hstream-publication-staging").write_text("")
     (state / ".hm-output-publication.lock").write_text("")
@@ -490,6 +498,43 @@ def said_drawn(launch):
         say("HSTREAM_AMD_PREVIEW_DRAWN channel=%s pictures=%d cleared=0" % (channel, base.PAIRS))
 
 
+def recorded(launch):
+    """The play tracker's database of a managed run that records (a manifest, the telemetry's switch on, a
+    line that tracks): below the run's output directory, where the finalizer finds it. One run, complete at
+    the stream's end, with a sample for each pair the launch said, at that pair's time from the first. A graph
+    the application retires for its calibration has a play tracker of its own, which opened the database
+    first; the application stops it and retires what it opened. A faulty program leaves that graph's run in the
+    database, closes its run as failed, leaves a sample out, or begins its samples a pair late."""
+    if (not os.environ.get("HSTREAM_JOB_MANIFEST") or launch.options.get("telemetry.enabled") != "1"
+            or "stitching-calibration-only" in launch.flags):
+        return
+    output = Path(os.environ["HM_OUTPUT_WORK_DIR"]) / launch.game.name
+    output.mkdir(parents=True, exist_ok=True)
+    pairs = base.PAIRS - 1 if launch.fault == "telemetry_short" else base.PAIRS
+    late = 1 if launch.fault == "telemetry_late" else 0
+    connection = sqlite3.connect(str(output / (launch.game.name + "_telemetry.db")))
+    try:
+        connection.executescript(
+            "CREATE TABLE runs(game_id TEXT, completed INTEGER, outcome TEXT, sample_count INTEGER);"
+            "CREATE TABLE frames(sample_id INTEGER PRIMARY KEY, pts_ns INTEGER);"
+            "CREATE TABLE tracks(sample_id INTEGER);"
+            "CREATE TABLE cameras(sample_id INTEGER, role TEXT);"
+            "CREATE TABLE config_events(kind TEXT, artifact_contents TEXT);")
+        if launch.fault == "telemetry_retired_run":
+            connection.execute("INSERT INTO runs VALUES (?, 0, 'failed', 0)", (launch.game.name,))
+        failed = launch.fault == "telemetry_failed"
+        connection.execute("INSERT INTO runs VALUES (?, ?, ?, ?)",
+                           (launch.game.name, 0 if failed else 1, "failed" if failed else "end-of-stream", pairs))
+        for pair in range(pairs):
+            connection.execute("INSERT INTO frames VALUES (?, ?)", (pair + 1, (pair + late) * 16683333))
+            connection.execute("INSERT INTO tracks VALUES (?)", (pair + 1,))
+            connection.execute("INSERT INTO cameras VALUES (?, 'program')", (pair + 1,))
+        connection.execute("INSERT INTO config_events VALUES ('run-configuration', 'schema: stand-in')")
+        connection.commit()
+    finally:
+        connection.close()
+
+
 def kept_frame(launch):
     """The scoreboard layout's directory, which the desktop names on every launch of the native runner
     (HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR): a launch keeps a frame there only at a pause of the process, which
@@ -507,6 +552,7 @@ def main():
     status = launch.run()
     if status == 0:
         said_drawn(launch)
+        recorded(launch)
     kept_frame(launch)
     return status
 

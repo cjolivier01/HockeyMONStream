@@ -194,7 +194,7 @@ def main():
                 if case in module.NOT_PLAYED.get(role, {}):
                     continue
                 found[case, role] = accepted(case, application, "the %s's role" % role)
-        expect(len(module.CASES) == 29, "twenty-nine cases")
+        expect(len(module.CASES) == 30, "thirty cases")
         expect(module.NOT_PLAYED == {"launcher": {"view_width_own": module.NOT_PLAYED["launcher"]["view_width_own"]}},
                "one case is the application's alone")
         try:
@@ -375,6 +375,20 @@ def main():
                 ("finalizer:work_left", "view_own_managed", both, ("the run's working directory is left",)),
                 ("archive_short", "view_own_managed", both, ("the pictures of the published",)),
                 ("retired_shows", "view_own_managed", (True,), ("the channels that said a first picture",)),
+                # That run with the telemetry on beside its archives: one database, under the archives' number,
+                # holding the run that played and nothing of the graph the application retired.
+                ("finalizer:receipt_open", "view_own_managed_recording", both, ("the run's receipt",)),
+                ("archive_short", "view_own_managed_recording", both, ("the pictures of the published",)),
+                ("retired_shows", "view_own_managed_recording", (True,), ("the channels that said a first picture",)),
+                ("finalizer:telemetry_unpublished", "view_own_managed_recording", both,
+                 ("the databases the run published",)),
+                ("finalizer:telemetry_twice", "view_own_managed_recording", both,
+                 ("the databases the run published",)),
+                ("telemetry_retired_run", "view_own_managed_recording", both, ("the database holds one run",)),
+                ("telemetry_failed", "view_own_managed_recording", both, ("what the database says of its run",)),
+                ("telemetry_short", "view_own_managed_recording", both, ("what the database says of its run",)),
+                ("telemetry_late", "view_own_managed_recording", both,
+                 ("the database's samples against the pairs the run said",)),
                 # A saved request in a managed run.
                 ("finalizer:receipt_open", "view_saved_managed", both, ("the run's receipt",)),
                 ("archive_short", "view_saved_managed", both, ("the pictures of the published",)),
