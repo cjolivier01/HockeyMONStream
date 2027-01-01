@@ -724,9 +724,13 @@ does on its source-only seek path (the flush-stop in `SeekLink` of
 The SDK's mux is never flushed today, and this keeps it that way. In the AMD
 launcher the readers inside `VaStereoVideo` seek in place; what is replaced
 is the `appsrc`, converter and mux chain. In the one application the stereo
-source element is replaced whole, with a new reader on the new element's own
-thread, through the steps of the sources' seam that replace NVIDIA's bin
-(`amd_sides/SeekSteps.h`); the new source is held until the application has
+source element is replaced whole, through the steps of the sources' seam
+that replace NVIDIA's bin (`amd_sides/SeekSteps.h`). The old element's
+reader goes to the new element, whose thread seeks it to the place asked
+(`amd_sides/LentReader.h`); where the old element left none, or one of other
+cameras, or one of whose chapters' files has changed since it was made, the
+new element's thread makes its own. The new source is held
+until the application has
 published the replacement, so that its first pair is the picture the seek
 completes on. NVIDIA also has a fallback that rebuilds
 the whole graph (`PipelineApp.cpp:10257`); AMD's equivalent is to stop with an
