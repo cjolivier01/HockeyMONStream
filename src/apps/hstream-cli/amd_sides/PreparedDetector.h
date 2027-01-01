@@ -82,6 +82,21 @@ absl::StatusOr<std::filesystem::path> KeptDetectorModel(const DetectorRequest& r
 // what it was given.
 absl::StatusOr<GstElement*> DetectorFor(const DetectorRequest& request, const DetectorMaker& make);
 
+// Asks `make` for `request`'s detector with the format state of the process's text streams kept: the flags
+// and the precision of std::cout, std::cerr and std::clog are what they were before when this returns,
+// whatever `make` returns or throws. The SDK's compile of a model leaves std::cout in fixed notation with
+// two decimals, and a model that is loaded from the model cache leaves the stream as it was: every number
+// the process wrote to that stream afterwards with no notation of its own, the stitching library's records
+// of a prompt's answer among them, was written one way behind a compile and another behind a load
+// (`pitch=0.50000000000000000`, `pitch=0.5`). What a launch prints does not depend on whether its cache
+// had an entry: the launch's maker makes its detector through this (PanoramaDetectorMaker), and a test asks
+// a stand-in through it. The state is the process's: what another thread sets on one of the three streams
+// while the detector is made is put back with the rest. One thread of the launch runs beside the compile,
+// the one that makes the recording's reader ahead (unit 24c, ReaderAhead.h), and by reading it writes none
+// of the three streams. The AMD launcher keeps no such state; its later numbers behind a compile are in
+// fixed notation (unit 30m's second part).
+absl::StatusOr<GstElement*> MakeWithStreamFormatsKept(const DetectorMaker& make, const DetectorRequest& request);
+
 // The launch's VA plugin, required as the AMD launcher requires it (unit 25b). The model cache names a
 // compiled detector by a key that holds every SDK library the process has loaded when the cache is asked
 // (gpu/migraphx/MigraphxCache.cpp), a library whose name begins `libLLVM` among them. Mesa's VA driver
@@ -102,7 +117,7 @@ absl::Status RequireVaPlugin();
 // device's memory for the model's input and output and through `cache` where the launch has one, which is
 // then asked with the launch's VA plugin loaded (RequireVaPlugin); a launch without a cache asks none and
 // requires nothing here. What the launcher refuses of an inference file is refused here in the launcher's
-// words.
+// words. The text streams' format state is kept over all of it (MakeWithStreamFormatsKept).
 DetectorMaker PanoramaDetectorMaker(
     size_t maximum_io_bytes,
     std::optional<hm::gpu::MigraphxCacheConfig> cache,
