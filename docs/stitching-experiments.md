@@ -468,6 +468,12 @@ rink-mask/output state. Artifact and config publication share their locks and a 
 interruption before the selected config is durable restores the prior artifact generation, while an interruption after
 it is durable retains the matching promoted generation.
 
+The desktop and Stream Studio retry a busy main-game lock for one polling interval
+(`workflow.poll_interval_ms` in the bundled baseline). This lets a background check finish after the click.
+The worker releases the candidate between attempts and checks it again before copying anything.
+A busy candidate, a pending candidate transaction or a main game that stays locked still blocks selection.
+Once copying starts, the worker never repeats publication automatically.
+
 Validation and durable publication run on a worker so the desktop remains responsive; conflicting experiment actions
 and dialog closure wait for that transaction to finish. Successful selection closes the dialog automatically and
 returns to the main Program without opening a setup dialog. The next Play reviews optional rink leveling and then

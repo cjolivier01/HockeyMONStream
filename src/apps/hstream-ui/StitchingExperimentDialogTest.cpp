@@ -3924,8 +3924,9 @@ void exercise_completed_workflow_preview(const QString& game, const QString& roo
     StitchingExperimentDialog dialog(
         game, runner, working, game + "/_hockeymon/config.yaml", environment, 100, 1, "00:00:00", nullptr, [&] {
           promoted = true;
-          if (stale_owner && !screenshots.isEmpty())
-            screenshot_saved = dialog.grab().save(screenshots + "/stale-owner-promotion-succeeded.png");
+          if (!screenshots.isEmpty())
+            screenshot_saved = dialog.grab().save(
+                screenshots + (stale_owner ? "/stale-owner-promotion-succeeded.png" : "/promotion-succeeded.png"));
         });
     dialog.show();
     auto* rows = widget<QTableWidget>(dialog, "stitchExperimentCandidates");
@@ -3949,7 +3950,12 @@ void exercise_completed_workflow_preview(const QString& game, const QString& roo
           hm::game_operation::Authorization(result.game_directory).empty(),
           "Recovery fixture must not authorize the orphaned candidate owner");
     }
+    // A main-window reader can have the game's stitch lock when the promotion
+    // worker starts. Let it go on the UI thread after the one click.
+    auto reader = hm::stitching::lock_canvas_constraint_artifacts(store->game_directory);
+    require(reader.ok(), "Cannot hold the main game's stitching artifacts");
     apply->click();
+    QTimer::singleShot(150, &dialog, [&] { reader->reset(); });
     const bool completed = wait_until([&] { return promoted && !dialog.isVisible(); }, 10000);
     if (!completed)
       std::cerr << widget<QLabel>(dialog, "stitchExperimentStatus")->text().toStdString() << '\n'
