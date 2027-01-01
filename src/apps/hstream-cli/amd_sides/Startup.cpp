@@ -116,22 +116,25 @@
 //    calibration's passes the configurator would hand the cropper the line's in the graph that plays, nobody
 //    would be asked, and the board would be drawn at corners nothing holds to the output the launch made
 //    (ScoreboardLaunch.h, CornersTheLaunchNames, has what the graph the line asks for would do). The page
-//    behind a calibration is played into the sink that discards, under a preview and under a preview
-//    beside an archive; where such a launch writes archives alone it is refused by name, behind a turn
-//    of the saved output (item 16) it is refused by name under an archive or a preview, and so is the page
-//    of a graph the application keeps under an archive or a preview (unit 30m: the outputs of a kept graph
-//    are that graph's own, and the launches that showed it draw no board): no launch has played any of the
-//    three pages. A job (item 17) has no preview to ask under. One whose rink mask is made in passes,
-//    and one that turns the saved output (unit 31j), reaches this question as its line does, and a board it
-//    would ask for is refused here in these sentences: behind a calibration into archives alone, and behind
-//    a turn. A job that calibrates in the graph it asks for, kept or made again, is refused by the job's
-//    name ahead of this question, so no job is asked the kept graph's sentence. The picture
+//    behind a calibration is played into the sink that discards, under a preview, beside an archive and
+//    into archives alone; in a managed run it is refused by name, whatever the sinks, behind a turn of the
+//    saved output (item 16) it is refused by name under an archive or a preview, and so is the page of a
+//    graph the application keeps under an archive or a preview (unit 30m: the outputs of a kept graph are
+//    that graph's own, and the launches that showed it draw no board): no launch has played any of the
+//    three pages. A job (item 17) has no preview to ask under. One whose rink mask is made in passes, and
+//    one that turns the saved output (unit 31j), reaches this question as its line does, and a board it
+//    would ask for is refused here in these sentences: behind a calibration in a managed run, which a job's
+//    is, and behind a turn; with nobody to ask, a board that is drawn and not read is refused by the job's
+//    name, and one that is read with a layout as on every line, in the first picture's sentence, which is
+//    asked first. A job that calibrates in
+//    the graph it asks for, kept or made again, is refused by the job's name ahead of this question, so no
+//    job is asked the kept graph's sentence. The picture
 //    a paused run keeps for the layout's editor (`HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR`) is kept on a line
-//    the start-up sees play or calibrate, Program's or the panorama's, a view framed again among them
-//    (unit 30g), where the variable's value is an absolute path of a directory; any other value, every
-//    launch that turns the saved output (item 16) and a launch that calibrates in a graph the application
-//    keeps, with an archive or a preview on it (unit 30m), are refused by name, and a benchmark's line, a
-//    player scan's and a materialization's with the variable are no line. The
+//    the start-up sees play or calibrate, Program's or the panorama's, a view framed again (unit 30g)
+//    and a launch that turns the saved output (item 16) among them, where the variable's value is an
+//    absolute path of a directory; any other value, and a launch that calibrates in a graph the
+//    application keeps, with an archive or a preview on it (unit 30m), are refused by name, and a
+//    benchmark's line, a player scan's and a materialization's with the variable are no line. The
 //    directory the readings' timeline is written to is
 //    asked on both lines. The record keeps whether the launch asks at its first picture (StartUpRecord.h),
 //    which the selection's watch is told (SelectionWatch.h).
@@ -409,10 +412,10 @@
 //    A scoreboard that is drawn or read at corners of the stitched output is asked as item 7 asks one of a
 //    launch that makes its alignment (unit 30d): without the corners, which the turn retires with the
 //    output they were chosen on, so that the cropper asks for them at its first picture. Under an archive
-//    or a preview that page is refused by name: no launch has played the page behind a turn. And the
-//    picture a paused run keeps for the layout's editor is refused by name on every launch that turns,
-//    Program's line that makes its mask again and the panorama's line that makes none: no launch has
-//    played a turn with the layout's variable.
+//    or a preview that page is refused by name: no launch has played the page behind a turn. The
+//    picture a paused run keeps for the layout's editor is kept on a launch that turns, Program's line
+//    that makes its mask again and the panorama's line that makes none: until corners are chosen on the
+//    turned output a pause keeps a description that says so, and no picture.
 //    A rotation that was authorized while the game played, and neither published nor taken back, is read
 //    as the configurator's settling reads the saved settings (SeeAuthorization). One nobody holds, its
 //    process gone, is settled by the configurator when it loads the game, which gives back the corners the
@@ -442,7 +445,8 @@
 //    follows is the job's own. A managed run that calibrates (item 12) and a launch that turns the saved
 //    output (item 16) go on without the flag, and a job at a rotation that turns the saved output is its
 //    line's launch that turns: the stitched-only job plays the turned panorama, and Program's job makes
-//    the turned output's mask in passes. With the flag no launch has played a job that calibrates while a
+//    the turned output's mask in passes; a board either job would have no corners for behind those passes
+//    is item 7's to refuse. With the flag no launch has played a job that calibrates while a
 //    prompt's variable asks for its prompt, one that makes its alignment, one that frames a saved
 //    alignment again (a pending view edit, unit 30g), one that calibrates in the graph it asks for, which
 //    the application keeps or makes again, or one whose mask would be made again because the game keeps
@@ -452,9 +456,13 @@
 //    job under the variable of the layout's editor is no line.
 //    A job's scoreboard is its line's (item 7): a board drawn at saved corners and a board read with a
 //    layout are played, and a job that reads a board keeps the readings' timeline, which its run publishes.
-//    Corners nobody has chosen are answered as on the line without the flag (unit 31j): a detached run
-//    asks nobody, prompts disabled save the zeros, either with a layout in use is refused before the claim,
-//    and with neither the selector's page opens at the job's first picture. No launch has played a job
+//    Corners nobody has chosen are answered, for a job of a game that plays, as on the line without the
+//    flag (unit 31j): a detached run asks nobody, prompts disabled save the zeros, either with a layout in
+//    use is refused before the claim, and with neither the selector's page opens at the job's first
+//    picture. Behind a calibration (the mask's passes, a turn) no job has come to a first picture without
+//    corners: with an operator to ask it is refused in the sentence of the page in a managed run, as its
+//    line is, and run detached or with prompts disabled by the job's name, where the same line without the
+//    flag goes on (item 7). No launch has played a job
 //    with a scoreboard's camera (unit 31i plays the camera on a line that is no job's): it is refused by
 //    the job's name (JobsScoreboardNotPlayed). The window's two settings on a job's line are item 15's.
 //    Every other refusal of a job is its line's own without the flag.
@@ -1579,9 +1587,11 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
       return *maps;
     // A job's scoreboard (units 31g and 31j, JobLaunch.h): a job plays no scoreboard's camera, which is
     // refused by the job's name, ahead of the scoreboard's own question below. Everything else of a job's
-    // scoreboard is that question's, as of the line without the flag (unit 30d): a board drawn at saved
-    // corners and one read with a layout are played, and what a launch without corners does at its first
-    // picture is answered by the environment the job runs in.
+    // scoreboard is that question's (unit 30d). Of a game that plays it is the answer of the line without
+    // the flag: a board drawn at saved corners and one read with a layout are played, and what the job does
+    // at its first picture without corners is answered by the environment it runs in. Behind its mask's
+    // passes or a turn that question refuses a job whose board has no corners with nobody to ask, by the
+    // job's name, which it asks of no line without the flag.
     if (job)
       if (const auto board = hm::application::amd::JobsScoreboardNotPlayed(*resolved))
         return *board;
@@ -1674,10 +1684,11 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
           hm::application::amd::ScaledWindowOnAKeptGraph(*resolved, launch.show_scale && *launch.show_scale > 0, keeps))
     return *scaled;
   // A scoreboard (unit 30d, ScoreboardLaunch.h), on both lines: a launch that would end at its first
-  // picture behind the claim, the selector's page behind a calibration into archives alone, behind a
-  // turn of the saved output under an archive or a preview and on a graph the application keeps under an
-  // archive or a preview (unit 30m), the picture a paused run keeps for the layout's editor on a launch that
-  // turns the saved output or calibrates in a kept graph under an output, and the directory of the readings'
+  // picture behind the claim, an exported job whose board has no corners behind a calibration with nobody
+  // to ask, the selector's page behind a turn of the saved output under an archive or a preview, on a graph
+  // the application keeps under an archive or a preview (unit 30m) and behind a calibration in a managed
+  // run, the picture a paused run keeps for the layout's editor on a launch that calibrates in a kept graph
+  // under an output, a value of that variable that is no directory, and the directory of the readings'
   // timeline. A
   // launch the start-up sees make its alignment, frame it again (unit 30g) or turn the saved output (unit
   // 30c), is asked without the corners the game has saved: the configurator retires them with the output
@@ -1686,21 +1697,24 @@ std::optional<Said> Playback(int argc, char* argv[], const absl::StatusOr<hm::pr
   // either: it draws no board and asks for no corners, and is asked as the panorama's line is. Three
   // members are the board's own camera's (unit 31i, ScoreboardCameraLaunch.h): whether the launch writes an
   // archive or shows a preview, where the line says it plays from, and whether the launch frames a saved
-  // alignment again, behind which no launch has played a camera. The last is the kept graph's (unit 30m):
+  // alignment again, behind which no launch has played a camera. One is the kept graph's (unit 30m):
   // whether the launch calibrates in a graph the application keeps, with an archive or a preview on it.
+  // Two are the page's and the job's behind a calibration: whether the launch is a managed run's, in which
+  // that page is refused, and whether the line holds the job's flag, by which a job with nobody to ask is.
   // The line is filled by name, member by member: all but one of its members are truth values, and a value
   // given by position can land in another member unseen.
   hm::application::amd::ScoreboardLine board;
   board.calibration_only = launch.calibration_only || scans;
   board.calibrates = seen->Calibrates();
   board.retires_corners = seen->solves || seen->reframes || seen->turns;
-  board.archives_alone = (archives || stitched_job) && !renders;
+  board.managed = manifest && *manifest;
   board.turns_under_outputs = seen->turns && (archives || renders || stitched_job);
   board.turns = seen->turns;
   board.outputs = archives || renders || stitched_job;
   board.start_ns = launch.start;
   board.reframes = seen->reframes;
   board.kept_under_outputs = keeps && (archives || renders || stitched_job);
+  board.job = job;
   if (const auto refused = hm::application::amd::ScoreboardLaunchNotOpened(*resolved, board))
     return *refused;
   // A rotation the game's settings hold as authorized while the game played (unit 30c), read as the
