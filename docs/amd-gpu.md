@@ -2849,10 +2849,9 @@ on a line that solves from it; and a calibration that is asked a prompt in the
 line's own graph under an archive or a preview, or in a managed run (30g:
 each unit plays one of the two alone). A calibration under a
 prompt's variable that has no owner is refused too, and that refusal is
-final (below). Three things of a launch that calibrates are refused by name
-and are no later part's as they stand: an output on a graph the application
-would keep (below); a recording's replay on a launch of Program that
-calibrates, in the application's own sentence (`Historical telemetry
+final (below). Two things of a launch that calibrates are refused by name
+and are no later part's as they stand: a recording's replay on a launch of
+Program that calibrates, in the application's own sentence (`Historical telemetry
 requires completed, unchanged stitching calibration`), which the application
 says once it holds the game; and a camera framed by the rink map on a launch
 that makes its alignment, because the reviewed map is of the alignment the
@@ -3035,9 +3034,8 @@ stitch, with the run's 15 pictures each. The calibration's cases
 `restart_outputs`, `completed_outputs` and `monitor` play such lines
 (`AmdCalibrationCases.py`).
 
-Where the application would keep the graph instead, an output on it is
-refused before the game is claimed (`an archive, a preview or the stitched
-monitor on a graph that calibrates and goes on playing: ...`), under a
+Where the application keeps the graph instead, the launch's outputs are that
+graph's own: they open at its first picture, behind its calibration, under a
 manifest as without one. The application keeps a graph that calibrates where
 all of this holds:
 
@@ -3057,33 +3055,79 @@ all of this holds:
   settings'. A calibration that is pending under its claim is resumed at
   that reference too, whatever a layer below the game names.
 
-A kept graph is made before its stitcher has its canvas. The stitcher says
-its caps twice, with the cameras' size and then with the canvas's, and the
-batch demux hands on the first alone (`gstnvstreamdemux.cpp`: a caps event
-at the sink pad replaces the caps it keeps, and `set_src_pad_caps` returns
-at once for video; a source pad's caps are made at the mux's `update-caps`
-event, once a stream). On NVIDIA the same graph plays into its outputs. The
-launcher's output holds a surface to its caps (`program/VaProgramBridge`:
-`Program surface disagrees with its negotiated caps`), so the stitched
-monitor and the stitched archive end such a launch at their first picture,
-with status 13, behind the calibration it made. Program's own outputs no
-launch reached on such a graph. The same line at the source's pace, from a
-later start or with another reference is made again and plays. A game that
-only the configurator finds stale is not seen by the start-up: on a graph
-the application keeps its outputs open behind the calibration, and a
-stitched output ends the launch as told, with the game calibrated. One more
-launch comes there so: where a layer below the line sets the stitcher's own
-`calibrate-field-mask` to 0 and a mask of a selected time is owed, the
-start-up sees passes and the application calibrates in the line's graph,
-which it keeps where the launch is unpaced and from the recording's
-beginning.
+A kept graph is made before its calibration. Where the alignment stands (a
+rink mask of the first frame that is owed, a completion a desktop asks for)
+its stitcher starts with the game's saved maps, has its canvas there and says
+its caps once. Where the launch makes the alignment, the stitcher says its
+caps twice, with the cameras' size where it starts and with the canvas's
+when its first output is sized, and the batch demux makes nothing of the
+second (`gstnvstreamdemux.cpp`: a caps event at the sink pad replaces the
+caps it keeps, and `set_src_pad_caps` returns at once for video; a source
+pad's caps are made at the mux's `update-caps` event, once a stream). The
+launcher's output holds a surface to the caps its branch was last given
+(`program/VaProgramBridge`: `Program surface disagrees with its negotiated
+caps`), so behind a batch demux the stitched monitor and the stitched
+archive would end such a launch at their first picture, with status 13,
+behind the calibration it made.
+
+The sides hand the second caps on. `amd_sides/LaterCaps` is a probe for
+events at a batch demux's sink pad: where a caps event names another size
+than a source pad's caps, it pushes on that pad the pad's own caps at the
+event's size, on the thread that brings the event and ahead of the first
+picture of that size. Its function is called for no picture. It stands in a
+graph that calibrates and is kept, and in no other: at the application's
+demux of a stage whose stream is the panorama, behind which the stitched
+monitor stands, and at the demux of Stitched's preview channel. The stitched
+archive's branch is the launcher's element with a batch demux of its own
+inside: the sinks' side hands that element one caps event, the last of the
+ones that came before its first panorama. On Program's line the
+application's own demux stands behind the cropper, whose caps are Program's
+from the graph's start. `amd_later_caps_test` holds what the batch demux
+makes of a later caps event by itself, with events alone: nothing.
+
+Stitched's channel stands behind the play tracker, and there the stitcher's
+second size does not come by itself. The play tracker's source caps keep the
+size of its first negotiation: an element of the shared video plugin whose
+output size nothing names takes it from its input once and keeps it, unless
+its algorithm sizes its output while it runs, as the stitcher's and the
+cropper's do and the play tracker's does not (`gstvideoprep.cpp`,
+`gst_videoprep_fixate_caps`). Behind a stitcher that sizes its canvas after
+it started they name the cameras' size for pictures of the canvas's. Nothing
+of that element is changed here. Stitched's channel asks the stitcher: each
+caps event at its entry is given the size the stitcher's own source caps
+name, before the channel's opener and its demux see it
+(`PreviewChannelParts::picture_size`). It asks in every graph; where the
+stitcher starts with the game's maps the two sizes agree, and the event
+passes as it came. Nothing else behind the play tracker takes a size from
+its caps on AMD: the cropper's converter passes a picture through on caps
+that are equal on its two sides, and the stitched archive's copy is taken at
+the stitcher's bin, before the play tracker.
+
+The Rink layer of a kept graph asks for no mask where the graph is built.
+What the game's saved settings name there is no output, or, for a
+calibrated game whose rink mask the launch makes again, the output whose
+mask is about to be replaced. The layer reads the mask of the output the
+first frame of the graph's stitcher names, where the channel's output opens.
+
+The same line at the source's pace, from a later start or with another
+reference is made again and plays. A game that only the configurator finds
+stale is not seen by the start-up: on a graph the application keeps, its
+outputs open behind the calibration. One more launch comes there so: where a
+layer below the line sets the stitcher's own `calibrate-field-mask` to 0 and
+a mask of a selected time is owed, the start-up sees passes and the
+application calibrates in the line's graph, which it keeps where the launch
+is unpaced and from the recording's beginning.
 
 What differs from the launcher's calibration of the same line, and is kept:
 
-- An archive, a preview or the stitched monitor on a line whose calibration
-  the application would make in a graph it keeps is refused before the
-  claim. The launcher calibrates every line in passes of its own, from any
-  start and at any pace, and plays it.
+- The pairs of a launch whose graph the application keeps. The launcher
+  calibrates every line in passes of its own, from any start and at any
+  pace, and then plays the line: its records count the pairs of the line's
+  limit, and its archives hold them. The application's kept graph is not
+  bounded by a count of pairs (`PipelineApplication::bound_playback_frames`):
+  the pairs that are in the graph when a picture of the limit has come out
+  follow it, the records count them and every archive holds them. Its
+  records begin with the last pair its stitcher took for the calibration.
 - A recording's replay over a game that is still to be calibrated: both
   refuse and make nothing of a calibration. The launcher says `Historical
   telemetry requires its original completed calibration` once it holds the
