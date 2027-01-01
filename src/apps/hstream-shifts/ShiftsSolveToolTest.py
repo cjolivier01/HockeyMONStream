@@ -786,28 +786,39 @@ def solve_refusals(made):
         result = made.games.run("solve", game, "--no-wait")
         assert result.returncode == TRY_LATER and not (shifts / "shifts-3.json").exists(), result
         assert result.stderr.startswith("hstream-shifts solve: "), result.stderr
-    # Another shift command holds the lock: a solve waits, says so once, and writes when the lock is free.
+    # Another shift command holds the lock: a solve waits, says that it does, and writes when the lock is free.
+    # A solve comes to the lock when its work is done, and how long that takes is the build's and the host's:
+    # the lock is held until the solve has said that it waits, a second into its wait, and is let go then.
+    waits = "hstream-shifts solve: waiting for another shift command that changes this game"
+
+    def waiting_solve():
+        """A solve of the game, started while the lock is held, that has said that it waits or has ended."""
+        started = made.games.start("solve", game)
+        base.wait_until(lambda: waits in base.peek(started) or started.poll() is not None,
+                        "a solve to say that it waits for the shift lock")
+        return started
+
     lock = os.open(shifts / ".lock", os.O_RDWR)
     base.fcntl.flock(lock, base.fcntl.LOCK_EX)
-    waiting = made.games.start("solve", game)
-    base.time.sleep(1.5)
+    waiting = waiting_solve()
     assert waiting.poll() is None and not (shifts / "shifts-3.json").exists(), "a solve waits for the shift lock"
     os.close(lock)
     out, errors = waiting.communicate(timeout=60)
+    errors = waiting.said.decode() + errors
     assert waiting.returncode == DONE and (shifts / "shifts-3.json").exists(), (out, errors)
-    assert set(errors.splitlines()) == {
-        "hstream-shifts solve: waiting for another shift command that changes this game"}, errors
+    assert set(errors.splitlines()) == {waits}, errors
     # A solve that waits is stopped by a signal, and has written nothing.
     (shifts / "shifts-3.json").unlink()
     lock = os.open(shifts / ".lock", os.O_RDWR)
     base.fcntl.flock(lock, base.fcntl.LOCK_EX)
-    waiting = made.games.start("solve", game)
-    base.time.sleep(1.5)
+    waiting = waiting_solve()
     assert waiting.poll() is None, "a solve waits for the shift lock"
     waiting.send_signal(base.signal.SIGINT)
     out, errors = waiting.communicate(timeout=60)
+    errors = waiting.said.decode() + errors
     os.close(lock)
     assert waiting.returncode == STOPPED and not (shifts / "shifts-3.json").exists(), (out, errors)
+    assert set(errors.splitlines()[:-1]) == {waits}, errors
     assert errors.splitlines()[-1] == "hstream-shifts solve: stopped; nothing was written", errors
     # A solve that is stopped writes nothing: with --follow-stdin, the end of its input stops it.
     result = made.games.run("solve", game, "--follow-stdin")
