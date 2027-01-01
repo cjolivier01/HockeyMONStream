@@ -1,7 +1,8 @@
 // What the start-up reads of the desktop's main window's settings on a launch it sees calibrate
 // (WindowCalibration.h): the second table of such a launch, beside the closed one; its constant at the one
 // value the window writes; each playing setting as the application reads it; the statements of the
-// configurator that the tone's reader writes a second time; and where the closed table's questions ask it.
+// configurator that the tone's reader and the scoreboard's write a second time; and where the closed table's
+// questions ask it, of a launch that calibrates and of one that only turns the saved output.
 //
 // The game is this test's own and holds nothing but the chapters the test makes for the precision's question,
 // with ffmpeg: no GPU is asked, no launch is made, and nothing asked here writes below the test's root.
@@ -785,6 +786,155 @@ void TheRest(const fs::path& settings, const fs::path& root) {
 
 // Where it is asked: by the closed table's questions of a launch the start-up sees calibrate, behind the
 // table's own values and before anything of the launch's pipelines.
+// The scoreboard's settings (unit 30n): Keep timeline's word, which the window writes on every Program Play
+// without an archive, and each control of the board the operator can move, as the configurator's mapping
+// reads them. `layouts` is the configuration's directory of bundled layouts, which holds one, `vallco`.
+void TheScoreboard(const fs::path& settings, const fs::path& layouts) {
+  const std::string board = "rink.scoreboard.";
+  const std::string record = board + "readings.record", rate = board + "readings.per_second";
+  const std::string layout = board + "readings.layout", display = board + "display";
+  const std::string scale = board + "scoreboard_scale", position = board + "position";
+  const std::string home = board + "teams.home.", away = board + "teams.away.";
+  Row(NotOpened({record + "=false"}), "nothing", "Keep timeline's word as the window writes it without an archive");
+  Row(NotOpened({record + "=true"}), "nothing", "Keep timeline's word with an archive");
+  Row(NotOpened({record + "=maybe"}),
+      kUnread + record + " must be a boolean",
+      "Keep timeline's word that is no boolean");
+  Row(NotOpened(
+          {scale + "=1.25",
+           board + "flip_horizontal=true",
+           board + "flip_vertical=true",
+           position + "=upper-right",
+           display + "=both",
+           layout + "=vallco",
+           rate + "=5",
+           home + "name=Sharks",
+           home + "color=#006D75",
+           home + "icon=",
+           away + "name=Ducks (B)",
+           away + "color=#F47A38",
+           away + "icon=",
+           record + "=false"}),
+      "nothing",
+      "every control of the board moved, at values the readers take");
+  Row(NotOpened({rate + "=1000"}), "nothing", "the fastest rate");
+  for (const char* unread : {"0", "1001", "2.5", "fast", "-1"})
+    Row(NotOpened({rate + "=" + unread}),
+        kUnread + rate + " must be a whole number from 1 to 1000",
+        std::string("a rate that is none: ") + unread);
+  for (const char* word : {"real", "none"})
+    Row(NotOpened({display + "=" + word}), "nothing", std::string("the display: ") + word);
+  Row(NotOpened({display + "=sideways"}),
+      std::string(kUnread) + "Scoreboard display must be real, generated, both, or none",
+      "a display that is none of the four");
+  // The generated graphic needs a layout to read the board with, and its two sides.
+  Row(NotOpened({display + "=generated"}),
+      std::string(kUnread) + "A generated scoreboard requires rink.scoreboard.readings.layout",
+      "the generated graphic with no layout");
+  Row(NotOpened({display + "=generated", layout + "=vallco"}),
+      "nothing",
+      "the generated graphic, the baseline's sides");
+  Row(NotOpened({layout + "=no-such-layout"}),
+      std::string(kUnread) + "Missing scoreboard layout file " + (layouts / "no-such-layout.json").string(),
+      "a bundled layout that is not there");
+  Row(NotOpened({layout + "=../vallco"}),
+      std::string(kUnread) + "Use a bundled scoreboard layout name or absolute JSON path",
+      "a layout that is neither a name nor an absolute path");
+  Row(NotOpened({layout + "=" + (layouts / "vallco.json").string()}), "nothing", "a layout by its absolute path");
+  Row(NotOpened({layout + "=file://" + (layouts / "vallco.json").string()}),
+      "nothing",
+      "a layout as the window writes a path: a local URI");
+  Row(NotOpened({layout + "=file://elsewhere" + (layouts / "vallco.json").string()}),
+      std::string(kUnread) + "Expected a local absolute scoreboard layout URI",
+      "a layout on another host");
+  Row(NotOpened({display + "=both", layout + "=vallco", home + "name=-Sharks"}),
+      kUnread + board +
+          "teams.home.name must be 1 to 24 ASCII characters, starting with a letter or digit, using letters, "
+          "digits or [ .&'()-], with no trailing space",
+      "a side's name the graphic does not take");
+  Row(NotOpened({display + "=both", layout + "=vallco", away + "color=orange"}),
+      kUnread + board + "teams.away.color must be #RRGGBB",
+      "a side's colour that is no colour");
+  Row(NotOpened({display + "=both", layout + "=vallco", away + "icon=not base64!"}),
+      kUnread + board + "teams.away.icon must be unpadded base64url PNG data",
+      "a side's logo that is no such data");
+  // A side is read for the generated graphic alone: the arena's board shows none.
+  Row(NotOpened({home + "name=-Sharks"}), "nothing", "a side's name with the arena's board, which shows none");
+  // The scale, the position and the flips, by the configurator's own statements.
+  const std::string unscaled = std::string(kUnread) + "Scoreboard scale must be finite and positive";
+  Row(NotOpened({scale + "=0.5"}), "nothing", "a smaller board");
+  for (const char* size : {"0", "-1", "inf", "nan", "big"})
+    Row(NotOpened({scale + "=" + size}), unscaled, std::string("a scale that is none: ") + size);
+  Row(NotOpened({scale + ".below=1"}), unscaled, "a scale that an option makes a map");
+  for (const char* place : {"upper-left", "upper-center", "upper-right"})
+    Row(NotOpened({position + "=" + place}), "nothing", std::string("the position: ") + place);
+  const std::string unplaced =
+      std::string(kUnread) + "Scoreboard position must be upper-left, upper-center or upper-right";
+  Row(NotOpened({position + "=lower-left"}), unplaced, "a position that is none of the three");
+  Row(NotOpened({position + "=Upper-Left"}), unplaced, "a position in another spelling");
+  for (const char* axis : {"flip_horizontal", "flip_vertical"}) {
+    Row(NotOpened({board + axis + "=false"}), "nothing", std::string("a flip left as it is: ") + axis);
+    Row(NotOpened({board + axis + "=sideways"}),
+        kUnread + board + axis + " requires a boolean",
+        std::string("a flip that is no boolean: ") + axis);
+  }
+  // The cropper's own keys are none of the window's, and a line that calibrates may not name one; where a
+  // lower layer holds one, it is read with the canonical key, by the layer that wrote each. The game's own
+  // file stands under the line's word: the line's scale is the launch's, and the game's is not read.
+  std::ofstream(settings) << "pipeline: {hmplaycropper: {scoreboard-scale: 0}}\n";
+  Row(NotOpened({scale + "=1.5"}), "nothing", "the line's scale over a cropper's own that the game's file holds");
+  Row(NotOpened({record + "=false"}), unscaled, "the game's cropper's scale that is none, on a line of the board's");
+  Row(NotOpened({}), "nothing", "and not on a line that names nothing of the board: the mapping refuses it unwritten");
+  std::ofstream(settings) << "pipeline: {hmplaycropper: {private-properties: {scoreboard_position: middle}}}\n";
+  Row(NotOpened({record + "=false"}), unplaced, "the game's cropper's position that is none");
+  Row(NotOpened({position + "=upper-center"}), "nothing", "the line's position above it");
+  std::ofstream(settings) << "rink: {scoreboard: {flip_vertical: sideways}}\n";
+  Row(NotOpened({record + "=false"}),
+      kUnread + board + "flip_vertical requires a boolean",
+      "the game's flip that is no boolean");
+  // Two of the scale's seven keys in one layer: the later of the list is the launch's, as the mapping takes it.
+  std::ofstream(settings) << "rink: {scoreboard: {scoreboard_scale: 1.5}}\n"
+                          << "pipeline: {hmplaycropper: {scoreboard-scale: 0}}\n";
+  Row(NotOpened({record + "=false"}), unscaled, "the game's two scales, the later of them none");
+  std::ofstream(settings) << "rink: {scoreboard: {scoreboard_scale: 0}}\n"
+                          << "pipeline: {hmplaycropper: {scoreboard-scale: 1.5}}\n";
+  Row(NotOpened({record + "=false"}), "nothing", "the game's two scales, the earlier of them none and passed over");
+  // Two of the position's seven in one layer: each is read where it stands as high as the ones before it.
+  std::ofstream(settings) << "rink: {scoreboard: {position: upper-left}}\n"
+                          << "pipeline: {hmplaycropper: {scoreboard-position: middle}}\n";
+  Row(NotOpened({record + "=false"}), unplaced, "the game's two positions, the later of them none");
+  // A key of the board's own in the game's file that does not read, on a line that names nothing of the
+  // board: the reader is asked where the launch's own layer names a key of the board, and not for a layer
+  // under it, whose value the mapping refuses with nothing written.
+  std::ofstream(settings) << "rink: {scoreboard: {scoreboard_scale: 0}}\n";
+  Row(NotOpened({}), "nothing", "the game's own scale that is none, on a line that names nothing of the board");
+  Row(NotOpened({record + "=false"}), unscaled, "and on a line of the board's");
+  // A null is the baseline's value, for the scale and for a flip, and the first position.
+  std::ofstream(settings) << "rink: {scoreboard: {scoreboard_scale: ~, flip_horizontal: ~, position: ~}}\n";
+  Row(NotOpened({record + "=false"}), "nothing", "a game that sets the scale, a flip and the position to null");
+  std::error_code ignored;
+  fs::remove(settings, ignored);
+  // The panorama's line has no cropper: the window writes none of these there, and the reader is not asked.
+  Row(NotOpened({scale + "=0"}, /*program=*/false), "nothing", "a scale on the panorama's line is not this reader's");
+  // The reader itself, of a launch that names nothing: the baseline's board reads.
+  Row(Asked({}, [](const amd::ProgramLaunch& launch) { return amd::ScoreboardSettingsDoNotRead(launch); }),
+      "nothing",
+      "the baseline's scoreboard");
+}
+
+// The configurator's statements that the scoreboard's reader writes a second time, each standing once.
+void TheScoreboardsStatements(const char* configurator) {
+  std::ifstream file(configurator);
+  const std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  Expect(!source.empty(), "the configurator's source is read");
+  for (const char* statement : amd::kScoreboardPlacementStatements) {
+    size_t count = 0;
+    for (size_t at = source.find(statement); at != std::string::npos; at = source.find(statement, at + 1))
+      ++count;
+    Expect(count == 1, std::string("the configurator states once: ") + statement + " (" + std::to_string(count) + ")");
+  }
+}
+
 void WhereItIsAsked(const fs::path& settings) {
   const auto configs = hm::baseline_config::resolve_root();
   Expect(configs.ok(), "the configuration's directory is found");
@@ -810,18 +960,97 @@ void WhereItIsAsked(const fs::path& settings) {
       "the sound switched off, on a launch that calibrates");
   const std::string playing = opened({exposure + "=1.31"}, false);
   Expect(!mine(playing), "a line that plays is not asked, its game is not written: " + playing);
-  // A launch that only turns the saved output (unit 30c) is asked none of the window's readers: a tone of the
-  // game's own settings that does not read refuses a launch that calibrates, and not one that only turns.
+  // A launch that only turns the saved output (unit 30c) is asked the window's readers too (unit 30n), in a
+  // turn's words: the configurator drops the saved mask, the still and the corners of such a launch before
+  // it reads the tone, so a tone of the game's own settings that does not read would end it with the game
+  // written. The keys of the window's table are its to name; the window's constant is not asked of it.
+  const auto turning = [&](const std::vector<std::string>& options) {
+    return Asked(options, [&](const amd::ProgramLaunch& launch) {
+      return amd::CalibratingLaunchNotOpened(launch, program, *configs, /*calibrates=*/false, /*turns_alone=*/true);
+    });
+  };
+  const std::string turned = "turning the stitched output with a setting that does not read: ";
   std::ofstream(settings) << "video_out: {tone: {exposure: 2}}\n";
   Row(opened({}, true),
       kUnread + exposure + " must be from 0 through 1.3",
       "a tone in the game's settings, calibrating");
-  const std::string turning = Asked({}, [&](const amd::ProgramLaunch& launch) {
-    return amd::CalibratingLaunchNotOpened(launch, program, *configs, /*calibrates=*/false, /*turns_alone=*/true);
-  });
-  Expect(!mine(turning), "a launch that only turns the saved output is not asked the window's readers: " + turning);
+  Row(turning({}), turned + exposure + " must be from 0 through 1.3", "a tone in the game's settings, turning alone");
   std::error_code ignored;
   fs::remove(settings, ignored);
+  const std::string turns_well =
+      turning({exposure + "=0.5", "playback.realtime=false", "output.label=", "pipeline.hmaudio.enable=1"});
+  Expect(
+      !mine(turns_well) && !Begins(turns_well, turned) && !Begins(turns_well, "turning the stitched output: "),
+      "a launch that only turns and names the window's settings is refused for none of them: " + turns_well);
+  Row(turning({exposure + "=1.31"}),
+      turned + exposure + " must be from 0 through 1.3",
+      "a tone on the line that does not read, turning alone");
+  // The window's constant is not asked of a launch that only turns: the sound's switch there is the closed
+  // table's, 0 or 1 of the line's own word, as it was before the window's table was such a launch's. A word
+  // that is no switch is the closed table's reader's to refuse, in its own sentence.
+  for (const char* value : {"0", "1"}) {
+    const std::string sound = turning({std::string("pipeline.hmaudio.enable=") + value});
+    Expect(
+        !mine(sound) && !Begins(sound, turned) && !Begins(sound, "turning the stitched output: "),
+        std::string("the sound's switch at ") + value + ", turning alone, is refused for nothing: " + sound);
+  }
+  Row(turning({"pipeline.hmaudio.enable=true"}),
+      std::string(kUnread) + "pipeline.hmaudio.enable is no switch of the recorded sound: it reads as 0 or 1",
+      "the sound's switch by a word that is none, turning alone");
+  Row(turning({"runtime.gpu_memory_profile=tiny"}),
+      turned + "runtime.gpu_memory_profile must be auto, low, or standard (got 'tiny')",
+      "a memory profile that is none, turning alone");
+  Row(turning({"stitching.canvas_renderer=cairo"}),
+      turned + "stitching.canvas_renderer must be \"native\" or \"hugin\", not \"cairo\"",
+      "a renderer that is none, turning alone");
+  // The two values the application's parsers refuse, on a launch that only turns: in a turn's words.
+  Row(turning({"pipeline.primary-gie.model-engine-file=/dev/null/x.engine"}),
+      turned +
+          "pipeline.primary-gie.model-engine-file is a path the detector's parser does not resolve "
+          "(/dev/null/x.engine): Could not parse model-engine-file in primary-gie",
+      "an engine's path that does not resolve, turning alone");
+  Row(turning({"pipeline.ds-playtracker.private-properties.telemetry-game-id=g;h"}),
+      turned +
+          "pipeline.ds-playtracker.private-properties.telemetry-game-id: Private plugin property value for "
+          "'telemetry-game-id' must not contain '=' or ';' (the launch records nothing, so the play tracker's parser "
+          "reads the name as it stands)",
+      "a game's name the parser refuses, turning alone");
+  Row(turning({"rink.camera.fixed_edge_rotation_angle=1"}),
+      "turning the stitched output: the launch's options or overlay name rink.camera.fixed_edge_rotation_angle, and "
+      "a launch that turns the saved output of game names only the settings its two tables open "
+      "(kOpenCalibrationSettings, kWindowCalibrationSettings)",
+      "a key of neither table, turning alone");
+  // The method and the precision of a launch that only turns are the playing window's rule's, behind this
+  // question: another method than the saved game's is not refused here.
+  const std::string another_method = turning({"stitching.sync_method=imu"});
+  Expect(
+      !mine(another_method) && !Begins(another_method, turned) &&
+          another_method.find("synchroniz") == std::string::npos,
+      "another method on a launch that only turns is not this question's: " + another_method);
+  // That the method such a launch resolves reads is asked of it, whichever layer holds it: the configurator
+  // gathers the game's playlists behind the turn's drop. A word that is none of the three in the game's own
+  // settings, and a value that is no word, are refused in a turn's words; a launch that calibrates is asked
+  // by its own question of the method.
+  const std::string method = "stitching.sync_method";
+  std::ofstream(settings) << "stitching: {sync_method: radio}\n";
+  Row(turning({}),
+      turned + method + " must be audio, imu, or auto; got: radio",
+      "a synchronization method in the game's settings that is none, turning alone");
+  Row(opened({}, true),
+      std::string(kUnread) + method + " must be audio, imu, or auto; got: radio",
+      "the same game, calibrating");
+  std::ofstream(settings) << "stitching: {sync_method: [audio, imu]}\n";
+  Row(turning({}), turned + method + " is not set", "a synchronization method that is a list, turning alone");
+  fs::remove(settings, ignored);
+  Row(Asked({}, [](const amd::ProgramLaunch& launch) { return amd::SynchronizationDoesNotRead(launch); }),
+      "nothing",
+      "the baseline's method reads");
+  for (const char* word : {"audio", "imu", "auto"})
+    Row(Asked(
+            {method + "=" + word},
+            [](const amd::ProgramLaunch& launch) { return amd::SynchronizationDoesNotRead(launch); }),
+        "nothing",
+        std::string("the method ") + word + " reads");
   // The two values the application's parsers refuse behind the calibration's writes, through that question.
   Row(opened({"pipeline.primary-gie.model-engine-file=/dev/null/x.engine"}, true),
       std::string(kUnread) +
@@ -856,6 +1085,10 @@ int main(int argc, char** argv) {
     fs::create_directories(directory);
   for (int index = 1; index < 6; ++index)
     fs::copy_file(argv[index], configs / fs::path(argv[index]).filename());
+  // One bundled scoreboard layout, from beside the baseline the test was given.
+  const fs::path layouts = configs / "scoreboard-layouts";
+  fs::create_directories(layouts);
+  fs::copy_file(fs::path(argv[1]).parent_path() / "scoreboard-layouts" / "vallco.json", layouts / "vallco.json");
   setenv("HOME", home.c_str(), 1);
   setenv("XDG_CONFIG_HOME", (home / "config").c_str(), 1);
   setenv("XDG_STATE_HOME", (home / "state").c_str(), 1);
@@ -882,6 +1115,8 @@ int main(int argc, char** argv) {
   TheRenderer();
   TheDatabaseAndTheSide(settings);
   TheRest(settings, root);
+  TheScoreboard(settings, layouts);
+  TheScoreboardsStatements(argv[6]);
   WhereItIsAsked(settings);
 
   fs::remove_all(root, ignored);

@@ -44,10 +44,16 @@ ZEROS = [[0, 0]] * 4
 UNSELECTED = ("Scoreboard readings require saved scoreboard corners. Select the board before running with prompts "
               "disabled.")
 BIND_HOST = "HM_SCOREBOARD_BIND_HOST must be 127.0.0.1 or 0.0.0.0"
-# The page behind a calibration in a managed run, which no launch of the one application has played.
+# The page behind a calibration in a managed run, which the one application plays under a preview behind a
+# calibration made in passes and on no other managed run: the sentence, and what it says of a launch with no
+# preview and of one that calibrates in the graph it asks for.
 MANAGED_PAGE = ("selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or "
                 "reads a scoreboard, and Program of %s would ask for its corners at its first picture once the game "
-                "is calibrated; no launch of the one application has played that page under a manifest")
+                "is calibrated; %s")
+MANAGED_WITHOUT_PREVIEW = ("the launch has no preview, and no launch of the one application has played that page "
+                           "under a manifest without one")
+MANAGED_IN_ITS_GRAPH = ("the launch calibrates in the graph it asks for, and no launch of the one application has "
+                        "played that page under a manifest behind such a calibration")
 SNAPSHOT_CHANGED = ("Stitched snapshot changed while the scoreboard selector was open; reopen it on the current "
                     "canvas")
 RESTARTED = "HSTREAM_CALIBRATION stage=playback-restart status=complete message=Playback restarted\n"
@@ -311,6 +317,17 @@ class Run:
         return (not self.config.exists() or self.forced or (self.turns() and not self.panorama) or
                 (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection")) or
                 (os.environ.get("HSTREAM_CALIBRATION_PENDING") == "1" and self.fault != "completion_ignored"))
+
+    def in_passes(self):
+        """Whether what the launch calibrates first is made in passes of their own, as `calibrate` decides it:
+        an alignment or a mask of a selected time. A mask of the first frame, and a completion asked of a game
+        that needs nothing, are made in the graph the line asks for."""
+        time_asked = self.options.get("stitching.rink_mask_frame_time")
+        first_frame = time_asked == "auto"
+        mask_time = "auto" if first_frame else whole_time(time_asked) if time_asked else None
+        makes = (not self.config.exists() or self.forced or (self.turns() and not self.panorama) or
+                 (mask_time is not None and mask_time != dig(self.saved, "rink.mask_frame.selection")))
+        return makes and not first_frame
 
     def turn(self):
         """A turn of the saved output: another stitched output's name, and the corners of the one it replaces
@@ -798,16 +815,19 @@ class Run:
                 self.refuse(UNSELECTED)
             if not (no_prompts or detached) and self.bind_refused():
                 self.refuse(BIND_HOST)
-            # The page behind a calibration in a managed run: refused by name before the claim.
+            # The page behind a calibration in a managed run: refused by name before the claim, but under a
+            # preview behind a calibration made in passes, where it is played.
             if (not (no_prompts or detached) and self.environment.get("HSTREAM_JOB_MANIFEST") and
-                    self.calibrates_first() and self.fault != "managed_page_played"):
+                    self.calibrates_first() and not ("RENDER" in self.sinks and self.in_passes()) and
+                    self.fault != "managed_page_played"):
                 if self.fault == "managed_refused_otherwise":
                     # A faulty application refuses the launch, in another sentence.
                     self.refuse("a managed run of a game that would be calibrated first")
                 if self.fault == "managed_refusal_writes":
                     # A faulty application writes the game before it refuses the launch.
                     harness.write_scoreboard_corners(self.config, ZEROS)
-                self.refuse(MANAGED_PAGE % self.name)
+                self.refuse(MANAGED_PAGE % (
+                    self.name, MANAGED_IN_ITS_GRAPH if "RENDER" in self.sinks else MANAGED_WITHOUT_PREVIEW))
         # A faulty application refuses the layout's variable on a launch that turns the saved output.
         if self.application and self.turns() and self.frames is not None and self.fault == "turn_refused":
             self.refuse("the picture a paused run keeps for the scoreboard's layout "

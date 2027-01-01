@@ -10,8 +10,11 @@
 // The low-memory profile keeps the detector in force: on AMD a detector's precision is its inference
 // file's own. The detection benchmark's two questions are answered (unit 31c, DetectionBenchmark.h of
 // this directory). No frame is sampled yet. The release of what was prepared also lets go of a reader that
-// a source left and no source took (unit 29d, LentReader.h).
-// docs/gpu-backend-one-application-plan.md, units 22 to 25, 25b, 29d and 31c.
+// a source left and no source took (unit 29d, LentReader.h). For a launch that has a detector to make, the
+// recording's reader is begun on a thread of the process's own just ahead of the compile, and its cameras
+// are opened and placed beside it: the launch's first source takes that reader (unit 24c, ReaderAhead.h).
+// A preparation that fails behind that ends what it began.
+// docs/gpu-backend-one-application-plan.md, units 22 to 25, 24c, 25b, 29d and 31c.
 #include "src/apps/hstream-cli/ModelPreparation.h"
 
 #include <utility>
@@ -22,6 +25,7 @@
 #include "src/apps/hstream-cli/amd_sides/LentReader.h"
 #include "src/apps/hstream-cli/amd_sides/ModelSteps.h"
 #include "src/apps/hstream-cli/amd_sides/PanoramaCopy.h"
+#include "src/apps/hstream-cli/amd_sides/ReaderAhead.h"
 #include "src/apps/hstream-cli/amd_sides/RecordingLaunch.h"
 #include "src/apps/hstream-cli/amd_sides/Refusal.h"
 #include "src/apps/hstream-cli/amd_sides/ReplayTracker.h"
@@ -190,11 +194,15 @@ absl::Status hm::application::amd::models::LoadGraphPlugins() {
   return absl::OkStatus();
 }
 
-namespace hm::application {
-absl::Status PrepareModels(
+hm::application::amd::models::Makers hm::application::amd::models::LaunchMakers() {
+  return {amd::PanoramaDetectorMaker, amd::ahead::OpenCameras};
+}
+
+absl::Status hm::application::amd::models::Prepare(
     YAML::Node pipeline,
     const std::filesystem::path& config_directory,
-    const ModelPreparation& preparation) {
+    const hm::application::ModelPreparation& preparation,
+    const Makers& makers) {
   preparation.announce("Preparing MIGraphX models and compiled programs");
   // What AMD's preparation is configured by, the model cache's policy among it, is `runtime.amd` of the
   // launch's resolved document, which `pipeline` is a part of. It has to resolve before anything is
@@ -236,6 +244,8 @@ absl::Status PrepareModels(
   const auto detector = amd::models::DetectorOf(pipeline, config_directory);
   if (!detector.ok())
     return detector.status();
+  // Whether this preparation began the recording's reader ahead (step 6b).
+  bool begun = false;
   if (*detector) {
     // The detector's interval is its section's (DetectorInterval.h, unit 31b).
     if (const absl::Status sections = amd::models::IntervalIsTheSections(**detector); !sections.ok())
@@ -244,12 +254,33 @@ absl::Status PrepareModels(
       return cache;
     // The launch's maker: the compile, through the launch's model cache and under the launch's stop.
     const amd::DetectorMaker make =
-        amd::PanoramaDetectorMaker(settings->maximum_inference_io_bytes, settings->model_cache, preparation.cancelled);
-    if (const absl::Status kept = amd::models::CompileDetector(**detector, make); !kept.ok())
+        makers.detector(settings->maximum_inference_io_bytes, settings->model_cache, preparation.cancelled);
+    // The recording's reader is begun here, on a thread of the process's own: its cameras are opened and
+    // put where the launch's first source will begin, beside the compile, which is what takes the time
+    // (ReaderAhead.h, unit 24c). Every step that refuses by the document has passed. The beginning
+    // requires the launch's VA plugin on this thread, as the maker does before it asks the model cache,
+    // so the cache is asked with what it was asked with before; and it says nothing.
+    begun = amd::ahead::Begin(resolved, pipeline, makers.reader);
+    if (const absl::Status kept = amd::models::CompileDetector(**detector, make); !kept.ok()) {
+      // What was begun beside a compile that failed or was stopped ends with it.
+      if (begun)
+        amd::EndLentReader();
       return kept;
+    }
     amd::WritePreparedDetector(**detector, pipeline[kDetector]);
   }
-  return amd::models::LoadGraphPlugins();
+  const absl::Status plugins = amd::models::LoadGraphPlugins();
+  if (!plugins.ok() && begun)
+    amd::EndLentReader();
+  return plugins;
+}
+
+namespace hm::application {
+absl::Status PrepareModels(
+    YAML::Node pipeline,
+    const std::filesystem::path& config_directory,
+    const ModelPreparation& preparation) {
+  return amd::models::Prepare(pipeline, config_directory, preparation, amd::models::LaunchMakers());
 }
 
 void ReleasePreparedModels() {
