@@ -198,15 +198,16 @@
 //    What the start-up sees of the calibration, by the game's files and its saved state (SeeCalibration),
 //    decides the rest: a solve is asked for Hugin's tools and for one number of frame pairs that both
 //    programs read alike, a calibration for the two variables a desktop sets. And what of a calibration is
-//    not played yet is refused by name: a view edit under outputs, on a launch that turns the saved output,
-//    or before a scoreboard that would find no corners behind it, and one that is not the launch's to play
-//    (ViewEditLaunch.h); saved maps that do not fit a launch whose solve is not its layers'; a game that saves
-//    a frame plan, where the line names another reference or another count, or where the launch solves and
-//    the plan's frames are not retained; a calibration under a prompt's variable that has no owner
-//    (PromptLaunch.h), a saved ice mask that is not marked reviewed among them: under the review's variable
-//    the configurator makes such a mask again and the AMD launcher opens its review, so the start-up sees the
-//    launch calibrate, on either line with a mask; and a calibration that is asked a prompt in the line's own
-//    graph under an archive or a preview, or in a managed run (30g).
+//    not played yet is refused by name: a view edit on a launch that turns the saved output, before a
+//    scoreboard that would find no corners behind it or at corners the launch's overlay names, and one that
+//    is not the launch's to play (ViewEditLaunch.h); saved maps that do not fit a launch whose solve is not
+//    its layers'; a game that saves a frame plan, where the line names another reference or another count, or
+//    where the launch solves and the plan's frames are not retained; a calibration under a prompt's variable
+//    that has no owner (PromptLaunch.h), a saved ice mask that is not marked reviewed among them: under the
+//    review's variable the configurator makes such a mask again and the AMD launcher opens its review, so the
+//    start-up sees the launch calibrate, on either line with a mask. A view edit and a calibration that is
+//    asked a prompt are played under outputs and in a managed run too (unit 30g's second part): nothing is
+//    asked of them here for the line's archives, its preview or its manifest.
 //    No solve is opened that a changed choice asks for on a line that does not make the calibration again by
 //    its own word: a matcher, a filter or a selection's method of the control points that is not the saved
 //    calibration's own, read as the configurator resolves them, and a count that is not the one the
@@ -1188,10 +1189,10 @@ std::optional<std::string> Playback(
   }
   // What the start-up sees of the calibration the launch makes (unit 30a): the application calibrates a
   // game that is new, pending, short of a file or of its mask, and one the line asks it to, into the sink
-  // that discards, into archives, under a preview and under the stitched monitor (unit 30b). What of a
-  // calibration is not played yet is refused by name (CalibrationOfALaterPart): a view edit or a prompt
-  // under outputs or in a managed run, saved maps that do not fit a launch whose solve is not its layers',
-  // a saved frame plan on a line of another count or reference or without its retained pictures. A
+  // that discards, into archives, under a preview and under the stitched monitor (unit 30b), a view edit
+  // and a calibration under its prompts among them (unit 30g). What of a calibration is not played yet is
+  // refused by name (CalibrationOfALaterPart): saved maps that do not fit a launch whose solve is not its
+  // layers', a saved frame plan on a line of another count or reference or without its retained pictures. A
   // scoreboard that a calibration or a turn would leave without its corners is asked below, as a launch
   // without them (ScoreboardLaunch.h, unit 30d). And of the turn (unit 30c): whether the launch's rotation
   // is another than the one the game's saved output is of.
