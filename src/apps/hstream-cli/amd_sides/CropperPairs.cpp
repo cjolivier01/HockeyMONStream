@@ -2,6 +2,8 @@
 // docs/gpu-backend-one-application-plan.md, unit 31i.
 #include "src/apps/hstream-cli/amd_sides/CropperPairs.h"
 
+#include <gst-nvevent.h>
+
 #include <mutex>
 
 namespace hm::application::amd {
@@ -13,6 +15,11 @@ struct CropperPairs::State {
   uint64_t taken = 0;
   uint64_t handed_on = 0;
   bool ended = false;
+  // The cameras whose ends the demux behind the cropper needs; whether one of those ends has left the cropper
+  // with the stream; and whether this file sent them for the cropper's own end.
+  guint cameras = 0;
+  bool camera_end_seen = false;
+  bool cameras_ends_sent = false;
 
   void Took(uint64_t pairs) {
     std::lock_guard lock(mutex);
@@ -31,11 +38,29 @@ struct CropperPairs::State {
     ended = true;
   }
 
-  // A flush's end reached the cropper: what was inside is the place a seek left, and the count begins anew.
+  // A flush's end reached the cropper: what was inside is the place a seek left, and the count begins anew,
+  // and with it what is known of the cameras' ends.
   void Flushed() {
     std::lock_guard lock(mutex);
     taken = handed_on = 0;
     ended = false;
+    camera_end_seen = cameras_ends_sent = false;
+  }
+
+  // A camera's end left the cropper with the stream: the stream ends in order, and nothing is owed.
+  void CameraEndSeen() {
+    std::lock_guard lock(mutex);
+    camera_end_seen = true;
+  }
+
+  // A plain end is leaving the cropper. How many cameras' ends are owed ahead of it: every camera's where no
+  // camera's end has left on this stream and none was sent for it, which is marked here; none otherwise.
+  guint CamerasEndsOwed() {
+    std::lock_guard lock(mutex);
+    if (camera_end_seen || cameras_ends_sent || cameras == 0)
+      return 0;
+    cameras_ends_sent = true;
+    return cameras;
   }
 };
 
@@ -56,7 +81,7 @@ const GstEvent* EventOf(GstPadProbeInfo* info) {
 }
 } // namespace
 
-std::unique_ptr<CropperPairs> CropperPairs::Watch(GstElement* cropper) {
+std::unique_ptr<CropperPairs> CropperPairs::Watch(GstElement* cropper, guint cameras) {
   if (!cropper)
     return nullptr;
   GstPad* sink = gst_element_get_static_pad(cropper, "sink");
@@ -70,6 +95,7 @@ std::unique_ptr<CropperPairs> CropperPairs::Watch(GstElement* cropper) {
   }
   std::unique_ptr<CropperPairs> watch(new CropperPairs());
   watch->state_ = std::make_shared<CropperPairs::State>();
+  watch->state_->cameras = cameras;
   watch->sink_ = sink;
   watch->source_ = source;
   const auto shared = [&] { return new std::shared_ptr<CropperPairs::State>(watch->state_); };
@@ -91,16 +117,31 @@ std::unique_ptr<CropperPairs> CropperPairs::Watch(GstElement* cropper) {
       },
       shared(),
       forget);
-  // What it hands on: each picture, and the stream's end, behind which nothing comes.
+  // What it hands on: each picture; a camera's end, which a stream that ends in order brings; and the
+  // stream's end, behind which nothing comes. Where that end is the cropper's own, each camera's end is
+  // sent to the pad's peer ahead of it, on this thread and with no lock held: the probe runs before the end
+  // is handed to the peer.
   watch->source_probe_ = gst_pad_add_probe(
       source,
       data_and_events,
-      +[](GstPad*, GstPadProbeInfo* info, gpointer data) -> GstPadProbeReturn {
+      +[](GstPad* pad, GstPadProbeInfo* info, gpointer data) -> GstPadProbeReturn {
         auto& state = **static_cast<std::shared_ptr<CropperPairs::State>*>(data);
         if (const uint64_t pairs = Buffers(info))
           state.HandedOn(pairs);
-        if (const GstEvent* event = EventOf(info); event && GST_EVENT_TYPE(event) == GST_EVENT_EOS)
-          state.Ended();
+        if (const GstEvent* event = EventOf(info)) {
+          if (static_cast<guint>(GST_EVENT_TYPE(event)) == static_cast<guint>(GST_NVEVENT_STREAM_EOS)) {
+            state.CameraEndSeen();
+          } else if (GST_EVENT_TYPE(event) == GST_EVENT_EOS) {
+            if (const guint cameras = state.CamerasEndsOwed()) {
+              if (GstPad* peer = gst_pad_get_peer(pad)) {
+                for (guint camera = 0; camera < cameras; ++camera)
+                  gst_pad_send_event(peer, gst_nvevent_new_stream_eos(camera));
+                gst_object_unref(peer);
+              }
+            }
+            state.Ended();
+          }
+        }
         return GST_PAD_PROBE_OK;
       },
       shared(),
@@ -134,6 +175,11 @@ bool CropperPairs::Ended() const {
 uint64_t CropperPairs::NotHandedOn() const {
   std::lock_guard lock(state_->mutex);
   return state_->ended && state_->taken > state_->handed_on ? state_->taken - state_->handed_on : 0;
+}
+
+bool CropperPairs::SentCamerasEnds() const {
+  std::lock_guard lock(state_->mutex);
+  return state_->cameras_ends_sent;
 }
 
 } // namespace hm::application::amd

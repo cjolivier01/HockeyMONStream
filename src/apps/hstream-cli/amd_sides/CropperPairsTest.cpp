@@ -1,13 +1,16 @@
-// The count of the pairs a cropper took and does not hand on, from its own end on (CropperPairs.h), at the
-// two pads of a stand-in for the cropper: an element that keeps what it is given and hands on, ends its own
-// stream or consumes as each case tells it. No cropper, no picture and no device.
+// The count of the pairs a cropper took and does not hand on, from its own end on, and the cameras' ends
+// sent ahead of that end (CropperPairs.h), at the two pads of a stand-in for the cropper: an element that
+// keeps what it is given and hands on, ends its own stream with a plain end or consumes as each case tells
+// it. What leaves it is collected in its order. No cropper, no picture and no device.
 // docs/gpu-backend-one-application-plan.md, unit 31i.
+#include <gst-nvevent.h>
 #include <gst/gst.h>
 
 #include <atomic>
 #include <cstdlib>
 #include <deque>
 #include <iostream>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <utility>
@@ -99,6 +102,22 @@ struct Graph {
   GstPad* collector;
   std::atomic<int> collected{0};
   std::atomic<int> ends{0};
+  // What reached the collector, in its order: "picture", a camera's end as "end-N", the plain end as "end".
+  std::mutex order_lock;
+  std::string order;
+
+  void Arrived(const std::string& what) {
+    std::lock_guard lock(order_lock);
+    order += (order.empty() ? "" : " ") + what;
+  }
+  std::string Order() {
+    std::lock_guard lock(order_lock);
+    return order;
+  }
+  void Forget() {
+    std::lock_guard lock(order_lock);
+    order.clear();
+  }
 
   Graph() {
     cropper = reinterpret_cast<StandIn*>(g_object_ref_sink(g_object_new(stand_in_get_type(), nullptr)));
@@ -107,7 +126,9 @@ struct Graph {
     gst_pad_set_element_private(collector, this);
     gst_pad_set_chain_function(
         collector, +[](GstPad* pad, GstObject*, GstBuffer* buffer) {
-          static_cast<Graph*>(gst_pad_get_element_private(pad))->collected++;
+          auto* graph = static_cast<Graph*>(gst_pad_get_element_private(pad));
+          graph->collected++;
+          graph->Arrived("picture");
           gst_buffer_unref(buffer);
           return GST_FLOW_OK;
         });
@@ -120,8 +141,15 @@ struct Graph {
         });
     gst_pad_set_event_function(
         collector, +[](GstPad* pad, GstObject*, GstEvent* event) -> gboolean {
-          if (GST_EVENT_TYPE(event) == GST_EVENT_EOS)
-            static_cast<Graph*>(gst_pad_get_element_private(pad))->ends++;
+          auto* graph = static_cast<Graph*>(gst_pad_get_element_private(pad));
+          if (GST_EVENT_TYPE(event) == GST_EVENT_EOS) {
+            graph->ends++;
+            graph->Arrived("end");
+          } else if (static_cast<guint>(GST_EVENT_TYPE(event)) == static_cast<guint>(GST_NVEVENT_STREAM_EOS)) {
+            guint camera = 0;
+            gst_nvevent_parse_stream_eos(event, &camera);
+            graph->Arrived("end-" + std::to_string(camera));
+          }
           gst_event_unref(event);
           return TRUE;
         });
@@ -184,6 +212,13 @@ struct Graph {
     gst_pad_push_event(cropper->source, gst_event_new_eos());
   }
 
+  // The stream ends in order: the mux's end for each camera comes through the cropper, then the plain end.
+  void EndInOrder() {
+    gst_pad_push_event(feeder, gst_nvevent_new_stream_eos(0));
+    gst_pad_push_event(feeder, gst_nvevent_new_stream_eos(1));
+    gst_pad_push_event(feeder, gst_event_new_eos());
+  }
+
   // A seek's flush through it, and the stream that begins behind one.
   void Flush() {
     gst_pad_push_event(feeder, gst_event_new_flush_start());
@@ -210,14 +245,14 @@ void ExpectCounts(
 }
 
 void TestNothingToWatch() {
-  Expect(CropperPairs::Watch(nullptr) == nullptr, "no element, no watch");
+  Expect(CropperPairs::Watch(nullptr, 2) == nullptr, "no element, no watch");
   // An element with one pad alone, either one: it is not watched, and its pad is held no more than before.
   for (const auto& [factory, pad_name] : {std::pair{"fakesink", "sink"}, std::pair{"fakesrc", "src"}}) {
     GstElement* element = GST_ELEMENT(gst_object_ref_sink(gst_element_factory_make(factory, nullptr)));
     GstPad* pad = gst_element_get_static_pad(element, pad_name);
     const int held = GST_OBJECT_REFCOUNT_VALUE(pad);
     Expect(
-        CropperPairs::Watch(element) == nullptr,
+        CropperPairs::Watch(element, 2) == nullptr,
         std::string("an element without both pads is not watched: ") + factory);
     Expect(GST_OBJECT_REFCOUNT_VALUE(pad) == held, std::string("and its one pad is let go again: ") + factory);
     gst_object_unref(pad);
@@ -227,7 +262,7 @@ void TestNothingToWatch() {
 
 void TestEveryPairHandedOn() {
   Graph graph;
-  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper));
+  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper), 2);
   Expect(pairs != nullptr, "a cropper with both pads is watched");
   if (!pairs)
     return;
@@ -238,15 +273,19 @@ void TestEveryPairHandedOn() {
   }
   ExpectCounts(*pairs, 5, 5, false, 0, "a cropper that hands on every pair");
   Expect(graph.collected == 5, "and every pair went on");
-  // The stream's end through it, behind its last pair: nothing is left that will not come.
-  gst_pad_push_event(graph.feeder, gst_event_new_eos());
+  // The stream's end through it, behind its last pair, in order: each camera's end, then the plain end.
+  // Nothing is left that will not come, and the watch sends nothing: each end arrives once.
+  graph.Forget();
+  graph.EndInOrder();
   ExpectCounts(*pairs, 5, 5, true, 0, "the stream's end behind every pair");
   Expect(graph.ends == 1, "and the end went on");
+  Expect(graph.Order() == "end-0 end-1 end", "an end in order arrives as it was sent: " + graph.Order());
+  Expect(!pairs->SentCamerasEnds(), "and the watch sent no camera's end for it");
 }
 
 void TestNothingBeforeTheEnd() {
   Graph graph;
-  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper));
+  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper), 2);
   // Three pairs inside a cropper that works on them: each will come out, and none counts.
   for (int index = 0; index < 3; ++index)
     graph.Give();
@@ -260,7 +299,7 @@ void TestNothingBeforeTheEnd() {
 
 void TestItsOwnEnd() {
   Graph graph;
-  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper));
+  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper), 2);
   // The run plays: four pairs, three handed on and one the cropper works on when its camera is cancelled.
   for (int index = 0; index < 4; ++index)
     graph.Give();
@@ -272,6 +311,12 @@ void TestItsOwnEnd() {
   graph.EndItself();
   ExpectCounts(*pairs, 4, 3, true, 1, "the cropper's own end says that the pair inside does not come");
   Expect(graph.ends == 1 && graph.collected == 3, "the end went on behind the three pictures");
+  // The cropper's own end is a plain one, which the demux behind it drops: each camera's end is sent ahead of
+  // it, once, behind the last picture.
+  Expect(
+      graph.Order() == "picture picture picture end-0 end-1 end",
+      "the last picture, each camera's end once, the plain end: " + graph.Order());
+  Expect(pairs->SentCamerasEnds(), "the watch sent the cameras' ends for the cropper's own end");
   // The pairs that were under way reach it behind its end, and it consumes each: every one counts as it is
   // taken, which is what closes the source's count.
   for (int index = 0; index < 2; ++index) {
@@ -280,14 +325,18 @@ void TestItsOwnEnd() {
     graph.Consume();
   }
   ExpectCounts(*pairs, 6, 3, true, 3, "three pairs in all that the source took and no sink sees");
-  // The source's own end, queued behind those pairs, reaches the cropper and changes nothing.
-  gst_pad_push_event(graph.feeder, gst_event_new_eos());
+  // The source's own end, queued behind those pairs, reaches the cropper and changes nothing: its pad has
+  // ended, and nothing is sent a second time.
+  graph.EndInOrder();
   ExpectCounts(*pairs, 6, 3, true, 3, "the stream's end behind them");
+  Expect(
+      graph.Order() == "picture picture picture end-0 end-1 end",
+      "the source's real end behind the cropper's own adds nothing: " + graph.Order());
 }
 
 void TestTheEndBeforeAFirstPair() {
   Graph graph;
-  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper));
+  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper), 2);
   // A stop before the first pair: the source hands its first pair on all the same, the cancelled cropper
   // takes it for its end, and that one pair is what the source waits for.
   graph.Give();
@@ -296,11 +345,14 @@ void TestTheEndBeforeAFirstPair() {
   graph.EndItself();
   ExpectCounts(*pairs, 1, 0, true, 1, "a first pair that met a cancelled camera does not come");
   Expect(graph.collected == 0 && graph.ends == 1, "no picture went on, and the end did");
+  Expect(
+      graph.Order() == "end-0 end-1 end",
+      "each camera's end ahead of the plain end, with no picture: " + graph.Order());
 }
 
 void TestAFlush() {
   Graph graph;
-  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper));
+  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper), 2);
   for (int index = 0; index < 3; ++index)
     graph.Give();
   graph.HandOn();
@@ -324,16 +376,34 @@ void TestAFlush() {
   graph.Consume();
   graph.EndItself();
   ExpectCounts(*pairs, 3, 2, true, 1, "an end with a pair inside, behind a flush");
+  Expect(pairs->SentCamerasEnds(), "the cameras' ends were sent for that end");
   graph.Flush();
   ExpectCounts(*pairs, 0, 0, false, 0, "a flush behind the cropper's own end begins the count anew too");
+  Expect(!pairs->SentCamerasEnds(), "and what is known of the cameras' ends");
+  graph.Forget();
   graph.Give();
   graph.HandOn();
   ExpectCounts(*pairs, 1, 1, false, 0, "and the cropper hands on again behind it");
+  // Behind the flush the cropper ends its own stream once more: the cameras' ends are sent again, once.
+  graph.Give();
+  graph.Consume();
+  graph.EndItself();
+  Expect(
+      graph.Order() == "picture end-0 end-1 end",
+      "behind a flush the cropper's own end has its cameras' ends again: " + graph.Order());
+  // And a flush between two streams that end in order: nothing is sent for either.
+  graph.Flush();
+  graph.Forget();
+  graph.Give();
+  graph.HandOn();
+  graph.EndInOrder();
+  Expect(graph.Order() == "picture end-0 end-1 end", "an end in order behind a flush: " + graph.Order());
+  Expect(!pairs->SentCamerasEnds(), "for which the watch sent nothing");
 }
 
 void TestLists() {
   Graph graph;
-  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper));
+  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper), 2);
   GstBufferList* given = gst_buffer_list_new();
   for (int index = 0; index < 3; ++index)
     gst_buffer_list_add(given, gst_buffer_new());
@@ -355,7 +425,7 @@ void TestLists() {
 
 void TestAWatchThatEnds() {
   Graph graph;
-  auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper));
+  auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper), 2);
   graph.Give();
   graph.HandOn();
   ExpectCounts(*pairs, 1, 1, false, 0, "one pair while the watch stands");
@@ -367,7 +437,7 @@ void TestAWatchThatEnds() {
   Expect(graph.collected == 2, "the pairs go on behind a watch that ended");
   // A second watch of the same element begins at nought.
   graph.Flush();
-  const auto again = CropperPairs::Watch(GST_ELEMENT(graph.cropper));
+  const auto again = CropperPairs::Watch(GST_ELEMENT(graph.cropper), 2);
   Expect(again != nullptr, "the element is watched again");
   if (again)
     ExpectCounts(*again, 0, 0, false, 0, "a second watch begins at nought");
@@ -375,7 +445,7 @@ void TestAWatchThatEnds() {
 
 void TestAnElementThatGoesFirst() {
   auto* graph = new Graph();
-  auto pairs = CropperPairs::Watch(GST_ELEMENT(graph->cropper));
+  auto pairs = CropperPairs::Watch(GST_ELEMENT(graph->cropper), 2);
   graph->Give();
   graph->Consume();
   graph->EndItself();
@@ -388,7 +458,7 @@ void TestAnElementThatGoesFirst() {
 
 void TestTwoThreads() {
   Graph graph;
-  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper));
+  const auto pairs = CropperPairs::Watch(GST_ELEMENT(graph.cropper), 2);
   constexpr int kPairs = 2000;
   std::atomic<int> given{0};
   std::thread feeder([&] {

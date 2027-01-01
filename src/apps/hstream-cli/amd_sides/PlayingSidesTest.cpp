@@ -30,6 +30,7 @@
 #include <utility>
 #include <vector>
 
+#include <gst-nvevent.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/gst.h>
 #include <gst/video/video.h>
@@ -10399,6 +10400,10 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
     GstElement* cropper = nullptr;
     GstPad* in = nullptr;
     GstPad* out = nullptr;
+    // What takes what the stand-in hands on, and what reached it, in its order: "picture", a camera's end as
+    // "end-N", the plain end as "end".
+    GstPad* collector = nullptr;
+    std::shared_ptr<std::string> left = std::make_shared<std::string>();
     int probes() const {
       return GST_PAD(in)->num_probes + GST_PAD(out)->num_probes;
     }
@@ -10421,6 +10426,30 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
     gst_pad_set_active(watched.out, TRUE);
     gst_element_add_pad(watched.cropper, watched.in);
     gst_element_add_pad(watched.cropper, watched.out);
+    watched.collector = GST_PAD(gst_object_ref_sink(gst_pad_new("collector", GST_PAD_SINK)));
+    gst_pad_set_element_private(watched.collector, watched.left.get());
+    gst_pad_set_chain_function(
+        watched.collector, +[](GstPad* pad, GstObject*, GstBuffer* buffer) {
+          auto* left = static_cast<std::string*>(gst_pad_get_element_private(pad));
+          *left += (left->empty() ? "" : " ") + std::string("picture");
+          gst_buffer_unref(buffer);
+          return GST_FLOW_OK;
+        });
+    gst_pad_set_event_function(
+        watched.collector, +[](GstPad* pad, GstObject*, GstEvent* event) -> gboolean {
+          auto* left = static_cast<std::string*>(gst_pad_get_element_private(pad));
+          if (GST_EVENT_TYPE(event) == GST_EVENT_EOS) {
+            *left += (left->empty() ? "" : " ") + std::string("end");
+          } else if (static_cast<guint>(GST_EVENT_TYPE(event)) == static_cast<guint>(GST_NVEVENT_STREAM_EOS)) {
+            guint camera = 0;
+            gst_nvevent_parse_stream_eos(event, &camera);
+            *left += (left->empty() ? "" : " ") + ("end-" + std::to_string(camera));
+          }
+          gst_event_unref(event);
+          return TRUE;
+        });
+    gst_pad_set_active(watched.collector, TRUE);
+    gst_pad_link(watched.out, watched.collector);
     watched.context->pipeline.common_elements.hmplaycropper_bin.playcropper = watched.cropper;
     SilentButForTheMux(why, [&] {
       Expect(
@@ -10439,9 +10468,11 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
     application.stage_contexts[0].clear();
   };
   const auto gone = [](Watched& watched) {
+    gst_pad_set_active(watched.collector, FALSE);
     gst_object_unref(watched.cropper);
+    gst_object_unref(watched.collector);
     watched.cropper = nullptr;
-    watched.in = watched.out = nullptr;
+    watched.in = watched.out = watched.collector = nullptr;
   };
   // The source's first event down its pad, as its own thread sends one: what is watched is watched from it.
   const auto first_event = [](GstElement* source) {
@@ -10501,6 +10532,7 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
     Expect(
         pairs_out(watched) == before,
         why + ": pairs its cropper consumed are not counted: " + std::to_string(pairs_out(watched) - before));
+    Expect(*watched.left == "end", why + ": and its cropper's own end goes on alone, nothing sent: " + *watched.left);
     released(watched, why);
     gone(watched);
   }
@@ -10523,7 +10555,9 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
     take(watched);
     end_itself(watched);
     Expect(pairs_out(watched) == before, why + ": before the source's first event the cropper is not watched");
+    Expect(*watched.left == "end", why + ": and nothing is sent for its end: " + *watched.left);
     flush(watched);
+    watched.left->clear();
     Expect(source && first_event(source), why + ": the source's first event");
     Expect(
         watched.probes() == 2, why + ": one probe at each of the cropper's pads: " + std::to_string(watched.probes()));
@@ -10545,6 +10579,11 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
         pairs_out(watched) == before + 2,
         why +
             ": behind its own end the two pairs it holds count as out: " + std::to_string(pairs_out(watched) - before));
+    // That end is a plain one, which the batch demux behind a cropper drops: each camera's end is sent to the
+    // cropper's peer ahead of it, behind the last picture, once a camera of the bin's.
+    Expect(
+        *watched.left == "picture picture picture end-0 end-1 end",
+        why + ": the three pictures, each camera's end, the plain end: " + *watched.left);
     take(watched);
     Expect(
         pairs_out(watched) == before + 3,
@@ -10578,8 +10617,12 @@ void TheCountAtACamerasCropper(const fs::path& games, const Chapters& chapters) 
       // A STOP BEFORE A FIRST PAIR of the seek's source: a finished source hands its first pair on, the
       // cancelled cropper takes it for its end, and that one pair counts as out: the source's count closes
       // and its end is queued, where an interrupted source would have none.
+      watched.left->clear();
       take(watched);
       end_itself(watched);
+      Expect(
+          *watched.left == "end-0 end-1 end",
+          why + ": behind the flush the cropper's own end has its cameras' ends again: " + *watched.left);
       Expect(
           pairs_out(watched) == behind + 1,
           why + ": a first pair that met a cancelled camera counts as out: " +

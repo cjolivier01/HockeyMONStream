@@ -39,16 +39,18 @@
 // A scan's stitcher hands on every batch and its graph takes no turn: its stitcher has neither the count
 // nor the watch.
 //
-// A launch whose scoreboard is the board's own camera (unit 31i) has one count more, at its cropper's two
+// A launch whose scoreboard is the board's own camera (unit 31i) has one watch more, at its cropper's two
 // pads (CropperPairs.h). The application's stop cancels the cropper's pending work first, which cancels the
-// camera; a cropper whose camera is cancelled takes that for its stream's end, sends the end on itself and
-// consumes every pair that reaches it from then on. Program's sinks have their end by that. The pairs the
-// cropper consumed reach no sink, and a source that waited for them at the sinks would queue no end: the
-// sinks that do not stand behind the cropper would have none in the application's five seconds. So in such
-// a launch the pairs that have come out are also the pairs the cropper took and does not hand on, from its
-// own end on: the source is finished as in any launch and ends in order behind the pairs it took. The count
-// is the cropper's and not a source's, as the stitcher's is, and a seek's flush begins it anew. No other
-// launch has it or its probes.
+// camera; a cropper whose camera is cancelled takes that for its stream's end, sends a plain end on itself
+// and consumes every pair that reaches it from then on. Two things follow, and the watch answers each. The
+// pairs the cropper consumed reach no sink, and a source that waited for them at the sinks would queue no
+// end: so in such a launch the pairs that have come out are also the pairs the cropper took and does not
+// hand on, from its own end on, and the source is finished as in any launch and ends in order behind the
+// pairs it took. And the batch demux behind the cropper ends a pad only at a camera's own end, which the
+// cropper's plain end is not and which it then lets through no more: so the watch sends each camera's end
+// to the cropper's peer ahead of that plain end, and Program's sinks have theirs. The watch is the
+// cropper's and not a source's, as the stitcher's is, and a seek's flush begins it anew. No other launch
+// has it or its probes.
 //
 // What the application says that means "nothing can come out now, and that is no stall" (its pipeline is
 // paused, a stage is in a calibration phase or waits for its operator's selection, the process is about to
@@ -347,9 +349,10 @@ GstPadProbeReturn WatchTheCropper(GstPad*, GstPadProbeInfo*, gpointer data) {
     if (found != kept.end() && !found->second.cropper)
       where = found->second.cropper_bin;
   }
-  // Made with no lock held: it adds its probes. A graph without a cropper's element has none to watch.
+  // Made with no lock held: it adds its probes. A graph without a cropper's element has none to watch. The
+  // cameras whose ends the watch sends for the cropper's own end are the bin's sources.
   GstElement* element = where ? where->playcropper : nullptr;
-  std::shared_ptr<CropperPairs> count = element ? CropperPairs::Watch(element) : nullptr;
+  std::shared_ptr<CropperPairs> count = element ? CropperPairs::Watch(element, bin->num_bins) : nullptr;
   if (count) {
     std::lock_guard lock(kept_mutex);
     const auto found = kept.find(bin);
