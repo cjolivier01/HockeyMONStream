@@ -1175,6 +1175,163 @@ void run(bool replace, bool detach) {
   gst_object_unref(audio_ghost);
   gst_object_unref(pipeline);
 }
+
+// A stand-in for a part of a peer's transport. As it leaves PAUSED, which it does while its peer is taken down, it
+// posts the error a transport's source has posted there, and it remembers the bus its peer had at that moment.
+struct LeavingPart {
+  GstElement parent;
+};
+struct LeavingPartClass {
+  GstElementClass parent;
+};
+G_DEFINE_TYPE(LeavingPart, leaving_part, GST_TYPE_ELEMENT)
+GWeakRef bus_while_leaving;
+std::atomic<int> parts_left{0};
+GstStateChangeReturn leaving_part_change_state(GstElement* part, GstStateChange transition) {
+  if (transition == GST_STATE_CHANGE_PAUSED_TO_READY) {
+    if (GstObject* peer = gst_object_get_parent(GST_OBJECT(part))) {
+      GstBus* bus = gst_element_get_bus(GST_ELEMENT(peer));
+      g_weak_ref_set(&bus_while_leaving, bus);
+      if (bus)
+        gst_object_unref(bus);
+      gst_object_unref(peer);
+    }
+    GST_ELEMENT_ERROR(
+        part, STREAM, FAILED, ("Internal data stream error."), ("streaming stopped, reason not-negotiated (-4)"));
+    ++parts_left;
+  }
+  return GST_ELEMENT_CLASS(leaving_part_parent_class)->change_state(part, transition);
+}
+void leaving_part_class_init(LeavingPartClass* type) {
+  GST_ELEMENT_CLASS(type)->change_state = leaving_part_change_state;
+  gst_element_class_set_static_metadata(
+      GST_ELEMENT_CLASS(type), "Leaving part", "Generic", "Posts an error as it leaves PAUSED", "HStream");
+}
+void leaving_part_init(LeavingPart*) {}
+
+// The text of the first ERROR waiting on a pipeline's bus, or of the first to come within the wait. Empty: none.
+std::string error_on_bus(GstElement* pipeline, GstClockTime wait) {
+  GstBus* bus = gst_element_get_bus(pipeline);
+  GstMessage* message = gst_bus_timed_pop_filtered(bus, wait, GST_MESSAGE_ERROR);
+  gst_object_unref(bus);
+  if (!message)
+    return {};
+  GError* error = nullptr;
+  gst_message_parse_error(message, &error, nullptr);
+  std::string text = error && error->message ? error->message : "an error without a message";
+  g_clear_error(&error);
+  gst_message_unref(message);
+  return text;
+}
+void must(bool held, const std::string& otherwise) {
+  if (!held) {
+    std::fprintf(stderr, "WebRTC endpoint check failed: %s\n", otherwise.c_str());
+    std::abort();
+  }
+}
+struct Bench {
+  GstElement* pipeline = gst_pipeline_new(nullptr);
+  GstElement* endpoint = nullptr;
+  GstPad* input = nullptr;
+  explicit Bench(const char* name) {
+    GstElement* source = gst_element_factory_make("appsrc", nullptr);
+    endpoint = hstream::webrtc_endpoint_create(name, nullptr);
+    GstCaps* caps = gst_caps_from_string(
+        "application/x-rtp,media=video,encoding-name=H264,payload=96,clock-rate=90000,packetization-mode=(string)1");
+    input = hstream::webrtc_endpoint_add_track(endpoint, caps);
+    g_object_set(source, "caps", caps, "is-live", TRUE, "format", GST_FORMAT_TIME, nullptr);
+    gst_caps_unref(caps);
+    expect(source && input);
+    gst_bin_add_many(GST_BIN(pipeline), source, endpoint, nullptr);
+    expect(gst_element_link_pads(source, "src", endpoint, "sink_0"));
+    expect(gst_element_set_state(pipeline, GST_STATE_PLAYING) != GST_STATE_CHANGE_FAILURE);
+  }
+  // A peer with a part in it that posts an error as the peer is taken down.
+  std::pair<GstElement*, GstElement*> peer_with_part() {
+    GstElement* peer = hstream::webrtc_endpoint_reset_peer(endpoint);
+    expect(peer);
+    GstElement* part = GST_ELEMENT(g_object_new(leaving_part_get_type(), nullptr));
+    expect(gst_bin_add(GST_BIN(peer), part) && gst_element_sync_state_with_parent(part));
+    return {peer, part};
+  }
+  ~Bench() {
+    gst_element_set_state(pipeline, GST_STATE_NULL);
+    gst_object_unref(input);
+    gst_object_unref(pipeline);
+  }
+};
+std::mutex retired_lines_lock;
+std::vector<std::string> retired_lines;
+
+// What a peer says once the endpoint has begun to retire it is no message of the pipeline's: a browser's last
+// packets can meet a transport that is being taken down, and on the pipeline's bus the error that follows is the
+// run's failure. The peer's own words before that, and every other element's at any time, are heard as before.
+void retired_peer_is_not_heard() {
+  g_weak_ref_init(&bus_while_leaving, nullptr);
+  GPrintFunc before = g_set_printerr_handler(+[](const gchar* text) {
+    if (std::strstr(text, "was being retired")) {
+      std::lock_guard<std::mutex> lock(retired_lines_lock);
+      retired_lines.emplace_back(text);
+    }
+    std::fputs(text, stderr);
+  });
+  {
+    // A hundred peers one after another, as a long session has them: none is heard, each is named in one line,
+    // and the bus each was given went with it.
+    Bench bench("retiring-endpoint");
+    for (int retired = 0; retired < 100; ++retired) {
+      auto [peer, part] = bench.peer_with_part();
+      gchar* name = gst_element_get_name(peer);
+      hstream::webrtc_endpoint_detach_peer(bench.endpoint);
+      const std::string heard = error_on_bus(bench.pipeline, 0);
+      must(heard.empty(), "a peer that was being retired failed its pipeline: \"" + heard + "\" was on the bus");
+      must(parts_left == retired + 1, "the peer's part did not leave PAUSED while the peer was retired");
+      std::string line;
+      {
+        std::lock_guard<std::mutex> lock(retired_lines_lock);
+        must(retired_lines.size() == static_cast<size_t>(retired) + 1, "a retired peer's error was not said once");
+        line = retired_lines.back();
+      }
+      must(
+          line.find(std::string("the peer ") + name + " was being retired") != std::string::npos &&
+              line.find("Internal data stream error.") != std::string::npos &&
+              line.find("reason not-negotiated (-4)") != std::string::npos && line.find('\n') == line.size() - 1,
+          "the line of a retired peer's error does not name the peer, the error and its reason: " + line);
+      gpointer kept = g_weak_ref_get(&bus_while_leaving);
+      must(!kept, "the bus a retired peer was given outlived the peer's removal");
+      GstBus* left = gst_element_get_bus(peer);
+      must(!left, "a retired peer still has a bus");
+      must(GST_OBJECT_PARENT(peer) == nullptr, "a retired peer is still in its endpoint");
+      g_free(name);
+      gst_object_unref(peer);
+    }
+  }
+  {
+    Bench bench("heard-endpoint");
+    // A peer that is not being retired is the pipeline's to hear.
+    auto [peer, part] = bench.peer_with_part();
+    GST_ELEMENT_ERROR(part, STREAM, FAILED, ("A live peer's error"), (nullptr));
+    std::string heard = error_on_bus(bench.pipeline, GST_SECOND);
+    must(heard == "A live peer's error", "a live peer's error did not reach the pipeline's bus: \"" + heard + "\"");
+    hstream::webrtc_endpoint_detach_peer(bench.endpoint);
+    heard = error_on_bus(bench.pipeline, 0);
+    must(heard.empty(), "a peer that was being retired failed its pipeline: \"" + heard + "\" was on the bus");
+    // So is an element of the endpoint's own outside the peer, after a peer was retired: here the track's valve,
+    // in the words of the preview's selected stream.
+    GstPad* valve_input = gst_ghost_pad_get_target(GST_GHOST_PAD(bench.input));
+    GstElement* valve = gst_pad_get_parent_element(valve_input);
+    GST_ELEMENT_ERROR(valve, STREAM, FAILED, ("Could not map browser audio/video presentation"), (nullptr));
+    heard = error_on_bus(bench.pipeline, GST_SECOND);
+    must(
+        heard == "Could not map browser audio/video presentation",
+        "an error of the endpoint's own element did not reach the pipeline's bus: \"" + heard + "\"");
+    gst_object_unref(valve);
+    gst_object_unref(valve_input);
+    gst_object_unref(peer);
+  }
+  g_set_printerr_handler(before);
+  g_weak_ref_clear(&bus_while_leaving);
+}
 } // namespace
 int main(int argc, char** argv) {
   gst_init(&argc, &argv);
@@ -1191,4 +1348,5 @@ int main(int argc, char** argv) {
   run(false, false);
   run(true, true);
   run(true, false);
+  retired_peer_is_not_heard();
 }
