@@ -467,6 +467,8 @@ cc_library(
     include_prefix = "hstream/src/libs/shifts",
     visibility = ["//visibility:public"],
     deps = [
+        # A list's rules for the names a solve takes from evidence (CheckEvidenceNames).
+        ":documents",
         "//src/libs/recording",
         "@com_google_absl//absl/status",
         "@com_google_absl//absl/status:statusor",

@@ -1,16 +1,21 @@
 // What the programs of the shift tool share: what Commands.h declares, which is the words every command takes,
 // the stop a command watches for, and the run of one command on its words.
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <cerrno>
 #include <csignal>
+#include <cstring>
 #include <ctime>
 #include <exception>
 #include <initializer_list>
 #include <iostream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -67,6 +72,11 @@ void ReadInput() {
     }
   }
 }
+// How long a command whose output is not ready for more of its result waits before it looks for a stop again.
+// A signal ends the wait at once; this is how soon a line `q`, or the end of an input that is followed, is
+// seen.
+constexpr int kStopLookMs = 100;
+
 bool Named(std::initializer_list<const char*> names, const std::string& word) {
   for (const char* name : names)
     if (word == name)
@@ -203,6 +213,29 @@ bool StopRequested() {
   return stop_signal != 0 || input_stopped;
 }
 
+absl::Status PrintCommandResult(std::string_view text, const std::string& what) {
+  while (!text.empty()) {
+    if (StopRequested())
+      return absl::CancelledError("stopped before " + what + " was printed to its end");
+    struct pollfd output {};
+    output.fd = STDOUT_FILENO;
+    output.events = POLLOUT;
+    const int ready = ::poll(&output, 1, kStopLookMs);
+    if (ready == 0 || (ready < 0 && errno == EINTR))
+      continue;
+    const ssize_t count = ::write(STDOUT_FILENO, text.data(), std::min<size_t>(text.size(), PIPE_BUF));
+    if (count >= 0)
+      text.remove_prefix(static_cast<size_t>(count));
+    else if (errno != EINTR)
+      return absl::UnknownError("cannot write " + what + " to the standard output: " + std::strerror(errno));
+  }
+  return absl::OkStatus();
+}
+
+bool StopSignalled() {
+  return stop_signal != 0;
+}
+
 bool NoWait() {
   return no_wait;
 }
@@ -238,8 +271,11 @@ int RunCommand(const Command* command, const std::vector<std::string>& words, si
   bool options = true;
   for (size_t i = first; i < words.size(); ++i) {
     if (options && (words[i] == "--help" || words[i] == "-h")) {
-      std::cout << synopsis + command->summary + "\n";
-      return kDone;
+      // A synopsis that was asked for is the command's result: it ends well only when all of it is written.
+      const absl::Status printed = PrintCommandResult(synopsis + command->summary + "\n", "the usage");
+      if (!printed.ok())
+        complain(std::string(printed.message()));
+      return printed.ok() ? kDone : ExitStatusOf(printed);
     }
     if (options && words[i] == "--follow-stdin") {
       follow_stdin = true;
@@ -259,7 +295,8 @@ int RunCommand(const Command* command, const std::vector<std::string>& words, si
   sigaction(SIGINT, &action, nullptr);
   sigaction(SIGTERM, &action, nullptr);
   // Whoever reads this command's output may go away. A command whose result is a file goes on: its result is
-  // that file and its status. `list`, whose result is what it prints, fails with the write's error instead.
+  // that file and its status. A command whose result is what it prints, as `list` and a dry run of `video`,
+  // fails with the write's error instead (PrintCommandResult).
   std::signal(SIGPIPE, SIG_IGN);
   if (!OpenStandardDescriptors()) {
     complain("a standard descriptor is closed and /dev/null cannot be opened in its place");
