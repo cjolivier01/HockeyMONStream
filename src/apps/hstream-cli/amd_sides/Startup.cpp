@@ -456,7 +456,7 @@
 //    of its rink mask at another precision is one the start-up sees make its mask, which is a job that
 //    calibrates and is refused by the job's name with why (JobNotPlayedYet).
 // docs/gpu-backend-one-application-plan.md, units 22 to 26, 28, 29b, 30a, 30b, 30c, 30d, 30h, 30k, 31b, 31c,
-// 31e, 31f and 31g.
+// 31e, 31f, 31g and 31j.
 #include "src/apps/hstream-cli/ApplicationStartup.h"
 
 #include <glib.h>

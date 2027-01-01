@@ -573,7 +573,9 @@ def program(words):
         if (detached and fault == "asks_when_detached") or (unasked and fault == "asks_when_unasked"):
             # A page that nobody was to be asked with: announced, and not waited for.
             Page([]).announce()
-        if (unasked and fault != "saves_nothing_unasked") or (detached and fault == "saves_when_detached"):
+        # The cropper asks a detached run first: with both variables nobody is asked and nothing is saved.
+        if (unasked and not detached and fault != "saves_nothing_unasked") or (
+                detached and fault == "saves_when_detached"):
             save_corners(config, [[0, 0]] * 4)
             # The cropper reads back what the selection saved, and says so.
             if fault != "silent_reload":
@@ -581,6 +583,8 @@ def program(words):
         if asks:
             page = Page([[1, 1], [2, 1], [2, 2], [1, 2]] if fault == "page_draft_not_empty" else [])
             page.announce()
+            # A page nobody answers: no row of the twin reaches this, because the cases' operator answers
+            # every page it is shown. The stand-in then ends as the selector's expiry ends a run.
             if not page.answered.wait(told.get("page_wait", 20)):
                 print("hstream-cli: DEADLINE_EXCEEDED: Scoreboard selector capability expired", file=sys.stderr)
                 claim.unlink()
