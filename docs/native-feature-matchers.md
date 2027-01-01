@@ -296,7 +296,9 @@ count, cancellation, and generation ownership remain unchanged. Missing models,
 invalid inputs, CUDA initialization/driver errors other than memory exhaustion,
 and CPU failures remain errors. There is no repeated provider retry.
 CPU sessions use ONNX Runtime's intra-op thread pool with `max(1, nproc - 1)`
-threads, counting logical CPUs available in the process affinity mask. The
+threads, counting logical CPUs available in the process affinity mask. A caller
+of `Session::Create` can name the count instead (`cpu_threads`); no calibration
+session does, the shift number reader does (`docs/shift-detection.md`). The
 chosen count is logged; CUDA sessions keep CPU support work at one thread.
 Graph nodes remain sequential to avoid increasing peak activation memory by
 running independent nodes concurrently. This uses ORT threading, not an
