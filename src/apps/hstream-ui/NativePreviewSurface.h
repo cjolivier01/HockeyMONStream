@@ -1,9 +1,38 @@
 #pragma once
 
+#include <QtCore/QElapsedTimer>
+#include <QtCore/QPointer>
+#include <QtCore/QTimer>
 #include <QtGui/QImage>
 #include <QtWidgets/QWidget>
 
 namespace hm::ui {
+
+// A separate child, like the focus button. Never paint into a sink's window
+// or sample its pixels to decide whether a new picture has arrived.
+class PreviewWait {
+ public:
+  explicit PreviewWait(QWidget* host);
+  ~PreviewWait();
+  void setRenderer(QWidget* target) {
+    renderer_ = target;
+  }
+  void expect(bool waiting);
+  void presented();
+  void observe(bool playing, qint64 position);
+
+ private:
+  void tick();
+  void hide();
+  void backingStore(bool enable);
+  QWidget* host_;
+  QPointer<QWidget> renderer_;
+  QPointer<QWidget> icon_;
+  WId backed_window_{0};
+  QTimer timer_;
+  QElapsedTimer elapsed_;
+  qint64 position_{-1};
+};
 
 // Native video sinks own their pixels while WA_PaintOnScreen is set. Qt must
 // not repaint incoming frames, but a geometry change needs a defined background
@@ -11,6 +40,8 @@ namespace hm::ui {
 class NativePreviewSurface : public QWidget {
  public:
   using QWidget::QWidget;
+
+  PreviewWait wait{this};
 
   void setImageMode(bool enabled);
   bool imageMode() const {

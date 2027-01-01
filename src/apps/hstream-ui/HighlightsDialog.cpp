@@ -64,6 +64,7 @@ class HighlightsVideoTarget : public hm::ui::NativePreviewSurface {
   }
 
   void setRendererActive(bool active) {
+    wait.expect(active);
     const bool direct = active && QGuiApplication::platformName() == "xcb";
     setAttribute(Qt::WA_PaintOnScreen, direct);
     setAttribute(Qt::WA_NoSystemBackground, direct);
@@ -1025,6 +1026,8 @@ void HighlightsDialog::pollPreview() {
   if ((job_ != Job::kPreview && job_ != Job::kExport) || !player_)
     return;
   const auto status = player_->Poll();
+  if (job_ == Job::kPreview)
+    video_->wait.observe(!cancelling_ && !status.finished, status.position_ms);
   if (status.finished) {
     player_.reset();
     preview_timer_->stop();
@@ -1052,6 +1055,7 @@ void HighlightsDialog::pollPreview() {
 }
 
 void HighlightsDialog::stopPreview() {
+  video_->wait.expect(false);
   if (player_)
     player_->Cancel();
 }

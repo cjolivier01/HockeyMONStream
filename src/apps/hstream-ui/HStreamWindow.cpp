@@ -811,6 +811,8 @@ class NativeVideoTarget : public hm::ui::NativePreviewSurface {
 
 class LetterboxRenderHost : public QWidget {
  public:
+  // The target stays unmapped while the pipeline starts.
+  hm::ui::PreviewWait wait{this};
   explicit LetterboxRenderHost(double aspect_ratio, QWidget* parent = nullptr)
       : QWidget(parent), aspect_ratio_(aspect_ratio > 0.0 ? aspect_ratio : 16.0 / 9.0) {
     setObjectName("letterboxRenderHost");
@@ -824,6 +826,7 @@ class LetterboxRenderHost : public QWidget {
     render_surface_->setAutoFillBackground(true);
     render_surface_->setPalette(pal);
     render_target_ = new NativeVideoTarget(render_surface_);
+    wait.setRenderer(render_target_);
     // Keep the native overlay unmapped until a pipeline explicitly enables
     // embedded rendering. A mapped, unpainted X11 child is an opaque black
     // window and can obscure Qt siblings while the initial layout settles.
@@ -7433,6 +7436,7 @@ void HStreamWindow::stopSourceCamera() {
   const int camera = source_camera_index_;
   source_camera_positions_[camera] = source_camera_player_->GetStatus().position_ms;
   source_camera_player_->Close();
+  static_cast<LetterboxRenderHost*>(preview_hosts_[camera + 2])->wait.expect(false);
   source_camera_player_.reset();
   source_camera_index_ = -1;
   source_camera_redraw_pending_ = false;
@@ -7458,11 +7462,12 @@ void HStreamWindow::pollSourceCamera() {
     stopSourceCamera();
     return;
   }
+  auto* host = static_cast<LetterboxRenderHost*>(preview_hosts_[camera + 2]);
   if (status.width > 0 && status.height > 0) {
-    auto* host = static_cast<LetterboxRenderHost*>(preview_hosts_[camera + 2]);
     host->setVideoSize(status.width, status.height);
   }
   camera_preview_render_targets_[camera]->setProperty("sourceCameraPresentedPts", status.presented_ns);
+  host->wait.observe(status.playing || status.seeking, status.presented_ns);
   setPreviewFocusAvailable(QString("source%1").arg(camera), status.ready && status.presented_ns >= 0);
   source_camera_play_[camera]->setText(status.playing ? "Pause camera" : "Play camera");
   source_camera_play_[camera]->setIcon(action_icon(status.playing ? ActionIcon::Pause : ActionIcon::Play));
@@ -7984,7 +7989,12 @@ void HStreamWindow::buildPreviewPane(QVBoxLayout* root) {
       "Inspect the structured live GStreamer graph, select elements, and edit explicitly live-mutable properties.");
   auto* camera_poll = new QTimer(this);
   camera_poll->setInterval(runtime_control_debounce_ms_);
-  connect(camera_poll, &QTimer::timeout, this, [this] { pollSourceCamera(); });
+  connect(camera_poll, &QTimer::timeout, this, [this] {
+    if (source_camera_player_)
+      pollSourceCamera();
+    else
+      updatePreviewWait();
+  });
   camera_poll->start();
   connect(preview_tabs_, &QTabWidget::currentChanged, this, [this](int tab_index) {
     if (source_camera_player_ && tab_index != source_camera_index_ + 2) {
@@ -9142,6 +9152,9 @@ void HStreamWindow::prepareBackendPreview(QProcessEnvironment& environment) {
         target->setImage(image);
         if (channel == selectedPipelinePreviewChannel() &&
             (!render_video_toggle_ || render_video_toggle_->isChecked())) {
+          const int tab = preview_tabs_ ? preview_tabs_->currentIndex() : -1;
+          if (tab >= 0 && tab < static_cast<int>(preview_hosts_.size()))
+            static_cast<LetterboxRenderHost*>(preview_hosts_[tab])->wait.presented();
           if (QWidget* surface = previewSurfaceForChannel(channel))
             surface->show();
           target->show();
@@ -13709,14 +13722,14 @@ void HStreamWindow::startPipeline(QString accepted_chapter_warning) {
   }
   const QString render_notice = !render_video
       ? "Video rendering is disabled"
-      : (embedded_render ? "Starting GPU preview…" : "Video is displayed in a separate DeepStream window");
+      : (embedded_render || active_hockeymon_program_ ? "" : "Video is displayed in a separate DeepStream window");
   if (preview_external_notice_)
     preview_external_notice_->setText(render_notice);
   if (stitched_external_notice_)
     stitched_external_notice_->setText(render_notice);
   const QString camera_render_notice = !render_video
       ? "Video rendering is disabled"
-      : (embedded_render ? "Starting GPU preview…" : "Camera preview requires embedded X11 rendering");
+      : (embedded_render || active_hockeymon_program_ ? "" : "Camera preview requires embedded X11 rendering");
   for (QLabel* notice : camera_preview_notices_) {
     if (notice)
       notice->setText(camera_render_notice);
@@ -14037,6 +14050,7 @@ void HStreamWindow::stopPipeline(bool publish_partial) {
   pending_process_pause_generation_ = 0;
   pending_process_resume_generation_ = 0;
   pipeline_stop_requested_ = true;
+  updatePreviewWait();
   pipeline_publish_partial_ = publish_partial;
   deferred_playback_seek_ns_.reset();
   pending_playback_seek_target_ns_.reset();
@@ -14482,7 +14496,28 @@ void HStreamWindow::finishPipelinePublication(
   maybeStartDeferredRestart();
 }
 
+void HStreamWindow::updatePreviewWait() {
+  const bool running = preview_tabs_ && pipeline_process_ && pipeline_process_->state() != QProcess::NotRunning &&
+      !pipeline_stop_requested_ && !pipeline_paused_ && !previewCommandsBlockedByPause() &&
+      (pipeline_render_embedded_ || active_hockeymon_program_) &&
+      (!render_video_toggle_ || render_video_toggle_->isChecked()) && !scoreboard_selection_dialog_ &&
+      !projection_crop_dialog_ && !rink_leveling_dialog_ && !rink_mask_paint_dialog_;
+  const QString channel = running ? selectedPipelinePreviewChannel() : QString();
+  // A JPEG decode error is transient. BackendPreview keeps polling for the
+  // next file, but only for channels with a producer.
+  const bool expected = active_hockeymon_program_
+      ? !backend_launch_failed_ && !hm::ui::BackendPreview::fileName(channel).isEmpty()
+      : !channel.isEmpty() &&
+          (!preview_runtime_ready_ || pending_preview_channel_ == channel ||
+           (active_preview_channel_ == channel &&
+            (pending_playback_seek_generation_ || playback_seek_recovery_generation_)));
+  for (int i = 0; i < static_cast<int>(preview_hosts_.size()); ++i)
+    static_cast<LetterboxRenderHost*>(preview_hosts_[i])->wait.expect(expected && preview_tabs_->currentIndex() == i);
+}
+
 void HStreamWindow::clearPreviewFrames() {
+  for (auto* host : preview_hosts_)
+    static_cast<LetterboxRenderHost*>(host)->wait.expect(false);
   if (preview_focus_mode_) {
     const int restore_tab =
         focused_preview_tab_ >= 0 ? focused_preview_tab_ : (preview_tabs_ ? preview_tabs_->currentIndex() : 0);
@@ -20193,6 +20228,7 @@ bool HStreamWindow::handleGpuPreviewStatus(const QString& line) {
       target->show();
     if (notice)
       notice->hide();
+    updatePreviewWait();
     setPreviewFocusAvailable(channel, true);
     setPreviewRenderingLayout(true);
     if (preview_frame_channels_received_.insert(channel).second)
@@ -20207,6 +20243,7 @@ bool HStreamWindow::handleGpuPreviewStatus(const QString& line) {
     }
     if (affected_active)
       active_preview_channel_.clear();
+    updatePreviewWait();
     setPreviewFocusAvailable(channel, false);
     if (target)
       target->hide();

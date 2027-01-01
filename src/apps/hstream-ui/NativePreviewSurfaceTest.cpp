@@ -4,6 +4,7 @@
 #include <xcb/xcb.h>
 #include <QtCore/QCoreApplication>
 #include <QtCore/QEvent>
+#include <QtCore/QEventLoop>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QPaintEngine>
 #include <QtWidgets/QApplication>
@@ -116,6 +117,50 @@ int main(int argc, char** argv) {
       pixel(20, 20) == 0 && pixel(50, 50) == 0,
       "Remapping must clear stale pixels and sink children without waiting for a video frame");
   xcb_destroy_window(connection, renderer);
+  // Model the direct renderer in a dialog, including a frame drawn while
+  // the indicator is still mapped and held indefinitely after it clears.
+  QWidget dialog;
+  dialog.resize(480, 270);
+  Surface video;
+  video.setParent(&dialog);
+  video.setGeometry(20, 20, 400, 200);
+  dialog.show();
+  QGuiApplication::sync();
+  const auto area = video.geometry();
+  const auto target = static_cast<xcb_window_t>(video.winId());
+  const xcb_rectangle_t whole{0, 0, 400, 200};
+  auto advance = [](int ms) {
+    QEventLoop loop;
+    QTimer::singleShot(ms, &loop, &QEventLoop::quit);
+    loop.exec();
+  };
+  video.wait.observe(true, 1);
+  advance(250);
+  video.wait.observe(true, 2);
+  advance(300);
+  ok &= expect(!dialog.findChild<QWidget*>("previewWait"), "Brief delays must not flash a spinner");
+  video.wait.observe(true, 2);
+  advance(300);
+  auto* wait = dialog.findChild<QWidget*>("previewWait");
+  ok &= expect(
+      wait && wait->isVisible() && wait->geometry().center() == area.center() && video.geometry() == area &&
+          wait->testAttribute(Qt::WA_TransparentForMouseEvents),
+      "A stalled preview needs a centered indicator without changing its geometry or input");
+  xcb_poly_fill_rectangle(connection, target, gc, 1, &whole);
+  xcb_flush(connection);
+  video.wait.observe(true, 3);
+  QGuiApplication::sync();
+  ok &= expect(wait && wait->isHidden(), "A fresh picture must clear the wait immediately");
+  auto* reply = xcb_get_image_reply(
+      connection, xcb_get_image(connection, XCB_IMAGE_FORMAT_Z_PIXMAP, target, 200, 100, 1, 1, ~0U), nullptr);
+  uint32_t center = 0;
+  if (reply && xcb_get_image_data_length(reply) >= 4)
+    std::memcpy(&center, xcb_get_image_data(reply), 4);
+  std::free(reply);
+  ok &= expect((center & 0xffffff) == magenta, "The held picture must survive removing the native indicator");
+  video.wait.expect(false);
+  advance(600);
+  ok &= expect(wait && wait->isHidden(), "An intentional hold must stay clear");
   xcb_free_gc(connection, gc);
   return ok ? 0 : 1;
 }
