@@ -132,6 +132,9 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     frames the view retires them, so the graph that plays is handed none: the page comes, the
                     game's file holds no corners when it is announced, no pair stands ahead of it, and the
                     corners behind it are the ones chosen at the page, on the new output
+    view_auto       the same on the state the desktop's own Save leaves under Auto crop: a request staged with
+                    Auto crop switched on (the plan `auto_width`) on a base whose file holds four real corners,
+                    which that Save keeps beside the request. Nothing is written into the staged game
 
 A launch has no limit of time, as the window's has none: a case stops it with the window's own `q` once its
 pairs have come. The window's variable of its own process names the launch's parent, as either program
@@ -218,10 +221,13 @@ def launches():
 
 CASES = ["new_discard", "new_preview", "new_stitched", "restart", "eight_bits", "sensors", "board_moved", "new_named",
          "turned_stitched", "whole_play", "whole_archive", "whole_stop", "view_board", "whole_off",
-         "whole_off_archive", "view_corners"]
+         "whole_off_archive", "view_corners", "view_auto"]
 # The variable that names the directory of the saved requests the desktop staged, each as PLAN/_hockeymon
 # (AmdViewEditCases.py has the account), and the plan `view_board` plays: the width limit brought down.
 STAGED, STAGED_PLAN = "HSTREAM_AMD_TEST_STAGED", "width"
+# The plan `view_auto` plays: Auto crop switched on with the width brought down, staged by the desktop's Save on
+# a base whose file holds four real corners of its board; that Save keeps them beside the request.
+STAGED_AUTO = "auto_width"
 # The stages of a view framed again, by the names the stitcher's records give them, and of the rink mask.
 REFRAME, MASK_STAGE = {"projection", "canvas"}, "rink-mask"
 
@@ -1243,24 +1249,42 @@ def view_corners(line):
                        held=REPLACED_CORNERS)
 
 
-def view_played(line, what, held=None):
-    """The staged request played by the window's line, its page answered; `held` are corners the game's file
-    is given beside the request, or nothing where the board's corners are nobody's."""
+def view_auto(line):
+    """`view_corners` on the state the desktop's own Save leaves where the framing is Auto crop: the plan
+    `auto_width`, staged on a base whose file holds four real corners, which that Save keeps beside the request
+    (StitchingCalibrationControls.cpp). Nothing is written into the staged game: the corners are the ones the
+    desktop left there. The page's operator chooses other ones."""
+    return view_played(line, "the window's Play behind a saved view edit under Auto crop, the corners the "
+                       "desktop's Save kept beside the request", plan=STAGED_AUTO, kept=True)
+
+
+def view_played(line, what, held=None, plan=STAGED_PLAN, kept=False):
+    """The staged request of `plan` played by the window's line, its page answered; `held` are corners the
+    game's file is given beside the request, or nothing where the board's corners are nobody's; with `kept`
+    the staged game holds four real corners of its own beside the request, which the desktop's Save kept."""
     context, case = line.context, line.case
     staged = os.environ.get(STAGED)
     assert staged, (line.name, "this case plays a request the desktop staged: name the staged states' directory in "
                     + STAGED)
-    source = Path(staged) / STAGED_PLAN / "_hockeymon"
-    assert (source / "config.yaml").is_file(), (line.name, "no staged state for the plan", STAGED_PLAN, str(source))
+    source = Path(staged) / plan / "_hockeymon"
+    assert (source / "config.yaml").is_file(), (line.name, "no staged state for the plan", plan, str(source))
     shutil.copytree(source, case.state, symlinks=True)
     state = case.state_saved() or {}
     request = state.get("reframe")
     assert request and state.get("status") == "pending" and state.get("stale_from") == "canvas", (
         line.name, "the staged state holds no pending request", state.get("status"), state.get("stale_from"))
     owner = request["desired_owner"]
-    assert not standing(case)["corners"], (line.name, "the staged game's board has corners", case.config)
-    if held is not None:
-        assert held != CORNERS, (line.name, "the corners given are the ones the page's operator chooses")
+    if kept:
+        held = harness.scoreboard_corners(case.config)
+        assert standing(case)["corners"] and len(held) == 4, (
+            line.name, "the staged game holds no corners beside its request", held)
+        assert (case.saved().get("stitching") or {}).get("projection_framing", {}).get("auto_crop") is True, (
+            line.name, "the staged game's framing is not Auto crop")
+    else:
+        assert not standing(case)["corners"], (line.name, "the staged game's board has corners", case.config)
+    # The page's operator chooses other corners than the game's file holds.
+    chosen = CORNERS if held != CORNERS else REPLACED_CORNERS
+    if held is not None and not kept:
         harness.write_scoreboard_corners(case.config, held)
         assert harness.scoreboard_corners(case.config) == held and (case.state_saved() or {}).get("reframe"), (
             line.name, "the corners beside the request", harness.scoreboard_corners(case.config))
@@ -1278,7 +1302,7 @@ def view_played(line, what, held=None):
         line.name, "Keep timeline's word")
     # What the game's file holds for the board's corners when the page is announced.
     at_page = {}
-    run, log, operator = launched(line, play, {}, answers_page(line, CORNERS, at_page), managed=True)
+    run, log, operator = launched(line, play, {}, answers_page(line, chosen, at_page), managed=True)
     frames = played(line, play, run, log, what)
     stages = case.stages(run)
     assert set(stages) == REFRAME | {MASK_STAGE} and set(stages.values()) == {"complete"}, (
@@ -1291,7 +1315,7 @@ def view_played(line, what, held=None):
             key: after.get(key) for key in ("status", "stale_from", "invalidation_id")}, bool(after.get("reframe")))
     assert case.maps() != maps and case.saved()["rink"]["stitched_output_generation"] != output, (
         line.name, what, "the view was not made again")
-    found = dict(frames=frames, page=page_answered(line, CORNERS, what), stages=sorted(stages),
+    found = dict(frames=frames, page=page_answered(line, chosen, what), stages=sorted(stages),
                  binding=bound(line, what))
     if held is not None:
         # The corners of the view the launch replaced were retired before the page: the graph that plays was

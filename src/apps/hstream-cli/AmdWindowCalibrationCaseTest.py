@@ -30,11 +30,12 @@ START = "60"
 LAUNCHES = dict(turned_stitched=2, whole_stop=2)
 PENDING = dict(restart=[True, True], turned_stitched=[True, False], whole_stop=[True, False])
 MANAGED = dict(whole_play=[True], whole_archive=[True], whole_stop=[True, True], view_board=[True],
-               whole_off=[True], whole_off_archive=[True], view_corners=[True])
+               whole_off=[True], whole_off_archive=[True], view_corners=[True], view_auto=[True])
 # What a pending launch's four variables say, where that is not a calibration from its input with the
 # baseline's two numbers: a saved view edit is pending from the stage that frames, with the saved
 # calibration's own numbers.
-VARIABLES = dict(view_board=["1", "canvas", "1", "1500"], view_corners=["1", "canvas", "1", "1500"])
+VARIABLES = dict(view_board=["1", "canvas", "1", "1500"], view_corners=["1", "canvas", "1", "1500"],
+                 view_auto=["1", "canvas", "1", "1500"])
 # A saved request to frame an alignment again, as far as the cases and the stand-in read one the desktop
 # staged: the settings, and the calibration's files. The desktop's Save writes the Playback start its control
 # holds, the baseline's, and the board's corners as nobody's.
@@ -158,13 +159,21 @@ def main():
         shutil.copy(baseline_file(), configs / "baseline.yaml")
         (configs / "ds_hockey_app_config.yaml").write_text("pipeline: {}\n")
         os.environ["HM_CONFIG_ROOT"] = str(configs)
-        # The saved requests the desktop staged, as far as the one case that plays one reads them.
-        staged = scratch / "staged" / module.STAGED_PLAN / "_hockeymon"
-        staged.mkdir(parents=True)
-        (staged / "config.yaml").write_text(STAGED_VIEW)
-        for name in ("hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_file.png",
-                     "stitching_canvas_provenance", "stitching_generation_id", "rink_mask_0.png"):
-            (staged / name).write_text("%s of the-solve\n" % name)
+        # The saved requests the desktop staged, as far as the cases that play one read them: the width brought
+        # down, whose Save leaves the board's corners nobody's; and the same with Auto crop switched on, on a
+        # base whose file held four real corners, which that Save keeps beside the request.
+        kept = "perspective_polygon: %s" % json.dumps(module.CORNERS)
+        assert STAGED_VIEW.count("perspective_polygon: null") == 1 and STAGED_VIEW.count("\nstitching:\n") == 1
+        views = {module.STAGED_PLAN: STAGED_VIEW,
+                 module.STAGED_AUTO: STAGED_VIEW.replace("perspective_polygon: null", kept).replace(
+                     "\nstitching:\n", "\nstitching:\n  projection_framing: {auto_crop: true}\n", 1)}
+        for plan, settings in views.items():
+            staged = scratch / "staged" / plan / "_hockeymon"
+            staged.mkdir(parents=True)
+            (staged / "config.yaml").write_text(settings)
+            for name in ("hm_project.pto", "mapping_0000.tif", "mapping_0001.tif", "seam_file.png",
+                         "stitching_canvas_provenance", "stitching_generation_id", "rink_mask_0.png"):
+                (staged / name).write_text("%s of the-solve\n" % name)
         os.environ[module.STAGED] = str(scratch / "staged")
         # The tool the cases call beside the program: an `ffprobe` that reads how many pictures the stand-in's
         # archive says it holds.
@@ -345,7 +354,7 @@ def main():
                 # Restart Stage forces in Stitching Calibration mode alone.
                 expect(all("--stitching-calibration-only" in args for args, _ in lines[at:] if
                            "--force-reconfigure" in args), "%s: a forced line is the panorama's" % case)
-        expect(len(module.CASES) == 16, "sixteen cases")
+        expect(len(module.CASES) == 17, "seventeen cases")
         # What a case found is each program's own where the table says so: both play the line at eight bits
         # by the box, the application at eight bits and the launcher at ten.
         for role, said in (("launcher", 0), ("one", 1)):
@@ -407,17 +416,19 @@ def main():
         expect(one["turn_keeps"] != launcher["turn_keeps"] and one["timeline"] != launcher["timeline"]
                and one["binding"] != launcher["binding"], "the two programs' answers differ where the table says")
         for role in ("launcher", "one"):
-            for case in ("view_board", "view_corners"):
+            for case in ("view_board", "view_corners", "view_auto"):
                 got = found.get((case, role)) or {}
                 expect(got.get("stages") == ["canvas", "projection", "rink-mask"] and got.get("page")
                        and got.get("frames", 0) >= 30
                        and bool((got.get("binding") or {}).get("scopes")) == module.ANSWERS[role]["binding"]
                        and ((got.get("published") or {}).get("database") or {}).get("name") == "game_telemetry-1.db",
                        "%s in the %s's role: %s" % (case, role, got))
-            # The corners that stood beside the request were retired before the page.
-            got = found.get(("view_corners", role)) or {}
-            expect(got.get("held") == module.REPLACED_CORNERS and "at_page" in got and not got["at_page"],
-                   "view_corners in the %s's role, its corners: %s" % (role, got))
+            # The corners that stood beside the request were retired before the page: the ones the case gave,
+            # and the ones the desktop's Save kept under Auto crop.
+            for case, held in (("view_corners", module.REPLACED_CORNERS), ("view_auto", module.CORNERS)):
+                got = found.get((case, role)) or {}
+                expect(got.get("held") == held and "at_page" in got and not got["at_page"],
+                       "%s in the %s's role, its corners: %s" % (case, role, got))
 
         for fault, case, application, named in (
                 # What every launch is held to.
@@ -599,7 +610,11 @@ def main():
                 ("reframe_retires_late", "view_corners", False, ("the corners the game's file held at the page",)),
                 ("view_board_refused", "view_corners", True, ("the line was refused",)),
                 ("page_unsaved", "view_corners", False, ("the corners saved",)),
-                ("reframe_keeps_request", "view_corners", True, ("the saved state after the view was framed",))):
+                ("reframe_keeps_request", "view_corners", True, ("the saved state after the view was framed",)),
+                # The same on the state the desktop's Save leaves under Auto crop.
+                ("reframe_keeps_corners", "view_auto", True, ("the pages announced",)),
+                ("reframe_retires_late", "view_auto", False, ("the corners the game's file held at the page",)),
+                ("page_unsaved", "view_auto", True, ("the corners saved",))):
             refused(fault, case, application, *named)
         # The tables are the start-up's own. An application whose table lacks a key the window's line names
         # refuses the line for it before it takes the game, and every case that calibrates fails on that: the
