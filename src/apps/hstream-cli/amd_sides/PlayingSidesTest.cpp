@@ -11609,6 +11609,34 @@ void TheViewFramedAgain(const fs::path& games) {
       std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
       unprepared();
       opened(hidden(archived), "and with the Program archive beside the render sink, no channel shown");
+      // A window that embeds no preview writes, with Render off, the Program archive alone or, with no export,
+      // the sink that discards alone. Under a manifest the page behind the calibration then has no preview:
+      // the managed run's refusal, in the sentence that names it.
+      const auto unembedded = [&](const char* sinks) {
+        std::vector<std::string> line;
+        for (const std::string& word : whole)
+          if (word != "--show" && word.rfind("--ui-preview-", 0) != 0)
+            line.push_back(word);
+        line[4] = std::string("--enable-sinks=") + sinks;
+        return line;
+      };
+      const std::string no_preview =
+          "selecting the scoreboard's corners behind a calibration in a managed run: the launch draws or reads a "
+          "scoreboard, and Program of saved would ask for its corners at its first picture once the game is "
+          "calibrated; the launch has no preview, and no launch of the one application has played that page "
+          "under a manifest without one";
+      std::ofstream(manifest) << "state: running\ntelemetry_only: false\n";
+      unprepared();
+      refused_for(
+          unembedded("ENCODE_FILE"),
+          no_preview,
+          "the whole line of a window that embeds no preview, into the Program archive alone");
+      std::ofstream(manifest) << "state: running\ntelemetry_only: true\n";
+      unprepared();
+      refused_for(
+          with(unembedded("FAKE"), {"--options=rink.scoreboard.readings.record=false"}),
+          no_preview,
+          "and with no export, into the sink that discards alone");
       unsetenv("HSTREAM_JOB_MANIFEST");
       unsetenv("HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR");
       fs::remove(manifest);

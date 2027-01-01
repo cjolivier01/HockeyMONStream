@@ -574,10 +574,12 @@
 //    the same launch by item 12's scoreboard's question, ahead of the tables.
 //    A launch that only turns the saved output (item 16) may name this table's keys beside the closed
 //    table's (unit 30n): the window's Stitching Calibration mode with its Rotation control moved is such a
-//    line. It is asked the constant, every playing setting and the memory profile as a launch that
+//    line. It is asked every playing setting, the memory profile and the renderer as a launch that
 //    calibrates is, in a turn's words, because the configurator drops the saved rink mask, the still and the
-//    corners of such a launch before it reads the tone; the method and the precision its line names are
-//    item 15's rule's, as on a line that plays. An exported job that calibrates (item 17)
+//    corners of such a launch before it reads the tone; the window's constant is not asked of it: the
+//    sound's switch there stays the closed table's, 0 or 1. The method and the precision its line names are
+//    item 15's rule's, as on a line that plays, and that the method it resolves reads is asked here,
+//    whichever layer holds it. An exported job that calibrates (item 17)
 //    is refused by the job's name before either table is asked, but for the two that unit 31j opens, a job
 //    whose rink mask is made in passes and Program's job that turns: a job that calibrates and is opened
 //    may name this table's keys beside the closed table's (unit 30n: the recipe the window saves for a job
