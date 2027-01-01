@@ -9,11 +9,20 @@ program's expressions over a whole game's arrays, written here for one look. Thi
 sum and quantile, on boxes and pictures made by formula and writes the results as bit patterns;
 shift_looks_test, shift_colour_test and shift_gate_test make the same pictures and hold the port to them.
 
+Three kinds of rows are looked for and not made up: boxes whose share inside the picture, boxes whose place
+in a turned picture, and scores whose quantile, come out as another double when a product is fused into the
+sum after it, which is what a processor with a fused multiply-add computes where the compiler lets it. Whole
+eighths and the first numbers of a sequence do not tell the two apart: a product of eighths is exact. The
+script computes the fused answer with fractions, which are exact, and stops where a row it writes does not
+tell them apart. The turned boxes come without an answer: the port turns a box as the mapping Highlights
+uses does, which rounds otherwise than the measured scanner, and shift_looks_test holds it to that mapping.
+
 Needs numpy 2 and OpenCV (cv2); the table was made with numpy 2.5.1 and OpenCV 4.14.0. No test runs this
 script: the table is what is used.
 
 usage: python shift_scan_cases.py > shift_scan_cases.inc
 """
+import fractions
 import hashlib
 import json
 import math
@@ -62,6 +71,73 @@ def inside_fraction(sbox, size, fx0=0.0, fx1=1.0, fy0=0.0, fy1=1.0):
     ih = max(0.0, min(ay1, size[1]) - max(ay0, 0.0))
     area = (ax1 - ax0) * (ay1 - ay0)
     return (iw * ih / area) if area > 0 else 0.0
+
+
+def fused(a, b, c):
+    """a * b + c rounded once, as a fused multiply-add gives it. Not the scanner's arithmetic: what the rows
+    that are looked for have to tell from it."""
+    return float(fractions.Fraction(a) * fractions.Fraction(b) + fractions.Fraction(c))
+
+
+SIDES = ("left", "right", "top", "bottom")
+
+
+def inside_fraction_fused(sbox, size, fx0, fx1, fy0, fy1, sides):
+    """inside_fraction with the product of each side named fused into the sum after it."""
+    x, y, w, h = sbox
+    ax0 = fused(fx0, w, x) if "left" in sides else x + fx0 * w
+    ax1 = fused(fx1, w, x) if "right" in sides else x + fx1 * w
+    ay0 = fused(fy0, h, y) if "top" in sides else y + fy0 * h
+    ay1 = fused(fy1, h, y) if "bottom" in sides else y + fy1 * h
+    iw = max(0.0, min(ax1, size[0]) - max(ax0, 0.0))
+    ih = max(0.0, min(ay1, size[1]) - max(ay0, 0.0))
+    area = (ax1 - ax0) * (ay1 - ay0)
+    return (iw * ih / area) if area > 0 else 0.0
+
+
+def quantile_both(scores, share):
+    """numpy's quantile at 1 - share of the scores, computed step by step as numpy does, and the same with the
+    product of the interpolation fused into the sum after it; and whether it interpolates from the upper
+    score. None where the quantile is one of the scores."""
+    ordered = sorted(scores)
+    count = float(len(ordered))
+    place = (count - 1) * (1.0 - share)
+    if place >= count - 1 or place < 0:
+        return None
+    below = math.floor(place)
+    weight = place - below
+    a, b = ordered[int(below)], ordered[int(below) + 1]
+    step = b - a
+    if weight >= 0.5:
+        return b - step * (1 - weight), fused(-step, 1 - weight, b), True
+    return a + step * weight, fused(step, weight, a), False
+
+
+TURNED_PRODUCTS = ("across by the cosine", "down by the sine", "across by the sine", "down by the cosine",
+                   "the place across by the width", "the place down by the height")
+
+
+def turned_place(box, cam, size, canvas_w, rot_left, rot_right, products=()):
+    """Where the port puts a box of a turned picture, its left and its top: the box's centre turned about the
+    camera's centre as recording::ProgramFraction turns a point, less half the box's size. This is the port's
+    order of operations, not the measured scanner's (canvas_to_program above), and it is here only to find
+    boxes: with the product of each name in `products` fused into the sum after it."""
+    l, t, w, h = box
+    cl, ct, cw, ch = cam
+    mw, mh = w * (size[0] / cw), h * (size[1] / ch)
+    cx, cy = cl + cw / 2, ct + ch / 2
+    half = canvas_w / 2
+    angle = (rot_left * (1 - cx / half) if cx < half else rot_right * ((half - cx) / half)) * math.pi / 180
+    cos, sin = math.cos(angle), math.sin(angle)
+    dx, dy = (l + w / 2) - cx, (t + h / 2) - cy
+    rx = fused(dx, cos, cx) if TURNED_PRODUCTS[0] in products else cx + dx * cos
+    rx = fused(-dy, sin, rx) if TURNED_PRODUCTS[1] in products else rx - dy * sin
+    ry = fused(dx, sin, cy) if TURNED_PRODUCTS[2] in products else cy + dx * sin
+    ry = fused(dy, cos, ry) if TURNED_PRODUCTS[3] in products else ry + dy * cos
+    fx, fy = (rx - cl) / cw, (ry - ct) / ch
+    left = fused(fx, size[0], -(mw / 2)) if TURNED_PRODUCTS[4] in products else fx * size[0] - mw / 2
+    top = fused(fy, size[1], -(mh / 2)) if TURNED_PRODUCTS[5] in products else fy * size[1] - mh / 2
+    return left, top
 
 
 COLOUR_REGIONS = (
@@ -326,6 +402,78 @@ def main():
             exact(edge_r), bits64(angle), *[bits64(v) for v in sbox], *[bits32(v) for v in shares]))
     out.append("")
 
+    out.append("// SHIFT_SHARE_CASE(box in the picture, picture width, height, part x0, x1, y0, y1, bits): the")
+    out.append("//   share of a part of a box inside the picture, as a double. Each box lies over two edges of its")
+    out.append("//   picture and is the next of a sequence that tells a side of a part no row before it tells: the")
+    out.append("//   share comes out as another double when that side's product is fused into the sum after it, and")
+    out.append("//   when all four are. The line before a row names the sides it tells. Every side of the torso and")
+    out.append("//   of the number band is told but the torso's bottom, which is half the height: an exact product.")
+    rng = Lcg(7000)
+    wanted = {(rule[0], side) for rule in RULES for side in SIDES} - {("torso", "bottom")}
+    for _ in range(20000):
+        if not wanted:
+            break
+        w, h = rng.double(20.0, 400.0), rng.double(40.0, 900.0)
+        size = (3840, 2160) if rng.next() % 2 else (640, 360)
+        # Over the left and top edges, the right and top, the left and bottom, or the right and bottom.
+        corner = rng.next() % 4
+        x = rng.double(-0.8 * w, -0.1 * w) if corner % 2 == 0 else rng.double(size[0] - 0.8 * w, size[0] - 0.2 * w)
+        y = rng.double(-0.5 * h, -0.1 * h) if corner < 2 else rng.double(size[1] - 0.45 * h, size[1] - 0.2 * h)
+        sbox = (x, y, w, h)
+        for rule in RULES:
+            share = inside_fraction(sbox, size, *rule[1:])
+            if inside_fraction_fused(sbox, size, *rule[1:], SIDES) == share:
+                continue
+            told = [side for side in SIDES if inside_fraction_fused(sbox, size, *rule[1:], (side,)) != share]
+            if not wanted & {(rule[0], side) for side in told}:
+                continue
+            wanted -= {(rule[0], side) for side in told}
+            out.append("// the %s's %s" % (rule[0], " and ".join(told)))
+            out.append("SHIFT_SHARE_CASE(%s, %s, %s, %s,  %d, %d,  %s, %s, %s, %s,  %s)" % (
+                *[exact(v) for v in sbox], size[0], size[1], *[exact(v) for v in rule[1:]], bits64(share)))
+    if wanted:
+        sys.exit("no box tells a fused product from a plain one for: %s" % sorted(wanted))
+    out.append("")
+
+    out.append("// SHIFT_TURNED_CASE(box, camera, picture width, height, canvas width, edge left, edge right): a")
+    out.append("//   box of a turned picture, without an answer: the test holds its place to the shared mapping's.")
+    out.append("//   Each is the next of a sequence that tells a product no row before it tells: the place comes out")
+    out.append("//   as another double when that product is fused into the sum after it, and when all six are. The")
+    out.append("//   line before a row names the products it tells.")
+    rng = Lcg(8000)
+    wanted = set(TURNED_PRODUCTS)
+    for _ in range(20000):
+        if not wanted:
+            break
+        canvas_w = 14802.0
+        cam = (rng.eighths(0, 9000), rng.eighths(0, 2000), rng.eighths(2000, 6000))
+        cam = (*cam, cam[2] * 9 / 16)
+        box = (cam[0] + rng.double(0.0, cam[2]), cam[1] + rng.double(0.0, cam[3]), rng.double(20.0, 400.0),
+               rng.double(40.0, 900.0))
+        size = (3840, 2160)
+        edges = (rng.eighths(-4, 4), rng.eighths(-4, 4))
+        if program_angle_deg(cam, canvas_w, *edges) + 0.0 == 0.0:
+            continue
+        place = turned_place(box, cam, size, canvas_w, *edges)
+        if turned_place(box, cam, size, canvas_w, *edges, TURNED_PRODUCTS) == place:
+            continue
+        told = [name for name in TURNED_PRODUCTS if turned_place(box, cam, size, canvas_w, *edges, (name,)) != place]
+        # A row that tells the first product of a line has to tell those two fused together as well: one
+        # compiler fuses no other (GCC 13 for x86-64 with -mfma).
+        across = (TURNED_PRODUCTS[0], TURNED_PRODUCTS[2])
+        if set(told) & set(across) and turned_place(box, cam, size, canvas_w, *edges, across) == place:
+            continue
+        if not wanted & set(told):
+            continue
+        wanted -= set(told)
+        out.append("// %s" % "; ".join(told))
+        out.append("SHIFT_TURNED_CASE(%s, %s, %s, %s,  %s, %s, %s, %s,  %d, %d,  %s, %s, %s)" % (
+            *[exact(v) for v in box], *[exact(v) for v in cam], size[0], size[1], exact(canvas_w),
+            *[exact(v) for v in edges]))
+    if wanted:
+        sys.exit("no turned box tells a fused product from a plain one for: %s" % sorted(wanted))
+    out.append("")
+
     out.append("// SHIFT_VELOCITY_CASE(earlier box, its time in ns, later box, its time in ns, the look's box,")
     out.append("//   velocity x, y, seconds between, speed in heights: single-precision bits)")
     rng = Lcg(3000)
@@ -417,6 +565,29 @@ def main():
             quantile = np.quantile(scores, 1.0 - share)
             out.append("SHIFT_QUANTILE_CASE(%d, %d, %s, %s)" % (6000 + case, count, exact(share), bits64(quantile)))
             case += 1
+    # Six more: for each count and share the first sequence from 6100 on whose quantile comes out as another
+    # double when the product of the interpolation is fused into the sum after it. Of 2, 4 and 10 scores a
+    # share of 0.3 and one of 0.7 interpolate one from the lower score and one from the upper.
+    out.append("// Six that were looked for: the product of the interpolation, fused into the sum after it, gives")
+    out.append("//   another double.")
+    from_upper = 0
+    for count in (2, 4, 10):
+        for share in (0.3, 0.7):
+            for seed in range(6100, 6600):
+                rng = Lcg(seed)
+                scores = [rng.double(-10.0, 10.0) for _ in range(count)]
+                plain, other, upper = quantile_both(scores, share)
+                if plain != other:
+                    break
+            else:
+                sys.exit("no %d scores tell a fused quantile from numpy's at a share of %s" % (count, share))
+            quantile = np.quantile(np.array(scores, dtype=np.float64), 1.0 - share)
+            if float(quantile) != plain:
+                sys.exit("numpy's quantile is not computed as this script describes it")
+            from_upper += upper
+            out.append("SHIFT_QUANTILE_CASE(%d, %d, %s, %s)" % (seed, count, exact(share), bits64(quantile)))
+    if from_upper != 3:
+        sys.exit("the six fused quantiles are not three from the lower score and three from the upper")
     sys.stdout.write("\n".join(line for row in out for line in wrapped(row)) + "\n")
 
 
