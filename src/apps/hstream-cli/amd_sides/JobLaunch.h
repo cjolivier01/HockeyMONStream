@@ -27,7 +27,9 @@
 //
 //   the launch never takes the paced default of `playback.realtime`. On AMD the pace is read by a preview
 //   and by the sides' record of a graph that calibrates, which is kept or made again by it
-//   (CalibrationRecord.h): a job has no preview, and no job that calibrates is opened;
+//   (CalibrationRecord.h): a job has no preview, and a job that calibrates and is opened makes a rink mask in
+//   passes of their own, which no pace keeps or makes again: the job of a game short of its mask, and
+//   Program's job that turns the saved output (JobNotPlayedYet, below);
 //
 //   the job's telemetry is resolved as a managed run's is (Configurator::configure_job_telemetry), which a
 //   managed run without the flag asks too.
@@ -93,7 +95,8 @@ inline constexpr char kMaterializationPublishesNothing[] =
 
 // The application's statements those sentences and the tests around them stand in, as they are written in
 // configurator.cpp and in PipelineApp.cpp: which sinks are file encoders, the test of a browser's watch, the
-// two refusals of configure_encode_job, and the option's tests beside a benchmark and beside the frames'
+// two refusals of configure_encode_job and its one call, for every stage's pipeline, and the option's tests
+// beside a benchmark and beside the frames'
 // materialization. amd_job_launch_test holds each to standing once in its source, so that a change of a
 // listed statement, here or there, is seen. A statement the application adds beside one is not: the lists
 // hold what they name.
@@ -105,6 +108,7 @@ inline constexpr const char* kJobConfiguratorStatements[] = {
     "return absl::InvalidArgumentError(\"Stitching Calibration encoding jobs can only save Archive Stitched\");",
     "return absl::InvalidArgumentError(\"An encoding job requires at least one enabled file encoder\");",
     "if (encode_job_ && hm::publication::EnvironmentManifest().empty())",
+    "HM_RETURN_IF_ERROR(configure_encode_job(pipeline, stitching_calibration_only));",
 };
 inline constexpr const char* kJobApplicationStatements[] = {
     "render_window_id_ || headless_render_video_ || encode_job_ || show_ || show_scaled_scale_ > 0 ||",
@@ -112,6 +116,21 @@ inline constexpr const char* kJobApplicationStatements[] = {
     "\" needs a time limit and cannot run calibration, cleanup, scans, previews, pacing or publication\");",
     "!ui_preview_window_ids_.empty() || encode_job_ || show_ || show_render_scale_ >= 0)",
     "\"Frame materialization cannot run previews, publication, scans, masks or cleanup\");",
+};
+
+// The application's statements a job's rink mask in passes stands on (unit 31j, JobNotPlayedYet), as they
+// are written in PipelineApp.cpp and IN THEIR ORDER there: the settings' pace is asked of a launch that is
+// no job's; the configurator is handed the line's own stage and never "this stage is a pass", so that
+// configure_encode_job asks of a pass of Program's job what it asks of Program's line; and the pass's
+// pipeline is shaped after the configurator, by the application's own function, which leaves it the sink
+// that discards alone (StitchingCalibrationMode.h, which the start-up's own shaping of a pass calls:
+// CalibrationLaunch.h, PipelinesOf). amd_job_launch_test holds each to standing once and the three to
+// their order. The configurator's call of configure_encode_job for every stage is a statement of the list
+// above.
+inline constexpr const char* kJobPassStatements[] = {
+    "(!encode_job_ && !headless_render_video_ && !benchmark_detection_ && !benchmark_stitching_only_ &&",
+    "stitching_calibration_only_ || int8_sample_output_,",
+    "hm::pipeline_internal::configure_rink_mask_preparation_pipeline(",
 };
 
 // Whether a word of the line is the job's flag: `--encode-job`, bare, behind the program's own name. A
@@ -181,23 +200,100 @@ std::optional<std::string> JobLineRefused(
     char* argv[],
     const std::function<const char*(const char*)>& variable = {});
 
-// A job is played of a game that plays. What a launch with the job's flag does that no launch with it has
-// played, as the words of a refusal; nothing for a launch that neither turns nor calibrates. `game` is the
-// game's name, `turns` and `calibrates` what the start-up sees of the launch (CalibrationLaunch.h,
-// SeeCalibration; TurnedLaunch.h), `why` its few words for it.
+// A job is played of a game that plays, of a game that is short of its rink mask alone where the mask is of
+// a selected time, and at a rotation that turns the saved output (unit 31j). JobNotPlayedYet says what a
+// launch with the job's flag does that no launch with it has played, as the words of a refusal, and nothing
+// for a launch that is played. It leans on no other question of the start-up: what it refuses stays refused
+// whatever another unit opens of the same line without the flag.
 //
-// Without the flag a managed run that calibrates goes on, and so does a launch that turns the saved output.
-// With it the application's configurator shapes every stage's sinks by the flag
-// (Configurator::configure_encode_job, which switches off every sink that is no file encoder, in the passes
-// of a calibration as in the launch's own graph), and the application never takes the settings' pace for a
-// job, by which a graph that calibrates is kept or made again. No launch has played either:
+// THE MASK IN PASSES. A rink mask of a selected time is made in passes of their own, before the graph the
+// line asks for (PipelineApp.cpp, `rink_mask_preparation_`). With the flag the application's configurator
+// still shapes every stage's sinks by it (Configurator::configure_encode_job, which switches off every sink
+// that is no file encoder), and for a pass the application then shapes the pipeline itself, after
+// everything of the launch (configure_rink_mask_preparation_pipeline, down to use_only_fake_sink): every
+// `sink*` and every `hmaudio*` section off and one sink that discards. So a pass of a job has the sink
+// that discards alone and no audio branch, as a pass of the line without the flag has, whatever the line's
+// own switch of the recorded sound says; and no pace keeps a pass or makes it again. The graph that follows
+// is the job's own, of a game that plays. Such a job is played by both roles (the job's case
+// `mask_passes`), and nothing here refuses it.
 //
-//   "an encode job that would turn the saved output: GAME (WHY): a job plays the saved output at its own
-//   rotation", asked first: a launch that turns writes its game whether it calibrates or not;
+// THE TURN. A job at a rotation that is not the saved output's is its line's launch that turns (unit 30c,
+// TurnedLaunch.h): the configurator drops the game's saved rink mask, stitched still and scoreboard corners
+// once the game is claimed. The stitched-only job then plays the turned panorama into its archive and
+// leaves the game without the three, as the panorama's line does. Program's job makes the turned output's
+// mask, in passes where it is of a selected time, and plays; its corners are retired, so a board it draws
+// or reads is asked for at its first picture, by the environment the job runs in, and the page there, behind
+// the mask's passes and under an archive, is the scoreboard's own question to refuse (ScoreboardLaunch.h).
+// Both are played by both roles (the job's cases `turned_stitched` and `turned_program`), and nothing here
+// refuses a turn.
 //
-//   "an encode job of a game that would be calibrated first: GAME (WHY): a job plays a saved calibration".
-std::optional<std::string> JobNotPlayedYet(
-    const std::string& game, bool turns, bool calibrates, const std::string& why);
+// What no launch with the flag has played stays refused by the job's name, "an encode job of a game that
+// would be calibrated first: GAME (WHY): " and then, in this order:
+//
+//   "a job has no operator to answer a calibration's prompt (VARIABLES)", for a launch that calibrates, in
+//   whatever way, while a prompt's variable asks for its prompt (PromptLaunch.h: the leveling's, the crop's
+//   and the ice mask's review's, each at exactly `1`; a job exported with `--calibration-prompts` keeps
+//   them). The stitching library waits for a prompt's answer with no deadline, and under a finalizer
+//   nobody answers;
+//
+//   "a job plays a saved alignment, and makes a rink mask only where it is of a selected time, in passes of
+//   its own", for a launch that makes its alignment;
+//
+//   "a job frames no saved alignment again", for a launch that frames the saved alignment again (a pending
+//   view edit, saved or staged by the line: unit 30g, ViewEditLaunch.h), whichever graph frames it;
+//
+//   the sentence of a launch that makes its alignment once more, for one that calibrates in the graph it
+//   asks for: a mask of the first frame, which the application makes in the line's graph and then keeps
+//   that graph or makes it again by the pace, and a completion the environment asks for. Kept or made
+//   again, from the recording's beginning or from later, at the settings' pace or not (the application
+//   never takes the settings' pace for a job): no launch with the flag has played either;
+//
+//   "a job makes no rink mask again for a frame the game keeps at another precision than the launch
+//   stitches at". The pass is the one a job plays, but the launch stitches at another precision than the
+//   game's mask was made at (eight bits over a ten-bit frame, or ten over eight), and the AMD launcher,
+//   whose control a job is held to, stitches at ten bits whatever a game says: no launch has played that
+//   job;
+//
+//   "the launch's settings switch the stitcher's own rink mask off
+//   (pipeline.hmstitcher.private-properties.calibrate-field-mask), so the application would make none and
+//   the job would play without one", for Program's job that the start-up sees make its mask, of a game
+//   short of one or at a turn, while the stitcher's own switch of the mask is off in the launch's resolved
+//   pipeline. The start-up takes a mask to be made by the game's state and the mask's time; the
+//   application also asks that switch, of whichever layer names it (StitcherOnePassConfig.h,
+//   hm::StitcherCalibratesFieldMask, which the configurator asks of its pipeline and the start-up of the
+//   launch's), and with it off makes no pass and no mask: the job's own graph would play a game without
+//   one, which is not the job the start-up saw. On the panorama's stage the application writes the switch
+//   itself, by the line's own word for the mask (StitchingCalibrationMode.h), so no layer's value decides
+//   there and nothing is asked of it. The line without the flag is as it was: what the start-up does not
+//   see of such a line is told with unit 30b (CalibrationRecord.h).
+//
+// What the start-up sees of a job's launch that decides it (CalibrationLaunch.h, SeeCalibration;
+// StitchPrecision.h; PromptLaunch.h).
+struct JobsCalibration {
+  // The launch makes its alignment.
+  bool solves = false;
+  // It frames the saved alignment again.
+  bool reframes = false;
+  // It calibrates in the graph the line asks for.
+  bool in_its_own_graph = false;
+  // It makes a rink mask, by the game's state and the mask's time.
+  bool masks = false;
+  // The stitcher's own switch of the mask is off in the launch's resolved pipeline, on Program's line: the
+  // application then makes none.
+  bool stitcher_makes_no_mask = false;
+  // It makes that mask only because the frame the game keeps of it is of another precision than the launch
+  // stitches at.
+  bool for_another_precision = false;
+  // The prompts' variables that ask for their prompt, by name and joined with ", "; empty where none asks.
+  std::string prompted;
+  // The start-up's few words for why the launch calibrates.
+  std::string why;
+
+  bool Calibrates() const {
+    return solves || reframes || in_its_own_graph || masks;
+  }
+};
+std::optional<std::string> JobNotPlayedYet(const std::string& game, const JobsCalibration& seen);
 
 struct ProgramLaunch;
 

@@ -96,7 +96,8 @@ inline constexpr WindowSetting kWindowCalibrationSettings[] = {
      WindowLines::kBoth,
      "1",
      "the launch's sound, which the window switches on for every line: a pass of a calibration writes none, and "
-     "the cameras are synchronized from their own tracks"},
+     "the cameras are synchronized from their own tracks; the closed table holds the key too, as 0 or 1 of an "
+     "exported job's own word, and this constant is not asked of a job's line (CalibrationLaunch.h)"},
     {"output.label",
      WindowSettingKind::kPlaying,
      WindowLines::kBoth,
@@ -545,11 +546,19 @@ std::optional<std::string> RendererNotOpened(const ProgramLaunch& launch);
 // CalibrationValueDoesNotRead). `program` says that Program's graph is the launch's, `forced` that the line
 // says `--force-reconfigure`, `stitched_archive` that the stitched archive is among the line's sinks, and
 // `structural_directory` is the directory of the structural file the launch reads.
+//
+// `job` says that the line is an exported job's, which calibrates and is opened (unit 31j, JobLaunch.h). Such
+// a line names the closed table's keys alone, so this table opens nothing for it by name
+// (CalibrationNamesOutsideItsTable), and the one key both tables hold, the sound's switch, is the closed
+// table's there: 0 or 1 of the line's own word, so the constant is not asked. Everything else here is asked
+// of a job's line as of any: each of those questions only refuses, some for a value a lower layer holds, and
+// keeps a job from ending behind the claim with its game written.
 std::optional<std::string> WindowCalibrationNotOpened(
     const ProgramLaunch& launch,
     bool program,
     bool forced,
     bool stitched_archive,
-    const std::filesystem::path& structural_directory);
+    const std::filesystem::path& structural_directory,
+    bool job = false);
 
 } // namespace hm::application::amd

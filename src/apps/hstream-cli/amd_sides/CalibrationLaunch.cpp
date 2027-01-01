@@ -29,6 +29,7 @@
 #include "hstream/src/libs/common/utils.h"
 #include "hstream/src/libs/media/CutFrameOffset.h"
 #include "hstream/src/libs/program/AmdProgramSettings.h"
+#include "hstream/src/libs/program/ArchiveInterpolation.h"
 #include "hstream/src/libs/program/CalibrationGraphSettings.h"
 #include "hstream/src/libs/program/ProgramBlendSettings.h"
 #include "hstream/src/libs/program/ProgramLaunchConfig.h"
@@ -74,6 +75,14 @@ namespace {
 
 constexpr char kSourcesBuilder[] = "create_multi_source_bin";
 constexpr char kTrackerBuilder[] = "create_tracking_bin";
+// The stitched archive among a line's sinks, by its word.
+constexpr char kStitchedArchive[] = "ENCODE_STITCHED_FILE";
+// The three lines of the closed table that an exported job's line names (unit 31j), whose values are read
+// as far as the application would end a launch for them (CalibrationValueDoesNotRead).
+constexpr std::string_view kOfAJobsLine[] = {
+    "pipeline.hmaudio.enable",
+    "pipeline.sink5.interpolation-method",
+    "pipeline.sink5.bitrate"};
 
 // Whether `text` begins with `with`. A key of a map that is no scalar has no text, and begins with nothing.
 bool Begins(std::string_view text, std::string_view with) {
@@ -235,8 +244,9 @@ std::optional<std::string> CalibrationNamesOutsideItsTable(
     bool turns_alone) {
   // The desktop's main window's settings that are no calibration's stand in a table of their own
   // (WindowCalibration.h), for the lines that window writes where they calibrate: Program's and the
-  // panorama's. A launch that only turns the saved output names the closed table's keys alone.
-  const bool windows = !line.materializes && !turns_alone;
+  // panorama's. A launch that only turns the saved output names the closed table's keys alone, and so does
+  // an exported job's line (unit 31j): no launch with the job's flag has calibrated with one of them named.
+  const bool windows = !line.materializes && !turns_alone && !line.job;
   for (const auto& [path, rank] : launch.configuration.ranks) {
     if (rank < kLaunchRank || CalibrationMayName(path) ||
         (windows && WindowCalibrationMayName(path, !line.calibration_only)))
@@ -246,7 +256,7 @@ std::optional<std::string> CalibrationNamesOutsideItsTable(
           ", and a launch that turns the saved output of " + launch.game.filename().string() +
           " names only the settings the calibration's table opens (kOpenCalibrationSettings)";
     // A line of the window's has two tables, and the refusal names both; a line that only retains a frame
-    // plan's frames has the closed one alone.
+    // plan's frames, and a job's, has the closed one alone.
     return "calibrating: the launch's options or overlay name " + path + ", and a launch that calibrates " +
         launch.game.filename().string() +
         (windows ? " names only the settings its two tables open (kOpenCalibrationSettings, "
@@ -285,8 +295,15 @@ std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& laun
     const hm::config::ProgramConfiguration& resolved = launch.Restored();
     const YAML::Node& document = resolved.values;
     // Each key of the table holds one value: a map or a list there is nothing a reader takes, and the
-    // application's parser of a section reads a text with no handler.
+    // application's parser of a section reads a text with no handler. Of the exported job's three (unit 31j)
+    // that is asked here where the launch's own options or overlay name the key, and of a lower layer below,
+    // as far as the application would end a launch for it: a value of a lower layer that the application's
+    // parser takes or passes over refuses no launch.
     for (const OpenSetting& open : kOpenCalibrationSettings) {
+      if (std::find(std::begin(kOfAJobsLine), std::end(kOfAJobsLine), std::string_view(open.key)) !=
+              std::end(kOfAJobsLine) &&
+          !TheLaunchNames(launch.configuration, open.key))
+        continue;
       const auto value = get_node(document, open.key);
       if (value && value->IsDefined() && (value->IsMap() || value->IsSequence()))
         return unread(
@@ -346,6 +363,54 @@ std::optional<std::string> CalibrationValueDoesNotRead(const ProgramLaunch& laun
       }
       if (!reads)
         return unread(std::string(key) + " is no switch: it reads as 0, 1 or a boolean");
+    }
+    // The switch of the recorded sound (unit 31j), where the launch's own options or overlay name it: 0 and
+    // 1, which the exporter and the desktop write, are what the two programs read alike. The application's
+    // parser of the audio's section reads a whole number, and says and passes over anything else, a map or a
+    // list too, so no value ends a launch behind a write; the launcher's resolver reads 0, 1 or a boolean. A
+    // lower layer's value is therefore asked nothing here: a launch that calibrates over a game's or an
+    // account's boolean goes on, as it did before the key was a line of the table.
+    if (TheLaunchNames(launch.configuration, "pipeline.hmaudio.enable")) {
+      if (const auto value = get_node(document, "pipeline.hmaudio.enable"); value && value->IsDefined() &&
+          !value->IsNull() && !(value->IsScalar() && (value->Scalar() == "0" || value->Scalar() == "1")))
+        return unread("pipeline.hmaudio.enable is no switch of the recorded sound: it reads as 0 or 1");
+    }
+    // The stitched archive's filter and bitrate (unit 31j), where that archive is among the line's sinks. The
+    // application's parser of a sink's section reads no key of a sink that is switched off, and of one that is
+    // on it reads these two once the game is written (deepstream_sink_yaml.cpp, parse_sink_yaml): the filter by
+    // its name, with the application's own function for it, and it ends the parse for a text that is no
+    // filter's; the bitrate as a whole number (`as<gint>()`, which throws for a text and for a number no int
+    // holds). A bitrate that a layer names is the archive's own: the configurator takes it for explicit and
+    // leaves the cameras' bits a pixel out (configurator.cpp, `native_bitrate_is_fixed`), and the sinks' side
+    // then refuses one that is not above nought (ArchiveSettings.cpp). The structural file names neither key.
+    // Both are asked of the launch's merged value, whichever layer names it: the parser ends the launch for a
+    // lower layer's as for the line's own. Where the stitched archive is not among the line's sinks neither
+    // is read by anybody, and neither is asked.
+    if (line.sinks.count(kStitchedArchive) != 0) {
+      for (const char* key : {"pipeline.sink5.interpolation-method", "pipeline.sink5.bitrate"})
+        if (const auto value = get_node(document, key);
+            value && value->IsDefined() && (value->IsMap() || value->IsSequence()))
+          return unread(
+              std::string(key) + " is " + (value->IsMap() ? "a map" : "a list") +
+              " where the application reads one value");
+      if (const auto value = get_node(document, "pipeline.sink5.interpolation-method"); value && value->IsDefined() &&
+          !value->IsNull() && !hm::interpolation_method_from_string(value->as<std::string>()))
+        return unread(
+            "pipeline.sink5.interpolation-method is no filter's name (" + value->as<std::string>() +
+            "): the application reads default, nearest, bilinear, algo1 to algo4, cubic or bicubic, super, lanczos, "
+            "nicest, or 0 to 6");
+      if (const auto value = get_node(document, "pipeline.sink5.bitrate");
+          value && value->IsDefined() && !value->IsNull()) {
+        std::optional<int> bits;
+        try {
+          bits = value->as<int>();
+        } catch (const YAML::Exception&) {
+        }
+        if (!bits || *bits <= 0)
+          return unread(
+              "pipeline.sink5.bitrate is no bitrate of the stitched archive (" + value->as<std::string>() +
+              "): the application reads a whole number above nought that an int holds");
+      }
     }
     // The rotation, by the two keys its option writes: the launcher's resolver reads each value as the
     // configurator's own reader does, one finite number, but for an option's text that is one of YAML's
@@ -1602,7 +1667,8 @@ std::optional<std::string> CalibrationOfALaterPart(
     // run's finalizer.
     // A managed run of the panorama's line. Without the job's flag the line writes no archive and records
     // nothing, so a run of it has nothing to publish, and the start-up takes it under a manifest for no line
-    // before it asks. With the flag it is the stitched-only job (unit 31g), and a job that calibrates is
+    // before it asks. With the flag it is the stitched-only job (unit 31g): the panorama's line makes no rink
+    // mask, so such a job that calibrates makes its alignment or calibrates in the graph it asks for, and is
     // refused by the job's name before this is asked.
     if (managed && line.calibration_only)
       return "calibrating in a managed run: " + name + " would be calibrated before the run that is published (" +
@@ -2273,7 +2339,8 @@ std::optional<std::string> CalibratingLaunchNotOpened(
             !line.calibration_only,
             line.forced,
             /*stitched_archive=*/line.sinks.count("ENCODE_STITCHED_FILE") != 0,
-            config_directory))
+            config_directory,
+            line.job))
       return window;
   } else if (!line.benchmark && !line.scan && !line.materializes) {
     // Two of those settings are refused by the application's own parsers whatever the launch does, behind the

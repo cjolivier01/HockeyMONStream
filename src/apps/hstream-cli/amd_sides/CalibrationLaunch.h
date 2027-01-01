@@ -110,6 +110,21 @@ namespace hm::application::amd {
 // library's preparation of the choices with the matcher's and the filters', and compared with the saved
 // calibration's as they are (ChoiceIsNotTheSavedCalibrations). The blend's two are the launch's that
 // renders, read as the configurator reads them before it writes anything of a calibration.
+//
+// The last three are what the exported job's line names (unit 31j). The first of them is the switch of the
+// recorded sound: the exporter writes it itself for a game that saves no recipe (hstream-job/main.cpp), and
+// a saved recipe names it for the recorded sound. A calibration's pass has no audio branch whatever it
+// says: the application switches every `hmaudio*` section off in a pass's pipeline after everything of the
+// launch (configure_rink_mask_preparation_pipeline, down to use_only_fake_sink), and PipelinesOf shapes a
+// pass so. In the graph that plays it is the setting it is on a line that plays, and the sinks' side is
+// asked for the instance's audio there (ArchiveLaunch.h). The job's case `mask_passes` is its launch for
+// real. The other two are the stitched archive's filter and bitrate, two settings of that archive's own
+// sink that a job's recipe names (a job that turns the saved output writes its game, so its line is held to
+// this table): a pass has that sink switched off, and the graph that plays reads both where the stitched
+// archive is among the line's sinks, once the game is written. So each value is read before the claim as
+// the application reads it there (CalibrationValueDoesNotRead): the filter's name by the application's own
+// function for it, and the bitrate as a whole number above nought that an int holds. The job's case
+// `turned_stitched` is their launch for real: its recipe names both, and `turned_program`'s names neither.
 inline constexpr OpenSetting kOpenCalibrationSettings[] = {
     {"stitching.control_point_matcher", "which matcher finds the control points of the solve this launch makes"},
     {"stitching.control_point_filtering.epipolar_ransac", "a filter of the control points of that solve"},
@@ -149,6 +164,16 @@ inline constexpr OpenSetting kOpenCalibrationSettings[] = {
     {"stitching.control_point_selection", "how the control points of the solve this launch makes are selected"},
     {"stitching.blend_mode", "the stitcher's blend, a choice of the launch that renders"},
     {"stitching.blend_feather_fraction", "the alpha blend's width, with the blend"},
+    {"pipeline.hmaudio.enable",
+     "the switch of the recorded sound, which the exported job's line names: a calibration's pass has no audio "
+     "branch whatever it says, and the graph that plays takes it as a line that plays does; on a line without "
+     "the job's flag the window's table holds the line's own word to 1 as well (WindowCalibration.h)"},
+    {"pipeline.sink5.interpolation-method",
+     "the stitched archive's resize filter, which a job's recipe names for the AMD launcher's sake: where that "
+     "archive is among the line's sinks, CalibrationValueDoesNotRead reads its name as the application does"},
+    {"pipeline.sink5.bitrate",
+     "the stitched archive's bitrate, which a job's recipe names beside its filter: where that archive is among "
+     "the line's sinks, CalibrationValueDoesNotRead reads a whole number above nought, as the application does"},
 };
 
 // A setting the desktop writes at one value itself, and that value as its source has it. The six are one
@@ -279,6 +304,12 @@ struct CalibratingLine {
   bool materializes = false;
   // The line asks for the source's pace (`--render-realtime`).
   bool paced = false;
+  // The line is an exported job's (`--encode-job`, unit 31g). A job that calibrates and is opened (unit 31j)
+  // names the closed table's keys alone: no launch with the flag has calibrated with a setting of the
+  // window's table named, so that table is not opened for its line by name (CalibrationNamesOutsideItsTable),
+  // and its one constant, the sound's switch, is the closed table's there. What only refuses of the window's
+  // table is asked of a job's line as of any (WindowCalibration.h, WindowCalibrationNotOpened).
+  bool job = false;
 
   // A launch of Program makes the rink mask; one of the panorama alone where it is asked for it.
   bool MakesMask() const {
@@ -299,7 +330,8 @@ struct CalibratingLine {
 // or a list where the application's parser of a section reads a text: that parser has no handler, and the
 // process ends with the game claimed. So each key's value in the document the configurator resolves is read
 // here first, with the application's own reader where the library publishes it and in that reader's words:
-//   - every key: one value, no map and no list, whichever layer made it one;
+//   - every key but the exported job's three, which are read as far as the application would end a launch
+//     for them (below): one value, no map and no list, whichever layer made it one;
 //   - the matcher and the two filters, with every other choice of the calibration from whichever layer:
 //     hm::stitching::PrepareCalibrationBackendChoices, the library's own preparation that the configurator
 //     calls (Configurator::persist_effective_stitching_backend_choices), on copies;
@@ -319,6 +351,22 @@ struct CalibratingLine {
 //   - the three switches (`telemetry.enabled`, the cropper's `show-scoreboard`, the job's
 //     `capture_telemetry`): 0, 1 or a YAML boolean, as the configurator and the launcher's resolvers read
 //     a switch;
+//   - the switch of the recorded sound (`pipeline.hmaudio.enable`, unit 31j), where the launch's own options
+//     or overlay name it: 0 or 1, the two numbers the exporter and the desktop write. The application's
+//     parser of the audio's section reads the key as a whole number and keeps what it had for anything else,
+//     a map or a list too (parse_hmaudio_yaml, set_config_from_yaml, which prints the error and goes on);
+//     the AMD launcher's resolver reads 0, 1 or a YAML boolean (hm::program::ResolveProgramAudioConfig). One
+//     of the two numbers is what both read alike. No value of the key ends a launch behind a write, so a
+//     lower layer's is asked nothing: a launch that calibrates over a game's or an account's boolean goes on;
+//   - the stitched archive's filter and bitrate (`pipeline.sink5.interpolation-method`, `pipeline.sink5.bitrate`,
+//     unit 31j), where the stitched archive is among the line's sinks, whichever layer names them: the
+//     application's parser reads no key of a sink that is switched off, and ends the launch for these two of
+//     one that is on, behind the game's writes. The filter is a name hm::interpolation_method_from_string
+//     knows, which is the parser's own test (parse_sink_yaml ends the parse for any other text). The bitrate
+//     is what the parser's `as<gint>()` reads, a whole number an int holds, and above nought: a bitrate that
+//     a layer names is the archive's own, and the sinks' side refuses one that is not (ArchiveSettings.cpp).
+//     A map or a list at either is refused there too. Where the stitched archive is not among the line's
+//     sinks neither key is read by anybody, and neither is asked;
 //   - the detector's file, the model cache's directory and the sound device are texts: any one value;
 //   - the rotation's two keys: hm::program::ResolveCalibrationRotation, which reads each value as the
 //     configurator's own reader does (Configurator's effective_stitch_output_rotation: one finite number,
@@ -944,9 +992,10 @@ std::optional<std::string> PanoramaLineReadsNoRecording(const ProgramLaunch& lau
 // `managed` says that the launch is a managed run (HSTREAM_JOB_MANIFEST): refused of the panorama's line.
 // Without the job's flag that line writes no archive and records nothing, so that a run of it has nothing
 // to publish, and the start-up takes it under a manifest for no line before it asks this. With the flag it
-// is the stitched-only job (JobLaunch.h, unit 31g), whose run publishes its archive: a job the start-up
-// sees calibrate is refused by the job's own name before this is asked, so the sentence here is said of no
-// line.
+// is the stitched-only job (JobLaunch.h, unit 31g), whose run publishes its archive. The panorama's line
+// makes no rink mask, so a stitched-only job the start-up sees calibrate makes its alignment or calibrates
+// in the graph it asks for, and is refused by the job's own name before this is asked (JobNotPlayedYet):
+// the sentence here is said of no line.
 std::optional<std::string> CalibrationOfALaterPart(
     const ProgramLaunch& launch,
     const CalibratingLine& line,
@@ -1058,9 +1107,9 @@ std::optional<std::string> ViewEditInputsNotRetained(const ProgramLaunch& launch
 //
 // The three facts are read as the application reads them (PipelineApp.cpp):
 //   - the pace: the line's `--render-realtime`, or `playback.realtime` of the launch's settings where it
-//     reads as a YAML boolean. An opened line that calibrates is no exported job's (a job the start-up
-//     sees calibrate is refused by the job's name before this is asked: JobLaunch.h, unit 31g), has no
-//     headless render and is no benchmark's, which is what else the application asks there;
+//     reads as a YAML boolean. An opened line that calibrates in the graph it asks for is no exported
+//     job's (such a job is refused by the job's name before this is asked: JobLaunch.h, units 31g and 31j),
+//     has no headless render and is no benchmark's, which is what else the application asks there;
 //   - the start: the line's `--start-time`, else `playback.start_seconds` of the launch's settings
 //     (hm::program::ResolveProgramPlaybackStart, whose arithmetic is the application's);
 //   - the reference: the line's `--stitch-frame-time`, else `stitching.stitch_frame_time` as the
