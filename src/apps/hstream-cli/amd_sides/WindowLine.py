@@ -663,10 +663,11 @@ CALIBRATING_VARIABLES = {
         OPEN, "the desktop's own claim, as on a line that plays; no launch on a device has calibrated under it: "
               "no case is a desktop, and none sets it"),
     "HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR": (
-        PLAYED, "unit 30d: kept on a launch that calibrates, where its value is an absolute path of a directory, "
-                "as the window's is, a launch paused in a graph the application keeps under a preview among "
-                "them (unit 30m); refused on a launch that turns the saved output, and on one that calibrates "
-                "in a graph the application keeps with an archive on its line or in a managed run (unit 30m)"),
+        PLAYED, "unit 30d: kept on a launch that calibrates, frames a saved view again or turns the saved "
+                "output, where its value is an absolute path of a directory, as the window's is, a launch "
+                "paused in a graph the application keeps under a preview among them (unit 30m); refused on one "
+                "that calibrates in a graph the application keeps with an archive on its line or in a managed "
+                "run (unit 30m)"),
     "HM_NO_SCOREBOARD": (PLAYED, "the shared selector's and the cropper's own; a board in use: unit 30d"),
     "HSTREAM_UI_BACKEND_SESSION": (NEVER, "another backend's"),
     "HM_UI_INITIAL_LAUNCH": (NEVER, "another backend's"),

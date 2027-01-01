@@ -235,6 +235,16 @@ JOB_MAKES_NO_MASK = ("an encode job of a game that would be calibrated first: ga
                      "switch the stitcher's own rink mask off "
                      "(pipeline.hmstitcher.private-properties.calibrate-field-mask), so the application would make "
                      "none and the job would play without one")
+# A job whose board has no corners behind a calibration, with nobody to ask (unit 30d): no launch with the
+# job's flag has come to a first picture without corners behind the mask's passes or a turn.
+JOB_NOBODY_BEHIND = ("an encode job whose scoreboard has no corners behind a calibration, with nobody to ask "
+                     "(--encode-job with %s=1): the launch draws or reads a scoreboard, and Program of game would "
+                     "come to its first picture without corners once the game is calibrated; no launch has played a "
+                     "job there")
+JOB_NOBODY_BEHIND_A_TURN = ("an encode job whose scoreboard has no corners behind a turn of the saved output, with "
+                            "nobody to ask (--encode-job with %s=1): the launch draws or reads a scoreboard, and "
+                            "Program of game would come to its first picture without corners once the turned output's "
+                            "rink mask is made; no launch has played a job there")
 JOB_TURNS_TO_A_PAGE = ("selecting the scoreboard's corners behind a turn of the saved output, with an archive or a "
                        "preview on the launch: the launch draws or reads a scoreboard, and Program of game would ask "
                        "for its corners at its first picture once the turned output's rink mask is made")
@@ -1390,13 +1400,8 @@ def main():
                     "a preview whose environment says neither 0 nor 1", switched_off, line=preview,
                     HSTREAM_AMD_PREVIEW_OFFSCREEN="2")
     program_refused([], selector, "a preview of a game without a rink mask", complete, line=preview, **unserved)
-    # With an operator to ask, the page behind a calibration is played under a preview, as into
-    # the sink that discards: that launch goes on and needs a device, and no row launches it. Into archives
-    # alone the page stays refused by name, since no launch has played it: its rows are with the archives'
-    # below.
-    behind = ("selecting the scoreboard's corners behind a calibration, into archives alone: the launch draws or "
-              "reads a scoreboard, and Program of game would ask for its corners at its first picture once the game "
-              "is calibrated")
+    # With an operator to ask, the page behind a calibration is played under a preview and into archives
+    # alone, as into the sink that discards: that launch goes on and needs a device, and no row launches it.
     # A render sink's own size, clock or lateness, named by a layer: the AMD preview has each by another
     # rule, and the launch is refused by name before the game is claimed, with everything as it was.
     for key, what in (("width", "size"), ("height", "size"), ("sync", "clock"), ("qos", "lateness")):
@@ -1442,6 +1447,19 @@ def main():
     program_refused(["--enable-sinks=RENDER"], managed + "Archive publication requires a video sink",
                     "a managed run into archives whose line has a preview alone", run_of, line=PROGRAM_OF,
                     HSTREAM_JOB_MANIFEST="../home/run.yaml")
+    # The selector's page behind a calibration in a managed run: no launch has played one under a manifest,
+    # and it is refused by name before the game is claimed, into archives alone and under a preview beside
+    # an archive. The desktop's Play into archives of a new game is such a run.
+    under_manifest = ("selecting the scoreboard's corners behind a calibration in a managed run: the launch draws "
+                      "or reads a scoreboard, and Program of game would ask for its corners at its first picture "
+                      "once the game is calibrated; no launch of the one application has played that page under a "
+                      "manifest")
+    run_of = dict(complete)
+    run_of["~/run.yaml"] = "state: running\ntelemetry_only: false\n"
+    for sinks in ("ENCODE_FILE", "RENDER,ENCODE_FILE"):
+        program_refused(["--enable-sinks=" + sinks], under_manifest,
+                        f"a managed run into {sinks} of a game without a rink mask, with an operator to ask", run_of,
+                        line=PROGRAM_OF, HSTREAM_JOB_MANIFEST="../home/run.yaml", HSTREAM_AMD_PREVIEW_OFFSCREEN="1")
     recorded = beside + "beside a recording the launch names (a telemetry directory with RENDER and FAKE)"
     named = "--options=pipeline.ds-playtracker.private-properties.telemetry-db-dir=../home/recordings"
     program_refused([named], recorded,
@@ -1654,6 +1672,21 @@ def main():
     playback_refused(["--options=stitching.stitch_rotate_degrees=1.5"],
                      turned_names("stitching.stitch_rotate_degrees"),
                      "a stitched playback turned by another spelling of the rotation", complete)
+    # Under the layout's variable, which the desktop sets for every launch, a launch that turns is asked as
+    # without it (unit 30d): the variable is kept on a turn, on the panorama's line and on Program's, and the
+    # key still answers behind it. A value that is no directory is refused on a turn as on any line.
+    turn = "--options=stitching.post_stitch_rotate_degrees=1.5"
+    playback_refused([turn, stitcher], turned_names("stitching.use_cuda_pano_n"),
+                     "a stitched playback turned under the layout's variable", complete,
+                     HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR=kept_frames)
+    program_refused([turn, hidden, stitcher],
+                    "calibrating: the launch's options or overlay name stitching.use_cuda_pano_n, and a launch that "
+                    "calibrates game names only the settings its two tables open (kOpenCalibrationSettings, "
+                    "kWindowCalibrationSettings)",
+                    "Program turned under the layout's variable, its board hidden: it makes its mask, and the key "
+                    "answers as of a launch that calibrates", program, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR=kept_frames)
+    playback_refused([turn], frame, "a stitched playback turned under a layout's variable that names no directory",
+                     complete, HSTREAM_SCOREBOARD_LAYOUT_FRAME_DIR="frames")
     playback_refused(["--settings-overlay=../home/rotating.yaml"], turned_names("stitching.use_cuda_pano_n"),
                      "a stitched playback turned by an overlay", dict(complete, **built))
     playback_refused([stitcher], turned_names("stitching.use_cuda_pano_n"),
@@ -1702,8 +1735,6 @@ def main():
         line = ["--enable-sinks=" + sinks]
         program_refused(line, selector, f"Program into {sinks} without a rink mask", complete, line=PROGRAM_OF,
                         **unserved)
-        program_refused(line, behind, f"Program into {sinks} without a rink mask, with an operator to ask", complete,
-                        line=PROGRAM_OF)
     program_refused(["--enable-sinks=" + ARCHIVES, "--options=output.rink-map.size=huge"],
                     "a Program launch the AMD launcher refuses: Invalid output.rink-map size, position or "
                     "pool-frames (2..32)", "Program into its archives with a rink map that does not resolve",
@@ -2477,6 +2508,17 @@ def main():
                 "calibrates game names only the settings its table opens (kOpenCalibrationSettings)",
                 "a job of a game without its rink mask, with a key outside the calibration's table", unmasked,
                 **under)
+    # The same game with corners nobody has chosen (unit 30d). The job's page behind the mask's passes is the
+    # managed run's refusal, as its line's. With nobody to ask the job would come to its first picture without
+    # corners, which a job of a game that plays has played and no job behind passes: by the job's name.
+    unchosen = program_game(without=("rink_mask_0.png",))
+    unchosen["~/run.yaml"] = running["~/run.yaml"]
+    job_refused(job, under_manifest, "a job of a game without its rink mask whose board's corners nobody has chosen",
+                unchosen, **under)
+    for variable in ("HSTREAM_PROGRAM_BATCH", "HM_NO_SCOREBOARD"):
+        job_refused(job, JOB_NOBODY_BEHIND % variable,
+                    f"the same job with nobody to ask behind the mask's passes, under {variable}", unchosen, **under,
+                    **{variable: "1"})
     # The window's table (unit 30i) opens no key for a job's line: the tone's, which a line without the flag that
     # calibrates may name, is a key outside the job's one table.
     job_refused([*job, "--options=video_out.tone.exposure=0"],
@@ -2537,6 +2579,10 @@ def main():
     # stitched-only job goes on and needs a device; here it also names a key the closed table does not open.
     job_refused([*job, "--stitch-rotate-degrees=1.5"], JOB_TURNS_TO_A_PAGE,
                 "a job that turns the saved output, whose board would be asked for at a page", running, **under)
+    # Run detached the same job would come to its first picture without corners: the job's own refusal, in
+    # the turn's words.
+    job_refused([*job, "--stitch-rotate-degrees=1.5"], JOB_NOBODY_BEHIND_A_TURN % "HSTREAM_PROGRAM_BATCH",
+                "a detached job that turns the saved output", running, **under, HSTREAM_PROGRAM_BATCH="1")
     job_refused([*stitched_only, "--stitch-rotate-degrees=1.5", "--options=pipeline.sink5.codec=2"],
                 "turning the stitched output: the launch's options or overlay name pipeline.sink5.codec, and a "
                 "launch that turns the saved output of game names only the settings the calibration's table opens "
