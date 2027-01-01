@@ -4,10 +4,15 @@
 import argparse
 import hashlib
 import json
+import os
 import tempfile
 from collections import Counter
 from pathlib import Path
 from xml.etree import ElementTree
+
+# ONNX Runtime's package sends what a process runs to Microsoft unless this is set before it is imported
+# (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 import numpy as np
 from check_appearance_backend import migraphx_runner, tensorrt_runner

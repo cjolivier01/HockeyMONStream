@@ -25,11 +25,15 @@
 // discards, under a preview and under a preview beside an archive: where the calibration is
 // made in passes of their own the page is the playing graph's, and where the line's own graph calibrates
 // the application makes that graph again and the page is the cropper's of the graph that replaces it, or,
-// from the recording's beginning and not paced, keeps it, and that graph's own cropper asks. Two
-// pages stay refused by name, because no launch has played either: the page behind a calibration of a
+// from the recording's beginning and not paced, keeps it, and that graph's own cropper asks. Three
+// pages stay refused by name, because no launch has played any of them: the page behind a calibration of a
 // launch that writes archives alone (an archive's sink waits for no picture since unit 26d, which was what
-// stood in that page's way); and, where the launch writes an archive or shows a preview, the page behind a
-// turn of the saved output (unit 30c).
+// stood in that page's way); where the launch writes an archive or shows a preview, the page behind a
+// turn of the saved output (unit 30c); and, where the launch writes an archive or shows a preview, the page
+// of a graph the application keeps (unit 30m), which is played into the sink that discards alone. A kept
+// graph's outputs are that graph's own since unit 30m, and until then unit 30b's question of such a graph
+// refused these launches ahead of this one. The layout's variable on a kept graph under an output is refused
+// by name with it (LayoutFrameNotKept).
 //
 // One state the start-up does not read as the application does: a game under a saved owner whose settings
 // name a stitched output and corners and whose six mapping files are gone, launched with a rink mask of the
@@ -248,7 +252,15 @@ std::optional<std::string> ReadLayoutFrameVariable();
 // sees the launch turn the saved output (unit 30c), whether Program's line then makes the mask again for the
 // turned output or the panorama's line plays it without one: no launch has played a turn with the variable,
 // and it is refused. A launch that frames a saved alignment again (unit 30g) is asked nothing more.
-std::optional<std::string> LayoutFrameNotKept(const std::optional<std::string>& variable, bool turns);
+// `kept_under_outputs`: the start-up sees the launch calibrate in a graph the application keeps, with an
+// archive or a preview on the launch (unit 30m, ScoreboardLine::kept_under_outputs): the pause that keeps
+// the picture would be a pause of the graph that calibrated, with the launch's outputs open on it, and no
+// launch has played one; refused in a sentence of its own. Where the line's own graph calibrates and is
+// made again, and behind a calibration's passes, the variable is kept, as into the sink that discards.
+std::optional<std::string> LayoutFrameNotKept(
+    const std::optional<std::string>& variable,
+    bool turns,
+    bool kept_under_outputs = false);
 
 // Why the directory a launch's readings' timeline is written to does not resolve, as the words of a
 // refusal; nothing where it resolves and where the launch keeps none. The configurator resolves it once the
@@ -297,6 +309,12 @@ struct ScoreboardLine {
   // The start-up sees the launch frame a saved alignment again (unit 30g): no launch has played a camera
   // behind a view edit.
   bool reframes = false;
+  // The start-up sees the launch calibrate in the graph it asks for, which the application keeps and goes
+  // on playing in (CalibrationLaunch.h, TheCalibrationKeepsItsGraph), and the launch writes an archive or
+  // shows a preview. The outputs of such a graph are that graph's own since unit 30m, and the launches that
+  // showed it draw and read no board: the selector's page at a kept graph's first picture under an output,
+  // and the layout's variable on such a graph, no launch has played, and each is refused by name here.
+  bool kept_under_outputs = false;
 };
 
 // Why a resolved launch of either playback line is not opened for its scoreboard, as the words of a
@@ -311,13 +329,16 @@ struct ScoreboardLine {
 // a turn of the saved output where the launch writes an archive or shows a preview ("selecting the
 // scoreboard's corners behind a turn of the saved output, with an archive or a preview on the launch: ..."),
 // which no launch has played; the selector's page behind
-// a calibration where the launch writes archives alone ("selecting the scoreboard's corners behind a
-// calibration, into archives alone: ..."), which no launch has played either: behind a calibration
-// the page is played into the sink that discards and under a preview; the layout's variable; and
-// the timeline's directory. The panorama's line has no cropper, draws no board and opens no selector, and
-// the configurator reads its reading settings all the same: reading settings that do not resolve ("a launch
-// the application refuses once the game is claimed: ..."), the layout's variable, and the timeline's
-// directory.
+// a calibration that is made in a graph the application keeps, where the launch writes an archive or shows a
+// preview ("selecting the scoreboard's corners behind a calibration made in a graph the application keeps,
+// with an archive or a preview on the launch: ..."), which no launch has played (unit 30m); the selector's
+// page behind a calibration where the launch writes archives alone ("selecting the scoreboard's corners
+// behind a calibration, into archives alone: ..."), which no launch has played either: behind a calibration
+// the page is played into the sink that discards, and under a preview where the graph that calibrated is
+// made again or the calibration is made in passes; the layout's variable; and the timeline's directory. The
+// panorama's line has no cropper, draws no board and opens no selector, and the configurator reads its
+// reading settings all the same: reading settings that do not resolve ("a launch the application refuses
+// once the game is claimed: ..."), the layout's variable, and the timeline's directory.
 std::optional<std::string> ScoreboardLaunchNotOpened(const ProgramLaunch& launch, const ScoreboardLine& line);
 
 // Whether a launch that is opened asks for its corners at its first picture: Program's line, a board that
