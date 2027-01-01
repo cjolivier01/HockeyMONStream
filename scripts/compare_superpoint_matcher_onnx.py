@@ -10,8 +10,13 @@ Use the FP32 or CUDA production graph; its extractor is bypassed for this check.
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
+
+# ONNX Runtime's package sends what a process runs to Microsoft unless this is set before it is imported
+# (docs/user-storage.md).
+os.environ["ORT_DISABLE_TELEMETRY"] = "1"
 
 import cv2
 import numpy as np

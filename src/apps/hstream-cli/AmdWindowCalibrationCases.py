@@ -37,9 +37,11 @@ calibration has, and a case is no desktop: it asks the program under test's own 
                     switched off: the panorama's line with the group and the count; the alignment is made
                     in the launch's own graph, which is made again behind it, and the stitched picture plays.
                     The case is of a start behind the recording's beginning, and refuses another: from the
-                    beginning, not paced, the application keeps the graph it calibrates in and refuses the
-                    line for the monitor on it, where the launcher calibrates in passes and plays it; no
-                    case here plays that
+                    beginning, not paced, the application keeps the graph it calibrates in, and it refuses
+                    this line there for the scoreboard layout's variable, which is not kept on a kept graph
+                    under an output (the monitor on such a graph is played without the variable: the
+                    calibration's cases), where the launcher calibrates in passes and plays it; no case
+                    here plays that
     restart         Restart Stage, which the window forces for a run in Stitching Calibration mode alone. A
                     game calibrated in that mode by a desktop that embeds no window, with Render off (the
                     panorama's line into the sink that discards, the leveling and the crop asked and
@@ -456,7 +458,8 @@ def new_preview(line):
 
 def new_stitched(line):
     # From the recording's beginning the line is another launch: the application keeps a graph that is not
-    # paced, starts there and has its reference there, and refuses the monitor on it before the game is claimed.
+    # paced, starts there and has its reference there, and refuses this line before the game is claimed, for
+    # the scoreboard layout's variable on a kept graph under an output.
     assert float(line.context.start) > 0, (
         line.name, "this case plays from behind the recording's beginning", line.context.start)
     owner = line.staged(more=NO_DIALOGS, record=PANORAMAS_RECORD)
