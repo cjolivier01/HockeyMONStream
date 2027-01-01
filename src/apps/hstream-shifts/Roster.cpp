@@ -1,5 +1,5 @@
 // hstream-shifts roster: a game's roster, the numbers each side wore: typed a side at a time, taken from
-// another game, or shown.
+// another game, or shown; and what another source calls one of its players.
 #include <filesystem>
 #include <iostream>
 #include <optional>
@@ -50,11 +50,39 @@ std::string Shown(const shifts::Roster& roster) {
   }
   return text;
 }
+
+// --known-as SOURCE SIDE:NUMBER=OTHER: under which number a scoresheet or an analyst's table lists a player.
+struct KnownAs {
+  std::string source;
+  shifts::PlayerKey player;
+  std::string other; // empty: the entry is taken away
+};
+constexpr char kHowKnownAsIsWritten[] =
+    "--known-as is SOURCE SIDE:NUMBER=OTHER, such as scoresheet home:22=52: SOURCE is scoresheet or analyst, OTHER "
+    "the one or two digits that source lists the player under, and nothing after the = takes the entry away";
+KnownAs ParseKnownAs(const std::string& source, const std::string& entry) {
+  KnownAs known;
+  known.source = source;
+  const size_t equals = entry.find('=');
+  const auto player = shifts::ParsePlayerKey(entry.substr(0, equals));
+  if ((source != "scoresheet" && source != "analyst") || equals == std::string::npos || !player)
+    throw UsageError{kHowKnownAsIsWritten};
+  known.player = *player;
+  known.other = entry.substr(equals + 1);
+  bool digits = known.other.size() <= 2;
+  for (const char digit : known.other)
+    digits = digits && digit >= '0' && digit <= '9';
+  if (!digits)
+    throw UsageError{kHowKnownAsIsWritten};
+  return known;
+}
 } // namespace
 
 int Roster(const std::vector<std::string>& words) {
   // --set may be given once a side.
   std::vector<std::string> typed, rest;
+  // --known-as SOURCE SIDE:NUMBER=OTHER takes two words, and may be given once a player and source.
+  std::vector<KnownAs> known;
   bool options = true;
   for (size_t i = 0; i < words.size(); ++i) {
     const std::string& word = words[i];
@@ -64,6 +92,11 @@ int Roster(const std::vector<std::string>& words) {
       typed.push_back(words[++i]);
     } else if (options && word.rfind("--set=", 0) == 0) {
       typed.push_back(word.substr(6));
+    } else if (options && word == "--known-as") {
+      if (i + 2 >= words.size())
+        throw UsageError{kHowKnownAsIsWritten};
+      known.push_back(ParseKnownAs(words[i + 1], words[i + 2]));
+      i += 2;
     } else {
       options = options && word != "--";
       rest.push_back(word);
@@ -75,7 +108,8 @@ int Roster(const std::vector<std::string>& words) {
   const fs::path game = arguments.plain()[0];
   // --suggest prints what a scan read and changes nothing: it goes alone, but for the run's number.
   if (arguments.Flag("--suggest")) {
-    if (!typed.empty() || arguments.Value("--own") || arguments.Value("--copy-from") || arguments.Flag("--show"))
+    if (!typed.empty() || !known.empty() || arguments.Value("--own") || arguments.Value("--copy-from") ||
+        arguments.Flag("--show"))
       throw UsageError{"--suggest prints the numbers a scan read and writes nothing: it goes with --run N alone"};
     std::optional<int64_t> run;
     if (const auto text = arguments.Value("--run"))
@@ -107,7 +141,7 @@ int Roster(const std::vector<std::string>& words) {
   const auto copy_from = arguments.Value("--copy-from");
   if (copy_from && copy_from->empty())
     throw UsageError{"--copy-from names another game's directory"};
-  const bool changes = !sides.empty() || own || copy_from;
+  const bool changes = !sides.empty() || own || copy_from || !known.empty();
 
   std::error_code error;
   if (!fs::is_directory(game, error))
@@ -183,6 +217,11 @@ int Roster(const std::vector<std::string>& words) {
     // A roster that only says its own side so far has its two sides to come.
     if (!tree.Member("teams"))
       tree.Set("teams", shifts::json::Node::Object());
+    // What another source calls a player, last: of the sides as this command leaves them.
+    for (const KnownAs& entry : known)
+      if (const absl::Status said = shifts::SetRosterKnownAs(&tree, entry.source, entry.player, entry.other);
+          !said.ok())
+        return Fail(said);
     if (shifts::json::Print(tree) == before) {
       std::cout << "the roster says that already: nothing is written\n" +
               (arguments.Flag("--show") ? Shown(loaded->roster) : "")

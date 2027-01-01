@@ -72,11 +72,11 @@ DONE, FAILED, USAGE, REFUSED, MISSING, TRY_LATER, CONFIGURATION, STOPPED = 0, 1,
 SYNOPSIS = ("Usage: hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]"
             " [--no-wait] [--follow-stdin]\n")
 SUMMARY = "Copies the time ranges RANGES.txt lists out of SOURCE.mp4 into the new file OUT.mp4, without decoding.\n"
-IMPORT = ("import GAME --name NAME FILE --format table|times|list [--player SIDE:NUMBER]\n"
+IMPORT = ("import GAME --name NAME FILE --format table|times|list|rows [--player SIDE:NUMBER] [--side SIDE]\n"
           "      (--clock game | --clock archive --archive FILE [--archive-start TIME]) [--bounds stay|clip]\n"
           "      [--teams TEAM=SIDE,TEAM=SIDE] [--game-id ID]")
-IMPORT_SUMMARY = ("Makes the game's list imported-NAME from a table of shifts, a player's list of times or a detector's "
-                  "document.\n")
+IMPORT_SUMMARY = ("Makes the game's list imported-NAME from a table of shifts, a player's list of times, a detector's "
+                  "document or the league's shift rows.\n")
 LIST = ("list GAME [--shifts NAME | --run N] [--player SIDE:NUMBER | --review N | --json]\n"
         "      [--format times|chapters --player SIDE:NUMBER [--archive FILE] [--game-id ID]]")
 LIST_SUMMARY = ("Prints a list of the game with its corrections applied: each player's shifts, what to check, what to "
@@ -85,15 +85,18 @@ VIDEO = ("video GAME (--player SIDE:NUMBER ... | --own | --team SIDE) [--shifts 
          "      [--route KIND | --archive FILE] [--include-uncertain | --only-uncertain] [--no-trim] [--dry-run]\n"
          "      [--game-id ID]")
 VIDEO_SUMMARY = "Cuts one video a player out of an archive of the game: the clips of his shifts, into GAME/shifts/.\n"
-ROSTER = ("roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME] [--show]\n"
+ROSTER = ("roster GAME [--set SIDE=LIST ...] [--own SIDE] [--copy-from OTHER_GAME]\n"
+          "      [--known-as SOURCE SIDE:NUMBER=OTHER ...] [--show]\n"
           "  hstream-shifts roster GAME --suggest [--run N]")
-ROSTER_SUMMARY = ("Types, copies or shows the game's roster: the numbers each side wore, and which side is the "
-                  "owner's; or prints the numbers a scan read, as a roster to type.\n")
+ROSTER_SUMMARY = ("Types, copies or shows the game's roster: the numbers each side wore, which side is the owner's, "
+                  "and what a scoresheet or an analyst's table calls a player; or prints the numbers a scan read, as "
+                  "a roster to type.\n")
 CORRECT = ("correct GAME (--video FILE | --player SIDE:NUMBER) (--confirm K | --drop K | --give K --to SIDE:NUMBER |\n"
            "      --on A-B | --off A-B | --same-as SIDE:NUMBER) [--clock game] [--shifts NAME | --run N]\n"
-           "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N]")
+           "  hstream-shifts correct GAME (--undo | --redo) [--shifts NAME | --run N]\n"
+           "  hstream-shifts correct GAME --sheet FILE [--apply] [--shifts NAME | --run N]")
 CORRECT_SUMMARY = ("Says of a shift that it is the player's, is not, or is another's, or when he was on the ice; or "
-                   "takes that back.\n")
+                   "takes that back; or says what a sheet that a person changed says.\n")
 SCAN = ("scan GAME [--run N | --database FILE --archive FILE [--pairing-asserted]] [--allow-drawn-picture]\n"
         "      [--restart] [--work-dir DIR] [--game-start TIME] [--game-id ID]")
 SCAN_SUMMARY = ("Reads the sweater numbers of a finished run from its Program archive and its telemetry into the "
@@ -106,6 +109,9 @@ SOLVE_SUMMARY = ("Finds each player's shifts from a run's evidence and the game'
 DETECT = "detect GAME [--run N] [--work-dir DIR] [--game-id ID]"
 DETECT_SUMMARY = ("Scans a finished run and solves it; for a game without a roster it prints the numbers to type "
                   "one from.\n")
+SHEET = "sheet GAME [--shifts NAME | --run N] [--route KIND | --archive FILE] [--out FILE] [--game-id ID]"
+SHEET_SUMMARY = ("Writes a list of the game with its corrections applied as a sheet for a spreadsheet program, into "
+                 "GAME/shifts/: `correct --sheet` takes it back.\n")
 ALL = ("Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n"
        "  hstream-shifts cut SOURCE.mp4 OUT.mp4 RANGES.txt [--any-key-picture]\n"
        "      " + SUMMARY +
@@ -117,6 +123,7 @@ ALL = ("Usage: hstream-shifts COMMAND ... [--no-wait] [--follow-stdin]\n"
        "  hstream-shifts " + SCAN + "\n      " + SCAN_SUMMARY +
        "  hstream-shifts " + SOLVE + "\n      " + SOLVE_SUMMARY +
        "  hstream-shifts " + DETECT + "\n      " + DETECT_SUMMARY +
+       "  hstream-shifts " + SHEET + "\n      " + SHEET_SUMMARY +
        "A command stops on SIGINT and SIGTERM. With --follow-stdin it also stops on a line `q` or `quit`\n"
        "and at the end of its standard input. A command that changes a game waits while another shift\n"
        "command changes the same game; with --no-wait it ends with status 75 instead.\n"
@@ -2139,8 +2146,8 @@ def import_usage(games):
             ((game, games.table, "--name", "recovery"), listed("recovery")),
             ((game, games.table, "--name", "a_recovery_journal"), listed("journal")),
             ((game, games.table, "--name", "hstream-finalize-1"), listed("hstream-finalize-")),
-            (base, "--format is table, times or list"),
-            (base + ("--format", "sheet"), "--format is table, times or list"),
+            (base, "--format is table, times, list or rows"),
+            (base + ("--format", "sheet"), "--format is table, times, list or rows"),
             (table, clock),
             (table + ("--clock", "wall"), clock),
             (table + ("--clock", "archive"), "--clock archive and --archive FILE go together"),
@@ -4133,7 +4140,7 @@ def rosters(games):
                              "nothing: it goes with --run N alone"),
                             ((game, "--run", "3"), "--run goes with --suggest: it names the run whose evidence is "
                              "read"),
-                            ((game, "--known-as", "scoresheet"), "unknown option --known-as")):
+                            ((game, "--names", "scoresheet"), "unknown option --names")):
         result = games.run("roster", *arguments)
         assert result.returncode == USAGE and result.stdout == "", (arguments, result)
         assert result.stderr == f"hstream-shifts roster: {said}\n" + usage, (arguments, result.stderr)
@@ -4463,7 +4470,8 @@ def corrections(games):
 
     # What `correct` does not take.
     usage = f"Usage: hstream-shifts {CORRECT} [--no-wait] [--follow-stdin]\n"
-    one = "correct takes one of --confirm, --drop, --give, --on, --off and --same-as, or --undo, or --redo"
+    one = ("correct takes one of --confirm, --drop, --give, --on, --off and --same-as, or --undo, or --redo, or "
+           "--sheet FILE")
     whose = "correct takes whose shifts: --video FILE, a video of his, or --player SIDE:NUMBER"
     whole = " takes back or brings back a whole command: it names no video, no player and no time"
     numbered = " takes a shift's number, such as 5, or a candidate's, such as c3"
@@ -4510,7 +4518,7 @@ def corrections(games):
             ((game, "--undo", "--undo"), "--undo is given twice"),
             ((game, *who, "--confirm"), "--confirm needs a value"),
             ((game, *who, "--confirm", "1", "--confirm", "2"), "--confirm is given twice"),
-            ((game, *who, "--sheet", "a.csv"), "unknown option --sheet")):
+            ((game, *who, "--grid", "a.csv"), "unknown option --grid")):
         result = games.run("correct", *arguments)
         assert result.returncode == USAGE and result.stdout == "", (arguments, result)
         assert result.stderr == f"hstream-shifts correct: {said}\n" + usage, (arguments, result.stderr)
