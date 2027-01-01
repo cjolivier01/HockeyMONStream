@@ -308,13 +308,15 @@ int Correct(const std::vector<std::string>& words) {
     after = shifts::EffectiveShifts(shown->list, edited, settings->correct);
     // A sheet's statements are said, and appended only where the command says so. What is said of a sheet
     // that writes nothing is the command's result: it is written whole, or the command fails.
-    if (const bool same = sheet && shifts::SameShifts(shown->effective, after);
-        sheet && (same || !arguments.Flag("--apply"))) {
-      const absl::Status printed = PrintChecked(
-          said +
-          (same ? "the list " + shown->chosen.name + " says that already: nothing is written\n"
-                : std::string("nothing is written without --apply\n")));
-      return printed.ok() ? kDone : Fail(printed);
+    if (sheet) {
+      const bool same = shifts::SameShifts(shown->effective, after);
+      if (same || !arguments.Flag("--apply")) {
+        const absl::Status printed = PrintChecked(
+            said +
+            (same ? "the list " + shown->chosen.name + " says that already: nothing is written\n"
+                  : std::string("nothing is written without --apply\n")));
+        return printed.ok() ? kDone : Fail(printed);
+      }
     }
     // A word that changes nothing in the list is not written: the list says it already.
     if (!undo && !redo && shifts::SameShifts(shown->effective, after)) {

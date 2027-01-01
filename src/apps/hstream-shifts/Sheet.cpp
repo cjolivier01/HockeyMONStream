@@ -80,9 +80,8 @@ absl::Status WriteNewFile(const fs::path& destination, std::string_view bytes, b
       bytes.remove_prefix(static_cast<size_t>(count));
     else if (errno != EINTR)
       return absl::UnavailableError(std::strerror(errno));
-    if (StopRequested())
-      return absl::CancelledError("");
   }
+  // A stop is looked for where the file is given its name: before it is synchronized, and after.
   struct stat file {};
   const bool known = ::fstat((*output)->fd(), &file) == 0;
   const absl::Status committed = (*output)->Commit(StopRequested);
@@ -163,6 +162,7 @@ absl::StatusOr<shifts::PlannedCorrection> PlanSheetCorrection(
       shifts::json::ReadFile(shifts::ListPath(game, shown.chosen.name), shifts::kMaximumShiftListBytes, "a shift list");
   if (!list_text.ok())
     return list_text.status();
+  // A game without a roster has one that holds no number.
   const auto roster = shifts::LoadRoster(shifts::RosterPath(game));
   if (!roster.ok())
     return roster.status();
@@ -171,13 +171,7 @@ absl::StatusOr<shifts::PlannedCorrection> PlanSheetCorrection(
   now.list_sha256 = shifts::json::Sha256Hex(*list_text);
   now.corrections_revision = shown.corrections.corrections.revision;
   const auto plan = shifts::PlanSheet(
-      file.sheet,
-      now,
-      shown.list,
-      shown.corrections.corrections,
-      correct,
-      roster->sha256.empty() ? nullptr : &roster->roster,
-      created_utc);
+      file.sheet, now, shown.list, shown.corrections.corrections, correct, &roster->roster, created_utc);
   if (!plan.ok())
     return absl::Status(plan.status().code(), file.path + ": " + std::string(plan.status().message()));
   for (const std::string& note : plan->notes)
@@ -218,7 +212,7 @@ int Sheet(const std::vector<std::string>& words) {
   if (arguments.Value("--archive") && request.archive.empty())
     throw UsageError{"--archive names a file of the game directory"};
   const auto out = arguments.Value("--out");
-  if (out && (out->empty() || fs::path(*out).filename().empty()))
+  if (out && fs::path(*out).filename().empty())
     throw UsageError{"--out names the file the sheet is written to"};
   request.game_id = GameIdOf(game, arguments.Value("--game-id"));
 
@@ -229,7 +223,6 @@ int Sheet(const std::vector<std::string>& words) {
     return kConfiguration;
   request.routes = settings->video.routes;
   request.correct = settings->correct;
-  request.review = settings->review;
 
   std::error_code error;
   if (!fs::is_directory(game, error))
@@ -318,8 +311,7 @@ int Sheet(const std::vector<std::string>& words) {
         std::string(status.message()) + ". The file is left as it is");
     return kFailed;
   }
-  if (absl::IsCancelled(status))
-    return Fail(status);
+  // A stop among them: the status keeps its kind, by which a stop is said as one.
   if (!status.ok())
     return Fail(absl::Status(status.code(), "cannot write " + written.string() + ": " + std::string(status.message())));
 

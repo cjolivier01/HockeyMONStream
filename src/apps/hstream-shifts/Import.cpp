@@ -93,7 +93,8 @@ absl::StatusOr<shifts::ShiftList> ImportRows(
     shifts::ShiftRowsRead* read) {
   shifts::ShiftRowsRequest rows;
   rows.side = side;
-  rows.roster = roster.sha256.empty() ? nullptr : &roster.roster;
+  // A game without a roster has one that holds no player, which says nothing of a number.
+  rows.roster = &roster.roster;
   auto imported = shifts::ImportShiftRows(request, rows);
   if (!imported.ok())
     return imported.status();

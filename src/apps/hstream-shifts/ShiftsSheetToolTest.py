@@ -27,6 +27,8 @@ import json
 import os
 from pathlib import Path
 import resource
+import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -107,6 +109,10 @@ def sheets(games, maker):
     written = game / "shifts" / (SHEET_NAME % 1)
     assert (result.returncode, result.stdout, result.stderr) == (DONE, WROTE % written, ""), result
     assert written.read_text() == first_line(game) + COLUMNS + ROWS, written.read_text()
+    # It is a file like any this user makes, for a spreadsheet program to open and save.
+    mask = os.umask(0)
+    os.umask(mask)
+    assert stat.S_IMODE(written.stat().st_mode) == 0o666 & ~mask, oct(written.stat().st_mode)
     # The game's root gained its `shifts` directory and no file; nothing of its state changed, and the inventory
     # lists no sheet: a sheet is no document of the game.
     assert sorted(os.listdir(game)) == sorted(["_hockeymon", "notes.txt", "shifts", ARCHIVE,
@@ -144,6 +150,13 @@ def sheets(games, maker):
     result = games.run("sheet", game, "--out", out)
     assert (result.returncode, result.stdout) == (REFUSED, ""), result
     assert result.stderr == f"hstream-shifts sheet: {out} exists, and sheet does not replace a file\n", result.stderr
+    # A name alone is a file of the directory the command runs in, which is held to the same two places.
+    for where, status in ((games.root, DONE), (game, REFUSED), (game / "_hockeymon", REFUSED), (game / "shifts", DONE)):
+        result = subprocess.run([str(games.tool), "sheet", str(game), "--out", "a-name-alone.csv"], cwd=where,
+                                env=games.environment(None), text=True, capture_output=True,
+                                stdin=subprocess.DEVNULL, timeout=60, check=False)
+        assert result.returncode == status, (where, result)
+        assert (where / "a-name-alone.csv").exists() == (status == DONE), where
     inside = game / "shifts" / "mine.csv"
     assert games.run("sheet", game, "--out", inside).returncode == DONE and inside.read_bytes() == out.read_bytes()
     (game / "stats").mkdir()
@@ -165,6 +178,16 @@ def sheets(games, maker):
     assert (result.returncode, result.stdout) == (MISSING, ""), result
     assert result.stderr == (f"hstream-shifts sheet: {absent} cannot be written: {absent.parent} is not a "
                              "directory\n"), result.stderr
+    # A directory that takes no file: the sheet cannot be written, and what the system said is said.
+    closed = games.root / "a-directory-that-takes-no-file"
+    closed.mkdir()
+    os.chmod(closed, 0o555)
+    result = games.run("sheet", game, "--out", closed / "mine.csv")
+    os.chmod(closed, 0o755)
+    assert (result.returncode, result.stdout) == (FAILED, ""), result
+    assert result.stderr.startswith(f"hstream-shifts sheet: cannot write {closed}/mine.csv: ") and (
+        result.stderr.endswith(f": {os.strerror(errno.EACCES)}\n")), result.stderr
+    assert os.listdir(closed) == []
     assert state(game) == before
 
     # What is not there: a game, a list, an archive of the kind or of the name.
@@ -181,6 +204,23 @@ def sheets(games, maker):
         assert said is None or result.stderr == f"hstream-shifts sheet: {said}\n", (arguments, result.stderr)
     assert state(game) == before
 
+    # Another kind of archive of the list's run, by its kind, and by the order of the baseline's routes: the
+    # sheet's times are positions in it, and its first line names it.
+    stitched = "game-a-stitched_output-with-audio-3.mp4"
+    (game / stitched).write_bytes((game / ARCHIVE).read_bytes())
+    of_stitched = WROTE.replace(ARCHIVE, stitched)
+    result = games.run("sheet", game, "--route", "stitched", "--out", games.root / "stitched.csv")
+    assert (result.returncode, result.stdout) == (DONE, of_stitched % (games.root / "stitched.csv")), result
+    assert (games.root / "stitched.csv").read_text() == (
+        first_line(game).replace(ARCHIVE, stitched) + COLUMNS + ROWS), (games.root / "stitched.csv").read_text()
+    routes = games.config(base.shift_baseline(changed=(("video", "routes"), "[stitched, program_4k]")))
+    result = games.run("sheet", game, "--out", games.root / "by-routes.csv", config=routes)
+    assert (result.returncode, result.stdout) == (DONE, of_stitched % (games.root / "by-routes.csv")), result
+    result = games.run("sheet", game, "--archive", stitched, "--out", games.root / "by-name.csv")
+    assert (result.returncode, result.stdout) == (DONE, of_stitched % (games.root / "by-name.csv")), result
+    (game / stitched).unlink()
+    assert state(game) == before
+
     # What the command prints is how a person learns the sheet's name: where that cannot be written the
     # command fails, and says that the sheet is written. A stop before the sheet is written writes none.
     with open("/dev/full", "wb") as full:
@@ -194,6 +234,36 @@ def sheets(games, maker):
     assert (result.returncode, result.stdout, result.stderr) == (
         STOPPED, "", "hstream-shifts sheet: stopped; no sheet was written\n"), result
     assert not (game / "shifts" / (SHEET_NAME % 12)).exists()
+    # In a game that has no `shifts` yet, a stopped sheet makes none.
+    fresh = sheet_game(games, maker)
+    before_stop = base.tree(fresh)
+    assert games.run("sheet", fresh, "--follow-stdin").returncode == STOPPED
+    assert base.tree(fresh) == before_stop, base.tree(fresh)
+    # A game that cannot take a directory says what the system said.
+    os.chmod(fresh, 0o555)
+    result = games.run("sheet", fresh)
+    os.chmod(fresh, 0o755)
+    assert (result.returncode, result.stdout) == (FAILED, "") and result.stderr == (
+        f"hstream-shifts sheet: cannot make {fresh}/shifts: {os.strerror(errno.EACCES)}\n"), result
+    # The name is the directory's as the command names it: through a link it is the link's, and for a path that
+    # ends in two points it is asked where it leads.
+    link = games.root / "a-link-to-the-game"
+    link.symlink_to(fresh)
+    result = games.run("sheet", link, "--game-id", "game-a")
+    assert (result.returncode, result.stdout) == (
+        DONE, (WROTE % (link / "shifts" / "a-link-to-the-game-sheet-imported-first-v1.csv"))), result
+    result = subprocess.run([str(games.tool), "sheet", "..", "--game-id", "game-a"], cwd=fresh / "shifts", text=True,
+                            env=games.environment(None), capture_output=True, stdin=subprocess.DEVNULL, timeout=60,
+                            check=False)
+    assert (result.returncode, result.stdout) == (DONE, WROTE % ("../shifts/" + SHEET_NAME % 1)), result
+    # A directory whose name holds no letter and no digit gives a sheet no name.
+    unnamed = fresh.parent / "+++"
+    fresh.rename(unnamed)
+    result = games.run("sheet", unnamed, "--game-id", "game-a")
+    assert (result.returncode, result.stdout) == (REFUSED, "") and result.stderr == (
+        "hstream-shifts sheet: the name of the game directory gives a sheet no name: it holds no letter and no "
+        "digit; --out names a file\n"), result
+    assert games.run("sheet", unnamed, "--game-id", "game-a", "--out", games.root / "of-no-name.csv").returncode == DONE
 
     # An operation that owns the game keeps a sheet out of it, and not out of another place.
     (game / "_hockeymon" / "game-operation.yaml").write_text(base.OWNER)
@@ -220,6 +290,8 @@ def sheets(games, maker):
     assert result.returncode == DONE and result.stdout.startswith(
         f"wrote {games.root}/corrected.csv: 5 shifts of 5 players in the list imported-first, with the game's "
         "corrections of revision 1\n"), result
+    # What the list and the corrections say of their clocks is said with it, as `list` says it.
+    assert result.stderr == "hstream-shifts sheet:" + base.TRUST, result.stderr
     rows = ("1,home,07,12,30,0:00:12,1,,imported\n"
             "2,home,17,40,46,0:00:40,2,,imported\n"
             "3,home,22,20,29,0:00:20,1,,imported\n"
@@ -277,9 +349,10 @@ def sheet_usage(games, maker):
     # is refused then, and says to write it again.
     assert games.run("correct", game, "--player", "home:17", "--off", "10-24").returncode == DONE
     short = games.config(base.shift_baseline(changed=(("correct", "minimum_piece_seconds"), "0")))
-    kept = games.root / "a-piece-kept.csv"
+    kept, gone = games.root / "a-piece-kept.csv", games.root / "a-piece-gone.csv"
     assert games.run("sheet", game, "--out", kept, config=short).returncode == DONE
-    assert "2,home,17,24,26," in kept.read_text() and "home,17,24,26" not in out.read_text()
+    assert games.run("sheet", game, "--out", gone).returncode == DONE
+    assert "2,home,17,24,26," in kept.read_text() and ",home,17,24," not in gone.read_text(), gone.read_text()
     assert games.run("correct", game, "--sheet", kept, config=short).returncode == DONE
     result = games.run("correct", game, "--sheet", kept)
     assert (result.returncode, result.stdout) == (REFUSED, ""), result
@@ -353,12 +426,17 @@ def round_trip(games, maker):
     for more in ((), ("--apply",)):
         assert correct("--sheet", sheet, *more) == (DONE, AS_WRITTEN % sheet + NOTHING, ""), correct("--sheet", sheet)
     # What the command says of it is its result: where that cannot be written, the command fails.
-    with open("/dev/full", "wb") as full:
-        result = subprocess.run([str(games.tool), "correct", str(game), "--sheet", str(sheet)], stdout=full,
-                                env=games.environment(None), stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
-                                timeout=60, check=False)
-    assert (result.returncode, result.stderr.decode()) == (
-        FAILED, f"hstream-shifts correct: cannot write to the standard output: {os.strerror(errno.ENOSPC)}\n"), result
+    for more in ((), ("--apply",)):
+        with open("/dev/full", "wb") as full:
+            result = subprocess.run([str(games.tool), "correct", str(game), "--sheet", str(sheet), *more], stdout=full,
+                                    env=games.environment(None), stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                    timeout=60, check=False)
+        assert (result.returncode, result.stderr.decode()) == (
+            FAILED, "hstream-shifts correct: cannot write to the standard output: "
+            f"{os.strerror(errno.ENOSPC)}\n"), (more, result)
+    # A run's number names a run's list, which this game has none of, whatever list the sheet is of.
+    assert correct("--sheet", sheet, "--run", "3") == (
+        MISSING, "", "hstream-shifts correct: the game has no list of run 3\n"), correct("--sheet", sheet, "--run", "3")
     # Nor does the sheet as a spreadsheet program saves it.
     for way in ("plain", "quoted", "marked"):
         saved = games.root / f"saved-{way}.csv"
@@ -487,6 +565,10 @@ def sheet_refusals(games, maker):
             ((game, "--sheet", sheet, "--player", "home:17"), alone + "--player"),
             ((game, "--sheet", sheet, "--video", "a.mp4"), alone + "--video"),
             ((game, "--sheet", sheet, "--drop", "1"), alone + "--drop"),
+            ((game, "--sheet", sheet, "--confirm", "1"), alone + "--confirm"),
+            ((game, "--sheet", sheet, "--give", "1"), alone + "--give"),
+            ((game, "--sheet", sheet, "--off", "10-20"), alone + "--off"),
+            ((game, "--sheet", sheet, "--same-as", "home:4"), alone + "--same-as"),
             ((game, "--sheet", sheet, "--on", "10-20"), alone + "--on"),
             ((game, "--sheet", sheet, "--clock", "game"), alone + "--clock"),
             ((game, "--sheet", sheet, "--to", "home:4"), alone + "--to"),
@@ -561,6 +643,18 @@ def sheet_refusals(games, maker):
     assert result.returncode == DONE and (
         "  home:17: the shift found from 00:05:40.000 to 00:05:45.750 is not his\n"
         "  home:71 on the ice from 00:05:40.000 to 00:05:45.750\n2 statements\n") in result.stdout, result
+    # A roster that cannot be read is said, and nothing of the sheet is: its numbers are held to the roster.
+    roster = game / "_hockeymon" / "shifts" / "roster.json"
+    kept = roster.read_bytes()
+    for text, status, said in (
+            ("not json", FAILED, "is not JSON: byte 1: a value is expected here"),
+            ('{"schema": "hstream-shift-roster-v9"}', REFUSED, "is not a game's roster this build reads: its schema "
+             "is hstream-shift-roster-v9, and this build reads hstream-shift-roster-v1")):
+        roster.write_text(text)
+        result = games.run("correct", game, "--sheet", sheet)
+        assert (result.returncode, result.stdout, result.stderr) == (
+            status, "", f"hstream-shifts correct: {roster}: {said}\n"), result
+    roster.write_bytes(kept)
     # A time that shows hours and minutes and no seconds is read as it stands, and said.
     doubtful = games.root / "an-hour.csv"
     doubtful.write_text(row(1, "start", "00:00:00").replace(",51,", ",0:01:00,"))
@@ -571,7 +665,141 @@ def sheet_refusals(games, maker):
         "what was typed, the time is 0 seconds\n"
         "hstream-shifts correct: line 7, column end: shows hours and minutes without seconds and is read as 60 "
         "seconds. A spreadsheet writes minutes and seconds that way where it takes them for a time of day: if that is "
-        "what was typed, the time is 1 seconds\n"), result
+        "what was typed, the time is 1 second\n"), result
+
+
+def printed(games, maker):
+    """What `sheet` and `correct --sheet` print is their result: it is written whole or the command fails, and a
+    stop is seen while the output takes nothing, by a signal and by a line of a followed input."""
+    game = sheet_game(games, maker)
+    sheet = games.root / "printed.csv"
+    assert games.run("sheet", game, "--out", sheet).returncode == DONE
+    edited = games.root / "printed-edited.csv"
+    edited.write_text(changed(sheet.read_text()))
+    said = (CHANGED % edited + "nothing is written without --apply\n").encode()
+    stopped = JOINED + "hstream-shifts correct: stopped; nothing was written\n"
+    words = ("correct", str(game), "--sheet", str(edited))
+
+    def start(words, *more, **options):
+        options.setdefault("stdin", subprocess.DEVNULL)
+        return subprocess.Popen([str(games.tool), *words, *more], env=games.environment(None),
+                                stderr=subprocess.PIPE, **options)
+
+    def ended(process):
+        try:
+            status = process.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+            raise AssertionError("a command that should have ended did not") from None
+        errors = process.stderr.read().decode()
+        process.stderr.close()
+        return status, errors
+
+    def held(read_end):
+        pieces = b""
+        while True:
+            piece = os.read(read_end, 1 << 16)
+            if not piece:
+                break
+            pieces += piece
+        os.close(read_end)
+        return pieces
+
+    def waits(process):
+        base.wait_until(lambda: base.handles(process.pid, signal.SIGTERM) and base.sleeps(process.pid),
+                        "the command to wait for its output")
+
+    # A reader that is gone: the tool takes no signal for it, and says what the write said.
+    read_end, write_end = os.pipe()
+    os.close(read_end)
+    process = start(words, stdout=write_end)
+    os.close(write_end)
+    assert ended(process) == (FAILED, JOINED + "hstream-shifts correct: cannot write to the standard output: "
+                              f"{os.strerror(errno.EPIPE)}\n")
+    # An input that is open and not followed says nothing to the command, and nothing is asked of it.
+    input_read, input_write = os.pipe()
+    process = start(words, stdin=input_read, stdout=subprocess.PIPE)
+    os.close(input_read)
+    assert process.stdout.read() == said
+    process.stdout.close()
+    assert ended(process) == (DONE, JOINED)
+    os.close(input_write)
+    # A signal while the output takes no more: the command is asleep there, and stops.
+    for number in (signal.SIGINT, signal.SIGTERM):
+        read_end, write_end = base.full_pipe()
+        process = start(words, stdout=write_end)
+        os.close(write_end)
+        waits(process)
+        process.send_signal(number)
+        assert ended(process) == (STOPPED, stopped), number
+        assert held(read_end).strip(b"x") == b"", number
+    # A line `q` of a followed input in that state, where no signal wakes the command.
+    read_end, write_end = base.full_pipe()
+    input_read, input_write = os.pipe()
+    process = start(words, "--follow-stdin", stdin=input_read, stdout=write_end)
+    os.close(write_end)
+    os.close(input_read)
+    waits(process)
+    os.write(input_write, b"q\n")
+    assert ended(process) == (STOPPED, stopped)
+    os.close(input_write)
+    assert held(read_end).strip(b"x") == b""
+    # A reader that reads late hears all of it: the command waited, and nothing stopped it.
+    read_end, write_end = base.full_pipe()
+    process = start(words, stdout=write_end)
+    os.close(write_end)
+    waits(process)
+    assert held(read_end).lstrip(b"x") == said
+    assert ended(process) == (DONE, JOINED)
+    assert not (game / "_hockeymon" / "shifts" / "corrections.json").exists()
+
+    # `sheet` prints once its sheet is written: stopped there, it says that the sheet is.
+    out = games.root / "printed-while-stopped.csv"
+    read_end, write_end = base.full_pipe()
+    input_read, input_write = os.pipe()
+    process = start(("sheet", str(game), "--out", str(out)), "--follow-stdin", stdin=input_read, stdout=write_end)
+    os.close(write_end)
+    os.close(input_read)
+    waits(process)
+    os.write(input_write, b"quit\n")
+    assert ended(process) == (STOPPED, f"hstream-shifts sheet: stopped after the sheet was written: {out}\n")
+    os.close(input_write)
+    assert held(read_end).strip(b"x") == b"" and out.read_bytes() == sheet.read_bytes()
+    out = games.root / "printed-late.csv"
+    read_end, write_end = base.full_pipe()
+    process = start(("sheet", str(game), "--out", str(out)), stdout=write_end)
+    os.close(write_end)
+    waits(process)
+    assert held(read_end).lstrip(b"x") == (WROTE % out).encode()
+    assert ended(process) == (DONE, "")
+
+
+def one_row(games, maker):
+    """A list of one shift: what is counted is said of one as of one."""
+    game = base.video_game(games, maker, "side,number,start,end\nhome,17,10.5,25.25\n")
+    sheet = games.root / "one-row.csv"
+    result = games.run("sheet", game, "--out", sheet)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        DONE, f"wrote {sheet}: 1 shift of 1 player in the list imported-first, of a game without corrections\n"
+        f"its times are whole seconds of {ARCHIVE}, which begins at 00:05:00.000 of the game (sidecar)\n", ""), result
+    sheet.write_text(sheet.read_text().replace("1,home,17,10,26,", "1,home,17,10,30,"))
+    result = games.run("correct", game, "--sheet", sheet)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        DONE, f"sheet {sheet} of the list imported-first, positions in {ARCHIVE}: 1 row, 0 as written, 1 moved, 0 "
+        "given away, 0 added; 0 removed\n  home:17 on the ice from 00:05:25.250 to 00:05:30.000\n1 statement\n"
+        "nothing is written without --apply\n", ""), result
+    # A shift that lies outside the archive has no row, and the command says how many there are.
+    late = base.video_game(games, maker, "side,number,start,end\nhome,17,10,25\nhome,17,70,80\nhome,4,90,95\n")
+    result = games.run("sheet", late, "--out", games.root / "outside.csv")
+    assert (result.returncode, result.stderr) == (DONE, "") and result.stdout == (
+        f"wrote {games.root}/outside.csv: 1 shift of 1 player in the list imported-first, of a game without "
+        f"corrections\nits times are whole seconds of {ARCHIVE}, which begins at 00:05:00.000 of the game (sidecar)\n"
+        "2 shifts lie outside that archive and have no row\n"), result.stdout
+    one = base.video_game(games, maker, "side,number,start,end\nhome,17,10,25\nhome,17,70,80\n")
+    result = games.run("sheet", one, "--out", games.root / "one-outside.csv")
+    assert result.returncode == DONE and result.stdout.endswith(
+        "1 shift lies outside that archive and has no row\n"), result.stdout
 
 
 # A file of shift rows, byte for byte as `_write_shift_rows_csv` of HockeyMONWeb's scripts/parse_stats_inputs.py
@@ -644,6 +872,34 @@ def rows(games, maker):
         ("home", "9", [(575000, 640000)]),
         ("home", "17", [(400000, 461000), (812000, 871000), (1500000, 1560000)]),
         ("home", "22", [(520000, 575000)])]
+    # A roster that cannot be read is the import's refusal: what a number is known as is not guessed.
+    roster = shifts / "roster.json"
+    kept = roster.read_bytes()
+    roster.write_text('{"schema": "hstream-shift-roster-v9"}')
+    result = games.run(*command, "--name", "no-roster")
+    assert (result.returncode, result.stdout) == (REFUSED, "") and result.stderr == (
+        f"hstream-shifts import: {roster}: is not a game's roster this build reads: its schema is "
+        "hstream-shift-roster-v9, and this build reads hstream-shift-roster-v1\n"), result
+    assert not (shifts / "imported-no-roster.json").exists()
+    # The roster is asked for a file of rows, and for no other format.
+    assert games.run("import", game, "--name", "beside-a-roster", games.table, "--format", "table", "--clock",
+                     "game").returncode == DONE
+    roster.write_bytes(kept)
+    # A file of one row, which has its video times: one is counted as one.
+    single = games.file("rows.csv", WRITTEN.splitlines(keepends=True)[0] + WRITTEN.splitlines(keepends=True)[3])
+    result = games.run("import", game, "--name", "single", single, *command[3:])
+    said.append(result)
+    assert (result.returncode, result.stderr) == (DONE, "") and result.stdout == (
+        f"imported 1 shift of 1 player as imported-single: {shifts}/imported-single.json\n" + began +
+        "of the file's 1 row, 1 is a shift of the list\n"
+        "the file's 52 is home:22, by what the roster says a scoresheet lists him as\n"), result.stdout
+    # One of two rows without its video times.
+    lines = WRITTEN.splitlines(keepends=True)
+    result = games.run("import", game, "--name", "pair", games.file("rows.csv", lines[0] + lines[1] + lines[7]),
+                       *command[3:])
+    said.append(result)
+    assert result.returncode == DONE and result.stdout.splitlines()[2] == (
+        "of the file's 2 rows, 1 is a shift of the list and 1 has no video times and is left out"), result.stdout
     # The other side's rows are the other side's, and the roster's home side says nothing of them.
     result = games.run(*command[:6], "away", *command[7:], "--name", "away", "--bounds", "stay")
     said.append(result)
@@ -785,6 +1041,10 @@ def known_as(games):
             (("--known-as", "scoresheet", "4=7"), how), (("--known-as", "scoresheet", "guests:4=7"), how),
             (("--known-as", "scoresheet", "home:4=u1"), how), (("--known-as", "scoresheet", "home:4=123"), how),
             (("--known-as", "scoresheet", "home:4=SOMEBODY"), how),
+            (("--known-as", "scoresheet", "home:4=-1"), how), (("--known-as", "scoresheet", "home:4=1."), how),
+            (("--known-as", "scoresheet", "home:4= 1"), how), (("--known-as", "scoresheet", "home:4=+1"), how),
+            (("--known-as", "scoresheet", "home:4=7", "--known-as", "analyst"), how),
+            (("--", "--known-as", "scoresheet", "home:4=7"), "roster takes a game directory"),
             (("--suggest", "--known-as", "scoresheet", "home:4=7"),
              "--suggest prints the numbers a scan read and writes nothing: it goes with --run N alone")):
         result = games.run("roster", game, *arguments)
@@ -801,6 +1061,8 @@ def main(tool, maker, baseline, schema):
         sheets(games, maker)
         sheet_usage(games, maker)
         round_trip(games, maker)
+        printed(games, maker)
+        one_row(games, maker)
         sheet_refusals(games, maker)
         rows(games, maker)
         known_as(games)
